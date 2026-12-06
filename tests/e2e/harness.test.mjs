@@ -8,7 +8,7 @@ import test from 'node:test';
 
 import { cargoCheck, cargoRun } from './lib/cargo_driver.mjs';
 import { launchCdpBrowser } from './lib/cdp_driver.mjs';
-import { REPO_ROOT, createSandbox, resolveRecodeBin } from './lib/env.mjs';
+import { REPO_ROOT, createSandbox, needsCargo, needsChrome, resolveRecodeBin } from './lib/env.mjs';
 import {
   SYNTHETIC_SECRETS,
   makeMinimalGif,
@@ -528,7 +528,7 @@ print(f"WINCH={got_winch} SIZE2={sz2.lines}x{sz2.columns}", flush=True)
   }
 });
 
-test('cdp_driver.mjs: goto, evalJs, type, click, reload, waitFor, overflow, getErrors, fixture image decode, and clean close', async () => {
+test('cdp_driver.mjs: goto, evalJs, type, click, reload, waitFor, overflow, getErrors, fixture image decode, and clean close', { skip: needsChrome() }, async () => {
   const pngUrl = `data:image/png;base64,${makeMinimalPng().toString('base64')}`;
   const jpegUrl = `data:image/jpeg;base64,${makeMinimalJpeg().toString('base64')}`;
   const gifUrl = `data:image/gif;base64,${makeMinimalGif().toString('base64')}`;
@@ -626,7 +626,7 @@ test('cdp_driver.mjs: goto, evalJs, type, click, reload, waitFor, overflow, getE
   }
 });
 
-test('cargo_driver.mjs: serialized cargo metadata and check execution with timestamped logs', async () => {
+test('cargo_driver.mjs: serialized cargo metadata and check execution with timestamped logs', { skip: needsCargo() }, async () => {
   const [metaRes, checkRes] = await Promise.all([
     cargoRun({ args: ['metadata', '--no-deps', '--format-version', '1'], cwd: REPO_ROOT }),
     cargoCheck({ pkg: 'recode-core', cwd: REPO_ROOT, messageFormat: 'json' }),
@@ -843,7 +843,7 @@ test('regression: mock_providers.mjs unblocks chunk gate cleanly on mid-stream c
   }
 });
 
-test('regression: cdp_driver.mjs survives 5 consecutive rapid launch -> goto -> reload -> close cycles with zero leaks', async () => {
+test('regression: cdp_driver.mjs survives 5 consecutive rapid launch -> goto -> reload -> close cycles with zero leaks', { skip: needsChrome() }, async () => {
   const server = http.createServer((req, res) => {
     if (req.url === '/favicon.ico') {
       res.writeHead(404);

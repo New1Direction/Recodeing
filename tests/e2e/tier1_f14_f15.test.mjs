@@ -6,7 +6,7 @@ import test from 'node:test';
 
 import { cargoTest } from './lib/cargo_driver.mjs';
 import { launchCdpBrowser } from './lib/cdp_driver.mjs';
-import { createSandbox, recodeArgs, resolveRecodeBin } from './lib/env.mjs';
+import { createSandbox, needsCargo, needsChrome, recodeArgs, resolveRecodeBin } from './lib/env.mjs';
 import {
   createChunkGate,
   startMockAnthropicServer,
@@ -174,7 +174,7 @@ async function approvePermissionIfShown(cdp, targetText, timeoutMs = 10_000) {
 // Tier 1 — F14: Terminal UI (crates/recode-tui) [5 tests]
 // ============================================================================
 
-test('F14: cargo test -p recode-tui headless TestBackend suite passes with non-zero tests', { timeout: 180_000 }, async () => {
+test('F14: cargo test -p recode-tui headless TestBackend suite passes with non-zero tests', { timeout: 180_000, skip: needsCargo() }, async () => {
   const res = await cargoTest({ pkg: 'recode-tui', nocapture: false, timeoutMs: 180_000 });
   assert.equal(res.timedOut, false, `cargo test -p recode-tui timed out:\n${res.log}`);
   assert.equal(
@@ -480,7 +480,7 @@ test('F14: PTY TUI exits 0 on /quit and --no-tui plus non-TTY stdin preserve pla
 // Tier 1 — F15: Persistent Web Dashboard (crates/recode-server) [5 tests]
 // ============================================================================
 
-test('F15: dashboard persists session without --no-save and survives Chrome CDP page reload', async () => {
+test('F15: dashboard persists session without --no-save and survives Chrome CDP page reload', { skip: needsChrome() }, async () => {
   const sandbox = createSandbox({ name: 'f15-t1-reload' });
   const server = await startMockAnthropicServer([
     { model: 'claude-sonnet-5-5', text: 'ALPHA_PERSIST_1' },
@@ -531,7 +531,7 @@ test('F15: dashboard persists session without --no-save and survives Chrome CDP 
   }
 });
 
-test('F15: saved session survives dashboard server restart and can be listed and resumed in UI', async () => {
+test('F15: saved session survives dashboard server restart and can be listed and resumed in UI', { skip: needsChrome() }, async () => {
   const sandbox = createSandbox({ name: 'f15-t1-restart' });
   const server = await startMockAnthropicServer([
     { model: 'claude-sonnet-5-5', text: 'RESTART_MEM_TOKEN_77' },
@@ -651,7 +651,7 @@ test('F15: saved session survives dashboard server restart and can be listed and
   }
 });
 
-test('F15: dashboard renders live stream_event thinking and text deltas in Chrome CDP before SSE finishes', async () => {
+test('F15: dashboard renders live stream_event thinking and text deltas in Chrome CDP before SSE finishes', { skip: needsChrome() }, async () => {
   const sandbox = createSandbox({ name: 'f15-t1-stream' });
   const gate = createChunkGate({ initiallyOpen: 7 });
   const server = await startMockAnthropicServer([
@@ -710,7 +710,7 @@ test('F15: dashboard renders live stream_event thinking and text deltas in Chrom
   }
 });
 
-test('F15: dashboard renders structural Markdown HTML and inline diff styling in Chrome CDP', async () => {
+test('F15: dashboard renders structural Markdown HTML and inline diff styling in Chrome CDP', { skip: needsChrome() }, async () => {
   const sandbox = createSandbox({ name: 'f15-t1-markdown-diff' });
   sandbox.writeFile('notes.txt', 'line one\nline two\nline three\n');
 
@@ -815,7 +815,7 @@ test('F15: dashboard renders structural Markdown HTML and inline diff styling in
   }
 });
 
-test('F15: dashboard model switcher routes Anthropic to OpenAI and Swarm view renders roles and status', async () => {
+test('F15: dashboard model switcher routes Anthropic to OpenAI and Swarm view renders roles and status', { skip: needsChrome() }, async () => {
   const sandbox = createSandbox({ name: 'f15-t1-switcher-swarm' });
   const anthropicServer = await startMockAnthropicServer([
     { model: 'claude-sonnet-5-5', text: 'FROM_ANTHROPIC_MOCK' },

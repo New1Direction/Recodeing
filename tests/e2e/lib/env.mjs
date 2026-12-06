@@ -70,6 +70,22 @@ export function recodeArgs(bin, args = []) {
   ];
 }
 
+/**
+ * Skip reasons for tests that need more than the recode binary. `run.mjs --no-chrome` and
+ * `--no-cargo` set these variables; CI sets both. Pass the result as the test's `skip` option.
+ */
+export function needsChrome() {
+  return process.env.RECODE_E2E_NO_CHROME === '1'
+    ? 'needs Chrome; skipped because RECODE_E2E_NO_CHROME=1 (run.mjs --no-chrome). Run it locally without that flag.'
+    : false;
+}
+
+export function needsCargo() {
+  return process.env.RECODE_E2E_NO_CARGO === '1'
+    ? 'runs cargo itself; skipped because RECODE_E2E_NO_CARGO=1 (run.mjs --no-cargo). CI runs these crates\' tests in the fast-checks job.'
+    : false;
+}
+
 export async function resolveRecodeBin({ buildIfMissing = false } = {}) {
   const fromEnv = process.env.RECODE_BIN;
   if (fromEnv && fromEnv.trim() !== '') {

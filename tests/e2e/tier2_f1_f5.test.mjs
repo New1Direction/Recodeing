@@ -8,7 +8,14 @@ import path from 'node:path';
 import { describe, test } from 'node:test';
 
 import { cargoTest } from './lib/cargo_driver.mjs';
-import { REPO_ROOT, createSandbox, recodeArgs, resolveOrbdBin, resolveRecodeBin } from './lib/env.mjs';
+import {
+  REPO_ROOT,
+  createSandbox,
+  needsCargo,
+  recodeArgs,
+  resolveOrbdBin,
+  resolveRecodeBin,
+} from './lib/env.mjs';
 import { SYNTHETIC_SECRETS } from './lib/fixtures.mjs';
 import { spawnLineClient } from './lib/line_client.mjs';
 import {
@@ -271,7 +278,7 @@ describe('F1: orbd macOS build & parity', () => {
     }
   });
 
-  test('F1: orbd macOS process and flock parity without Linux /proc', async () => {
+  test('F1: orbd macOS process and flock parity without Linux /proc', { skip: needsCargo() }, async () => {
     const sandbox = createSandbox({ name: 'f1-procs-parity' });
     try {
       const res = await cargoTest({
@@ -352,7 +359,7 @@ describe('F2: Native xattrs & macOS test parity', () => {
     }
   });
 
-  test('F2: files with macOS extended attributes (xattr -w) are refused while clean files succeed', async () => {
+  test('F2: files with extended attributes (xattr -w on macOS, setxattr on Linux) are refused while clean files succeed', async () => {
     const recodeBin = await resolveRecodeBin();
     const sandbox = createSandbox({ name: 'f2-xattr-check' });
 
@@ -360,11 +367,16 @@ describe('F2: Native xattrs & macOS test parity', () => {
       sandbox.writeFile('clean.txt', 'clean before\n');
       const xattrPath = sandbox.writeFile('xattred.txt', 'xattr before\n');
 
-      const xattrSet = await execCmd('/usr/bin/xattr', ['-w', 'user.test', 'val', xattrPath], {
+      // macOS has the xattr tool; Linux has no tool installed by default, but Python can set one.
+      const [setter, setterArgs] =
+        process.platform === 'darwin'
+          ? ['/usr/bin/xattr', ['-w', 'user.test', 'val', xattrPath]]
+          : ['python3', ['-c', "import os, sys; os.setxattr(sys.argv[1], 'user.test', b'val')", xattrPath]];
+      const xattrSet = await execCmd(setter, setterArgs, {
         cwd: sandbox.projectDir,
         env: sandbox.env,
       });
-      assert.equal(xattrSet.code, 0, `xattr -w failed: ${xattrSet.stderr}`);
+      assert.equal(xattrSet.code, 0, `setting an extended attribute failed: ${xattrSet.stderr}`);
 
       const cleanRes = await execCmd(recodeBin, ['patch', 'preview', '--json'], {
         cwd: sandbox.projectDir,
@@ -390,7 +402,7 @@ describe('F2: Native xattrs & macOS test parity', () => {
     }
   });
 
-  test('F2: non-UTF-8 and APFS edge behavior tests pass on macOS', async () => {
+  test('F2: non-UTF-8 and APFS edge behavior tests pass on macOS', { skip: needsCargo() }, async () => {
     const skills = await cargoTest({
       pkg: 'recode',
       testTarget: 'skills_cli',
@@ -478,7 +490,7 @@ describe('F2: Native xattrs & macOS test parity', () => {
     }
   });
 
-  test('F2: find_files ranking parity passes on macOS', async () => {
+  test('F2: find_files ranking parity passes on macOS', { skip: needsCargo() }, async () => {
     const res = await cargoTest({
       pkg: 'recode-tools',
       testTarget: 'file_tools',

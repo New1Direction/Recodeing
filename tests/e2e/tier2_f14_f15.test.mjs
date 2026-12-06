@@ -6,7 +6,7 @@ import http from 'node:http';
 import test from 'node:test';
 
 import { launchCdpBrowser } from './lib/cdp_driver.mjs';
-import { createSandbox, resolveRecodeBin } from './lib/env.mjs';
+import { createSandbox, needsChrome, resolveRecodeBin } from './lib/env.mjs';
 import { createChunkGate, startMockAnthropicServer } from './lib/mock_providers.mjs';
 import { spawnPty } from './lib/pty_driver.mjs';
 
@@ -699,7 +699,7 @@ test('F14: PTY TUI handles invalid slash command and empty submit without contac
 // Tier 2 — F15: Web Dashboard Security, Resilience & Edge Cases [5 tests]
 // ============================================================================
 
-test('F15: dashboard prevents XSS and sanitizes bidi overrides in Markdown and diff rendering', async () => {
+test('F15: dashboard prevents XSS and sanitizes bidi overrides in Markdown and diff rendering', { skip: needsChrome() }, async () => {
   const sandbox = createSandbox({ name: 'f15-t2-xss-bidi' });
   sandbox.writeFile('target.txt', 'safe_line\n');
 
@@ -785,7 +785,7 @@ test('F15: dashboard prevents XSS and sanitizes bidi overrides in Markdown and d
   }
 });
 
-test('F15: dashboard enforces HTTP Host, Origin, Sec-WebSocket-Protocol, CSP headers, and #token stripping', async () => {
+test('F15: dashboard enforces HTTP Host, Origin, Sec-WebSocket-Protocol, CSP headers, and #token stripping', { skip: needsChrome() }, async () => {
   const sandbox = createSandbox({ name: 'f15-t2-security' });
   const server = await startMockAnthropicServer([
     { model: 'claude-sonnet-5-5', text: 'SEC_OK' },
@@ -884,7 +884,7 @@ test('F15: dashboard enforces HTTP Host, Origin, Sec-WebSocket-Protocol, CSP hea
   }
 });
 
-test('F15: dashboard has zero console/page errors and zero horizontal overflow across 1280x800 and 390x844', async () => {
+test('F15: dashboard has zero console/page errors and zero horizontal overflow across 1280x800 and 390x844', { skip: needsChrome() }, async () => {
   const sandbox = createSandbox({ name: 'f15-t2-responsive' });
   sandbox.writeFile('layout.txt', 'before\n');
 
@@ -978,7 +978,7 @@ test('F15: dashboard has zero console/page errors and zero horizontal overflow a
   }
 });
 
-test('F15: dashboard rejects oversized and malformed WS input safely and cancels mid-turn on Cut', async () => {
+test('F15: dashboard rejects oversized and malformed WS input safely and cancels mid-turn on Cut', { skip: needsChrome() }, async () => {
   const sandbox = createSandbox({ name: 'f15-t2-ws-cut' });
   const gate = createChunkGate({ initiallyOpen: 3 });
   const server = await startMockAnthropicServer([
@@ -1143,7 +1143,7 @@ test('F15: dashboard rejects oversized and malformed WS input safely and cancels
   }
 });
 
-test('F15: dashboard shows clean empty saved-takes state and returns clean 404/error on nonexistent take resume', async () => {
+test('F15: dashboard shows clean empty saved-takes state and returns clean 404/error on nonexistent take resume', { skip: needsChrome() }, async () => {
   const sandbox = createSandbox({ name: 'f15-t2-empty-archive' });
   const server = await startMockAnthropicServer([
     { model: 'claude-sonnet-5-5', text: 'HEALTHY_AFTER_404' },
