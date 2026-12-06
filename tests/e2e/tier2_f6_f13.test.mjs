@@ -1273,16 +1273,15 @@ describe('F9: Atomic patch Boundaries and Rollback', () => {
   });
 });
 
+// Since Dec 2 (4e20339) automatic compaction is deterministic by default: a chapter card built
+// from the history, with no model request. `bounce.mode: "llm"` still asks the model (F10.5).
 describe('F10: Automatic Context Compaction Boundaries', () => {
   test('F10.1: --no-save performs in-memory auto-compaction without creating recode.db', async (t) => {
     let turnCount = 0;
     const { recodeBin, sandbox, server, addCleanup } = await createAnthropicSandbox(
       t,
       'f10-t2-1',
-      (reqCtx) => {
-        if (isSummaryOrCompactionRequest(reqCtx)) {
-          return { text: 'MEM_COMPACT_SUMMARY_101', usage: { input_tokens: 200, output_tokens: 10 } };
-        }
+      () => {
         turnCount += 1;
         if (turnCount === 1) {
           return {
@@ -1319,8 +1318,11 @@ describe('F10: Automatic Context Compaction Boundaries', () => {
     await client.waitForExit(10_000);
 
     assert.equal(fs.existsSync(sandbox.dbPath()), false);
-    const lastMessages = JSON.stringify(server.requests[server.requests.length - 1].body.messages);
-    assert.match(lastMessages, /MEM_COMPACT_SUMMARY_101/);
+    assert.equal(server.requests.length, 2, 'Compaction asks no model');
+    const lastMessages = JSON.stringify(server.requests[1].body.messages);
+    assert.match(lastMessages, /\[Recodeing compacted context\]/);
+    assert.match(lastMessages, /OLD_MEM_REPLY_101/);
+    assert.match(lastMessages, /FOLLOWUP_MEM_101/);
   });
 
   test('F10.2: bounce.enabled = false suppresses auto-compaction even at high token usage', async (t) => {
@@ -1476,6 +1478,8 @@ describe('F10: Automatic Context Compaction Boundaries', () => {
     assert.equal(dbDump.includes(SYNTHETIC_SECRETS.awsAccessKeyId), false);
   });
 
+  // Only `bounce.mode: "llm"` sends the conversation to the provider to compact it, so this test
+  // chooses that mode.
   test('F10.5: compaction provider HTTP 500 failure leaves active conversation and recode.db uncorrupted', async (t) => {
     let turnCount = 0;
     const { recodeBin, sandbox, server, addCleanup } = await createAnthropicSandbox(
@@ -1498,7 +1502,7 @@ describe('F10: Automatic Context Compaction Boundaries', () => {
     );
 
     writeSettings(sandbox, {
-      user: { bounce: { enabled: true, threshold_percent: 50 } },
+      user: { bounce: { enabled: true, threshold_percent: 50, mode: 'llm' } },
     });
 
     const client = spawnLineClient(
@@ -1519,6 +1523,10 @@ describe('F10: Automatic Context Compaction Boundaries', () => {
     assert.equal(result.data.subtype, 'success');
     await client.waitForExit(10_000);
 
+    assert.ok(
+      server.requests.some(isSummaryOrCompactionRequest),
+      'Expected a compaction request to the provider (bounce.mode "llm")',
+    );
     const lastReq = JSON.stringify(server.requests[server.requests.length - 1].body.messages);
     assert.match(lastReq, /KEEP_CONVO_SAFE_105/);
     const bounces = querySqlite(sandbox.dbPath(), 'SELECT * FROM bounces WHERE take_id = ?', [takeId]);
