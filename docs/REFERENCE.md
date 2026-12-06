@@ -1439,9 +1439,11 @@ still race.
 The final report is limited to 16 KiB; omitted report text is not retained. Tool failures are counted, and claims
 need verification. The task and relevant file contents can reach your chosen model provider and
 incur charges. Temporary copies are normally deleted but may remain after interruption or a crash.
-The permission gate may deny the temporary copy, which lies outside the project: one-shot `ask`,
-the default, cannot approve it and `--gate workspace` asks about it too, so the scripted examples
-above pass `--gate free`. The
+The temporary copy lies outside the project, in the system temporary folder (`TMPDIR`, or `/tmp`).
+One-shot `ask`, the default, cannot approve writing it. `--gate workspace` allows it, except when
+that temporary folder holds your home folder: the gate then does not treat it as temporary, asks
+about it, and a one-shot run refuses it. The scripted examples above pass `--gate free`, which
+allows it either way. The
 parallel helpers read the same filtered snapshot, not isolated machines. If any started helper
 fails or is interrupted, the parent turn stops after the other admitted helpers settle; no helper is
 retried and successful reports are not returned to the parent. The error reports each helper's
@@ -1487,6 +1489,8 @@ Comparison stops without a proposal if more than 200 files changed or if a chang
 256 KiB has more than 100,000 lines. File mode changes are not included in the diff.
 The diff is a reading aid, not an authenticated or directly applicable patch. Model claims and reported tool errors are not proof of
 correctness. The copy is normally removed after use, but can remain after a crash or failed cleanup.
+`--gate workspace` refuses the copy in a one-shot run when the system temporary folder holds your
+home folder, as for read-only helpers.
 The parent turn stops on an unknown helper outcome without retrying. Project data can reach the
 provider and requests can incur charges even if they fail. Redaction does not identify every secret.
 The `model_requests` object's `started` and `completed` counts cover only that helper, even when
@@ -1965,8 +1969,9 @@ contact a model, change the project, or run tests.
 normal completion; interruption or a crash can leave copies behind. Project operations are
 read-only, but snapshot creation writes to the temporary directory, so the permission gate treats
 the tool as a non-idempotent effect. `--gate ask` requires approval; one-shot mode cannot approve.
-`--gate workspace` may also require approval if the temporary directory is not considered safe
-for that project. The temporary directory path must be UTF-8 and cannot contain control characters
+`--gate workspace` also asks, so a one-shot run refuses, when the system temporary directory is
+not treated as temporary: when it holds your home folder, is the filesystem root, or is not an
+absolute path. The temporary directory path must be UTF-8 and cannot contain control characters
 or recognized credential patterns. Model-visible results over 2 KiB when JSON-encoded are omitted per call and
 marked as such; the complete model report is limited to 64 KiB. Call IDs are unique within each
 batch, not persisted across tool calls. A timeout after dispatch is an unknown outcome, not proof
