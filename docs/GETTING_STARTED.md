@@ -96,7 +96,8 @@ To use a different loopback port, set `RECODE_LOCAL_CHAT_URL`, for example
 `http://127.0.0.1:1234/v1`. The endpoint cannot name a remote host, include credentials, or have
 a query or fragment. Start the server and install its model separately. For OpenRouter, set
 `OPENROUTER_API_KEY` and use `--provider openrouter --model PROVIDER/MODEL`. For Gemini, set
-`GEMINI_API_KEY` (or `GOOGLE_API_KEY`) and use `--provider gemini --model YOUR_GEMINI_MODEL`.
+`GEMINI_API_KEY` (or `GOOGLE_API_KEY`) and use `--provider gemini --model YOUR_GEMINI_MODEL`;
+without `--model` it uses `gemini-4-hydrogen`.
 
 Keys can also be saved from the dashboard's Models panel instead of the environment; see
 [the dashboard guide](DASHBOARD.md#connect-a-provider-in-the-models-panel). The panel takes API

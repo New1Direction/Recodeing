@@ -677,7 +677,7 @@ fn resolve_model(model: Option<String>, provider: ProviderArg, mock: bool) -> Re
         None => match provider {
             ProviderArg::Anthropic => "claude-sonnet-5-5".into(),
             ProviderArg::Openai => "gpt-6-sol".into(),
-            ProviderArg::Gemini => "gemini-2.5-pro".into(),
+            ProviderArg::Gemini => "gemini-4-hydrogen".into(),
             ProviderArg::Local
             | ProviderArg::Openrouter
             | ProviderArg::Chatgpt
@@ -1046,8 +1046,8 @@ async fn run_cli() -> Result<()> {
                     if resolve_credential("GEMINI_API_KEY").is_some()
                         || resolve_credential("GOOGLE_API_KEY").is_some()
                     {
-                        push_model("gemini", "gemini-2.5-pro");
-                        push_model("gemini", "gemini-2.5-flash");
+                        push_model("gemini", "gemini-4-hydrogen");
+                        push_model("gemini", "gemini-3.5-flash-lite");
                     }
                     if resolve_credential("OPENROUTER_API_KEY").is_some() {
                         push_model("openrouter", "anthropic/claude-sonnet-4");
@@ -3276,7 +3276,9 @@ fn print_local_readiness(args: &Args) {
                 println!("Model: repository default gpt-6-sol; availability was not verified.")
             }
             ProviderArg::Gemini => {
-                println!("Model: repository default gemini-2.5-pro; availability was not verified.")
+                println!(
+                    "Model: repository default gemini-4-hydrogen; availability was not verified."
+                )
             }
             ProviderArg::Local
             | ProviderArg::Openrouter
@@ -4591,6 +4593,14 @@ mod choice_tests {
                 ..
             })
         ));
+    }
+
+    // Google closed gemini-2.5-pro to new users and lists gemini-4-hydrogen as its default
+    // general-purpose model (aistudio.google.com/docs/latest-model, read 2026-12-05).
+    #[test]
+    fn gemini_defaults_to_a_model_new_users_can_call() {
+        let model = resolve_model(None, ProviderArg::Gemini, false).expect("gemini has a default");
+        assert_eq!(model, "gemini-4-hydrogen");
     }
 
     #[test]
