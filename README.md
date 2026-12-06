@@ -258,6 +258,7 @@ There is also a local [Fumadocs site](docs-site/README.md) (`cd docs-site && npm
 - **Checks don't replace review.** Receipts and `--verify-before-done` run real syntax, build and test checks. Read the diff before you merge or ship.
 - **Pressings are local.** Links open only on this Mac for now. The gallery runs pages in a sandboxed frame; see the [Pressings limits](docs/PRESSINGS.md#limits).
 - **What the installer changes.** One line in your shell's startup file (`RECODE_NO_MODIFY_PATH=1` skips it) and, on a Mac, `~/Applications/Recodeing.app`, which it replaces. The checksums come from the same GitHub release as the files, so they catch a broken download, not a tampered release. The Mac app is signed ad hoc, not notarized by Apple. Windows isn't supported.
+- **No telemetry.** Recodeing sends no analytics, crash reports or update checks. It contacts the model provider you choose, and other services only when you use a feature that needs them, such as MCP servers, the agent browser, Bots on GitHub, or opening a GitHub repository in the Browser OS. [The full list](docs/SAFETY.md#no-telemetry).
 - **Benchmarks are one suite.** The numbers above are Sonnet runs on our own 62 tasks. See the caveats in [`RESULTS_V2.md`](RESULTS_V2.md).
 
 See [`docs/SAFETY.md`](docs/SAFETY.md) and [`SECURITY.md`](SECURITY.md) for the full picture.
