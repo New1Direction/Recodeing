@@ -75,15 +75,30 @@ impl Identity {
 // ---------------------------------------------------------------------------
 // Capability discovery
 
-fn first_line(argv: &[&str]) -> Option<String> {
+/// How long one version command (`swift --version`, …) may run before it is killed.
+const PROBE_DEADLINE: Duration = Duration::from_secs(20);
+
+/// The toolchains `probe` reports, by name, and the command that prints each one's version.
+const TOOLCHAIN_CHECKS: &[(&str, &[&str])] = &[
+    ("swift", &["swift", "--version"]),
+    ("xcodebuild", &["xcodebuild", "-version"]),
+    ("xcrun", &["xcrun", "--version"]),
+    ("clang", &["clang", "--version"]),
+    ("git", &["git", "--version"]),
+    ("bun", &["bun", "--version"]),
+    ("cargo", &["cargo", "--version"]),
+];
+
+fn first_line(argv: &[&str], deadline: Duration) -> Option<String> {
     let mut child = Command::new(argv[0]).args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + deadline;
     loop {
         if child.try_wait().ok()?.is_some() {
             break;
         }
         if std::time::Instant::now() > deadline {
             let _ = child.kill();
+            let _ = child.wait(); // reap it, so no zombie is left
             return None;
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -96,29 +111,24 @@ fn first_line(argv: &[&str]) -> Option<String> {
     text.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_string)
 }
 
+/// The first output line of each check, by name. A check that fails or runs past `deadline` is absent.
+/// Each check runs on its own thread, so this takes as long as the slowest check, not their sum.
+fn version_lines(checks: &[(&str, &[&str])], deadline: Duration) -> std::collections::BTreeMap<String, String> {
+    std::thread::scope(|s| {
+        let running: Vec<_> = checks.iter().map(|&(name, argv)| (name, s.spawn(move || first_line(argv, deadline)))).collect();
+        running.into_iter().filter_map(|(name, check)| Some((name.to_string(), check.join().ok().flatten()?))).collect()
+    })
+}
+
 pub fn probe(max_concurrent: usize) -> Capabilities {
     let os_version = if cfg!(target_os = "macos") {
-        first_line(&["sw_vers", "-productVersion"]).map(|v| format!("macOS {v}"))
+        first_line(&["sw_vers", "-productVersion"], PROBE_DEADLINE).map(|v| format!("macOS {v}"))
     } else {
         std::fs::read_to_string("/etc/os-release").ok().and_then(|s| {
             s.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=").map(|v| v.trim_matches('"').to_string()))
         })
     };
-    let mut toolchains = std::collections::BTreeMap::new();
-    let probes: &[(&str, &[&str])] = &[
-        ("swift", &["swift", "--version"]),
-        ("xcodebuild", &["xcodebuild", "-version"]),
-        ("xcrun", &["xcrun", "--version"]),
-        ("clang", &["clang", "--version"]),
-        ("git", &["git", "--version"]),
-        ("bun", &["bun", "--version"]),
-        ("cargo", &["cargo", "--version"]),
-    ];
-    for (name, argv) in probes {
-        if let Some(v) = first_line(argv) {
-            toolchains.insert(name.to_string(), v);
-        }
-    }
+    let toolchains = version_lines(TOOLCHAIN_CHECKS, PROBE_DEADLINE);
     let operations = ops::OPERATIONS
         .iter()
         .filter(|op| ops::required_tool(op).is_some_and(|t| toolchains.contains_key(t)))
@@ -716,4 +726,38 @@ pub fn sandbox_profile(ws: &Path, home: &Path) -> String {
 (allow file-read* (subpath "{ws}") (subpath "{home}/Library/Developer/Toolchains") (subpath "{home}/.swiftpm/configuration"))
 "#
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn toolchain_checks_run_at_the_same_time() {
+        let slow: &[&str] = &["sh", "-c", "sleep 1; echo x"];
+        let checks: &[(&str, &[&str])] = &[("a", slow), ("b", slow), ("c", slow), ("d", slow)];
+        let start = Instant::now();
+        let found = version_lines(checks, PROBE_DEADLINE);
+        let took = start.elapsed();
+        let want: Vec<(String, String)> = ["a", "b", "c", "d"].map(|n| (n.to_string(), "x".to_string())).into();
+        assert_eq!(found.into_iter().collect::<Vec<_>>(), want);
+        // One after another they take 4 s; together, about as long as one.
+        assert!(took < Duration::from_millis(2500), "four 1 s checks took {took:?}");
+    }
+
+    #[test]
+    fn a_check_that_fails_or_runs_past_its_deadline_is_absent() {
+        let checks: &[(&str, &[&str])] = &[
+            ("ok", &["sh", "-c", "echo; echo '  v1.2  '"]),
+            ("slow", &["sleep", "30"]),
+            ("fails", &["sh", "-c", "echo v9; exit 1"]),
+            ("missing", &["/nonexistent/orbd-runner-test-tool"]),
+        ];
+        let start = Instant::now();
+        let found = version_lines(checks, Duration::from_millis(300));
+        assert_eq!(found, std::collections::BTreeMap::from([("ok".to_string(), "v1.2".to_string())]));
+        // The overdue `sleep 30` is killed and reaped, not waited out.
+        assert!(start.elapsed() < Duration::from_secs(5), "took {:?}", start.elapsed());
+    }
 }
