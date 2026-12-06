@@ -2,8 +2,10 @@
 //!
 //! A preset is a `.md` file in `<project>/.recode/presets` or in the user's presets directory
 //! ([`Dirs::user_presets`]). The file name without `.md` is the preset's name. When both
-//! directories have a preset of the same name the person's own one is used: a project cannot
-//! change what one of their presets sends. [`PresetSet::shadow_notice`] says when that happened.
+//! directories have a preset of the same name, ignoring case, the person's own one is used: a
+//! project cannot change what one of their presets sends. [`PresetSet::shadow_notice`] says when
+//! that happened. A project preset's name must be ASCII, so a look-alike letter cannot pass for
+//! one of the person's names. [`PresetSet::get`] ignores case too.
 //!
 //! The file may start with YAML front matter giving a `description` and an `argument-hint`.
 //! Everything after it is the prompt. Before the prompt is sent, placeholders are filled in:
@@ -42,7 +44,7 @@ use crate::warning::Warning;
 use recode_core::Coded;
 use recode_core::paths::{Dirs, project_dir};
 use serde::Serialize;
-use std::collections::{BTreeMap, btree_map::Entry};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -114,14 +116,17 @@ impl Preset {
     }
 }
 
-/// A preset hidden by another of the same name found earlier.
+/// A preset hidden by another whose name is the same, ignoring case, found earlier.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct MaskedPreset {
+    /// The name of the preset that is used.
     pub name: String,
     /// The file that is used.
     pub kept: PathBuf,
+    pub kept_source: PresetSource,
     /// The file that is hidden.
     pub hidden: PathBuf,
+    pub hidden_source: PresetSource,
 }
 
 /// Everything [`discover`] found.
@@ -155,9 +160,13 @@ impl PresetSet {
     /// One line naming the project presets that were not used because one of the person's own
     /// has the same name, or `None` when there were none.
     pub fn shadow_notice(&self) -> Option<String> {
-        let names: Vec<&str> = self
+        let names: BTreeSet<&str> = self
             .masked
             .iter()
+            .filter(|masked| {
+                masked.kept_source == PresetSource::User
+                    && masked.hidden_source == PresetSource::Project
+            })
             .map(|masked| masked.name.as_str())
             .collect();
         if names.is_empty() {
@@ -165,13 +174,16 @@ impl PresetSet {
         }
         Some(format!(
             "Kept your own preset for {}: this project's preset with the same name was not loaded.",
-            names.join(", ")
+            names.into_iter().collect::<Vec<_>>().join(", ")
         ))
     }
 
-    /// The preset with this name.
+    /// The preset with this name, ignoring case, as a clash is judged.
     pub fn get(&self, name: &str) -> Option<&Preset> {
-        self.presets.iter().find(|preset| preset.name == name)
+        let wanted = fold(name);
+        self.presets
+            .iter()
+            .find(|preset| fold(&preset.name) == wanted)
     }
 
     /// The named preset's prompt with `arguments` filled in.
@@ -184,8 +196,14 @@ impl PresetSet {
     }
 }
 
+/// A name as clashes are judged and presets are looked up: without regard to case.
+fn fold(name: &str) -> String {
+    name.to_lowercase()
+}
+
 /// Whether `name` may be a preset name: 1 to 64 characters, starting with a letter or digit, then
 /// letters, digits, `-`, `_` or `.`. No spaces, so a name is always one word on the prompt line.
+/// A project preset's name must also be ASCII; see [`discover`].
 pub fn valid_preset_name(name: &str) -> bool {
     let mut chars = name.chars();
     matches!(chars.next(), Some(first) if first.is_alphanumeric())
@@ -382,6 +400,16 @@ pub fn discover(dirs: &Dirs, project_root: Option<&Path>) -> PresetSet {
                 ));
                 continue;
             }
+            // A look-alike letter from another alphabet could pass for one of the person's own
+            // names, so a project preset's name is plain ASCII.
+            if source == PresetSource::Project && !name.is_ascii() {
+                warnings.push(skipped(
+                    "preset_bad_name",
+                    &path,
+                    "a project preset's name must use only ASCII letters, digits, `-`, `_` and `.`",
+                ));
+                continue;
+            }
             let preset = match read_preset(&path, name, source, &mut warnings) {
                 Ok(preset) => preset,
                 Err(warning) => {
@@ -389,21 +417,26 @@ pub fn discover(dirs: &Dirs, project_root: Option<&Path>) -> PresetSet {
                     continue;
                 }
             };
-            match by_name.entry(preset.name.clone()) {
+            match by_name.entry(fold(&preset.name)) {
                 Entry::Vacant(slot) => {
                     slot.insert(preset);
                 }
                 Entry::Occupied(kept) => masked.push(MaskedPreset {
-                    name: preset.name,
+                    name: kept.get().name.clone(),
                     kept: kept.get().path.clone(),
+                    kept_source: kept.get().source,
                     hidden: preset.path,
+                    hidden_source: preset.source,
                 }),
             }
         }
     }
 
+    // Keyed by the folded name; listed by the name as written.
+    let mut presets: Vec<Preset> = by_name.into_values().collect();
+    presets.sort_by(|a, b| a.name.cmp(&b.name));
     PresetSet {
-        presets: by_name.into_values().collect(),
+        presets,
         masked,
         warnings,
     }

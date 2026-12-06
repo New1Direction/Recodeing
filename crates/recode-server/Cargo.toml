@@ -41,6 +41,8 @@ tokio-tungstenite = "0.29"
 tokio-util.workspace = true
 url.workspace = true
 tracing.workspace = true
+# A private folder for the copy of a toolbox script that runs.
+tempfile.workspace = true
 
 [dev-dependencies]
 aws-lc-rs.workspace = true

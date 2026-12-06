@@ -11,11 +11,11 @@
 //! # Limits
 //!
 //! - Once trusted, a script runs with your permissions, outside the gate and the booth.
-//! - The script is read and checked, then run by its path: a program running as you can replace
-//!   it in between. Trust covers the script's own bytes, not files it runs or reads.
-//! - A script that is not UTF-8 text, or is larger than 64 KiB, cannot be reviewed here; trust it
-//!   with `recode mcp project-trust` after reading it yourself.
-//! - Text that looks like a credential is hidden in the review. Trust covers the actual bytes.
+//! - The bytes that were checked are the bytes that run, from a private copy (`toolbox_run`).
+//!   Trust covers the script's own bytes, not files it runs or reads.
+//! - A script that is not UTF-8 text, is larger than 64 KiB, or has text that looks like a
+//!   credential (which the review hides) cannot be trusted here, because the review would not
+//!   show all of it; trust it with `recode mcp project-trust` after reading it yourself.
 
 use axum::http::StatusCode;
 use recode_core::Coded;
@@ -95,7 +95,10 @@ struct Review {
     relative: String,
     contents: Option<String>,
     hidden_text: bool,
+    /// Whether the dashboard may record trust: only when what it shows is the whole file.
     reviewable: bool,
+    line_count: usize,
+    byte_count: usize,
     digest: String,
     review_id: Option<String>,
 }
@@ -106,10 +109,18 @@ impl Review {
             .ok()
             .filter(|text| text.len() <= MAX_REVIEW_BYTES && !text.contains('\0'));
         let shown = text.map(|text| redact_string(text).0);
+        // Hidden text could be anything, such as everything after a key's first line, so a
+        // script with any of it hidden is not trusted on what the dashboard shows.
+        let hidden_text = matches!((text, &shown), (Some(text), Some(shown)) if text != shown);
+        let bytes = &script.contents;
+        let line_count = bytes.iter().filter(|byte| **byte == b'\n').count()
+            + usize::from(!bytes.is_empty() && !bytes.ends_with(b"\n"));
         Self {
             relative: script.relative.clone(),
-            hidden_text: matches!((text, &shown), (Some(text), Some(shown)) if text != shown),
-            reviewable: shown.is_some(),
+            hidden_text,
+            reviewable: shown.is_some() && !hidden_text,
+            line_count,
+            byte_count: bytes.len(),
             contents: shown,
             digest: digest(&script.contents),
             review_id: ProjectTrust::file_review_id(project, &script.relative, &script.contents)
@@ -123,6 +134,9 @@ impl Review {
             "Read it, then confirm in the dashboard, or run `recode mcp project-trust inspect` and `recode mcp project-trust grant --file-review-id ID` with the review_id it lists for {file}."
         );
         let message = match (acknowledged, self.reviewable) {
+            (_, false) if self.hidden_text => format!(
+                "{file} is not trusted as it is now, so it was not run. Part of it looks like a key and is hidden here, so the dashboard cannot show all of it and cannot trust it: read the file itself, then run `recode mcp project-trust inspect` and `recode mcp project-trust grant --file-review-id ID` with the review_id it lists for it."
+            ),
             (_, false) => format!(
                 "{file} is not trusted as it is now, so it was not run. It is not text, or is longer than 64 KiB, so it cannot be shown here: read it yourself, then run `recode mcp project-trust inspect` and `recode mcp project-trust grant --file-review-id ID` with the review_id it lists for it."
             ),
@@ -143,6 +157,8 @@ impl Review {
                 "contents": self.contents,
                 "contents_hidden_text": self.hidden_text,
                 "reviewable": self.reviewable,
+                "line_count": self.line_count,
+                "byte_count": self.byte_count,
                 "script_digest": self.digest,
                 "review_id": self.review_id,
             }),
@@ -265,6 +281,37 @@ mod tests {
             let status = response.status();
             (status, response.json().await.unwrap_or(Value::Null))
         }
+    }
+
+    /// Text that looks like a key is hidden in what the dashboard shows, and a key header with
+    /// no end hides everything after it. A script with hidden text cannot be trusted there.
+    #[tokio::test]
+    async fn a_script_with_hidden_key_text_cannot_be_trusted_from_the_dashboard() {
+        let bench = Bench::start().await;
+        let path = bench.project.join(SCRIPT);
+        std::fs::write(
+            &path,
+            "#!/bin/sh\n# -----BEGIN PRIVATE KEY-----\ntouch ../ran\necho ran\n",
+        )
+        .unwrap();
+        let (status, review) = bench.run(json!({})).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{review}");
+        assert_eq!(review["contents_hidden_text"], true, "{review}");
+        assert_eq!(review["reviewable"], false, "{review}");
+        assert_eq!(review["line_count"], 4, "{review}");
+        assert_eq!(review["byte_count"], bench.bytes().len(), "{review}");
+        let message = review["message"].as_str().unwrap();
+        assert!(message.contains("recode mcp project-trust"), "{message}");
+
+        let (status, body) = bench
+            .run(json!({
+                "acknowledge_untrusted": true,
+                "script_digest": review["script_digest"],
+            }))
+            .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert!(!bench.ran("ran"), "a script with hidden text ran");
+        assert!(!bench.trusted(), "a script with hidden text was trusted");
     }
 
     #[tokio::test]

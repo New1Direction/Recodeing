@@ -89,6 +89,47 @@ pub(crate) fn write_project_file(
     Ok(target)
 }
 
+/// Create the file `relative` under `project` holding `bytes`, only where nothing is there yet,
+/// creating real parent directories. `Ok(true)` when this call created it, so its contents are
+/// `bytes`; `Ok(false)` when a file was already there, which is left alone. A link where the file
+/// would go is refused, and the file is opened with `create_new`, which never follows one.
+pub(crate) fn create_new_project_file(
+    project: &Path,
+    relative: &Path,
+    bytes: &[u8],
+    mode: u32,
+) -> Result<bool, String> {
+    use std::io::Write;
+    normal_components(relative)?;
+    if let Some(parent) = relative.parent().filter(|p| !p.as_os_str().is_empty()) {
+        create_project_dir(project, parent)?;
+    }
+    let target = check_no_symlink(project, relative)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    let mut file = match options.open(&target) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(error) => {
+            return Err(format!(
+                "Could not create `{}`: {error}",
+                relative.display()
+            ));
+        }
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(mode))
+            .map_err(|error| format!("Could not set `{}`'s mode: {error}", relative.display()))?;
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    file.write_all(bytes)
+        .map_err(|error| format!("Could not write `{}`: {error}", relative.display()))?;
+    Ok(true)
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -131,6 +172,33 @@ mod tests {
         assert!(write_project_file(&root, Path::new(".recode/settings.json"), b"{}").is_err());
         assert!(check_no_symlink(&root, Path::new(".recode/settings.json")).is_err());
         assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
+    }
+
+    /// A new file is created only where none exists, so the caller knows the bytes on disk are
+    /// the ones it wrote; an existing file, or a link in its place, is left alone.
+    #[test]
+    fn a_new_file_is_created_only_where_nothing_exists() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_temp, root, outside) = project();
+        let relative = Path::new(".recode/toolbox/tool.sh");
+        let created = create_new_project_file(&root, relative, b"new", 0o755).unwrap();
+        assert!(created);
+        let path = root.join(relative);
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+
+        fs::write(&path, "theirs").unwrap();
+        assert!(!create_new_project_file(&root, relative, b"new", 0o755).unwrap());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "theirs");
+
+        // A dangling link where the file would go is not followed.
+        let dangling = Path::new(".recode/toolbox/linked.sh");
+        symlink(outside.join("made.sh"), root.join(dangling)).unwrap();
+        assert!(create_new_project_file(&root, dangling, b"new", 0o755).is_err());
+        assert!(!outside.join("made.sh").exists());
     }
 
     #[test]

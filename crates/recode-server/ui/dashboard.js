@@ -12100,16 +12100,28 @@ function showToolboxReview(scriptName, review) {
   label.textContent = safe(review.file || scriptName);
   file.append(label);
   host.append(file);
-  if (review.reviewable && typeof review.contents === "string") {
+  if (Number.isFinite(review.line_count) && Number.isFinite(review.byte_count)) {
+    const size = document.createElement("p");
+    const lines = review.line_count === 1 ? "1 line" : `${review.line_count} lines`;
+    const bytes = review.byte_count === 1 ? "1 byte" : `${review.byte_count} bytes`;
+    size.textContent = `${lines}, ${bytes}.`;
+    host.append(size);
+  }
+  // The whole script is shown, not cut to a scrolling box, so nothing below the fold is missed.
+  if (typeof review.contents === "string") {
     const code = document.createElement("pre");
     code.textContent = safe(review.contents);
     host.append(code);
-    if (review.contents_hidden_text) {
-      const hidden = document.createElement("p");
-      hidden.textContent =
-        "Text that looks like a key is hidden above. Trust covers the file exactly as it is on disk.";
-      host.append(hidden);
-    }
+  }
+  if (!review.reviewable) {
+    // Only what is shown in full can be trusted here; the terminal reads the file itself.
+    const why = document.createElement("p");
+    why.textContent = review.contents_hidden_text
+      ? "Part of this script looks like a key and is hidden above, so it cannot be trusted here. Read the file itself, then trust it from the terminal: `recode mcp project-trust inspect`, then `recode mcp project-trust grant --file-review-id ID`."
+      : "This script cannot be shown here, so it cannot be trusted here. Read the file itself, then trust it from the terminal: `recode mcp project-trust inspect`, then `recode mcp project-trust grant --file-review-id ID`.";
+    host.append(why);
+  }
+  if (review.reviewable && typeof review.contents === "string") {
     const actions = document.createElement("div");
     actions.className = "toolbox-actions";
     const trust = document.createElement("button");

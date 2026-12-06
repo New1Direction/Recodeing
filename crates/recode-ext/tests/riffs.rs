@@ -813,3 +813,71 @@ fn a_personal_riff_is_kept_over_a_project_riff_of_the_same_name() {
     assert_eq!(set.masked.len(), 2);
     assert_eq!(set.shadow_notice(), None);
 }
+
+/// A project's riff locations, the riffs in them and their `SKILL.md` files are read only from
+/// inside the project. A link from one project location to another stays allowed, and the
+/// person's own locations may link anywhere.
+#[cfg(unix)]
+#[test]
+fn a_project_riff_linked_outside_the_project_is_refused() {
+    use std::os::unix::fs::symlink;
+    let world = World::new();
+    world.simple("outside/whole/away-root");
+    world.simple("outside/one/away-dir");
+    world.simple("outside/file/away-file");
+    world.simple("outside/mine/linked-mine");
+    world.simple("proj/.claude/skills/shared");
+
+    // The whole `.agents/skills` location is a link out of the project.
+    std::fs::create_dir_all(world.path("proj/.agents")).unwrap();
+    symlink(
+        world.path("outside/whole"),
+        world.path("proj/.agents/skills"),
+    )
+    .unwrap();
+    // One riff directory is a link out.
+    std::fs::create_dir_all(world.path("proj/.recode/riffs")).unwrap();
+    symlink(
+        world.path("outside/one/away-dir"),
+        world.path("proj/.recode/riffs/away-dir"),
+    )
+    .unwrap();
+    // One SKILL.md is a link out.
+    std::fs::create_dir_all(world.path("proj/.recode/riffs/away-file")).unwrap();
+    symlink(
+        world.path("outside/file/away-file/SKILL.md"),
+        world.path("proj/.recode/riffs/away-file/SKILL.md"),
+    )
+    .unwrap();
+    // A link that stays inside the project is fine.
+    symlink(
+        world.path("proj/.claude/skills/shared"),
+        world.path("proj/.recode/riffs/shared-link"),
+    )
+    .unwrap();
+    // The person's own riffs may link anywhere.
+    std::fs::create_dir_all(world.path(USER)).unwrap();
+    symlink(
+        world.path("outside/mine/linked-mine"),
+        world.path(USER).join("linked-mine"),
+    )
+    .unwrap();
+
+    let set = world.discover(&[]);
+    assert_eq!(
+        names(&set),
+        ["linked-mine", "shared"],
+        "{:#?}",
+        set.warnings
+    );
+    assert_eq!(
+        codes(&set.warnings),
+        [
+            "riff_outside_project",
+            "riff_outside_project",
+            "riff_outside_project"
+        ],
+        "{:#?}",
+        set.warnings
+    );
+}

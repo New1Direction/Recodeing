@@ -1191,12 +1191,14 @@ is stored as a `project-file:PATH` entry in the project trust file.
 
 The dashboard's toolbox list (`GET /api/toolbox`) gives each script a `trusted` flag. A run
 (`POST /api/toolbox/run`) of a script that is not trusted runs nothing and returns status 409 with
-`error: "toolbox_untrusted"`, `file`, `contents` (credential-like text hidden), `reviewable`,
-`script_digest` (the SHA-256 of the file) and `review_id`. The dashboard shows the path and
-contents and asks; "Trust and run" sends the run again with `acknowledge_untrusted: true` and the
+`error: "toolbox_untrusted"`, `file`, `contents` (credential-like text hidden),
+`contents_hidden_text`, `reviewable`, `line_count`, `byte_count`, `script_digest` (the SHA-256 of
+the file) and `review_id`. The dashboard shows the path, size and contents and asks; "Trust and run" sends the run again with `acknowledge_untrusted: true` and the
 `script_digest` it was shown, and the server records trust and runs the script only if the file
-still has that digest. A script that is not UTF-8 text, contains a NUL byte or is over 64 KiB is
-not `reviewable`; trust it from the terminal. Other refusals have their own codes:
+still has that digest. A script that is not UTF-8 text, contains a NUL byte, is over 64 KiB or
+has any text hidden is not `reviewable`, and a confirmation for it is refused; trust it from the
+terminal. A trusted script runs from a copy of the checked bytes in a new private temporary
+folder, removed afterwards, with the project as its working directory. Other refusals have their own codes:
 `toolbox_linked` (the script, `.recode` or `.recode/toolbox` is a symbolic link),
 `toolbox_too_large` (over 1 MiB), `tool_not_executable` (no such executable) and
 `toolbox_trust_unchecked` (trust could not be read; the error code is in the message). A starter
@@ -1204,13 +1206,14 @@ script the dashboard writes is trusted as written.
 
 `GET /api/sandbox` lists each preset with `held_back` when a project preset's network access or
 setup commands wait for trust, and `notices` for project presets that were skipped, such as one
-whose id is taken by a built-in preset or one of yours. Starting a held-back preset returns a
+whose id is taken by a built-in preset or one of yours, or one that links outside the project
+(`sandbox_outside_project`). Starting a held-back preset returns a
 `notice`. The terminal UI prints the same notice when it starts such a preset. `vm_exec` never
 runs a project preset's setup commands and says so in its result.
 
 **Limits:** A trusted script runs with your permissions, outside the gate and the booth; trust
-does not cover what it runs or reads. The dashboard checks a script's bytes and then starts it by
-path, so a change made in between is not caught. File trust works on Unix only; elsewhere project
+does not cover what it runs or reads. `$0` is the private copy's path, so a script that looks
+for files next to itself does not find them. File trust works on Unix only; elsewhere project
 toolbox scripts do not run from the dashboard and project presets never get network access or
 setup commands.
 
