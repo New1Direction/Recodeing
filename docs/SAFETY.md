@@ -144,6 +144,35 @@ reached its provider and a command may already have changed files. File operatio
 before exit, and an in-flight outcome can be unknown. No action is automatically retried or
 rolled back. Inspect the workspace and journals before continuing.
 
+## No telemetry
+
+Recodeing sends no analytics, crash reports or update checks. It contacts the model provider you
+choose, and other services only when you use a feature that needs them:
+
+| When you use | It contacts |
+| --- | --- |
+| A conversation, a swarm, a helper, `recode imorb` | The provider and model you set. With `web.search` set to `provider`, that provider runs the web search. |
+| A ChatGPT plan | OpenAI's sign-in service (`auth.openai.com`) and its API. |
+| `/oracle` or `/librarian` in the dashboard | Anthropic, OpenAI or OpenRouter: the first whose key is set in the environment, which may not be the model you picked. |
+| A Claude plan, or the dashboard's Claude Code, Codex and Pi panes | Nothing itself. Those programs run on your machine and make their own connections, under their own settings. |
+| MCP servers | The servers you add, and their sign-in pages for OAuth. |
+| Field, the agent browser | The pages you or the agent open. |
+| Bots on GitHub, `/pr`, opening a pull request from a worktree | GitHub, through the `gh` command. |
+| `git push` or `git fetch`, run by you or the agent | Your remotes. |
+| orbd workspaces and orbs | Docker image registries, the git repository you name, and the hosts you grant an orb. |
+| A pressing (a published page) | When opened, the libraries it loads from the hosts in `crates/recode-press/src/csp.rs` (cdnjs, jsDelivr, unpkg, Tailwind, jQuery, Plotly and Google Fonts). |
+| The Browser OS (the browser version) | Opening a GitHub repository: `api.github.com` and `raw.githubusercontent.com`. A key you paste there: Anthropic, OpenAI or OpenRouter, straight from the browser. A WebGPU model: the WebLLM library from `esm.run` and the weights it downloads. The Linux sandbox: Pyodide from jsDelivr and a disk image from GitHub releases. |
+| `install.sh`, or the npm launcher's first run | GitHub releases, for the binary of that one version. |
+
+`recode setup` looks for a local model server only on `127.0.0.1` ports 11434 and 1234. The
+dashboard served by `recode` allows its page to connect only to itself.
+
+How this was checked: on 5 December 2026 the Rust crates, `orbd`, the dashboard's scripts, the
+Mac app and the npm launcher were searched for HTTP clients, socket connections, programs started
+with a network job (`gh`, `git`, `docker`), URLs and analytics libraries. It is a reading of the
+source, not a capture of network traffic. A program Recodeing starts on your behalf, such as an
+MCP server, a hook or a command the agent runs, can make connections of its own.
+
 ## Limits
 
 No combination of these controls guarantees safety, secrecy, or correctness. The OS sandbox does
