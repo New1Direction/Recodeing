@@ -4,12 +4,33 @@
     {
       "tool_calls": [
         { "name": "read_file", "input": { "path": "a.txt" } },
-        { "name": "read_file", "input": { "path": "b.txt" } },
+        { "name": "read_file", "input": { "path": "b.txt" } }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "name": "patch",
+          "input": {
+            "dry_run": true,
+            "edits": [
+              {"path": "a.txt", "replacements": [
+                {"old_text": "third", "new_text": "3"},
+                {"old_text": "first", "new_text": "one"}
+              ]},
+              {"path": "b.txt", "old_text": "second", "new_text": "two"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "tool_calls": [
         {
           "name": "patch",
           "input": {
             "dry_run": false,
-            "review_id": "0000000000000000000000000000000000000000000000000000000000000000",
+            "review_id": "$review_id",
             "edits": [
               {"path": "a.txt", "replacements": [
                 {"old_text": "third", "new_text": "3"},
