@@ -13,9 +13,9 @@
 
 <br/>
 
-[![The Recodeing Mac app with a finished agent turn, live generative wallpaper, and glass surface materials.](docs/assets/demo.gif)](https://github.com/New1Direction/Recodeing/releases/download/v0.6.0/recodeing-demo.mp4)
+[![The Recodeing Mac app cycling through live wallpapers and looks, plus the Bots, Pressings, and Files & Editor tabs.](docs/assets/demo.gif)](https://github.com/New1Direction/Recodeing/releases/download/v0.9.3/recodeing-demo.mp4)
 
-<sub>The Mac app running the offline demo, with no model calls. Click to watch the 37-second film.</sub>
+<sub>The Mac app showing 12 looks, 24 live wallpapers, Bots, Pressings, and Files & Editor. Click to watch the 25-second film.</sub>
 
 </div>
 
