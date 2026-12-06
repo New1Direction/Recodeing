@@ -75,14 +75,14 @@ fn codes(set: &PresetSet) -> Vec<&'static str> {
 // ---------------------------------------------------------------------------------------------
 
 #[test]
-fn project_presets_win_over_user_presets() {
+fn a_personal_preset_is_kept_over_a_project_preset_of_the_same_name() {
     let world = World::new();
     world.file(
         &format!("{PROJECT}/review.md"),
         "Project review of $ARGUMENTS\n",
     );
     world.file(&format!("{PROJECT}/build.md"), "Build it.\n");
-    world.file(&format!("{USER}/review.md"), "User review.\n");
+    world.file(&format!("{USER}/review.md"), "User review of $ARGUMENTS\n");
     world.file(
         &format!("{USER}/standup.md"),
         "What changed since yesterday?\n",
@@ -91,8 +91,8 @@ fn project_presets_win_over_user_presets() {
     assert_eq!(
         presets::roots(&world.dirs, Some(&world.project)),
         [
-            (PresetSource::Project, world.path(PROJECT)),
-            (PresetSource::User, world.path(USER))
+            (PresetSource::User, world.path(USER)),
+            (PresetSource::Project, world.path(PROJECT))
         ]
     );
 
@@ -103,37 +103,50 @@ fn project_presets_win_over_user_presets() {
         ["build", "review", "standup"],
         "sorted by name"
     );
+    // A project cannot change what one of the person's own presets sends.
     let review = set.get("review").unwrap();
-    assert_eq!(review.source, PresetSource::Project);
-    assert_eq!(review.path, world.path(&format!("{PROJECT}/review.md")));
-    assert_eq!(review.body, "Project review of $ARGUMENTS");
+    assert_eq!(review.source, PresetSource::User);
+    assert_eq!(review.path, world.path(&format!("{USER}/review.md")));
+    assert_eq!(review.body, "User review of $ARGUMENTS");
     assert_eq!(set.get("standup").unwrap().source, PresetSource::User);
     assert_eq!(set.get("build").unwrap().source, PresetSource::Project);
 
     assert_eq!(set.masked.len(), 1);
     assert_eq!(set.masked[0].name, "review");
-    assert_eq!(
-        set.masked[0].kept,
-        world.path(&format!("{PROJECT}/review.md"))
-    );
+    assert_eq!(set.masked[0].kept, world.path(&format!("{USER}/review.md")));
     assert_eq!(
         set.masked[0].hidden,
-        world.path(&format!("{USER}/review.md"))
+        world.path(&format!("{PROJECT}/review.md"))
     );
 
     assert_eq!(
+        set.shadow_notice().as_deref(),
+        Some(
+            "Kept your own preset for review: this project's preset with the same name was not loaded."
+        )
+    );
+    assert_eq!(
         set.expand("review", "the auth change").unwrap(),
-        "Project review of the auth change"
+        "User review of the auth change"
     );
     assert_eq!(
         set.expand("standup", "").unwrap(),
         "What changed since yesterday?"
     );
 
+    // Without a personal preset of that name, the project's one is used.
+    std::fs::remove_file(world.path(&format!("{USER}/review.md"))).unwrap();
+    let project_only = world.discover();
+    assert_eq!(
+        project_only.get("review").unwrap().source,
+        PresetSource::Project
+    );
+    assert!(project_only.masked.is_empty());
+    assert_eq!(project_only.shadow_notice(), None);
+
     // Without a project only the user's presets exist.
     let user_only = presets::discover(&world.dirs, None);
-    assert_eq!(names(&user_only), ["review", "standup"]);
-    assert_eq!(user_only.get("review").unwrap().body, "User review.");
+    assert_eq!(names(&user_only), ["standup"]);
     assert!(user_only.masked.is_empty());
     assert_eq!(PresetSource::Project.as_str(), "project");
     assert_eq!(PresetSource::User.as_str(), "user");
