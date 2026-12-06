@@ -316,7 +316,8 @@ test('F14: interactive PTY TUI renders tool call and diff status and completes t
   }
 });
 
-test('F14: interactive PTY TUI handles permission prompt (--gate ask) via keyboard selection', async () => {
+// Runs under the real defaults (gate ask, booth required): this test is about the question.
+test('F14: interactive PTY TUI handles permission prompt (default ask gate) via keyboard selection', async () => {
   const recodeBin = await resolveRecodeBin();
   const sandbox = createSandbox({ name: 'f14-t1-gate-ask' });
 
@@ -344,8 +345,9 @@ test('F14: interactive PTY TUI handles permission prompt (--gate ask) via keyboa
   try {
     pty = await spawnPty(
       recodeBin,
-      ['--no-save', '--gate', 'ask', '--provider', 'anthropic', '--model', 'claude-sonnet-5-5'],
+      ['--no-save', '--provider', 'anthropic', '--model', 'claude-sonnet-5-5'],
       {
+        realDefaults: true,
         cwd: sandbox.projectDir,
         env: {
           ...sandbox.env,
