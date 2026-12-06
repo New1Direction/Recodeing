@@ -46,8 +46,10 @@ add_to_search_list() {
 # Decodes base64 from the variable named $1 into the file $2, readable only by this user.
 decode_to() {
   local name="$1" file="$2"
+  # macOS base64 accepts bad input without an error, so the alphabet is checked first.
+  [[ "${!name}" =~ ^[A-Za-z0-9+/=[:space:]]+$ ]] || die "$name is not base64"
   (umask 077 && printf '%s' "${!name}" | base64 --decode >"$file") ||
-    die "$name is not valid base64"
+    die "$name could not be decoded"
   [[ -s "$file" ]] || die "$name decodes to nothing"
 }
 
@@ -106,13 +108,14 @@ create() {
 }
 
 delete() {
+  local deleted=1
   if [[ -f "$KEYCHAIN" ]]; then
-    security delete-keychain "$KEYCHAIN" || die "could not delete the signing keychain"
-    echo "Deleted the signing keychain."
-  else
-    echo "There was no signing keychain to delete."
+    security delete-keychain "$KEYCHAIN" || deleted=0
   fi
+  # The key files go even when the keychain could not be deleted.
   rm -rf "${DIR:?}"
+  [[ "$deleted" == 1 ]] || die "could not delete the signing keychain; the key files are deleted"
+  echo "Deleted the signing keychain and the key files."
 }
 
 case "${1:-}" in
