@@ -5,15 +5,15 @@ application healthy and bring me fixes to review". You talk to it in one convers
 survives restarts. It plans work, hands bounded tasks to isolated workers, checks their evidence,
 and asks you when a decision or approval is needed.
 
-Bots are behind a flag. Start the dashboard with `RECODE_BOTS=1 recode dashboard` to see them.
-Without the flag no bot table is opened, no route answers and nothing in the sidebar changes.
+Bots are on by default in live dashboard sessions (and off in `--demo` / `--mock` runs). Set
+`RECODE_BOTS=0` (or `bots=off` in `launch.conf`) to disable them; when off, no bot table is
+opened, no route answers, and the sidebar button stays hidden.
 
 ## Using a bot
 
-1. Start the dashboard with `RECODE_BOTS=1 recode dashboard --project PATH` (or
-   `RECODE_BOTS=1 recode desktop`). In the Mac app, add `bots=on` to
-   `~/Library/Application Support/Recodeing/launch.conf` and reopen the app. A **Bots** button
-   appears in the sidebar. Its badge counts what waits for you across every bot.
+1. Open the **Recodeing** Mac app (on a project) or run `recode dashboard --project PATH`
+   (or `recode desktop --project PATH`). A **Bots** button appears in the sidebar. Its badge
+   counts what waits for you across every bot.
 2. **Start one by typing.** With no bot selected, the message box works as it does in Chat: your
    first message starts a bot for the dashboard's project, named from its opening words, with the
    dashboard's provider and model, and the message becomes its first instruction. Or use
@@ -179,8 +179,9 @@ request, once with a plain worktree and once inside the sandbox jail.
 
 ## Turning bots off and rolling back
 
-- **Off:** start the dashboard without `RECODE_BOTS=1`. The controller does not start, no bots
-  route answers and the sidebar button stays hidden. Bots and their data are kept for next time.
+- **Off:** start the dashboard with `RECODE_BOTS=0` (or set `bots=off` in the Mac app's
+  `launch.conf`). The controller does not start, no bots route answers and the sidebar button
+  stays hidden. Bots and their data are kept for next time.
 - **Rollback:** nothing outside `<data>/bots/` changes, so going back to a build without bots needs
   no migration. To remove bots completely, delete `<data>/bots/` (the database, worktrees and logs)
   and the local `recode-bot/*` branches in each project (`git branch --list 'recode-bot/*'`).

@@ -233,7 +233,7 @@ pub enum DashboardError {
     /// The local listener could not be started or served.
     #[error("dashboard listener failed: {0}")]
     Listener(#[source] std::io::Error),
-    /// `RECODE_BOTS=1` was set but bots could not start.
+    /// Bots could not start (set `RECODE_BOTS=0` to disable them).
     #[error("bots could not start: {0}")]
     Bots(String),
 }
@@ -288,7 +288,7 @@ pub(crate) struct Shared {
     pub(crate) chatgpt: Arc<chatgpt_api::ChatGptManager>,
     pub(crate) claude_agent: Arc<claude_agent_api::ClaudeAgentManager>,
     pub(crate) trace_vault: Arc<trace_vault_api::TraceVaultManager>,
-    /// Present only when the dashboard started with `RECODE_BOTS=1`.
+    /// Present in live sessions unless disabled with `RECODE_BOTS=0`.
     pub(crate) bots: Option<Arc<bots_api::BotsRuntime>>,
     /// The Climb panel's `uphill` run, one at a time.
     pub(crate) uphill_runs: uphill_run::UphillRuns,
@@ -355,9 +355,11 @@ impl Dashboard {
         };
         let initial_project = config.project.clone();
         let initial_perm = permissions_api::PermissionState::from_intro_gate(&config.intro.gate);
+        let live_session = config.intro.mode == "live";
         let bots = bots_api::BotsRuntime::from_env(
             recode_core::paths::Dirs::from_env().ok().map(|d| d.data),
             config.executable.clone(),
+            live_session,
         )
         .map_err(DashboardError::Bots)?;
         let state = Arc::new(Shared {

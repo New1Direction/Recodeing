@@ -1,6 +1,6 @@
 "use strict";
 // Bots view: the bot list, the persistent chat and the host for the side panels
-// (bots-panels.js). It shows only when the dashboard started with RECODE_BOTS=1.
+// (bots-panels.js). Active in live sessions unless disabled with RECODE_BOTS=0.
 (() => {
   const TICK_MS = 1500;
   const SIDE_EVERY_TICKS = 3;
@@ -832,7 +832,7 @@
     if (!s.status) await refreshStatus();
     if (!s.status?.enabled) {
       const off = make("div", "bots-empty");
-      off.append(make("h3", null, "Bots are off"), make("div", null, s.status?.message || "Start Recodeing with RECODE_BOTS=1 to use them."));
+      off.append(make("h3", null, "Bots are off"), make("div", null, s.status?.message || "Start a live session without RECODE_BOTS=0 to use them."));
       s.panel.replaceChildren(off);
       s.built = false;
       return;

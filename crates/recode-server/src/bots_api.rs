@@ -1,5 +1,6 @@
-//! Bots: HTTP API and the controller thread. Present only when the dashboard starts with
-//! `RECODE_BOTS=1`; otherwise no bots database is opened and every route answers 404.
+//! Bots: HTTP API and the controller thread. Enabled by default in live dashboard sessions
+//! (and off in `--demo` / `--mock` runs or when `RECODE_BOTS=0`); when off, no bots database is
+//! opened and every route answers 404.
 
 use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::body::Bytes;
@@ -21,11 +22,15 @@ use std::time::Duration;
 
 pub(crate) const MAX_BODY: usize = 64 * 1024;
 const TICK: Duration = Duration::from_secs(1);
-const OFF: &str = "Bots are off. Start Recodeing with RECODE_BOTS=1 to use them.";
+const OFF: &str = "Bots are off (RECODE_BOTS=0 or offline demo). Start a live session without RECODE_BOTS=0 to use them.";
 
-/// Whether the flag is on.
-pub(crate) fn flag_on() -> bool {
-    std::env::var("RECODE_BOTS").is_ok_and(|v| v.trim() == "1")
+/// Whether bots are enabled given an optional `RECODE_BOTS` env value and whether this is a live session.
+pub(crate) fn enabled_for(env_value: Option<&str>, live_session: bool) -> bool {
+    match env_value.map(str::trim) {
+        Some("0") | Some("off") | Some("false") => false,
+        Some("1") | Some("on") | Some("true") => true,
+        _ => live_session,
+    }
 }
 
 /// Where bots live and how they run.
@@ -37,16 +42,21 @@ pub(crate) struct BotsRuntime {
 }
 
 impl BotsRuntime {
-    /// Prepare bots when the flag is on. The database is created and migrated now, so a problem
-    /// shows up at start rather than on the first click.
+    /// Prepare bots when enabled (`RECODE_BOTS` override or default-on in live sessions). The
+    /// database is created and migrated now, so a problem shows up at start rather than on the
+    /// first click.
     pub(crate) fn from_env(
         data: Option<PathBuf>,
         agent_bin: PathBuf,
+        live_session: bool,
     ) -> Result<Option<Arc<Self>>, String> {
-        if !flag_on() {
+        let env_val = std::env::var("RECODE_BOTS").ok();
+        if !enabled_for(env_val.as_deref(), live_session) {
             return Ok(None);
         }
-        let data = data.ok_or("RECODE_BOTS=1 needs a data folder (set RECODE_HOME or HOME)")?;
+        let data = data.ok_or(
+            "Bots need a data folder (set RECODE_HOME or HOME), or pass RECODE_BOTS=0 to disable them",
+        )?;
         Self::at(data.join("bots"), agent_bin).map(Some)
     }
 

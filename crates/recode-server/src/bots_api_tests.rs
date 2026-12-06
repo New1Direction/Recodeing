@@ -251,3 +251,14 @@ async fn webhook_needs_a_valid_signature_and_dedupes() {
     assert_eq!(dup["delivery"], "duplicate");
     api.server.abort();
 }
+
+#[test]
+fn bots_default_on_for_live_sessions_and_off_for_demo_or_explicit_opt_out() {
+    assert!(super::enabled_for(None, true));
+    assert!(!super::enabled_for(None, false));
+    assert!(!super::enabled_for(Some("0"), true));
+    assert!(!super::enabled_for(Some("off"), true));
+    assert!(!super::enabled_for(Some("false"), true));
+    assert!(super::enabled_for(Some("1"), false));
+    assert!(super::enabled_for(Some("on"), false));
+}

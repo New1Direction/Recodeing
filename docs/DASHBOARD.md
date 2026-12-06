@@ -91,8 +91,9 @@ window instead).
 
 The active project and model are saved in
 `~/Library/Application Support/Recodeing/launch.conf` (`project=`, `provider=`, `model=`). Until
-a project is chosen, the offline demo opens. `bots=on` turns on [Bots](BOTS.md) for that project and
-`bots=off` keeps them off; any other value is noted in the log and changes nothing. `ui_dir=` turns on [live UI](#change-the-page-while-you-use-it-live-ui), and
+a project is chosen, the offline demo opens. [Bots](BOTS.md) are on by default for live projects;
+set `bots=off` to keep them off (`bots=on` keeps them on), and any other value is noted in the log
+and changes nothing. `ui_dir=` turns on [live UI](#change-the-page-while-you-use-it-live-ui), and
 **View › Reload Page** (⌘R) reloads the page. Output goes to `~/Library/Logs/Recodeing.log`, which only you
 can read; the private session link is never written there. Links to other sites, including the
 ChatGPT sign-in, open in your default browser.

@@ -20,7 +20,7 @@ team and leaves the decision to apply a proposal with you.
 | Follow a task through the swarm | [Swarm guide](SWARM_GUIDE.md) |
 | Follow a normal agent live or start it from an editor | [Live dashboard and editor launchers](DASHBOARD.md) |
 | Use Recodeing as the agent inside Zed or T3 Code | [ACP agent](ACP.md) |
-| Keep a persistent coding bot on one project (behind `RECODE_BOTS=1`) | [Bots](BOTS.md) |
+| Keep a persistent coding bot on one project | [Bots](BOTS.md) |
 | Publish pages from any agent, keep every version, and browse them in a gallery | [Pressings](PRESSINGS.md) |
 | Use a Claude plan instead of an API key | [Use a Claude plan](CLAUDE_AGENT.md) |
 | Use a ChatGPT plan instead of an API key | [Use a ChatGPT plan](CHATGPT_PLAN.md) |

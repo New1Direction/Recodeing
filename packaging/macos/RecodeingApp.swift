@@ -28,7 +28,7 @@ private let confTemplate = """
     # project   the folder to work in
     # provider  anthropic, claude-agent, chatgpt, openai, gemini, openrouter or local
     # model     a model id your account can use
-    # bots      on or off. On shows Bots: agents that keep working on the project. Off by default.
+    # bots      on or off. On by default. Set bots=off to disable Bots.
     # ui_dir    live UI: a checkout's crates/recode-server/ui folder. The page is read from it on
     #           every load, so an edit to the page shows on View > Reload Page (Cmd-R) with no
     #           rebuild. Leave it out for the page built into the app.
@@ -38,7 +38,7 @@ private let confTemplate = """
     # project=/Users/you/code/my-app
     # provider=anthropic
     # model=
-    # bots=off
+    # bots=on
     # ui_dir=
 
     """
@@ -134,7 +134,7 @@ struct Launch {
         switch values["bots"] {
         case nil: break
         case "on": launch.environment["RECODE_BOTS"] = "1"
-        case "off": launch.environment["RECODE_BOTS"] = .some(nil)
+        case "off": launch.environment["RECODE_BOTS"] = "0"
         case let other?:
             launch.notes.append("launch.conf: bots must be on or off, not \"\(other)\"; bots were left as they were")
         }
@@ -637,7 +637,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         for note in launch.notes {
             writeLog("\(stamp) \(note)\n")
         }
-        if env["RECODE_BOTS"] == "1" {
+        if env["RECODE_BOTS"] == "0" {
+            writeLog("\(stamp) bots: off\n")
+        } else if !launch.arguments.contains("--demo") {
             writeLog("\(stamp) bots: on\n")
         }
         if let uiDir = env["RECODE_UI_DIR"] {
