@@ -117,9 +117,26 @@ import readline from "node:readline";
 import path from "node:path";
 
 let vm = null;
+let shuttingDown = false;
 
 function respond(obj) {
   process.stdout.write(JSON.stringify(obj) + "\n");
+}
+
+async function shutdown(code = 0) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  const forceTimer = setTimeout(() => process.exit(code), 1500);
+  forceTimer.unref();
+  try {
+    if (vm && typeof vm.stop === "function") {
+      await vm.stop();
+    }
+  } catch {
+    // Best-effort cleanup during exit.
+  }
+  vm = null;
+  process.exit(code);
 }
 
 function cap(str, limit = 65536) {
@@ -234,13 +251,26 @@ rl.on("line", async (line) => {
       }
       vm = null;
       respond({ ok: true, id: req.id, stopped: true });
-      process.exit(0);
+      void shutdown(0);
     } else {
       respond({ ok: false, id: req.id, error: `Unknown op: ${req.op}` });
     }
   } catch (err) {
     respond({ ok: false, id: req.id, error: String(err?.message || err) });
   }
+});
+
+rl.on("close", () => {
+  void shutdown(0);
+});
+process.stdin.on("end", () => {
+  void shutdown(0);
+});
+process.on("SIGTERM", () => {
+  void shutdown(0);
+});
+process.on("SIGINT", () => {
+  void shutdown(0);
 });
 "#;
 
@@ -292,8 +322,11 @@ struct WorkerProcess {
 
 impl Drop for WorkerProcess {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.running = false;
+        if matches!(self.child.try_wait(), Ok(None)) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
     }
 }
 
@@ -1265,5 +1298,48 @@ rl.on("line", (line) => {
         assert_eq!(merr.kind(), std::io::ErrorKind::Unsupported);
         let uerr = recode_ffi::unmount_overlayfs(&b).unwrap_err();
         assert_eq!(uerr.kind(), std::io::ErrorKind::Unsupported);
+    }
+
+    #[test]
+    fn worker_js_handles_stdin_close_and_signals() {
+        assert!(WORKER_JS.contains(r#"rl.on("close""#));
+        assert!(WORKER_JS.contains(r#"process.stdin.on("end""#));
+        assert!(WORKER_JS.contains("SIGTERM"));
+        assert!(WORKER_JS.contains("SIGINT"));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn dropping_worker_process_terminates_child() {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "sleep 30"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let worker = WorkerProcess {
+            child,
+            stdin,
+            stdout: BufReader::new(stdout),
+            next_id: 1,
+            running: true,
+        };
+        drop(worker);
+
+        let alive = Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success();
+        assert!(
+            !alive,
+            "worker child pid {pid} should be terminated on Drop"
+        );
     }
 }

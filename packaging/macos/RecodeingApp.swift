@@ -45,6 +45,36 @@ private let confTemplate = """
 private let backgroundColor = NSColor(red: 0.043, green: 0.047, blue: 0.063, alpha: 1)
 private let linkPattern = try! NSRegularExpression(  // A fixed pattern; it cannot fail to compile.
     pattern: "http://127\\.0\\.0\\.1:[0-9]+/#[0-9a-f]{64}")
+private let recentProjectsKey = "RecodeingRecentProjects"
+private let maxRecentProjects = 10
+
+private func loadRecentProjects() -> [URL] {
+    let paths = UserDefaults.standard.stringArray(forKey: recentProjectsKey) ?? []
+    let fm = FileManager.default
+    var out: [URL] = []
+    for path in paths {
+        var isDir: ObjCBool = false
+        if fm.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue {
+            out.append(URL(fileURLWithPath: path))
+        }
+    }
+    return out
+}
+
+private func recordRecentProject(_ url: URL) {
+    let standardized = url.standardizedFileURL.path
+    var paths = (UserDefaults.standard.stringArray(forKey: recentProjectsKey) ?? [])
+        .filter { $0 != standardized }
+    paths.insert(standardized, at: 0)
+    if paths.count > maxRecentProjects {
+        paths = Array(paths.prefix(maxRecentProjects))
+    }
+    UserDefaults.standard.set(paths, forKey: recentProjectsKey)
+}
+
+private func clearRecentProjects() {
+    UserDefaults.standard.removeObject(forKey: recentProjectsKey)
+}
 
 /// What to start, read from launch.conf as plain text. Nothing in the file is executed.
 struct Launch {
@@ -110,6 +140,75 @@ struct Launch {
         }
         return launch
     }
+
+    static func defaultModel(for provider: String) -> String {
+        switch provider {
+        case "openai": return "gpt-6-sol"
+        case "gemini": return "gemini-4-hydrogen"
+        case "claude-agent": return "sonnet"
+        default: return "claude-sonnet-5-5"
+        }
+    }
+
+    /// Updates `project=` in launch.conf (and sets a default provider/model if missing)
+    /// while preserving comments and other keys.
+    static func writeProject(_ directory: URL) {
+        let conf = supportURL.appendingPathComponent("launch.conf")
+        try? FileManager.default.createDirectory(at: supportURL, withIntermediateDirectories: true)
+        if !FileManager.default.fileExists(atPath: conf.path) {
+            try? confTemplate.write(to: conf, atomically: true, encoding: .utf8)
+        }
+        let existing = (try? String(contentsOf: conf, encoding: .utf8)) ?? confTemplate
+        var lines = existing.components(separatedBy: .newlines)
+        var values: [String: String] = [:]
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.hasPrefix("#"), let equals = trimmed.firstIndex(of: "=") else { continue }
+            let name = String(trimmed[..<equals]).trimmingCharacters(in: .whitespaces)
+            let value = String(trimmed[trimmed.index(after: equals)...])
+                .trimmingCharacters(in: .whitespaces)
+            values[name] = value
+        }
+
+        let needsModel = (values["model"] ?? "").isEmpty
+        let resolvedProvider: String = {
+            if let existingProvider = values["provider"], allowedProviders.contains(existingProvider) {
+                return existingProvider
+            }
+            return "anthropic"
+        }()
+
+        var updates: [String: String] = ["project": directory.path]
+        if needsModel {
+            if values["provider"] == nil || !allowedProviders.contains(values["provider"] ?? "") {
+                updates["provider"] = resolvedProvider
+            }
+            updates["model"] = defaultModel(for: resolvedProvider)
+        }
+
+        var replaced = Set<String>()
+        for i in lines.indices {
+            let trimmed = lines[i].trimmingCharacters(in: .whitespaces)
+            guard !trimmed.hasPrefix("#"), let equals = trimmed.firstIndex(of: "=") else { continue }
+            let name = String(trimmed[..<equals]).trimmingCharacters(in: .whitespaces)
+            if let newValue = updates[name], !replaced.contains(name) {
+                lines[i] = "\(name)=\(newValue)"
+                replaced.insert(name)
+            }
+        }
+        for key in ["project", "provider", "model"] {
+            if let newValue = updates[key], !replaced.contains(key) {
+                if let last = lines.last, last.isEmpty {
+                    lines.insert("\(key)=\(newValue)", at: lines.count - 1)
+                } else {
+                    lines.append("\(key)=\(newValue)")
+                }
+            }
+        }
+
+        let updated = lines.joined(separator: "\n")
+        try? updated.write(to: conf, atomically: true, encoding: .utf8)
+    }
 }
 
 /// Runs in the page before anything else. It tells the page it is inside the Mac app, so the
@@ -142,21 +241,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     private var window: NSWindow!
     private var webView: WKWebView!
     private var status: NSTextField!
+    private var recentMenu: NSMenu!
     private var server: Process?
+    private var serverGeneration = 0
     private var origin: String?
     private var pending = Data()
     private var isQuitting = false
+    private var isRestarting = false
+    private var pendingLaunchProject: URL?
     private var minimizeAfterFullScreen = false
     private var log: FileHandle?
 
     // MARK: Start
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let dir = pendingLaunchProject {
+            pendingLaunchProject = nil
+            Launch.writeProject(dir)
+            recordRecentProject(dir)
+        }
         buildMenu()
         buildWindow()
         openLog()
         startServer()
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func application(_ sender: NSApplication, open urls: [URL]) {
+        let fm = FileManager.default
+        guard let dir = urls.first(where: {
+            var isDir: ObjCBool = false
+            return fm.fileExists(atPath: $0.path, isDirectory: &isDir) && isDir.boolValue
+        }) else { return }
+
+        if window == nil {
+            pendingLaunchProject = dir
+        } else {
+            switchProject(to: dir)
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -243,6 +366,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         appItem.submenu = appMenu
         main.addItem(appItem)
 
+        let fileItem = NSMenuItem()
+        let fileMenu = NSMenu(title: "File")
+        fileMenu.addItem(
+            withTitle: "Open Project…", action: #selector(openProjectPanel(_:)),
+            keyEquivalent: "o")
+        let recentItem = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
+        recentMenu = NSMenu(title: "Open Recent")
+        recentItem.submenu = recentMenu
+        fileMenu.addItem(recentItem)
+        rebuildRecentMenu()
+        fileItem.submenu = fileMenu
+        main.addItem(fileItem)
+
         // Without an Edit menu, copy, paste and undo do nothing inside the page.
         let editItem = NSMenuItem()
         let editMenu = NSMenu(title: "Edit")
@@ -295,6 +431,81 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     @objc private func zoomIn(_ sender: Any?) { webView.pageZoom = min(webView.pageZoom + 0.1, 2) }
     @objc private func zoomOut(_ sender: Any?) {
         webView.pageZoom = max(webView.pageZoom - 0.1, 0.6)
+    }
+
+    @objc private func openProjectPanel(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Open"
+        panel.message = "Choose a project folder to open in Recodeing"
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            self?.switchProject(to: url)
+        }
+    }
+
+    @objc private func openRecentProject(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        switchProject(to: url)
+    }
+
+    @objc private func clearRecentProjectsMenu(_ sender: Any?) {
+        clearRecentProjects()
+        rebuildRecentMenu()
+    }
+
+    private func rebuildRecentMenu() {
+        guard let recentMenu else { return }
+        recentMenu.removeAllItems()
+        let projects = loadRecentProjects()
+        if projects.isEmpty {
+            let empty = NSMenuItem(title: "No Recent Projects", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            recentMenu.addItem(empty)
+            return
+        }
+        for url in projects {
+            let item = NSMenuItem(
+                title: "\(url.lastPathComponent) — \(url.path)",
+                action: #selector(openRecentProject(_:)),
+                keyEquivalent: "")
+            item.representedObject = url
+            recentMenu.addItem(item)
+        }
+        recentMenu.addItem(.separator())
+        recentMenu.addItem(
+            withTitle: "Clear Menu", action: #selector(clearRecentProjectsMenu(_:)),
+            keyEquivalent: "")
+    }
+
+    private func switchProject(to directory: URL) {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDir),
+            isDir.boolValue
+        else { return }
+
+        Launch.writeProject(directory)
+        recordRecentProject(directory)
+        rebuildRecentMenu()
+
+        isRestarting = true
+        serverGeneration += 1
+        if let old = server {
+            old.terminationHandler = nil
+            if old.isRunning { old.terminate() }
+            server = nil
+        }
+        origin = nil
+        pending = Data()
+        let name = directory.lastPathComponent
+        window.title = "Recodeing — \(name)"
+        webView.isHidden = true
+        status.stringValue = "Opening \(name)…"
+        status.isHidden = false
+        isRestarting = false
+        startServer()
     }
 
     // MARK: Server
@@ -388,6 +599,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             return
         }
         let launch = Launch.read()
+        if launch.arguments.contains("--demo") {
+            window.title = "Recodeing — Demo"
+        } else {
+            window.title = "Recodeing — \(launch.directory.lastPathComponent)"
+            recordRecentProject(launch.directory)
+            rebuildRecentMenu()
+        }
+        serverGeneration += 1
+        let gen = serverGeneration
         let process = Process()
         process.executableURL = binary
         process.arguments = launch.arguments
@@ -401,10 +621,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             guard !data.isEmpty else { return }
-            DispatchQueue.main.async { self?.received(data) }
+            DispatchQueue.main.async {
+                guard let self, self.serverGeneration == gen else { return }
+                self.received(data)
+            }
         }
         process.terminationHandler = { [weak self] finished in
-            DispatchQueue.main.async { self?.serverStopped(status: finished.terminationStatus) }
+            DispatchQueue.main.async {
+                guard let self, self.serverGeneration == gen else { return }
+                self.serverStopped(status: finished.terminationStatus)
+            }
         }
         let stamp = ISO8601DateFormatter().string(from: Date())
         writeLog("\(stamp) starting: recode \(launch.arguments.joined(separator: " "))\n")
@@ -451,7 +677,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
 
     private func serverStopped(status code: Int32) {
         server = nil
-        guard !isQuitting else { return }
+        guard !isQuitting && !isRestarting else { return }
         show(
             problem:
                 "Recodeing stopped (code \(code)). The reason is at the end of ~/Library/Logs/Recodeing.log. Quit and open the app again to start a new session."

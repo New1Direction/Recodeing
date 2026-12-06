@@ -60,7 +60,7 @@ recode          # or start right in your terminal
 
 Want to look around with no model first? Run `recode desktop --demo` (or `recode dashboard --demo`), or [try the browser version](https://new1direction.github.io/Recodeing/app/) with a sample project and nothing to install.
 
-The Mac app opens the same demo until you give it a project and a model; see [the Mac app](docs/DASHBOARD.md#the-mac-app). The copy the install command puts in `~/Applications` opens without a macOS warning. The app is not notarized by Apple, so a copy you download from the Releases page in a browser is blocked the first time: try to open it, then choose **Open Anyway** in System Settings, Privacy & Security.
+The Mac app opens the same demo until you pick a project with **File › Open Project…** (`⌘O`), drag a folder onto its Dock icon, or run `recode open --project /path/to/repo`; see [the Mac app](docs/DASHBOARD.md#the-mac-app). The copy the install command puts in `~/Applications` opens without a macOS warning. The app is not notarized by Apple, so a copy you download from the Releases page in a browser is blocked the first time: try to open it, then choose **Open Anyway** in System Settings, Privacy & Security.
 
 New here? [Try it in five minutes](docs/TRY_IT.md): the demo, a model, one real task, then a one-minute [feedback form](https://github.com/New1Direction/Recodeing/issues/new?template=first-run.yml).
 
@@ -97,9 +97,10 @@ The Mac app is built with `scripts/build-macos-app.sh`; see [the Mac app](docs/D
 
 ```sh
 recode setup     # connect a provider or detect local models (Ollama / LM Studio)
-recode open      # open the Recodeing desktop app
+recode open      # open the Recodeing desktop app (or `recode open --project .`)
 recode           # or start the terminal UI in the current project
 recode --doctor  # check versions, credentials, and sandbox readiness
+recode update    # update both the `recode` CLI and Recodeing.app together
 ```
 
 <details>

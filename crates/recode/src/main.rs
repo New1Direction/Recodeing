@@ -408,6 +408,15 @@ enum Command {
         #[arg(long)]
         check: bool,
     },
+    /// Update the `recode` CLI and (on macOS) Recodeing.app using the official SHA-256 verified installer.
+    Update {
+        /// Install a specific release tag (for example `v0.9.2`) instead of the latest release.
+        #[arg(long)]
+        version: Option<String>,
+        /// Print current versions and the update command without downloading or modifying anything.
+        #[arg(long)]
+        check: bool,
+    },
     /// Plan and control an explicitly configured ImOrb swarm.
     Imorb {
         #[command(subcommand)]
@@ -956,8 +965,7 @@ async fn run_cli() -> Result<()> {
                 };
                 if desktop_window && cfg!(target_os = "macos") {
                     let home = std::env::var_os("HOME").map(PathBuf::from);
-                    let has_session_overrides = project.is_some()
-                        || provider.is_some()
+                    let has_session_overrides = provider.is_some()
                         || model.is_some()
                         || mock.is_some()
                         || demo
@@ -969,9 +977,23 @@ async fn run_cli() -> Result<()> {
                             browser_window,
                             has_session_overrides,
                         ) {
-                            let status = std::process::Command::new("open")
-                                .arg("-a")
-                                .arg(&app_path)
+                            let target_project = if let Some(proj) = &project {
+                                let canonical = proj
+                                    .canonicalize()
+                                    .context("cannot open dashboard project")?;
+                                if !canonical.is_dir() {
+                                    bail!("the dashboard project must be a directory");
+                                }
+                                Some(canonical)
+                            } else {
+                                None
+                            };
+                            let mut open_cmd = std::process::Command::new("open");
+                            open_cmd.arg("-a").arg(&app_path);
+                            if let Some(proj) = &target_project {
+                                open_cmd.arg(proj);
+                            }
+                            let status = open_cmd
                                 .status()
                                 .with_context(|| format!("cannot open {}", app_path.display()))?;
                             if !status.success() {
@@ -981,17 +1003,25 @@ async fn run_cli() -> Result<()> {
                                     status
                                 );
                             }
-                            println!(
-                                "Opened Recodeing ({}).",
-                                terminal_safe(&app_path.display().to_string())
-                            );
+                            if let Some(proj) = &target_project {
+                                println!(
+                                    "Opened Recodeing ({}) for {}.",
+                                    terminal_safe(&app_path.display().to_string()),
+                                    terminal_safe(&proj.display().to_string())
+                                );
+                            } else {
+                                println!(
+                                    "Opened Recodeing ({}).",
+                                    terminal_safe(&app_path.display().to_string())
+                                );
+                            }
                             println!(
                                 "Use `recode desktop --browser-window` to open a separate browser window instead."
                             );
                             return Ok(());
                         } else if !browser_window {
                             eprintln!(
-                                "Note: Recodeing.app is installed at {}. Opening a separate browser window for these options; run `recode open` with no flags to focus the Mac app.",
+                                "Note: Recodeing.app is installed at {}. Opening a separate browser window for these options; run `recode open` with no flags (or with `--project <dir>`) to focus the Mac app.",
                                 terminal_safe(&app_path.display().to_string())
                             );
                         }
@@ -1002,7 +1032,7 @@ async fn run_cli() -> Result<()> {
                     model = match std::env::var("RECODE_MODEL") {
                         Ok(value) if !value.trim().is_empty() => Some(value),
                         Ok(_) | Err(std::env::VarError::NotPresent) => {
-                            bail!("dashboard requires --model, RECODE_MODEL, or --mock")
+                            Some(resolve_model(None, provider, false)?)
                         }
                         Err(std::env::VarError::NotUnicode(_)) => {
                             bail!("RECODE_MODEL must be UTF-8")
@@ -1249,6 +1279,7 @@ async fn run_cli() -> Result<()> {
             Command::Press { action } => press::run(action).await,
             Command::Skills { action } => skill_review::run(action).await,
             Command::Setup { check } => run_setup(check).await,
+            Command::Update { version, check } => run_update(version, check),
             Command::Imorb { action } => imorb::run(action),
             Command::Acp(acp_args) => acp::run(acp_args).await,
         };
@@ -3539,6 +3570,94 @@ async fn run_setup(check: bool) -> Result<()> {
         trimmed.chars().count(),
         dirs.secrets_file().display()
     );
+    let next_hint = match key_name {
+        "ANTHROPIC_API_KEY" => "Next: run `recode` (terminal) or `recode open` (desktop app).",
+        "OPENAI_API_KEY" => "Next: run `recode --provider openai` in your project.",
+        "GEMINI_API_KEY" => "Next: run `recode --provider gemini` in your project.",
+        "OPENROUTER_API_KEY" => "Next: run `recode --provider openrouter --model <model-id>`.",
+        _ => "Next: run `recode` in your project.",
+    };
+    println!("{next_hint}");
+    Ok(())
+}
+
+const INSTALLER_URL: &str =
+    "https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh";
+
+fn validate_release_tag(tag: &str) -> Result<&str> {
+    let trimmed = tag.trim();
+    if trimmed.is_empty() || trimmed.len() > 64 {
+        bail!("release version tag must be 1-64 characters");
+    }
+    let valid_start =
+        trimmed.starts_with('v') || trimmed.bytes().next().is_some_and(|b| b.is_ascii_digit());
+    let valid_chars = trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
+    if !valid_start || !valid_chars {
+        bail!(
+            "release version tag must start with `v` or a digit and contain only letters, digits, `.`, `-`, or `_`"
+        );
+    }
+    Ok(trimmed)
+}
+
+fn run_update(version: Option<String>, check: bool) -> Result<()> {
+    let exe = std::env::current_exe().ok();
+    let mac_app = if cfg!(target_os = "macos") {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        find_installed_macos_app(home.as_deref()).map(|path| {
+            let app_ver = macos_app_version(&path);
+            (path, app_ver)
+        })
+    } else {
+        None
+    };
+    for line in format_install_lines(
+        env!("CARGO_PKG_VERSION"),
+        exe.as_deref(),
+        mac_app
+            .as_ref()
+            .map(|(path, app_ver)| (path.as_path(), app_ver.as_deref())),
+    ) {
+        println!("{line}");
+    }
+    let validated = match version.as_deref() {
+        Some(tag) => Some(validate_release_tag(tag)?.to_string()),
+        None => None,
+    };
+    let target = validated.as_deref().unwrap_or("latest");
+    if check {
+        println!("Target release: {target}");
+        println!("Installer: {INSTALLER_URL}");
+        println!("Run `recode update` (without --check) to download and install.");
+        return Ok(());
+    }
+
+    let temp = recode_tools::private_tempdir("recode-update-", None)
+        .context("cannot create temporary directory for update")?;
+    let script = temp.path().join("install.sh");
+    let dl_status = std::process::Command::new("curl")
+        .args(["-fsSL", "--proto", "=https", "--tlsv1.2", "-o"])
+        .arg(&script)
+        .arg(INSTALLER_URL)
+        .status()
+        .context("cannot run `curl` to download the Recodeing installer")?;
+    if !dl_status.success() {
+        bail!("could not download {INSTALLER_URL} (exit status {dl_status})");
+    }
+
+    let mut run_cmd = std::process::Command::new("sh");
+    run_cmd.arg(&script);
+    if let Some(tag) = &validated {
+        run_cmd.env("RECODE_VERSION", tag);
+    }
+    let install_status = run_cmd
+        .status()
+        .context("cannot run the Recodeing installer script")?;
+    if !install_status.success() {
+        bail!("Recodeing installer failed (exit status {install_status})");
+    }
     Ok(())
 }
 
@@ -4776,6 +4895,18 @@ mod choice_tests {
             open.command,
             Some(Command::Desktop {
                 browser_window: false,
+                project: None,
+                ..
+            })
+        ));
+
+        let open_proj = Args::try_parse_from(["recode", "open", "--project", "/tmp"])
+            .expect("recode open --project /tmp should parse cleanly");
+        assert!(matches!(
+            open_proj.command,
+            Some(Command::Desktop {
+                browser_window: false,
+                project: Some(_),
                 ..
             })
         ));
@@ -4790,6 +4921,36 @@ mod choice_tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn cli_accepts_update_subcommand_and_validates_tags() {
+        let plain =
+            Args::try_parse_from(["recode", "update"]).expect("recode update should parse cleanly");
+        assert!(matches!(
+            plain.command,
+            Some(Command::Update {
+                version: None,
+                check: false,
+            })
+        ));
+
+        let check = Args::try_parse_from(["recode", "update", "--check", "--version", "v0.9.2"])
+            .expect("recode update --check --version v0.9.2 should parse cleanly");
+        assert!(matches!(
+            check.command,
+            Some(Command::Update {
+                version: Some(_),
+                check: true,
+            })
+        ));
+
+        assert_eq!(validate_release_tag("v0.9.2").unwrap(), "v0.9.2");
+        assert_eq!(validate_release_tag(" 0.9.2 ").unwrap(), "0.9.2");
+        assert!(validate_release_tag("").is_err());
+        assert!(validate_release_tag("-flag").is_err());
+        assert!(validate_release_tag("v1; rm -rf /").is_err());
+        assert!(validate_release_tag("../bad").is_err());
     }
 
     #[test]

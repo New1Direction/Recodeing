@@ -83,13 +83,15 @@ On a Mac, the [installer](../README.md#install) puts `Recodeing.app` in `~/Appli
 checkout, `scripts/build-macos-app.sh [output_dir] [binary_path]` builds it. The app is a small
 native window: it starts `recode dashboard`, shows it in its own window with its own Dock icon,
 and stops it when you quit. It does not need a browser. Opening the app while it is running
-brings its window forward. From a terminal, `recode open` (an alias for `recode desktop`) opens
-or focuses `Recodeing.app` on macOS when installed; pass `--browser-window` to open a separate
-browser app window instead.
+brings its window forward. Choose **File › Open Project…** (⌘O), **File › Open Recent**, or drag
+a folder onto the Dock icon to switch projects inside the app; from a terminal, `recode open` (an
+alias for `recode desktop`) or `recode open --project /path/to/repo` opens or focuses
+`Recodeing.app` on macOS when installed (pass `--browser-window` to open a separate browser app
+window instead).
 
-The app has no working directory, so the project and model come from
-`~/Library/Application Support/Recodeing/launch.conf` (`project=`, `provider=`, `model=`). With
-none set, the offline demo opens. `bots=on` turns on [Bots](BOTS.md) for that project and
+The active project and model are saved in
+`~/Library/Application Support/Recodeing/launch.conf` (`project=`, `provider=`, `model=`). Until
+a project is chosen, the offline demo opens. `bots=on` turns on [Bots](BOTS.md) for that project and
 `bots=off` keeps them off; any other value is noted in the log and changes nothing. `ui_dir=` turns on [live UI](#change-the-page-while-you-use-it-live-ui), and
 **View › Reload Page** (⌘R) reloads the page. Output goes to `~/Library/Logs/Recodeing.log`, which only you
 can read; the private session link is never written there. Links to other sites, including the
@@ -104,10 +106,11 @@ is not notarised, so a copy downloaded from elsewhere is blocked by macOS until 
 The installer's copy is not blocked: curl doesn't mark files as downloaded (checked: the installed
 app has no quarantine flag).
 Opening the Models panel, quitting and reopening were checked by hand on one Mac; file upload,
-downloads and the microphone button in the app window were not. `recode open` and `recode desktop`
-hand off to `Recodeing.app` only when no per-session flags (`--project`, `--model`, `--provider`,
-`--demo`, `--mock`, `--port`, `--exit-after-session`) are given, because the Mac app reads its
-project and model from `launch.conf`.
+downloads and the microphone button in the app window were not. `recode open --project <dir>`
+hands off to `Recodeing.app`, whereas passing `--model`, `--provider`, `--demo`, `--mock`,
+`--port`, or `--exit-after-session` opens a separate browser window because the Mac app reads its
+model and provider settings from `launch.conf`. Switching projects restarts the embedded local
+server for the new folder.
 
 ### Change the page while you use it (live UI)
 
