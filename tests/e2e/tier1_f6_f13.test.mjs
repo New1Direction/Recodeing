@@ -708,6 +708,7 @@ describe('F7: delete_file and move_file Tools', () => {
     assert.equal(sandbox.readFile('nested/sub/item.txt'), 'cross-subdir-payload\n');
   });
 
+  // Runs with the gate it names and the real default booth (required); nothing else is added.
   test('F7.4: delete_file and move_file succeed inside workspace under --gate workspace', async (t) => {
     const { recodeBin, sandbox, addCleanup } = await createAnthropicSandbox(t, 'f7-4', [
       (reqCtx) => ({
@@ -725,7 +726,7 @@ describe('F7: delete_file and move_file Tools', () => {
     const client = spawnLineClient(
       recodeBin,
       ['--no-save', '--stream-json', '--live-input', '--gate', 'workspace', '--provider', 'anthropic'],
-      { cwd: sandbox.projectDir, env: sandbox.env },
+      { cwd: sandbox.projectDir, env: sandbox.env, realDefaults: true },
     );
     addCleanup(() => client.close());
 

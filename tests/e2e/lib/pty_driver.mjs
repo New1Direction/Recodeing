@@ -98,7 +98,7 @@ const KEY_SEQUENCES = {
 export async function spawnPty(
   cmd,
   args = [],
-  { cwd, env, rows = 32, cols = 100, pythonBin = 'python3' } = {},
+  { cwd, env, rows = 32, cols = 100, pythonBin = 'python3', realDefaults = false } = {},
 ) {
   const bridge = spawn(pythonBin, ['-u', PTY_BRIDGE_PATH], {
     cwd: cwd || process.cwd(),
@@ -271,7 +271,7 @@ export async function spawnPty(
 
   sendBridgeCmd({
     cmd: 'spawn',
-    argv: [cmd, ...recodeArgs(cmd, args)],
+    argv: [cmd, ...recodeArgs(cmd, args, { realDefaults })],
     cwd: cwd || process.cwd(),
     env: env !== undefined ? env : process.env,
     rows,

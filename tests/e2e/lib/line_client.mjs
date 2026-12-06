@@ -25,8 +25,8 @@ function normalizeWaitOpts(optsOrTimeout) {
   };
 }
 
-export function spawnLineClient(binPath, args = [], { cwd, env } = {}) {
-  const child = spawn(binPath, recodeArgs(binPath, args), {
+export function spawnLineClient(binPath, args = [], { cwd, env, realDefaults = false } = {}) {
+  const child = spawn(binPath, recodeArgs(binPath, args, { realDefaults }), {
     cwd,
     env: env || process.env,
     stdio: ['pipe', 'pipe', 'pipe'],

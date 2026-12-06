@@ -50,12 +50,30 @@ function sanitizeSegment(name) {
 }
 
 /**
- * Since v0.9.0 `recode` asks before changes and runs commands in the OS sandbox unless told
- * otherwise. These tests were written against `--gate free --booth off`, so a run of the recode
- * binary gets those flags unless it chooses a mode itself (`--gate`, `--booth`, `--full-auto`) or
- * names a subcommand. Other programs' arguments are returned unchanged.
+ * Which permission modes a run of the recode binary gets.
+ *
+ * Since v0.9.0 `recode` asks before changes (gate `ask`) and runs commands in the OS sandbox
+ * (booth `required`) unless told otherwise. Most tests here are about something else: streaming,
+ * tools, compaction, the TUI, guidance files. They were written when recode acted without asking,
+ * and for them the mode is incidental. So by default a run gets `--gate free --booth off` unless it
+ * chooses a mode itself (`--gate`, `--booth`, `--full-auto`) or names a subcommand. That also keeps
+ * them independent of the host's sandbox: on Linux the booth refuses commands in a temp project.
+ *
+ * Tests about permission behaviour pass `{ realDefaults: true }` and get no added flags, so they
+ * run under the real defaults (ask, required) or exactly the mode they name. They are:
+ * - tier 1 F7.4: delete_file and move_file under `--gate workspace` (booth left at its default);
+ * - tier 1 F14: the TUI permission prompt under the default gate;
+ * - tier 2 F6.4: two questions in one turn under the default gate;
+ * - tier 2 F7.1, F7.2: escapes and protected paths are refused under the default gate too,
+ *   without a question.
+ * Everything else keeps the pin. Path checks that run before the gate (F8.4, F12.3, F13.2) do
+ * not depend on the mode, and tier 2 F7.4 tests the tools' own checks, which come after an
+ * in-project move has been allowed.
+ *
+ * Other programs' arguments are returned unchanged.
  */
-export function recodeArgs(bin, args = []) {
+export function recodeArgs(bin, args = [], { realDefaults = false } = {}) {
+  if (realDefaults) return args;
   const recodeBin = process.env.RECODE_BIN && process.env.RECODE_BIN.trim() !== ''
     ? path.resolve(process.env.RECODE_BIN)
     : path.join(REPO_ROOT, 'target', 'debug', 'recode');
