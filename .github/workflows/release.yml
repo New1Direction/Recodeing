@@ -3,6 +3,8 @@ name: Release
 # A tag like v0.1.0 builds `recode` for macOS and Linux, and the Mac app, and attaches the archives
 # to a GitHub release. install.sh downloads them.
 # A pull request touching the release setup runs the same build matrix in dry-run mode without publishing.
+# The Mac app and command are signed with Developer ID and notarized by Apple only when all six
+# Apple secrets are set; see docs/RELEASING.md. Without them they are signed ad hoc.
 on:
   push:
     tags: ["v[0-9]+.*"]
@@ -13,7 +15,10 @@ on:
       - packaging/homebrew/recode.rb
       - packaging/macos/**
       - scripts/build-macos-app.sh
+      - scripts/macos-ci-keychain.sh
+      - scripts/macos-signing.sh
       - scripts/package-macos-app.sh
+      - scripts/package-macos-cli.sh
 
 permissions:
   contents: read
@@ -54,6 +59,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      # Developer ID signing and notarization (docs/RELEASING.md) run only when all six Apple
+      # secrets are set. With none set, this step says so in one line and everything below runs
+      # as it always did, signed ad hoc. With only some set, the release stops here and the step
+      # names the missing ones.
+      - name: Decide Mac signing
+        id: signing
+        env:
+          APPLE_DEVELOPER_ID_CERT_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_CERT_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_NOTARY_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          mode=$(scripts/macos-signing.sh mode)
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+      - name: Import the signing certificate into a temporary keychain
+        id: keychain
+        if: steps.signing.outputs.mode == 'developer-id'
+        env:
+          APPLE_DEVELOPER_ID_CERT_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_CERT_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_NOTARY_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
+        run: scripts/macos-ci-keychain.sh create
+      # With Developer ID signing on, this step only builds and packs the unsigned command; the
+      # steps after it sign, notarize, pack and upload it.
       - uses: taiki-e/upload-rust-binary-action@v1
         with:
           bin: recode
@@ -62,11 +94,47 @@ jobs:
           tar: unix
           zip: none
           checksum: sha256
-          dry-run: ${{ github.event_name == 'pull_request' }}
-          dry-run-intended: ${{ github.event_name == 'pull_request' }}
+          dry-run: ${{ github.event_name == 'pull_request' || steps.signing.outputs.mode == 'developer-id' }}
+          dry-run-intended: ${{ github.event_name == 'pull_request' || steps.signing.outputs.mode == 'developer-id' }}
           token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Package the Mac app
+      - name: Sign and notarize the command
+        if: steps.signing.outputs.mode == 'developer-id'
+        env:
+          RECODE_MAC_SIGN_IDENTITY: ${{ steps.keychain.outputs.identity }}
+          RECODE_MAC_SIGN_KEYCHAIN: ${{ steps.keychain.outputs.keychain }}
+          RECODE_NOTARY_KEY_FILE: ${{ steps.keychain.outputs.notary-key-file }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
         run: |
+          ./scripts/package-macos-cli.sh "${{ matrix.target }}" \
+            "target/${{ matrix.target }}/release/recode" cli-out
+      - name: Upload the signed command
+        if: github.event_name == 'push' && steps.signing.outputs.mode == 'developer-id'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" \
+            "cli-out/recode-${{ matrix.target }}.tar.gz" \
+            "cli-out/recode-${{ matrix.target }}.sha256" \
+            --clobber
+      - name: Package the Mac app
+        if: steps.signing.outputs.mode != 'developer-id'
+        run: |
+          ./scripts/package-macos-app.sh "${{ matrix.target }}" \
+            "target/${{ matrix.target }}/release/recode" app-out
+          tar -tzf "app-out/recode-app-${{ matrix.target }}.tar.gz" | head -5
+      - name: Package, sign and notarize the Mac app
+        if: steps.signing.outputs.mode == 'developer-id'
+        env:
+          RECODE_MAC_SIGN_IDENTITY: ${{ steps.keychain.outputs.identity }}
+          RECODE_MAC_SIGN_KEYCHAIN: ${{ steps.keychain.outputs.keychain }}
+          RECODE_NOTARY_KEY_FILE: ${{ steps.keychain.outputs.notary-key-file }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          : "${RECODE_MAC_SIGN_IDENTITY:?the keychain step gave no signing identity}"
           ./scripts/package-macos-app.sh "${{ matrix.target }}" \
             "target/${{ matrix.target }}/release/recode" app-out
           tar -tzf "app-out/recode-app-${{ matrix.target }}.tar.gz" | head -5
@@ -79,6 +147,9 @@ jobs:
             "app-out/recode-app-${{ matrix.target }}.tar.gz" \
             "app-out/recode-app-${{ matrix.target }}.sha256" \
             --clobber
+      - name: Delete the signing keychain
+        if: always() && steps.signing.outputs.mode == 'developer-id'
+        run: scripts/macos-ci-keychain.sh delete
 
   upload-linux-musl:
     needs: create-release

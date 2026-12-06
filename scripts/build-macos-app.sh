@@ -262,7 +262,16 @@ if [[ -f "$ICON_SOURCE" ]] && command -v sips >/dev/null 2>&1 && command -v icon
   rm -rf "$(dirname "$ICONSET")"
 fi
 
-if command -v codesign >/dev/null 2>&1; then
+# With RECODE_MAC_SIGN_IDENTITY set (a release with the Apple secrets, see docs/RELEASING.md),
+# the app is signed with that Developer ID, inside out, with the hardened runtime, and any
+# failure stops the build. Without it, the app is signed ad hoc, as it always was.
+if [[ -n "${RECODE_MAC_SIGN_IDENTITY:-}" ]]; then
+  if [[ "$NATIVE_WINDOW" == 0 ]]; then
+    echo "build-macos-app: Developer ID signing needs the native window, and Swift is missing" >&2
+    exit 1
+  fi
+  "$ROOT_DIR/scripts/macos-signing.sh" sign app "$BUNDLE_DIR"
+elif command -v codesign >/dev/null 2>&1; then
   codesign --force --deep --sign - "$BUNDLE_DIR" >/dev/null 2>&1 || true
 fi
 
