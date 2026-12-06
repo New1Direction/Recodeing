@@ -222,7 +222,8 @@ cmd_verify() {
       codesign --verify --strict --deep --verbose=2 "$target" || die "codesign rejects $target"
       local out rc=0
       out="$(spctl -a -t exec -vv "$target" 2>&1)" || rc=$?
-      printf '%s\n' "$out"
+      # The origin= line is the certificate's name, which is the owner's name; it is not printed.
+      printf '%s\n' "$out" | grep -v '^origin=' || true
       if [[ "$rc" -ne 0 || "$out" != *"source=Notarized Developer ID"* ]]; then
         die "Gatekeeper does not accept $target as notarized Developer ID software"
       fi

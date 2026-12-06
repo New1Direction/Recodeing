@@ -170,8 +170,8 @@ code.
 ## What the first signed release shows
 
 - In each Mac job's log: `Mac signing on: ...`, the two notary results, the staple, and the
-  Gatekeeper check (`accepted`, `source=Notarized Developer ID`, and `origin=***`, the masked
-  certificate name).
+  Gatekeeper check (`accepted` and `source=Notarized Developer ID`; its `origin=` line, which is
+  the certificate's name, is left out of the log).
 - Each Mac job takes longer, by two round trips to Apple's notary service. That is usually a few
   minutes each; the job gives up after an hour each.
 - The same 12 file names. The Mac archives and their checksums are new bytes, as in any release.
@@ -200,7 +200,9 @@ code.
   also differ from each other (the icon and the signature that covers it).
 - The window program was not opened with the hardened runtime, and the microphone was not tried.
   If something is missing from the entitlements, the voice button is the most likely place to see
-  it.
+  it. Separately, the app's `Info.plist` has a microphone usage line but no
+  `NSSpeechRecognitionUsageDescription`. WebKit may need that for dictation, signed or not. It was
+  left alone here, because adding it would change the unsigned app too, and it was not checked.
 - Commands the agent runs from inside the app count as the app for macOS privacy checks. The app
   has only the microphone entitlement, so a command that needs the camera, or that controls
   another app through Apple Events (`osascript`), may be refused there. Run from a terminal, it
@@ -219,3 +221,8 @@ code.
   says nothing about what Recodeing does.
 - Anyone can read the developer name in a signed download with `codesign -dv`. The job log masks
   it, but the signature cannot.
+- Repository secrets reach pull requests from branches of this repository, and such a pull request
+  can change the signing scripts. So anyone with write access can read the certificate and the
+  notary key. To narrow that, the secrets could live in a GitHub Environment that only tags may
+  use, with the Mac job naming it (`environment:`). That is not set up here; with it, pull request
+  dry runs would sign ad hoc.
