@@ -71,7 +71,7 @@ Put a setting before `sh`, for example `curl -fsSL … | RECODE_NO_APP=1 sh`.
 
 | Setting | What it does |
 | --- | --- |
-| `RECODE_VERSION=v0.9.2` | Install that release instead of the latest. |
+| `RECODE_VERSION=v0.9.3` | Install that release instead of the latest. |
 | `RECODE_INSTALL_DIR=~/bin` | Put `recode` in another folder. |
 | `RECODE_NO_MODIFY_PATH=1` | Leave your shell's startup files alone. |
 | `RECODE_NO_APP=1` | On a Mac, install only the command. |
