@@ -13,6 +13,7 @@ import {
 } from './lib/fixtures.mjs';
 import { spawnLineClient } from './lib/line_client.mjs';
 import { createChunkGate, startMockAnthropicServer } from './lib/mock_providers.mjs';
+import { applyStep, previewStep, readStep } from './lib/patch_flow.mjs';
 import { spawnPty } from './lib/pty_driver.mjs';
 
 function registerCleanup(t) {
@@ -454,15 +455,23 @@ describe('F6: Parallel ReadOnly Tool Execution Boundaries', () => {
     );
   });
 
+  // edit_file is gone since Dec 1 (8d0be90): `patch` with dry_run=false and execute_command are the
+  // NonIdempotentEffect tools now, and the patch needs a read and a preview before it.
   test('F6.3: NonIdempotentEffect tools never overlap concurrently', async (t) => {
     const { recodeBin, sandbox, addCleanup } = await createAnthropicSandbox(t, 'f6-t2-3', [
-      {
+      readStep('tc_seq', ['seq.txt']),
+      previewStep('tc_seq', [{ path: 'seq.txt', old_text: 'step0', new_text: 'step1' }]),
+      (reqCtx) => ({
         toolCalls: [
-          { id: 'tc_e1', name: 'edit_file', input: { path: 'seq.txt', old_text: 'step0', new_text: 'step1' } },
-          { id: 'tc_e2', name: 'edit_file', input: { path: 'seq.txt', old_text: 'step1', new_text: 'step2' } },
-          { id: 'tc_cmd', name: 'execute_command', input: { command: 'cat seq.txt' } },
+          ...applyStep('tc_seq')(reqCtx).toolCalls,
+          {
+            id: 'tc_cmd_step2',
+            name: 'execute_command',
+            input: { command: `test "$(cat seq.txt)" = step1 && printf 'step2\\n' > seq.txt` },
+          },
+          { id: 'tc_cmd_cat', name: 'execute_command', input: { command: 'cat seq.txt' } },
         ],
-      },
+      }),
       { text: 'sequential-mutating-ok' },
     ]);
 
@@ -482,14 +491,22 @@ describe('F6: Parallel ReadOnly Tool Execution Boundaries', () => {
     assert.equal(result.data.subtype, 'success');
     await client.waitForExit(10_000);
 
-    const started = client.events.filter(
-      (e) => e.data.type === 'system' && e.data.subtype === 'tool_started',
+    const batch = ['tc_seq_apply', 'tc_cmd_step2', 'tc_cmd_cat'];
+    const started = batch.map((id) =>
+      client.events.find(
+        (e) => e.data.type === 'system' && e.data.subtype === 'tool_started' && e.data.tool_use_id === id,
+      ),
     );
-    const results = extractToolResultEntries(client.events);
-    assert.equal(started.length, 3);
-    assert.equal(results.length, 3);
+    const resultsById = new Map(extractToolResultEntries(client.events).map((r) => [r.block.tool_use_id, r]));
+    const results = batch.map((id) => resultsById.get(id));
+    for (let i = 0; i < batch.length; i += 1) {
+      assert.ok(started[i], `Expected tool_started for ${batch[i]}`);
+      assert.ok(results[i], `Expected tool_result for ${batch[i]}`);
+      assert.equal(started[i].data.effect, 'non_idempotent_effect');
+      assert.equal(results[i].block.is_error, false, JSON.stringify(results[i].block.content));
+    }
 
-    for (let i = 0; i < 2; i += 1) {
+    for (let i = 0; i < batch.length - 1; i += 1) {
       assert.ok(
         results[i].entry.index < started[i + 1].index,
         `Expected tool ${i} result before tool ${i + 1} started`,
@@ -977,80 +994,113 @@ describe('F8: Image Reading Boundaries in read_file', () => {
   });
 });
 
-describe('F9: Atomic patch_files Boundaries and Rollback', () => {
-  test('F9.1: cross-file rollback atomicity restores earlier edits when later edit fails', async (t) => {
-    const { recodeBin, sandbox, addCleanup } = await createAnthropicSandbox(t, 'f9-t2-1', [
-      (reqCtx) => ({
-        toolCalls: [
-          {
-            id: 'tc_rollback_upd',
-            name: 'patch_files',
-            input: {
-              edits: [
-                { path: 'first.txt', old_text: 'ORIGINAL_FIRST', new_text: 'MODIFIED_FIRST' },
-                { path: 'second.txt', old_text: 'NONEXISTENT_TEXT', new_text: 'MODIFIED_SECOND' },
-              ],
-            },
-          },
-          {
-            id: 'tc_rollback_create',
-            name: 'patch_files',
-            input: {
-              edits: [
-                buildPatchCreateEdit(reqCtx, 'rolled_back_new.txt', 'should-not-persist\n'),
-                { path: 'second.txt', old_text: 'ALSO_MISSING', new_text: 'NOPE' },
-              ],
-            },
-          },
-        ],
-      }),
-      { text: 'rolled-back-cleanly' },
-    ]);
+// One `patch` tool replaced patch_files and preview_patch on Dec 1 (8d0be90). It must read each
+// existing file first, preview with dry_run=true, then apply with the review ID. Path, secret and
+// size checks run at the preview, so a refused patch never gets a review ID.
+const PATCH_MAX_FILE_BYTES = 8 * 1024 * 1024;
 
-    sandbox.writeFile('first.txt', 'ORIGINAL_FIRST\n');
-    sandbox.writeFile('second.txt', 'ACTUAL_SECOND\n');
-
+describe('F9: Atomic patch Boundaries and Rollback', () => {
+  async function runPatchTurn(recodeBin, sandbox, addCleanup, prompt) {
     const client = spawnLineClient(
       recodeBin,
       ['--no-save', '--stream-json', '--live-input', '--provider', 'anthropic'],
       { cwd: sandbox.projectDir, env: sandbox.env },
     );
     addCleanup(() => client.close());
-
-    client.sendUser('Run failing multi-file patches');
+    client.sendUser(prompt);
     await client.waitForInit(10_000);
     client.sendShutdownAfterTurn();
     const result = await client.waitForResult(15_000);
-    assert.equal(result.data.subtype, 'success');
     await client.waitForExit(10_000);
+    const results = new Map(extractToolResultEntries(client.events).map((r) => [r.block.tool_use_id, r]));
+    return { result, results };
+  }
 
-    const results = extractToolResultEntries(client.events);
-    assert.equal(results.length, 2);
-    assert.equal(results[0].block.is_error, true);
-    assert.equal(results[1].block.is_error, true);
+  function resultOf(results, id) {
+    const r = results.get(id);
+    assert.ok(r, `Expected a result for ${id}; got ${Array.from(results.keys()).join(', ')}`);
+    return { isError: r.block.is_error, text: String(r.block.content), tool: r.tool };
+  }
+
+  test('F9.1: cross-file rollback atomicity restores earlier edits when later edit fails', async (t) => {
+    if (process.getuid?.() === 0) {
+      t.skip('root ignores directory permissions, so the later write cannot be made to fail');
+      return;
+    }
+    const goodEdits = [
+      { path: 'first.txt', old_text: 'ORIGINAL_FIRST', new_text: 'MODIFIED_FIRST' },
+      { path: 'locked/new.txt', op: 'create', content: 'should-not-persist\n' },
+    ];
+    let lockedDir = '';
+    const { recodeBin, sandbox, addCleanup } = await createAnthropicSandbox(t, 'f9-t2-1', [
+      readStep('tc_rb', ['first.txt', 'second.txt']),
+      {
+        toolCalls: [
+          { id: 'tc_rb_preview', name: 'patch', input: { dry_run: true, edits: goodEdits } },
+          {
+            id: 'tc_bad_preview',
+            name: 'patch',
+            input: {
+              dry_run: true,
+              edits: [
+                { path: 'first.txt', old_text: 'ORIGINAL_FIRST', new_text: 'MODIFIED_FIRST' },
+                { path: 'second.txt', old_text: 'NONEXISTENT_TEXT', new_text: 'MODIFIED_SECOND' },
+              ],
+            },
+          },
+        ],
+      },
+      (reqCtx) => {
+        // The preview passed; now the second write (the new file in locked/) will fail.
+        fs.chmodSync(lockedDir, 0o555);
+        return applyStep('tc_rb')(reqCtx);
+      },
+      { text: 'rolled-back-cleanly' },
+    ]);
+
+    sandbox.writeFile('first.txt', 'ORIGINAL_FIRST\n');
+    sandbox.writeFile('second.txt', 'ACTUAL_SECOND\n');
+    lockedDir = path.dirname(sandbox.writeFile('locked/keep.txt', 'keep\n'));
+    addCleanup(() => fs.chmodSync(lockedDir, 0o755));
+
+    const { result, results } = await runPatchTurn(recodeBin, sandbox, addCleanup, 'Run failing multi-file patches');
+    assert.equal(result.data.subtype, 'success');
+
+    const bad = resultOf(results, 'tc_bad_preview');
+    assert.equal(bad.isError, true, 'A patch whose later edit does not match is refused whole');
+    assert.equal(resultOf(results, 'tc_rb_preview').isError, false);
+    const applied = resultOf(results, 'tc_rb_apply');
+    assert.equal(applied.isError, true);
+    assert.match(applied.text, /rolled back/);
     assert.equal(sandbox.readFile('first.txt'), 'ORIGINAL_FIRST\n');
     assert.equal(sandbox.readFile('second.txt'), 'ACTUAL_SECOND\n');
-    assert.equal(sandbox.exists('rolled_back_new.txt'), false);
+    assert.equal(sandbox.exists('locked/new.txt'), false);
   });
 
-  test('F9.2: duplicate normalized paths, traversal, and symlink targets rejected without mutating disk', async (t) => {
+  // Two updates to one file under different spellings are merged (patch_files.rs
+  // duplicate_normalized_paths_coalesce_updates_and_reject_conflicts); an update and a delete
+  // of the same file conflict and are refused.
+  test('F9.2: conflicting duplicate normalized paths, traversal, and symlink targets rejected without mutating disk', async (t) => {
     const { recodeBin, sandbox, addCleanup } = await createAnthropicSandbox(t, 'f9-t2-2', [
+      readStep('tc_paths', ['dup.txt', 'ok.txt']),
       {
         toolCalls: [
           {
             id: 'tc_dup',
-            name: 'patch_files',
+            name: 'patch',
             input: {
+              dry_run: true,
               edits: [
                 { path: 'dup.txt', old_text: 'A', new_text: 'X' },
-                { path: './dup.txt', old_text: 'B', new_text: 'Y' },
+                { path: './dup.txt', op: 'delete' },
               ],
             },
           },
           {
             id: 'tc_trav',
-            name: 'patch_files',
+            name: 'patch',
             input: {
+              dry_run: true,
               edits: [
                 { path: 'ok.txt', old_text: 'OK_SAFE', new_text: 'OK_MUTATED' },
                 { path: '../outside.txt', old_text: 'OUTSIDE', new_text: 'PWNED' },
@@ -1059,8 +1109,9 @@ describe('F9: Atomic patch_files Boundaries and Rollback', () => {
           },
           {
             id: 'tc_sym',
-            name: 'patch_files',
+            name: 'patch',
             input: {
+              dry_run: true,
               edits: [
                 { path: 'ok.txt', old_text: 'OK_SAFE', new_text: 'OK_MUTATED' },
                 { path: 'sym.txt', old_text: 'OUTSIDE', new_text: 'PWNED' },
@@ -1078,127 +1129,86 @@ describe('F9: Atomic patch_files Boundaries and Rollback', () => {
     sandbox.writeFile('ok.txt', 'OK_SAFE\n');
     makeSymlink(sandbox, 'sym.txt', outsidePath);
 
-    const client = spawnLineClient(
-      recodeBin,
-      ['--no-save', '--stream-json', '--live-input', '--provider', 'anthropic'],
-      { cwd: sandbox.projectDir, env: sandbox.env },
-    );
-    addCleanup(() => client.close());
-
-    client.sendUser('Test invalid patch targets');
-    await client.waitForInit(10_000);
-    client.sendShutdownAfterTurn();
-    const result = await client.waitForResult(15_000);
+    const { result, results } = await runPatchTurn(recodeBin, sandbox, addCleanup, 'Test invalid patch targets');
     assert.equal(result.data.subtype, 'success');
-    await client.waitForExit(10_000);
 
-    const results = extractToolResultEntries(client.events);
-    assert.equal(results.length, 3);
-    for (const r of results) {
-      assert.equal(r.block.is_error, true);
+    for (const id of ['tc_paths_read0', 'tc_paths_read1']) {
+      assert.equal(resultOf(results, id).isError, false);
+    }
+    for (const id of ['tc_dup', 'tc_trav', 'tc_sym']) {
+      const r = resultOf(results, id);
+      assert.equal(r.isError, true, `${id} must be refused: ${r.text}`);
+      assert.doesNotMatch(r.text, /Review ID/, `${id} must not get a review ID`);
+      assert.doesNotMatch(r.text, /with read_file before editing/, `${id} must be refused for its path`);
     }
     assert.equal(sandbox.readFile('dup.txt'), 'A B\n');
     assert.equal(sandbox.readFile('ok.txt'), 'OK_SAFE\n');
     assert.equal(fs.readFileSync(outsidePath, 'utf8'), 'OUTSIDE\n');
   });
 
-  test('F9.3: secrets in created or updated patch_files content rejected without partial write', async (t) => {
+  test('F9.3: secrets in created or updated patch content rejected without partial write', async (t) => {
     const { recodeBin, sandbox, addCleanup } = await createAnthropicSandbox(t, 'f9-t2-3', [
-      {
-        toolCalls: [
-          {
-            id: 'tc_sec_upd',
-            name: 'patch_files',
-            input: {
-              edits: [
-                { path: 'clean.txt', old_text: 'CLEAN_V1', new_text: 'CLEAN_V2' },
-                { path: 'holder.txt', old_text: '_PLACEHOLDER', new_text: 'IOSFODNN7EXAMPLE' },
-              ],
-            },
-          },
-        ],
-      },
+      readStep('tc_sec', ['clean.txt', 'holder.txt']),
+      previewStep('tc_sec_upd', [
+        { path: 'clean.txt', old_text: 'CLEAN_V1', new_text: 'CLEAN_V2' },
+        { path: 'holder.txt', old_text: '_PLACEHOLDER', new_text: 'IOSFODNN7EXAMPLE' },
+      ]),
       { text: 'assembled-secret-rejected' },
-      (reqCtx) => ({
-        toolCalls: [
-          {
-            id: 'tc_sec_create',
-            name: 'patch_files',
-            input: {
-              edits: [
-                { path: 'clean.txt', old_text: 'CLEAN_V1', new_text: 'CLEAN_V2' },
-                buildPatchCreateEdit(reqCtx, 'leaked.txt', `TOKEN=${SYNTHETIC_SECRETS.githubToken}\n`),
-              ],
-            },
-          },
-        ],
-      }),
+      readStep('tc_sec2', ['clean.txt']),
+      previewStep('tc_sec_create', [
+        { path: 'clean.txt', old_text: 'CLEAN_V1', new_text: 'CLEAN_V2' },
+        { path: 'leaked.txt', op: 'create', content: `TOKEN=${SYNTHETIC_SECRETS.githubToken}\n` },
+      ]),
       { text: 'create-secret-rejected' },
     ]);
 
     sandbox.writeFile('clean.txt', 'CLEAN_V1\n');
     sandbox.writeFile('holder.txt', 'AKIA_PLACEHOLDER\n');
 
-    const client = spawnLineClient(
-      recodeBin,
-      ['--no-save', '--stream-json', '--live-input', '--provider', 'anthropic'],
-      { cwd: sandbox.projectDir, env: sandbox.env },
-    );
-    addCleanup(() => client.close());
-
-    client.sendUser('Attempt patching assembled secret value');
-    await client.waitForInit(10_000);
-    client.sendShutdownAfterTurn();
-    const result = await client.waitForResult(15_000);
-    assert.equal(result.data.subtype, 'success');
-    await client.waitForExit(10_000);
-
-    const results = extractToolResultEntries(client.events);
-    assert.equal(results.length, 1);
-    assert.equal(results[0].block.is_error, true);
+    const first = await runPatchTurn(recodeBin, sandbox, addCleanup, 'Attempt patching assembled secret value');
+    assert.equal(first.result.data.subtype, 'success');
+    const upd = resultOf(first.results, 'tc_sec_upd_preview');
+    assert.equal(upd.isError, true, 'A patch that assembles a credential is refused');
+    assert.doesNotMatch(upd.text, /Review ID/);
     assert.equal(sandbox.readFile('clean.txt'), 'CLEAN_V1\n');
     assert.equal(sandbox.readFile('holder.txt'), 'AKIA_PLACEHOLDER\n');
 
-    const client2 = spawnLineClient(
-      recodeBin,
-      ['--no-save', '--stream-json', '--live-input', '--provider', 'anthropic'],
-      { cwd: sandbox.projectDir, env: sandbox.env },
-    );
-    addCleanup(() => client2.close());
-
-    client2.sendUser('Attempt creating file with raw credential');
-    await client2.waitForInit(10_000);
-    client2.sendShutdownAfterTurn();
-    const result2 = await client2.waitForResult(15_000);
-    await client2.waitForExit(10_000);
-    if (result2.data.subtype === 'success') {
-      const results2 = extractToolResultEntries(client2.events);
-      assert.equal(results2.length, 1);
-      assert.equal(results2[0].block.is_error, true);
+    const second = await runPatchTurn(recodeBin, sandbox, addCleanup, 'Attempt creating file with raw credential');
+    if (second.result.data.subtype === 'success') {
+      const created = resultOf(second.results, 'tc_sec_create_preview');
+      assert.equal(created.isError, true, 'A patch that writes a credential is refused');
+      assert.doesNotMatch(created.text, /Review ID/);
     } else {
-      assert.equal(result2.data.subtype, 'error_during_execution');
+      assert.equal(second.result.data.subtype, 'error_during_execution');
     }
     assert.equal(sandbox.readFile('clean.txt'), 'CLEAN_V1\n');
     assert.equal(sandbox.exists('leaked.txt'), false);
   });
 
-  test('F9.4: exceeding PATCH_MAX_EDITS (9 > 8) or PATCH_MAX_FILE_BYTES (> 256 KiB) rejected atomically', async (t) => {
+  // PATCH_MAX_FILE_BYTES is 8 MiB now (it was 256 KiB). The file starts just under it and the
+  // edit pushes it over. A patch input over PATCH_MAX_INPUT_BYTES (1 MiB) cannot be tested here:
+  // its assistant line passes the 1 MiB stream-json line limit first, and the stream then ends
+  // with no result line (issue #95).
+  test('F9.4: exceeding PATCH_MAX_EDITS (9 > 8) or PATCH_MAX_FILE_BYTES (8 MiB) rejected atomically', async (t) => {
     const nineEdits = [];
+    const readPaths = [];
+    for (let i = 1; i <= 9; i += 1) {
+      nineEdits.push({ path: `f${i}.txt`, old_text: `init_${i}`, new_text: `changed_${i}` });
+      readPaths.push(`f${i}.txt`);
+    }
     const { recodeBin, sandbox, addCleanup } = await createAnthropicSandbox(t, 'f9-t2-4', [
+      readStep('tc_lim', [...readPaths, 'big.txt']),
       {
         toolCalls: [
-          {
-            id: 'tc_too_many',
-            name: 'patch_files',
-            input: { edits: nineEdits },
-          },
+          { id: 'tc_too_many', name: 'patch', input: { dry_run: true, edits: nineEdits } },
           {
             id: 'tc_too_big',
-            name: 'patch_files',
+            name: 'patch',
             input: {
+              dry_run: true,
               edits: [
                 { path: 'f1.txt', old_text: 'init_1', new_text: 'changed_1' },
-                { path: 'big.txt', old_text: 'SMALL', new_text: 'Z'.repeat(256 * 1024 + 100) },
+                { path: 'big.txt', old_text: 'SMALL', new_text: 'Z'.repeat(4096) },
               ],
             },
           },
@@ -1209,71 +1219,38 @@ describe('F9: Atomic patch_files Boundaries and Rollback', () => {
 
     for (let i = 1; i <= 9; i += 1) {
       sandbox.writeFile(`f${i}.txt`, `init_${i}\n`);
-      nineEdits.push({ path: `f${i}.txt`, old_text: `init_${i}`, new_text: `changed_${i}` });
     }
-    sandbox.writeFile('big.txt', 'SMALL\n');
+    const bigLine = `${'y'.repeat(1023)}\n`;
+    const bigContent = `SMALL\n${bigLine.repeat(Math.floor((PATCH_MAX_FILE_BYTES - 100) / bigLine.length))}`;
+    sandbox.writeFile('big.txt', bigContent);
 
-    const client = spawnLineClient(
-      recodeBin,
-      ['--no-save', '--stream-json', '--live-input', '--provider', 'anthropic'],
-      { cwd: sandbox.projectDir, env: sandbox.env },
-    );
-    addCleanup(() => client.close());
-
-    client.sendUser('Exceed patch limits');
-    await client.waitForInit(10_000);
-    client.sendShutdownAfterTurn();
-    const result = await client.waitForResult(15_000);
+    const { result, results } = await runPatchTurn(recodeBin, sandbox, addCleanup, 'Exceed patch limits');
     assert.equal(result.data.subtype, 'success');
-    await client.waitForExit(10_000);
 
-    const results = extractToolResultEntries(client.events);
-    assert.equal(results.length, 2);
-    assert.equal(results[0].block.is_error, true);
-    assert.equal(results[1].block.is_error, true);
+    const tooMany = resultOf(results, 'tc_too_many');
+    assert.equal(tooMany.isError, true, tooMany.text);
+    assert.match(tooMany.text, /between 1 and 8 edits/);
+    const tooBig = resultOf(results, 'tc_too_big');
+    assert.equal(tooBig.isError, true, tooBig.text);
+    assert.match(tooBig.text, /exceeds 8388608 bytes/);
     for (let i = 1; i <= 9; i += 1) {
       assert.equal(sandbox.readFile(`f${i}.txt`), `init_${i}\n`);
     }
-    assert.equal(sandbox.readFile('big.txt'), 'SMALL\n');
+    assert.equal(sandbox.readFile('big.txt'), bigContent);
   });
 
   test('F9.5: stale review_id after external file modification rejected without partial write', async (t) => {
+    const edits = [
+      { path: 'a.txt', old_text: 'alpha', new_text: 'alpha_new' },
+      { path: 'b.txt', old_text: 'beta', new_text: 'beta_new' },
+    ];
     let targetFile = '';
     const { recodeBin, sandbox, addCleanup } = await createAnthropicSandbox(t, 'f9-t2-5', [
-      {
-        toolCalls: [
-          {
-            id: 'tc_prev',
-            name: 'preview_patch',
-            input: {
-              edits: [
-                { path: 'a.txt', old_text: 'alpha', new_text: 'alpha_new' },
-                { path: 'b.txt', old_text: 'beta', new_text: 'beta_new' },
-              ],
-            },
-          },
-        ],
-      },
+      readStep('tc_stale', ['a.txt', 'b.txt']),
+      previewStep('tc_stale', edits),
       (reqCtx) => {
-        const raw = JSON.stringify(extractToolResultsFromRequest(reqCtx));
-        const m = raw.match(/\b([0-9a-f]{64})\b/);
-        assert.ok(m, `Expected 64-hex review_id from preview_patch: ${raw}`);
         fs.writeFileSync(targetFile, 'beta_external_edit\n', 'utf8');
-        return {
-          toolCalls: [
-            {
-              id: 'tc_stale',
-              name: 'patch_files',
-              input: {
-                edits: [
-                  { path: 'a.txt', old_text: 'alpha', new_text: 'alpha_new' },
-                  { path: 'b.txt', old_text: 'beta', new_text: 'beta_new' },
-                ],
-                review_id: m[1],
-              },
-            },
-          ],
-        };
+        return applyStep('tc_stale', { edits })(reqCtx);
       },
       { text: 'stale-review-rejected' },
     ]);
@@ -1281,24 +1258,16 @@ describe('F9: Atomic patch_files Boundaries and Rollback', () => {
     sandbox.writeFile('a.txt', 'alpha\n');
     targetFile = sandbox.writeFile('b.txt', 'beta\n');
 
-    const client = spawnLineClient(
+    const { result, results } = await runPatchTurn(
       recodeBin,
-      ['--no-save', '--stream-json', '--live-input', '--provider', 'anthropic'],
-      { cwd: sandbox.projectDir, env: sandbox.env },
+      sandbox,
+      addCleanup,
+      'Preview then modify externally before patch',
     );
-    addCleanup(() => client.close());
-
-    client.sendUser('Preview then modify externally before patch');
-    await client.waitForInit(10_000);
-    client.sendShutdownAfterTurn();
-    const result = await client.waitForResult(15_000);
     assert.equal(result.data.subtype, 'success');
-    await client.waitForExit(10_000);
 
-    const results = extractToolResultEntries(client.events);
-    assert.equal(results.length, 2);
-    assert.equal(results[0].block.is_error, false);
-    assert.equal(results[1].block.is_error, true);
+    assert.equal(resultOf(results, 'tc_stale_preview').isError, false);
+    assert.equal(resultOf(results, 'tc_stale_apply').isError, true);
     assert.equal(sandbox.readFile('a.txt'), 'alpha\n');
     assert.equal(sandbox.readFile('b.txt'), 'beta_external_edit\n');
   });
