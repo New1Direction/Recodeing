@@ -18,6 +18,11 @@ use std::sync::Arc;
 
 const LOOPBACK: &str = "http://127.0.0.1:";
 
+/// What the Pressings view says in the demo, which has no Pressings server. The first sentence
+/// matches the browser demo's.
+const DEMO_MESSAGE: &str = "Pressings isn't available in the demo. It starts on its own once \
+     Recodeing has a project and a model.";
+
 /// The Pressings origin, when it is exactly `http://127.0.0.1:<port>`: it goes into the
 /// dashboard's `frame-src`, so nothing else may.
 pub(crate) fn frame_origin(config: &DashboardConfig) -> Option<&str> {
@@ -35,7 +40,13 @@ pub(crate) async fn session(State(state): State<Arc<Shared>>, headers: HeaderMap
         return status_response(&state, StatusCode::FORBIDDEN);
     }
     let Some(origin) = frame_origin(&state.config).map(str::to_owned) else {
-        return json_response(&state, StatusCode::OK, json!({ "origin": null }));
+        // The demo never runs Pressings, so the view's "start it" advice would not help there.
+        let body = if state.config.intro.mode == "demo" {
+            json!({ "origin": null, "message": DEMO_MESSAGE })
+        } else {
+            json!({ "origin": null })
+        };
+        return json_response(&state, StatusCode::OK, body);
     };
     let Some(dirs) = state.resolve_dirs() else {
         return json_response(
@@ -80,8 +91,15 @@ mod tests {
     const PRESSINGS: &str = "http://127.0.0.1:4567";
 
     async fn start(origin: Option<&str>) -> (String, TempDir, tokio::task::JoinHandle<()>) {
+        start_in("demo", origin).await
+    }
+
+    async fn start_in(
+        mode: &str,
+        origin: Option<&str>,
+    ) -> (String, TempDir, tokio::task::JoinHandle<()>) {
         let home = TempDir::new().unwrap();
-        let mut state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
+        let mut state = Arc::try_unwrap(test_state(mode, None)).ok().unwrap();
         let dirs = temp_dirs(&home.path().join("recode-home"));
         if origin.is_some() {
             // A dashboard gets an origin only once the Pressings server is up, which has made
@@ -157,6 +175,33 @@ mod tests {
         assert_eq!(body["origin"], Value::Null);
         assert!(body.get("token").is_none(), "{body}");
         assert!(!home.path().join("recode-home/data/pressings").exists());
+        server.abort();
+    }
+
+    /// The demo never runs Pressings, so the view must not tell someone to start it.
+    #[tokio::test]
+    async fn session_says_the_demo_has_no_pressings() {
+        let (base, _home, server) = start_in("demo", None).await;
+        let (status, body) = session(&base, Some("secret"), Some(&base)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["origin"], Value::Null);
+        let message = body["message"].as_str().unwrap_or_default();
+        assert!(
+            message.starts_with("Pressings isn't available in the demo."),
+            "{body}"
+        );
+        assert!(!message.contains("press serve"), "{body}");
+        server.abort();
+    }
+
+    /// Outside the demo the view's own advice stands: Pressings is not running yet.
+    #[tokio::test]
+    async fn session_leaves_the_advice_to_the_view_outside_the_demo() {
+        let (base, _home, server) = start_in("mock", None).await;
+        let (status, body) = session(&base, Some("secret"), Some(&base)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["origin"], Value::Null);
+        assert!(body.get("message").is_none(), "{body}");
         server.abort();
     }
 }

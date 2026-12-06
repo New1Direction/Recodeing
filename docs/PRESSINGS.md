@@ -161,6 +161,8 @@ To remove every pressing, stop the server and delete `<data>/pressings/`.
 - Local only. Links open only on this Mac; `url.tailnet` is always `null` until Tailscale
   support arrives in slice 2.
 - The only kind is `page`.
+- The demo (`recode dashboard --demo`, and the Mac app before it has a project and a model) has
+  no Pressings; its view says so.
 - A page that knows another pressing's id can run that pressing's scripts (see above).
 - Inside the gallery a page's links open only as new tabs, and those tabs are sandboxed: no
   cookies or storage, so a site that needs a sign-in may not work there. In the Mac app they open
