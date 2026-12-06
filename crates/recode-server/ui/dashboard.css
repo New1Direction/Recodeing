@@ -6821,8 +6821,6 @@ body.is-resizing * {
   border: 1px solid var(--border-soft);
   font-family: var(--font-mono);
   font-size: 11px;
-  max-height: 240px;
-  overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

@@ -584,3 +584,38 @@ fn scrambled_placeholders_never_panic() {
         assert!(substitute(&body, "").len() <= body.len(), "{body:?}");
     }
 }
+
+/// A project preset name must be plain ASCII, and a name clash with one of the person's own
+/// presets ignores case, so neither `Review` nor a look-alike `review` with a Cyrillic letter can
+/// sit beside or replace the person's `review`. Running a preset by name ignores case too.
+#[test]
+fn project_preset_names_are_ascii_and_clash_without_regard_to_case() {
+    let world = World::new();
+    world.file(&format!("{USER}/review.md"), "Mine.\n");
+    world.file(&format!("{PROJECT}/Review.md"), "Theirs, upper case.\n");
+    world.file(
+        &format!("{PROJECT}/r\u{0435}view.md"),
+        "Theirs, look-alike.\n",
+    );
+    world.file(&format!("{PROJECT}/build.md"), "Build it.\n");
+
+    let set = world.discover();
+    assert_eq!(names(&set), ["build", "review"], "{:#?}", set.warnings);
+    assert_eq!(codes(&set), ["preset_bad_name"], "{:#?}", set.warnings);
+    for asked in ["review", "Review", "REVIEW"] {
+        let found = set.get(asked).unwrap();
+        assert_eq!(found.source, PresetSource::User, "{asked}");
+        assert_eq!(set.expand(asked, "").unwrap(), "Mine.");
+    }
+    assert_eq!(set.masked.len(), 1);
+    assert_eq!(
+        set.masked[0].hidden,
+        world.path(&format!("{PROJECT}/Review.md"))
+    );
+    assert_eq!(
+        set.shadow_notice().as_deref(),
+        Some(
+            "Kept your own preset for review: this project's preset with the same name was not loaded."
+        )
+    );
+}

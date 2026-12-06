@@ -120,3 +120,30 @@ test("a script that cannot be shown offers no button to trust it", async () => {
   await page.run(".recode/toolbox/info.sh");
   assert.equal(page.find(page.ui["toolbox-review"], "BUTTON"), null);
 });
+
+test("the review says how long the script is", async () => {
+  const page = toolbox([[409, { ...review, line_count: 2, byte_count: 18 }]]);
+  await page.run(".recode/toolbox/info.sh");
+  assert.ok(page.find(page.ui["toolbox-review"], "P", "2 lines, 18 bytes."));
+});
+
+test("a script with hidden text offers no button and points to the terminal", async () => {
+  const page = toolbox([
+    [
+      409,
+      {
+        ...review,
+        contents: "#!/bin/sh\n[REDACTED]",
+        contents_hidden_text: true,
+        reviewable: false,
+        line_count: 4,
+        byte_count: 60,
+      },
+    ],
+  ]);
+  await page.run(".recode/toolbox/info.sh");
+  const host = page.ui["toolbox-review"];
+  assert.equal(page.find(host, "BUTTON"), null);
+  assert.ok(page.find(host, "PRE", "#!/bin/sh\n[REDACTED]"), "what can be shown is still shown");
+  assert.match(host.textContent, /recode mcp project-trust/);
+});

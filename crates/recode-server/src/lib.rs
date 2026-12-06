@@ -33,6 +33,7 @@ mod session;
 mod stop_reason;
 mod store_api;
 mod toolbox_api;
+mod toolbox_run;
 mod toolbox_trust;
 mod trace_vault_api;
 mod uphill_api;

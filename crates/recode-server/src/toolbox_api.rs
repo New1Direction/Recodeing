@@ -1,7 +1,9 @@
 //! Read-only Oracle & Librarian subagents, Toolbox script runner, and auto-discovered
 //! `AGENTS.md` / scoped glob rules / skills inventory endpoints.
 
-use crate::{Shared, api_authenticated, json_response, status_response, toolbox_trust};
+use crate::{
+    Shared, api_authenticated, json_response, status_response, toolbox_run, toolbox_trust,
+};
 use axum::{
     body::Bytes,
     extract::State,
@@ -18,14 +20,15 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 const MAX_BODY_BYTES: usize = 32 * 1024;
 const MAX_SCAN_FILES: usize = 400;
 const MAX_FILE_READ_BYTES: usize = 128 * 1024;
 const MAX_SCRIPT_OUTPUT_BYTES: usize = 16 * 1024;
-const RUN_TIMEOUT: Duration = Duration::from_secs(10);
+/// A starter script: runnable by its owner, readable by others, as scripts usually are.
+const STARTER_SCRIPT_MODE: u32 = 0o755;
+const STARTER_FILE_MODE: u32 = 0o644;
 
 const SKIP_DIRS: &[&str] = &[
     ".git",
@@ -960,34 +963,25 @@ pub(crate) async fn run_toolbox_tool(
         }
     };
     let (script, args) = script;
-    let script_name = script.name;
-    let script_path = script.path;
-
     let payload = serde_json::to_vec(&args).unwrap_or_else(|_| b"{}".to_vec());
-    let mut cmd = Command::new(&script_path);
-    cmd.current_dir(&project)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let Ok(mut child) = cmd.spawn() else {
-        return json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "spawn_failed", "message": "Could not execute toolbox script." }),
-        );
+    let out = match toolbox_run::run(&project, &script, &payload).await {
+        Ok(out) => out,
+        Err(toolbox_run::RunError::Spawn) => {
+            return json_response(
+                &state,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({ "error": "spawn_failed", "message": "Could not execute toolbox script." }),
+            );
+        }
+        Err(toolbox_run::RunError::Timeout) => {
+            return json_response(
+                &state,
+                StatusCode::REQUEST_TIMEOUT,
+                json!({ "error": "timeout", "message": "Toolbox script timed out after 10s." }),
+            );
+        }
     };
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(&payload).await;
-    }
-
-    let Ok(Ok(out)) = tokio::time::timeout(RUN_TIMEOUT, child.wait_with_output()).await else {
-        return json_response(
-            &state,
-            StatusCode::REQUEST_TIMEOUT,
-            json!({ "error": "timeout", "message": "Toolbox script timed out after 10s." }),
-        );
-    };
+    let script_name = script.name;
 
     let stdout = bounded_utf8(
         &redact_string(&String::from_utf8_lossy(&out.stdout)).0,
@@ -1057,26 +1051,19 @@ pub(crate) async fn create_starter(
             );
         }
     };
-    // An existing file is left alone. Nothing is written through a symlink that came with the
-    // project.
-    let created =
-        crate::project_fs::check_no_symlink(&project, Path::new(relative)).and_then(|target| {
-            if target.exists() {
-                return Ok(false);
-            }
-            crate::project_fs::write_project_file(&project, Path::new(relative), content.as_bytes())
-                .map(|written| {
-                    #[cfg(unix)]
-                    if is_script {
-                        use std::os::unix::fs::PermissionsExt;
-                        // Best effort: a script that is not executable is listed as such.
-                        let _ = fs::set_permissions(&written, fs::Permissions::from_mode(0o755));
-                    }
-                    #[cfg(not(unix))]
-                    let _ = written;
-                    true
-                })
-        });
+    // An existing file is left alone, and nothing is written through a symlink that came with
+    // the project. `wrote` is true only when this call created the file, so its bytes are ours.
+    let mode = if is_script {
+        STARTER_SCRIPT_MODE
+    } else {
+        STARTER_FILE_MODE
+    };
+    let created = crate::project_fs::create_new_project_file(
+        &project,
+        Path::new(relative),
+        content.as_bytes(),
+        mode,
+    );
     let wrote = match created {
         Ok(wrote) => wrote,
         Err(message) => {

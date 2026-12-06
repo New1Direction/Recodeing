@@ -45,6 +45,10 @@
 //!   stays in [`Riff::extra`] for whoever wants it.
 //! - A `SKILL.md` larger than 1 MiB is skipped. [`load`] lists at most 200 bundled files.
 //! - Only the project root is searched for project riffs, not its parent directories.
+//! - A project riff location, riff folder or `SKILL.md` that is a link to somewhere outside the
+//!   project is skipped with a `riff_outside_project` warning. Links inside the project, and in
+//!   your own locations, are followed. A riff's bundled files are listed by name wherever they
+//!   lead.
 
 use crate::frontmatter;
 use crate::fsutil::{self, ReadError};
@@ -350,6 +354,8 @@ fn riff_file(dir: &Path) -> Option<PathBuf> {
 
 #[derive(Default)]
 struct Scan {
+    /// The project root, resolved: project riffs are read only from inside it.
+    project_real: Option<PathBuf>,
     seen_dirs: HashSet<PathBuf>,
     by_name: BTreeMap<String, Riff>,
     masked: Vec<MaskedRiff>,
@@ -379,14 +385,39 @@ impl Scan {
                 return;
             }
         }
-        if !self.seen_dirs.insert(fsutil::canonical(root)) {
+        if self.leads_outside(root, source) || !self.seen_dirs.insert(fsutil::canonical(root)) {
             return;
         }
         if let Some(file) = riff_file(root) {
-            self.add(root, &file, source);
+            if !self.leads_outside(&file, source) {
+                self.add(root, &file, source);
+            }
             return;
         }
         self.dir(root, source, 1);
+    }
+
+    /// Whether `path` came with the project but is, or goes through, a link to somewhere
+    /// outside it. A repository can commit such a link to any folder or file of the reader's;
+    /// it is not read, and a warning says so.
+    fn leads_outside(&mut self, path: &Path, source: RiffSource) -> bool {
+        if !source.is_project() {
+            return false;
+        }
+        let inside = self
+            .project_real
+            .as_ref()
+            .is_some_and(|project| fsutil::canonical(path).starts_with(project));
+        if !inside {
+            self.warnings.push(
+                Warning::new(
+                    "riff_outside_project",
+                    "project riff skipped: it is a link to somewhere outside the project",
+                )
+                .at(path),
+            );
+        }
+        !inside
     }
 
     /// Look at the children of `dir`, which sit `level` directories below the search root. The
@@ -416,11 +447,16 @@ impl Scan {
                 continue;
             }
             let child = dir.join(&name);
-            if !child.is_dir() || !self.seen_dirs.insert(fsutil::canonical(&child)) {
+            if !child.is_dir()
+                || self.leads_outside(&child, source)
+                || !self.seen_dirs.insert(fsutil::canonical(&child))
+            {
                 continue;
             }
             if let Some(file) = riff_file(&child) {
-                self.add(&child, &file, source);
+                if !self.leads_outside(&file, source) {
+                    self.add(&child, &file, source);
+                }
             } else if level < MAX_NESTING {
                 self.dir(&child, source, level + 1);
             }
@@ -683,7 +719,10 @@ fn parse(
 /// `project_root` is the directory that holds `.recode/`; `extra_dirs` is the `riff_dirs`
 /// setting. Blocking: walks each search directory up to five levels down.
 pub fn discover(dirs: &Dirs, project_root: Option<&Path>, extra_dirs: &[String]) -> RiffSet {
-    let mut scan = Scan::default();
+    let mut scan = Scan {
+        project_real: project_root.map(fsutil::canonical),
+        ..Scan::default()
+    };
     for (source, root) in roots(dirs, project_root, extra_dirs) {
         scan.root(&root, source);
     }

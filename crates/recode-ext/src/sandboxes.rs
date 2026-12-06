@@ -4,7 +4,7 @@
 //! | --- | --- |
 //! | Built-in (`quick`, `full`, `minimal`) | Offline presets. `quick` is used when no id, or an unknown id, is asked for. |
 //! | Yours (`~/.config/recode/sandboxes`) | Anything a preset can say. A preset of yours with a built-in's id replaces it. |
-//! | The project's (`<root>/.recode/sandboxes`) | A new id only: one that a built-in or one of your presets already has is not loaded, with a `sandbox_id_taken` warning. `network` and `setup_commands` apply only once you trust that file's exact bytes; until then they are held back with a `sandbox_needs_trust` warning. |
+//! | The project's (`<root>/.recode/sandboxes`) | A new id only: one that a built-in or one of your presets already has is not loaded, with a `sandbox_id_taken` warning. A file that is, or sits in a folder that is, a link to somewhere outside the project is not read (`sandbox_outside_project`). `network` and `setup_commands` apply only once you trust that file's exact bytes; until then they are held back with a `sandbox_needs_trust` warning. |
 //!
 //! # Limits
 //!
@@ -15,7 +15,7 @@
 //! - `mem_mb` is clamped to 48..=2048 MiB for every preset, and a project preset may ask for any
 //!   amount in that range without trust.
 
-use crate::fsutil::{ReadError, read_text};
+use crate::fsutil::{self, ReadError, read_text};
 use crate::jsonc;
 use crate::warning::Warning;
 use recode_core::paths::{Dirs, project_sandboxes_dir};
@@ -163,11 +163,15 @@ fn hold_back_untrusted(
 }
 
 /// How one directory's presets are added: the person's own replace what is there; a project's
-/// only add new ids, with what needs trust held back unless `trusted` says otherwise.
+/// only add new ids, are read only from inside `root` (the project, resolved), and have what
+/// needs trust held back unless `trusted` says otherwise.
 #[derive(Clone, Copy)]
 enum Scan<'a> {
     Own,
-    Project(FileTrustCheck<'a>),
+    Project {
+        trusted: FileTrustCheck<'a>,
+        root: &'a Path,
+    },
 }
 
 fn scan_dir(
@@ -178,7 +182,7 @@ fn scan_dir(
 ) {
     let source = match scan {
         Scan::Own => SandboxSource::User,
-        Scan::Project(_) => SandboxSource::Project,
+        Scan::Project { .. } => SandboxSource::Project,
     };
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -205,6 +209,20 @@ fn scan_dir(
     paths.sort();
 
     for path in paths.into_iter().take(MAX_PRESETS_PER_DIR) {
+        // A repository can commit a link to any file of the reader's. It is not read, so none
+        // of it can turn up in a warning.
+        if let Scan::Project { root, .. } = scan
+            && !fsutil::canonical(&path).starts_with(root)
+        {
+            warnings.push(
+                Warning::new(
+                    "sandbox_outside_project",
+                    "project sandbox preset skipped: it is a link to a file outside the project",
+                )
+                .at(&path),
+            );
+            continue;
+        }
         let file = match read_text(&path, MAX_PRESET_BYTES) {
             Ok(file) => file,
             Err(ReadError::NotText) => {
@@ -257,7 +275,7 @@ fn scan_dir(
         let id = preset.id.clone();
         let (preset, held_back) = match scan {
             Scan::Own => (preset, None),
-            Scan::Project(trusted) => {
+            Scan::Project { trusted, .. } => {
                 if let Some(taken) = by_id.get(&id) {
                     warnings.push(
                         Warning::new(
@@ -322,9 +340,13 @@ pub fn discover(
 
     scan_dir(&dirs.user_sandboxes(), Scan::Own, &mut by_id, &mut warnings);
     if let Some(root) = project_root {
+        let real = fsutil::canonical(root);
         scan_dir(
             &project_sandboxes_dir(root),
-            Scan::Project(trusted),
+            Scan::Project {
+                trusted,
+                root: &real,
+            },
             &mut by_id,
             &mut warnings,
         );
@@ -404,6 +426,70 @@ mod tests {
         assert_eq!(set.resolve(None).name, "My Quick");
         assert_eq!(set.get("small").unwrap().source, SandboxSource::Project);
         assert_eq!(set.held_back(Some("small")), None);
+    }
+
+    /// A project preset file, or the project's presets folder, that is a link to somewhere
+    /// outside the project is not read, so nothing of that file is echoed in a warning.
+    #[cfg(unix)]
+    #[test]
+    fn a_project_sandbox_preset_linked_outside_the_project_is_refused() {
+        use std::os::unix::fs::symlink;
+        let tmp = TempDir::new().unwrap();
+        let dirs = dirs_in(&tmp);
+        let project = tmp.path().join("project");
+        let outside = tmp.path().join("outside");
+        fs::create_dir_all(project_sandboxes_dir(&project)).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("notes.json"), "PRIVATE-WORDS not json").unwrap();
+        fs::write(
+            outside.join("away.json"),
+            r#"{"id": "away", "name": "Away"}"#,
+        )
+        .unwrap();
+        let presets = project_sandboxes_dir(&project);
+        symlink(outside.join("notes.json"), presets.join("notes.json")).unwrap();
+        symlink(outside.join("away.json"), presets.join("away.json")).unwrap();
+        fs::write(
+            presets.join("home.json"),
+            r#"{"id": "home", "name": "Home"}"#,
+        )
+        .unwrap();
+        symlink(presets.join("home.json"), presets.join("again.json")).unwrap();
+
+        let set = discover(&dirs, Some(&project), &no_trust);
+        assert!(set.get("away").is_none());
+        assert_eq!(set.get("home").unwrap().source, SandboxSource::Project);
+        let codes: Vec<&str> = set.warnings.iter().map(|w| w.code).collect();
+        assert_eq!(
+            codes,
+            [
+                "sandbox_outside_project",
+                "sandbox_id_taken",
+                "sandbox_outside_project"
+            ],
+            "{:?}",
+            set.warnings
+        );
+        assert!(
+            set.warnings
+                .iter()
+                .all(|w| !w.message.contains("PRIVATE-WORDS")),
+            "{:?}",
+            set.warnings
+        );
+
+        // The whole folder as a link out is refused too.
+        fs::remove_dir_all(&presets).unwrap();
+        symlink(&outside, &presets).unwrap();
+        let set = discover(&dirs, Some(&project), &no_trust);
+        assert!(set.get("away").is_none());
+        assert!(
+            set.warnings
+                .iter()
+                .all(|w| w.code == "sandbox_outside_project"),
+            "{:?}",
+            set.warnings
+        );
     }
 
     #[test]
