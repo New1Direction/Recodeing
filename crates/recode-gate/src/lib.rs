@@ -50,6 +50,7 @@
 
 pub mod approvals;
 pub mod command;
+pub mod dump_guard;
 pub mod error;
 pub mod gate;
 pub mod guarded;

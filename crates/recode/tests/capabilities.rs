@@ -1063,6 +1063,7 @@ fn a_write_the_booth_refuses_names_the_folders_the_command_may_write() {
         fast_build_tools: false,
         skip_shell_change_report: true,
         booth_unavailable_hint: None,
+        ..ExecutionOptions::default()
     };
     let run = |command: String| {
         let call = ToolCall {

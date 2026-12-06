@@ -1899,6 +1899,46 @@ async fn block_git_push_refuses_push_at_floor_even_in_free_mode() {
 }
 
 #[tokio::test]
+async fn block_giant_dumps_blocks_unbounded_dumps_and_allows_bounded_commands() {
+    let world = World::new();
+    let default_gate = world.gate(json!({ "mode": "free" }));
+    assert!(matches!(
+        run_command(&default_gate, &world, "find .").await.decision,
+        Decision::Allow
+    ));
+
+    let gate = world.gate(json!({
+        "mode": "free",
+        "block_giant_dumps": true
+    }));
+
+    for blocked_cmd in ["env", "find .", "ls -R", "git log -p", "cat Cargo.lock"] {
+        let out = run_command(&gate, &world, blocked_cmd).await;
+        assert_eq!(
+            block_code(&out),
+            Some(BlockCode::GiantDumpBlocked),
+            "expected giant_dump_blocked for `{blocked_cmd}`"
+        );
+    }
+
+    for allowed_cmd in [
+        "find . -maxdepth 2",
+        "find . | head -n 20",
+        "git log -p -n 5",
+        "cat Cargo.lock | head -n 10",
+        "git status",
+        "cargo test",
+    ] {
+        let out = run_command(&gate, &world, allowed_cmd).await;
+        assert!(
+            matches!(out.decision, Decision::Allow),
+            "expected Allow for `{allowed_cmd}`, got {:?}",
+            out.decision
+        );
+    }
+}
+
+#[tokio::test]
 async fn dev_allowlist_in_workspace_mode_allows_safe_dev_tools_and_asks_unrecognized_commands() {
     let world = World::new();
     let gate = world.gate(json!({

@@ -159,6 +159,7 @@ const STRICTER_ONLY: &[(&[&str], Stricter)] = &[
     (&["gate", "deny_secret_reads"], Stricter::Is(true)),
     (&["gate", "dev_allowlist"], Stricter::Is(false)),
     (&["gate", "block_git_push"], Stricter::Is(true)),
+    (&["gate", "block_giant_dumps"], Stricter::Is(true)),
     (
         &["booth", "network"],
         Stricter::Order(&["deny", "loopback", "allow"]),
@@ -167,6 +168,7 @@ const STRICTER_ONLY: &[(&[&str], Stricter)] = &[
     (&["booth", "protect_git_dir"], Stricter::Is(true)),
     (&["tools", "output_head_bytes"], Stricter::AtMost),
     (&["tools", "output_tail_bytes"], Stricter::AtMost),
+    (&["tools", "max_command_output_bytes"], Stricter::AtMost),
     (&["tools", "read_max_bytes"], Stricter::AtMost),
     (&["web", "search"], Stricter::IsText("none")),
     (&["web", "allow_private_addresses"], Stricter::Is(false)),

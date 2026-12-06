@@ -253,6 +253,8 @@ fn configure(
         GateArg::Workspace | GateArg::Dev => GateMode::Workspace,
         GateArg::Ask => GateMode::Ask,
     };
+    let (output_head_bytes, output_tail_bytes, overflow_log_dir) =
+        crate::resolve_output_options(&settings.tools, None);
     agent
         .set_gate_settings(build_gate_settings(
             &settings.gate,
@@ -260,6 +262,7 @@ fn configure(
             perms.gate,
             false,
             args.no_push,
+            false,
         ))
         .map_err(agent_error)?;
     let launcher = std::env::current_exe().map_err(|error| {
@@ -282,6 +285,9 @@ fn configure(
         fast_build_tools: false,
         skip_shell_change_report: !settings.booth.report_shell_changes,
         booth_unavailable_hint: perms.booth_unavailable_hint(),
+        output_head_bytes,
+        output_tail_bytes,
+        overflow_log_dir,
     });
     Ok(())
 }

@@ -34,6 +34,7 @@ mod compact_batch;
 mod compact_draft;
 mod compact_page;
 mod compaction;
+mod config_sync;
 mod context_take;
 mod dashboard;
 mod evaluation;
@@ -124,6 +125,12 @@ struct Args {
     /// Hard-block `git push` commands across the entire session.
     #[arg(long)]
     no_push: bool,
+    /// Cap command output returned to the model (bytes; e.g. `6144` for 6 KiB), saving full redacted output to `~/.cache/recode/cmd-logs/`.
+    #[arg(long, value_name = "BYTES", value_parser = clap::value_parser!(u64).range(512..))]
+    max_output_bytes: Option<u64>,
+    /// Block unbounded giant shell dumps (`env`, unpaged `find`/`git log -p`, `cat` on lockfiles) before execution.
+    #[arg(long)]
+    block_giant_dumps: bool,
     /// UltraSpeed mode: static cache-safe prompts, parallel/targeted tool hints, earlier compaction, and build-cache env propagation.
     #[arg(long)]
     ultraspeed: bool,
@@ -453,6 +460,11 @@ enum Command {
         #[command(subcommand)]
         action: worktrees::Action,
     },
+    /// Sync `~/.config/recode` preferences, themes, skills, and MCP configs with Git (zero secrets).
+    Config {
+        #[command(subcommand)]
+        action: config_sync::Action,
+    },
     /// Serve the Agent Client Protocol on stdin and stdout, for editors such as Zed and T3 Code.
     Acp(acp::AcpArgs),
 }
@@ -495,12 +507,33 @@ fn project_notices(applied: &settings::AppliedSettings) -> Vec<String> {
         .collect()
 }
 
+pub(crate) fn resolve_output_options(
+    tools: &recode_core::config::ToolSettings,
+    cli_max_output_bytes: Option<u64>,
+) -> (Option<usize>, Option<usize>, Option<PathBuf>) {
+    let mut effective = tools.clone();
+    if let Some(cap) = cli_max_output_bytes {
+        effective.max_command_output_bytes = Some(cap);
+    }
+    let defaults = recode_core::config::ToolSettings::default();
+    let active = effective.max_command_output_bytes.is_some()
+        || effective.output_head_bytes != defaults.output_head_bytes
+        || effective.output_tail_bytes != defaults.output_tail_bytes;
+    if !active {
+        return (None, None, None);
+    }
+    let (head, tail) = effective.effective_command_output_budget();
+    let log_dir = Dirs::from_env().ok().map(|d| d.cache.join("cmd-logs"));
+    (Some(head), Some(tail), log_dir)
+}
+
 fn build_gate_settings(
     base: &recode_core::config::GateSettings,
     mode: GateMode,
     gate: GateArg,
     full_auto: bool,
     no_push: bool,
+    block_giant_dumps: bool,
 ) -> recode_core::config::GateSettings {
     let mut gate_settings = base.clone();
     gate_settings.mode = mode;
@@ -514,6 +547,9 @@ fn build_gate_settings(
     }
     if no_push {
         gate_settings.block_git_push = true;
+    }
+    if block_giant_dumps {
+        gate_settings.block_giant_dumps = true;
     }
     gate_settings
 }
@@ -1388,6 +1424,7 @@ async fn run_cli() -> Result<()> {
             } => monitor::run_top(project, interval_ms, once),
             Command::Status { project, bar, json } => monitor::run_status(project, bar, json),
             Command::Worktrees { action } => worktrees::run(action),
+            Command::Config { action } => config_sync::run(action),
             Command::Acp(acp_args) => acp::run(acp_args).await,
         };
     }
@@ -2361,7 +2398,10 @@ async fn run_cli() -> Result<()> {
             effective_gate,
             args.full_auto,
             args.no_push,
+            args.block_giant_dumps,
         );
+        let (wt_out_head, wt_out_tail, wt_log_dir) =
+            resolve_output_options(&settings.tools, args.max_output_bytes);
         let wt_booth = match effective_booth {
             BoothArg::Off => Booth::Off,
             BoothArg::Auto => Booth::Auto,
@@ -2411,6 +2451,7 @@ async fn run_cli() -> Result<()> {
                 let launcher_clone = wt_launcher.clone();
                 let budget_clone = wt_budget.clone();
                 let booth_hint_clone = wt_booth_hint.clone();
+                let log_dir_clone = wt_log_dir.clone();
                 async move {
                     let wt_provider = make_provider_with_settings(
                         wt_provider_arg,
@@ -2436,6 +2477,9 @@ async fn run_cli() -> Result<()> {
                         fast_build_tools: wt_ultraspeed,
                         skip_shell_change_report: !settings_clone.booth.report_shell_changes,
                         booth_unavailable_hint: booth_hint_clone,
+                        output_head_bytes: wt_out_head,
+                        output_tail_bytes: wt_out_tail,
+                        overflow_log_dir: log_dir_clone,
                     });
                     if wt_ultraspeed {
                         agent.set_ultraspeed(true);
@@ -2777,8 +2821,11 @@ async fn run_cli() -> Result<()> {
         effective_gate,
         args.full_auto,
         args.no_push,
+        args.block_giant_dumps,
     );
     agent.set_gate_settings(gate_settings)?;
+    let (output_head_bytes, output_tail_bytes, overflow_log_dir) =
+        resolve_output_options(&settings.tools, args.max_output_bytes);
     let booth = match effective_booth {
         BoothArg::Off => Booth::Off,
         BoothArg::Auto => Booth::Auto,
@@ -2794,6 +2841,9 @@ async fn run_cli() -> Result<()> {
         fast_build_tools: args.ultraspeed,
         skip_shell_change_report: !settings.booth.report_shell_changes,
         booth_unavailable_hint: perms.booth_unavailable_hint(),
+        output_head_bytes,
+        output_tail_bytes,
+        overflow_log_dir,
     });
     let mut line_take = None;
     if !args.no_save {
@@ -5269,5 +5319,38 @@ mod choice_tests {
         ])
         .unwrap();
         assert!(matches!(wt_prune.command, Some(Command::Worktrees { .. })));
+    }
+
+    #[test]
+    fn cli_accepts_harness_hygiene_flags_and_config_subcommand() {
+        let flags = Args::try_parse_from([
+            "recode",
+            "--max-output-bytes",
+            "6144",
+            "--block-giant-dumps",
+            "-x",
+            "check",
+        ])
+        .unwrap();
+        assert_eq!(flags.max_output_bytes, Some(6144));
+        assert!(flags.block_giant_dumps);
+
+        assert!(Args::try_parse_from(["recode", "--max-output-bytes", "100"]).is_err());
+
+        for argv in [
+            vec![
+                "recode",
+                "config",
+                "init",
+                "--remote",
+                "git@github.com:u/c.git",
+            ],
+            vec!["recode", "config", "status", "--json"],
+            vec!["recode", "config", "pull"],
+            vec!["recode", "config", "push", "--dry-run", "-m", "sync"],
+        ] {
+            let parsed = Args::try_parse_from(argv).unwrap();
+            assert!(matches!(parsed.command, Some(Command::Config { .. })));
+        }
     }
 }

@@ -954,6 +954,7 @@ async fn run_check(
         skip_shell_change_report: false,
         // A swarm check always requires the sandbox; `--booth` does not change that.
         booth_unavailable_hint: None,
+        ..Default::default()
     });
     let call = ToolCall {
         id: if after_repair {

@@ -103,6 +103,8 @@ pub enum BlockCode {
     CatastrophicCommand,
     /// The command performs an outward action blocked by configuration, such as `git push` under `--no-push` (stage 3).
     OutwardCommandBlocked,
+    /// The command would dump unbounded output into agent context when `block_giant_dumps` is on (stage 3).
+    GiantDumpBlocked,
     /// A rule in settings rejected the call (stage 5).
     RuleReject,
     /// A delegate program rejected the call by exiting with status 2 or more (stage 5).
@@ -126,6 +128,7 @@ impl BlockCode {
             BlockCode::GuardedFile => "guarded_file",
             BlockCode::CatastrophicCommand => "catastrophic_command",
             BlockCode::OutwardCommandBlocked => "outward_command_blocked",
+            BlockCode::GiantDumpBlocked => "giant_dump_blocked",
             BlockCode::RuleReject => "rule_reject",
             BlockCode::DelegateReject => "delegate_reject",
             BlockCode::DelegateFailed => "delegate_failed",
@@ -159,6 +162,7 @@ mod tests {
             BlockCode::GuardedFile,
             BlockCode::CatastrophicCommand,
             BlockCode::OutwardCommandBlocked,
+            BlockCode::GiantDumpBlocked,
             BlockCode::RuleReject,
             BlockCode::DelegateReject,
             BlockCode::DelegateFailed,

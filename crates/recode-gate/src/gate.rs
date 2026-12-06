@@ -448,6 +448,7 @@ struct Inner {
     deny_secret_reads: bool,
     dev_allowlist: bool,
     block_git_push: bool,
+    block_giant_dumps: bool,
     world: World,
     guarded: GuardedSet,
     rules: RuleSet,
@@ -572,6 +573,7 @@ impl GateBuilder {
                 deny_secret_reads: self.settings.deny_secret_reads,
                 dev_allowlist: self.settings.dev_allowlist,
                 block_git_push: self.settings.block_git_push,
+                block_giant_dumps: self.settings.block_giant_dumps,
                 guarded: GuardedSet::new(&self.settings, &guard_dirs, case_insensitive)?,
                 rules: RuleSet::new(&self.settings.rules)?,
                 hooks: HookSet::new(&self.settings.hooks)?,
@@ -960,6 +962,12 @@ impl Gate {
             }
             if inner.block_git_push {
                 lines.push("Git push: hard-blocked at the floor (`--no-push`).".to_string());
+            }
+            if inner.block_giant_dumps {
+                lines.push(
+                    "Giant shell dumps: blocked before execution (`--block-giant-dumps`)."
+                        .to_string(),
+                );
             }
             if inner.dev_allowlist && mode == GateMode::Workspace {
                 lines.push(
@@ -1647,6 +1655,30 @@ impl Inner {
                 verdict.refusal = Some(Refusal {
                     code: BlockCode::OutwardCommandBlocked,
                     message: "Blocked: `git push` is disabled by `--no-push` / `--full-auto`. Commit locally and let the person push when ready.".to_string(),
+                    by: "command_guard.block".to_string(),
+                });
+                verdict.command = Some(report.clone());
+                return verdict;
+            }
+            if self.block_giant_dumps
+                && let Some(command_line) = input.facts.command.as_deref()
+                && let Some(finding) = crate::dump_guard::inspect_for_giant_dump(command_line, base)
+            {
+                verdict.records.push(GateRecord::block(
+                    "command_guard.block",
+                    BlockCode::GiantDumpBlocked,
+                    format!("{} — {}", finding.reason, finding.hint),
+                    json!({
+                        "command": finding.command,
+                        "hint": finding.hint,
+                    }),
+                ));
+                verdict.refusal = Some(Refusal {
+                    code: BlockCode::GiantDumpBlocked,
+                    message: format!(
+                        "Blocked: {} (`{}`). {}.",
+                        finding.reason, finding.command, finding.hint
+                    ),
                     by: "command_guard.block".to_string(),
                 });
                 verdict.command = Some(report.clone());

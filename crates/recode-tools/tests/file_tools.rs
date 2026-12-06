@@ -1904,6 +1904,7 @@ fn a_required_booth_without_a_launcher_refuses_to_run_the_command() {
         fast_build_tools: false,
         skip_shell_change_report: false,
         booth_unavailable_hint: None,
+        ..ExecutionOptions::default()
     };
     let result = recode_tools::prepare(&call, &root)
         .unwrap()

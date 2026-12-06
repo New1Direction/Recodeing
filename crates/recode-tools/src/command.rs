@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// A per-file policy used before the search tool reads a file.
 pub type ReadPolicy = dyn Fn(&Path) -> bool + Send + Sync;
@@ -40,12 +40,18 @@ pub struct ExecutionOptions {
     pub cancel: Option<recode_core::CancellationToken>,
     /// Propagate fast Rust/dev build cache variables (such as `sccache` and `CARGO_TARGET_DIR`).
     pub fast_build_tools: bool,
-    /// Disable post-command workspace change tracking (report-only tracking is on by default).
+    /// Suppress post-command workspace change report in tool output.
     pub skip_shell_change_report: bool,
     /// Added to the refusal when the booth cannot confine a command: how the person can run
     /// commands without it, such as "Pass `--booth off` ...". Set it only when the person did not
     /// choose the booth, so a front end that asked for `required` is not told to turn it off.
     pub booth_unavailable_hint: Option<String>,
+    /// Optional command output head budget in bytes before trimming (when configured).
+    pub output_head_bytes: Option<usize>,
+    /// Optional command output tail budget in bytes before trimming (when configured).
+    pub output_tail_bytes: Option<usize>,
+    /// Directory for storing and auto-pruning redacted full overflow command logs.
+    pub overflow_log_dir: Option<PathBuf>,
 }
 
 /// The code a refused command carries in its `data` when the booth could not confine it.
@@ -197,11 +203,39 @@ pub(crate) fn run_command(
         || result.signal.is_some()
         || result.spawn_errno.is_some()
         || result.exit_code.is_none();
-    let mut text = format!(
-        "{notice}{status}\n--- stdout ---\n{}\n--- stderr ---\n{}",
-        safe_captured_output(&result.stdout, incomplete),
-        safe_captured_output(&result.stderr, incomplete)
-    );
+    let (stdout_text, stderr_text, trimmed_bytes, overflow_log) = if incomplete {
+        (
+            safe_captured_output(&result.stdout, true).to_string(),
+            safe_captured_output(&result.stderr, true).to_string(),
+            0usize,
+            None,
+        )
+    } else {
+        // Redact both streams BEFORE any trimming or overflow log write so partial fragments or
+        // saved logs can never expose credentials.
+        let redacted_stdout = recode_tape::redact::redact_string(&result.stdout).0;
+        let redacted_stderr = recode_tape::redact::redact_string(&result.stderr).0;
+        if options.output_head_bytes.is_some() || options.output_tail_bytes.is_some() {
+            let head = options.output_head_bytes.unwrap_or(16 * 1024);
+            let tail = options.output_tail_bytes.unwrap_or(48 * 1024);
+            let cap = head.saturating_add(tail);
+            let needs_trim = redacted_stdout.len() > cap || redacted_stderr.len() > cap;
+            let log_path = if needs_trim {
+                options.overflow_log_dir.as_deref().and_then(|dir| {
+                    write_and_prune_overflow_log(dir, command, &redacted_stdout, &redacted_stderr)
+                })
+            } else {
+                None
+            };
+            let (out, d1) = trim_redacted_stream(&redacted_stdout, head, tail, log_path.as_deref());
+            let (err, d2) = trim_redacted_stream(&redacted_stderr, head, tail, log_path.as_deref());
+            (out, err, d1.saturating_add(d2), log_path)
+        } else {
+            (redacted_stdout, redacted_stderr, 0usize, None)
+        }
+    };
+    let mut text =
+        format!("{notice}{status}\n--- stdout ---\n{stdout_text}\n--- stderr ---\n{stderr_text}");
     if confinement == "requested"
         && let Some(hint) = booth_write_hint(
             root,
@@ -251,6 +285,7 @@ pub(crate) fn run_command(
             "cancelled":result.cancelled,
             "outcome_unknown":result.cancelled || result.timed_out || result.signal.is_some() || result.exit_code.is_none(),
             "stdout_dropped":result.stdout_dropped,"stderr_dropped":result.stderr_dropped,"output_omitted":incomplete,
+            "output_trimmed_bytes":trimmed_bytes,"overflow_log":overflow_log.map(|p| p.display().to_string()),
             "shell_writes_detected":shell_writes_detected,"changed_files":changed_files_json}))
 }
 
@@ -296,6 +331,140 @@ pub(crate) fn safe_captured_output(output: &str, incomplete: bool) -> &str {
         "[output omitted because capture was incomplete before secret redaction]"
     } else {
         output
+    }
+}
+
+const OVERFLOW_LOG_MAX_FILES: usize = 32;
+const OVERFLOW_LOG_MAX_AGE_SECS: u64 = 7 * 86_400;
+
+fn floor_char_boundary(s: &str, idx: usize) -> usize {
+    let mut i = idx.min(s.len());
+    while i > 0 && !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
+}
+
+fn ceil_char_boundary(s: &str, idx: usize) -> usize {
+    let mut i = idx.min(s.len());
+    while i < s.len() && !s.is_char_boundary(i) {
+        i += 1;
+    }
+    i
+}
+
+fn trim_redacted_stream(
+    redacted: &str,
+    head: usize,
+    tail: usize,
+    log_path: Option<&Path>,
+) -> (String, usize) {
+    let cap = head.saturating_add(tail);
+    if redacted.len() <= cap {
+        return (redacted.to_string(), 0);
+    }
+    let head_end = floor_char_boundary(redacted, head);
+    let raw_tail_start = redacted.len().saturating_sub(tail).max(head_end);
+    let tail_start = ceil_char_boundary(redacted, raw_tail_start);
+    let dropped = tail_start.saturating_sub(head_end);
+    if dropped == 0 {
+        return (redacted.to_string(), 0);
+    }
+    let notice = match log_path {
+        Some(path) => format!(
+            "\n... [trimmed {dropped} bytes; full redacted output saved to {}] ...\n",
+            path.display()
+        ),
+        None => format!("\n... [trimmed {dropped} bytes] ...\n"),
+    };
+    let mut out = String::with_capacity(head_end + notice.len() + (redacted.len() - tail_start));
+    out.push_str(&redacted[..head_end]);
+    out.push_str(&notice);
+    out.push_str(&redacted[tail_start..]);
+    (out, dropped)
+}
+
+fn write_and_prune_overflow_log(
+    dir: &Path,
+    command: &str,
+    redacted_stdout: &str,
+    redacted_stderr: &str,
+) -> Option<PathBuf> {
+    use std::io::Write as _;
+
+    std::fs::create_dir_all(dir).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let mut rand_buf = [0u8; 4];
+    let _ = getrandom::fill(&mut rand_buf);
+    let file_name = format!("cmd-{now_ms}-{}.log", hex::encode(rand_buf));
+    let log_path = dir.join(file_name);
+
+    let mut open_opts = std::fs::OpenOptions::new();
+    open_opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open_opts.mode(0o600);
+    }
+
+    let redacted_cmd = recode_tape::redact::redact_string(command).0;
+    let body = format!(
+        "command: {redacted_cmd}\n--- stdout ---\n{redacted_stdout}\n--- stderr ---\n{redacted_stderr}\n"
+    );
+    let mut file = open_opts.open(&log_path).ok()?;
+    file.write_all(body.as_bytes()).ok()?;
+
+    prune_overflow_logs(
+        dir,
+        OVERFLOW_LOG_MAX_FILES,
+        Duration::from_secs(OVERFLOW_LOG_MAX_AGE_SECS),
+    );
+    Some(log_path)
+}
+
+fn prune_overflow_logs(dir: &Path, max_files: usize, max_age: Duration) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let now = SystemTime::now();
+    let mut kept: Vec<(SystemTime, PathBuf)> = Vec::new();
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if !name_str.starts_with("cmd-") || !name_str.ends_with(".log") {
+            continue;
+        }
+        let Ok(md) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if md.file_type().is_symlink() || !md.is_file() {
+            continue;
+        }
+        let modified = md.modified().unwrap_or(UNIX_EPOCH);
+        if now.duration_since(modified).is_ok_and(|age| age > max_age) {
+            let _ = std::fs::remove_file(&path);
+        } else {
+            kept.push((modified, path));
+        }
+    }
+
+    if kept.len() > max_files {
+        kept.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        let drop_count = kept.len() - max_files;
+        for (_, old_path) in kept.into_iter().take(drop_count) {
+            let _ = std::fs::remove_file(old_path);
+        }
     }
 }
 
@@ -836,5 +1005,65 @@ mod tests {
         ));
         assert!(!jail_did_not_start(Some(1), "recode jail: something\n"));
         assert!(!jail_did_not_start(None, "recode jail: something\n"));
+    }
+
+    #[test]
+    fn redacts_before_trimming_to_6kb_and_prunes_overflow_logs() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("proj");
+        let logs = dir.path().join("cmd-logs");
+        std::fs::create_dir_all(&root).unwrap();
+
+        let opts = ExecutionOptions {
+            booth: Booth::Off,
+            skip_shell_change_report: true,
+            output_head_bytes: Some(2048),
+            output_tail_bytes: Some(4096),
+            overflow_log_dir: Some(logs.clone()),
+            ..ExecutionOptions::default()
+        };
+
+        // Build > 10 KB of output containing UTF-8 chars and an Anthropic-style key in the middle.
+        let secret = "sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqr1234567890";
+        let cmd =
+            format!("python3 -c \"print('HEAD:' + ('α' * 1600) + ' {secret}\\n' + ('Z' * 9000))\"");
+        let out = run_command(&cmd, &root, &root, 5_000, &opts);
+        assert!(!out.is_error, "{}", out.text());
+        assert!(
+            out.text().contains("full redacted output saved to"),
+            "{}",
+            out.text()
+        );
+        assert!(!out.text().contains(secret));
+        assert!(out.data["output_trimmed_bytes"].as_u64().unwrap() > 0);
+        let log_file = PathBuf::from(out.data["overflow_log"].as_str().unwrap());
+        assert!(log_file.is_file());
+        let saved = std::fs::read_to_string(&log_file).unwrap();
+        assert!(!saved.contains(secret));
+        assert!(saved.contains("[REDACTED"));
+
+        // Verify prune_overflow_logs drops excess files while ignoring symlinks and non-matching files.
+        let keep_note = logs.join("keep.txt");
+        std::fs::write(&keep_note, "keep").unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&keep_note, logs.join("cmd-link.log")).unwrap();
+        }
+        for i in 0..5 {
+            std::fs::write(logs.join(format!("cmd-000{i}-abcd.log")), "x").unwrap();
+        }
+        prune_overflow_logs(&logs, 3, Duration::from_secs(3600));
+        let remaining_logs = std::fs::read_dir(&logs)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                name.starts_with("cmd-")
+                    && name.ends_with(".log")
+                    && !e.file_type().unwrap().is_symlink()
+            })
+            .count();
+        assert_eq!(remaining_logs, 3);
+        assert!(keep_note.exists());
     }
 }

@@ -226,6 +226,8 @@ pub struct GateSettings {
     pub dev_allowlist: bool,
     /// Hard-block `git push` commands at the floor (such as under `--no-push` or `--full-auto`).
     pub block_git_push: bool,
+    /// Hard-block unbounded giant shell output dumps (`env`, unpaged `find`/`git log -p`, `cat` on lockfiles).
+    pub block_giant_dumps: bool,
 }
 
 impl Default for GateSettings {
@@ -239,6 +241,7 @@ impl Default for GateSettings {
             deny_secret_reads: false,
             dev_allowlist: false,
             block_git_push: false,
+            block_giant_dumps: false,
         }
     }
 }
@@ -352,8 +355,32 @@ pub struct ToolSettings {
     /// Bytes of command output kept from the start and from the end.
     pub output_head_bytes: u64,
     pub output_tail_bytes: u64,
+    /// Optional tighter total cap (e.g. `6144` for 6 KiB) splitting 1/3 head + 2/3 tail and
+    /// saving full redacted output to auto-pruned overflow logs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_command_output_bytes: Option<u64>,
     /// Largest file `read_file` returns in one call.
     pub read_max_bytes: u64,
+}
+
+impl ToolSettings {
+    /// Resolve `(head_bytes, tail_bytes)` command output budget, applying `max_command_output_bytes`
+    /// when tighter than `output_head_bytes + output_tail_bytes`.
+    pub fn effective_command_output_budget(&self) -> (usize, usize) {
+        let base_head = usize::try_from(self.output_head_bytes).unwrap_or(usize::MAX);
+        let base_tail = usize::try_from(self.output_tail_bytes).unwrap_or(usize::MAX);
+        let Some(cap) = self.max_command_output_bytes else {
+            return (base_head, base_tail);
+        };
+        let cap_usize = usize::try_from(cap.max(512)).unwrap_or(usize::MAX);
+        if cap_usize < base_head.saturating_add(base_tail) {
+            let head = cap_usize / 3;
+            let tail = cap_usize.saturating_sub(head);
+            (head, tail)
+        } else {
+            (base_head, base_tail)
+        }
+    }
 }
 
 impl Default for ToolSettings {
@@ -364,6 +391,7 @@ impl Default for ToolSettings {
             command_yield_ms: 120_000,
             output_head_bytes: 16 * 1024,
             output_tail_bytes: 48 * 1024,
+            max_command_output_bytes: None,
             read_max_bytes: 256 * 1024,
         }
     }
@@ -756,13 +784,15 @@ mod tests {
         assert!(!defaults.gate.deny_secret_reads);
         assert!(!defaults.gate.dev_allowlist);
         assert!(!defaults.gate.block_git_push);
+        assert!(!defaults.gate.block_giant_dumps);
 
         let parsed = Settings::from_value(json!({
             "gate": {
                 "mode": "workspace",
                 "deny_secret_reads": true,
                 "dev_allowlist": true,
-                "block_git_push": true
+                "block_git_push": true,
+                "block_giant_dumps": true
             }
         }))
         .unwrap();
@@ -770,6 +800,29 @@ mod tests {
         assert!(parsed.gate.deny_secret_reads);
         assert!(parsed.gate.dev_allowlist);
         assert!(parsed.gate.block_git_push);
+        assert!(parsed.gate.block_giant_dumps);
+    }
+
+    #[test]
+    fn command_output_budget_respects_tighter_cap_and_defaults() {
+        let defaults = ToolSettings::default();
+        assert_eq!(
+            defaults.effective_command_output_budget(),
+            (16 * 1024, 48 * 1024)
+        );
+
+        let capped = ToolSettings {
+            max_command_output_bytes: Some(6144),
+            ..ToolSettings::default()
+        };
+        assert_eq!(capped.effective_command_output_budget(), (2048, 4096));
+
+        let tiny = ToolSettings {
+            max_command_output_bytes: Some(128),
+            ..ToolSettings::default()
+        };
+        let (h, t) = tiny.effective_command_output_budget();
+        assert_eq!(h + t, 512);
     }
 
     #[test]
