@@ -195,11 +195,36 @@ working directory. A full example is `tests/fixtures/mock-script.json`. Unknown 
 | `steps[]` | top | Used once each, in order |
 | `text`, `reasoning` | step | Strings |
 | `echo` | step | `true` appends the last user message's text to `text` |
-| `tool_calls[]` | step | `name`, optional `id` (default `mock_call_<request number>_<position>`), optional `input` (default `{}`) |
+| `tool_calls[]` | step | `name`, optional `id` (default `mock_call_<request number>_<position>`), optional `input` (default `{}`). A string in `input` that is exactly `"$review_id"` is replaced by a review ID, as described below |
 | `usage` | step | Any of `input`, `output`, `cache_read`, `cache_write`, `reasoning` |
 | `stop` | step | A name (`end_turn`, `tool_use`, `max_tokens`, `pause_turn`, `refusal`, `cancelled`, or any other name, which becomes `Other`) or the full `StopReason` object. Default: `tool_use` if there are tool calls, else `end_turn` |
 | `error` | step | `code` (one of `LlmError`'s stable codes, listed in `mock::ERROR_CODES`), optional `message`, `status`, `retry_after_ms`, and `mid_stream` (`true`: the stream starts, sends about half the reply, then fails) |
 | `delay_ms`, `chunk_delay_ms`, `chunks` | step | Wait before the reply; wait before each delta; how many deltas per text |
+
+#### Applying a previewed patch: `"$review_id"`
+
+Applying a `patch` needs the review ID from a `patch` dry run earlier in the same run. A script
+cannot know that ID in advance, so it writes `"$review_id"` where the ID goes. Before the call is
+sent, the mock replaces every string in the call's `input` that is exactly `"$review_id"` with the
+review ID in the tool results of the request's last user message. It finds the ID after the
+`Review ID: ` line that a `patch` dry run prints. A typical script reads the files, previews in
+one step, and applies in the next:
+
+```json
+{"tool_calls": [{"name": "patch", "input": {"dry_run": true, "edits": [...]}}]},
+{"tool_calls": [{"name": "patch", "input": {"dry_run": false, "review_id": "$review_id",
+                                           "edits": [...]}}]}
+```
+
+`examples/mock-multifile-edit.json` is a full example. If that message holds no review ID, or
+two different ones, the request fails with `stream_error` and a message that names
+`$review_id`. The placeholder is never sent as it is.
+
+**Limits:** Only the last user message is searched, so the preview must be in the step right
+before the apply. A string that only contains `$review_id` among other text is left as it is, and
+so is a tool call whose whole `input` is a string. The mock does not check that the ID came from
+a `patch` call; any tool result that prints `Review ID: ` and 64 lowercase hexadecimal characters
+counts. No other value from an earlier tool result can be copied into a call.
 
 ## Model facts (`caps.rs`)
 

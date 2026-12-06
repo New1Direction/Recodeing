@@ -22,6 +22,8 @@
 //! - `usage` is whatever the script says. Without it every count is unknown (`None`), never zero.
 //! - `from_file` reads the file with blocking I/O. Call it at start-up or from `spawn_blocking`.
 //! - Rules look only at the last user message of the request.
+//! - A tool call input can name only one earlier value, the patch review ID, through
+//!   [`REVIEW_ID_PLACEHOLDER`]. It is read from the text of the last user message's tool results.
 
 use crate::json::{ToolInput, split_text};
 use async_trait::async_trait;
@@ -44,6 +46,14 @@ pub const FAMILY: &str = "mock";
 pub const SCRIPT_FORMAT: &str = "recode-mock@v1";
 
 const DEFAULT_CHUNKS: u32 = 3;
+
+/// A string in a scripted tool call's input that is exactly this is replaced, before the call is
+/// sent, with the review ID in the tool results of the request's last user message.
+pub const REVIEW_ID_PLACEHOLDER: &str = "$review_id";
+/// What the `patch` tool prints before the review ID of a preview.
+const REVIEW_ID_LABEL: &str = "Review ID: ";
+/// A review ID is this many lowercase hexadecimal characters.
+const REVIEW_ID_LEN: usize = 64;
 
 /// Every error code a script may name. They are the stable codes of `LlmError`.
 pub const ERROR_CODES: [&str; 15] = [
@@ -526,6 +536,103 @@ fn tool_result_text(message: &Message) -> String {
     out
 }
 
+/// Every different review ID printed in `text`, in order of first appearance.
+fn review_ids(text: &str) -> Vec<&str> {
+    let mut ids: Vec<&str> = Vec::new();
+    for (at, label) in text.match_indices(REVIEW_ID_LABEL) {
+        let start = at + label.len();
+        let Some(id) = text.get(start..start + REVIEW_ID_LEN) else {
+            continue;
+        };
+        let is_id = id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+        if is_id && !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    ids
+}
+
+fn has_review_id_placeholder(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text == REVIEW_ID_PLACEHOLDER,
+        Value::Array(items) => items.iter().any(has_review_id_placeholder),
+        Value::Object(fields) => fields.values().any(has_review_id_placeholder),
+        _ => false,
+    }
+}
+
+fn fill_review_id_placeholder(value: &Value, id: &str) -> Value {
+    match value {
+        Value::String(text) if text == REVIEW_ID_PLACEHOLDER => Value::String(id.to_string()),
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| fill_review_id_placeholder(item, id))
+                .collect(),
+        ),
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .map(|(key, field)| (key.clone(), fill_review_id_placeholder(field, id)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// `step` with [`REVIEW_ID_PLACEHOLDER`] in its tool call inputs replaced by the one review ID
+/// in the last user message's tool results. A string input is raw text and is left as it is.
+/// Fails, instead of sending the placeholder, when that message holds no review ID or several.
+fn fill_review_id(
+    step: MockStep,
+    request: &ModelRequest,
+    connection: &str,
+    number: usize,
+) -> Result<MockStep, LlmError> {
+    let wanted =
+        |call: &MockToolCall| !call.input.is_string() && has_review_id_placeholder(&call.input);
+    if !step.tool_calls.iter().any(wanted) {
+        return Ok(step);
+    }
+    let results = last_user_message(request)
+        .map(tool_result_text)
+        .unwrap_or_default();
+    let id = match review_ids(&results).as_slice() {
+        [id] => id.to_string(),
+        [] => {
+            return Err(LlmError::Stream {
+                message: format!(
+                    "the mock script for `{connection}`: request {number} uses `{REVIEW_ID_PLACEHOLDER}`, but the tool results in its last user message hold no review ID; script a patch with dry_run true in the step before"
+                ),
+            });
+        }
+        several => {
+            return Err(LlmError::Stream {
+                message: format!(
+                    "the mock script for `{connection}`: request {number} uses `{REVIEW_ID_PLACEHOLDER}`, but the tool results in its last user message hold {} different review IDs; it needs exactly one",
+                    several.len()
+                ),
+            });
+        }
+    };
+    let tool_calls = step
+        .tool_calls
+        .iter()
+        .map(|call| MockToolCall {
+            id: call.id.clone(),
+            name: call.name.clone(),
+            input: if wanted(call) {
+                fill_review_id_placeholder(&call.input, &id)
+            } else {
+                call.input.clone()
+            },
+        })
+        .collect();
+    Ok(MockStep { tool_calls, ..step })
+}
+
 #[derive(Debug, Default)]
 struct State {
     next_step: usize,
@@ -835,6 +942,7 @@ impl Provider for MockProvider {
         if let Some(error) = step.error.as_ref().filter(|error| !error.mid_stream) {
             return Err(error.to_llm_error(&self.inner.connection, &request.model));
         }
+        let step = fill_review_id(step, &request, &self.inner.connection, number)?;
         let planned: VecDeque<Planned> =
             plan(&self.inner.connection, &request, number, &step).into();
         let chunk_delay_ms = step.chunk_delay_ms;
@@ -1101,6 +1209,95 @@ mod tests {
             "fallback step"
         );
         assert_eq!(mock.request_count(), 4);
+    }
+
+    fn preview_result(call_id: &str, review_id: &str) -> Block {
+        Block::tool_result_text(
+            call_id,
+            format!(
+                "No file contents were written.\nReview ID: {review_id}\nDiff bytes 0..9 of 9."
+            ),
+            false,
+        )
+    }
+
+    #[tokio::test]
+    async fn review_id_placeholder_takes_the_id_from_the_last_tool_results() {
+        let id = "0123456789abcdef".repeat(4);
+        let mock = MockProvider::with_steps(
+            "mock",
+            vec![MockStep::tool(
+                "patch",
+                json!({
+                    "dry_run": false,
+                    "review_id": "$review_id",
+                    "notes": ["$review_id", "only an exact match: $review_id"]
+                }),
+            )],
+        );
+        let results = Message::tool_results(vec![
+            Block::tool_result_text("call_read", "first and third\n", false),
+            preview_result("call_preview", &id),
+        ]);
+        let completion = reply(&mock, request(vec![Message::user("edit"), results])).await;
+        let call = completion.message.tool_calls().remove(0);
+        assert_eq!(
+            call.input,
+            json!({
+                "dry_run": false,
+                "review_id": id,
+                "notes": [id, "only an exact match: $review_id"]
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn review_id_placeholder_fails_the_request_when_the_last_results_hold_no_one_id() {
+        let first = "a".repeat(64);
+        let second = "b".repeat(64);
+        let step = || {
+            MockStep::tool(
+                "patch",
+                json!({"dry_run": false, "review_id": "$review_id"}),
+            )
+        };
+        let mock = MockProvider::with_steps("scripted", vec![step(), step()]);
+
+        // The ID is in an older message, not in the last one.
+        let older = Message::tool_results(vec![preview_result("call_1", &first)]);
+        let last = Message::tool_results(vec![Block::tool_result_text("call_2", "ok", false)]);
+        let no_id = request(vec![
+            older,
+            Message::assistant(vec![Block::text("next")]),
+            last,
+        ]);
+        let error = match mock.stream(no_id, CancellationToken::new()).await {
+            Err(error) => error,
+            Ok(_) => panic!("expected an error"),
+        };
+        assert_eq!(error.code(), "stream_error");
+        let text = error.to_string();
+        assert!(text.contains("$review_id"), "{text}");
+        assert!(text.contains("no review ID"), "{text}");
+        assert!(text.contains("scripted"), "{text}");
+
+        // Two different IDs in the last message: which one is meant is not clear.
+        let two = Message::tool_results(vec![
+            preview_result("call_3", &first),
+            preview_result("call_4", &second),
+        ]);
+        let error = match mock
+            .stream(request(vec![two]), CancellationToken::new())
+            .await
+        {
+            Err(error) => error,
+            Ok(_) => panic!("expected an error"),
+        };
+        assert_eq!(error.code(), "stream_error");
+        assert!(
+            error.to_string().contains("2 different review IDs"),
+            "{error}"
+        );
     }
 
     #[tokio::test]
