@@ -3157,8 +3157,24 @@ del.diff-del {
   font-size: 12.5px;
 }
 
-.workspace-item-btn:hover {
+.workspace-item-btn:hover:not(:disabled) {
   border-color: var(--mint-border);
+}
+
+.workspace-item-btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.workspace-native-picker {
+  margin-bottom: 8px;
+}
+
+.workspace-choose-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 
 .arena-results {

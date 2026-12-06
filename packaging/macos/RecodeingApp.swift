@@ -23,7 +23,7 @@ private let allowedProviders: Set<String> = [
 private let confTemplate = """
     # Recodeing desktop app settings. Lines are name=value; lines starting with # are ignored.
     #
-    # Until both project and model are set, the app opens the offline demo.
+    # Until project is set, the app opens the offline demo.
     #
     # project   the folder to work in
     # provider  anthropic, claude-agent, chatgpt, openai, gemini, openrouter or local
@@ -85,15 +85,14 @@ struct Launch {
     /// Problems in launch.conf, written to the log so a typo is not silently ignored.
     var notes: [String] = []
 
-    static func read() -> Launch {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let conf = supportURL.appendingPathComponent("launch.conf")
-        try? FileManager.default.createDirectory(at: supportURL, withIntermediateDirectories: true)
-        if !FileManager.default.fileExists(atPath: conf.path) {
-            try? confTemplate.write(to: conf, atomically: true, encoding: .utf8)
-        }
+    private static func isValidModelValue(_ model: String) -> Bool {
+        !model.isEmpty
+            && !model.hasPrefix("-")
+            && !model.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
+    }
+
+    private static func readConfValues(_ text: String) -> [String: String] {
         var values: [String: String] = [:]
-        let text = (try? String(contentsOf: conf, encoding: .utf8)) ?? ""
         for line in text.split(whereSeparator: \.isNewline) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             guard !trimmed.hasPrefix("#"), let equals = trimmed.firstIndex(of: "=") else { continue }
@@ -102,6 +101,49 @@ struct Launch {
                 .trimmingCharacters(in: .whitespaces)
             values[name] = value
         }
+        return values
+    }
+
+    private static func ensureConfText() -> (URL, String) {
+        let conf = supportURL.appendingPathComponent("launch.conf")
+        try? FileManager.default.createDirectory(at: supportURL, withIntermediateDirectories: true)
+        if !FileManager.default.fileExists(atPath: conf.path) {
+            try? confTemplate.write(to: conf, atomically: true, encoding: .utf8)
+        }
+        let existing = (try? String(contentsOf: conf, encoding: .utf8)) ?? confTemplate
+        return (conf, existing)
+    }
+
+    private static func writeConfUpdates(_ updates: [String: String], insertOrder: [String]) {
+        let (conf, existing) = ensureConfText()
+        var lines = existing.components(separatedBy: .newlines)
+        var replaced = Set<String>()
+        for i in lines.indices {
+            let trimmed = lines[i].trimmingCharacters(in: .whitespaces)
+            guard !trimmed.hasPrefix("#"), let equals = trimmed.firstIndex(of: "=") else { continue }
+            let name = String(trimmed[..<equals]).trimmingCharacters(in: .whitespaces)
+            if let newValue = updates[name], !replaced.contains(name) {
+                lines[i] = "\(name)=\(newValue)"
+                replaced.insert(name)
+            }
+        }
+        for key in insertOrder {
+            if let newValue = updates[key], !replaced.contains(key) {
+                if let last = lines.last, last.isEmpty {
+                    lines.insert("\(key)=\(newValue)", at: lines.count - 1)
+                } else {
+                    lines.append("\(key)=\(newValue)")
+                }
+            }
+        }
+        let updated = lines.joined(separator: "\n")
+        try? updated.write(to: conf, atomically: true, encoding: .utf8)
+    }
+
+    static func read() -> Launch {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let (_, text) = ensureConfText()
+        let values = readConfValues(text)
         let project = values["project"] ?? ""
         let model = values["model"] ?? ""
         // Live UI. The server checks the folder and refuses to start, saying why, if it is wrong.
@@ -116,18 +158,22 @@ struct Launch {
             !project.isEmpty
             && FileManager.default.fileExists(atPath: project, isDirectory: &isFolder)
             && isFolder.boolValue
-        // A model that starts with a dash would be read as an option.
-        guard hasProject, !model.isEmpty, !model.hasPrefix("-") else {
+        // Live mode opens whenever a valid project folder is configured. If `model` is left empty,
+        // `recode dashboard` resolves the user's saved default model or provider default itself.
+        guard hasProject else {
             var demo = Launch(
                 arguments: ["dashboard", "--demo"], directory: home, environment: liveUi)
             if values["bots"] == "on" {
-                demo.notes.append("launch.conf: bots=on needs a project and a model; the demo opens without bots")
+                demo.notes.append("launch.conf: bots=on needs a project; the demo opens without bots")
             }
             return demo
         }
-        var arguments = ["dashboard", "--project", project, "--model", model]
+        var arguments = ["dashboard", "--project", project]
         if let provider = values["provider"], allowedProviders.contains(provider) {
             arguments += ["--provider", provider]
+        }
+        if isValidModelValue(model) {
+            arguments += ["--model", model]
         }
         var launch = Launch(
             arguments: arguments, directory: URL(fileURLWithPath: project), environment: liveUi)
@@ -153,22 +199,8 @@ struct Launch {
     /// Updates `project=` in launch.conf (and sets a default provider/model if missing)
     /// while preserving comments and other keys.
     static func writeProject(_ directory: URL) {
-        let conf = supportURL.appendingPathComponent("launch.conf")
-        try? FileManager.default.createDirectory(at: supportURL, withIntermediateDirectories: true)
-        if !FileManager.default.fileExists(atPath: conf.path) {
-            try? confTemplate.write(to: conf, atomically: true, encoding: .utf8)
-        }
-        let existing = (try? String(contentsOf: conf, encoding: .utf8)) ?? confTemplate
-        var lines = existing.components(separatedBy: .newlines)
-        var values: [String: String] = [:]
-        for line in lines {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.hasPrefix("#"), let equals = trimmed.firstIndex(of: "=") else { continue }
-            let name = String(trimmed[..<equals]).trimmingCharacters(in: .whitespaces)
-            let value = String(trimmed[trimmed.index(after: equals)...])
-                .trimmingCharacters(in: .whitespaces)
-            values[name] = value
-        }
+        let (_, existing) = ensureConfText()
+        let values = readConfValues(existing)
 
         let needsModel = (values["model"] ?? "").isEmpty
         let resolvedProvider: String = {
@@ -186,28 +218,19 @@ struct Launch {
             updates["model"] = defaultModel(for: resolvedProvider)
         }
 
-        var replaced = Set<String>()
-        for i in lines.indices {
-            let trimmed = lines[i].trimmingCharacters(in: .whitespaces)
-            guard !trimmed.hasPrefix("#"), let equals = trimmed.firstIndex(of: "=") else { continue }
-            let name = String(trimmed[..<equals]).trimmingCharacters(in: .whitespaces)
-            if let newValue = updates[name], !replaced.contains(name) {
-                lines[i] = "\(name)=\(newValue)"
-                replaced.insert(name)
-            }
-        }
-        for key in ["project", "provider", "model"] {
-            if let newValue = updates[key], !replaced.contains(key) {
-                if let last = lines.last, last.isEmpty {
-                    lines.insert("\(key)=\(newValue)", at: lines.count - 1)
-                } else {
-                    lines.append("\(key)=\(newValue)")
-                }
-            }
-        }
+        writeConfUpdates(updates, insertOrder: ["project", "provider", "model"])
+    }
 
-        let updated = lines.joined(separator: "\n")
-        try? updated.write(to: conf, atomically: true, encoding: .utf8)
+    /// Persists the selected provider & model from the in-app Models panel into launch.conf.
+    static func writeModel(provider: String, model: String) {
+        let cleanProvider = provider.trimmingCharacters(in: .whitespaces)
+        let cleanModel = model.trimmingCharacters(in: .whitespaces)
+        guard allowedProviders.contains(cleanProvider), isValidModelValue(cleanModel) else {
+            return
+        }
+        writeConfUpdates(
+            ["provider": cleanProvider, "model": cleanModel],
+            insertOrder: ["provider", "model"])
     }
 }
 
@@ -699,13 +722,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
 
     // MARK: Window
 
-    /// "drag" and "zoom" from the page, only from Recodeing's own page.
+    /// Window controls and workspace/model sync actions from Recodeing's own page.
     func userContentController(
         _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
     ) {
-        guard message.frameInfo.isMainFrame, isOwnPage(message.frameInfo.request.url),
-            let what = message.body as? String
-        else { return }
+        guard message.frameInfo.isMainFrame, isOwnPage(message.frameInfo.request.url) else {
+            return
+        }
+        if let payload = message.body as? [String: Any],
+            let action = payload["action"] as? String
+        {
+            handlePageAction(action, payload: payload)
+            return
+        }
+        guard let what = message.body as? String else { return }
         if what == "zoom" {
             window.zoom(nil)
         } else if what == "fullscreen" {
@@ -722,6 +752,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             event.type == .leftMouseDown || event.type == .leftMouseDragged
         {
             window.performDrag(with: event)
+        }
+    }
+
+    private func handlePageAction(_ action: String, payload: [String: Any]) {
+        switch action {
+        case "chooseProject":
+            openProjectPanel(nil)
+        case "syncWorkspace":
+            guard let path = payload["path"] as? String, !path.isEmpty else { return }
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir),
+                isDir.boolValue
+            else { return }
+            let url = URL(fileURLWithPath: path)
+            Launch.writeProject(url)
+            recordRecentProject(url)
+            rebuildRecentMenu()
+            window.title = "Recodeing — \(url.lastPathComponent)"
+        case "syncModel":
+            guard let provider = payload["provider"] as? String,
+                let model = payload["model"] as? String
+            else { return }
+            Launch.writeModel(provider: provider, model: model)
+        default:
+            break
         }
     }
 

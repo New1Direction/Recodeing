@@ -168,6 +168,8 @@ const ui = Object.fromEntries(
     "workspace-close",
     "workspace-feedback",
     "workspace-recent-list",
+    "workspace-native-picker",
+    "workspace-choose-folder-btn",
     "workspace-path-form",
     "workspace-path-input",
     "changes-trigger",
@@ -2628,6 +2630,7 @@ async function switchModel(provider, model) {
     firstSent = false;
     setStatus("Ready", `Using ${source}`);
     controls();
+    postMacShellMessage({ action: "syncModel", provider: data.provider, model: data.model });
   } finally {
     pendingAction = null;
   }
@@ -5724,6 +5727,10 @@ function setBanner(box, msg, tone = "") {
   box.className = tone ? `models-banner ${tone}` : "models-banner";
 }
 
+function postMacShellMessage(payload) {
+  window.webkit?.messageHandlers?.recodeWindow?.postMessage(payload);
+}
+
 function closeWorkspacePopover() {
   if (ui["workspace-popover"]) ui["workspace-popover"].hidden = true;
   ui["workspace-trigger"]?.setAttribute("aria-expanded", "false");
@@ -5735,6 +5742,9 @@ function openWorkspacePopover() {
   closeModelsModal();
   closeChangesModal();
   if (!ui["workspace-popover"]) return;
+  if (ui["workspace-native-picker"]) {
+    ui["workspace-native-picker"].hidden = document.documentElement.dataset.shell !== "mac-app";
+  }
   ui["workspace-popover"].hidden = false;
   ui["workspace-trigger"]?.setAttribute("aria-expanded", "true");
   setBanner(ui["workspace-feedback"], "");
@@ -5810,9 +5820,13 @@ function renderWorkspacesUi(data) {
   if (ui["workspace-name"]) {
     ui["workspace-name"].textContent = safe(data.current_name || "Project");
   }
-  if (ui.project && data.current_path) {
-    ui.project.textContent = shortProjectLabel(data.current_path);
-    ui.project.title = safe(data.current_path);
+  if (data.current_name) {
+    document.title = `Recodeing — ${safe(data.current_name)}`;
+  }
+  const currentPath = data.current_path || data.current;
+  if (ui.project && currentPath) {
+    ui.project.textContent = shortProjectLabel(currentPath);
+    ui.project.title = safe(currentPath);
   }
   const list = ui["workspace-recent-list"];
   if (list) {
@@ -5822,14 +5836,18 @@ function renderWorkspacesUi(data) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "workspace-item-btn";
+      const missing = item.exists === false;
+      btn.disabled = missing;
       const nameSpan = document.createElement("strong");
       nameSpan.textContent = safe(item.name || item.path);
       const pathSpan = document.createElement("span");
       pathSpan.className = "saved-take-meta";
-      pathSpan.textContent = safe(item.current ? `Active · ${item.path}` : item.path);
+      pathSpan.textContent = safe(
+        item.current ? `Active · ${item.path}` : missing ? `Missing · ${item.path}` : item.path,
+      );
       btn.append(nameSpan, pathSpan);
       btn.addEventListener("click", () => {
-        if (!item.current) pendingAction = switchWorkspacePath(item.path);
+        if (!item.current && !missing) pendingAction = switchWorkspacePath(item.path);
       });
       li.append(btn);
       list.append(li);
@@ -5890,6 +5908,7 @@ async function switchWorkspacePath(path) {
     clearTimelineEntries();
     if (ui["workspace-path-input"]) ui["workspace-path-input"].value = "";
     setBanner(ui["workspace-feedback"], `Switched to ${data.current_name}.`, "ok");
+    postMacShellMessage({ action: "syncWorkspace", path: data.current });
     void loadChanges(false);
     void loadSavedTakes();
     void loadLearnSuggestions();
@@ -6637,6 +6656,10 @@ ui["workspace-trigger"]?.addEventListener("click", (event) => {
   else closeWorkspacePopover();
 });
 ui["workspace-close"]?.addEventListener("click", closeWorkspacePopover);
+ui["workspace-choose-folder-btn"]?.addEventListener("click", () => {
+  closeWorkspacePopover();
+  postMacShellMessage({ action: "chooseProject" });
+});
 ui["workspace-path-form"]?.addEventListener("submit", (event) => {
   event.preventDefault();
   const path = ui["workspace-path-input"]?.value?.trim() || "";

@@ -527,6 +527,12 @@ pub struct UiSettings {
     /// Recently opened project directories shown in the Dashboard workspace switcher.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent_workspaces: Vec<String>,
+    /// Last chosen provider from the dashboard Models panel (user settings only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_provider: Option<String>,
+    /// Last chosen model identifier from the dashboard Models panel (user settings only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<String>,
 }
 
 impl Default for UiSettings {
@@ -552,6 +558,8 @@ impl Default for UiSettings {
             decider_url: None,
             decider_threshold: None,
             recent_workspaces: Vec::new(),
+            default_provider: None,
+            default_model: None,
         }
     }
 }

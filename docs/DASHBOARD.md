@@ -90,8 +90,13 @@ alias for `recode desktop`) or `recode open --project /path/to/repo` opens or fo
 window instead).
 
 The active project and model are saved in
-`~/Library/Application Support/Recodeing/launch.conf` (`project=`, `provider=`, `model=`). Until
-a project is chosen, the offline demo opens. [Bots](BOTS.md) are on by default for live projects;
+`~/Library/Application Support/Recodeing/launch.conf` (`project=`, `provider=`, `model=`), and
+your last selected provider/model from the Models panel is also persisted in
+`~/.config/recode/settings.json` (`ui.default_provider`, `ui.default_model`). Switching projects
+or models inside the dashboard saves automatically across restarts: use the topbar Workspace
+popover (which includes **Choose folder…** ⌘O inside the Mac app and flags missing recent
+folders) or **File › Open Project…** / **Open Recent**. Until a project is chosen, the offline
+demo opens. [Bots](BOTS.md) are on by default for live projects;
 set `bots=off` to keep them off (`bots=on` keeps them on), and any other value is noted in the log
 and changes nothing. `ui_dir=` turns on [live UI](#change-the-page-while-you-use-it-live-ui), and
 **View › Reload Page** (⌘R) reloads the page. Output goes to `~/Library/Logs/Recodeing.log`, which only you
@@ -110,8 +115,9 @@ Opening the Models panel, quitting and reopening were checked by hand on one Mac
 downloads and the microphone button in the app window were not. `recode open --project <dir>`
 hands off to `Recodeing.app`, whereas passing `--model`, `--provider`, `--demo`, `--mock`,
 `--port`, or `--exit-after-session` opens a separate browser window because the Mac app reads its
-model and provider settings from `launch.conf`. Switching projects restarts the embedded local
-server for the new folder.
+initial settings from `launch.conf`. Switching from Demo mode to a live project via **Choose
+folder…** restarts the embedded server to enable live providers and Bots, whereas switching between
+two live projects via the topbar Workspace popover switches in place and updates `launch.conf`.
 
 ### Change the page while you use it (live UI)
 

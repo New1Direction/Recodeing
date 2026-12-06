@@ -495,7 +495,7 @@ enum GateArg {
     Ask,
 }
 
-#[derive(Clone, Copy, Debug, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 enum ProviderArg {
     Anthropic,
     /// A Claude Pro/Max/Ultra plan via the local `claude` CLI harness. Never an API key.
@@ -713,6 +713,52 @@ fn resolve_model(model: Option<String>, provider: ProviderArg, mock: bool) -> Re
     })
 }
 
+/// Resolves the dashboard provider and model with strict precedence:
+/// CLI flags -> `RECODE_MODEL` env var -> user settings (`ui.default_provider`/`ui.default_model`)
+/// -> provider default. Saved settings only supply a model when the provider wasn't overridden
+/// to a different provider on the CLI.
+fn resolve_dashboard_provider_and_model(
+    cli_provider: Option<ProviderArg>,
+    cli_model: Option<String>,
+    env_model: Option<String>,
+    saved_provider: Option<&str>,
+    saved_model: Option<&str>,
+    demo: bool,
+    mock: bool,
+) -> Result<(ProviderArg, Option<String>)> {
+    if demo || mock {
+        return Ok((cli_provider.unwrap_or(ProviderArg::Anthropic), cli_model));
+    }
+
+    let parsed_saved_provider = saved_provider.and_then(parse_provider_arg);
+    let valid_saved_model = saved_model
+        .map(str::trim)
+        .filter(|m| !m.is_empty() && !m.starts_with('-') && !m.chars().any(char::is_control))
+        .map(str::to_string);
+
+    let resolved_provider = cli_provider
+        .or(parsed_saved_provider)
+        .unwrap_or(ProviderArg::Anthropic);
+    let same_provider = cli_provider.is_none() || cli_provider == parsed_saved_provider;
+    let clean_env_model = env_model
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+
+    let chosen_model = match cli_model {
+        Some(m) => resolve_model(Some(m), resolved_provider, false)?,
+        None => match clean_env_model {
+            Some(m) => m,
+            None if same_provider => match valid_saved_model {
+                Some(m) => m,
+                None => resolve_model(None, resolved_provider, false)?,
+            },
+            None => resolve_model(None, resolved_provider, false)?,
+        },
+    };
+
+    Ok((resolved_provider, Some(chosen_model)))
+}
+
 fn make_provider(provider: ProviderArg, mock: Option<&Path>) -> Result<Arc<dyn Provider>> {
     make_provider_with_settings(provider, mock, &Settings::default())
 }
@@ -910,7 +956,7 @@ async fn run_cli() -> Result<()> {
                 let (
                     project,
                     provider,
-                    mut model,
+                    model,
                     mut mock,
                     demo,
                     editor_context_stdin,
@@ -1027,18 +1073,40 @@ async fn run_cli() -> Result<()> {
                         }
                     }
                 }
-                let provider = provider.unwrap_or(ProviderArg::Anthropic);
-                if model.is_none() && mock.is_none() && !demo {
-                    model = match std::env::var("RECODE_MODEL") {
-                        Ok(value) if !value.trim().is_empty() => Some(value),
-                        Ok(_) | Err(std::env::VarError::NotPresent) => {
-                            Some(resolve_model(None, provider, false)?)
-                        }
+                let env_model = if !demo && mock.is_none() {
+                    match std::env::var("RECODE_MODEL") {
+                        Ok(value) => Some(value),
+                        Err(std::env::VarError::NotPresent) => None,
                         Err(std::env::VarError::NotUnicode(_)) => {
                             bail!("RECODE_MODEL must be UTF-8")
                         }
-                    };
-                }
+                    }
+                } else {
+                    None
+                };
+                // Load only user-level settings here so an untrusted project `.recode/settings.json`
+                // can never pick the live provider or model.
+                let user_settings_ui = if !demo && mock.is_none() {
+                    Dirs::from_env()
+                        .ok()
+                        .and_then(|dirs| settings::load(&dirs, None, None).ok())
+                        .map(|loaded| loaded.merged_untrusted().ui.clone())
+                } else {
+                    None
+                };
+                let (provider, model) = resolve_dashboard_provider_and_model(
+                    provider,
+                    model,
+                    env_model,
+                    user_settings_ui
+                        .as_ref()
+                        .and_then(|ui| ui.default_provider.as_deref()),
+                    user_settings_ui
+                        .as_ref()
+                        .and_then(|ui| ui.default_model.as_deref()),
+                    demo,
+                    mock.is_some(),
+                )?;
                 let demo_dir = if demo {
                     let temp = recode_tools::private_tempdir("recode-demo-", None)
                         .context("cannot create demo workspace")?;
@@ -1122,6 +1190,7 @@ async fn run_cli() -> Result<()> {
                         push_model("anthropic", "claude-opus-4-6");
                     }
                     if resolve_credential("OPENAI_API_KEY").is_some() {
+                        push_model("openai", "gpt-6-sol");
                         push_model("openai", "gpt-5");
                         push_model("openai", "gpt-5-mini");
                     }
@@ -5026,5 +5095,105 @@ mod choice_tests {
                 .iter()
                 .any(|l| l.contains("v0\n") || l.contains("Recodeing.app v0"))
         );
+    }
+
+    #[test]
+    fn dashboard_provider_and_model_resolution_precedence() {
+        // CLI flags override saved settings and env.
+        let (p, m) = resolve_dashboard_provider_and_model(
+            Some(ProviderArg::Openai),
+            Some("gpt-6-sol".into()),
+            Some("env-model".into()),
+            Some("anthropic"),
+            Some("claude-opus-4-6"),
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(p, ProviderArg::Openai);
+        assert_eq!(m.as_deref(), Some("gpt-6-sol"));
+
+        // RECODE_MODEL overrides saved model when CLI model is omitted.
+        let (p, m) = resolve_dashboard_provider_and_model(
+            None,
+            None,
+            Some("env-model".into()),
+            Some("claude-agent"),
+            Some("opus"),
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(p, ProviderArg::ClaudeAgent);
+        assert_eq!(m.as_deref(), Some("env-model"));
+
+        // Saved provider & model apply when no CLI flags or env are given.
+        let (p, m) = resolve_dashboard_provider_and_model(
+            None,
+            None,
+            None,
+            Some("claude-agent"),
+            Some("opus"),
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(p, ProviderArg::ClaudeAgent);
+        assert_eq!(m.as_deref(), Some("opus"));
+
+        // Explicit --provider ignores saved model from a different provider.
+        let (p, m) = resolve_dashboard_provider_and_model(
+            Some(ProviderArg::Openai),
+            None,
+            None,
+            Some("claude-agent"),
+            Some("opus"),
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(p, ProviderArg::Openai);
+        assert_eq!(m.as_deref(), Some("gpt-6-sol"));
+
+        // Explicit --provider matching saved provider reuses saved model cleanly.
+        let (p, m) = resolve_dashboard_provider_and_model(
+            Some(ProviderArg::ClaudeAgent),
+            None,
+            None,
+            Some("claude-agent"),
+            Some("haiku"),
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(p, ProviderArg::ClaudeAgent);
+        assert_eq!(m.as_deref(), Some("haiku"));
+
+        // Unsafe / invalid saved values (dash-prefixed or control chars) are ignored safely.
+        let (p, m) = resolve_dashboard_provider_and_model(
+            None,
+            None,
+            None,
+            Some("unknown-provider"),
+            Some("-bad-flag"),
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(p, ProviderArg::Anthropic);
+        assert_eq!(m.as_deref(), Some("claude-sonnet-5-5"));
+
+        let (p, m) = resolve_dashboard_provider_and_model(
+            None,
+            None,
+            None,
+            Some("anthropic"),
+            Some("bad\nmodel"),
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(p, ProviderArg::Anthropic);
+        assert_eq!(m.as_deref(), Some("claude-sonnet-5-5"));
     }
 }

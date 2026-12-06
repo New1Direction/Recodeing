@@ -117,6 +117,7 @@ pub(crate) async fn get_workspaces(
         "path": current_str,
         "name": dir_display_name(&current),
         "current": true,
+        "exists": true,
     })];
     for p in recent_raw {
         let trimmed = p.trim();
@@ -124,10 +125,12 @@ pub(crate) async fn get_workspaces(
             continue;
         }
         let pb = PathBuf::from(trimmed);
+        let exists = pb.is_dir();
         recent.push(json!({
             "path": trimmed,
             "name": dir_display_name(&pb),
             "current": false,
+            "exists": exists,
         }));
     }
 

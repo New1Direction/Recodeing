@@ -532,6 +532,14 @@ pub(crate) async fn new_take(State(state): State<Arc<Shared>>, headers: HeaderMa
     }
 }
 
+fn persist_default_model(dirs: &recode_core::paths::Dirs, provider: &str, model: &str) {
+    let file = dirs.settings_file();
+    let pv = Value::String(provider.to_string());
+    let mv = Value::String(model.to_string());
+    let _ = recode_ext::settings::write_setting(&file, &["ui", "default_provider"], Some(&pv));
+    let _ = recode_ext::settings::write_setting(&file, &["ui", "default_model"], Some(&mv));
+}
+
 pub(crate) async fn switch_model(
     State(state): State<Arc<Shared>>,
     headers: HeaderMap,
@@ -595,6 +603,16 @@ pub(crate) async fn switch_model(
         .await
     {
         Ok(take_id) => {
+            let dirs_opt = state.resolve_dirs();
+            let persist_provider = provider.clone();
+            let persist_model = model.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Some(dirs) = dirs_opt {
+                    persist_default_model(&dirs, &persist_provider, &persist_model);
+                }
+            })
+            .await;
+
             let safe_model = display_field(&model, 256).map(|m| m.0).unwrap_or(model);
             json_response(
                 &state,
@@ -1068,4 +1086,31 @@ pub(crate) async fn set_theme(
             "theme": theme,
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::persist_default_model;
+    use recode_core::paths::Dirs;
+
+    #[test]
+    fn persist_default_model_roundtrips_through_user_settings() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().to_string_lossy().into_owned();
+        let dirs =
+            Dirs::resolve(|k| (k == "RECODE_HOME").then(|| root.clone())).expect("dirs resolve");
+
+        persist_default_model(&dirs, "claude-agent", "opus");
+
+        let loaded =
+            recode_ext::settings::load(&dirs, None, None).expect("settings load should succeed");
+        assert!(
+            loaded.warnings.is_empty(),
+            "warnings: {:?}",
+            loaded.warnings
+        );
+        let ui = &loaded.merged_untrusted().ui;
+        assert_eq!(ui.default_provider.as_deref(), Some("claude-agent"));
+        assert_eq!(ui.default_model.as_deref(), Some("opus"));
+    }
 }
