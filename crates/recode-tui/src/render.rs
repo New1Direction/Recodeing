@@ -11,7 +11,7 @@ use recode_core::theme::parse_hex_rgb;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-fn theme_color(hex: &str, fallback: Color) -> Color {
+pub(crate) fn theme_color(hex: &str, fallback: Color) -> Color {
     match parse_hex_rgb(hex) {
         Some((r, g, b)) => Color::Rgb(r, g, b),
         None => fallback,

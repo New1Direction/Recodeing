@@ -1,5 +1,6 @@
 //! The terminal UI: prompt editor, board, meter, mix view.
 
+pub mod monitor;
 pub mod render;
 pub mod runtime;
 pub mod sanitize;

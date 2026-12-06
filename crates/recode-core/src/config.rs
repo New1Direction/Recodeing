@@ -533,6 +533,9 @@ pub struct UiSettings {
     /// Last chosen model identifier from the dashboard Models panel (user settings only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_model: Option<String>,
+    /// Days of inactivity before `recode worktrees prune` removes clean managed worktrees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_auto_prune_days: Option<u16>,
 }
 
 impl Default for UiSettings {
@@ -560,6 +563,7 @@ impl Default for UiSettings {
             recent_workspaces: Vec::new(),
             default_provider: None,
             default_model: None,
+            worktree_auto_prune_days: None,
         }
     }
 }

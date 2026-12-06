@@ -1,0 +1,381 @@
+//! Live monitor, disk inspector, and status bar collector (`recode top` / `recode status`).
+
+use crate::worktrees;
+use anyhow::{Context, Result};
+use recode_core::paths::Dirs;
+use recode_core::theme::ThemePack;
+use recode_ext::{settings, themes};
+use recode_tui::monitor::{
+    MonitorAgentRow, MonitorBotRow, MonitorFailureRow, MonitorStorageBucket, MonitorToolRow,
+    MonitorView, MonitorWorktreeRow, render_plain_text, render_waybar_json, run_live,
+};
+use std::collections::{BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const TELEMETRY_STATUS: &str = "off (none built in)";
+const MAX_AGENTS_SHOW: usize = 20;
+const MAX_TOOLS_SHOW: usize = 20;
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+fn sqlite_family_bytes(db_path: &Path) -> u64 {
+    let base = db_path.display().to_string();
+    let candidates = [
+        db_path.to_path_buf(),
+        PathBuf::from(format!("{base}-wal")),
+        PathBuf::from(format!("{base}-shm")),
+        PathBuf::from(format!("{base}-journal")),
+    ];
+    candidates
+        .into_iter()
+        .filter_map(|p| std::fs::symlink_metadata(p).ok())
+        .filter(|md| !md.file_type().is_symlink() && md.is_file())
+        .map(|md| md.len())
+        .fold(0u64, u64::saturating_add)
+}
+
+fn format_tokens_label(input: Option<i64>, output: Option<i64>) -> String {
+    match (input, output) {
+        (None, None) => "—".to_string(),
+        _ => {
+            let fmt = |v: Option<i64>| match v {
+                Some(n) if n >= 10_000 => format!("{}k", n / 1000),
+                Some(n) => n.to_string(),
+                None => "—".to_string(),
+            };
+            format!("{}/{}", fmt(input), fmt(output))
+        }
+    }
+}
+
+fn format_cost_label(micro_usd: Option<i64>) -> String {
+    match micro_usd {
+        None => "—".to_string(),
+        Some(micros) => format!("${:.4}", (micros as f64) / 1_000_000.0),
+    }
+}
+
+fn resolve_monitor_theme(
+    dirs: &Dirs,
+    project: Option<&Path>,
+    configured_theme: Option<&str>,
+) -> ThemePack {
+    let set = themes::discover(dirs, project);
+    if let Some(id) = configured_theme {
+        return set.resolve(Some(id));
+    }
+    if set.get("omarchy").is_some() {
+        return set.resolve(Some("omarchy"));
+    }
+    set.resolve(None)
+}
+
+fn project_candidates(project_filter: Option<&Path>, recent_workspaces: &[String]) -> Vec<PathBuf> {
+    let mut seen = BTreeSet::new();
+    let mut push_dir = |path: &Path| {
+        if let Ok(canon) = path.canonicalize()
+            && canon.is_dir()
+        {
+            seen.insert(canon);
+        }
+    };
+
+    if let Some(proj) = project_filter {
+        push_dir(proj);
+    } else {
+        if let Ok(cwd) = std::env::current_dir() {
+            push_dir(&cwd);
+        }
+        for raw in recent_workspaces {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                push_dir(Path::new(trimmed));
+            }
+        }
+    }
+
+    seen.into_iter().collect()
+}
+
+pub(crate) fn collect_monitor_view(project_filter: Option<&Path>) -> Result<MonitorView> {
+    let dirs = Dirs::from_env().context("cannot resolve Recodeing directories")?;
+    collect_monitor_view_for(&dirs, project_filter)
+}
+
+fn collect_monitor_view_for(dirs: &Dirs, project_filter: Option<&Path>) -> Result<MonitorView> {
+    let loaded_settings = settings::load(dirs, None, None).ok();
+    let ui_settings = loaded_settings.as_ref().map(|l| &l.merged_untrusted().ui);
+    let configured_theme = ui_settings.and_then(|ui| ui.theme.as_deref());
+    let theme = resolve_monitor_theme(dirs, project_filter, configured_theme);
+    let recent_workspaces = ui_settings
+        .map(|ui| ui.recent_workspaces.as_slice())
+        .unwrap_or(&[]);
+
+    let filter_canon = project_filter
+        .and_then(|p| p.canonicalize().ok())
+        .map(|p| p.display().to_string());
+
+    let store_snap = recode_store::monitor_snapshot(&dirs.db_file(), MAX_AGENTS_SHOW)?;
+    let bots_db_path = dirs.data.join("bots").join("bots.db");
+    let bots_snap =
+        recode_bots::db::monitor_snapshot(&bots_db_path, MAX_AGENTS_SHOW).unwrap_or(None);
+
+    let mut agents = Vec::new();
+    let mut matching_take_ids = HashSet::new();
+    let mut active_runs = 0u64;
+    let mut open_tool_calls = 0u64;
+    let mut total_tool_failures = 0u64;
+    let mut recent_tools = Vec::new();
+    let mut failure_hotspots = Vec::new();
+
+    if let Some(snap) = store_snap {
+        active_runs = snap.active_runs;
+        open_tool_calls = snap.open_tool_calls;
+
+        for a in snap.agents {
+            if let Some(ref target) = filter_canon
+                && a.project_root != *target
+            {
+                continue;
+            }
+            matching_take_ids.insert(a.take_id.clone());
+            agents.push(MonitorAgentRow {
+                take_id: a.take_id,
+                title: a.title.unwrap_or_else(|| "Untitled session".to_string()),
+                project: a.project_root,
+                model: a.model,
+                state: a.active_run_state.unwrap_or(a.state),
+                updated_ms: a.updated_ms,
+                tokens_label: format_tokens_label(a.input_tokens, a.output_tokens),
+                cost_label: format_cost_label(a.known_cost_micro_usd),
+            });
+        }
+
+        for t in snap.recent_tools.into_iter().take(MAX_TOOLS_SHOW) {
+            if filter_canon.is_some() && !matching_take_ids.contains(&t.take_id) {
+                continue;
+            }
+            recent_tools.push(MonitorToolRow {
+                tool: t.tool,
+                outcome: t.outcome.unwrap_or_else(|| "in-flight".to_string()),
+                duration_ms: t.duration_ms,
+                take_id: t.take_id,
+                intent_ms: t.intent_ms,
+            });
+        }
+
+        for f in snap.failure_hotspots {
+            total_tool_failures = total_tool_failures.saturating_add(f.failures);
+            failure_hotspots.push(MonitorFailureRow {
+                tool: f.tool,
+                failures: f.failures,
+                total_calls: f.total_calls,
+                last_failed_ms: f.last_failed_ms,
+            });
+        }
+    }
+
+    let mut bots = Vec::new();
+    let mut active_bots = 0u64;
+    if let Some(bsnap) = bots_snap {
+        total_tool_failures = total_tool_failures.saturating_add(bsnap.failed_tasks);
+        for b in bsnap.active_runs {
+            if let Some(ref target) = filter_canon
+                && b.project_path != *target
+            {
+                continue;
+            }
+            active_bots = active_bots.saturating_add(1);
+            bots.push(MonitorBotRow {
+                bot_name: b.bot_name,
+                kind: b.kind,
+                state: b.state,
+                project: b.project_path,
+                pid: b.pid,
+                started_at_ms: b.started_at_ms,
+                note: b.note.unwrap_or_default(),
+            });
+        }
+    }
+
+    // Storage breakdown (symlink-safe, bounded, no double-counting)
+    let recode_db_bytes = sqlite_family_bytes(&dirs.db_file());
+    let bots_dir = dirs.data.join("bots");
+    let bots_dir_measure = worktrees::measure_tree(&bots_dir, worktrees::MAX_WALK_ENTRIES);
+    let sqlite_bytes = recode_db_bytes.saturating_add(bots_dir_measure.bytes);
+
+    let pressings_dir = dirs.data.join("pressings");
+    let pressings_measure = worktrees::measure_tree(&pressings_dir, worktrees::MAX_WALK_ENTRIES);
+
+    let data_total = worktrees::measure_tree(&dirs.data, worktrees::MAX_WALK_ENTRIES);
+    let other_data_bytes = data_total
+        .bytes
+        .saturating_sub(sqlite_bytes)
+        .saturating_sub(pressings_measure.bytes);
+
+    let cache_measure = worktrees::measure_tree(&dirs.cache, worktrees::MAX_WALK_ENTRIES);
+    let mac_log_path = dirs.home.join("Library/Logs/Recodeing.log");
+    let mac_log_bytes = std::fs::symlink_metadata(&mac_log_path)
+        .ok()
+        .filter(|md| !md.file_type().is_symlink() && md.is_file())
+        .map_or(0, |md| md.len());
+    let cache_and_logs_bytes = cache_measure.bytes.saturating_add(mac_log_bytes);
+
+    let projects = project_candidates(project_filter, recent_workspaces);
+    let mut worktrees = Vec::new();
+    let mut worktrees_bytes = 0u64;
+    let mut worktrees_truncated = false;
+    for proj in &projects {
+        for wt in worktrees::scan_managed_worktrees(proj) {
+            worktrees_bytes = worktrees_bytes.saturating_add(wt.bytes);
+            worktrees_truncated |= wt.truncated;
+            worktrees.push(MonitorWorktreeRow {
+                name: wt.name,
+                project: wt.project,
+                branch: wt.branch.unwrap_or_else(|| "detached".to_string()),
+                bytes: wt.bytes,
+                truncated: wt.truncated,
+                age_days: wt.age_days,
+                dirty: wt.dirty,
+                merged: wt.merged,
+            });
+        }
+    }
+    worktrees.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
+
+    let mut storage = vec![
+        MonitorStorageBucket {
+            label: "Worktrees".to_string(),
+            path: projects
+                .first()
+                .map(|p| p.join(".recode/worktrees").display().to_string())
+                .unwrap_or_else(|| ".recode/worktrees".to_string()),
+            bytes: worktrees_bytes,
+            truncated: worktrees_truncated,
+            note: format!(
+                "{} managed across {} repo(s)",
+                worktrees.len(),
+                projects.len()
+            ),
+        },
+        MonitorStorageBucket {
+            label: "SQLite DBs".to_string(),
+            path: dirs.db_file().display().to_string(),
+            bytes: sqlite_bytes,
+            truncated: bots_dir_measure.truncated,
+            note: "recode.db + bots.db (+WAL)".to_string(),
+        },
+        MonitorStorageBucket {
+            label: "Data & Tapes".to_string(),
+            path: dirs.data.display().to_string(),
+            bytes: other_data_bytes,
+            truncated: data_total.truncated,
+            note: "tapes, preferences, auth".to_string(),
+        },
+        MonitorStorageBucket {
+            label: "Pressings".to_string(),
+            path: pressings_dir.display().to_string(),
+            bytes: pressings_measure.bytes,
+            truncated: pressings_measure.truncated,
+            note: "published agent pages".to_string(),
+        },
+        MonitorStorageBucket {
+            label: "Cache & Logs".to_string(),
+            path: dirs.cache.display().to_string(),
+            bytes: cache_and_logs_bytes,
+            truncated: cache_measure.truncated,
+            note: "cache + desktop logs".to_string(),
+        },
+    ];
+    storage.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.label.cmp(&b.label)));
+
+    let total_storage_bytes = storage
+        .iter()
+        .fold(0u64, |acc, b| acc.saturating_add(b.bytes));
+
+    Ok(MonitorView {
+        generated_ms: now_ms(),
+        theme_id: theme.id,
+        telemetry: TELEMETRY_STATUS.to_string(),
+        active_runs,
+        active_bots,
+        open_tool_calls,
+        total_tool_failures,
+        agents,
+        bots,
+        recent_tools,
+        failure_hotspots,
+        storage,
+        worktrees,
+        total_storage_bytes,
+    })
+}
+
+pub(crate) fn run_top(project: Option<PathBuf>, interval_ms: u64, once: bool) -> Result<()> {
+    let initial = collect_monitor_view(project.as_deref())?;
+    if once {
+        print!("{}", render_plain_text(&initial));
+        return Ok(());
+    }
+
+    let dirs = Dirs::from_env().context("cannot resolve Recodeing directories")?;
+    let loaded_settings = settings::load(&dirs, None, None).ok();
+    let configured_theme = loaded_settings
+        .as_ref()
+        .and_then(|l| l.merged_untrusted().ui.theme.as_deref());
+    let theme = resolve_monitor_theme(&dirs, project.as_deref(), configured_theme);
+    let interval = Duration::from_millis(interval_ms.clamp(250, 30_000));
+
+    run_live(
+        || collect_monitor_view(project.as_deref()).unwrap_or_else(|_| initial.clone()),
+        &theme,
+        interval,
+    )?;
+    Ok(())
+}
+
+pub(crate) fn run_status(project: Option<PathBuf>, bar: bool, json: bool) -> Result<()> {
+    let view = collect_monitor_view(project.as_deref())?;
+    if bar {
+        println!("{}", render_waybar_json(&view));
+    } else if json {
+        println!("{}", serde_json::to_string_pretty(&view)?);
+    } else {
+        print!("{}", render_plain_text(&view));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::collect_monitor_view_for;
+    use recode_core::paths::Dirs;
+    use std::fs;
+
+    #[test]
+    fn collect_monitor_view_handles_empty_dirs_and_auto_picks_omarchy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_string_lossy().into_owned();
+        let dirs = Dirs::resolve(|k| (k == "RECODE_HOME").then(|| root.clone())).unwrap();
+        let omarchy = dirs.home.join(".config/omarchy/current/theme");
+        fs::create_dir_all(&omarchy).unwrap();
+        fs::write(
+            omarchy.join("colors.toml"),
+            "background = \"#10151c\"\nforeground = \"#e2e8f0\"\naccent = \"#38bdf8\"\n",
+        )
+        .unwrap();
+
+        let view = collect_monitor_view_for(&dirs, Some(tmp.path())).unwrap();
+        assert_eq!(view.theme_id, "omarchy");
+        assert_eq!(view.active_runs, 0);
+        assert_eq!(view.active_bots, 0);
+        assert_eq!(view.telemetry, "off (none built in)");
+        assert!(!dirs.db_file().exists());
+    }
+}

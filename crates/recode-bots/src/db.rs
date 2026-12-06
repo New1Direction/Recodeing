@@ -303,6 +303,93 @@ pub fn immediate<T>(
     Ok(value)
 }
 
+/// Summary of an active or starting bot run in `bots.db`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct BotRunSnapshot {
+    pub run_id: String,
+    pub bot_id: String,
+    pub bot_name: String,
+    pub project_path: String,
+    pub kind: String,
+    pub state: String,
+    pub pid: Option<i64>,
+    pub started_at_ms: i64,
+    pub heartbeat_at_ms: i64,
+    pub note: Option<String>,
+}
+
+/// Read-only monitor snapshot extracted from `bots.db`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct BotsMonitorSnapshot {
+    pub active_runs: Vec<BotRunSnapshot>,
+    pub failed_tasks: u64,
+    pub total_bots: u64,
+}
+
+/// Inspect `bots.db` strictly read-only without creating or migrating the database.
+///
+/// Returns `Ok(None)` when `path` does not exist on disk.
+pub fn monitor_snapshot(path: &Path, limit: usize) -> Result<Option<BotsMonitorSnapshot>> {
+    if !path.is_file() {
+        return Ok(None);
+    }
+
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    conn.busy_timeout(Duration::from_millis(500))?;
+
+    let row_limit = i64::try_from(limit.clamp(1, 50)).unwrap_or(50);
+    let total_bots: u64 = conn.query_row("SELECT COUNT(*) FROM bots", [], |r| r.get(0))?;
+    let failed_tasks: u64 = conn.query_row(
+        "SELECT COUNT(*) FROM bot_tasks WHERE state = 'failed'",
+        [],
+        |r| r.get(0),
+    )?;
+
+    let mut stmt = conn.prepare(
+        "SELECT
+             r.id,
+             r.bot_id,
+             COALESCE(b.name, r.bot_id),
+             COALESCE(b.project_path, r.dir),
+             r.kind,
+             r.state,
+             r.pid,
+             r.started_at_ms,
+             r.heartbeat_at_ms,
+             r.note
+         FROM bot_runs r
+         LEFT JOIN bots b ON b.id = r.bot_id
+         WHERE r.state IN ('starting', 'running')
+         ORDER BY r.heartbeat_at_ms DESC, r.started_at_ms DESC
+         LIMIT ?1",
+    )?;
+    let active_runs = stmt
+        .query_map([row_limit], |r| {
+            Ok(BotRunSnapshot {
+                run_id: r.get(0)?,
+                bot_id: r.get(1)?,
+                bot_name: r.get(2)?,
+                project_path: r.get(3)?,
+                kind: r.get(4)?,
+                state: r.get(5)?,
+                pid: r.get(6)?,
+                started_at_ms: r.get(7)?,
+                heartbeat_at_ms: r.get(8)?,
+                note: r.get(9)?,
+            })
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+
+    Ok(Some(BotsMonitorSnapshot {
+        active_runs,
+        failed_tasks,
+        total_bots,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -347,5 +434,37 @@ mod tests {
         drop(conn);
         let err = open(&path).unwrap_err();
         assert!(matches!(err, BotsError::NotOurs(_)), "{err}");
+    }
+
+    #[test]
+    fn monitor_snapshot_handles_missing_and_populated_dbs() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing-bots.db");
+        assert!(monitor_snapshot(&missing, 10).unwrap().is_none());
+        assert!(!missing.exists());
+
+        let path = dir.path().join("bots.db");
+        let conn = open(&path).unwrap();
+        conn.execute_batch(
+            "
+            INSERT INTO bots (id, name, owner, responsibility, project_path, model_json, policy_json, limits_json, state, created_at_ms, updated_at_ms)
+            VALUES ('bot_1', 'ci-watcher', 'user', 'watch CI', '/tmp/repo', '{}', '{}', '{}', 'active', 1000, 1000);
+
+            INSERT INTO bot_runs (id, bot_id, kind, dir, pid, state, epoch, deadline_at_ms, started_at_ms, heartbeat_at_ms, note)
+            VALUES ('br_1', 'bot_1', 'lead', '/tmp/repo', 4242, 'running', 1, 9999, 1200, 1500, 'checking build');
+
+            INSERT INTO bot_tasks (id, bot_id, kind, origin, title, objective, state, max_attempts, max_requests, max_runtime_ms, created_at_ms, updated_at_ms)
+            VALUES ('bt_1', 'bot_1', 'change', 'manual', 'Fix lint', 'Fix warning', 'failed', 3, 20, 60000, 1100, 1400);
+            ",
+        )
+        .unwrap();
+        drop(conn);
+
+        let snap = monitor_snapshot(&path, 10).unwrap().unwrap();
+        assert_eq!(snap.total_bots, 1);
+        assert_eq!(snap.failed_tasks, 1);
+        assert_eq!(snap.active_runs.len(), 1);
+        assert_eq!(snap.active_runs[0].bot_name, "ci-watcher");
+        assert_eq!(snap.active_runs[0].pid, Some(4242));
     }
 }

@@ -5,7 +5,7 @@ use crate::jsonc;
 use crate::warning::Warning;
 use recode_core::paths::{Dirs, project_themes_dir};
 use recode_core::theme::{
-    ThemeColors, ThemeMode, ThemePack, ThemeUiMod, builtin_themes, normalize_hex,
+    ThemeColors, ThemeMode, ThemePack, ThemeUiMod, builtin_themes, normalize_hex, parse_hex_rgb,
 };
 use serde::Deserialize;
 use serde::Serialize;
@@ -296,8 +296,206 @@ fn scan_dir(
     }
 }
 
-/// Discover built-in, Claude Code (`~/.claude/themes`), user (`~/.config/recode/themes`), and
-/// project (`<root>/.recode/themes`) themes without touching the network or failing on malformed files.
+fn mix_hex(a: &str, b: &str, weight_b: f32) -> String {
+    let (ar, ag, ab) = parse_hex_rgb(a).unwrap_or((16, 18, 24));
+    let (br, bg, bb) = parse_hex_rgb(b).unwrap_or((230, 235, 240));
+    let t = weight_b.clamp(0.0, 1.0);
+    let blend = |x: u8, y: u8| -> u8 {
+        ((f32::from(x) * (1.0 - t) + f32::from(y) * t).round()).clamp(0.0, 255.0) as u8
+    };
+    format!(
+        "#{:02x}{:02x}{:02x}",
+        blend(ar, br),
+        blend(ag, bg),
+        blend(ab, bb)
+    )
+}
+
+fn luminance(hex: &str) -> f32 {
+    let (r, g, b) = parse_hex_rgb(hex).unwrap_or((16, 18, 24));
+    0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b)
+}
+
+fn strip_toml_comment(line: &str) -> &str {
+    let mut quote: Option<char> = None;
+    for (idx, ch) in line.char_indices() {
+        match (quote, ch) {
+            (None, '"' | '\'') => quote = Some(ch),
+            (Some(q), c) if q == c => quote = None,
+            (None, '#') => return &line[..idx],
+            _ => {}
+        }
+    }
+    line
+}
+
+fn parse_omarchy_colors_toml(text: &str) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    for raw_line in text.lines() {
+        let line = strip_toml_comment(raw_line).trim();
+        let Some((key, raw_val)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim().to_ascii_lowercase();
+        let val = raw_val
+            .trim()
+            .trim_matches(|c| c == '"' || c == '\'')
+            .trim();
+        if let Some(hex) = normalize_hex(val) {
+            map.insert(key, hex);
+        }
+    }
+    map
+}
+
+fn discover_omarchy_theme_in(
+    theme_dir: &Path,
+    warnings: &mut Vec<Warning>,
+) -> Option<DiscoveredTheme> {
+    let colors_path = theme_dir.join("colors.toml");
+    let file = match read_text(&colors_path, MAX_THEME_BYTES) {
+        Ok(file) => file,
+        Err(ReadError::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(ReadError::NotText) => {
+            warnings.push(
+                Warning::new("theme_unreadable", "Omarchy colors.toml is not UTF-8 text")
+                    .at(&colors_path),
+            );
+            return None;
+        }
+        Err(ReadError::Io(err)) => {
+            warnings.push(
+                Warning::new(
+                    "theme_unreadable",
+                    format!("could not read Omarchy colors.toml: {err}"),
+                )
+                .at(&colors_path),
+            );
+            return None;
+        }
+    };
+    if file.truncated {
+        warnings.push(
+            Warning::new(
+                "theme_too_large",
+                format!(
+                    "Omarchy colors.toml exceeds {} KiB limit",
+                    MAX_THEME_BYTES / 1024
+                ),
+            )
+            .at(&colors_path),
+        );
+        return None;
+    }
+
+    let table = parse_omarchy_colors_toml(&file.text);
+    let bg = table
+        .get("background")
+        .or_else(|| table.get("color0"))
+        .cloned()?;
+    let fg = table
+        .get("foreground")
+        .or_else(|| table.get("color7"))
+        .cloned()?;
+
+    let is_light = luminance(&bg) > 128.0;
+    let accent = table
+        .get("accent")
+        .or_else(|| table.get("color4"))
+        .or_else(|| table.get("color6"))
+        .cloned()
+        .unwrap_or_else(|| {
+            if is_light {
+                "#0f766e".into()
+            } else {
+                "#5eead4".into()
+            }
+        });
+    let accent_ink = if luminance(&accent) > 140.0 {
+        "#091017".to_string()
+    } else {
+        "#f8fafc".to_string()
+    };
+    let secondary = table
+        .get("color5")
+        .or_else(|| table.get("color2"))
+        .cloned()
+        .unwrap_or_else(|| accent.clone());
+    let danger = table.get("color1").cloned().unwrap_or_else(|| {
+        if is_light {
+            "#dc2626".into()
+        } else {
+            "#f87171".into()
+        }
+    });
+
+    let pack = ThemePack {
+        schema: Some("omarchy-theme@v1".into()),
+        id: "omarchy".into(),
+        name: "Omarchy (System)".into(),
+        description: "Synced from Omarchy current theme (colors.toml).".into(),
+        author: Some("Omarchy".into()),
+        mode: if is_light {
+            ThemeMode::Light
+        } else {
+            ThemeMode::Dark
+        },
+        font: Default::default(),
+        radius: 12,
+        backdrop: None,
+        glass: false,
+        colors: ThemeColors {
+            bg: bg.clone(),
+            rail: mix_hex(&bg, &fg, if is_light { 0.04 } else { 0.02 }),
+            panel: mix_hex(&bg, &fg, 0.05),
+            card: mix_hex(&bg, &fg, 0.09),
+            border: mix_hex(&bg, &fg, 0.22),
+            border_soft: mix_hex(&bg, &fg, 0.13),
+            text: fg.clone(),
+            muted: mix_hex(&fg, &bg, 0.30),
+            dim: mix_hex(&fg, &bg, 0.50),
+            accent,
+            accent_ink,
+            secondary,
+            danger,
+        },
+        ascii: None,
+        ui: ThemeUiMod {
+            brand_subtitle: Some("Omarchy".into()),
+            ..ThemeUiMod::default()
+        },
+        prompts: Vec::new(),
+    };
+
+    match pack.validate_and_normalize() {
+        Ok(theme) => Some(DiscoveredTheme {
+            theme,
+            source: ThemeSource::User,
+            path: Some(colors_path),
+        }),
+        Err(err) => {
+            warnings.push(Warning::new("theme_invalid", err).at(&colors_path));
+            None
+        }
+    }
+}
+
+fn discover_omarchy_theme(dirs: &Dirs, warnings: &mut Vec<Warning>) -> Option<DiscoveredTheme> {
+    let dir = match std::env::var_os("OMARCHY_THEME_DIR") {
+        Some(raw) if !raw.is_empty() => PathBuf::from(raw),
+        _ => dirs
+            .home
+            .join(".config")
+            .join("omarchy")
+            .join("current")
+            .join("theme"),
+    };
+    discover_omarchy_theme_in(&dir, warnings)
+}
+
+/// Discover built-in, Omarchy system (`~/.config/omarchy/current/theme`), Claude Code
+/// (`~/.claude/themes`), user (`~/.config/recode/themes`), and project (`<root>/.recode/themes`)
+/// themes without touching the network or failing on malformed files.
 pub fn discover(dirs: &Dirs, project_root: Option<&Path>) -> ThemeSet {
     let mut warnings = Vec::new();
     let mut by_id: BTreeMap<String, DiscoveredTheme> = BTreeMap::new();
@@ -314,6 +512,10 @@ pub fn discover(dirs: &Dirs, project_root: Option<&Path>) -> ThemeSet {
                 path: None,
             },
         );
+    }
+
+    if let Some(omarchy) = discover_omarchy_theme(dirs, &mut warnings) {
+        by_id.insert(omarchy.theme.id.clone(), omarchy);
     }
 
     let claude_themes_dir = dirs.home.join(".claude").join("themes");
@@ -469,5 +671,57 @@ mod tests {
         assert_eq!(set.warnings.len(), 2);
         assert!(set.warnings.iter().any(|w| w.code == "theme_invalid"));
         assert!(set.warnings.iter().any(|w| w.code == "theme_too_large"));
+    }
+
+    #[test]
+    fn discovers_omarchy_dark_and_light_colors_toml() {
+        let tmp = TempDir::new().unwrap();
+        let dirs = dirs_in(&tmp);
+        let omarchy_dir = dirs.home.join(".config/omarchy/current/theme");
+        fs::create_dir_all(&omarchy_dir).unwrap();
+        fs::write(
+            omarchy_dir.join("colors.toml"),
+            r##"
+# Active Omarchy palette
+accent = "#6fb8e3" # accent blue
+foreground = "#d6e2ee"
+background = "#1b2d40"
+color0 = "#1b2d40"
+color1 = "#e06c75"
+color5 = "#c678dd"
+"##,
+        )
+        .unwrap();
+
+        let set = discover(&dirs, None);
+        assert!(set.warnings.is_empty(), "warnings: {:?}", set.warnings);
+        let omarchy = set.get("omarchy").expect("omarchy theme");
+        assert_eq!(omarchy.theme.name, "Omarchy (System)");
+        assert_eq!(omarchy.theme.mode, ThemeMode::Dark);
+        assert_eq!(omarchy.theme.colors.bg, "#1b2d40");
+        assert_eq!(omarchy.theme.colors.text, "#d6e2ee");
+        assert_eq!(omarchy.theme.colors.accent, "#6fb8e3");
+        assert_eq!(omarchy.theme.colors.danger, "#e06c75");
+        assert_eq!(omarchy.theme.colors.secondary, "#c678dd");
+
+        // Light palette switches polarity automatically.
+        let light_dir = tmp.path().join("omarchy-light");
+        fs::create_dir_all(&light_dir).unwrap();
+        fs::write(
+            light_dir.join("colors.toml"),
+            "background = \"#fafafa\"\nforeground = \"#18181b\"\ncolor4 = \"#0f766e\"\n",
+        )
+        .unwrap();
+        let mut warnings = Vec::new();
+        let light = discover_omarchy_theme_in(&light_dir, &mut warnings).expect("light theme");
+        assert!(warnings.is_empty());
+        assert_eq!(light.theme.mode, ThemeMode::Light);
+        assert_eq!(light.theme.colors.accent, "#0f766e");
+
+        // Malformed colors return None without panicking.
+        let bad_dir = tmp.path().join("omarchy-bad");
+        fs::create_dir_all(&bad_dir).unwrap();
+        fs::write(bad_dir.join("colors.toml"), "background = \"not-hex\"\n").unwrap();
+        assert!(discover_omarchy_theme_in(&bad_dir, &mut warnings).is_none());
     }
 }

@@ -42,12 +42,14 @@ mod imorb;
 mod line;
 mod live_input;
 mod mcp;
+mod monitor;
 mod patch_review;
 mod permissions;
 mod press;
 mod project_files;
 mod skill_inventory;
 mod skill_review;
+mod worktrees;
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum)]
 enum OutputFormatArg {
@@ -421,6 +423,35 @@ enum Command {
     Imorb {
         #[command(subcommand)]
         action: imorb::Action,
+    },
+    /// Watch active sessions, bots, live tool calls, repeat failures, and disk usage in one TUI.
+    Top {
+        /// Filter active agents and worktrees to a specific project folder.
+        #[arg(long)]
+        project: Option<PathBuf>,
+        /// Refresh cadence in milliseconds.
+        #[arg(long, default_value_t = 1000)]
+        interval_ms: u64,
+        /// Print a single plain-text snapshot and exit without entering fullscreen TUI.
+        #[arg(long)]
+        once: bool,
+    },
+    /// Print agent/tool status, Waybar JSON (`--bar`), or machine JSON (`--json`).
+    Status {
+        /// Filter active agents and worktrees to a specific project folder.
+        #[arg(long)]
+        project: Option<PathBuf>,
+        /// Output Waybar / Omarchy / SketchyBar custom module JSON.
+        #[arg(long, conflicts_with = "json")]
+        bar: bool,
+        /// Output full monitor snapshot as JSON.
+        #[arg(long, conflicts_with = "bar")]
+        json: bool,
+    },
+    /// List and prune managed `.recode/worktrees/` directories.
+    Worktrees {
+        #[command(subcommand)]
+        action: worktrees::Action,
     },
     /// Serve the Agent Client Protocol on stdin and stdout, for editors such as Zed and T3 Code.
     Acp(acp::AcpArgs),
@@ -1350,6 +1381,13 @@ async fn run_cli() -> Result<()> {
             Command::Setup { check } => run_setup(check).await,
             Command::Update { version, check } => run_update(version, check),
             Command::Imorb { action } => imorb::run(action),
+            Command::Top {
+                project,
+                interval_ms,
+                once,
+            } => monitor::run_top(project, interval_ms, once),
+            Command::Status { project, bar, json } => monitor::run_status(project, bar, json),
+            Command::Worktrees { action } => worktrees::run(action),
             Command::Acp(acp_args) => acp::run(acp_args).await,
         };
     }
@@ -5195,5 +5233,41 @@ mod choice_tests {
         .unwrap();
         assert_eq!(p, ProviderArg::Anthropic);
         assert_eq!(m.as_deref(), Some("claude-sonnet-5-5"));
+    }
+
+    #[test]
+    fn cli_accepts_top_status_and_worktrees_subcommands() {
+        let top_once = Args::try_parse_from(["recode", "top", "--once"]).unwrap();
+        assert!(matches!(
+            top_once.command,
+            Some(Command::Top { once: true, .. })
+        ));
+
+        let bar = Args::try_parse_from(["recode", "status", "--bar"]).unwrap();
+        assert!(matches!(
+            bar.command,
+            Some(Command::Status {
+                bar: true,
+                json: false,
+                ..
+            })
+        ));
+
+        assert!(Args::try_parse_from(["recode", "status", "--bar", "--json"]).is_err());
+
+        let wt_list = Args::try_parse_from(["recode", "worktrees", "list", "--json"]).unwrap();
+        assert!(matches!(wt_list.command, Some(Command::Worktrees { .. })));
+
+        let wt_prune = Args::try_parse_from([
+            "recode",
+            "worktrees",
+            "prune",
+            "--days",
+            "7",
+            "--merged",
+            "--dry-run",
+        ])
+        .unwrap();
+        assert!(matches!(wt_prune.command, Some(Command::Worktrees { .. })));
     }
 }

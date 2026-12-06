@@ -257,6 +257,7 @@ Starting a durable goal requires an explicit `--confirm-spend`. See the [workspa
 | [**Dashboard and Mac app**](docs/DASHBOARD.md) | The dashboard, the Mac app, live UI, VS Code and Neovim launchers, Climb |
 | [**Pressings**](docs/PRESSINGS.md) | Pages agents publish, the gallery, and the MCP tools for other agents |
 | [**Looks and materials**](docs/MATERIALS.md) · [**Wallpapers**](docs/WALLPAPERS.md) · [**Themes and mods**](docs/THEMES_AND_MODS.md) | Presets, glass, hover, Pick and Set, the 24 wallpapers, and custom themes |
+| [**Monitor, Worktrees & Omarchy**](docs/MONITOR.md) | `recode top` live dashboard, Waybar `--bar` status, Omarchy themes, and worktree pruning |
 | [**Memory, receipts and Trace Vault**](docs/MEMORY_AND_VAULT.md) | Markdown memory, compaction without a model, checkpoints, and dataset archives |
 | [**Swarm guide**](docs/SWARM_GUIDE.md) · [**Workspace goals**](docs/IMORB.md) · [**Bots**](docs/BOTS.md) | Multi-agent work, durable goals in containers, and long-running bots (behind a flag) |
 | [**Safety**](docs/SAFETY.md) · [**CLI reference**](docs/REFERENCE.md) | Sandboxing, redaction, limits, and every flag |

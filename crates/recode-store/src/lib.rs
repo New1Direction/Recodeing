@@ -86,6 +86,7 @@ mod export;
 mod journal;
 mod kv;
 mod messages;
+mod monitor;
 mod query;
 mod reel;
 mod schema;
@@ -105,6 +106,10 @@ pub use journal::{
     ToolCallRecord, ToolIntent, ToolOutcome, ToolResult,
 };
 pub use messages::{BouncePoint, IndexText, StoredMessage};
+pub use monitor::{
+    AgentSnapshot, FailureHotspot, RunErrorSnapshot, StoreMonitorSnapshot, ToolCallSnapshot,
+    monitor_snapshot,
+};
 pub use query::{Include, MAX_QUERY_TERMS, QueryClock, QueryError, ReelQuery, Term};
 pub use reel::{ProjectSearchEntry, ReelEntry, ReelOrder, ReelPage, Snippet};
 pub use schema::{APPLICATION_ID, AppliedMigration, SCHEMA_VERSION};

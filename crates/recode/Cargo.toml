@@ -19,6 +19,7 @@ recode-core.workspace = true
 recode-ext.workspace = true
 recode-agent.workspace = true
 recode-acp.workspace = true
+recode-bots.workspace = true
 recode-gate.workspace = true
 recode-line.workspace = true
 recode-llm.workspace = true
@@ -47,6 +48,5 @@ rustix.workspace = true
 
 [dev-dependencies]
 agent-client-protocol.workspace = true
-recode-bots.workspace = true
 recode-llm = { workspace = true, features = ["testkit"] }
 tokio-tungstenite = "0.29"
