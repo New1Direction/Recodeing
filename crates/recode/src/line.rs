@@ -56,6 +56,8 @@ pub(super) fn print_capabilities() -> Result<()> {
         "project_trust_grant_command": "recode mcp project-trust grant",
         "project_trust_revocation_command": "recode mcp project-trust revoke",
         "project_trust_scope": "project_mcp_settings",
+        "project_file_trust_grant_flag": "--file-review-id",
+        "project_file_trust_kinds": ["toolbox_script", "sandbox_preset"],
         "project_trust_unix_only": true,
         "max_selected_servers": super::mcp::MAX_SELECTED_SERVERS,
         "project_servers_supported": true,

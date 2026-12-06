@@ -32,6 +32,8 @@ You don't need to know anything about kernels, VMs, or containers:
 
 Just like themes, drop `.json` or `.jsonc` files into `~/.config/recode/sandboxes/` (all projects) or `<project>/.recode/sandboxes/` (per-project). See [`examples/sandboxes/python-lab.json`](../examples/sandboxes/python-lab.json).
 
+Your own preset can replace a built-in one with the same id. A project preset cannot replace a built-in preset or one of yours; give it its own id. A project preset's network access and setup commands apply only once you trust that exact file (`recode mcp project-trust inspect`, then `grant --file-review-id ID`); until then it starts without them, with a notice. See [trusting a toolbox script or sandbox preset](SAFETY.md#trusting-a-toolbox-script-or-sandbox-preset).
+
 ---
 
 ## Requirements

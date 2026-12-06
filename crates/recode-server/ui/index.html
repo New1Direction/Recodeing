@@ -1316,7 +1316,8 @@
                       <span class="provider-badge" id="toolbox-tools-count">0 tools</span>
                     </div>
                     <p class="orch-config-sub">
-                      Self-describing executable scripts exposed directly to agents without MCP servers.
+                      Scripts this project ships. Run shows a script you have not trusted and asks
+                      first; a trusted script runs with your permissions, outside the sandbox.
                     </p>
                     <ul class="toolbox-list" id="toolbox-tools-list"></ul>
                     <div class="toolbox-actions">
@@ -1327,6 +1328,7 @@
                         Refresh
                       </button>
                     </div>
+                    <div class="toolbox-review" id="toolbox-review" role="region" aria-label="Review a toolbox script" hidden></div>
                     <pre class="toolbox-output" id="toolbox-output" hidden></pre>
                   </section>
                 </div>

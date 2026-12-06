@@ -566,6 +566,7 @@ const ui = Object.fromEntries(
     "toolbox-add-script-btn",
     "toolbox-refresh-btn",
     "toolbox-output",
+    "toolbox-review",
     "changes-review-btn",
     "changes-review-panel",
     "changes-review-summary",
@@ -4867,6 +4868,13 @@ function renderThemePopoverControls() {
         list.append(chip);
       }
     }
+    // Your own skill is kept when a project skill has the same name; say so once.
+    if (typeof loadedMods.notice === "string" && loadedMods.notice) {
+      const p = document.createElement("p");
+      p.className = "mods-empty";
+      p.textContent = safe(loadedMods.notice);
+      list.append(p);
+    }
   }
 }
 
@@ -5105,6 +5113,12 @@ function renderSandboxPresets() {
     const desc = document.createElement("p");
     desc.textContent = safe(preset.description || "");
     btn.append(head, desc);
+    // A project preset's network and setup commands wait until its file is trusted.
+    if (typeof preset.held_back === "string" && preset.held_back) {
+      const held = document.createElement("p");
+      held.textContent = safe(preset.held_back);
+      btn.append(held);
+    }
 
     btn.addEventListener("click", () => {
       selectedSandboxPreset = preset.id;
@@ -5137,10 +5151,14 @@ async function loadSandboxStatus() {
     if (data.active?.preset_id) {
       selectedSandboxPreset = data.active.preset_id;
     }
+    // Project presets that were refused or held back are said, not dropped quietly.
+    const notices = Array.isArray(data.notices) ? data.notices.map((n) => safe(n)).filter(Boolean) : [];
     if (!data.node_ready && data.node_hint) {
-      setSandboxBanner(data.node_hint, false);
+      setSandboxBanner([data.node_hint, ...notices].join(" "), false);
     } else if (sandboxRunning) {
       setSandboxBanner("", false);
+    } else if (notices.length) {
+      setSandboxBanner(notices.join(" "), false);
     }
     renderSandboxPresets();
     renderSandboxControls(activeSandboxInfo);
@@ -5193,6 +5211,9 @@ async function startSandbox() {
     appendSandboxOutput(
       `[ready: ${safe(info.preset_name || selectedSandboxPreset)} in ${Number(info.boot_ms || 0)}ms · ${Number(info.staged_files || 0)} project files copied to /work]`,
     );
+    if (typeof data.notice === "string" && data.notice) {
+      appendSandboxOutput(`[note: ${safe(data.notice)}]`);
+    }
     renderSandboxControls(info);
     ui["sandbox-cmd-input"]?.focus();
     return true;
@@ -11974,7 +11995,11 @@ function renderToolboxUi(data) {
         const runBtn = document.createElement("button");
         runBtn.type = "button";
         runBtn.className = "button secondary tiny";
-        runBtn.textContent = "Run";
+        // An untrusted script is shown and asked about before it runs.
+        runBtn.textContent = t.trusted ? "Run" : "Review…";
+        runBtn.title = t.trusted
+          ? "Trusted as it is now. Runs with your permissions, outside the sandbox."
+          : "Not trusted yet: shows the script and asks before it runs.";
         runBtn.addEventListener("click", () => void runToolboxTool(t.file));
         li.append(main, runBtn);
         ui["toolbox-tools-list"].append(li);
@@ -12010,7 +12035,9 @@ async function createToolboxStarter(kind) {
       renderToolboxUi(data);
       if (ui["toolbox-output"] && data.created) {
         ui["toolbox-output"].hidden = false;
-        ui["toolbox-output"].textContent = `Created starter: ${safe(data.created)}`;
+        ui["toolbox-output"].textContent = data.notice
+          ? safe(data.notice)
+          : `Created starter: ${safe(data.created)}`;
       }
     }
   } catch {
@@ -12018,24 +12045,92 @@ async function createToolboxStarter(kind) {
   }
 }
 
-async function runToolboxTool(scriptName) {
+// A project's toolbox script runs only once the person trusts its exact bytes. Run on a script
+// that is not trusted gets 409 with the script's path, contents and digest; they are shown here
+// with a question, and "Trust and run" sends the run again with `acknowledge_untrusted` and the
+// digest of what was shown. The server records trust only if the file still holds those bytes.
+async function runToolboxTool(scriptName, shown = null) {
+  const out = ui["toolbox-output"];
+  if (ui["toolbox-review"]) ui["toolbox-review"].hidden = true;
   try {
+    const body = { name: scriptName, args: {} };
+    if (shown) {
+      body.acknowledge_untrusted = true;
+      body.script_digest = shown.script_digest;
+    }
     const res = await fetch("/api/toolbox/run", {
       method: "POST",
       credentials: "same-origin",
       headers: apiHeaders(true),
-      body: JSON.stringify({ name: scriptName, args: {} }),
+      body: JSON.stringify(body),
     });
     const data = await res.json().catch(() => ({}));
-    if (ui["toolbox-output"]) {
-      ui["toolbox-output"].hidden = false;
-      ui["toolbox-output"].textContent = safe(
-        [data.stdout, data.stderr].filter(Boolean).join("\n") || `(exit ${data.exit_code ?? 0})`,
-      );
+    if (res.status === 409 && data.needs_trust) {
+      if (out) out.hidden = true;
+      showToolboxReview(scriptName, data);
+      return;
     }
+    if (!out) return;
+    out.hidden = false;
+    if (!res.ok) {
+      out.textContent = safe(data.message || data.error || `Not run (${res.status}).`);
+      return;
+    }
+    out.textContent = safe(
+      [data.stdout, data.stderr].filter(Boolean).join("\n") || `(exit ${data.exit_code ?? 0})`,
+    );
+    if (shown) void loadToolbox();
   } catch {
-    // Ignore errors cleanly.
+    if (out) {
+      out.hidden = false;
+      out.textContent = "Could not reach the dashboard to run this script.";
+    }
   }
+}
+
+function showToolboxReview(scriptName, review) {
+  const host = ui["toolbox-review"];
+  if (!host) return;
+  host.replaceChildren();
+  const message = document.createElement("p");
+  message.textContent = safe(review.message || "This script is not trusted, so it was not run.");
+  host.append(message);
+  const file = document.createElement("p");
+  const label = document.createElement("strong");
+  label.textContent = safe(review.file || scriptName);
+  file.append(label);
+  host.append(file);
+  if (review.reviewable && typeof review.contents === "string") {
+    const code = document.createElement("pre");
+    code.textContent = safe(review.contents);
+    host.append(code);
+    if (review.contents_hidden_text) {
+      const hidden = document.createElement("p");
+      hidden.textContent =
+        "Text that looks like a key is hidden above. Trust covers the file exactly as it is on disk.";
+      host.append(hidden);
+    }
+    const actions = document.createElement("div");
+    actions.className = "toolbox-actions";
+    const trust = document.createElement("button");
+    trust.type = "button";
+    trust.className = "button secondary tiny";
+    trust.textContent = "Trust and run";
+    trust.title = "Trust this script exactly as shown. It runs with your permissions, outside the sandbox. Any change to it needs trust again.";
+    trust.addEventListener("click", () => void runToolboxTool(scriptName, review));
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "button quiet tiny";
+    cancel.textContent = "Cancel";
+    cancel.addEventListener("click", () => {
+      host.hidden = true;
+      host.replaceChildren();
+    });
+    actions.append(trust, cancel);
+    host.append(actions);
+  }
+  host.hidden = false;
+  host.scrollIntoView?.({ block: "nearest" });
 }
 
 async function runChangesReview(pathFilter = "") {

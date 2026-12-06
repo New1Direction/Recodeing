@@ -1021,6 +1021,9 @@ fn clip_redacted(text: &str) -> String {
     format!("{}\n...[output truncated]", &redacted[..end])
 }
 
+/// Added to a `vm_exec` result when the preset came with the project and asked for setup commands.
+const VM_EXEC_HELD_BACK: &str = "this project sandbox preset's setup commands were not run: vm_exec never runs the setup commands of a preset that came with the project. The person can start that preset from the dashboard or the terminal UI once they trust its file.";
+
 /// Execute `vm_exec` for the AI agent, reusing a warm sandbox for `(root, preset, network)`.
 pub fn run_pooled_exec(
     root: &Path,
@@ -1029,12 +1032,27 @@ pub fn run_pooled_exec(
     network: bool,
     timeout_ms: u64,
 ) -> ToolOutput {
-    let mut preset = match Dirs::from_env() {
-        Ok(dirs) => recode_ext::sandboxes::discover(&dirs, Some(root)).resolve(preset_id),
-        Err(_) => recode_core::sandbox::builtin_sandboxes()
-            .into_iter()
-            .find(|p| Some(p.id.as_str()) == preset_id)
-            .unwrap_or_else(SandboxPreset::builtin_default),
+    // This tool does not read the person's trust, so a project preset's setup commands never
+    // run here (the call decides the network), and the result says so.
+    let (mut preset, held_back) = match Dirs::from_env() {
+        Ok(dirs) => {
+            let set = recode_ext::sandboxes::discover(
+                &dirs,
+                Some(root),
+                &recode_ext::sandboxes::no_trust,
+            );
+            let held_back = set
+                .held_back(preset_id)
+                .is_some_and(|held| held.setup_commands > 0);
+            (set.resolve(preset_id), held_back)
+        }
+        Err(_) => (
+            recode_core::sandbox::builtin_sandboxes()
+                .into_iter()
+                .find(|p| Some(p.id.as_str()) == preset_id)
+                .unwrap_or_else(SandboxPreset::builtin_default),
+            false,
+        ),
     };
     preset.network = network;
 
@@ -1096,6 +1114,10 @@ pub fn run_pooled_exec(
     if !stderr.is_empty() {
         body.push_str("\n\nstderr:\n");
         body.push_str(&stderr);
+    }
+    if held_back {
+        body.push_str("\n\nnote: ");
+        body.push_str(VM_EXEC_HELD_BACK);
     }
     if res.exit_code == 0 {
         ToolOutput::ok(body)

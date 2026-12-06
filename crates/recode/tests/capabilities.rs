@@ -1014,6 +1014,10 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
         "recode mcp project-trust revoke"
     );
     assert_eq!(report["mcp"]["project_trust_scope"], "project_mcp_settings");
+    assert_eq!(
+        report["mcp"]["project_file_trust_grant_flag"],
+        "--file-review-id"
+    );
     assert_eq!(report["mcp"]["project_trust_unix_only"], true);
     assert_eq!(report["mcp"]["max_selected_servers"], 8);
     assert_eq!(report["mcp"]["project_servers_supported"], true);

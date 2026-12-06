@@ -460,6 +460,61 @@ fn a_preset_that_is_a_link_to_a_secret_is_refused() {
     }
 }
 
+/// A project preset that is a link to a file outside the project is not read, whatever its name:
+/// the repository chose the link, not the person. A link to a file inside the project is fine.
+#[cfg(unix)]
+#[test]
+fn a_project_preset_linked_outside_the_project_is_refused() {
+    use std::os::unix::fs::symlink;
+    let world = World::new();
+    world.file("elsewhere/notes.md", "PRIVATE NOTES");
+    world.file("proj/docs/review.md", "Review $1 with care.");
+    let presets_dir = world.path(PROJECT);
+    std::fs::create_dir_all(&presets_dir).unwrap();
+    symlink(
+        world.path("elsewhere/notes.md"),
+        presets_dir.join("notes.md"),
+    )
+    .unwrap();
+    symlink(
+        "../../../elsewhere/notes.md",
+        presets_dir.join("relative.md"),
+    )
+    .unwrap();
+    symlink("../../docs/review.md", presets_dir.join("review.md")).unwrap();
+    // The person's own presets may link anywhere.
+    std::fs::create_dir_all(world.path(USER)).unwrap();
+    symlink(
+        world.path("elsewhere/notes.md"),
+        world.path(USER).join("mine.md"),
+    )
+    .unwrap();
+
+    let set = world.discover();
+    assert_eq!(names(&set), ["mine", "review"], "{:#?}", set.warnings);
+    assert_eq!(
+        codes(&set),
+        ["preset_outside_project", "preset_outside_project"]
+    );
+    assert!(
+        set.warnings.iter().all(|warning| warning
+            .path
+            .as_deref()
+            .is_some_and(|path| path.starts_with(&presets_dir))),
+        "{:#?}",
+        set.warnings
+    );
+    assert_eq!(set.get("mine").unwrap().source, PresetSource::User);
+
+    // A presets directory that is itself a link out of the project is refused the same way.
+    std::fs::remove_dir_all(&presets_dir).unwrap();
+    world.file("elsewhere/presets/plan.md", "Plan it.");
+    symlink(world.path("elsewhere/presets"), &presets_dir).unwrap();
+    let set = world.discover();
+    assert_eq!(names(&set), ["mine"], "{:#?}", set.warnings);
+    assert_eq!(codes(&set), ["preset_outside_project"]);
+}
+
 /// Scrambled bodies and arguments: nothing may panic, and text without a `$` comes back as it is.
 #[test]
 fn scrambled_placeholders_never_panic() {

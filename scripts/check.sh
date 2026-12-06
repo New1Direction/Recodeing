@@ -31,6 +31,7 @@ node --test crates/recode-server/tests/connection.test.cjs
 node --test crates/recode-server/tests/field.test.cjs
 node --test crates/recode-press/tests/gallery.test.cjs
 node --test crates/recode-server/tests/pressings-view.test.cjs
+node --test crates/recode-server/tests/toolbox-review.test.cjs
 node --test tests/install.test.cjs
 node --test tests/site.test.cjs
 if command -v nvim >/dev/null 2>&1; then

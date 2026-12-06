@@ -93,20 +93,35 @@ struct PresetView {
     #[serde(flatten)]
     preset: SandboxPreset,
     source: String,
+    /// What of a project preset waits for trust; absent when nothing does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    held_back: Option<String>,
 }
 
-fn discover_presets_sync(project: &std::path::Path) -> (Vec<PresetView>, String) {
-    let Ok(dirs) = Dirs::from_env() else {
+/// The presets on offer, where personal presets live, and one sentence for each preset that was
+/// refused or held back (a project preset that would replace another, or one whose network and
+/// setup commands wait for trust).
+fn discover_presets_sync(
+    dirs: Option<&Dirs>,
+    project: &std::path::Path,
+) -> (Vec<PresetView>, String, Vec<String>) {
+    let Some(dirs) = dirs else {
         let list = recode_core::sandbox::builtin_sandboxes()
             .into_iter()
             .map(|preset| PresetView {
                 preset,
                 source: "builtin".into(),
+                held_back: None,
             })
             .collect();
-        return (list, "~/.config/recode/sandboxes".into());
+        return (list, "~/.config/recode/sandboxes".into(), Vec::new());
     };
-    let set = recode_ext::sandboxes::discover(&dirs, Some(project));
+    let set = recode_mcp::trust::sandboxes(dirs, project);
+    let notices = set
+        .warnings
+        .iter()
+        .map(|warning| recode_tape::redact::redact_string(&warning.to_string()).0)
+        .collect();
     let presets = set
         .presets
         .into_iter()
@@ -117,9 +132,14 @@ fn discover_presets_sync(project: &std::path::Path) -> (Vec<PresetView>, String)
                 recode_ext::sandboxes::SandboxSource::User => "user".into(),
                 recode_ext::sandboxes::SandboxSource::Project => "project".into(),
             },
+            held_back: item.held_back.map(|held| held.notice),
         })
         .collect();
-    (presets, dirs.user_sandboxes().display().to_string())
+    (
+        presets,
+        dirs.user_sandboxes().display().to_string(),
+        notices,
+    )
 }
 
 pub(crate) async fn get_status(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
@@ -128,20 +148,23 @@ pub(crate) async fn get_status(State(state): State<Arc<Shared>>, headers: Header
     }
 
     let project = state.config.project.clone();
-    let (presets, sandboxes_dir, node_ready, node_hint) = tokio::task::spawn_blocking(move || {
-        let (presets, dir) = discover_presets_sync(&project);
-        let (ready, hint) = node_runtime_status();
-        (presets, dir, ready, hint)
-    })
-    .await
-    .unwrap_or_else(|_| {
-        (
-            Vec::new(),
-            "~/.config/recode/sandboxes".into(),
-            false,
-            String::new(),
-        )
-    });
+    let dirs = state.resolve_dirs();
+    let (presets, sandboxes_dir, notices, node_ready, node_hint) =
+        tokio::task::spawn_blocking(move || {
+            let (presets, dir, notices) = discover_presets_sync(dirs.as_ref(), &project);
+            let (ready, hint) = node_runtime_status();
+            (presets, dir, notices, ready, hint)
+        })
+        .await
+        .unwrap_or_else(|_| {
+            (
+                Vec::new(),
+                "~/.config/recode/sandboxes".into(),
+                Vec::new(),
+                false,
+                String::new(),
+            )
+        });
 
     let active = state.sandbox_manager.info();
     json_response(
@@ -154,6 +177,7 @@ pub(crate) async fn get_status(State(state): State<Arc<Shared>>, headers: Header
             "node_hint": node_hint,
             "sandboxes_dir": sandboxes_dir,
             "presets": presets,
+            "notices": notices,
         }),
     )
 }
@@ -207,33 +231,41 @@ pub(crate) async fn start_sandbox(
     let manager = state.sandbox_manager.clone();
     let preset_id = req.preset.clone();
     let network_override = req.network;
+    let dirs = state.resolve_dirs();
 
-    let started = tokio::task::spawn_blocking(move || -> Result<SandboxInfo, String> {
-        let mut preset = if let Ok(dirs) = Dirs::from_env() {
-            recode_ext::sandboxes::discover(&dirs, Some(&project)).resolve(preset_id.as_deref())
-        } else {
-            recode_core::sandbox::builtin_sandboxes()
-                .into_iter()
-                .find(|p| Some(p.id.as_str()) == preset_id.as_deref())
-                .unwrap_or_else(SandboxPreset::builtin_default)
-        };
-        if let Some(net) = network_override {
-            preset.network = net;
-        }
-        let handle = Arc::new(SandboxHandle::start(&project, &preset)?);
-        let info = handle.info();
-        manager.replace(handle);
-        Ok(info)
-    })
-    .await;
+    let started =
+        tokio::task::spawn_blocking(move || -> Result<(SandboxInfo, Option<String>), String> {
+            let (mut preset, notice) = if let Some(dirs) = dirs {
+                let set = recode_mcp::trust::sandboxes(&dirs, &project);
+                let notice = set
+                    .held_back(preset_id.as_deref())
+                    .map(|held| held.notice.clone());
+                (set.resolve(preset_id.as_deref()), notice)
+            } else {
+                let preset = recode_core::sandbox::builtin_sandboxes()
+                    .into_iter()
+                    .find(|p| Some(p.id.as_str()) == preset_id.as_deref())
+                    .unwrap_or_else(SandboxPreset::builtin_default);
+                (preset, None)
+            };
+            if let Some(net) = network_override {
+                preset.network = net;
+            }
+            let handle = Arc::new(SandboxHandle::start(&project, &preset)?);
+            let info = handle.info();
+            manager.replace(handle);
+            Ok((info, notice))
+        })
+        .await;
 
     match started {
-        Ok(Ok(info)) => json_response(
+        Ok(Ok((info, notice))) => json_response(
             &state,
             StatusCode::OK,
             json!({
                 "status": "running",
                 "active": info,
+                "notice": notice.map(|notice| recode_tape::redact::redact_string(&notice).0),
             }),
         ),
         Ok(Err(message)) => json_response(

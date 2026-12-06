@@ -1,7 +1,7 @@
 //! Read-only Oracle & Librarian subagents, Toolbox script runner, and auto-discovered
 //! `AGENTS.md` / scoped glob rules / skills inventory endpoints.
 
-use crate::{Shared, api_authenticated, json_response, status_response};
+use crate::{Shared, api_authenticated, json_response, status_response, toolbox_trust};
 use axum::{
     body::Bytes,
     extract::State,
@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::Read;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
@@ -60,6 +60,12 @@ struct RunToolRequest {
     name: String,
     #[serde(default)]
     args: Value,
+    /// The person confirmed the script they were shown; see `toolbox_trust`.
+    #[serde(default)]
+    acknowledge_untrusted: bool,
+    /// The `script_digest` of the script they were shown.
+    #[serde(default)]
+    script_digest: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -92,6 +98,8 @@ pub(crate) struct ToolboxToolEntry {
     pub description: String,
     pub parameters: Value,
     pub executable: bool,
+    /// The person trusts the script's bytes as they are now, so Run runs it without asking.
+    pub trusted: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -496,55 +504,57 @@ fn probe_toolbox_script(path: &Path) -> Option<ToolboxToolEntry> {
             .cloned()
             .unwrap_or_else(|| json!({})),
         executable,
+        trusted: false,
     })
+}
+
+/// Whether the person trusts the toolbox script `file_name` as it is now. Unknown is `false`.
+fn script_trusted(dirs: Option<&recode_core::paths::Dirs>, root: &Path, file_name: &str) -> bool {
+    let (Some(dirs), Ok(script)) = (dirs, recode_ext::toolbox::read_script(root, file_name)) else {
+        return false;
+    };
+    recode_mcp::trust::project_file_trusted(dirs, root, &script.relative, &script.contents)
+        .unwrap_or(false)
 }
 
 async fn collect_toolbox_inventory(
     root: &Path,
+    dirs: Option<recode_core::paths::Dirs>,
 ) -> (
     Vec<InstructionEntry>,
     Vec<SkillEntry>,
     Vec<ToolboxToolEntry>,
 ) {
-    let root_clone = root.to_path_buf();
-    let (instructions, skills) = tokio::task::spawn_blocking(move || {
-        let instructions = discover_instructions(&root_clone);
+    let root = root.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let instructions = discover_instructions(&root);
         let mut skills = Vec::new();
-        discover_skills_in(&root_clone, ".agents/skills", "agents", &mut skills);
-        discover_skills_in(&root_clone, ".claude/skills", "claude", &mut skills);
-        discover_skills_in(&root_clone, ".recode/skills", "recode", &mut skills);
-        (instructions, skills)
-    })
-    .await
-    .unwrap_or_default();
+        discover_skills_in(&root, ".agents/skills", "agents", &mut skills);
+        discover_skills_in(&root, ".claude/skills", "claude", &mut skills);
+        discover_skills_in(&root, ".recode/skills", "recode", &mut skills);
 
-    let mut tools = Vec::new();
-    let toolbox_dir = root.join(".recode/toolbox");
-    if let Ok(entries) = fs::read_dir(&toolbox_dir) {
-        let mut files: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
-        files.sort();
-        for path in files.into_iter().take(24) {
-            if let Some(entry) = probe_toolbox_script(&path) {
-                tools.push(entry);
+        let mut tools = Vec::new();
+        let toolbox_dir = root.join(recode_ext::toolbox::TOOLBOX_DIR);
+        if let Ok(entries) = fs::read_dir(&toolbox_dir) {
+            let mut files: Vec<PathBuf> =
+                entries.filter_map(Result::ok).map(|e| e.path()).collect();
+            files.sort();
+            for path in files
+                .into_iter()
+                .take(recode_ext::toolbox::MAX_LISTED_SCRIPTS)
+            {
+                if let Some(mut entry) = probe_toolbox_script(&path) {
+                    let name = path.file_name().and_then(|name| name.to_str());
+                    entry.trusted = entry.executable
+                        && name.is_some_and(|name| script_trusted(dirs.as_ref(), &root, name));
+                    tools.push(entry);
+                }
             }
         }
-    }
-
-    (instructions, skills, tools)
-}
-
-fn valid_single_script_name(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    let trimmed = trimmed.strip_prefix(".recode/toolbox/").unwrap_or(trimmed);
-    if trimmed.is_empty() || trimmed.len() > 128 || trimmed.chars().any(char::is_control) {
-        return None;
-    }
-    let p = Path::new(trimmed);
-    let mut comps = p.components();
-    match (comps.next(), comps.next()) {
-        (Some(Component::Normal(_)), None) => Some(trimmed.to_string()),
-        _ => None,
-    }
+        (instructions, skills, tools)
+    })
+    .await
+    .unwrap_or_default()
 }
 
 pub(crate) async fn run_oracle(
@@ -884,7 +894,8 @@ pub(crate) async fn get_toolbox(State(state): State<Arc<Shared>>, headers: Heade
         return status_response(&state, StatusCode::FORBIDDEN);
     }
     let project = state.current_project();
-    let (instructions, skills, tools) = collect_toolbox_inventory(&project).await;
+    let (instructions, skills, tools) =
+        collect_toolbox_inventory(&project, state.resolve_dirs()).await;
     json_response(
         &state,
         StatusCode::OK,
@@ -919,25 +930,40 @@ pub(crate) async fn run_toolbox_tool(
             json!({ "error": "bad_request", "message": "Expected JSON with tool name." }),
         );
     };
-    let Some(script_name) = valid_single_script_name(&req.name) else {
-        return json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "invalid_tool", "message": "Invalid toolbox script name." }),
-        );
-    };
-
+    // A project's script runs only when the person trusts its exact bytes.
     let project = state.current_project();
-    let script_path = project.join(".recode/toolbox").join(&script_name);
-    if !is_executable_file(&script_path) {
-        return json_response(
-            &state,
-            StatusCode::NOT_FOUND,
-            json!({ "error": "tool_not_executable", "message": format!("Executable script not found: .recode/toolbox/{script_name}") }),
-        );
-    }
+    let dirs = state.resolve_dirs();
+    let checked_project = project.clone();
+    let verdict = tokio::task::spawn_blocking(move || {
+        let request = toolbox_trust::RunRequest {
+            name: &req.name,
+            acknowledge_untrusted: req.acknowledge_untrusted,
+            script_digest: req.script_digest.as_deref(),
+        };
+        (
+            toolbox_trust::check(dirs.as_ref(), &checked_project, &request),
+            req.args,
+        )
+    })
+    .await;
+    let script = match verdict {
+        Ok((toolbox_trust::Verdict::Run(script), args)) => (script, args),
+        Ok((toolbox_trust::Verdict::Refused(status, body), _)) => {
+            return json_response(&state, status, body);
+        }
+        Err(_) => {
+            return json_response(
+                &state,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({ "error": "toolbox_check_failed", "message": "The trust check did not finish, so nothing ran." }),
+            );
+        }
+    };
+    let (script, args) = script;
+    let script_name = script.name;
+    let script_path = script.path;
 
-    let payload = serde_json::to_vec(&req.args).unwrap_or_else(|_| b"{}".to_vec());
+    let payload = serde_json::to_vec(&args).unwrap_or_else(|_| b"{}".to_vec());
     let mut cmd = Command::new(&script_path);
     cmd.current_dir(&project)
         .stdin(Stdio::piped())
@@ -1036,7 +1062,7 @@ pub(crate) async fn create_starter(
     let created =
         crate::project_fs::check_no_symlink(&project, Path::new(relative)).and_then(|target| {
             if target.exists() {
-                return Ok(());
+                return Ok(false);
             }
             crate::project_fs::write_project_file(&project, Path::new(relative), content.as_bytes())
                 .map(|written| {
@@ -1047,30 +1073,67 @@ pub(crate) async fn create_starter(
                         let _ = fs::set_permissions(&written, fs::Permissions::from_mode(0o755));
                     }
                     #[cfg(not(unix))]
-                    let _ = (written, is_script);
+                    let _ = written;
+                    true
                 })
         });
-    if let Err(message) = created {
-        return json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "write_failed", "message": message }),
-        );
-    }
+    let wrote = match created {
+        Ok(wrote) => wrote,
+        Err(message) => {
+            return json_response(
+                &state,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({ "error": "write_failed", "message": message }),
+            );
+        }
+    };
+    let dirs = state.resolve_dirs();
+    // The starter script is Recodeing's own text, written because the person asked for it, so
+    // its exact bytes are trusted. A file that was already there is not.
+    let trust_notice = (wrote && is_script)
+        .then(|| starter_trust(dirs.as_ref(), &project, relative, content.as_bytes()))
+        .flatten();
     let created_path = relative;
 
-    let (instructions, skills, tools) = collect_toolbox_inventory(&project).await;
+    let (instructions, skills, tools) = collect_toolbox_inventory(&project, dirs).await;
     json_response(
         &state,
         StatusCode::OK,
         json!({
             "ok": true,
             "created": created_path,
+            "notice": trust_notice,
             "instructions": instructions,
             "skills": skills,
             "tools": tools,
         }),
     )
+}
+
+/// Record trust in the starter script just written. `None` when that worked; otherwise the
+/// sentence that says why it did not, so Run will ask first.
+fn starter_trust(
+    dirs: Option<&recode_core::paths::Dirs>,
+    project: &Path,
+    relative: &str,
+    contents: &[u8],
+) -> Option<String> {
+    use recode_core::Coded;
+    let code = match (dirs, project.canonicalize()) {
+        (None, _) => "dirs_unavailable",
+        (_, Err(_)) => "project_unresolved",
+        (Some(dirs), Ok(project)) => {
+            match recode_mcp::ProjectTrust::new(dirs.mcp_project_trust_file())
+                .grant_file(&project, relative, contents)
+            {
+                Ok(()) => return None,
+                Err(error) => error.code(),
+            }
+        }
+    };
+    Some(format!(
+        "Created {relative}, but trust in it could not be recorded ({code}); Run will show it and ask first."
+    ))
 }
 
 async fn try_llm_synthesis(

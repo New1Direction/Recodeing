@@ -803,6 +803,14 @@ struct RiffSummary {
     source: String,
 }
 
+/// The skills listed among the mods, and the notice when a project skill was not used because
+/// one of the person's own has the same name.
+#[derive(Debug, Default)]
+struct RiffListing {
+    riffs: Vec<RiffSummary>,
+    notice: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 struct DiscoveredThemeView {
     #[serde(flatten)]
@@ -818,7 +826,7 @@ fn discover_themes_and_mods_sync(
     String,
     String,
     Vec<PresetSummary>,
-    Vec<RiffSummary>,
+    RiffListing,
 ) {
     let project_themes = recode_core::paths::project_themes_dir(project)
         .display()
@@ -837,7 +845,7 @@ fn discover_themes_and_mods_sync(
             "~/.config/recode/themes".to_string(),
             project_themes,
             Vec::new(),
-            Vec::new(),
+            RiffListing::default(),
         );
     };
 
@@ -872,7 +880,10 @@ fn discover_themes_and_mods_sync(
         })
         .collect();
 
-    let riffs = recode_ext::riffs::discover(&dirs, Some(project), &[])
+    let riff_set = recode_ext::riffs::discover(&dirs, Some(project), &[]);
+    // A project skill never replaces one of the person's own; say so when that happened.
+    let riff_notice = riff_set.shadow_notice();
+    let riffs = riff_set
         .riffs
         .into_iter()
         .take(24)
@@ -889,7 +900,10 @@ fn discover_themes_and_mods_sync(
         user_themes_dir,
         project_themes,
         presets,
-        riffs,
+        RiffListing {
+            riffs,
+            notice: riff_notice,
+        },
     )
 }
 
@@ -932,7 +946,8 @@ pub(crate) async fn get_themes(State(state): State<Arc<Shared>>, headers: Header
             "warnings": warnings,
             "mods": {
                 "presets": presets,
-                "riffs": riffs,
+                "riffs": riffs.riffs,
+                "notice": riffs.notice,
             }
         }),
     )

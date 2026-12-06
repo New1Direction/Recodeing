@@ -7,6 +7,8 @@
 //! | [`charts`] | Guidance files (`AGENTS.md`): find them, follow their `@` mentions, and say which become active as files are read. |
 //! | [`riffs`] | Skills (`SKILL.md` directories): find them, list them, load one. |
 //! | [`presets`] | Saved prompts: find them and fill in their arguments. |
+//! | [`sandboxes`] | Sandbox presets: built-in, yours and the project's, with what a project may not decide held back. |
+//! | [`toolbox`] | A project's toolbox scripts: find them and read their bytes, for a trust check before a run. |
 //!
 //! Rack tools and pedals belong to this crate too and live in their own modules.
 //!
@@ -33,6 +35,7 @@ pub mod sandboxes;
 pub mod secrets;
 pub mod settings;
 pub mod themes;
+pub mod toolbox;
 
 mod frontmatter;
 mod fsutil;
