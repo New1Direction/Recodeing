@@ -38,8 +38,20 @@ for exe in Recodeing recode; do
 done
 codesign --verify --deep --strict "$APP"
 
+# With Developer ID signing on (RECODE_MAC_SIGN_IDENTITY set, see docs/RELEASING.md), the build
+# script signed the app; Apple notarizes it and its ticket is stapled before it is packed.
+if [[ -n "${RECODE_MAC_SIGN_IDENTITY:-}" ]]; then
+  "$ROOT_DIR/scripts/macos-signing.sh" notarize "$APP"
+fi
+
 NAME="recode-app-$TARGET"
 mkdir -p "$OUT"
 COPYFILE_DISABLE=1 tar -C "$STAGE" -czf "$OUT/$NAME.tar.gz" Recodeing.app
+# The signed app is checked as it comes out of the archive people download.
+if [[ -n "${RECODE_MAC_SIGN_IDENTITY:-}" ]]; then
+  mkdir "$STAGE/unpacked"
+  tar -xzf "$OUT/$NAME.tar.gz" -C "$STAGE/unpacked"
+  "$ROOT_DIR/scripts/macos-signing.sh" verify app "$STAGE/unpacked/Recodeing.app"
+fi
 (cd "$OUT" && shasum -a 256 "$NAME.tar.gz" >"$NAME.sha256")
 cat "$OUT/$NAME.sha256"
