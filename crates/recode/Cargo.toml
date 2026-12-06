@@ -41,6 +41,10 @@ tokio.workspace = true
 tempfile.workspace = true
 url.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+# Turns the terminal's echo off while `recode setup` reads a key (src/hidden_input.rs).
+rustix.workspace = true
+
 [dev-dependencies]
 agent-client-protocol.workspace = true
 recode-bots.workspace = true

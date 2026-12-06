@@ -37,6 +37,7 @@ mod compaction;
 mod context_take;
 mod dashboard;
 mod evaluation;
+mod hidden_input;
 mod imorb;
 mod line;
 mod live_input;
@@ -3442,17 +3443,29 @@ async fn run_setup(check: bool) -> Result<()> {
         _ => return Ok(()),
     };
 
-    print!("Paste {key_name}: ");
-    io::stdout().flush()?;
-    let mut secret = String::new();
-    io::stdin().lock().read_line(&mut secret)?;
+    let prompt = format!("Paste {key_name} (it will not show): ");
+    let secret = match hidden_input::read_hidden_line(&prompt, key_name).await? {
+        hidden_input::HiddenLine::Entered(line) => line,
+        hidden_input::HiddenLine::Interrupted => {
+            println!();
+            std::process::exit(130);
+        }
+    };
+    if !secret.ends_with('\n') {
+        // End of input before Enter: nothing moved the cursor to a new line.
+        println!();
+    }
     let trimmed = secret.trim();
     if trimmed.is_empty() {
         println!("Skipped (empty input).");
         return Ok(());
     }
     recode_ext::secrets::set(&dirs, key_name, Some(trimmed)).map_err(anyhow::Error::msg)?;
-    println!("Saved {key_name} to {}.", dirs.secrets_file().display());
+    println!(
+        "Saved {key_name} ({} characters) to {}.",
+        trimmed.chars().count(),
+        dirs.secrets_file().display()
+    );
     Ok(())
 }
 
