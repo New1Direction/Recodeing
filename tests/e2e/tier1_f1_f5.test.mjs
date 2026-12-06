@@ -31,6 +31,9 @@ async function resolveOrbdRunnerBin() {
   throw new Error(`orbd-runner binary not found (checked ${sibling} and ${fallback})`);
 }
 
+// probe lets its toolchain checks run up to 20 s (PROBE_DEADLINE in daemon.rs), past the 15 s default.
+const PROBE_TIMEOUT_MS = 30_000;
+
 function execCmd(bin, args = [], { cwd, env, stdin, timeoutMs = 15_000 } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, recodeArgs(bin, args), {
@@ -152,7 +155,11 @@ describe('F1: orbd macOS build & parity', () => {
       assert.ok(points.includes('claim.before_commit'));
       assert.ok(points.includes('dispatch.after_inbox'));
 
-      const probe = await execCmd(runnerBin, ['probe'], { cwd: sandbox.projectDir, env: sandbox.env });
+      const probe = await execCmd(runnerBin, ['probe'], {
+        cwd: sandbox.projectDir,
+        env: sandbox.env,
+        timeoutMs: PROBE_TIMEOUT_MS,
+      });
       assert.equal(probe.code, 0, probe.stderr);
       const probeJson = JSON.parse(probe.stdout);
       assert.equal(probeJson.os, process.platform === 'darwin' ? 'macos' : process.platform);
