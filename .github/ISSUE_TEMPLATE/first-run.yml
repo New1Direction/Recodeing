@@ -1,0 +1,122 @@
+name: First run feedback
+description: You tried Recodeing for the first time. Tell us what worked, what broke and what confused you.
+title: "[First run] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying Recodeing. Short answers are fine, and "I gave up at step 2" is useful.
+        The steps are in [Try it in five minutes](https://github.com/New1Direction/Recodeing/blob/main/docs/TRY_IT.md).
+
+        Issues are public. Leave out API keys, private dashboard links, private project files and
+        anything else you would not post on the internet. For a security problem, follow the
+        [security policy](https://github.com/New1Direction/Recodeing/blob/main/SECURITY.md) instead.
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS, Apple silicon
+        - macOS, Intel
+        - Linux, x86_64
+        - Linux, arm64
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: Operating system version
+      placeholder: macOS 26.1, Ubuntu 24.04, Fedora 43
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install it?
+      options:
+        - The install script (curl ... | sh)
+        - Built from source
+        - Did not install; used the browser version
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Recodeing version
+      description: The output of `recode --version`, if you got that far.
+      placeholder: recode 0.9.0
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Model or provider
+      description: Pick every one you tried.
+      multiple: true
+      options:
+        - None, only the demo
+        - Anthropic API key
+        - Claude plan (through Claude Code)
+        - OpenAI API key
+        - ChatGPT plan
+        - Gemini
+        - OpenRouter
+        - Local server (Ollama, LM Studio, llama.cpp or another)
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model name
+      placeholder: claude-sonnet-5-5, qwen3:32b
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where did you use it?
+      multiple: true
+      options:
+        - Terminal
+        - One-shot runs (recode -x)
+        - Dashboard in a browser
+        - Mac app or desktop window
+        - An editor through ACP (Zed, T3 Code or another)
+        - Browser version
+  - type: textarea
+    id: tried
+    attributes:
+      label: What did you try?
+      description: The commands you ran and the task you gave it, in a sentence or two.
+    validations:
+      required: true
+  - type: textarea
+    id: broke
+    attributes:
+      label: What broke or confused you?
+      description: Where you got stuck, what you expected, and what happened instead. "Nothing" is a fine answer.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Error text or output
+      description: Paste the exact error line or the output of `recode --doctor`, which makes no model call. Read it first and remove anything private.
+      render: text
+  - type: dropdown
+    id: again
+    attributes:
+      label: Would you use it again?
+      options:
+        - "Yes"
+        - Maybe
+        - "No"
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why, or what would change your answer?
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Before you submit
+      options:
+        - label: I removed API keys, private links and private project content.
+          required: true
