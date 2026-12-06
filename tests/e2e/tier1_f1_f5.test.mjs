@@ -5,7 +5,14 @@ import path from 'node:path';
 import { describe, test } from 'node:test';
 
 import { cargoCheck, cargoRun, cargoTest } from './lib/cargo_driver.mjs';
-import { REPO_ROOT, createSandbox, recodeArgs, resolveOrbdBin, resolveRecodeBin } from './lib/env.mjs';
+import {
+  REPO_ROOT,
+  createSandbox,
+  needsCargo,
+  recodeArgs,
+  resolveOrbdBin,
+  resolveRecodeBin,
+} from './lib/env.mjs';
 import { makeMinimalPdf, makeMinimalPng } from './lib/fixtures.mjs';
 import { spawnLineClient } from './lib/line_client.mjs';
 import {
@@ -101,7 +108,7 @@ async function waitForGateOrExit(gate, index, exitPromise, label, timeoutMs = 40
 }
 
 describe('F1: orbd macOS build & parity', () => {
-  test('F1: cargo check -p orbd -p orbd-runner --all-targets parity', async () => {
+  test('F1: cargo check -p orbd -p orbd-runner --all-targets parity', { skip: needsCargo() }, async () => {
     const res = await cargoCheck({
       pkg: 'orbd',
       allTargets: true,
@@ -215,7 +222,7 @@ describe('F1: orbd macOS build & parity', () => {
     }
   });
 
-  test('F1: orbd crash-points and ORBD_BOOT_ID_FILE override handling', async () => {
+  test('F1: orbd crash-points and ORBD_BOOT_ID_FILE override handling', { skip: needsCargo() }, async () => {
     const orbdBin = await resolveOrbdBin();
     const sandbox = createSandbox({ name: 'f1-boot-crash' });
 
@@ -241,7 +248,7 @@ describe('F1: orbd macOS build & parity', () => {
     }
   });
 
-  test('F1: cargo test -p orbd --lib and cargo test -p orbd-runner pass on macOS', async () => {
+  test('F1: cargo test -p orbd --lib and cargo test -p orbd-runner pass on macOS', { skip: needsCargo() }, async () => {
     const r1 = await cargoTest({ pkg: 'orbd', lib: true, cwd: REPO_ROOT, timeoutMs: 50_000 });
     const r2 = await cargoTest({ pkg: 'orbd-runner', cwd: REPO_ROOT, timeoutMs: 50_000 });
 
@@ -256,7 +263,7 @@ describe('F1: orbd macOS build & parity', () => {
 });
 
 describe('F2: Native xattrs & macOS test parity', () => {
-  test('F2: cargo test -p recode-tools file_tools and patch_files pass on macOS', async () => {
+  test('F2: cargo test -p recode-tools file_tools and patch_files pass on macOS', { skip: needsCargo() }, async () => {
     const res = await cargoRun({
       args: ['test', '-p', 'recode-tools', '--test', 'file_tools', '--test', 'patch_files'],
       cwd: REPO_ROOT,
@@ -267,7 +274,7 @@ describe('F2: Native xattrs & macOS test parity', () => {
     assert.equal(res.ok, true, `recode-tools file_tools/patch_files failed:\n${res.stdout}\n${res.stderr}`);
   });
 
-  test('F2: cargo test -p recode-agent --lib swarm::handoff passes on macOS', async () => {
+  test('F2: cargo test -p recode-agent --lib swarm::handoff passes on macOS', { skip: needsCargo() }, async () => {
     const res = await cargoTest({
       pkg: 'recode-agent',
       lib: true,
@@ -280,7 +287,7 @@ describe('F2: Native xattrs & macOS test parity', () => {
     assert.ok(res.stdout.includes('test result: ok.'));
   });
 
-  test('F2: cargo test -p recode --test cli four swarm handoff tests run and pass on macOS', async () => {
+  test('F2: cargo test -p recode --test cli four swarm handoff tests run and pass on macOS', { skip: needsCargo() }, async () => {
     const handoffTests = [
       'swarm_can_review_and_apply_a_change_to_a_large_file',
       'swarm_json_handoff_describes_the_reviewed_plan_and_rejects_changes',
@@ -337,7 +344,7 @@ describe('F2: Native xattrs & macOS test parity', () => {
     }
   });
 
-  test('F2: cargo test -p recode skills_cli, imorb, and dashboard_cli pass on macOS', async () => {
+  test('F2: cargo test -p recode skills_cli, imorb, and dashboard_cli pass on macOS', { skip: needsCargo() }, async () => {
     const res = await cargoRun({
       args: ['test', '-p', 'recode', '--test', 'skills_cli', '--test', 'imorb', '--test', 'dashboard_cli'],
       cwd: REPO_ROOT,

@@ -24,6 +24,8 @@ Options:
   --feature <F1..F15>     Filter tests by feature ID (repeatable or comma-separated)
   --harness               Run E2E harness driver self-tests (harness.test.mjs)
   --live                  Enable live provider smoke tests (sets RECODE_E2E_LIVE=1)
+  --no-chrome             Skip tests that launch Chrome (sets RECODE_E2E_NO_CHROME=1)
+  --no-cargo              Skip tests that run cargo themselves (sets RECODE_E2E_NO_CARGO=1)
   --build                 Build recode (and orbd if present) before running tests
   --no-build              Skip automatic build step (default)
   --timeout <ms>          Per-test timeout in milliseconds (default: 60000)
@@ -48,6 +50,8 @@ export function parseArgs(argv) {
     features: [],
     harness: false,
     live: false,
+    noChrome: false,
+    noCargo: false,
     build: false,
     noBuild: false,
     timeoutMs: 60_000,
@@ -67,6 +71,14 @@ export function parseArgs(argv) {
     }
     if (arg === '--live') {
       opts.live = true;
+      continue;
+    }
+    if (arg === '--no-chrome') {
+      opts.noChrome = true;
+      continue;
+    }
+    if (arg === '--no-cargo') {
+      opts.noCargo = true;
       continue;
     }
     if (arg === '--build') {
@@ -208,6 +220,13 @@ async function main() {
   if (opts.live) {
     process.env.RECODE_E2E_LIVE = '1';
   }
+  // The test files read these when they load (lib/env.mjs needsChrome, needsCargo).
+  if (opts.noChrome) {
+    process.env.RECODE_E2E_NO_CHROME = '1';
+  }
+  if (opts.noCargo) {
+    process.env.RECODE_E2E_NO_CARGO = '1';
+  }
 
   let files;
   try {
@@ -224,14 +243,20 @@ async function main() {
       console.error(`[e2e] cargo build -p recode failed:\n${recodeRes.stderr}`);
       process.exit(1);
     }
+    // The F1 tests in tiers 1 and 2 run orbd and orbd-runner.
     const shouldBuildOrbd =
       opts.tiers.includes('1') ||
+      opts.tiers.includes('2') ||
       opts.tiers.includes('4') ||
       (opts.tiers.length === 0 && !opts.harness);
     if (shouldBuildOrbd) {
-      const orbdRes = await cargoBuild({ pkg: 'orbd', bin: 'orbd', cwd: REPO_ROOT });
+      const orbdRes = await cargoBuild({
+        pkg: 'orbd',
+        extraArgs: ['-p', 'orbd-runner'],
+        cwd: REPO_ROOT,
+      });
       if (!orbdRes.ok) {
-        console.error(`[e2e] cargo build -p orbd failed:\n${orbdRes.stderr}`);
+        console.error(`[e2e] cargo build -p orbd -p orbd-runner failed:\n${orbdRes.stderr}`);
         process.exit(1);
       }
     }
