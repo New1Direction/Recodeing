@@ -1,0 +1,120 @@
+# Try it in five minutes
+
+Recodeing is a coding agent that works with any model, runs on your machine and shows its work.
+This guide gets you from nothing to one real task, then asks what went wrong. It runs on macOS
+and Linux; there is no Windows build.
+
+## 1. Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh
+```
+
+This puts `recode` in `~/.local/bin` and adds one line to your shell's startup file. On a Mac it
+also puts `Recodeing.app` in `~/Applications`. Open a new terminal and check:
+
+```sh
+recode --version
+```
+
+## 2. Look around with no API key
+
+```sh
+recode desktop --demo
+```
+
+A window opens (in Chrome, Edge, Arc or Chromium if you have one, or your browser). If nothing
+opens, open the link the terminal prints. Click **Build TTL cache & rate limiter**. The replies
+are scripted and no model is contacted, so this shows the interface, not how good the agent is.
+Watch the tool calls, the diff and the receipt at the end of the turn. Press Ctrl-C in the
+terminal when you are done; that also removes the demo's temporary project.
+
+No terminal handy? The [browser version](https://new1direction.github.io/Recodeing/app/) runs a
+sample project in the tab.
+
+**The Mac app** opens the same demo until you give it a project and a model
+([how](DASHBOARD.md#the-mac-app)). The copy the installer puts in `~/Applications` opens
+normally. The app is not notarized by Apple yet, so a copy you download from the Releases page
+in a browser is blocked the first time: try to open it, then go to System Settings, Privacy &
+Security, and click **Open Anyway**.
+
+## 3. Connect a model
+
+```sh
+recode setup
+```
+
+It looks for a local model server (Ollama on port 11434, LM Studio on 1234), then offers to save
+one API key (Anthropic, OpenAI, Gemini or OpenRouter) to a file only you can read. The key shows
+on screen as you paste it, so don't do this while sharing your screen. You can set the usual
+environment variable instead (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` or
+`OPENROUTER_API_KEY`). `recode setup --check` shows what it found without asking anything.
+
+| You have | Start with |
+| --- | --- |
+| An Anthropic key | `recode` (the model defaults to `claude-sonnet-5-5`) |
+| An OpenAI key | `recode --provider openai --model MODEL` |
+| A Gemini key | `recode --provider gemini --model MODEL` |
+| An OpenRouter key | `recode --provider openrouter --model PROVIDER/MODEL` |
+| A local server | `recode --provider local --model MODEL_ID` |
+| A Claude plan | `recode --provider claude-agent --model sonnet` ([setup](CLAUDE_AGENT.md)) |
+| A ChatGPT plan | Sign in from the dashboard's Models panel ([setup](CHATGPT_PLAN.md)) |
+
+The local provider uses `http://localhost:11434/v1` unless you set `RECODE_LOCAL_CHAT_URL` to
+another port on this machine. Model calls are billed by your provider, or count against your plan.
+
+## 4. Give it one real task
+
+Pick a project you know, with a clean `git status`, and make a branch:
+
+```sh
+cd /path/to/your/project
+git switch -c try-recodeing
+recode
+```
+
+The first line says the permission mode and the sandbox. By default it asks before each change
+and each command, and commands run in the OS sandbox. Ask for something small you can check, for
+example:
+
+> Find one function with no test, write a test for it and run the tests.
+
+At the end of the turn, read the receipt: it says whether a check ran and whether it passed.
+Then read `git diff` and `git status` yourself. `/quit` leaves. To throw the work away:
+
+```sh
+git stash -u              # sets aside every uncommitted change, new files too
+git switch -
+git branch -D try-recodeing
+```
+
+`git stash drop` deletes the set-aside copy once you are sure.
+
+Prefer a window to the terminal? Run `recode desktop` in the project folder instead.
+
+## 5. Tell us how it went
+
+Fill in the [first-run form](https://github.com/New1Direction/Recodeing/issues/new?template=first-run.yml).
+It takes a minute. The most useful answers are where you got stuck, the exact error line, and
+whether you would use it again. `recode --doctor` makes no model call and reports your setup;
+read its output before you paste it. For a security problem, follow
+[SECURITY.md](../SECURITY.md) instead of filing an issue.
+
+## Remove it
+
+Delete `~/.local/bin/recode` and, on a Mac, `~/Applications/Recodeing.app`. Remove the line under
+`# Added by the Recodeing installer` from your shell's startup file. Saved conversations and keys
+are in `~/.local/share/recode`, settings in `~/.config/recode`, and a cache in `~/.cache/recode`.
+The Mac app keeps its settings in `~/Library/Application Support/Recodeing`.
+
+## Limits
+
+- The demo is scripted. It shows the interface and the receipt, not model quality.
+- The sandbox limits writes and network, not reads. Your model provider receives the
+  conversation and the project context it needs. See [Safety](SAFETY.md).
+- The local and OpenRouter connections were tested against a scripted server, not real
+  services. Reports from real model servers are welcome.
+- No Windows build. The Mac app is signed ad hoc, not notarized.
+- How this guide was checked: each command was compared with the help text of `recode` 0.9.0,
+  and `recode dashboard --demo` was started on macOS with a scratch home folder and served its
+  page. The steps that call a real model were not run for this guide.

@@ -59,6 +59,8 @@ recode desktop --demo     # the same demo in its own window
 
 The Mac app opens the same demo until you give it a project and a model; see [the Mac app](docs/DASHBOARD.md#the-mac-app). You can also [try the browser version](https://new1direction.github.io/Recodeing/app/), with a sample project and nothing to install.
 
+New here? [Try it in five minutes](docs/TRY_IT.md): the demo, a model, one real task, then a one-minute [feedback form](https://github.com/New1Direction/Recodeing/issues/new?template=first-run.yml).
+
 <details>
 <summary>Installer settings</summary>
 
