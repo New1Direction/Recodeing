@@ -422,9 +422,11 @@ async function connectRawWs(dashboard) {
 test('F14: PTY TUI survives dynamic terminal resize (24x80 -> 40x120 -> 12x40) without panic', async () => {
   const recodeBin = await resolveRecodeBin();
   const sandbox = createSandbox({ name: 'f14-t2-resize' });
+  // One chunk per reply: a reply streamed in parts can reach the terminal across two frames with a
+  // spinner redraw between them, so the marker never appears whole in the raw output.
   const server = await startMockAnthropicServer([
-    { model: 'claude-sonnet-5-5', text: 'RESIZE_REPLY_1' },
-    { model: 'claude-sonnet-5-5', text: 'RESIZE_REPLY_2' },
+    { model: 'claude-sonnet-5-5', text: 'RESIZE_REPLY_1', chunks: 1 },
+    { model: 'claude-sonnet-5-5', text: 'RESIZE_REPLY_2', chunks: 1 },
   ]);
 
   let pty;
