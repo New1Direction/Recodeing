@@ -344,7 +344,8 @@ enum Command {
         #[arg(long)]
         exit_after_session: bool,
     },
-    /// Launch Recodeing in a standalone desktop app window backed by the local server.
+    /// Open the Recodeing desktop app (or a standalone browser window if not installed).
+    #[command(visible_alias = "open")]
     Desktop {
         /// Project to work in (defaults to the current directory).
         #[arg(long, conflicts_with = "demo")]
@@ -367,6 +368,9 @@ enum Command {
         /// Exit the local listener when the single window session ends.
         #[arg(long)]
         exit_after_session: bool,
+        /// Always open a standalone browser window instead of handing off to Recodeing.app on macOS.
+        #[arg(long)]
+        browser_window: bool,
     },
     /// Inspect, draft or apply a summary for an idle saved conversation.
     Compact {
@@ -904,6 +908,7 @@ async fn run_cli() -> Result<()> {
                     port,
                     exit_after_session,
                     desktop_window,
+                    browser_window,
                 ) = match cmd {
                     Command::Dashboard {
                         project,
@@ -924,6 +929,7 @@ async fn run_cli() -> Result<()> {
                         port,
                         exit_after_session,
                         false,
+                        false,
                     ),
                     Command::Desktop {
                         project,
@@ -933,6 +939,7 @@ async fn run_cli() -> Result<()> {
                         demo,
                         port,
                         exit_after_session,
+                        browser_window,
                     } => (
                         project,
                         provider,
@@ -943,9 +950,53 @@ async fn run_cli() -> Result<()> {
                         port,
                         exit_after_session,
                         true,
+                        browser_window,
                     ),
                     _ => unreachable!(),
                 };
+                if desktop_window && cfg!(target_os = "macos") {
+                    let home = std::env::var_os("HOME").map(PathBuf::from);
+                    let has_session_overrides = project.is_some()
+                        || provider.is_some()
+                        || model.is_some()
+                        || mock.is_some()
+                        || demo
+                        || port != 0
+                        || exit_after_session;
+                    if let Some(app_path) = find_installed_macos_app(home.as_deref()) {
+                        if desktop_should_handoff_to_mac_app(
+                            true,
+                            browser_window,
+                            has_session_overrides,
+                        ) {
+                            let status = std::process::Command::new("open")
+                                .arg("-a")
+                                .arg(&app_path)
+                                .status()
+                                .with_context(|| format!("cannot open {}", app_path.display()))?;
+                            if !status.success() {
+                                bail!(
+                                    "could not open {} (exit status {})",
+                                    app_path.display(),
+                                    status
+                                );
+                            }
+                            println!(
+                                "Opened Recodeing ({}).",
+                                terminal_safe(&app_path.display().to_string())
+                            );
+                            println!(
+                                "Use `recode desktop --browser-window` to open a separate browser window instead."
+                            );
+                            return Ok(());
+                        } else if !browser_window {
+                            eprintln!(
+                                "Note: Recodeing.app is installed at {}. Opening a separate browser window for these options; run `recode open` with no flags to focus the Mac app.",
+                                terminal_safe(&app_path.display().to_string())
+                            );
+                        }
+                    }
+                }
                 let provider = provider.unwrap_or(ProviderArg::Anthropic);
                 if model.is_none() && mock.is_none() && !demo {
                     model = match std::env::var("RECODE_MODEL") {
@@ -3179,6 +3230,25 @@ fn add_context(prompt: &str, context: Option<PromptContext>) -> Result<String> {
 }
 
 fn print_local_readiness(args: &Args) {
+    let exe = std::env::current_exe().ok();
+    let mac_app = if cfg!(target_os = "macos") {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        find_installed_macos_app(home.as_deref()).map(|path| {
+            let version = macos_app_version(&path);
+            (path, version)
+        })
+    } else {
+        None
+    };
+    for line in format_install_lines(
+        env!("CARGO_PKG_VERSION"),
+        exe.as_deref(),
+        mac_app
+            .as_ref()
+            .map(|(path, version)| (path.as_path(), version.as_deref())),
+    ) {
+        println!("{line}");
+    }
     if let Some(path) = &args.mock {
         println!("Provider: scripted mock; no API key is needed.");
         if std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
@@ -4491,6 +4561,77 @@ fn open_desktop_window(url: &str) -> Result<tempfile::TempDir> {
     Ok(launch_dir)
 }
 
+fn find_installed_macos_app_in(candidates: &[PathBuf]) -> Option<PathBuf> {
+    candidates
+        .iter()
+        .find(|candidate| candidate.join("Contents/Info.plist").is_file())
+        .cloned()
+}
+
+fn find_installed_macos_app(home: Option<&Path>) -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(home) = home {
+        candidates.push(home.join("Applications/Recodeing.app"));
+    }
+    candidates.push(PathBuf::from("/Applications/Recodeing.app"));
+    find_installed_macos_app_in(&candidates)
+}
+
+fn desktop_should_handoff_to_mac_app(
+    is_macos: bool,
+    browser_window: bool,
+    has_session_overrides: bool,
+) -> bool {
+    is_macos && !browser_window && !has_session_overrides
+}
+
+fn read_plist_string(plist_xml: &str, key: &str) -> Option<String> {
+    let needle = format!("<key>{key}</key>");
+    let (_, after_key) = plist_xml.split_once(&needle)?;
+    let (_, after_open) = after_key.split_once("<string>")?;
+    let (value, _) = after_open.split_once("</string>")?;
+    let trimmed = value.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+fn macos_app_version(app_path: &Path) -> Option<String> {
+    let xml = std::fs::read_to_string(app_path.join("Contents/Info.plist")).ok()?;
+    read_plist_string(&xml, "CFBundleShortVersionString")
+}
+
+fn format_install_lines(
+    cli_version: &str,
+    cli_path: Option<&Path>,
+    mac_app: Option<(&Path, Option<&str>)>,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    match cli_path {
+        Some(path) => lines.push(format!(
+            "Recode CLI: v{cli_version} ({})",
+            terminal_safe(&path.display().to_string())
+        )),
+        None => lines.push(format!("Recode CLI: v{cli_version}")),
+    }
+    if let Some((app_path, app_ver)) = mac_app {
+        let safe_app = terminal_safe(&app_path.display().to_string());
+        match app_ver {
+            Some(ver) => {
+                let safe_ver = terminal_safe(ver);
+                lines.push(format!("Mac app: Recodeing.app v{safe_ver} ({safe_app})"));
+                if ver != cli_version {
+                    lines.push(format!(
+                        "Warning: CLI (v{cli_version}) and Recodeing.app (v{safe_ver}) have different versions. Re-run the installer so both match."
+                    ));
+                }
+            }
+            None => lines.push(format!(
+                "Mac app: Recodeing.app ({safe_app}; version unknown)"
+            )),
+        }
+    }
+    lines
+}
+
 #[cfg(test)]
 mod launch_page_tests {
     use super::write_launch_page;
@@ -4625,5 +4766,104 @@ mod choice_tests {
         assert!(report.contains("Google Gemini"));
         assert!(report.contains("Ollama          running on 127.0.0.1:11434 (2 models)"));
         assert!(report.contains("LM Studio       not detected on 127.0.0.1:1234"));
+    }
+
+    #[test]
+    fn cli_accepts_open_alias_and_browser_window_flag() {
+        let open = Args::try_parse_from(["recode", "open"])
+            .expect("recode open alias should parse cleanly");
+        assert!(matches!(
+            open.command,
+            Some(Command::Desktop {
+                browser_window: false,
+                ..
+            })
+        ));
+
+        let browser = Args::try_parse_from(["recode", "desktop", "--browser-window", "--demo"])
+            .expect("recode desktop --browser-window --demo should parse cleanly");
+        assert!(matches!(
+            browser.command,
+            Some(Command::Desktop {
+                browser_window: true,
+                demo: true,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn find_installed_macos_app_prefers_first_valid_bundle() {
+        let temp = tempfile::tempdir().unwrap();
+        let invalid = temp.path().join("Empty/Recodeing.app");
+        std::fs::create_dir_all(&invalid).unwrap();
+        let valid_first = temp.path().join("First/Recodeing.app");
+        std::fs::create_dir_all(valid_first.join("Contents")).unwrap();
+        std::fs::write(valid_first.join("Contents/Info.plist"), "<plist/>").unwrap();
+        let valid_second = temp.path().join("Second/Recodeing.app");
+        std::fs::create_dir_all(valid_second.join("Contents")).unwrap();
+        std::fs::write(valid_second.join("Contents/Info.plist"), "<plist/>").unwrap();
+
+        assert_eq!(
+            find_installed_macos_app_in(std::slice::from_ref(&invalid)),
+            None
+        );
+        assert_eq!(
+            find_installed_macos_app_in(&[invalid, valid_first.clone(), valid_second]),
+            Some(valid_first)
+        );
+    }
+
+    #[test]
+    fn desktop_handoff_policy_only_triggers_without_overrides() {
+        assert!(desktop_should_handoff_to_mac_app(true, false, false));
+        assert!(!desktop_should_handoff_to_mac_app(false, false, false));
+        assert!(!desktop_should_handoff_to_mac_app(true, true, false));
+        assert!(!desktop_should_handoff_to_mac_app(true, false, true));
+    }
+
+    #[test]
+    fn read_plist_string_extracts_bundle_short_version() {
+        let plist = r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>Recodeing</string>
+  <key>CFBundleShortVersionString</key>
+  <string>0.9.2</string>
+  <key>EmptyKey</key>
+  <string>   </string>
+</dict>
+</plist>"#;
+        assert_eq!(
+            read_plist_string(plist, "CFBundleShortVersionString").as_deref(),
+            Some("0.9.2")
+        );
+        assert_eq!(read_plist_string(plist, "EmptyKey"), None);
+        assert_eq!(read_plist_string(plist, "MissingKey"), None);
+    }
+
+    #[test]
+    fn format_install_lines_warns_only_on_version_mismatch() {
+        let cli_path = Path::new("/Users/test/.local/bin/recode");
+        let app_path = Path::new("/Users/test/Applications/Recodeing.app");
+
+        let matched =
+            format_install_lines("0.9.2", Some(cli_path), Some((app_path, Some("0.9.2"))));
+        assert!(matched.iter().any(|l| l.contains("Recode CLI: v0.9.2")));
+        assert!(matched.iter().any(|l| l.contains("Recodeing.app v0.9.2")));
+        assert!(!matched.iter().any(|l| l.contains("Warning:")));
+
+        let mismatched =
+            format_install_lines("0.9.2", Some(cli_path), Some((app_path, Some("0.7.0"))));
+        assert!(mismatched.iter().any(|l| l.contains("Warning:")));
+
+        let unknown = format_install_lines("0.9.2", None, Some((app_path, None)));
+        assert!(unknown.iter().any(|l| l.contains("version unknown")));
+        assert!(
+            !unknown
+                .iter()
+                .any(|l| l.contains("v0\n") || l.contains("Recodeing.app v0"))
+        );
     }
 }

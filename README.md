@@ -24,15 +24,15 @@
 ## What you get
 
 - **Any model.** Claude, OpenAI, Gemini, OpenRouter or a local OpenAI-compatible server. You can also sign in with a ChatGPT plan, or use a Claude plan through Claude Code.
-- **Runs on your machine.** Your history, memory and published pages live on your own computer. Conversations are never thrown away. Each reply is written to plain Markdown that `/recall` searches and that you can sync between machines. Trace Vault can pack your redacted work into dataset archives, now or on a schedule you turn on.
-- **A real sandbox.** By default, commands run inside the OS sandbox (Seatbelt on macOS, confinement on Linux), which limits writes and network. If it cannot start, the command does not run and the error names `--booth off`. `--gate dev` refuses reads of `.ssh`, `.aws` and `.env*`, and `--no-push` blocks `git push`. `--full-auto` turns all three on.
+- **Runs on your machine.** Your history, memory and published pages live on your own computer. Conversations are never thrown away. Each reply is written to plain Markdown that `/recall` searches and that you can sync between machines. Exportable archives (**Trace Vault**) pack your redacted work into dataset `.zip` files, now or on a schedule you turn on.
+- **A real sandbox (`--booth`) and file permissions (`--gate`).** By default, commands run inside the OS sandbox (Seatbelt on macOS, confinement on Linux), which limits writes and network. If it cannot start, the command does not run and the error names `--booth off`. `--gate dev` refuses reads of `.ssh`, `.aws` and `.env*`, and `--no-push` blocks `git push`. `--full-auto` turns all three on.
 - **Shows its work.** Edits to Python, JavaScript and Rust files get a syntax or build check as they land. With `--verify-before-done`, an agent that tries to finish with edits and no passing check is sent back once. Every finished turn gets a receipt saying whether a check ran and passed.
 - **Work side by side.** Run tasks in separate git worktrees, split the window into chat plus files, a browser or a terminal, or send a risky change through a swarm of scouts, a builder and a reviewer.
 - **MCP.** Give the agent tools from MCP servers you choose. `recode mcp list` and `recode mcp inspect` manage personal and reviewed project servers ([MCP guide](docs/MCP_GUIDE.md)).
-- **Pressings.** Agents publish pages for you: a report, a chart, a small tool. Every version is kept, and the gallery opens inside the app. Claude Code, Codex and other MCP agents publish through `recode press mcp`.
-- **Five ways in.** A terminal UI, a scriptable CLI with JSON output, a dashboard in your browser, a native Mac app, and editors that speak the Agent Client Protocol, such as Zed and T3 Code, through `recode acp` (not yet tried in either; see [ACP](docs/ACP.md)).
+- **Published pages (Pressings).** Agents publish pages for you: a report, a chart, a small tool. Every version is kept, and the gallery opens inside the app. Claude Code, Codex and other MCP agents publish through `recode press mcp`.
+- **Desktop app or terminal.** Use the **Recodeing** Mac app for a graphical window, or run **`recode`** in your terminal — both are the same tool and share your saved history. Also supports a browser dashboard (`recode dashboard`), scriptable JSON output, and ACP editors such as Zed and T3 Code via `recode acp` (not yet tried in either; see [ACP](docs/ACP.md)).
 - **Live UI.** Point the dashboard or the Mac app at a checkout and the page loads from disk, so a change to Recodeing's own page shows on the next reload. No rebuild.
-- **Looks.** 12 presets that set the theme, font, glass and one of 24 live wallpapers in one click. Adjust any part, or ⌥-click the page to restyle it.
+- **Themes and wallpapers (Looks).** 12 presets that set the theme, font, glass and one of 24 live wallpapers in one click. Adjust any part, or ⌥-click the page to restyle it.
 
 ![Four of the 12 looks: Event Horizon, Koi Pond, Northern Lights and Night Surf.](docs/assets/looks.jpg)
 
@@ -48,16 +48,19 @@ One command, for macOS and Linux:
 curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh
 ```
 
-It puts `recode` in `~/.local/bin` and adds that folder to PATH in your shell's startup file. On a Mac it also puts the Recodeing app in `~/Applications`. Every download is checked against its SHA-256 checksum before anything is installed. Then open a new terminal:
+It puts `recode` in `~/.local/bin` and adds that folder to PATH in your shell's startup file. On a Mac it also puts `Recodeing.app` in `~/Applications`. Every download is checked against its SHA-256 checksum before anything is installed.
+
+The Mac app is called **Recodeing** and the terminal command is **`recode`** — they are the same tool and share your history and settings. Open a new terminal and start:
 
 ```sh
-recode setup              # connect a model: save an API key, or check for a local model server
-recode                    # start, in your project folder
-recode dashboard --demo   # or look around first: the dashboard with scripted replies, no model
-recode desktop --demo     # the same demo in its own window
+recode setup    # connect a model (or skip to try the offline demo)
+recode open     # open the Recodeing desktop app
+recode          # or start right in your terminal
 ```
 
-The Mac app opens the same demo until you give it a project and a model; see [the Mac app](docs/DASHBOARD.md#the-mac-app). The copy the install command puts in `~/Applications` opens without a macOS warning. The app is not notarized by Apple, so a copy you download from the Releases page in a browser is blocked the first time: try to open it, then choose **Open Anyway** in System Settings, Privacy & Security. You can also [try the browser version](https://new1direction.github.io/Recodeing/app/), with a sample project and nothing to install.
+Want to look around with no model first? Run `recode desktop --demo` (or `recode dashboard --demo`), or [try the browser version](https://new1direction.github.io/Recodeing/app/) with a sample project and nothing to install.
+
+The Mac app opens the same demo until you give it a project and a model; see [the Mac app](docs/DASHBOARD.md#the-mac-app). The copy the install command puts in `~/Applications` opens without a macOS warning. The app is not notarized by Apple, so a copy you download from the Releases page in a browser is blocked the first time: try to open it, then choose **Open Anyway** in System Settings, Privacy & Security.
 
 New here? [Try it in five minutes](docs/TRY_IT.md): the demo, a model, one real task, then a one-minute [feedback form](https://github.com/New1Direction/Recodeing/issues/new?template=first-run.yml).
 
@@ -93,6 +96,16 @@ The Mac app is built with `scripts/build-macos-app.sh`; see [the Mac app](docs/D
 ## Quickstart
 
 ```sh
+recode setup     # connect a provider or detect local models (Ollama / LM Studio)
+recode open      # open the Recodeing desktop app
+recode           # or start the terminal UI in the current project
+recode --doctor  # check versions, credentials, and sandbox readiness
+```
+
+<details>
+<summary><strong>Power-user CLI recipes</strong></summary>
+
+```sh
 # A safe daily driver: OS sandbox, dev command list, secrets unreadable, no git push
 recode --provider anthropic --model claude-sonnet-5-5 --gate dev --booth required --no-push
 
@@ -108,9 +121,11 @@ recode --ultraspeed --full-auto \
 # Keep the Markdown memory in a synced folder
 RECODE_MEMORY_DIR=~/Syncthing/recode-memory recode dashboard --project /path/to/repo
 
-# The dashboard for a project
+# The dashboard for a project in your browser
 recode dashboard --project /path/to/repo --gate dev --booth required
 ```
+
+</details>
 
 ---
 

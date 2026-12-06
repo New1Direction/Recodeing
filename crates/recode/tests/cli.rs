@@ -4078,6 +4078,29 @@ fn doctor_reports_sandbox_capabilities_without_a_model() {
 }
 
 #[test]
+fn doctor_reports_cli_version_and_warns_on_mac_app_mismatch() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let app_contents = temp.path().join("Applications/Recodeing.app/Contents");
+    fs::create_dir_all(&app_contents).unwrap();
+    fs::write(
+        app_contents.join("Info.plist"),
+        "<plist><dict><key>CFBundleShortVersionString</key><string>0.0.1-old</string></dict></plist>",
+    )
+    .unwrap();
+    let output = run(temp.path(), &project, &["--doctor"]);
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Recode CLI: v"));
+    #[cfg(target_os = "macos")]
+    {
+        assert!(stdout.contains("Mac app: Recodeing.app v0.0.1-old"));
+        assert!(stdout.contains("Warning: CLI"));
+    }
+}
+
+#[test]
 fn dev_gate_allows_safe_commands_and_hard_denies_secret_reads() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
