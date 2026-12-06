@@ -57,7 +57,7 @@ recode dashboard --demo   # or look around first: the dashboard with scripted re
 recode desktop --demo     # the same demo in its own window
 ```
 
-The Mac app opens the same demo until you give it a project and a model; see [the Mac app](docs/DASHBOARD.md#the-mac-app). You can also [try the browser version](https://new1direction.github.io/Recodeing/app/), with a sample project and nothing to install.
+The Mac app opens the same demo until you give it a project and a model; see [the Mac app](docs/DASHBOARD.md#the-mac-app). The copy the install command puts in `~/Applications` opens without a macOS warning. The app is not notarized by Apple, so a copy you download from the Releases page in a browser is blocked the first time: try to open it, then choose **Open Anyway** in System Settings, Privacy & Security. You can also [try the browser version](https://new1direction.github.io/Recodeing/app/), with a sample project and nothing to install.
 
 New here? [Try it in five minutes](docs/TRY_IT.md): the demo, a model, one real task, then a one-minute [feedback form](https://github.com/New1Direction/Recodeing/issues/new?template=first-run.yml).
 
@@ -257,7 +257,7 @@ There is also a local [Fumadocs site](docs-site/README.md) (`cd docs-site && npm
 - **Redaction is a second line, not a guarantee.** Known API keys, tokens, emails, IPs and home paths are scrubbed before anything is stored, searched, written to memory or exported. A secret in a format it doesn't know can get through.
 - **Checks don't replace review.** Receipts and `--verify-before-done` run real syntax, build and test checks. Read the diff before you merge or ship.
 - **Pressings are local.** Links open only on this Mac for now. The gallery runs pages in a sandboxed frame; see the [Pressings limits](docs/PRESSINGS.md#limits).
-- **What the installer changes.** One line in your shell's startup file (`RECODE_NO_MODIFY_PATH=1` skips it) and, on a Mac, `~/Applications/Recodeing.app`, which it replaces. The checksums come from the same GitHub release as the files, so they catch a broken download, not a tampered release. The Mac app is signed ad hoc, not notarized by Apple. Windows isn't supported.
+- **What the installer changes.** One line in your shell's startup file (`RECODE_NO_MODIFY_PATH=1` skips it) and, on a Mac, `~/Applications/Recodeing.app`, which it replaces. The checksums come from the same GitHub release as the files, so they catch a broken download, not a tampered release. The Mac app is signed ad hoc, not notarized by Apple; the installer's copy opens normally, and a copy downloaded in a browser needs **Open Anyway** once. Windows isn't supported.
 - **No telemetry.** Recodeing sends no analytics, crash reports or update checks. It contacts the model provider you choose, and other services only when you use a feature that needs them, such as MCP servers, the agent browser, Bots on GitHub, or opening a GitHub repository in the Browser OS. [The full list](docs/SAFETY.md#no-telemetry).
 - **Benchmarks are one suite.** The numbers above are Sonnet runs on our own 62 tasks. See the caveats in [`RESULTS_V2.md`](RESULTS_V2.md).
 
