@@ -14,6 +14,7 @@ import {
 } from './lib/fixtures.mjs';
 import { spawnLineClient } from './lib/line_client.mjs';
 import { startMockAnthropicServer } from './lib/mock_providers.mjs';
+import { patchSteps, readStep, reviewIdFrom } from './lib/patch_flow.mjs';
 import { spawnPty } from './lib/pty_driver.mjs';
 
 function registerCleanup(t) {
@@ -486,14 +487,16 @@ describe('F6: Parallel ReadOnly Tool Execution', () => {
     );
   });
 
-  test('F6.4: preview_patch and read_file in one batch run concurrently as ReadOnly tools', async (t) => {
+  // `patch` with dry_run=true replaced preview_patch on Dec 1 (8d0be90); it needs target.txt read first.
+  test('F6.4: patch dry_run and read_file in one batch run concurrently as ReadOnly tools', async (t) => {
     const { recodeBin, sandbox, addCleanup } = await createAnthropicSandbox(t, 'f6-4', [
+      readStep('tc_first', ['target.txt']),
       {
         toolCalls: [
           {
             id: 'tc_preview',
-            name: 'preview_patch',
-            input: { edits: [{ path: 'target.txt', old_text: 'before', new_text: 'after' }] },
+            name: 'patch',
+            input: { dry_run: true, edits: [{ path: 'target.txt', old_text: 'before', new_text: 'after' }] },
           },
           { id: 'tc_read', name: 'read_file', input: { path: 'notes.txt' } },
           { id: 'tc_search', name: 'search_code', input: { pattern: 'needle', path: 'tree' } },
@@ -522,10 +525,11 @@ describe('F6: Parallel ReadOnly Tool Execution', () => {
     assert.equal(result.data.subtype, 'success');
     await client.waitForExit(10_000);
 
+    const batchIds = new Set(['tc_preview', 'tc_read', 'tc_search']);
     const started = client.events.filter(
-      (e) => e.data.type === 'system' && e.data.subtype === 'tool_started',
+      (e) => e.data.type === 'system' && e.data.subtype === 'tool_started' && batchIds.has(e.data.tool_use_id),
     );
-    const results = extractToolResultEntries(client.events);
+    const results = extractToolResultEntries(client.events).filter((r) => batchIds.has(r.block.tool_use_id));
     assert.equal(started.length, 3);
     assert.equal(results.length, 3);
     for (const s of started) {
@@ -535,6 +539,7 @@ describe('F6: Parallel ReadOnly Tool Execution', () => {
     assert.ok(started.filter((e) => e.index < firstResultIdx).length >= 2);
     assert.equal(sandbox.readFile('target.txt'), 'before\n');
     const previewRes = results.find((r) => r.block.tool_use_id === 'tc_preview');
+    assert.equal(previewRes.block.is_error, false, JSON.stringify(previewRes.block.content));
     assert.match(previewRes?.tool?.data?.review_id || '', /^[0-9a-f]{64}$/);
   });
 
@@ -951,166 +956,116 @@ describe('F8: Image Reading in read_file', () => {
   });
 });
 
-describe('F9: Atomic Multi-File patch_files and Display::Diff', () => {
-  test('F9.1: patch_files updates multiple existing files in one call', async (t) => {
-    const { recodeBin, sandbox, addCleanup } = await createAnthropicSandbox(t, 'f9-1', [
-      {
-        toolCalls: [
-          {
-            id: 'tc_multi_upd',
-            name: 'patch_files',
-            input: {
-              edits: [
-                { path: 'a.txt', old_text: 'foo = 1', new_text: 'foo = 10' },
-                { path: 'b.txt', old_text: 'bar = 2', new_text: 'bar = 20' },
-              ],
-            },
-          },
-        ],
+// One `patch` tool replaced patch_files and preview_patch on Dec 1 (8d0be90). It must read each
+// existing file first, preview with dry_run=true, then apply with the review ID.
+describe('F9: Atomic Multi-File patch and Display::Diff', () => {
+  async function runPatchTurn(t, name, steps, prompt) {
+    const { recodeBin, sandbox, server, addCleanup } = await createAnthropicSandbox(t, name, steps);
+    return {
+      sandbox,
+      server,
+      async run(setup) {
+        setup(sandbox);
+        const client = spawnLineClient(
+          recodeBin,
+          ['--no-save', '--stream-json', '--live-input', '--provider', 'anthropic'],
+          { cwd: sandbox.projectDir, env: sandbox.env },
+        );
+        addCleanup(() => client.close());
+        client.sendUser(prompt);
+        await client.waitForInit(10_000);
+        client.sendShutdownAfterTurn();
+        const result = await client.waitForResult(15_000);
+        assert.equal(result.data.subtype, 'success');
+        await client.waitForExit(10_000);
+        return new Map(extractToolResultEntries(client.events).map((r) => [r.block.tool_use_id, r]));
       },
-      { text: 'multi-updated' },
-    ]);
+    };
+  }
 
-    sandbox.writeFile('a.txt', 'foo = 1\n');
-    sandbox.writeFile('b.txt', 'bar = 2\n');
+  function assertOk(results, id) {
+    const r = results.get(id);
+    assert.ok(r, `Expected a result for ${id}`);
+    assert.equal(r.block.is_error, false, `${id} failed: ${JSON.stringify(r.block.content)}`);
+    return r;
+  }
 
-    const client = spawnLineClient(
-      recodeBin,
-      ['--no-save', '--stream-json', '--live-input', '--provider', 'anthropic'],
-      { cwd: sandbox.projectDir, env: sandbox.env },
+  test('F9.1: patch updates multiple existing files in one call', async (t) => {
+    const edits = [
+      { path: 'a.txt', old_text: 'foo = 1', new_text: 'foo = 10' },
+      { path: 'b.txt', old_text: 'bar = 2', new_text: 'bar = 20' },
+    ];
+    const turn = await runPatchTurn(
+      t,
+      'f9-1',
+      [...patchSteps('tc_multi', { reads: ['a.txt', 'b.txt'], edits }), { text: 'multi-updated' }],
+      'Update a.txt and b.txt',
     );
-    addCleanup(() => client.close());
+    const results = await turn.run((sandbox) => {
+      sandbox.writeFile('a.txt', 'foo = 1\n');
+      sandbox.writeFile('b.txt', 'bar = 2\n');
+    });
 
-    client.sendUser('Update a.txt and b.txt');
-    await client.waitForInit(10_000);
-    client.sendShutdownAfterTurn();
-    const result = await client.waitForResult(15_000);
-    assert.equal(result.data.subtype, 'success');
-    await client.waitForExit(10_000);
-
-    const results = extractToolResultEntries(client.events);
-    assert.equal(results[0].block.is_error, false);
-    assert.equal(sandbox.readFile('a.txt'), 'foo = 10\n');
-    assert.equal(sandbox.readFile('b.txt'), 'bar = 20\n');
+    assertOk(results, 'tc_multi_preview');
+    assertOk(results, 'tc_multi_apply');
+    assert.equal(turn.sandbox.readFile('a.txt'), 'foo = 10\n');
+    assert.equal(turn.sandbox.readFile('b.txt'), 'bar = 20\n');
   });
 
-  test('F9.2: patch_files creates a new file on disk with expected contents', async (t) => {
-    const { recodeBin, sandbox, addCleanup } = await createAnthropicSandbox(t, 'f9-2', [
-      (reqCtx) => ({
-        toolCalls: [
-          {
-            id: 'tc_create',
-            name: 'patch_files',
-            input: {
-              edits: [buildPatchCreateEdit(reqCtx, 'created/hello.txt', 'hello created\n')],
-            },
-          },
-        ],
-      }),
-      { text: 'created-via-patch' },
-    ]);
-
-    const client = spawnLineClient(
-      recodeBin,
-      ['--no-save', '--stream-json', '--live-input', '--provider', 'anthropic'],
-      { cwd: sandbox.projectDir, env: sandbox.env },
+  test('F9.2: patch creates a new file on disk with expected contents', async (t) => {
+    const edits = [{ path: 'created/hello.txt', op: 'create', content: 'hello created\n' }];
+    const turn = await runPatchTurn(
+      t,
+      'f9-2',
+      [...patchSteps('tc_create', { edits }), { text: 'created-via-patch' }],
+      'Create file with patch',
     );
-    addCleanup(() => client.close());
+    const results = await turn.run(() => {});
 
-    client.sendUser('Create file with patch_files');
-    await client.waitForInit(10_000);
-    client.sendShutdownAfterTurn();
-    const result = await client.waitForResult(15_000);
-    assert.equal(result.data.subtype, 'success');
-    await client.waitForExit(10_000);
-
-    const results = extractToolResultEntries(client.events);
-    assert.equal(results[0].block.is_error, false);
-    assert.equal(sandbox.readFile('created/hello.txt'), 'hello created\n');
+    assertOk(results, 'tc_create_preview');
+    assertOk(results, 'tc_create_apply');
+    assert.equal(turn.sandbox.readFile('created/hello.txt'), 'hello created\n');
   });
 
-  test('F9.3: patch_files deletes an existing file from disk', async (t) => {
-    const { recodeBin, sandbox, addCleanup } = await createAnthropicSandbox(t, 'f9-3', [
-      (reqCtx) => ({
-        toolCalls: [
-          {
-            id: 'tc_delete',
-            name: 'patch_files',
-            input: {
-              edits: [buildPatchDeleteEdit(reqCtx, 'remove_me.txt')],
-            },
-          },
-        ],
-      }),
-      { text: 'deleted-via-patch' },
-    ]);
-
-    sandbox.writeFile('remove_me.txt', 'old content\n');
-
-    const client = spawnLineClient(
-      recodeBin,
-      ['--no-save', '--stream-json', '--live-input', '--provider', 'anthropic'],
-      { cwd: sandbox.projectDir, env: sandbox.env },
+  test('F9.3: patch deletes an existing file from disk', async (t) => {
+    const edits = [{ path: 'remove_me.txt', op: 'delete' }];
+    const turn = await runPatchTurn(
+      t,
+      'f9-3',
+      [...patchSteps('tc_delete', { reads: ['remove_me.txt'], edits }), { text: 'deleted-via-patch' }],
+      'Delete file with patch',
     );
-    addCleanup(() => client.close());
+    const results = await turn.run((sandbox) => {
+      sandbox.writeFile('remove_me.txt', 'old content\n');
+    });
 
-    client.sendUser('Delete file with patch_files');
-    await client.waitForInit(10_000);
-    client.sendShutdownAfterTurn();
-    const result = await client.waitForResult(15_000);
-    assert.equal(result.data.subtype, 'success');
-    await client.waitForExit(10_000);
-
-    const results = extractToolResultEntries(client.events);
-    assert.equal(results[0].block.is_error, false);
-    assert.equal(sandbox.exists('remove_me.txt'), false);
+    assertOk(results, 'tc_delete_apply');
+    assert.equal(turn.sandbox.exists('remove_me.txt'), false);
   });
 
-  test('F9.4: combined create + update + delete in one patch_files call succeeds and emits Display::Diff', async (t) => {
-    const { recodeBin, sandbox, addCleanup } = await createAnthropicSandbox(t, 'f9-4', [
-      (reqCtx) => ({
-        toolCalls: [
-          {
-            id: 'tc_combo',
-            name: 'patch_files',
-            input: {
-              edits: [
-                buildPatchCreateEdit(reqCtx, 'new.txt', 'created-line\n'),
-                { path: 'upd.txt', old_text: 'v1', new_text: 'v2' },
-                buildPatchDeleteEdit(reqCtx, 'del.txt'),
-              ],
-            },
-          },
-        ],
-      }),
-      { text: 'combo-ok' },
-    ]);
-
-    sandbox.writeFile('upd.txt', 'v1\n');
-    sandbox.writeFile('del.txt', 'bye\n');
-
-    const client = spawnLineClient(
-      recodeBin,
-      ['--no-save', '--stream-json', '--live-input', '--provider', 'anthropic'],
-      { cwd: sandbox.projectDir, env: sandbox.env },
+  test('F9.4: combined create + update + delete in one patch call succeeds and emits Display::Diff', async (t) => {
+    const edits = [
+      { path: 'new.txt', op: 'create', content: 'created-line\n' },
+      { path: 'upd.txt', old_text: 'v1', new_text: 'v2' },
+      { path: 'del.txt', op: 'delete' },
+    ];
+    const turn = await runPatchTurn(
+      t,
+      'f9-4',
+      [...patchSteps('tc_combo', { reads: ['upd.txt', 'del.txt'], edits }), { text: 'combo-ok' }],
+      'Run atomic combo patch',
     );
-    addCleanup(() => client.close());
+    const results = await turn.run((sandbox) => {
+      sandbox.writeFile('upd.txt', 'v1\n');
+      sandbox.writeFile('del.txt', 'bye\n');
+    });
 
-    client.sendUser('Run atomic combo patch');
-    await client.waitForInit(10_000);
-    client.sendShutdownAfterTurn();
-    const result = await client.waitForResult(15_000);
-    assert.equal(result.data.subtype, 'success');
-    await client.waitForExit(10_000);
+    const applied = assertOk(results, 'tc_combo_apply');
+    assert.equal(turn.sandbox.readFile('new.txt'), 'created-line\n');
+    assert.equal(turn.sandbox.readFile('upd.txt'), 'v2\n');
+    assert.equal(turn.sandbox.exists('del.txt'), false);
 
-    const results = extractToolResultEntries(client.events);
-    assert.equal(results.length, 1);
-    assert.equal(results[0].block.is_error, false);
-    assert.equal(sandbox.readFile('new.txt'), 'created-line\n');
-    assert.equal(sandbox.readFile('upd.txt'), 'v2\n');
-    assert.equal(sandbox.exists('del.txt'), false);
-
-    const display = results[0].tool?.display;
+    const display = applied.tool?.display;
     assert.ok(display && typeof display === 'object', 'Expected tool.display to be populated');
     assert.equal(display.kind, 'diff');
     assert.equal(typeof display.unified, 'string');
@@ -1119,76 +1074,40 @@ describe('F9: Atomic Multi-File patch_files and Display::Diff', () => {
     assert.equal(typeof display.removed, 'number');
   });
 
-  test('F9.5: preview_patch previews create/update/delete and emits 64-hex review_id accepted by patch_files', async (t) => {
-    let capturedEdits = null;
-    const { recodeBin, sandbox, addCleanup } = await createAnthropicSandbox(t, 'f9-5', [
-      (reqCtx) => {
-        capturedEdits = [
-          buildPatchCreateEdit(reqCtx, 'new.txt', 'brand-new\n', 'preview_patch'),
-          { path: 'upd.txt', old_text: 'before', new_text: 'after' },
-          buildPatchDeleteEdit(reqCtx, 'del.txt', 'preview_patch'),
-        ];
-        return {
-          toolCalls: [
-            {
-              id: 'tc_prev',
-              name: 'preview_patch',
-              input: { edits: capturedEdits },
-            },
-          ],
-        };
-      },
-      (reqCtx) => {
-        const toolResults = extractToolResultsFromRequest(reqCtx);
-        const rawText = JSON.stringify(toolResults);
-        const m = rawText.match(/\b([0-9a-f]{64})\b/);
-        assert.ok(m, `Expected 64-hex review_id in preview_patch result: ${rawText}`);
-        const reviewId = m[1];
-        return {
-          toolCalls: [
-            {
-              id: 'tc_apply',
-              name: 'patch_files',
-              input: {
-                edits: [
-                  buildPatchCreateEdit(reqCtx, 'new.txt', 'brand-new\n'),
-                  { path: 'upd.txt', old_text: 'before', new_text: 'after' },
-                  buildPatchDeleteEdit(reqCtx, 'del.txt'),
-                ],
-                review_id: reviewId,
-              },
-            },
-          ],
-        };
-      },
-      { text: 'reviewed-and-applied' },
-    ]);
-
-    sandbox.writeFile('upd.txt', 'before\n');
-    sandbox.writeFile('del.txt', 'gone\n');
-
-    const client = spawnLineClient(
-      recodeBin,
-      ['--no-save', '--stream-json', '--live-input', '--provider', 'anthropic'],
-      { cwd: sandbox.projectDir, env: sandbox.env },
+  test('F9.5: patch dry_run previews create/update/delete and emits 64-hex review_id accepted with the same edits', async (t) => {
+    const edits = [
+      { path: 'new.txt', op: 'create', content: 'brand-new\n' },
+      { path: 'upd.txt', old_text: 'before', new_text: 'after' },
+      { path: 'del.txt', op: 'delete' },
+    ];
+    const turn = await runPatchTurn(
+      t,
+      'f9-5',
+      [
+        ...patchSteps('tc_rev', { reads: ['upd.txt', 'del.txt'], edits, resendEdits: true }),
+        { text: 'reviewed-and-applied' },
+      ],
+      'Preview then patch',
     );
-    addCleanup(() => client.close());
+    const results = await turn.run((sandbox) => {
+      sandbox.writeFile('upd.txt', 'before\n');
+      sandbox.writeFile('del.txt', 'gone\n');
+    });
+    // Requests: prompt, read results, preview result, apply result.
+    const afterPreview = turn.server.requests[2];
 
-    client.sendUser('Preview then patch');
-    await client.waitForInit(10_000);
-    client.sendShutdownAfterTurn();
-    const result = await client.waitForResult(15_000);
-    assert.equal(result.data.subtype, 'success');
-    await client.waitForExit(10_000);
-
-    const results = extractToolResultEntries(client.events);
-    assert.equal(results.length, 2);
-    assert.equal(results[0].block.is_error, false);
-    assert.match(results[0].tool?.data?.review_id || '', /^[0-9a-f]{64}$/);
-    assert.equal(results[1].block.is_error, false);
-    assert.equal(sandbox.readFile('new.txt'), 'brand-new\n');
-    assert.equal(sandbox.readFile('upd.txt'), 'after\n');
-    assert.equal(sandbox.exists('del.txt'), false);
+    const preview = assertOk(results, 'tc_rev_preview');
+    assert.match(preview.tool?.data?.review_id || '', /^[0-9a-f]{64}$/);
+    assert.match(String(preview.block.content), /No file contents were written/);
+    assert.equal(
+      reviewIdFrom(afterPreview, 'tc_rev_preview'),
+      preview.tool.data.review_id,
+      'The model receives the same review ID the stream reports',
+    );
+    assertOk(results, 'tc_rev_apply');
+    assert.equal(turn.sandbox.readFile('new.txt'), 'brand-new\n');
+    assert.equal(turn.sandbox.readFile('upd.txt'), 'after\n');
+    assert.equal(turn.sandbox.exists('del.txt'), false);
   });
 });
 

@@ -12,6 +12,7 @@ import {
   startMockAnthropicServer,
   startMockOpenAiResponsesServer,
 } from './lib/mock_providers.mjs';
+import { patchSteps } from './lib/patch_flow.mjs';
 import { spawnPty, stripAnsi } from './lib/pty_driver.mjs';
 
 function sleep(ms) {
@@ -255,26 +256,18 @@ test('F14: interactive PTY TUI launches without plain REPL and streams thinking 
   }
 });
 
+// edit_file is gone since Dec 1 (8d0be90): the model reads the file, previews a `patch`, then
+// applies it with the review ID.
 test('F14: interactive PTY TUI renders tool call and diff status and completes turn cleanly', async () => {
   const recodeBin = await resolveRecodeBin();
   const sandbox = createSandbox({ name: 'f14-t1-tool-diff' });
   sandbox.writeFile('src/hello.txt', 'line one\nold_value_before\nline three\n');
 
   const server = await startMockAnthropicServer([
-    {
-      model: 'claude-sonnet-5-5',
-      toolCalls: [
-        {
-          id: 'toolu_edit_1',
-          name: 'edit_file',
-          input: {
-            path: 'src/hello.txt',
-            old_text: 'old_value_before',
-            new_text: 'new_value_after',
-          },
-        },
-      ],
-    },
+    ...patchSteps('toolu_edit', {
+      reads: ['src/hello.txt'],
+      edits: [{ path: 'src/hello.txt', old_text: 'old_value_before', new_text: 'new_value_after' }],
+    }),
     {
       model: 'claude-sonnet-5-5',
       text: 'TOOL_DIFF_TURN_COMPLETE',
@@ -305,8 +298,10 @@ test('F14: interactive PTY TUI renders tool call and diff status and completes t
 
     await pty.waitFor('TOOL_DIFF_TURN_COMPLETE', { fromIndex: afterInputIdx, timeoutMs: 10_000 });
     const turnOutput = stripAnsi(pty.read().slice(afterInputIdx));
-    assert.match(turnOutput, /edit_file/i);
-    assert.match(turnOutput, /new_value_after/);
+    assert.match(turnOutput, /\[tool patch \(ok\)\]/);
+    assert.doesNotMatch(turnOutput, /\(error\)/);
+    assert.match(turnOutput, /diff src\/hello\.txt \(\+1\/-1\)/);
+    assert.match(turnOutput, /\+new_value_after/);
     assert.match(sandbox.readFile('src/hello.txt'), /new_value_after/);
     assert.equal(sandbox.readFile('src/hello.txt').includes('old_value_before'), false);
 
