@@ -42,6 +42,31 @@ jobs:
           node-version: '24'
       - run: scripts/check.sh
 
+  # tests/e2e: the debug binaries driven through pipes and a PTY against mock model servers on
+  # 127.0.0.1, with a temp home per test; no network and no real model. Tests that launch Chrome
+  # (the F15 dashboard and two harness checks) stay local-only, and tests that run cargo themselves
+  # are skipped here because fast-checks runs those crates' tests. See tests/e2e/run.mjs --help.
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build recode, orbd and orbd-runner
+        run: cargo build --locked -p recode -p orbd -p orbd-runner
+      - name: E2E tests without Chrome or nested cargo
+        run: node tests/e2e/run.mjs --harness --tier 1,2 --no-chrome --no-cargo
+
   lint:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
