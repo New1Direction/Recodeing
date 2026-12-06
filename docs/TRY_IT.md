@@ -54,7 +54,7 @@ usual environment variable instead (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMI
 | --- | --- |
 | An Anthropic key | `recode` (the model defaults to `claude-sonnet-5-5`) |
 | An OpenAI key | `recode --provider openai --model MODEL` |
-| A Gemini key | `recode --provider gemini --model MODEL` |
+| A Gemini key | `recode --provider gemini` (the model defaults to `gemini-4-hydrogen`) |
 | An OpenRouter key | `recode --provider openrouter --model PROVIDER/MODEL` |
 | A local server | `recode --provider local --model MODEL_ID` |
 | A Claude plan | `recode --provider claude-agent --model sonnet` ([setup](CLAUDE_AGENT.md)) |

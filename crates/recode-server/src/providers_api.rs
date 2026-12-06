@@ -154,8 +154,8 @@ fn built_in_catalog() -> Vec<(&'static str, &'static str, &'static str)> {
             "deepseek/deepseek-r1",
             "DeepSeek R1 (OpenRouter)",
         ),
-        ("gemini", "gemini-2.5-pro", "Gemini 2.5 Pro"),
-        ("gemini", "gemini-2.5-flash", "Gemini 2.5 Flash"),
+        ("gemini", "gemini-4-hydrogen", "Gemini 4 Hydrogen"),
+        ("gemini", "gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"),
         ("local", "qwen2.5-coder:14b", "Local Qwen 2.5 Coder 14B"),
     ]
 }
@@ -923,4 +923,27 @@ pub(crate) async fn set_orchestrator_models(
     }
 
     get_providers(State(state), headers).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::built_in_catalog;
+
+    // The 2.5 models are deprecated and closed to new users (aistudio.google.com/docs/models and
+    // /docs/deprecations, read 2026-12-05), so the dashboard offers models a new key can call.
+    #[test]
+    fn built_in_gemini_choices_are_open_to_new_users() {
+        let gemini: Vec<_> = built_in_catalog()
+            .into_iter()
+            .filter(|(provider, _, _)| *provider == "gemini")
+            .map(|(_, model, label)| (model, label))
+            .collect();
+        assert_eq!(
+            gemini,
+            [
+                ("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
+                ("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"),
+            ]
+        );
+    }
 }
