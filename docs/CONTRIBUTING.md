@@ -49,6 +49,19 @@ This checks compilation; the stable-toolchain test run is separate.
 `cargo test` otherwise; nextest runs each test as its own process, so a test must not depend on
 another test having run first in the same process.
 
+`tests/e2e` drives the built binaries through pipes and a terminal against mock model servers on
+127.0.0.1, with a temporary home folder for each test. It needs Node and Python 3. The workflow's
+`e2e` job runs it as:
+
+```sh
+cargo build -p recode -p orbd -p orbd-runner
+node tests/e2e/run.mjs --harness --tier 1,2 --no-chrome --no-cargo
+```
+
+`--no-chrome` skips the dashboard tests, which start a headless Chrome; `--no-cargo` skips the tests
+that run cargo themselves. Leave either flag out to run those tests locally. The suite also runs
+the scripted examples in `docs/REFERENCE.md`, so a changed example must still work.
+
 ### Network properties
 
 `crates/recode-llm/tests/it/net_properties.rs` checks three rules of the model HTTP layer with
