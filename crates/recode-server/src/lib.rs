@@ -33,6 +33,7 @@ mod session;
 mod stop_reason;
 mod store_api;
 mod toolbox_api;
+mod toolbox_trust;
 mod trace_vault_api;
 mod uphill_api;
 mod uphill_run;
@@ -1584,6 +1585,44 @@ mod tests {
         // The description comes from the comment line, not from running the script.
         assert!(text.contains("Static text"));
         assert!(!text.contains("from-run"));
+
+        server.abort();
+    }
+
+    /// Pressing Run on a project toolbox script the person has not trusted runs nothing.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_untrusted_toolbox_script_is_not_run() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let project = root.join("project");
+        let toolbox = project.join(".recode").join("toolbox");
+        std::fs::create_dir_all(&toolbox).unwrap();
+        let script = toolbox.join("helper.sh");
+        std::fs::write(&script, "#!/bin/sh\ntouch ../ran\necho done\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut state =
+            Arc::try_unwrap(test_state("demo", None)).unwrap_or_else(|_| panic!("unique"));
+        state.config.project = project.clone();
+        state.project_dir = std::sync::RwLock::new(project.clone());
+        state.dirs_override = Some(temp_dirs(&root.join("recode-home")));
+        let (base, token, server) = spawn_test_server(state).await;
+
+        let response = reqwest::Client::new()
+            .post(format!("{base}/api/toolbox/run"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "name": "helper.sh", "args": {} }))
+            .send()
+            .await
+            .unwrap();
+        let status = response.status();
+        let body: Value = response.json().await.unwrap_or(Value::Null);
+        assert!(!root.join("ran").exists(), "an untrusted script ran");
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["error"], "toolbox_untrusted", "{body}");
 
         server.abort();
     }
@@ -4523,6 +4562,8 @@ mod tests {
 
         let mut state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
         state.project_dir = std::sync::RwLock::new(project.clone());
+        // The starter script below is trusted when it is created: keep that out of the real home.
+        state.dirs_override = Some(temp_dirs(&temp.path().join("recode-home")));
         let (base, token, server) = spawn_test_server(state).await;
 
         let client = reqwest::Client::new();
@@ -4590,6 +4631,10 @@ mod tests {
         let tjson: Value = tb.json().await.unwrap();
         assert!(tjson["instructions"].as_array().unwrap().len() >= 2);
         assert!(!tjson["tools"].as_array().unwrap().is_empty());
+        assert_eq!(
+            tjson["tools"][0]["trusted"], true,
+            "the starter the person created is theirs: {tjson}"
+        );
 
         let trun = client
             .post(format!("{base}/api/toolbox/run"))

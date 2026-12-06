@@ -120,6 +120,7 @@ paths also scan file contents for recognized credentials before writing their co
 | `recode-mcp-personal-review@v1` | `crates/recode/src/mcp.rs` | Optional binding of a personal server, project root, definition and startup timeout |
 | `recode-mcp-review@v1` | `crates/recode/src/mcp.rs` | Project- and definition-bound review ID required to record approval |
 | `recode-mcp-project-trust@v1` | `crates/recode-mcp/src/trust.rs` | Optional library trust for a canonical project directory and its filesystem identity; separate from server approval |
+| `recode-project-file-trust@v1` | `crates/recode-mcp/src/trust.rs` | Review IDs for trust in one project file's exact bytes (toolbox scripts, sandbox presets), kept in the project trust file |
 | `recode-mcp-project-trust-inspection@v1`, `recode-mcp-project-trust-result@v1` | `crates/recode/src/mcp.rs` | Offline review and updates to scoped project MCP trust |
 | `recode-mcp-approval-result@v1` | `crates/recode/src/mcp.rs` | Offline result of recording a reviewed project-server approval |
 | `recode-mcp-revocation-result@v1` | `crates/recode/src/mcp.rs` | Offline result of removing a stored project-server approval |

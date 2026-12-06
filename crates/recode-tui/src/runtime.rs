@@ -596,29 +596,38 @@ async fn start_or_reset_sandbox(
 
     let root = cwd.to_path_buf();
     let res = tokio::task::spawn_blocking(
-        move || -> Result<(Arc<SandboxHandle>, SandboxPreset), String> {
-            let mut preset = if let Ok(dirs) = Dirs::from_env() {
-                recode_ext::sandboxes::discover(&dirs, Some(&root)).resolve(preset_id.as_deref())
+        move || -> Result<(Arc<SandboxHandle>, SandboxPreset, Option<String>), String> {
+            let (mut preset, held_back) = if let Ok(dirs) = Dirs::from_env() {
+                // A project preset's network and setup commands apply only once trusted.
+                let set = recode_mcp::trust::sandboxes(&dirs, &root);
+                let held_back = set
+                    .held_back(preset_id.as_deref())
+                    .map(|held| held.notice.clone());
+                (set.resolve(preset_id.as_deref()), held_back)
             } else {
-                recode_core::sandbox::builtin_sandboxes()
+                let preset = recode_core::sandbox::builtin_sandboxes()
                     .into_iter()
                     .find(|p| Some(p.id.as_str()) == preset_id.as_deref())
-                    .unwrap_or_else(SandboxPreset::builtin_default)
+                    .unwrap_or_else(SandboxPreset::builtin_default);
+                (preset, None)
             };
             if let Some(net) = network {
                 preset.network = net;
             }
             let handle = SandboxHandle::start(&root, &preset)?;
-            Ok((Arc::new(handle), preset))
+            Ok((Arc::new(handle), preset, held_back))
         },
     )
     .await;
 
     match res {
-        Ok(Ok((handle, preset))) => {
+        Ok(Ok((handle, preset, held_back))) => {
             let info = handle.info();
             *active_sandbox = Some(handle);
             *active_preset = Some(preset);
+            if let Some(held_back) = held_back {
+                state.push_notice(&held_back, true);
+            }
             state.push_notice(
                 &format!(
                     "Sandbox ready: {} ({}ms, {} files at /work). Run commands with `/sb <cmd>`.",

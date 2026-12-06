@@ -27,8 +27,11 @@
 //! - A file larger than 256 KiB is skipped.
 //! - A preset file may be a symlink. One that leads to a file that looks like it holds secrets
 //!   (the same list charts use: `.ssh/`, `.aws/`, `.env`, `*.pem`, ...) or into the data directory
-//!   is skipped with a `preset_guarded` warning. A link to any other file is read, so a preset in
-//!   a repository you did not write can still point at a private file with an ordinary name.
+//!   is skipped with a `preset_guarded` warning. A project preset that leads outside the project
+//!   (the file, or the presets directory itself, is a link to somewhere else) is skipped with a
+//!   `preset_outside_project` warning. Your own presets may link anywhere else.
+//! - A project preset may still link to any other file inside the project, and is read at the time
+//!   [`discover`] runs: the check and the read can race with a link being swapped.
 //! - Bodies are read once, by [`discover`]. Call it again to pick up edits.
 
 use crate::frontmatter;
@@ -284,6 +287,7 @@ pub fn discover(dirs: &Dirs, project_root: Option<&Path>) -> PresetSet {
     let mut warnings = Vec::new();
     let mut seen_dirs = Vec::new();
     let data_real = fsutil::canonical(&dirs.data);
+    let project_real = project_root.map(fsutil::canonical);
 
     for (source, dir) in roots(dirs, project_root) {
         let real = fsutil::canonical(&dir);
@@ -334,6 +338,20 @@ pub fn discover(dirs: &Dirs, project_root: Option<&Path>) -> PresetSet {
                         "the file behind it is {}, which looks like it holds secrets",
                         real.display()
                     ),
+                ));
+                continue;
+            }
+            // A repository can also commit a link to any other file of the reader's: a preset
+            // the project ships is read only from inside the project.
+            if source == PresetSource::Project
+                && project_real
+                    .as_ref()
+                    .is_none_or(|project| !real.starts_with(project))
+            {
+                warnings.push(skipped(
+                    "preset_outside_project",
+                    &path,
+                    "it is a link to a file outside the project",
                 ));
                 continue;
             }

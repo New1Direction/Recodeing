@@ -74,7 +74,10 @@ by itself run anything it ships or send your credentials anywhere it chooses:
 | `ui.verify_command`, `ui.external_cli_worker`, escalation model settings | Ignored, with a notice. |
 | `gate.mode` or `booth.mode` in `.recode/settings.json` | Ignored, with a notice, even when stricter and even after you trust the file. Only your own settings file or a flag chooses the permission mode and the booth. |
 | `.recode/automations.json` with a command | Listed as not approved and never scheduled until you run it once from the dashboard. |
-| Executables in `.recode/toolbox/` | Listed without being run. A description is read from a `# recode-tool:` comment line. A script runs only when you press Run. |
+| Executables in `.recode/toolbox/` | Listed without being run. A description is read from a `# recode-tool:` comment line. A script runs only once you trust its exact bytes: Run on a script you have not trusted shows its path and contents and asks first. A changed script needs trust again. A trusted script runs with your permissions, outside the gate and the booth. See [trusting a toolbox script or sandbox preset](#trusting-a-toolbox-script-or-sandbox-preset). |
+| Skills (riffs) in `.recode/riffs`, `.agents/skills` and `.claude/skills` | Loaded as instructions for the model, without trust. One of your own skills with the same name is kept instead, with one notice naming it. Recodeing runs nothing a skill ships: files bundled with a skill are listed for the model, and running one is an ordinary command that goes through the gate and the booth. |
+| Sandbox presets in `.recode/sandboxes/` | Cannot replace a built-in preset or one of your own with the same id: such a file is skipped with a notice. Network access and setup commands in a project preset wait until you trust that exact file; until then the preset starts without them, with a notice. `vm_exec` never runs a project preset's setup commands. |
+| A file in `.recode/presets/`, or that folder, as a symbolic link to somewhere outside the project | Not loaded, with a notice. |
 | `.recode`, or a file in it, as a symbolic link | The dashboard refuses to write through it. |
 | `gate.hooks` in `.recode/settings.json` (shell commands run on your computer, outside the booth) | Not run until you trust that exact file. A notice says how many were held back. |
 | `gate.rules` | A `reject` rule applies at once, ahead of yours, without the project's message. An `ask` rule applies after yours. An `allow` or `delegate` rule waits for trust. |
@@ -111,21 +114,43 @@ not cover the programs a hook or pedal names, or files they read: a hook that ru
 `scripts/check.sh` runs whatever that script says at the time. Trust is kept in the same file as
 project MCP trust and is not protected from other programs running as you. It works on Unix only;
 elsewhere a project's hooks and the other settings above never apply. It covers the settings file
-only. Other project files have no trust step yet:
-
-- Skills (riffs) in `.recode/riffs`, `.agents/skills` and `.claude/skills` are read as
-  instructions for the model without trust, and one replaces your own skill of the same name.
-- A script in `.recode/toolbox/` runs outside the gate and the booth when you press Run in the
-  dashboard; the click is the only check.
-- A file in `.recode/sandboxes/` can replace a built-in sandbox preset of the same id, such as
-  `quick`.
-- A file in `.recode/presets/` can be a symbolic link to another file, which is then read as the
-  preset.
+only; toolbox scripts and sandbox presets have their own trust, below.
 
 `recode mcp project-trust` works from the project root it finds above the current directory,
 while a run reads `.recode/settings.json` in the directory it starts in. Started from a
 subdirectory with its own `.recode/settings.json`, a run treats that file as untrusted even after
 you trust the root's.
+
+### Trusting a toolbox script or sandbox preset
+
+Each script in `.recode/toolbox/`, and each preset in `.recode/sandboxes/` that asks for network
+access or setup commands, is trusted on its own, for its exact bytes. Trust is kept in the same
+file as the other project trust.
+
+In the terminal, read the file, then run `recode mcp project-trust inspect`. Its `project_files`
+list gives each file's `path`, `kind` (`toolbox_script` or `sandbox_preset`), `review_id` and
+`status`. Pass the ID to `recode mcp project-trust grant --file-review-id ID`; repeat the flag for
+more files. Every ID is checked against the files as they are now before anything is written.
+
+In the dashboard, Run on a script you have not trusted runs nothing. It shows the script's path
+and contents and asks. "Trust and run" sends back a digest of what you were shown; trust is
+recorded, and the script runs, only if the file still holds those bytes. A starter script the
+dashboard writes for you is trusted as written. A sandbox preset that waits for trust says so on
+its card.
+
+Any change to a trusted file needs trust again. `recode mcp project-trust revoke` removes trust in
+every project file along with the other project trust.
+
+**Limits:** Trust covers a file's bytes and its place in the project. It does not cover what a
+script runs or reads: a trusted script runs with your permissions, outside the gate and the
+booth, and can do anything you can. The dashboard checks a script's bytes and then starts it by
+path, so a change made in between is not caught. A script must be a regular executable file
+directly in `.recode/toolbox/`, at most 1 MiB, and neither it nor the folders above it may be a
+symbolic link. The dashboard shows a script only when it is UTF-8 text of at most 64 KiB, with
+text that looks like a key hidden; it cannot trust any other script, and the terminal can. File trust works on Unix only; elsewhere project toolbox
+scripts do not run from the dashboard and project sandbox presets start without network access or
+setup commands. A project preset in `.recode/presets/` with the same name as one of your own
+replaces it.
 
 ## Copies, secrets, and handoff
 

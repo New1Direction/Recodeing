@@ -263,3 +263,131 @@ fn granting_mcp_trust_does_not_trust_the_settings_file() {
         .unwrap();
     assert!(!neither.status.success());
 }
+
+/// A project's toolbox scripts and its sandbox presets that ask for network or setup commands are
+/// listed with a review ID each; trust is given per file, for its exact bytes, and nothing runs.
+#[test]
+fn project_files_are_listed_and_trusted_one_by_one_by_review_id() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = Scratch::one_read();
+    let marker = scratch.marker("script-ran");
+    let script = scratch.project.join(".recode/toolbox/check.sh");
+    fs::create_dir_all(script.parent().unwrap()).unwrap();
+    fs::write(
+        &script,
+        format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let presets = scratch.project.join(".recode/sandboxes");
+    fs::create_dir_all(&presets).unwrap();
+    fs::write(
+        presets.join("lab.json"),
+        r#"{"id":"lab","name":"Lab","network":true}"#,
+    )
+    .unwrap();
+    fs::write(
+        presets.join("plain.json"),
+        r#"{"id":"plain","name":"Plain"}"#,
+    )
+    .unwrap();
+
+    let report = scratch.trust(&["inspect"]);
+    let files = report["project_files"].as_array().unwrap();
+    let paths: Vec<&str> = files
+        .iter()
+        .map(|file| file["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        paths,
+        [".recode/toolbox/check.sh", ".recode/sandboxes/lab.json"],
+        "{report}"
+    );
+    assert_eq!(files[0]["kind"], "toolbox_script");
+    assert_eq!(files[1]["kind"], "sandbox_preset");
+    assert!(files.iter().all(|file| file["status"] == "untrusted"));
+    let script_id = files[0]["review_id"].as_str().unwrap().to_string();
+
+    // An ID that names no file is refused before anything is written.
+    let wrong = scratch
+        .command()
+        .args(["mcp", "project-trust", "grant", "--file-review-id", "wrong"])
+        .output()
+        .unwrap();
+    assert!(!wrong.status.success());
+    assert!(
+        !scratch
+            .dir
+            .path()
+            .join("home/data/mcp-project-trust.json")
+            .exists()
+    );
+
+    let granted = scratch.trust(&["grant", "--file-review-id", &script_id]);
+    assert_eq!(granted["files_changed"], 1, "{granted}");
+    assert_eq!(granted["project_files"][0]["status"], "trusted");
+    assert_eq!(granted["project_files"][1]["status"], "untrusted");
+    assert_eq!(
+        granted["status"], "untrusted",
+        "MCP trust was not asked for"
+    );
+    assert_eq!(granted["settings_status"], "no_file");
+    assert!(!marker.exists(), "granting trust ran the script");
+
+    // The record is the one the dashboard checks before a run.
+    let dirs = recode_core::paths::Dirs::resolve(|name| match name {
+        "HOME" => Some(scratch.dir.path().display().to_string()),
+        "RECODE_HOME" => Some(scratch.dir.path().join("home").display().to_string()),
+        _ => None,
+    })
+    .unwrap();
+    let bytes = fs::read(&script).unwrap();
+    assert!(
+        recode_mcp::trust::project_file_trusted(
+            &dirs,
+            &scratch.project,
+            ".recode/toolbox/check.sh",
+            &bytes
+        )
+        .unwrap()
+    );
+
+    // A changed script needs trust again, and the old review cannot give it.
+    fs::write(&script, "#!/bin/sh\necho changed\n").unwrap();
+    let changed = scratch.trust(&["inspect"]);
+    assert_eq!(changed["project_files"][0]["status"], "untrusted");
+    assert_ne!(changed["project_files"][0]["review_id"], script_id.as_str());
+    let stale = scratch
+        .command()
+        .args([
+            "mcp",
+            "project-trust",
+            "grant",
+            "--file-review-id",
+            &script_id,
+        ])
+        .output()
+        .unwrap();
+    assert!(!stale.status.success());
+
+    let both = scratch.trust(&[
+        "grant",
+        "--file-review-id",
+        changed["project_files"][0]["review_id"].as_str().unwrap(),
+        "--file-review-id",
+        changed["project_files"][1]["review_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(both["files_changed"], 2, "{both}");
+    let revoked = scratch.trust(&["revoke"]);
+    assert_eq!(revoked["status"], "revoked", "{revoked}");
+    assert_eq!(revoked["files_changed"], 2);
+    let after = scratch.trust(&["inspect"]);
+    assert!(
+        after["project_files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|file| file["status"] == "untrusted"),
+        "{after}"
+    );
+}

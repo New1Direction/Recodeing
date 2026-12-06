@@ -98,8 +98,8 @@ Recodeing already supports the rest of the customization stack natively:
 | Mod Type | Global Location | Project Location | Notes |
 | --- | --- | --- | --- |
 | **Themes & ASCIIs** | `~/.config/recode/themes/*.json` | `.recode/themes/*.json` | Web Dashboard + TUI colors, font, ASCII banner, quick prompts |
-| **Custom Slash Presets** | `~/.config/recode/presets/*.md` | `.recode/presets/*.md` | Markdown prompt templates with `$ARGUMENTS` and `$1..$9` |
-| **Skills / Riffs** | `~/.config/recode/riffs/` & `~/.claude/skills/` | `.recode/riffs/` & `.claude/skills/` | `SKILL.md` agent skill folders (shown in Dashboard Style → Loaded mods) |
+| **Custom Slash Presets** | `~/.config/recode/presets/*.md` | `.recode/presets/*.md` | Markdown prompt templates with `$ARGUMENTS` and `$1..$9`. A project preset that links outside the project is not loaded. |
+| **Skills / Riffs** | `~/.config/recode/riffs/` & `~/.claude/skills/` | `.recode/riffs/` & `.claude/skills/` | `SKILL.md` agent skill folders (shown in Dashboard Style → Loaded mods). Your own skill is kept over a project skill with the same name, with a notice. |
 | **Project Instructions** | `~/.config/recode/AGENTS.md` | `AGENTS.md` / `CLAUDE.md` | Automatically loaded workspace guidance |
 | **Custom Agent Roles** | `~/.config/recode/settings.json` (`players`) | `.recode/settings.json` | Define custom named sub-agents with custom instructions, models & tool globs |
 | **Hooks / Pedals** | `~/.config/recode/settings.json` (`pedals`) | `.recode/settings.json` | External `recode-pedal@v1` stdio plugins |

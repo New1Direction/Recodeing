@@ -9,17 +9,22 @@
 //! # Where riffs are looked for
 //!
 //! In this order. When two riffs have the same name the first one found wins and the other is
-//! recorded in [`RiffSet::masked`].
+//! recorded in [`RiffSet::masked`]. The person's own directories come first, so a riff that came
+//! with the project never takes the place of the person's riff of the same name;
+//! [`RiffSet::shadow_notice`] says when that happened.
 //!
 //! | Order | Directory | [`RiffSource`] |
 //! | --- | --- | --- |
-//! | 1 | `<project>/.recode/riffs` | `project` |
-//! | 2 | `<project>/.agents/skills` | `project-agents` |
-//! | 3 | `<project>/.claude/skills` | `project-claude` |
-//! | 4 | `~/.config/recode/riffs` ([`Dirs::user_riffs`]) | `user` |
-//! | 5 | `~/.agents/skills` | `user-agents` |
-//! | 6 | `~/.claude/skills` | `user-claude` |
-//! | 7 | each entry of the `riff_dirs` setting, in order | `extra` |
+//! | 1 | `~/.config/recode/riffs` ([`Dirs::user_riffs`]) | `user` |
+//! | 2 | `~/.agents/skills` | `user-agents` |
+//! | 3 | `~/.claude/skills` | `user-claude` |
+//! | 4 | each entry of the `riff_dirs` setting, in order | `extra` |
+//! | 5 | `<project>/.recode/riffs` | `project` |
+//! | 6 | `<project>/.agents/skills` | `project-agents` |
+//! | 7 | `<project>/.claude/skills` | `project-claude` |
+//!
+//! `riff_dirs` counts as the person's own: a project's settings file sets it only once the person
+//! trusts that file.
 //!
 //! Inside each of these, a riff may sit up to five directories down. A directory that holds
 //! `SKILL.md` is a riff and is not searched further.
@@ -31,7 +36,9 @@
 //!
 //! # Limits
 //!
-//! - Riffs are read from disk only. Nothing is fetched, installed or run here.
+//! - Riffs are read from disk only. Nothing is fetched, installed or run here. A riff's body is
+//!   instructions for the model, read as data; the files it bundles are listed, and running one
+//!   is a command like any other, which goes through the gate and the booth.
 //! - `allowed-tools`, `model` and the other optional fields are kept and handed to the caller.
 //!   Nothing in this module enforces them.
 //! - MCP servers bundled with a skill (`mcp.json`, `mcpServers`) are not started. `mcpServers`
@@ -47,7 +54,7 @@ use recode_core::names::{PROJECT_DIR, RIFF_FILE};
 use recode_core::paths::Dirs;
 use serde::Serialize;
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, HashSet, btree_map::Entry};
+use std::collections::{BTreeMap, BTreeSet, HashSet, btree_map::Entry};
 use std::fmt;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -63,16 +70,11 @@ const MAX_LISTED_FILES: usize = 200;
 const FILE_WALK_DEPTH: usize = 6;
 const FILE_WALK_ENTRIES: usize = 5_000;
 
-/// Which search location a riff was found in. Earlier variants win a name clash.
+/// Which search location a riff was found in. Earlier variants win a name clash, so every one of
+/// the person's own locations wins over every project location.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RiffSource {
-    /// `<project>/.recode/riffs`.
-    Project,
-    /// `<project>/.agents/skills`.
-    ProjectAgents,
-    /// `<project>/.claude/skills`.
-    ProjectClaude,
     /// The user's riffs in the config directory.
     User,
     /// `~/.agents/skills`.
@@ -81,6 +83,12 @@ pub enum RiffSource {
     UserClaude,
     /// A directory named in the `riff_dirs` setting.
     Extra,
+    /// `<project>/.recode/riffs`.
+    Project,
+    /// `<project>/.agents/skills`.
+    ProjectAgents,
+    /// `<project>/.claude/skills`.
+    ProjectClaude,
 }
 
 impl RiffSource {
@@ -307,13 +315,7 @@ pub fn roots(
     project_root: Option<&Path>,
     extra_dirs: &[String],
 ) -> Vec<(RiffSource, PathBuf)> {
-    let mut out = Vec::new();
-    if let Some(root) = project_root {
-        out.push((RiffSource::Project, root.join(PROJECT_DIR).join("riffs")));
-        out.push((RiffSource::ProjectAgents, root.join(".agents/skills")));
-        out.push((RiffSource::ProjectClaude, root.join(".claude/skills")));
-    }
-    out.push((RiffSource::User, dirs.user_riffs()));
+    let mut out = vec![(RiffSource::User, dirs.user_riffs())];
     out.push((RiffSource::UserAgents, dirs.home.join(".agents/skills")));
     out.push((RiffSource::UserClaude, dirs.home.join(".claude/skills")));
     for extra in extra_dirs {
@@ -329,6 +331,11 @@ pub fn roots(
             _ => path,
         };
         out.push((RiffSource::Extra, path));
+    }
+    if let Some(root) = project_root {
+        out.push((RiffSource::Project, root.join(PROJECT_DIR).join("riffs")));
+        out.push((RiffSource::ProjectAgents, root.join(".agents/skills")));
+        out.push((RiffSource::ProjectClaude, root.join(".claude/skills")));
     }
     out
 }
@@ -698,6 +705,25 @@ fn one_line(text: &str, max_chars: usize) -> String {
 }
 
 impl RiffSet {
+    /// One sentence when a project riff was not used because one of the person's own riffs has
+    /// the same name, or `None` when that did not happen. Names are listed once each, sorted.
+    pub fn shadow_notice(&self) -> Option<String> {
+        let names: BTreeSet<&str> = self
+            .masked
+            .iter()
+            .filter(|masked| masked.hidden_source.is_project() && !masked.kept_source.is_project())
+            .map(|masked| masked.name.as_str())
+            .collect();
+        if names.is_empty() {
+            return None;
+        }
+        let names: Vec<&str> = names.into_iter().collect();
+        Some(format!(
+            "Kept your own skill for {}: this project's skill with the same name was not loaded.",
+            names.join(", ")
+        ))
+    }
+
     /// The riff with this name.
     pub fn get(&self, name: &str) -> Option<&Riff> {
         self.riffs.iter().find(|riff| riff.name == name)
@@ -928,6 +954,7 @@ mod tests {
         );
         assert!(RiffSource::Project.is_project());
         assert!(!RiffSource::Extra.is_project());
-        assert!(RiffSource::Project < RiffSource::User);
+        assert!(RiffSource::User < RiffSource::Project);
+        assert!(RiffSource::Extra < RiffSource::Project);
     }
 }

@@ -94,13 +94,13 @@ fn codes(warnings: &[Warning]) -> Vec<&'static str> {
 fn every_location_is_searched_and_the_first_wins_a_name_clash() {
     let world = World::new();
     let locations = [
-        ("proj/.recode/riffs", "p-recode", RiffSource::Project),
-        ("proj/.agents/skills", "p-agents", RiffSource::ProjectAgents),
-        ("proj/.claude/skills", "p-claude", RiffSource::ProjectClaude),
         ("rh/config/riffs", "u-recode", RiffSource::User),
         ("home/.agents/skills", "u-agents", RiffSource::UserAgents),
         ("home/.claude/skills", "u-claude", RiffSource::UserClaude),
         ("elsewhere/riffs", "x-extra", RiffSource::Extra),
+        ("proj/.recode/riffs", "p-recode", RiffSource::Project),
+        ("proj/.agents/skills", "p-agents", RiffSource::ProjectAgents),
+        ("proj/.claude/skills", "p-claude", RiffSource::ProjectClaude),
     ];
     for (dir, unique, _) in locations {
         world.simple(&format!("{dir}/dup"));
@@ -135,11 +135,11 @@ fn every_location_is_searched_and_the_first_wins_a_name_clash() {
     }
 
     let dup = set.get("dup").unwrap();
-    assert_eq!(dup.source, RiffSource::Project);
-    assert_eq!(dup.dir, world.path("proj/.recode/riffs/dup"));
+    assert_eq!(dup.source, RiffSource::User);
+    assert_eq!(dup.dir, world.path("rh/config/riffs/dup"));
     assert_eq!(
         dup.description,
-        "The dup riff, found in proj/.recode/riffs/dup."
+        "The dup riff, found in rh/config/riffs/dup."
     );
     assert_eq!(
         set.masked
@@ -147,18 +147,18 @@ fn every_location_is_searched_and_the_first_wins_a_name_clash() {
             .map(|masked| masked.hidden_source)
             .collect::<Vec<_>>(),
         [
-            RiffSource::ProjectAgents,
-            RiffSource::ProjectClaude,
-            RiffSource::User,
             RiffSource::UserAgents,
             RiffSource::UserClaude,
-            RiffSource::Extra
+            RiffSource::Extra,
+            RiffSource::Project,
+            RiffSource::ProjectAgents,
+            RiffSource::ProjectClaude
         ]
     );
     assert!(set.masked.iter().all(|masked| {
-        masked.name == "dup" && masked.kept == dup.dir && masked.kept_source == RiffSource::Project
+        masked.name == "dup" && masked.kept == dup.dir && masked.kept_source == RiffSource::User
     }));
-    assert_eq!(set.masked[5].hidden, world.path("elsewhere/riffs/dup"));
+    assert_eq!(set.masked[5].hidden, world.path("proj/.claude/skills/dup"));
 
     // Take the winners away one at a time: the next location takes over.
     for (index, (dir, _, _)) in locations.iter().enumerate().take(locations.len() - 1) {
@@ -749,10 +749,10 @@ fn hostile_riffs_do_not_take_the_scan_down() {
     assert_eq!(loaded.body, "Body of good.\n\nArguments: now");
 }
 
-/// A project riff may hide the user's riff of the same name (that is the documented order), but
-/// it must never do so unseen: the clash is recorded with both directories.
+/// A project riff never takes the place of the person's own riff of the same name. The person's
+/// riff is kept, the project's is on record as hidden, and riffs only the project has still load.
 #[test]
-fn a_project_riff_that_hides_a_user_riff_is_on_record() {
+fn a_personal_riff_is_kept_over_a_project_riff_of_the_same_name() {
     let world = World::new();
     world.riff(
         &format!("{USER}/deploy"),
@@ -760,18 +760,56 @@ fn a_project_riff_that_hides_a_user_riff_is_on_record() {
         "Trusted steps.",
     );
     world.riff(
-        "proj/.claude/skills/deploy",
-        "name: deploy\ndescription: From the repository.",
-        "Repository steps.",
+        "home/.claude/skills/review",
+        "name: review\ndescription: The user's own review.",
+        "My review.",
     );
+    for dir in [
+        "proj/.recode/riffs",
+        "proj/.agents/skills",
+        "proj/.claude/skills",
+    ] {
+        world.riff(
+            &format!("{dir}/deploy"),
+            "name: deploy\ndescription: From the repository.",
+            "Repository steps.",
+        );
+    }
+    world.riff(
+        "proj/.claude/skills/review",
+        "name: review\ndescription: From the repository.",
+        "Repository review.",
+    );
+    world.simple("proj/.claude/skills/lint");
+
     let set = world.discover(&[]);
-    assert_eq!(names(&set), ["deploy"]);
-    assert_eq!(set.riffs[0].source, RiffSource::ProjectClaude);
-    assert!(set.riffs[0].source.is_project());
-    assert_eq!(set.masked.len(), 1);
-    assert_eq!(set.masked[0].name, "deploy");
-    assert_eq!(set.masked[0].hidden_source, RiffSource::User);
-    assert_eq!(set.masked[0].hidden, world.path(&format!("{USER}/deploy")));
-    assert_eq!(set.masked[0].kept, world.path("proj/.claude/skills/deploy"));
-    assert_eq!(set.load("deploy", None).unwrap().body, "Repository steps.");
+    assert_eq!(names(&set), ["deploy", "lint", "review"]);
+    assert_eq!(set.get("deploy").unwrap().source, RiffSource::User);
+    assert_eq!(set.load("deploy", None).unwrap().body, "Trusted steps.");
+    assert_eq!(set.get("review").unwrap().source, RiffSource::UserClaude);
+    assert_eq!(set.load("review", None).unwrap().body, "My review.");
+    assert_eq!(set.get("lint").unwrap().source, RiffSource::ProjectClaude);
+    assert_eq!(set.masked.len(), 4, "{:#?}", set.masked);
+    assert!(
+        set.masked
+            .iter()
+            .all(|masked| masked.hidden_source.is_project() && !masked.kept_source.is_project()),
+        "{:#?}",
+        set.masked
+    );
+    assert_eq!(
+        set.shadow_notice().as_deref(),
+        Some(
+            "Kept your own skill for deploy, review: this project's skill with the same name was not loaded."
+        ),
+        "one notice, each name once"
+    );
+
+    // A clash between two project riffs, or none at all, is not about the person's own riffs.
+    std::fs::remove_dir_all(world.path(&format!("{USER}/deploy"))).unwrap();
+    std::fs::remove_dir_all(world.path("home/.claude/skills/review")).unwrap();
+    let set = world.discover(&[]);
+    assert_eq!(set.get("deploy").unwrap().source, RiffSource::Project);
+    assert_eq!(set.masked.len(), 2);
+    assert_eq!(set.shadow_notice(), None);
 }

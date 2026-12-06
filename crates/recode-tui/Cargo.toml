@@ -14,6 +14,7 @@ workspace = true
 recode-core.workspace = true
 recode-ext.workspace = true
 recode-agent.workspace = true
+recode-mcp.workspace = true
 recode-tape.workspace = true
 recode-tools.workspace = true
 ratatui.workspace = true

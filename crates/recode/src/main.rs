@@ -45,6 +45,7 @@ mod mcp;
 mod patch_review;
 mod permissions;
 mod press;
+mod project_files;
 mod skill_inventory;
 mod skill_review;
 

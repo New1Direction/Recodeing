@@ -6797,6 +6797,36 @@ body.is-resizing * {
   white-space: pre-wrap;
 }
 
+.toolbox-review {
+  margin: 10px 0 0;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-soft);
+  background: var(--bg);
+  display: grid;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.toolbox-review p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.toolbox-review pre {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-soft);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .changes-review-panel {
   border: 1px solid var(--border-soft);
   background: var(--card);

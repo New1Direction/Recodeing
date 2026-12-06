@@ -43,8 +43,8 @@ pub(super) enum Action {
     },
     /// Remove a project-server approval without contacting a server.
     Revoke { name: String },
-    /// Review or change trust for the project's MCP settings and its settings file, without
-    /// starting servers or running anything the file names.
+    /// Review or change trust for the project's MCP settings, its settings file, its toolbox
+    /// scripts and its sandbox presets, without starting servers or running anything.
     ProjectTrust {
         #[command(subcommand)]
         action: ProjectTrustAction,
@@ -53,16 +53,18 @@ pub(super) enum Action {
 
 #[derive(Subcommand)]
 pub(super) enum ProjectTrustAction {
-    /// Show the project trust scope, both review IDs and the current state.
+    /// Show the project trust scope, the review IDs, the project files that need trust, and the
+    /// current state.
     Inspect,
     /// Record project MCP trust with the inspection's `review_id`, settings trust for the
-    /// settings file's current contents with its `settings_review_id`, or both. Each is separate:
-    /// one does not need or give the other.
+    /// settings file's current contents with its `settings_review_id`, trust in project files
+    /// with their `review_id`s from `project_files`, or any of these. Each is separate: one does
+    /// not need or give another.
     #[command(group(
         clap::ArgGroup::new("grant_ids")
             .required(true)
             .multiple(true)
-            .args(["review_id", "settings_review_id"])
+            .args(["review_id", "settings_review_id", "file_review_id"])
     ))]
     Grant {
         /// The inspection's `review_id`: trusts the project's MCP settings.
@@ -72,8 +74,14 @@ pub(super) enum ProjectTrustAction {
         /// now, so its hooks and gate rules apply. A later change needs trust again.
         #[arg(long)]
         settings_review_id: Option<String>,
+        /// A `review_id` from the inspection's `project_files`: trusts that toolbox script or
+        /// sandbox preset exactly as it is now. Repeat it for more files. A later change needs
+        /// trust again.
+        #[arg(long)]
+        file_review_id: Vec<String>,
     },
-    /// Remove project MCP trust and settings trust without stopping running servers.
+    /// Remove project MCP trust, settings trust and trust in every project file, without
+    /// stopping running servers.
     Revoke,
 }
 
@@ -138,6 +146,8 @@ fn project_trust(dirs: &Dirs, root: &Path, action: ProjectTrustAction) -> Result
             None => Ok(false),
         }
     };
+    let (files, file_warnings) = super::project_files::list(dirs, root);
+    let mut files_changed = 0;
     let (format, status, settings_status) = match action {
         ProjectTrustAction::Inspect => (
             "recode-mcp-project-trust-inspection@v1",
@@ -151,10 +161,12 @@ fn project_trust(dirs: &Dirs, root: &Path, action: ProjectTrustAction) -> Result
         ProjectTrustAction::Grant {
             review_id,
             settings_review_id,
+            file_review_id,
         } => {
-            if review_id.is_none() && settings_review_id.is_none() {
-                bail!("give --review-id, --settings-review-id, or both");
+            if review_id.is_none() && settings_review_id.is_none() && file_review_id.is_empty() {
+                bail!("give --review-id, --settings-review-id, --file-review-id, or more than one");
             }
+            let file_grants = super::project_files::matching(&files, &file_review_id)?;
             if review_id.as_ref().is_some_and(|given| *given != id) {
                 bail!("project MCP trust review ID no longer matches; inspect it again");
             }
@@ -217,6 +229,7 @@ fn project_trust(dirs: &Dirs, root: &Path, action: ProjectTrustAction) -> Result
                     "trusted"
                 }
             };
+            files_changed = super::project_files::grant(&trust, root, &file_grants)?;
             (
                 "recode-mcp-project-trust-result@v1",
                 mcp_status,
@@ -236,9 +249,12 @@ fn project_trust(dirs: &Dirs, root: &Path, action: ProjectTrustAction) -> Result
             if settings_removed && check_settings()? {
                 bail!("project settings trust still exists; inspect it before trying again");
             }
+            files_changed = trust.revoke_files(root).map_err(|error| {
+                anyhow::anyhow!("cannot remove project file trust ({})", error.code())
+            })?;
             (
                 "recode-mcp-project-trust-result@v1",
-                if removed || settings_removed {
+                if removed || settings_removed || files_changed > 0 {
                     "revoked"
                 } else {
                     "not_found"
@@ -260,6 +276,7 @@ fn project_trust(dirs: &Dirs, root: &Path, action: ProjectTrustAction) -> Result
     if current_id != id {
         bail!("project directory changed during the trust operation; inspect the recorded state");
     }
+    let project_files = super::project_files::report(&trust, root, &files)?;
     Ok(serde_json::to_string_pretty(&json!({
         "format": format,
         "project_root": root_text,
@@ -274,6 +291,12 @@ fn project_trust(dirs: &Dirs, root: &Path, action: ProjectTrustAction) -> Result
         "settings_review_id": settings_id,
         "settings_status": settings_status,
         "settings_change_needs_trust_again": true,
+        "files_scope": "project_file_contents",
+        "project_files": project_files,
+        "project_file_warnings": file_warnings,
+        "files_changed": files_changed,
+        "file_change_needs_trust_again": true,
+        "trusted_toolbox_scripts_run_outside_sandbox": true,
         "running_servers_stopped": false,
         "servers_started": false,
         "agent_integration": false,

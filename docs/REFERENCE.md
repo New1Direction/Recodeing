@@ -1080,7 +1080,8 @@ read settings for review without requiring a trust grant. MCP trust applies only
 pedals and the other settings listed below need [settings trust](#trust-a-projects-settings-file),
 and model connections are never taken from a project file.
 
-`recode mcp project-trust revoke` removes the MCP trust record and the settings trust record. Revocation does not stop an
+`recode mcp project-trust revoke` removes the MCP trust record, the settings trust record and
+trust in every [project file](#trust-a-projects-toolbox-scripts-and-sandbox-presets). Revocation does not stop an
 existing process or undo work already sent, and background tool-list refreshes can continue until
 the server stops. Checks can race with directory replacement, server startup, or dispatch.
 Filesystems can reuse directory identities; the ID does not bind directory contents. Project MCP
@@ -1165,6 +1166,53 @@ value. Settings trust works on Unix only; elsewhere the keys that wait for trust
 a project file. Other files under `.recode/` are not covered by this trust; see the
 [safety limits](SAFETY.md#trusting-a-projects-settings). A run reads `.recode/settings.json` in
 the directory it starts in, while `recode mcp project-trust` reviews the project root's file.
+
+### Trust a project's toolbox scripts and sandbox presets
+
+A script in `.recode/toolbox/` runs from the dashboard only once you trust its exact bytes. A
+sandbox preset in `.recode/sandboxes/` that asks for network access or setup commands gets them
+only once you trust its exact bytes; until then it starts without them, with a notice. Read the
+file first, then:
+
+```sh
+recode mcp project-trust inspect
+recode mcp project-trust grant --file-review-id REVIEW_ID
+```
+
+The inspection's `project_files` lists each such file with `path`, `kind` (`toolbox_script` or
+`sandbox_preset`), `review_id` and `status` (`trusted`, `untrusted`, or `cannot_review` with an
+error code). `project_file_warnings` names toolbox entries that could not be read, such as a
+symbolic link. The review ID binds the project directory, the file's path in the project and the
+SHA-256 of its bytes. Repeat `--file-review-id` for several files; every ID is matched against
+the files as they are now before anything is written, and an ID that matches none stops the
+command. A grant or revoke reports `files_changed`. File trust is separate from MCP and settings
+trust: none needs or gives another. Any change to a file needs a new inspection and grant. Trust
+is stored as a `project-file:PATH` entry in the project trust file.
+
+The dashboard's toolbox list (`GET /api/toolbox`) gives each script a `trusted` flag. A run
+(`POST /api/toolbox/run`) of a script that is not trusted runs nothing and returns status 409 with
+`error: "toolbox_untrusted"`, `file`, `contents` (credential-like text hidden), `reviewable`,
+`script_digest` (the SHA-256 of the file) and `review_id`. The dashboard shows the path and
+contents and asks; "Trust and run" sends the run again with `acknowledge_untrusted: true` and the
+`script_digest` it was shown, and the server records trust and runs the script only if the file
+still has that digest. A script that is not UTF-8 text, contains a NUL byte or is over 64 KiB is
+not `reviewable`; trust it from the terminal. Other refusals have their own codes:
+`toolbox_linked` (the script, `.recode` or `.recode/toolbox` is a symbolic link),
+`toolbox_too_large` (over 1 MiB), `tool_not_executable` (no such executable) and
+`toolbox_trust_unchecked` (trust could not be read; the error code is in the message). A starter
+script the dashboard writes is trusted as written.
+
+`GET /api/sandbox` lists each preset with `held_back` when a project preset's network access or
+setup commands wait for trust, and `notices` for project presets that were skipped, such as one
+whose id is taken by a built-in preset or one of yours. Starting a held-back preset returns a
+`notice`. The terminal UI prints the same notice when it starts such a preset. `vm_exec` never
+runs a project preset's setup commands and says so in its result.
+
+**Limits:** A trusted script runs with your permissions, outside the gate and the booth; trust
+does not cover what it runs or reads. The dashboard checks a script's bytes and then starts it by
+path, so a change made in between is not caught. File trust works on Unix only; elsewhere project
+toolbox scripts do not run from the dashboard and project presets never get network access or
+setup commands.
 
 ## Use a personal MCP server
 
