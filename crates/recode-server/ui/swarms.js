@@ -228,52 +228,196 @@
     return data;
   }
 
+  function svgEl(tag, attrs = {}) {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v !== undefined && v !== null) node.setAttribute(k, String(v));
+    }
+    return node;
+  }
+
+  function createSwarmLogoSvg(size = 18, className = "sw-brand-icon") {
+    const svg = svgEl("svg", {
+      viewBox: "0 0 24 24",
+      width: size,
+      height: size,
+      class: className,
+      fill: "none",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true",
+    });
+
+    svg.appendChild(
+      svgEl("polygon", {
+        points: "12,4.2 15.8,6.4 15.8,10.8 12,13 8.2,10.8 8.2,6.4",
+        fill: "#34d399",
+        "fill-opacity": "0.24",
+        stroke: "#34d399",
+        "stroke-width": "1.6",
+      }),
+    );
+    svg.appendChild(
+      svgEl("polygon", {
+        points: "8.2,10.8 12,13 12,17.4 8.2,19.6 4.4,17.4 4.4,13",
+        fill: "#38bdf8",
+        "fill-opacity": "0.14",
+        stroke: "#38bdf8",
+        "stroke-width": "1.5",
+      }),
+    );
+    svg.appendChild(
+      svgEl("polygon", {
+        points: "15.8,10.8 19.6,13 19.6,17.4 15.8,19.6 12,17.4 12,13",
+        fill: "#38bdf8",
+        "fill-opacity": "0.14",
+        stroke: "#38bdf8",
+        "stroke-width": "1.5",
+      }),
+    );
+    svg.appendChild(
+      svgEl("circle", {
+        cx: "12",
+        cy: "13",
+        r: "1.55",
+        fill: "#f8fafc",
+      }),
+    );
+    return svg;
+  }
+
   function createAvatarSvg(member, size = 34) {
     const wrap = el("div", "sw-avatar-wrap");
     wrap.style.width = `${size}px`;
     wrap.style.height = `${size}px`;
     const [accent, bg, hi] = avatarPalette(member);
 
-    const svg = document.createElementNS(SVG_NS, "svg");
-    svg.setAttribute("viewBox", "0 0 36 36");
-    svg.setAttribute("width", String(size));
-    svg.setAttribute("height", String(size));
-    svg.setAttribute("aria-hidden", "true");
+    const svg = svgEl("svg", {
+      viewBox: "0 0 36 36",
+      width: size,
+      height: size,
+      "aria-hidden": "true",
+    });
 
-    const circle = document.createElementNS(SVG_NS, "rect");
-    circle.setAttribute("x", "1.5");
-    circle.setAttribute("y", "1.5");
-    circle.setAttribute("width", "33");
-    circle.setAttribute("height", "33");
-    circle.setAttribute("rx", member?.name === "coordinator" ? "10" : "16.5");
-    circle.setAttribute("fill", bg);
-    circle.setAttribute("stroke", accent);
-    circle.setAttribute("stroke-width", "1.6");
-    svg.appendChild(circle);
+    // Beveled hexagonal crest shield
+    svg.appendChild(
+      svgEl("polygon", {
+        points: "18,1.8 32,9.9 32,26.1 18,34.2 4,26.1 4,9.9",
+        fill: bg,
+        stroke: accent,
+        "stroke-width": "1.75",
+        "stroke-linejoin": "round",
+      }),
+    );
+    svg.appendChild(
+      svgEl("polygon", {
+        points: "18,4.6 29.5,11.2 29.5,24.8 18,31.4 6.5,24.8 6.5,11.2",
+        fill: "none",
+        stroke: hi,
+        "stroke-opacity": "0.22",
+        "stroke-width": "1",
+        "stroke-linejoin": "round",
+      }),
+    );
 
-    // Distinct emblem geometry per member seed
-    const shape = document.createElementNS(SVG_NS, "path");
-    const kind = member?.name === "coordinator" ? 0 : ((member?.avatar_seed || 1) % 4) + 1;
-    let d = "M18 8 L26 18 L18 28 L10 18 Z";
-    if (kind === 1) d = "M12 13 C12 10 24 10 24 13 L26 23 C26 25 10 25 10 23 Z";
-    else if (kind === 2) d = "M18 9 L26 15 L23 26 L13 26 L10 15 Z";
-    else if (kind === 3) d = "M10 18 A8 8 0 1 0 26 18 A8 8 0 1 0 10 18 M15 17 H21";
-    else if (kind === 4) d = "M11 12 H25 V24 H11 Z M14 16 H22";
-    shape.setAttribute("d", d);
-    shape.setAttribute("fill", accent);
-    shape.setAttribute("fill-opacity", "0.24");
-    shape.setAttribute("stroke", hi);
-    shape.setAttribute("stroke-width", "1.5");
-    shape.setAttribute("stroke-linejoin", "round");
-    svg.appendChild(shape);
+    const name = String(member?.name || "").toLowerCase();
+    const role = String(member?.role || "").toLowerCase();
+    const isCoord = name === "coordinator" || role.includes("coordinator");
+    const isMonitor = name === "monitor" || role.includes("monitor");
 
-    // Expressive eyes/core dot
-    const eye = document.createElementNS(SVG_NS, "circle");
-    eye.setAttribute("cx", "18");
-    eye.setAttribute("cy", "18");
-    eye.setAttribute("r", "2.6");
-    eye.setAttribute("fill", hi);
-    svg.appendChild(eye);
+    if (isCoord) {
+      svg.appendChild(
+        svgEl("path", {
+          d: "M11.5 22 L12.5 13.5 L16 17 L18 11 L20 17 L23.5 13.5 L24.5 22 Z",
+          fill: accent,
+          "fill-opacity": "0.3",
+          stroke: hi,
+          "stroke-width": "1.55",
+          "stroke-linejoin": "round",
+        }),
+      );
+      svg.appendChild(svgEl("circle", { cx: "18", cy: "24.8", r: "1.6", fill: hi }));
+    } else if (isMonitor) {
+      svg.appendChild(
+        svgEl("circle", {
+          cx: "18",
+          cy: "18",
+          r: "6.8",
+          fill: accent,
+          "fill-opacity": "0.18",
+          stroke: hi,
+          "stroke-width": "1.45",
+        }),
+      );
+      svg.appendChild(
+        svgEl("path", {
+          d: "M18 18 L22.8 13.2 M18 11.2 V13.6 M11.2 18 H13.6",
+          fill: "none",
+          stroke: hi,
+          "stroke-width": "1.45",
+          "stroke-linecap": "round",
+        }),
+      );
+      svg.appendChild(svgEl("circle", { cx: "18", cy: "18", r: "1.9", fill: hi }));
+    } else {
+      const kind = Math.abs(Number(member?.avatar_seed) || 1) % 6;
+      const glyphs = [
+        // 0: Cyber visor helmet
+        {
+          d: "M11.5 15 C11.5 11.5 24.5 11.5 24.5 15 L25.5 21.5 L21 24.5 H15 L10.5 21.5 Z",
+          line: "M13.5 17.5 H22.5",
+        },
+        // 1: Lightning bolt
+        {
+          d: "M19.5 9.5 L12.5 19 H17.5 L16.2 26.5 L23.5 16.5 H18.5 Z",
+          line: null,
+        },
+        // 2: Twin command chevrons
+        {
+          d: "M11.5 15 L18 10 L24.5 15 M11.5 21.5 L18 16.5 L24.5 21.5",
+          line: null,
+          noFill: true,
+        },
+        // 3: Hex-core shield
+        {
+          d: "M18 10 L24.5 13.5 V19.5 C24.5 22.8 18 26 18 26 C18 26 11.5 22.8 11.5 19.5 V13.5 Z",
+          line: "M18 15.2 V20.4",
+        },
+        // 4: Faceted diamond prism
+        {
+          d: "M18 9.5 L25.5 18 L18 26.5 L10.5 18 Z",
+          line: "M18 9.5 V26.5 M10.5 18 H25.5",
+        },
+        // 5: Orbital wings
+        {
+          d: "M18 12.2 L25.2 18.5 L21.6 23.2 L18 20.6 L14.4 23.2 L10.8 18.5 Z",
+          line: null,
+        },
+      ];
+      const spec = glyphs[kind];
+      svg.appendChild(
+        svgEl("path", {
+          d: spec.d,
+          fill: spec.noFill ? "none" : accent,
+          "fill-opacity": spec.noFill ? "0" : "0.26",
+          stroke: hi,
+          "stroke-width": "1.5",
+          "stroke-linecap": "round",
+          "stroke-linejoin": "round",
+        }),
+      );
+      if (spec.line) {
+        svg.appendChild(
+          svgEl("path", {
+            d: spec.line,
+            fill: "none",
+            stroke: hi,
+            "stroke-width": "1.4",
+            "stroke-linecap": "round",
+          }),
+        );
+      }
+    }
 
     wrap.appendChild(svg);
 
@@ -499,6 +643,7 @@
     topbar.appendChild(titleRow);
 
     const left = el("div", "sw-title-left");
+    left.appendChild(createSwarmLogoSvg(18, "sw-brand-icon"));
     titleRow.appendChild(left);
 
     if (s.list.length > 1) {
@@ -645,6 +790,9 @@
 
   function renderEmptyState(body) {
     const card = el("div", "sw-empty");
+    const emblem = el("div", "sw-hero-logo");
+    emblem.appendChild(createSwarmLogoSvg(46, "sw-hero-svg"));
+    card.appendChild(emblem);
     card.appendChild(el("h2", "", "Launch a Multi-Agent Swarm"));
     card.appendChild(
       el(

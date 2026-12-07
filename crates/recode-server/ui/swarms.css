@@ -79,6 +79,11 @@
   flex: 1 1 220px;
 }
 
+.sw-brand-icon {
+  flex-shrink: 0;
+  filter: drop-shadow(0 0 6px rgba(52, 211, 153, 0.25));
+}
+
 .sw-title-text {
   margin: 0;
   font-family: var(--font-display);
@@ -244,6 +249,22 @@
   flex-direction: column;
   align-items: center;
   gap: 12px;
+}
+
+.sw-hero-logo {
+  width: 68px;
+  height: 68px;
+  border-radius: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 35%, rgba(52, 211, 153, 0.16), rgba(56, 189, 248, 0.08) 65%, transparent);
+  border: 1px solid rgba(52, 211, 153, 0.28);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.sw-hero-svg {
+  filter: drop-shadow(0 0 10px rgba(52, 211, 153, 0.3));
 }
 
 .sw-empty h2 {
