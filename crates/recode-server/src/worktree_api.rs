@@ -395,7 +395,7 @@ async fn read_worktree_diff_detail(
 /// has no terminal to ask in and `--gate ask` would refuse every edit, so the guarded tiers map
 /// to `workspace`: edits stay inside the thread's own worktree. Only Full Access maps to `free`.
 /// An unknown value is treated as guarded, never as free.
-fn thread_permission_args(gate_mode: &str, booth: &str) -> [&'static str; 4] {
+pub(crate) fn thread_permission_args(gate_mode: &str, booth: &str) -> [&'static str; 4] {
     let gate = if gate_mode == "free" {
         "free"
     } else {

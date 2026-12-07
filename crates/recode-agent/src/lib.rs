@@ -32,6 +32,7 @@ mod skills;
 pub mod solver;
 mod stream_filter;
 pub mod swarm;
+mod swarm_tool;
 pub mod worktree;
 
 use futures_util::{FutureExt, StreamExt};
@@ -1787,6 +1788,9 @@ impl Agent {
             tools.push(notes_spec());
             tools.push(checkpoint::spec());
             tools.push(search_subagent_spec());
+            if swarm_tool::is_available() {
+                tools.push(swarm_tool::spec());
+            }
             if !self.skills.is_empty() {
                 tools.extend(skills::specs());
             }
@@ -2866,6 +2870,11 @@ impl Agent {
         if call.name == "search_subagent" {
             return self
                 .call_search_subagent(call, spec, (can_ask, approvals), ask, cancel)
+                .await;
+        }
+        if call.name == "swarm" {
+            return self
+                .call_swarm(call, spec, (can_ask, approvals), ask, cancel)
                 .await;
         }
         if call.name == "list_riffs" {

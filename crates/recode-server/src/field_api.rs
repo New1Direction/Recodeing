@@ -1238,6 +1238,15 @@ async fn spawn_chrome_once(
 }
 
 impl FieldManager {
+    pub(crate) async fn latest_screenshot_data_url(&self) -> Option<String> {
+        let mut guard = self.inner.lock().await;
+        let session = guard.session.as_mut()?;
+        if session.screenshot.is_none() {
+            let _ = session.refresh_state().await;
+        }
+        session.screenshot.clone()
+    }
+
     pub(crate) async fn stop(&self) {
         let session = {
             let mut guard = self.inner.lock().await;

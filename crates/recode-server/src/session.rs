@@ -306,6 +306,8 @@ impl LiveSessionManager {
         let mut cmd = Command::new(&shared.config.executable);
         cmd.args(&args)
             .current_dir(shared.current_project())
+            .env("RECODE_SWARM_API_URL", &shared.origin)
+            .env("RECODE_SWARM_API_TOKEN", &shared.token)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())

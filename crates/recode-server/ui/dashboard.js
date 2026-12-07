@@ -441,6 +441,9 @@ const ui = Object.fromEntries(
     "files-view",
     "nav-bots",
     "bots-view",
+    "nav-swarms",
+    "swarms-view",
+    "rail-swarms-badge",
     "nav-pressings",
     "pressings-view",
     "rail-bots-badge",
@@ -1493,6 +1496,7 @@ function getViewMap() {
     rl: { nav: ui["nav-rl"], panel: ui["rl-view"], label: "RL Studio", shortLabel: "RL Studio" },
     files: { nav: ui["nav-files"], panel: ui["files-view"], label: "Files", shortLabel: "Files" },
     bots: { nav: ui["nav-bots"], panel: ui["bots-view"], label: "Bots", shortLabel: "Bots" },
+    swarms: { nav: ui["nav-swarms"], panel: ui["swarms-view"], label: "Swarms", shortLabel: "Swarms" },
     pressings: { nav: ui["nav-pressings"], panel: ui["pressings-view"], label: "Pressings", shortLabel: "Pressings" },
   };
 }
@@ -1500,6 +1504,9 @@ function getViewMap() {
 function ensureViewLoaded(view) {
   if (view === "bots") {
     void globalThis.RecodeBots?.open();
+  }
+  if (view === "swarms") {
+    globalThis.RecodeSwarms?.open();
   }
   if (view === "pressings") openPressings();
   if (view === "sessions") {
@@ -2203,6 +2210,7 @@ function clearTimelineEntries() {
   timelineFollowing = true;
   activeThreadTitle = "";
   toolRowMap.clear();
+  swarmChatCardMap.clear();
   openActivity = null;
   if (currentView === "session" && ui["breadcrumb-view"]) {
     ui["breadcrumb-view"].textContent = "Chat";
@@ -3068,6 +3076,9 @@ function renderStoredOrLiveMessage(event) {
             ? event.tool.display
             : null;
         const callKey = block.tool_use_id || event.tool?.id || event.tool?.name || null;
+        if (event.tool?.name === "swarm") {
+          globalThis.RecodeSwarms?.refreshNow();
+        }
         upsertToolEntry(
           callKey,
           event.tool?.name || "",
@@ -3913,6 +3924,7 @@ ui["nav-field"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("fi
 ui["nav-rl"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("rl") : switchView("rl")));
 ui["nav-files"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("files") : switchView("files")));
 ui["nav-bots"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("bots") : switchView("bots")));
+ui["nav-swarms"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("swarms") : switchView("swarms")));
 ui["nav-pressings"]?.addEventListener("click", (e) =>
   e.shiftKey ? setSplitView("pressings") : switchView("pressings"),
 );
@@ -3991,11 +4003,89 @@ globalThis.RecodeModelsPanel?.init({
   onConnected: (providerId) => activateConnectedProviderIfInterrupted(providerId),
 });
 globalThis.RecodeDropdown?.enhanceEverywhere();
+const swarmChatCardMap = new Map();
+
+function upsertSwarmChatCard(swarm, metrics = {}, createIfMissing = false) {
+  if (!swarm?.id || !ui?.timeline) return;
+  let card = swarmChatCardMap.get(swarm.id);
+  if (card && !card.isConnected) {
+    swarmChatCardMap.delete(swarm.id);
+    card = null;
+  }
+  if (!card) {
+    if (!createIfMissing) return;
+    settleActivity();
+    const follow = timelineFollowing;
+    card = document.createElement("article");
+    card.className = "entry status sw-chat-card";
+    ui.timeline.insertBefore(card, typingIndicatorEl());
+    entries++;
+    if (entries > MAX_TIMELINE_ENTRIES) trimOldestEntry();
+    scrollIfFollowing(follow);
+    swarmChatCardMap.set(swarm.id, card);
+  }
+
+  const workers = (swarm.members || []).filter((m) => m.name !== "coordinator" && m.state !== "killed");
+  const workingCount = workers.filter((m) => m.state === "working").length;
+  const doneCount = Number.isFinite(metrics.tasks_done) ? metrics.tasks_done : 0;
+  const totalCount = Number.isFinite(metrics.tasks_total) ? metrics.tasks_total : 0;
+
+  card.replaceChildren();
+  const head = document.createElement("div");
+  head.className = "sw-chat-card-head";
+  const title = document.createElement("span");
+  title.className = "sw-chat-card-title";
+  title.textContent = safe(swarm.title || "Swarm");
+  const badge = document.createElement("span");
+  badge.className = `sw-chip ${workingCount > 0 ? "is-mint" : swarm.status === "done" ? "is-mint" : ""}`;
+  badge.textContent =
+    workingCount > 0
+      ? `${workingCount} subagent${workingCount === 1 ? "" : "s"} running`
+      : swarm.status === "done"
+        ? "Completed"
+        : "Standing by";
+  head.append(title, badge);
+  card.append(head);
+
+  const meta = document.createElement("div");
+  meta.className = "sw-chat-card-meta";
+  const activeNames = workers.map((w) => `@${w.name}`).join(", ");
+  meta.textContent = activeNames
+    ? `${workers.length} workers (${activeNames}) · ${doneCount}/${totalCount} tasks · ${(swarm.posts || []).length} posts`
+    : `${doneCount}/${totalCount} tasks · Waiting to assign workers`;
+  card.append(meta);
+
+  const openBtn = document.createElement("button");
+  openBtn.type = "button";
+  openBtn.className = "sw-chat-card-open";
+  openBtn.textContent = "• Open the Swarm UI";
+  openBtn.addEventListener("click", () => {
+    if (currentView === "session") setSplitView("swarms");
+    else switchView("swarms");
+    globalThis.RecodeSwarms?.open();
+  });
+  card.append(openBtn);
+}
+
 globalThis.RecodeBots?.init({
   apiHeaders,
   nav: ui["nav-bots"],
   badge: ui["rail-bots-badge"],
   panel: ui["bots-view"],
+});
+globalThis.RecodeSwarms?.init({
+  apiHeaders,
+  nav: ui["nav-swarms"],
+  badge: ui["rail-swarms-badge"],
+  panel: ui["swarms-view"],
+  openSplit: () => {
+    if (currentView === "session") setSplitView("swarms");
+    else switchView("swarms");
+  },
+  showChat: () => switchView("session"),
+  postChatStatus: (title, meta, detail) => entry("status", title, meta, detail),
+  onSwarmUpdate: (swarm, metrics, createIfMissing) =>
+    upsertSwarmChatCard(swarm, metrics, createIfMissing),
 });
 ui["custom-model-form"]?.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -7551,6 +7641,20 @@ async function executeSlashCommand(parsed) {
       switchOrchSubtab("toolbox");
       return;
     }
+    case "swarm": {
+      if (!args) {
+        if (currentView === "session") setSplitView("swarms");
+        else switchView("swarms");
+        return;
+      }
+      if (globalThis.RecodeSwarms?.launchFromChat) {
+        const launched = await globalThis.RecodeSwarms.launchFromChat(args);
+        if (launched?.coordinatorPrompt) {
+          await submitPromptText(launched.coordinatorPrompt);
+        }
+      }
+      return;
+    }
     case "ralph": {
       if (!args || args.toLowerCase() === "stop") {
         if (ralphState.active) {
@@ -7624,7 +7728,7 @@ async function executeSlashCommand(parsed) {
         setSplitView("off");
         return;
       }
-      if (["files", "field", "cli", "sandbox", "swarm", "sessions", "session", "rl", "swap", "off"].includes(target)) {
+      if (["files", "field", "cli", "sandbox", "swarm", "swarms", "sessions", "session", "rl", "swap", "off"].includes(target)) {
         setSplitView(target);
         return;
       }
@@ -7632,7 +7736,7 @@ async function executeSlashCommand(parsed) {
         "warning",
         "Unknown split target",
         args,
-        "Use `/split files`, `/split field`, `/split rl`, `/split cli`, `/split sandbox`, `/split swarm`, `/split sessions`, `/split swap`, or `/split off`.",
+        "Use `/split files`, `/split field`, `/split rl`, `/split cli`, `/split sandbox`, `/split swarms`, `/split swarm`, `/split sessions`, `/split swap`, or `/split off`.",
       );
       return;
     }

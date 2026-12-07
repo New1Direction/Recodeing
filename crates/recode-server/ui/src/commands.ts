@@ -250,10 +250,19 @@ const RAW_COMMANDS: readonly SlashCommandDef[] = [
   {
     name: "split",
     aliases: ["pane"],
-    usage: "/split <files|field|rl|cli|sandbox|swarm|sessions|swap|off>",
+    usage: "/split <files|field|rl|cli|sandbox|swarm|swarms|sessions|swap|off>",
     description: "Open, swap, or close a side-by-side split workspace tab",
     category: "workspace",
-    argHint: "files | field | rl | cli | sandbox | off",
+    argHint: "files | field | rl | cli | sandbox | swarms | off",
+  },
+  {
+    name: "swarm",
+    aliases: ["swarms"],
+    usage: "/swarm [goal]",
+    description:
+      "Launch a multi-agent Swarm with shared board, roster & live graph beside Chat",
+    category: "agents",
+    argHint: "[goal]",
   },
   {
     name: "sidebar",

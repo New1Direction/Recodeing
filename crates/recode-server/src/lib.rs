@@ -32,6 +32,9 @@ mod sandbox_api;
 mod session;
 mod stop_reason;
 mod store_api;
+mod swarm_api;
+mod swarm_assets;
+mod swarm_runtime;
 mod toolbox_api;
 mod toolbox_run;
 mod toolbox_trust;
@@ -294,6 +297,7 @@ pub(crate) struct Shared {
     pub(crate) project_dir: std::sync::RwLock<PathBuf>,
     pub(crate) sandbox_manager: Arc<sandbox_api::SandboxManager>,
     pub(crate) worktree_manager: Arc<worktree_api::WorktreeManager>,
+    pub(crate) swarm_manager: Arc<swarm_runtime::SwarmManager>,
     pub(crate) automation_manager: Arc<automations_api::AutomationManager>,
     pub(crate) wallpaper_manager: Arc<wallpaper_api::WallpaperManager>,
     pub(crate) dirs_override: Option<recode_core::paths::Dirs>,
@@ -417,6 +421,7 @@ impl Dashboard {
             project_dir: std::sync::RwLock::new(initial_project),
             sandbox_manager: Arc::new(sandbox_api::SandboxManager::default()),
             worktree_manager: Arc::new(worktree_api::WorktreeManager::default()),
+            swarm_manager: Arc::new(swarm_runtime::SwarmManager::default()),
             automation_manager: Arc::new(automations_api::AutomationManager::default()),
             wallpaper_manager: Arc::new(wallpaper_api::WallpaperManager::default()),
             uphill_runs: uphill_run::UphillRuns::default(),
@@ -474,6 +479,7 @@ impl Dashboard {
                     manager.shutdown_graceful().await;
                 }
                 shutdown_state.worktree_manager.cancel_all();
+                shutdown_state.swarm_manager.cancel_all();
                 shutdown_state.cli_manager.stop().await;
                 shutdown_state.field_manager.stop().await;
                 shutdown_state.rl_manager.stop_worker();
@@ -553,6 +559,8 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/bots-panels.js", get(bots_assets::bots_panels_js))
         .route("/bots-settings.js", get(bots_assets::bots_settings_js))
         .route("/bots.css", get(bots_assets::bots_css))
+        .route("/swarms.js", get(swarm_assets::swarms_js))
+        .route("/swarms.css", get(swarm_assets::swarms_css))
         .route(
             "/api/appearance/materials",
             get(materials_api::get_materials)
@@ -858,6 +866,27 @@ fn router(state: Arc<Shared>) -> Router {
         .route(
             "/api/bots/{id}/triggers/{trig}",
             post(bots_config_api::change_trigger),
+        )
+        .route(
+            "/api/swarms",
+            get(swarm_api::list_swarms).post(swarm_api::create_swarm),
+        )
+        .route(
+            "/api/swarms/{id}",
+            get(swarm_api::get_swarm).delete(swarm_api::delete_swarm),
+        )
+        .route("/api/swarms/{id}/action", post(swarm_api::swarm_action))
+        .route(
+            "/api/swarms/{id}/members/{name}/diff",
+            get(swarm_api::get_member_diff),
+        )
+        .route(
+            "/api/swarms/{id}/members/{name}/merge",
+            post(swarm_api::merge_member),
+        )
+        .route(
+            "/api/swarms/{id}/captures/{cap_id}",
+            get(swarm_api::get_capture),
         )
         .with_state(state)
 }
@@ -1553,6 +1582,7 @@ mod tests {
             project_dir: std::sync::RwLock::new(PathBuf::from("/tmp/project")),
             sandbox_manager: Arc::new(sandbox_api::SandboxManager::default()),
             worktree_manager: Arc::new(worktree_api::WorktreeManager::default()),
+            swarm_manager: Arc::new(swarm_runtime::SwarmManager::default()),
             automation_manager: Arc::new(automations_api::AutomationManager::default()),
             wallpaper_manager: Arc::new(wallpaper_api::WallpaperManager::default()),
             uphill_runs: uphill_run::UphillRuns::default(),
