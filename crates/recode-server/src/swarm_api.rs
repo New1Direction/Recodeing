@@ -252,14 +252,42 @@ pub(crate) async fn get_member_diff(
     }
 }
 
+#[derive(Debug, Default, Deserialize)]
+struct MergeMemberRequest {
+    #[serde(default)]
+    check_cmd: Option<String>,
+}
+
 pub(crate) async fn merge_member(
     State(state): State<Arc<Shared>>,
     headers: HeaderMap,
     AxumPath((id, name)): AxumPath<(String, String)>,
+    body: Bytes,
 ) -> Response {
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
+    if body.len() > MAX_BODY_BYTES {
+        return json_response(
+            &state,
+            StatusCode::PAYLOAD_TOO_LARGE,
+            json!({ "error": "Request body too large." }),
+        );
+    }
+    let check_cmd = if body.is_empty() {
+        None
+    } else {
+        match serde_json::from_slice::<MergeMemberRequest>(&body) {
+            Ok(req) => req.check_cmd,
+            Err(err) => {
+                return json_response(
+                    &state,
+                    StatusCode::BAD_REQUEST,
+                    json!({ "error": format!("Invalid JSON body: {err}") }),
+                );
+            }
+        }
+    };
     let Some(resolved) = state.swarm_manager.resolve_swarm_id(&state, &id) else {
         return json_response(
             &state,
@@ -269,7 +297,7 @@ pub(crate) async fn merge_member(
     };
     match state
         .swarm_manager
-        .merge_member(&state, &resolved, &name)
+        .merge_member(&state, &resolved, &name, check_cmd.as_deref())
         .await
     {
         Ok(val) => json_response(&state, StatusCode::OK, val),

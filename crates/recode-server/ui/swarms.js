@@ -193,6 +193,7 @@
     inspectMember: null,
     inspectTab: "transcript",
     inspectDiff: null,
+    mergeCheckCmd: "",
     modal: null, // null | 'new-swarm' | 'add-worker' | 'add-capture'
     pollTimer: null,
     busy: false,
@@ -1968,6 +1969,14 @@
       const briefCard = el("div", "sw-turn-card", member.brief || "(none)");
       body.appendChild(briefCard);
 
+      if (member.state === "working" && member.live_stream) {
+        body.appendChild(el("div", "sw-member-group-label", "LIVE OUTPUT"));
+        const liveBox = el("div", "sw-live-stream-box");
+        const livePre = el("pre", "sw-live-stream-pre", member.live_stream);
+        liveBox.appendChild(livePre);
+        body.appendChild(liveBox);
+      }
+
       body.appendChild(el("div", "sw-member-group-label", "TURNS & TOOL ACTIVITY"));
       const turns = member.transcript || [];
       if (turns.length === 0) {
@@ -1991,25 +2000,39 @@
       }
     } else {
       if (member.worktree_path) {
+        const mergeWrap = el("div", "sw-merge-wrap");
         const mergeRow = el("div", "sw-card-head");
         mergeRow.appendChild(el("span", "sw-chip is-mint", member.branch || "isolated"));
-        mergeRow.appendChild(
-          btn("Merge to Workspace", "primary tiny", async () => {
-            try {
-              const res = await api(
-                "POST",
-                `/api/swarms/${encodeURIComponent(swarm.id)}/members/${encodeURIComponent(member.name)}/merge`,
-                {},
-              );
-              s.inspectDiff = { diff: res.output || "Merged cleanly." };
-              await refresh(false);
-            } catch (err) {
-              s.inspectDiff = { diff: err.message };
-              render();
-            }
-          }),
-        );
-        body.appendChild(mergeRow);
+        const verifyBtn = btn("Verify & Merge", "primary tiny", async () => {
+          verifyBtn.disabled = true;
+          try {
+            const cmd = s.mergeCheckCmd.trim();
+            const res = await api(
+              "POST",
+              `/api/swarms/${encodeURIComponent(swarm.id)}/members/${encodeURIComponent(member.name)}/merge`,
+              cmd ? { check_cmd: cmd } : {},
+            );
+            s.inspectDiff = { diff: res.output || "Merged cleanly." };
+            await refresh(false);
+          } catch (err) {
+            s.inspectDiff = { diff: err.message };
+            render();
+          } finally {
+            verifyBtn.disabled = false;
+          }
+        });
+        mergeRow.appendChild(verifyBtn);
+        mergeWrap.appendChild(mergeRow);
+
+        const checkInput = el("input", "sw-merge-check-input");
+        checkInput.type = "text";
+        checkInput.placeholder = "Optional verify command before merge (e.g. cargo test)";
+        checkInput.value = s.mergeCheckCmd || "";
+        checkInput.addEventListener("input", () => {
+          s.mergeCheckCmd = checkInput.value;
+        });
+        mergeWrap.appendChild(checkInput);
+        body.appendChild(mergeWrap);
       }
       const pre = el("pre", "sw-diff-pre", s.inspectDiff?.diff || "Loading diff…");
       body.appendChild(pre);

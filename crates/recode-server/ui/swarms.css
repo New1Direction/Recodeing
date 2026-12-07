@@ -1336,3 +1336,41 @@
   flex-wrap: wrap;
 }
 
+.sw-live-stream-box {
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  border-radius: 10px;
+  background: rgba(16, 185, 129, 0.06);
+  padding: 8px 10px;
+}
+
+.sw-live-stream-pre {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow-y: auto;
+  color: var(--text);
+}
+
+.sw-merge-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sw-merge-check-input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+

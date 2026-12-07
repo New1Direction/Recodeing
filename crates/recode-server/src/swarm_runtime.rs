@@ -4,7 +4,9 @@
 
 use crate::Shared;
 use crate::worktree_api::thread_permission_args;
-use recode_line::{ContentBlock, OutMessage, Parsed, SystemMessage, parse_out_line};
+use recode_line::{
+    ContentBlock, Delta, OutMessage, Parsed, StreamEvent, SystemMessage, parse_out_line,
+};
 use recode_tape::redact::redact_string;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -29,6 +31,8 @@ const WORKER_TURN_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_DIFF_BYTES: usize = 64 * 1024;
 const MAX_SUMMARY_CHARS: usize = 280;
 const MAX_STDERR_TAIL_BYTES: usize = 4096;
+const MAX_LIVE_STREAM_BYTES: usize = 4096;
+const MERGE_CHECK_TIMEOUT: Duration = Duration::from_secs(180);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -107,6 +111,8 @@ pub(crate) struct SwarmMember {
     pub(crate) state: MemberState,
     pub(crate) brief: String,
     pub(crate) current_activity: String,
+    #[serde(default)]
+    pub(crate) live_stream: String,
     pub(crate) last_summary: String,
     pub(crate) post_count: u32,
     pub(crate) created_at_ms: u64,
@@ -675,6 +681,7 @@ fn build_demo_swarm(project: &Path, provider: Option<String>, model: String) -> 
         state,
         brief: brief.to_string(),
         current_activity: activity.to_string(),
+        live_stream: String::new(),
         last_summary: summary.to_string(),
         post_count,
         created_at_ms: t0,
@@ -1036,6 +1043,7 @@ impl SwarmManager {
                 state: MemberState::Working,
                 brief: clean_goal.clone(),
                 current_activity: "Coordinating swarm".to_string(),
+                live_stream: String::new(),
                 last_summary: if clean_goal.is_empty() {
                     "Coordinator standing by to assign workers.".to_string()
                 } else {
@@ -1364,6 +1372,7 @@ impl SwarmManager {
                     state: MemberState::Working,
                     brief: clean_brief.clone(),
                     current_activity: "Queued brief…".to_string(),
+                    live_stream: String::new(),
                     last_summary: summarize_text(&clean_brief),
                     post_count: 0,
                     created_at_ms: now,
@@ -2179,6 +2188,7 @@ impl SwarmManager {
         state: &Arc<Shared>,
         swarm_id: &str,
         member_name: &str,
+        check_cmd: Option<&str>,
     ) -> Result<Value, String> {
         let rec = self
             .get_swarm(state, swarm_id)
@@ -2198,6 +2208,54 @@ impl SwarmManager {
             .ok_or_else(|| "Member has no worktree branch.".to_string())?;
         let wt_path = Path::new(wt_path_str);
         let project = state.current_project();
+
+        let clean_check = check_cmd
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        if let Some(cmd_str) = clean_check.as_deref() {
+            let mut check = Command::new("sh");
+            check
+                .args(["-c", cmd_str])
+                .current_dir(wt_path)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true);
+            let out = tokio::time::timeout(MERGE_CHECK_TIMEOUT, check.output())
+                .await
+                .map_err(|_| {
+                    format!(
+                        "Pre-merge check `{}` timed out after {}s.",
+                        redact_string(cmd_str).0,
+                        MERGE_CHECK_TIMEOUT.as_secs()
+                    )
+                })?
+                .map_err(|e| format!("Failed to run pre-merge check: {e}"))?;
+            if !out.status.success() {
+                let mut combined = String::new();
+                let s_out = String::from_utf8_lossy(&out.stdout);
+                let s_err = String::from_utf8_lossy(&out.stderr);
+                if !s_out.trim().is_empty() {
+                    combined.push_str(s_out.trim());
+                }
+                if !s_err.trim().is_empty() {
+                    if !combined.is_empty() {
+                        combined.push('\n');
+                    }
+                    combined.push_str(s_err.trim());
+                }
+                let detail = bounded_str(&redact_string(&combined).0, 4096);
+                return Err(format!(
+                    "Pre-merge check failed (status {}):\n{}",
+                    out.status.code().unwrap_or(-1),
+                    if detail.is_empty() {
+                        "(no output)".to_string()
+                    } else {
+                        detail
+                    }
+                ));
+            }
+        }
 
         let status = Command::new("git")
             .args(["status", "--porcelain"])
@@ -2245,6 +2303,10 @@ impl SwarmManager {
             ));
         }
 
+        let check_note = clean_check
+            .as_deref()
+            .map(|cmd_str| format!(" (verified: `{}`)", redact_string(cmd_str).0))
+            .unwrap_or_default();
         let data_dir = state.resolve_dirs().map(|d| d.data);
         let seq = if let Ok(mut guard) = self.swarms.lock()
             && let Some(rec_mut) = guard.get_mut(swarm_id)
@@ -2252,7 +2314,7 @@ impl SwarmManager {
             append_board_post(
                 rec_mut,
                 "coordinator",
-                format!("Merged branch `{branch}` from @{member_name} into workspace."),
+                format!("Merged branch `{branch}` from @{member_name} into workspace{check_note}."),
                 PostKind::System,
                 Some(vec![member_name.to_string()]),
             );
@@ -2270,7 +2332,14 @@ impl SwarmManager {
         Ok(json!({
             "ok": true,
             "branch": branch,
-            "output": if stdout.is_empty() { "Merged cleanly.".to_string() } else { stdout }
+            "check_passed": clean_check.is_some(),
+            "output": if stdout.is_empty() {
+                format!("Merged cleanly{check_note}.")
+            } else if check_note.is_empty() {
+                stdout
+            } else {
+                format!("{stdout}\nVerified: {}", clean_check.as_deref().unwrap_or_default())
+            }
         }))
     }
 
@@ -2391,6 +2460,7 @@ impl SwarmManager {
             if let Some(m) = rec.members.iter_mut().find(|m| m.name == member_name) {
                 m.state = MemberState::Working;
                 m.current_activity = "Running turn…".to_string();
+                m.live_stream.clear();
                 m.updated_at_ms = now_ms();
             }
             recompute_swarm_status(rec);
@@ -2471,6 +2541,7 @@ impl SwarmManager {
                     return;
                 }
                 m.current_activity.clear();
+                m.live_stream.clear();
                 m.last_summary = summarize_text(&clean_reply);
                 m.updated_at_ms = now;
                 m.state = if is_error {
@@ -2596,6 +2667,38 @@ impl SwarmManager {
         }
     }
 
+    fn append_member_stream(&self, swarm_id: &str, member_name: &str, chunk: &str, emit_now: bool) {
+        if chunk.is_empty() {
+            return;
+        }
+        let clean = redact_string(chunk).0;
+        let emit_seq = if let Ok(mut guard) = self.swarms.lock()
+            && let Some(rec) = guard.get_mut(swarm_id)
+            && let Some(m) = rec.members.iter_mut().find(|m| m.name == member_name)
+        {
+            m.live_stream.push_str(&clean);
+            if m.live_stream.len() > MAX_LIVE_STREAM_BYTES {
+                let mut start = m.live_stream.len() - MAX_LIVE_STREAM_BYTES;
+                while start < m.live_stream.len() && !m.live_stream.is_char_boundary(start) {
+                    start += 1;
+                }
+                m.live_stream.drain(..start);
+            }
+            m.updated_at_ms = now_ms();
+            if emit_now {
+                rec.next_seq = rec.next_seq.saturating_add(1);
+                Some(rec.next_seq)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(seq) = emit_seq {
+            self.emit(swarm_id, seq);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn run_live_child_turn(
         &self,
@@ -2617,6 +2720,7 @@ impl SwarmManager {
             prompt,
             "--output-format",
             "stream-json",
+            "--partial-messages",
             "--no-save",
             "--max-requests",
             "24",
@@ -2652,6 +2756,7 @@ impl SwarmManager {
 
         let mut line_no = 0_u64;
         let deadline = tokio::time::Instant::now() + WORKER_TURN_TIMEOUT;
+        let mut last_stream_emit = tokio::time::Instant::now() - Duration::from_secs(1);
         loop {
             if cancelled.load(Ordering::SeqCst) {
                 let _ = child.kill().await;
@@ -2712,6 +2817,28 @@ impl SwarmManager {
                                 }
                                 if !buf.trim().is_empty() {
                                     last_assistant_text = buf;
+                                }
+                            }
+                            OutMessage::StreamEvent(ev) => {
+                                if let StreamEvent::ContentBlockDelta { delta, .. } = ev.event {
+                                    let chunk = match delta {
+                                        Delta::TextDelta { text } => Some(text),
+                                        Delta::ThinkingDelta { thinking } => Some(thinking),
+                                        _ => None,
+                                    };
+                                    if let Some(chunk) = chunk {
+                                        let emit_now = last_stream_emit.elapsed()
+                                            >= Duration::from_millis(250);
+                                        if emit_now {
+                                            last_stream_emit = tokio::time::Instant::now();
+                                        }
+                                        self.append_member_stream(
+                                            swarm_id,
+                                            member_name,
+                                            &chunk,
+                                            emit_now,
+                                        );
+                                    }
                                 }
                             }
                             OutMessage::Result(res) => {
@@ -2863,6 +2990,7 @@ mod tests {
             state: MemberState::Waiting,
             brief: "test".to_string(),
             current_activity: String::new(),
+            live_stream: String::new(),
             last_summary: String::new(),
             post_count: 0,
             created_at_ms: 0,
@@ -3016,11 +3144,20 @@ mod tests {
         assert_eq!(diff["isolated"], true);
         assert!(diff["stat"].as_str().unwrap().contains("feature.txt"));
 
+        // Failing pre-merge check must refuse the merge without modifying the main repo.
+        let blocked = manager
+            .merge_member(&state, &rec.id, "builder", Some("false"))
+            .await;
+        assert!(blocked.is_err());
+        assert!(!project.join("feature.txt").exists());
+
+        // Passing pre-merge check merges cleanly.
         let merged = manager
-            .merge_member(&state, &rec.id, "builder")
+            .merge_member(&state, &rec.id, "builder", Some("test -f feature.txt"))
             .await
             .unwrap();
         assert_eq!(merged["ok"], true);
+        assert_eq!(merged["check_passed"], true);
         assert_eq!(
             fs::read_to_string(project.join("feature.txt")).unwrap(),
             "shipped\n"
