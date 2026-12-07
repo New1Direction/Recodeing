@@ -28,4 +28,7 @@ next-env.d.ts
 # Built from the canonical guides and artwork in ../docs by npm run sync
 /content/docs/*.md
 /public/assets/
+/public/docs/
+/public/docs.md
+/public/docs.txt
 /public/field-guide.html

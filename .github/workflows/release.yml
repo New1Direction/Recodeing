@@ -2,17 +2,15 @@ name: Release
 
 # A tag like v0.1.0 builds `recode` for macOS and Linux, and the Mac app, and attaches the archives
 # to a GitHub release. install.sh downloads them.
-# A pull request touching the release setup runs the same build matrix in dry-run mode without publishing.
+# A pull request touching release build workflows or macOS packaging runs the same build in dry-run mode.
 # The Mac app and command are signed with Developer ID and notarized by Apple only when all six
-# Apple secrets are set; see docs/RELEASING.md. Without them they are signed ad hoc.
+# Apple secrets are set. Without them they are signed ad hoc.
 on:
   push:
     tags: ["v[0-9]+.*"]
   pull_request:
     paths:
       - .github/workflows/release.yml
-      - install.sh
-      - packaging/homebrew/recode.rb
       - packaging/macos/**
       - scripts/build-macos-app.sh
       - scripts/macos-ci-keychain.sh
@@ -30,6 +28,7 @@ jobs:
   create-release:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
@@ -45,24 +44,19 @@ jobs:
   upload-assets:
     needs: create-release
     if: ${{ !cancelled() && (needs.create-release.result == 'success' || github.event_name == 'pull_request') }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            os: macos-latest
-          - target: x86_64-apple-darwin
-            os: macos-latest
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-latest
+    timeout-minutes: 45
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      # Developer ID signing and notarization (docs/RELEASING.md) run only when all six Apple
-      # secrets are set. With none set, this step says so in one line and everything below runs
-      # as it always did, signed ad hoc. With only some set, the release stops here and the step
-      # names the missing ones.
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: macos-release
+          save-if: ${{ github.event_name == 'push' }}
       - name: Decide Mac signing
         id: signing
         env:
@@ -84,22 +78,9 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_NOTARY_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
         run: scripts/macos-ci-keychain.sh create
-      # With Developer ID signing on, this step only builds and packs the unsigned command; the
-      # steps after it sign, notarize, pack and upload it.
-      - uses: taiki-e/upload-rust-binary-action@v1
-        with:
-          bin: recode
-          target: ${{ matrix.target }}
-          locked: true
-          tar: unix
-          zip: none
-          checksum: sha256
-          dry-run: ${{ github.event_name == 'pull_request' || steps.signing.outputs.mode == 'developer-id' }}
-          dry-run-intended: ${{ github.event_name == 'pull_request' || steps.signing.outputs.mode == 'developer-id' }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Sign and notarize the command
-        if: steps.signing.outputs.mode == 'developer-id'
+      - name: Build, package, sign, and upload macOS targets
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RECODE_MAC_SIGN_IDENTITY: ${{ steps.keychain.outputs.identity }}
           RECODE_MAC_SIGN_KEYCHAIN: ${{ steps.keychain.outputs.keychain }}
           RECODE_NOTARY_KEY_FILE: ${{ steps.keychain.outputs.notary-key-file }}
@@ -107,46 +88,38 @@ jobs:
           APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
         run: |
-          ./scripts/package-macos-cli.sh "${{ matrix.target }}" \
-            "target/${{ matrix.target }}/release/recode" cli-out
-      - name: Upload the signed command
-        if: github.event_name == 'push' && steps.signing.outputs.mode == 'developer-id'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release upload "$GITHUB_REF_NAME" \
-            "cli-out/recode-${{ matrix.target }}.tar.gz" \
-            "cli-out/recode-${{ matrix.target }}.sha256" \
-            --clobber
-      - name: Package the Mac app
-        if: steps.signing.outputs.mode != 'developer-id'
-        run: |
-          ./scripts/package-macos-app.sh "${{ matrix.target }}" \
-            "target/${{ matrix.target }}/release/recode" app-out
-          tar -tzf "app-out/recode-app-${{ matrix.target }}.tar.gz" | head -5
-      - name: Package, sign and notarize the Mac app
-        if: steps.signing.outputs.mode == 'developer-id'
-        env:
-          RECODE_MAC_SIGN_IDENTITY: ${{ steps.keychain.outputs.identity }}
-          RECODE_MAC_SIGN_KEYCHAIN: ${{ steps.keychain.outputs.keychain }}
-          RECODE_NOTARY_KEY_FILE: ${{ steps.keychain.outputs.notary-key-file }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
-          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
-        run: |
-          : "${RECODE_MAC_SIGN_IDENTITY:?the keychain step gave no signing identity}"
-          ./scripts/package-macos-app.sh "${{ matrix.target }}" \
-            "target/${{ matrix.target }}/release/recode" app-out
-          tar -tzf "app-out/recode-app-${{ matrix.target }}.tar.gz" | head -5
-      - name: Upload the Mac app
-        if: github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release upload "$GITHUB_REF_NAME" \
-            "app-out/recode-app-${{ matrix.target }}.tar.gz" \
-            "app-out/recode-app-${{ matrix.target }}.sha256" \
-            --clobber
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --release --locked --bin recode --target "$target"
+            if [ "${{ steps.signing.outputs.mode }}" = "developer-id" ]; then
+              : "${RECODE_MAC_SIGN_IDENTITY:?the keychain step gave no signing identity}"
+              ./scripts/package-macos-cli.sh "$target" "target/$target/release/recode" cli-out
+              ./scripts/package-macos-app.sh "$target" "target/$target/release/recode" app-out
+              if [ "${{ github.event_name }}" = "push" ]; then
+                gh release upload "$GITHUB_REF_NAME" \
+                  "cli-out/recode-$target.tar.gz" \
+                  "cli-out/recode-$target.sha256" \
+                  --clobber
+              fi
+            else
+              mkdir -p cli-out
+              tar -C "target/$target/release" -czf "cli-out/recode-$target.tar.gz" recode
+              (cd cli-out && shasum -a 256 "recode-$target.tar.gz" > "recode-$target.sha256")
+              ./scripts/package-macos-app.sh "$target" "target/$target/release/recode" app-out
+              if [ "${{ github.event_name }}" = "push" ]; then
+                gh release upload "$GITHUB_REF_NAME" \
+                  "cli-out/recode-$target.tar.gz" \
+                  "cli-out/recode-$target.sha256" \
+                  --clobber
+              fi
+            fi
+            tar -tzf "app-out/recode-app-$target.tar.gz" | head -5
+            if [ "${{ github.event_name }}" = "push" ]; then
+              gh release upload "$GITHUB_REF_NAME" \
+                "app-out/recode-app-$target.tar.gz" \
+                "app-out/recode-app-$target.sha256" \
+                --clobber
+            fi
+          done
       - name: Delete the signing keychain
         if: always() && steps.signing.outputs.mode == 'developer-id'
         run: scripts/macos-ci-keychain.sh delete
@@ -163,19 +136,25 @@ jobs:
           - target: aarch64-unknown-linux-musl
             os: ubuntu-24.04-arm
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: musl-${{ matrix.target }}
+          save-if: ${{ github.event_name == 'push' }}
       - name: Build static musl binary in rust:1-alpine
         run: |
-          mkdir -p release-out
+          mkdir -p release-out "$HOME/.cargo"
           docker run --rm \
             -e TARGET="${{ matrix.target }}" \
             -e HOST_UID="$(id -u)" \
             -e HOST_GID="$(id -g)" \
             -e CARGO_TERM_COLOR=always \
             -v "$PWD:/work" \
+            -v "$HOME/.cargo:/usr/local/cargo" \
             -w /work \
             rust:1-alpine \
             sh -euxc '
@@ -185,7 +164,7 @@ jobs:
               RUSTFLAGS="-C target-feature=+crt-static -C linker=gcc" \
                 cargo build --release --locked --bin recode --target "$TARGET"
               cp "target/$TARGET/release/recode" "release-out/recode"
-              chown -R "$HOST_UID:$HOST_GID" release-out target
+              chown -R "$HOST_UID:$HOST_GID" release-out
             '
       - name: Verify static binary and package release archive
         run: |

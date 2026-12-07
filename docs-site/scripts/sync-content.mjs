@@ -52,6 +52,8 @@ function targetFor(target) {
 
 await mkdir(content, { recursive: true });
 await mkdir(publicDir, { recursive: true });
+const publicDocsDir = path.join(publicDir, 'docs');
+await mkdir(publicDocsDir, { recursive: true });
 
 for (const [file, slug, title, description] of pages) {
   let body = await readFile(path.join(guides, file), 'utf8');
@@ -63,7 +65,17 @@ for (const [file, slug, title, description] of pages) {
     body = body.replace(/```mermaid\n[\s\S]*?```/, '![A task moves from two read-only investigators to a builder, an optional check, a reviewer, and your decision.](/assets/swarm-flow.svg)');
   }
   const frontmatter = `---\ntitle: ${JSON.stringify(title)}\ndescription: ${JSON.stringify(description)}\n---\n\n`;
-  await writeFile(path.join(content, `${slug}.md`), frontmatter + body);
+  const docContent = frontmatter + body;
+  await writeFile(path.join(content, `${slug}.md`), docContent);
+
+  const rawText = `# ${title}\n\n${description}\n\n${body}`;
+  if (slug === 'index') {
+    await writeFile(path.join(publicDir, 'docs.md'), rawText);
+    await writeFile(path.join(publicDir, 'docs.txt'), rawText);
+  } else {
+    await writeFile(path.join(publicDocsDir, `${slug}.md`), rawText);
+    await writeFile(path.join(publicDocsDir, `${slug}.txt`), rawText);
+  }
 }
 
 await cp(path.join(guides, 'assets'), path.join(publicDir, 'assets'), { recursive: true });

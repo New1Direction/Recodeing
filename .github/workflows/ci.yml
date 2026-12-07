@@ -2,6 +2,7 @@ name: combined-checks
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -14,7 +15,62 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+      llm: ${{ steps.filter.outputs.llm }}
+      kernel: ${{ steps.filter.outputs.kernel }}
+      docs: ${{ steps.filter.outputs.docs }}
+      release_scripts: ${{ steps.filter.outputs.release_scripts }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3.0.2
+        id: filter
+        with:
+          filters: |
+            rust:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'crates/**'
+              - 'native/**'
+              - 'engine/**'
+              - 'orbd/**'
+              - 'scripts/**'
+              - 'tests/**'
+              - 'examples/**'
+              - 'packages/**'
+              - 'site/**'
+              - 'install.sh'
+              - '.github/workflows/ci.yml'
+            llm:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'crates/recode-llm/**'
+              - 'crates/recode-core/**'
+              - '.github/workflows/ci.yml'
+            kernel:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'crates/recode-kernel/**'
+              - 'scripts/kernel-freestanding.sh'
+              - '.github/workflows/ci.yml'
+            docs:
+              - 'docs/**'
+              - 'docs-site/**'
+              - '.github/workflows/ci.yml'
+            release_scripts:
+              - 'install.sh'
+              - 'packaging/homebrew/recode.rb'
+              - 'scripts/*.sh'
+              - '.github/workflows/ci.yml'
+
   fast-checks:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -47,6 +103,8 @@ jobs:
   # (the F15 dashboard and two harness checks) stay local-only, and tests that run cargo themselves
   # are skipped here because fast-checks runs those crates' tests. See tests/e2e/run.mjs --help.
   e2e:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -68,6 +126,8 @@ jobs:
         run: node tests/e2e/run.mjs --harness --tier 1,2 --no-chrome --no-cargo
 
   lint:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -90,6 +150,8 @@ jobs:
   # loopback interface: the kernel delays, drops, reorders and duplicates packets under real TCP.
   # Linux only; see "Network properties" in docs/CONTRIBUTING.md.
   network-faults:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.llm == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -128,6 +190,8 @@ jobs:
         run: cargo test --locked -p recode-llm --test it net_properties
 
   minimum-rust:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -146,6 +210,8 @@ jobs:
   # recode-kernel must build for targets with no operating system, and a static library of every
   # kernel step must need nothing from outside it: no allocator and no C library.
   kernel-freestanding:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.kernel == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -162,6 +228,8 @@ jobs:
 
   # Kani checks the kernel's proofs (docs/KERNEL.md). A failing proof fails the run.
   kernel-proofs:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.kernel == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -173,7 +241,23 @@ jobs:
           kani-version: '0.68.0'
           args: -p recode-kernel
 
+  release-scripts:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.release_scripts == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Syntax-check install.sh and Homebrew formula
+        run: |
+          sh -n install.sh
+          ruby -c packaging/homebrew/recode.rb
+
   documentation:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.docs == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -188,6 +272,11 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: docs-site/package-lock.json
+      - uses: actions/cache@v4
+        with:
+          path: docs-site/.next/cache
+          key: ${{ runner.os }}-nextjs-${{ hashFiles('docs-site/package-lock.json') }}-${{ hashFiles('docs/**', 'docs-site/app/**', 'docs-site/lib/**', 'docs-site/scripts/**') }}
+          restore-keys: |
+            ${{ runner.os }}-nextjs-${{ hashFiles('docs-site/package-lock.json') }}-
       - run: npm ci
-      - run: npm run types:check
-      - run: npm run build
+      - run: npm run sync && npx next typegen && npx tsc --noEmit && npx next build
