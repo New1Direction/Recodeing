@@ -1,8 +1,21 @@
-# Follow a swarm task
+# Swarms: interactive multi-agent orchestration and CLI proposals
 
-A swarm turns a task into a **reviewable proposal**. Two investigators work in parallel, a
-builder changes a separate copy, and a reviewer examines the result. The original project is not
-changed by the swarm run itself.
+Recodeing supports two swarm workflows:
+
+1. **Interactive Swarms (Dashboard & Mac App)**: Launch `/swarm <goal>` (or open **Swarms** in the left rail) to coordinate a dynamic Coordinator + Worker roster with a public `@mention` board, optional isolated Git worktrees, live tool streaming, task-group tracking, a Capture verification timeline, an Inspector diff/merge drawer, and a live Flow & Mentions Graph.
+2. **CLI Swarm Proposals (`--swarm`)**: Run an isolated one-shot proposal pipeline where two investigators work in parallel, a builder edits a separate copy, and a reviewer checks the result before you inspect and apply.
+
+## Interactive Swarms UI (`/swarm`)
+
+- Open **Swarms** from the left rail (Shift-click to split side-by-side with chat) or type `/swarm <goal>` in chat.
+- Click **Start Swarm…** for a live multi-agent run, or **Load Live Demo Swarm** to inspect the full flow offline.
+- Inside a running swarm, **Coordinator** creates task groups and spawns workers (`share` / `branch` git worktrees or shared workspace), workers post progress and wake each other via `@name`, and **Inspector** lets you review member transcripts, view worktree diffs, and merge finished branches cleanly.
+
+---
+
+# Follow a CLI swarm task
+
+A CLI `--swarm` run turns a task into a **reviewable proposal**. Two investigators work in parallel, a builder changes a separate copy, and a reviewer examines the result. The original project is not changed by the swarm run itself.
 
 ![The original project creates a frozen base and a work copy. An optional check uses a third copy; applying is separate.](assets/copy-boundaries.svg)
 

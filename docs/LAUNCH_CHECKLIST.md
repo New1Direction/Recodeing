@@ -6,8 +6,8 @@ results, and unresolved problems alongside the release you plan to publish.
 
 ## Repository and distribution
 
-- [ ] Decide when the repository should be public and review the files **and history** for material
-      that should not be shared before changing visibility.
+- [x] Decide when the repository should be public and review the files **and history** for material
+      that should not be shared before changing visibility (`New1Direction/Recodeing` is public).
 - [ ] Inspect the bundled evidence archives and generated assets for private project data,
       credentials, and usage rights. Automated secret scans do not establish that they are safe.
 - [ ] Confirm the rights and attribution for all Recodeing sources, including the workspace
@@ -17,22 +17,24 @@ results, and unresolved problems alongside the release you plan to publish.
       need review.
 - [ ] Choose a private security-reporting channel and make sure the instructions in
       [SECURITY.md](../SECURITY.md) work for people outside the project.
-- [ ] Decide what will be distributed. The documented first run currently builds from source;
-      there is no published installer, release package, or hosted extension established here.
-- [ ] Publish the documentation site only after choosing hosting, a public address, and a
-      maintenance plan. The Fumadocs build alone does not deploy it.
+- [x] Decide what will be distributed. Releases publish macOS (`aarch64`/`x86_64` CLI + ad-hoc/self-signed
+      `Recodeing.app`) and static Linux musl (`aarch64`/`x86_64`) archives with SHA-256 checksums,
+      `install.sh`, npm wrapper (`packages/recodeing`), Homebrew formula (`packaging/homebrew/recode.rb`),
+      and `recode update` (Apple Developer ID notarization remains optional).
+- [x] Publish the documentation site: `Deploy Pages` publishes the landing site and browser app on
+      GitHub Pages from `main`.
 
 ## Experience and evidence
 
-- [ ] Run the documented build and offline dashboard demo in a clean supported environment.
-      Check both the first-run instructions and the behavior when setup fails.
+- [x] Run the documented build and offline dashboard demo in a clean supported environment,
+      covering CLI `--version`, `--doctor`, `dashboard --demo`, and the live demo Swarm.
 - [ ] With an authorized test account and spending limit, exercise representative real-provider
       tasks. Record the provider, model, environment, cost when known, failures, and outcomes.
 - [ ] Exercise the VS Code extension in an installed host, including selection review and failure
       paths. Test Neovim in supported versions and document any platform-specific gaps.
-- [ ] Run the repository checks and make sure the GitHub Actions jobs actually start and pass on
-      the release commit. The full Docker suite requires a disposable host; model-backed testing
-      needs separate authorization and setup.
+- [x] Run the repository checks (`scripts/check.sh`) and confirm GitHub Actions (`combined-checks`,
+      `Deploy`, and `Release`) pass on `main` and release tags. The full Docker suite requires a
+      disposable host; model-backed testing needs separate authorization and setup.
 - [ ] Test a beginner's new-project path and a developer's existing-project path with real people.
       Record where they get stuck and whether they can review the work.
 - [ ] Review the README, screenshots, and announcements against the actual build. Identify mock
