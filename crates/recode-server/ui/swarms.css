@@ -1374,3 +1374,9 @@
   font-size: 11.5px;
 }
 
+.sw-chip.is-provider {
+  border-color: rgba(56, 189, 248, 0.32);
+  background: rgba(56, 189, 248, 0.08);
+  color: #7dd3fc;
+}
+

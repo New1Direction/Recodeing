@@ -175,7 +175,8 @@ fn request_body(request: &ModelRequest) -> Result<Value, LlmError> {
             Effort::None | Effort::Minimal => "MINIMAL",
             Effort::Low => "LOW",
             Effort::Medium => "MEDIUM",
-            Effort::High | Effort::Xhigh | Effort::Max => "HIGH",
+            Effort::High => "HIGH",
+            Effort::Xhigh | Effort::Max => "XHIGH",
         };
         thinking_config.insert("thinkingLevel".into(), json!(level));
     }
@@ -674,6 +675,35 @@ mod tests {
             legacy_body["generationConfig"]
                 .get("thinkingConfig")
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn gemini_4_neon_emits_xhigh_while_carbon_clamps_to_high() {
+        let mut neon = ModelRequest::simple(
+            "gemini-4-neon",
+            Channel::Main,
+            "be crisp",
+            vec![Message::user("hi")],
+        );
+        neon.effort = Some(Effort::Xhigh);
+        let neon_body = request_body(&neon).unwrap();
+        assert_eq!(
+            neon_body["generationConfig"]["thinkingConfig"]["thinkingLevel"],
+            json!("XHIGH")
+        );
+
+        let mut carbon = ModelRequest::simple(
+            "gemini-4-carbon",
+            Channel::Main,
+            "be crisp",
+            vec![Message::user("hi")],
+        );
+        carbon.effort = Some(Effort::Xhigh);
+        let carbon_body = request_body(&carbon).unwrap();
+        assert_eq!(
+            carbon_body["generationConfig"]["thinkingConfig"]["thinkingLevel"],
+            json!("HIGH")
         );
     }
 }

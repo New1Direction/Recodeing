@@ -565,6 +565,38 @@ fn current_routing_model(state: &Shared) -> (Option<String>, String) {
     )
 }
 
+fn infer_provider_from_model(model: &str) -> Option<&'static str> {
+    let lower = model.trim().to_ascii_lowercase();
+    if lower.starts_with("gemini-") {
+        Some("gemini")
+    } else if lower.starts_with("claude-") {
+        Some("anthropic")
+    } else if lower.starts_with("gpt-") {
+        Some("openai")
+    } else {
+        None
+    }
+}
+
+fn resolve_model_provider(
+    state: &Shared,
+    explicit_provider: Option<&str>,
+    model: &str,
+    default_provider: Option<String>,
+) -> Option<String> {
+    if let Some(p) = explicit_provider.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(p.to_string());
+    }
+    let live = crate::providers_api::live_available_models(state);
+    if let Some(found) = live.iter().find(|m| m.model == model || m.label == model) {
+        return Some(found.provider.clone());
+    }
+    if let Some(inferred) = infer_provider_from_model(model) {
+        return Some(inferred.to_string());
+    }
+    default_provider
+}
+
 fn build_demo_swarm(project: &Path, provider: Option<String>, model: String) -> SwarmRecord {
     let now = now_ms();
     let t0 = now.saturating_sub(14 * 60 * 1000);
@@ -1010,11 +1042,27 @@ impl SwarmManager {
         title: Option<&str>,
         goal: &str,
         demo: bool,
+        coordinator_provider: Option<&str>,
+        coordinator_model: Option<&str>,
     ) -> Result<SwarmRecord, String> {
         let data_dir = state.resolve_dirs().map(|d| d.data);
         self.ensure_loaded(data_dir.as_deref());
         let project = state.current_project();
-        let (provider, model) = current_routing_model(state);
+        let (default_provider, default_model) = current_routing_model(state);
+        let model = coordinator_model
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or(default_model);
+        let provider = if coordinator_model.is_some_and(|s| !s.trim().is_empty()) {
+            resolve_model_provider(state, coordinator_provider, &model, default_provider)
+        } else {
+            coordinator_provider
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or(default_provider)
+        };
 
         let record = if demo {
             let mut demo_rec = build_demo_swarm(&project, provider, model);
@@ -1126,9 +1174,7 @@ impl SwarmManager {
                 Ok(json!({ "ok": true, "swarm": record }))
             }
             "models" => {
-                let mut models: Vec<Value> = state
-                    .config
-                    .available_models
+                let mut models: Vec<Value> = crate::providers_api::live_available_models(state)
                     .iter()
                     .map(|m| json!({ "provider": m.provider, "model": m.model, "label": m.label }))
                     .collect();
@@ -1255,21 +1301,9 @@ impl SwarmManager {
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .unwrap_or(default_model);
-        let chosen_provider = payload
-            .get("provider")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .or_else(|| {
-                state
-                    .config
-                    .available_models
-                    .iter()
-                    .find(|m| m.model == chosen_model || m.label == chosen_model)
-                    .map(|m| m.provider.clone())
-            })
-            .or(default_provider);
+        let explicit_provider = payload.get("provider").and_then(Value::as_str);
+        let chosen_provider =
+            resolve_model_provider(state, explicit_provider, &chosen_model, default_provider);
 
         let data_dir = state.resolve_dirs().map(|d| d.data);
         let project = state.current_project();
@@ -1533,20 +1567,12 @@ impl SwarmManager {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or("coordinator");
-        let explicit_provider = payload
-            .get("provider")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .or_else(|| {
-                state
-                    .config
-                    .available_models
-                    .iter()
-                    .find(|m| m.model == model || m.label == model)
-                    .map(|m| m.provider.clone())
-            });
+        let explicit_provider = resolve_model_provider(
+            state,
+            payload.get("provider").and_then(Value::as_str),
+            model,
+            None,
+        );
         let resume = payload
             .get("resume")
             .and_then(Value::as_bool)
@@ -3121,7 +3147,7 @@ mod tests {
 
         let manager = state.swarm_manager.clone();
         let rec = manager
-            .create_swarm(&state, None, "Worktree merge test", false)
+            .create_swarm(&state, None, "Worktree merge test", false, None, None)
             .unwrap();
         let (wt_path, branch) = create_worker_worktree(&project, &dirs.data, &rec.id, "builder")
             .await
@@ -3163,5 +3189,74 @@ mod tests {
             "shipped\n"
         );
         remove_worker_worktree(&project, &wt_path).await;
+    }
+
+    #[tokio::test]
+    async fn cross_provider_swarm_assigns_and_switches_opus_and_gemini_neon() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut shared = Arc::try_unwrap(crate::tests::test_state("mock", None))
+            .ok()
+            .unwrap();
+        let dirs = crate::tests::temp_dirs(&tmp.path().join("recode-home"));
+        fs::create_dir_all(&dirs.data).unwrap();
+        shared.dirs_override = Some(dirs);
+        let state = Arc::new(shared);
+
+        let manager = state.swarm_manager.clone();
+        let rec = manager
+            .create_swarm(
+                &state,
+                Some("Frontier Dual-Model Swarm"),
+                "Architect with Opus 5.5 and verify with Gemini 4 Neon",
+                false,
+                Some("anthropic"),
+                Some("claude-opus-5-5"),
+            )
+            .unwrap();
+        assert_eq!(rec.members[0].provider.as_deref(), Some("anthropic"));
+        assert_eq!(rec.members[0].model, "claude-opus-5-5");
+
+        // Adding a Gemini 4 Neon worker without explicit `provider` must infer `gemini`,
+        // not inherit `anthropic` from the coordinator.
+        let added = manager
+            .handle_action(
+                &state,
+                &rec.id,
+                &json!({
+                    "action": "add",
+                    "name": "neon-worker",
+                    "role": "Verifier",
+                    "model": "gemini-4-neon",
+                    "brief": "Run cross-model audit"
+                }),
+            )
+            .await
+            .unwrap();
+        let worker = added["swarm"]["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["name"] == "neon-worker")
+            .unwrap();
+        assert_eq!(worker["provider"], "gemini");
+        assert_eq!(worker["model"], "gemini-4-neon");
+
+        // Switching the coordinator or another waiting member updates both provider & model.
+        let switched = manager
+            .handle_action(
+                &state,
+                &rec.id,
+                &json!({
+                    "action": "model",
+                    "name": "coordinator",
+                    "model": "gemini-4-neon",
+                    "reason": "Cross-provider handoff"
+                }),
+            )
+            .await
+            .unwrap();
+        let coord = &switched["swarm"]["members"][0];
+        assert_eq!(coord["provider"], "gemini");
+        assert_eq!(coord["model"], "gemini-4-neon");
     }
 }

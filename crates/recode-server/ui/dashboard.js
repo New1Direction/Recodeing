@@ -139,6 +139,8 @@ const ui = Object.fromEntries(
     "orch-lead-select",
     "orch-sub-select",
     "orch-models-apply",
+    "pair-opus-neon",
+    "pair-neon-opus",
     "providers-list",
     "custom-model-form",
     "custom-model-provider",
@@ -4056,6 +4058,12 @@ for (const id of ["orch-lead-select", "orch-sub-select"]) {
     pendingAction = applyOrchestratorModels();
   });
 }
+ui["pair-opus-neon"]?.addEventListener("click", () => {
+  pendingAction = applyFrontierPairing("opus-neon");
+});
+ui["pair-neon-opus"]?.addEventListener("click", () => {
+  pendingAction = applyFrontierPairing("neon-opus");
+});
 globalThis.RecodeModelsPanel?.init({
   list: ui["providers-list"],
   apiHeaders,
@@ -4473,6 +4481,7 @@ function openModelsModal() {
   }
   setModelsFeedback("");
   void loadProviders(false);
+  void loadOrchestratorConfig();
   void loadWorkspaces();
   void refreshWebGpuAndWasmUi();
   globalThis.RecodeModelsPanel?.opened();
@@ -4565,6 +4574,22 @@ function renderProvidersModal(data) {
   );
   syncEscalationSelect(data.models, orchConfigState?.verification);
   syncArenaMixSelects(data.models);
+
+  const isOpus = (prov, mod) =>
+    Boolean(mod) &&
+    ((prov === "anthropic" && mod === "claude-opus-5-5") ||
+      (prov === "claude-agent" && (mod === "opus" || mod === "claude-opus-5-5")) ||
+      String(mod).includes("opus-5-5"));
+  const isNeon = (prov, mod) =>
+    Boolean(mod) && (prov === "gemini" || String(mod).includes("gemini-4-neon")) && mod === "gemini-4-neon";
+  const opusNeonActive =
+    isOpus(data.orchestrator_provider, data.orchestrator_model) &&
+    isNeon(data.subagent_provider, data.subagent_model);
+  const neonOpusActive =
+    isNeon(data.orchestrator_provider, data.orchestrator_model) &&
+    isOpus(data.subagent_provider, data.subagent_model);
+  ui["pair-opus-neon"]?.classList.toggle("is-active", opusNeonActive);
+  ui["pair-neon-opus"]?.classList.toggle("is-active", neonOpusActive);
 
   globalThis.RecodeModelsPanel?.render(data.providers, {
     chatgptModelsError: data.chatgpt_models_error,
@@ -4764,6 +4789,117 @@ async function applyOrchestratorModels() {
     );
   } catch {
     setModelsFeedback("Network error while saving model routing.", "error");
+  } finally {
+    pendingAction = null;
+  }
+}
+
+function findFrontierPairingChoices(models) {
+  const list = Array.isArray(models) ? models : [];
+  const opus =
+    list.find((m) => m.connected && m.provider === "anthropic" && m.model === "claude-opus-5-5") ||
+    list.find(
+      (m) =>
+        m.connected &&
+        m.provider === "claude-agent" &&
+        (m.model === "opus" || m.model === "claude-opus-5-5"),
+    ) ||
+    list.find((m) => (m.connected || m.custom) && String(m.model || "").includes("opus-5-5")) ||
+    null;
+  const neon =
+    list.find((m) => m.connected && m.provider === "gemini" && m.model === "gemini-4-neon") ||
+    list.find((m) => (m.connected || m.custom) && m.model === "gemini-4-neon") ||
+    null;
+  return { opus, neon };
+}
+
+async function applyFrontierPairing(direction) {
+  if (!providersState) {
+    await loadProviders(false);
+  }
+  const { opus, neon } = findFrontierPairingChoices(providersState?.models);
+  if (!opus || !neon) {
+    const missing = [];
+    if (!opus) missing.push("Claude (or Claude plan)");
+    if (!neon) missing.push("Gemini");
+    setModelsFeedback(
+      `Connect ${missing.join(" and ")} below to activate Opus 5.5 + Gemini 4 Neon.`,
+      "error",
+    );
+    pendingAction = null;
+    return;
+  }
+
+  const lead = direction === "neon-opus" ? neon : opus;
+  const partner = direction === "neon-opus" ? opus : neon;
+
+  try {
+    setModelsFeedback(`Activating ${lead.model} + ${partner.model}…`);
+    const modelsRes = await fetch("/api/orchestrator/models", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({
+        provider: lead.provider,
+        model: lead.model,
+        subagent_provider: partner.provider,
+        subagent_model: partner.model,
+      }),
+    });
+    const modelsData = await modelsRes.json().catch(() => ({}));
+    if (!modelsRes.ok) {
+      setModelsFeedback(
+        modelsData.message || `Could not apply pairing (${modelsRes.status}).`,
+        "error",
+      );
+      return;
+    }
+
+    const v = orchConfigState?.verification || {};
+    const d = orchConfigState?.decider || {};
+    const cfgRes = await fetch("/api/orchestrator/config", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({
+        decider_url: d.url ?? (ui["decider-url-input"]?.value?.trim() || null),
+        decider_threshold: Number(d.threshold ?? ui["decider-threshold-input"]?.value ?? 0.75),
+        verify_command: v.command ?? (ui["verify-cmd-input"]?.value?.trim() || null),
+        verify_max_retries: Number(v.max_retries ?? ui["verify-retries-select"]?.value ?? 2),
+        verify_in_sandbox: Boolean(v.use_sandbox ?? ui["verify-sandbox-toggle"]?.checked),
+        escalation_provider: partner.provider,
+        escalation_model: partner.model,
+        external_cli_worker:
+          orchConfigState?.external_cli_worker ?? (ui["cli-worker-select"]?.value || null),
+      }),
+    });
+    if (cfgRes.ok) {
+      const cfgData = await cfgRes.json().catch(() => null);
+      if (cfgData) renderOrchestratorConfig(cfgData);
+    }
+
+    renderProvidersModal(modelsData);
+    const merged = mergeAvailableModels(availableModels, modelsData.available_models);
+    if (merged.length > 0) {
+      syncModelSwitcher(lead.provider, lead.model, merged);
+    }
+    if (ui.model) {
+      ui.model.textContent = safe(`${lead.provider} / ${lead.model}`);
+    }
+    if (sessionMode === "live") {
+      ended = false;
+      finishing = false;
+      active = false;
+      firstSent = false;
+      setStatus("Ready", `Using ${lead.model} + ${partner.model}`);
+      controls();
+    }
+    setModelsFeedback(
+      `SOTA pairing active: ${lead.model} (lead) + ${partner.model} (helpers & escalation).`,
+      "ok",
+    );
+  } catch {
+    setModelsFeedback("Network error while activating SOTA pairing.", "error");
   } finally {
     pendingAction = null;
   }

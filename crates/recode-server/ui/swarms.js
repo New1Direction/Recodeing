@@ -22,6 +22,72 @@
     ["#c084fc", "#3b0764", "#e9d5ff"],
   ];
 
+  const PROVIDER_TAG_LABELS = {
+    anthropic: "Claude",
+    "claude-agent": "Claude plan",
+    gemini: "Gemini",
+    openai: "OpenAI",
+    chatgpt: "ChatGPT",
+    openrouter: "OpenRouter",
+    local: "Local",
+  };
+
+  function encodeProviderModel(provider, model) {
+    const cleanModel = String(model || "").trim();
+    const cleanProvider = String(provider || "").trim();
+    return cleanProvider ? `${cleanProvider}::${cleanModel}` : cleanModel;
+  }
+
+  function parseProviderModel(raw) {
+    const str = String(raw || "").trim();
+    const idx = str.indexOf("::");
+    if (idx === -1) return { provider: null, model: str };
+    const provider = str.slice(0, idx).trim() || null;
+    const model = str.slice(idx + 2).trim();
+    return { provider, model };
+  }
+
+  function formatMemberModelBadge(member, hasMixedProviders) {
+    const model = String(member?.model || "").trim() || "default";
+    const prov = String(member?.provider || "").trim();
+    if (hasMixedProviders && prov) {
+      return `${PROVIDER_TAG_LABELS[prov] || prov} · ${model}`;
+    }
+    return model;
+  }
+
+  function detectFrontierPair(availableModels) {
+    const list = Array.isArray(availableModels) ? availableModels : [];
+    const opus =
+      list.find((m) => m.provider === "anthropic" && m.model === "claude-opus-5-5") ||
+      list.find(
+        (m) =>
+          m.provider === "claude-agent" &&
+          (m.model === "opus" || m.model === "claude-opus-5-5"),
+      ) ||
+      list.find((m) => String(m.model || "").includes("opus-5-5")) ||
+      null;
+    const neon =
+      list.find((m) => m.provider === "gemini" && m.model === "gemini-4-neon") ||
+      list.find((m) => String(m.model || "").includes("gemini-4-neon")) ||
+      null;
+    return opus && neon ? { opus, neon } : null;
+  }
+
+  function formatSwarmModelOption(optDef, multiProvider) {
+    const base = optDef.label || optDef.model || "";
+    if (!multiProvider || !optDef.provider) return base;
+    const shortProv = PROVIDER_TAG_LABELS[optDef.provider] || optDef.provider;
+    const lower = base.toLowerCase();
+    if (
+      lower.includes(optDef.provider.toLowerCase()) ||
+      lower.includes(shortProv.toLowerCase())
+    ) {
+      return base;
+    }
+    return `${shortProv} · ${base}`;
+  }
+
   function formatDuration(ms) {
     if (!Number.isFinite(ms) || ms < 0) return "0m";
     const totalSecs = Math.floor(ms / 1000);
@@ -152,6 +218,9 @@
         reconstructGraphAtStep,
         aggregateMentions,
         avatarPalette,
+        encodeProviderModel,
+        parseProviderModel,
+        detectFrontierPair,
       };
     }
     return;
@@ -548,8 +617,17 @@
     await refresh(false);
   }
 
-  async function createSwarm({ title, goal, demo }) {
-    const data = await api("POST", "/api/swarms", { title, goal, demo: Boolean(demo) });
+  async function createSwarm({
+    title,
+    goal,
+    demo,
+    coordinatorProvider,
+    coordinatorModel,
+  }) {
+    const payload = { title, goal, demo: Boolean(demo) };
+    if (coordinatorProvider) payload.coordinator_provider = coordinatorProvider;
+    if (coordinatorModel) payload.coordinator_model = coordinatorModel;
+    const data = await api("POST", "/api/swarms", payload);
     s.activeId = data.swarm?.id || null;
     s.detail = data;
     s.timelineStep = null;
@@ -1068,7 +1146,8 @@
       body.appendChild(gCard);
     }
 
-    // 5. The Team Spotlight + Avatar Strip
+    const hasMixedProviders =
+      new Set(members.map((m) => m.provider).filter(Boolean)).size > 1;
     body.appendChild(el("div", "sw-section-title", "The Team"));
     const spotMember =
       members.find((m) => m.name === s.spotlightName) || members[0] || null;
@@ -1080,7 +1159,13 @@
       const nameWrap = el("div", "sw-member-name-line");
       nameWrap.appendChild(el("span", "sw-spotlight-name", `@${spotMember.name}`));
       nameWrap.appendChild(el("span", "sw-chip", spotMember.role || "Worker"));
-      nameWrap.appendChild(el("span", "sw-chip", spotMember.model));
+      nameWrap.appendChild(
+        el(
+          "span",
+          spotMember.provider ? "sw-chip is-provider" : "sw-chip",
+          formatMemberModelBadge(spotMember, hasMixedProviders || Boolean(spotMember.provider)),
+        ),
+      );
       spotHead.appendChild(nameWrap);
 
       const spotBtns = el("div", "sw-actions-row");
@@ -1334,36 +1419,50 @@
 
         const acts = el("div", "sw-member-actions");
         if (s.availableModels.length > 0 && m.state !== "killed") {
+          const multiProvider =
+            new Set(s.availableModels.map((o) => o.provider).filter(Boolean)).size > 1;
           const sel = el("select", "sw-model-select");
           sel.disabled = m.state === "working" && m.name !== "coordinator";
           sel.setAttribute("aria-label", `Model for ${m.name}`);
           let found = false;
           for (const optDef of s.availableModels) {
-            const opt = el("option", "", optDef.label || optDef.model);
-            opt.value = optDef.model;
-            if (optDef.model === m.model) {
+            const opt = el("option", "", formatSwarmModelOption(optDef, multiProvider));
+            opt.value = encodeProviderModel(optDef.provider, optDef.model);
+            const providerMatch =
+              !m.provider || !optDef.provider || optDef.provider === m.provider;
+            if (optDef.model === m.model && providerMatch && !found) {
               opt.selected = true;
               found = true;
             }
             sel.appendChild(opt);
           }
           if (!found && m.model) {
-            const curOpt = el("option", "", m.model);
-            curOpt.value = m.model;
+            const curLabel = formatMemberModelBadge(m, Boolean(m.provider));
+            const curOpt = el("option", "", curLabel);
+            curOpt.value = encodeProviderModel(m.provider, m.model);
             curOpt.selected = true;
             sel.prepend(curOpt);
           }
           sel.addEventListener("change", () => {
-            void sendAction({
+            const parsed = parseProviderModel(sel.value);
+            const actionPayload = {
               action: "model",
               name: m.name,
-              model: sel.value,
+              model: parsed.model,
               reason: "Switched in Members view",
-            });
+            };
+            if (parsed.provider) actionPayload.provider = parsed.provider;
+            void sendAction(actionPayload);
           });
           acts.appendChild(sel);
         } else {
-          acts.appendChild(el("span", "sw-chip", m.model));
+          acts.appendChild(
+            el(
+              "span",
+              m.provider ? "sw-chip is-provider" : "sw-chip",
+              formatMemberModelBadge(m, Boolean(m.provider)),
+            ),
+          );
         }
 
         acts.appendChild(
@@ -1932,7 +2031,13 @@
     const titleWrap = el("div", "sw-member-name-line");
     titleWrap.appendChild(createAvatarSvg(member, 28));
     titleWrap.appendChild(el("strong", "", `@${member.name}`));
-    titleWrap.appendChild(el("span", "sw-chip", member.model));
+    titleWrap.appendChild(
+      el(
+        "span",
+        member.provider ? "sw-chip is-provider" : "sw-chip",
+        formatMemberModelBadge(member, Boolean(member.provider)),
+      ),
+    );
     head.appendChild(titleWrap);
     head.appendChild(
       btn("Close", "quiet tiny", () => {
@@ -2085,12 +2190,51 @@
       fGoal.appendChild(inGoal);
       card.appendChild(fGoal);
 
+      const pair = detectFrontierPair(s.availableModels);
+      let selPairing = null;
+      if (pair) {
+        const fPair = el("div", "sw-field");
+        fPair.appendChild(el("label", "", "Team pairing (Coordinator + Workers)"));
+        selPairing = el("select", "");
+        const optCurrent = el("option", "", "Use current active model");
+        optCurrent.value = "";
+        selPairing.appendChild(optCurrent);
+
+        const optOpusNeon = el(
+          "option",
+          "",
+          "SOTA: Opus 5.5 lead + Gemini 4 Neon workers",
+        );
+        optOpusNeon.value = encodeProviderModel(pair.opus.provider, pair.opus.model);
+        selPairing.appendChild(optOpusNeon);
+
+        const optNeonOpus = el(
+          "option",
+          "",
+          "Gemini 4 Neon lead + Opus 5.5 workers",
+        );
+        optNeonOpus.value = encodeProviderModel(pair.neon.provider, pair.neon.model);
+        selPairing.appendChild(optNeonOpus);
+
+        fPair.appendChild(selPairing);
+        card.appendChild(fPair);
+      }
+
       const foot = el("div", "sw-modal-foot");
       foot.appendChild(btn("Cancel", "quiet tiny", () => { s.modal = null; render(); }));
       foot.appendChild(
         btn("Create Swarm", "primary tiny", async () => {
           try {
-            await createSwarm({ title: inTitle.value.trim(), goal: inGoal.value.trim(), demo: false });
+            const chosenCoord = selPairing?.value
+              ? parseProviderModel(selPairing.value)
+              : { provider: null, model: null };
+            await createSwarm({
+              title: inTitle.value.trim(),
+              goal: inGoal.value.trim(),
+              demo: false,
+              coordinatorProvider: chosenCoord.provider,
+              coordinatorModel: chosenCoord.model,
+            });
           } catch (err) {
             errEl.textContent = err.message;
           }
@@ -2140,9 +2284,11 @@
       if (s.availableModels.length === 0) {
         selModel.appendChild(el("option", "", "default"));
       } else {
+        const multiProvider =
+          new Set(s.availableModels.map((o) => o.provider).filter(Boolean)).size > 1;
         for (const optDef of s.availableModels) {
-          const o = el("option", "", optDef.label || optDef.model);
-          o.value = optDef.model;
+          const o = el("option", "", formatSwarmModelOption(optDef, multiProvider));
+          o.value = encodeProviderModel(optDef.provider, optDef.model);
           selModel.appendChild(o);
         }
       }
@@ -2177,14 +2323,16 @@
       foot.appendChild(
         btn("Spawn Worker", "primary tiny", async () => {
           try {
+            const parsedModel = parseProviderModel(selModel.value);
             const addPayload = {
               action: "add",
               name: inName.value.trim(),
               role: inRole.value.trim() || "Worker",
               workspace: selWs.value,
-              model: selModel.value,
+              model: parsedModel.model,
               brief: inBrief.value.trim(),
             };
+            if (parsedModel.provider) addPayload.provider = parsedModel.provider;
             if (selFork.value) addPayload.fork = selFork.value;
             await sendAction(addPayload);
             s.modal = null;
@@ -2263,6 +2411,10 @@
     if (data.swarm && typeof s.onSwarmUpdate === "function") {
       s.onSwarmUpdate(data.swarm, data.metrics || {}, true);
     }
+    const pair = detectFrontierPair(data.available_models || s.availableModels);
+    const frontierHint = pair
+      ? `\nBoth Claude Opus 5.5 (\`${pair.opus.provider}\` / \`${pair.opus.model}\`) and Gemini 4 Neon (\`${pair.neon.provider}\` / \`${pair.neon.model}\`) are connected: call \`action: "models"\` and pair Opus 5.5 (architecture, complex edits, final synthesis) with Gemini 4 Neon (high-throughput parallel implementation & deep verification) by passing explicit \`provider\` and \`model\` in \`action: "add"\`.`
+      : "";
     return {
       swarmId,
       coordinatorPrompt:
@@ -2270,7 +2422,7 @@
         `Goal: ${cleanGoal}\n\n` +
         `Use the built-in \`swarm\` tool now to orchestrate specialist workers:\n` +
         `1. Set a clear short \`title\` and define task \`groups\` via \`action: "tasks"\`.\n` +
-        `2. Add 2–4 focused workers via \`action: "add"\` with clear ownership briefs and \`workspace: "share"\` when editing in parallel.\n` +
+        `2. Add 2–4 focused workers via \`action: "add"\` with clear ownership briefs and \`workspace: "share"\` when editing in parallel.${frontierHint}\n` +
         `3. Call \`action: "wait"\` to wake as workers post updates or finish with \`[DONE]\`, review their results, update tasks, and summarize clearly for the user.`,
     };
   }
@@ -2313,5 +2465,8 @@
     reconstructGraphAtStep,
     aggregateMentions,
     avatarPalette,
+    encodeProviderModel,
+    parseProviderModel,
+    detectFrontierPair,
   };
 })();

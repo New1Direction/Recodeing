@@ -82,3 +82,35 @@ test("aggregateMentions counts pair weights and waiting status", () => {
   assert.equal(edge.count, 2);
   assert.equal(edge.waiting, true);
 });
+
+test("cross-provider model encoding and Opus 5.5 + Gemini 4 Neon detection", () => {
+  assert.equal(swarms.encodeProviderModel("gemini", "gemini-4-neon"), "gemini::gemini-4-neon");
+  assert.deepEqual(swarms.parseProviderModel("gemini::gemini-4-neon"), {
+    provider: "gemini",
+    model: "gemini-4-neon",
+  });
+  assert.deepEqual(swarms.parseProviderModel("claude-opus-5-5"), {
+    provider: null,
+    model: "claude-opus-5-5",
+  });
+
+  const pair = swarms.detectFrontierPair([
+    { provider: "claude-agent", model: "opus", label: "Claude Opus" },
+    { provider: "gemini", model: "gemini-4-neon", label: "Gemini 4 Neon" },
+  ]);
+  assert.equal(pair.opus.provider, "claude-agent");
+  assert.equal(pair.neon.model, "gemini-4-neon");
+
+  const apiPair = swarms.detectFrontierPair([
+    { provider: "claude-agent", model: "opus", label: "Claude Opus" },
+    { provider: "anthropic", model: "claude-opus-5-5", label: "Claude Opus 5.5" },
+    { provider: "gemini", model: "gemini-4-neon", label: "Gemini 4 Neon" },
+  ]);
+  assert.equal(apiPair.opus.provider, "anthropic");
+  assert.equal(apiPair.opus.model, "claude-opus-5-5");
+
+  assert.equal(
+    swarms.detectFrontierPair([{ provider: "anthropic", model: "claude-opus-5-5" }]),
+    null,
+  );
+});

@@ -86,6 +86,7 @@ fn valid_provider_id(raw: &str) -> Option<&'static str> {
         "chatgpt" => Some("chatgpt"),
         "openai" => Some("openai"),
         "openrouter" => Some("openrouter"),
+        "gemini" | "google" => Some("gemini"),
         "local" => Some("local"),
         _ => None,
     }
@@ -684,4 +685,17 @@ pub(crate) async fn apply_protein_harness_params(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_provider_id;
+
+    #[test]
+    fn valid_provider_id_accepts_gemini_and_google_alias() {
+        assert_eq!(valid_provider_id("gemini"), Some("gemini"));
+        assert_eq!(valid_provider_id("google"), Some("gemini"));
+        assert_eq!(valid_provider_id("anthropic"), Some("anthropic"));
+        assert_eq!(valid_provider_id("claude-agent"), Some("claude-agent"));
+    }
 }

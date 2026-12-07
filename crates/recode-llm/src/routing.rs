@@ -159,15 +159,13 @@ static OPENAI_TABLE: Table = Table {
 static GOOGLE_TABLE: Table = Table {
     // Cheapest tool-capable model: $0.30 in, $2.50 out.
     clean: row("gemini-3.5-flash-lite", Effort::Medium),
-    // Google's default frontier model, at its default thinking level.
-    warm: row("gemini-4-argon", Effort::Medium),
-    // The flagship (same price as Argon, thinks more per turn). Gemini 4 has three levels, so
-    // hot and overdrive are medium and high.
-    hot: row("gemini-4-carbon", Effort::Medium),
-    overdrive: row("gemini-4-carbon", Effort::High),
+    // Gemini 4 Neon at medium/high/xhigh gives the flagship coding & reasoning ladder.
+    warm: row("gemini-4-neon", Effort::Medium),
+    hot: row("gemini-4-neon", Effort::High),
+    overdrive: row("gemini-4-neon", Effort::Xhigh),
     // Google's own pick for a fast general agent.
     bounce: row("gemini-3.8-flash", Effort::Medium),
-    ear: row("gemini-4-carbon", Effort::High),
+    ear: row("gemini-4-neon", Effort::High),
     needle: row("gemini-3.5-flash-lite", Effort::Low),
     scope: row("gemini-3.8-flash", Effort::Medium),
     aside: row("gemini-3.5-flash-lite", Effort::Low),
@@ -1101,7 +1099,7 @@ mod tests {
         );
         assert_eq!(
             route(&google.for_gain(Gain::Overdrive).unwrap()),
-            ("google/gemini-4-carbon".into(), Some(Effort::High))
+            ("google/gemini-4-neon".into(), Some(Effort::Xhigh))
         );
         assert_eq!(
             google.for_gain(Gain::Hot).unwrap().provider.family(),

@@ -23,6 +23,10 @@ struct CreateSwarmRequest {
     goal: Option<String>,
     #[serde(default)]
     demo: Option<bool>,
+    #[serde(default)]
+    coordinator_provider: Option<String>,
+    #[serde(default)]
+    coordinator_model: Option<String>,
 }
 
 fn swarm_with_metrics(state: &Shared, record: &SwarmRecord) -> Value {
@@ -33,9 +37,8 @@ fn swarm_with_metrics(state: &Shared, record: &SwarmRecord) -> Value {
         .filter(|m| matches!(m.state, crate::swarm_runtime::MemberState::Working))
         .count();
     let duration_ms = now_ms().saturating_sub(record.created_at_ms);
-    let mut models: Vec<Value> = state
-        .config
-        .available_models
+    let live_models = crate::providers_api::live_available_models(state);
+    let mut models: Vec<Value> = live_models
         .iter()
         .map(|m| json!({ "provider": m.provider, "model": m.model, "label": m.label }))
         .collect();
@@ -66,9 +69,7 @@ pub(crate) async fn list_swarms(State(state): State<Arc<Shared>>, headers: Heade
         return status_response(&state, StatusCode::FORBIDDEN);
     }
     let (active_id, swarms) = state.swarm_manager.list_summaries(&state);
-    let models: Vec<Value> = state
-        .config
-        .available_models
+    let models: Vec<Value> = crate::providers_api::live_available_models(&state)
         .iter()
         .map(|m| json!({ "provider": m.provider, "model": m.model, "label": m.label }))
         .collect();
@@ -116,10 +117,14 @@ pub(crate) async fn create_swarm(
     };
     let goal = req.goal.as_deref().unwrap_or("");
     let demo = req.demo.unwrap_or(false);
-    match state
-        .swarm_manager
-        .create_swarm(&state, req.title.as_deref(), goal, demo)
-    {
+    match state.swarm_manager.create_swarm(
+        &state,
+        req.title.as_deref(),
+        goal,
+        demo,
+        req.coordinator_provider.as_deref(),
+        req.coordinator_model.as_deref(),
+    ) {
         Ok(record) => json_response(&state, StatusCode::OK, swarm_with_metrics(&state, &record)),
         Err(err) => json_response(&state, StatusCode::BAD_REQUEST, json!({ "error": err })),
     }
@@ -189,7 +194,7 @@ pub(crate) async fn swarm_action(
             .unwrap_or("Coordinator Swarm");
         match state
             .swarm_manager
-            .create_swarm(&state, init_title, init_goal, false)
+            .create_swarm(&state, init_title, init_goal, false, None, None)
         {
             Ok(rec) => rec.id,
             Err(err) => {

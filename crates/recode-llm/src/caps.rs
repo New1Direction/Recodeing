@@ -437,6 +437,13 @@ pub const MODELS: &[ModelInfo] = &[
     image("gpt-image-2.5-flare", Vendor::OpenAi, None, None),
     // ---- Google
     gemini(
+        "gemini-4-neon",
+        LOW_TO_XHIGH,
+        price(3_000_000, 15_000_000, 150_000, 3_000_000),
+        None,
+        None,
+    ),
+    gemini(
         "gemini-4-carbon",
         LOW_TO_HIGH,
         price(2_000_000, 10_000_000, 100_000, 2_000_000),
@@ -814,5 +821,27 @@ mod tests {
             Some(Effort::None)
         );
         assert_eq!(clamp_effort(Effort::High, &[]), None);
+    }
+
+    #[test]
+    fn gemini_4_neon_supports_xhigh_and_pricing() {
+        let neon = lookup("gemini-4-neon").expect("gemini-4-neon in caps");
+        assert_eq!(
+            clamp_effort(Effort::Xhigh, neon.efforts),
+            Some(Effort::Xhigh)
+        );
+        assert_eq!(
+            cost_micro_usd(
+                "gemini-4-neon",
+                &Usage {
+                    input: Some(1_000_000),
+                    output: Some(1_000_000),
+                    cache_read: Some(1_000_000),
+                    ..Usage::default()
+                },
+                Tempo::Steady,
+            ),
+            Some(18_150_000)
+        );
     }
 }

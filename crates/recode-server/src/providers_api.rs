@@ -154,6 +154,7 @@ fn built_in_catalog() -> Vec<(&'static str, &'static str, &'static str)> {
             "deepseek/deepseek-r1",
             "DeepSeek R1 (OpenRouter)",
         ),
+        ("gemini", "gemini-4-neon", "Gemini 4 Neon"),
         ("gemini", "gemini-4-hydrogen", "Gemini 4 Hydrogen"),
         ("gemini", "gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"),
         ("local", "qwen2.5-coder:14b", "Local Qwen 2.5 Coder 14B"),
@@ -399,6 +400,43 @@ fn available_models_from_roster(
     for item in roster {
         if item.custom || item.connected {
             push(&item.provider, &item.model, &item.label);
+        }
+    }
+    out
+}
+
+/// Live snapshot of switchable models merging currently routed Lead, configured models,
+/// connected providers (lockbox/env/Claude plan), and custom models.
+pub(crate) fn live_available_models(state: &Shared) -> Vec<ModelOption> {
+    let (lead_provider, lead_model) = match state.routing_state.lock() {
+        Ok(guard) => (
+            guard
+                .provider
+                .clone()
+                .or_else(|| state.config.intro.provider.clone()),
+            guard
+                .model
+                .clone()
+                .or_else(|| state.config.intro.model.clone()),
+        ),
+        Err(_) => (
+            state.config.intro.provider.clone(),
+            state.config.intro.model.clone(),
+        ),
+    };
+
+    let snapshot = build_roster_sync(&state.current_project(), state.resolve_dirs().as_ref());
+    let mut out = available_models_from_roster(
+        lead_provider.as_deref(),
+        lead_model.as_deref(),
+        &snapshot.models,
+    );
+    for item in &state.config.available_models {
+        if !out
+            .iter()
+            .any(|existing| existing.provider == item.provider && existing.model == item.model)
+        {
+            out.push(item.clone());
         }
     }
     out
@@ -941,6 +979,7 @@ mod tests {
         assert_eq!(
             gemini,
             [
+                ("gemini-4-neon", "Gemini 4 Neon"),
                 ("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
                 ("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"),
             ]

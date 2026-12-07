@@ -1281,8 +1281,8 @@ async fn run_cli() -> Result<()> {
                     if resolve_credential("ANTHROPIC_API_KEY").is_some()
                         || resolve_credential("ANTHROPIC_AUTH_TOKEN").is_some()
                     {
+                        push_model("anthropic", "claude-opus-5-5");
                         push_model("anthropic", "claude-sonnet-5-5");
-                        push_model("anthropic", "claude-opus-4-6");
                     }
                     if resolve_credential("OPENAI_API_KEY").is_some() {
                         push_model("openai", "gpt-6-sol");
@@ -1292,6 +1292,7 @@ async fn run_cli() -> Result<()> {
                     if resolve_credential("GEMINI_API_KEY").is_some()
                         || resolve_credential("GOOGLE_API_KEY").is_some()
                     {
+                        push_model("gemini", "gemini-4-neon");
                         push_model("gemini", "gemini-4-hydrogen");
                         push_model("gemini", "gemini-3.5-flash-lite");
                     }
