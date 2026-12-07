@@ -20,7 +20,10 @@ struct Plat {
 
 fn rnd() -> String {
     let mut b = [0u8; 3];
-    std::fs::File::open("/dev/urandom").unwrap().read_exact(&mut b).unwrap();
+    std::fs::File::open("/dev/urandom")
+        .unwrap()
+        .read_exact(&mut b)
+        .unwrap();
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
@@ -31,13 +34,27 @@ impl Plat {
         let repo = dir.join("repo");
         std::fs::create_dir_all(&dir).unwrap();
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/project");
-        assert!(Command::new("cp").arg("-a").arg(&fixture).arg(&repo).status().unwrap().success());
+        assert!(
+            Command::new("cp")
+                .arg("-a")
+                .arg(&fixture)
+                .arg(&repo)
+                .status()
+                .unwrap()
+                .success()
+        );
         // Unique tree per test run => unique environment key.
         std::fs::write(repo.join("nonce.txt"), rnd()).unwrap();
         tweak(&repo);
         git(&repo, &["init", "-q"]);
         commit(&repo, "fixture");
-        Plat { home: dir.join("home"), repo, dir, names: vec![], serve: None }
+        Plat {
+            home: dir.join("home"),
+            repo,
+            dir,
+            names: vec![],
+            serve: None,
+        }
     }
 
     fn name(&mut self, base: &str) -> String {
@@ -58,7 +75,12 @@ impl Plat {
 
     fn ok(&self, args: &[&str]) -> String {
         let o = self.run(args);
-        assert!(o.status.success(), "orbd host {args:?}:\n{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        assert!(
+            o.status.success(),
+            "orbd host {args:?}:\n{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        );
         String::from_utf8_lossy(&o.stdout).into_owned()
     }
 
@@ -75,11 +97,17 @@ impl Plat {
     }
 
     fn lines(&self, name: &str, file: &str) -> Vec<String> {
-        self.exec(name, &format!("cat {file} 2>/dev/null || true")).lines().map(str::to_string).collect()
+        self.exec(name, &format!("cat {file} 2>/dev/null || true"))
+            .lines()
+            .map(str::to_string)
+            .collect()
     }
 
     fn container(&self, name: &str) -> String {
-        self.status(name)["host"]["container_id"].as_str().unwrap().to_string()
+        self.status(name)["host"]["container_id"]
+            .as_str()
+            .unwrap()
+            .to_string()
     }
 
     fn state_dir(&self, name: &str) -> PathBuf {
@@ -88,7 +116,14 @@ impl Plat {
 
     fn token(&self, name: &str) -> String {
         let url = self.ok(&["portal-url", name, "web"]);
-        url.lines().next().unwrap().split("orb_token=").nth(1).unwrap().trim().to_string()
+        url.lines()
+            .next()
+            .unwrap()
+            .split("orb_token=")
+            .nth(1)
+            .unwrap()
+            .trim()
+            .to_string()
     }
 
     fn docker(args: &[&str]) -> String {
@@ -97,7 +132,13 @@ impl Plat {
     }
 
     fn task(&self, name: &str, id: i64) -> Value {
-        self.status(name)["orb"]["tasks"].as_array().unwrap().iter().find(|t| t["id"] == id).unwrap().clone()
+        self.status(name)["orb"]["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["id"] == id)
+            .unwrap()
+            .clone()
     }
 
     fn wait(&self, what: &str, secs: u64, mut f: impl FnMut() -> bool) {
@@ -110,9 +151,15 @@ impl Plat {
 
     /// Starts the portal on an ephemeral port; returns that port.
     fn serve(&mut self) -> u16 {
-        let mut child = self.cmd(&["serve", "--bind", "127.0.0.1:0"]).stderr(Stdio::piped()).spawn().unwrap();
+        let mut child = self
+            .cmd(&["serve", "--bind", "127.0.0.1:0"])
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
         let mut line = String::new();
-        std::io::BufReader::new(child.stderr.as_mut().unwrap()).read_line(&mut line).unwrap();
+        std::io::BufReader::new(child.stderr.as_mut().unwrap())
+            .read_line(&mut line)
+            .unwrap();
         let port = line.trim().rsplit(':').next().unwrap().parse().unwrap();
         self.serve = Some(child);
         port
@@ -136,12 +183,31 @@ impl Drop for Plat {
 }
 
 fn git(repo: &Path, args: &[&str]) {
-    assert!(Command::new("git").arg("-C").arg(repo).args(args).status().unwrap().success());
+    assert!(
+        Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(args)
+            .status()
+            .unwrap()
+            .success()
+    );
 }
 
 fn commit(repo: &Path, msg: &str) {
     git(repo, &["add", "-A"]);
-    git(repo, &["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", msg]);
+    git(
+        repo,
+        &[
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-qm",
+            msg,
+        ],
+    );
 }
 
 /// Minimal HTTP/1.0 client: (status, headers+body).
@@ -149,7 +215,14 @@ fn http(port: u16, host: &str, path: &str, headers: &[(&str, &str)]) -> (u16, St
     http_request(port, host, "GET", path, headers, "")
 }
 
-fn http_request(port: u16, host: &str, method: &str, path: &str, headers: &[(&str, &str)], payload: &str) -> (u16, String) {
+fn http_request(
+    port: u16,
+    host: &str,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    payload: &str,
+) -> (u16, String) {
     let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(90))).unwrap();
     let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
@@ -157,14 +230,21 @@ fn http_request(port: u16, host: &str, method: &str, path: &str, headers: &[(&st
         req.push_str(&format!("{k}: {v}\r\n"));
     }
     if !payload.is_empty() {
-        req.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", payload.len()));
+        req.push_str(&format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            payload.len()
+        ));
     }
     req.push_str("\r\n");
     req.push_str(payload);
     s.write_all(req.as_bytes()).unwrap();
     let mut out = String::new();
     let _ = s.read_to_string(&mut out);
-    let code = out.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
+    let code = out
+        .split_whitespace()
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(0);
     (code, out)
 }
 
@@ -176,8 +256,17 @@ fn body(resp: &str) -> &str {
 fn platform_lifecycle_snapshots_portals() {
     let _g = serial();
     let mut p = Plat::new(|_| {});
-    let mut set = p.cmd(&["secret", "set", "TOKEN"]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
-    set.stdin.take().unwrap().write_all(SECRET.as_bytes()).unwrap();
+    let mut set = p
+        .cmd(&["secret", "set", "TOKEN"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    set.stdin
+        .take()
+        .unwrap()
+        .write_all(SECRET.as_bytes())
+        .unwrap();
     assert!(set.wait().unwrap().success());
     assert_eq!(p.ok(&["secret", "list"]).trim(), "ORB_SECRET_TOKEN");
 
@@ -189,87 +278,184 @@ fn platform_lifecycle_snapshots_portals() {
     assert_eq!(st["host"]["state"], "Running");
     assert_eq!(st["orb"]["orb"]["provision_state"], "Provisioned");
     let hooks = st["orb"]["hook_runs"].as_array().unwrap();
-    assert_eq!(hooks.iter().filter(|h| h["kind"] == "setup" && h["status"] == "Succeeded").count(), 1);
+    assert_eq!(
+        hooks
+            .iter()
+            .filter(|h| h["kind"] == "setup" && h["status"] == "Succeeded")
+            .count(),
+        1
+    );
     assert_eq!(p.lines(&a, "prepared/setup-runs.log").len(), 1);
     let resume = p.lines(&a, ".state/resume-runs.log");
     assert_eq!(resume.len(), 1);
-    assert!(resume[0].contains("epoch=1") && resume[0].contains("secret=present"), "{resume:?}");
+    assert!(
+        resume[0].contains("epoch=1") && resume[0].contains("secret=present"),
+        "{resume:?}"
+    );
     let snaps = p.ok(&["snapshots", "list"]);
     assert_eq!(snaps.lines().count(), 1, "{snaps}");
     let snap_image = snaps.split_whitespace().nth(1).unwrap().to_string();
 
     // --- sandbox properties
     let cid = p.container(&a);
-    let hc: Value = serde_json::from_str(&Plat::docker(&["inspect", "-f", "{{json .HostConfig}}", &cid])).unwrap();
+    let hc: Value = serde_json::from_str(&Plat::docker(&[
+        "inspect",
+        "-f",
+        "{{json .HostConfig}}",
+        &cid,
+    ]))
+    .unwrap();
     assert_eq!(hc["Memory"], 1i64 << 30);
     assert_eq!(hc["NanoCpus"], 1_000_000_000i64);
     assert_eq!(hc["PidsLimit"], 512);
     let env = Plat::docker(&["inspect", "-f", "{{json .Config.Env}}", &cid]);
     assert!(!env.contains(SECRET), "secret in container env");
     let procs = p.exec(&a, "ps -eo args");
-    assert!(procs.contains("orbd agent") && procs.contains("orbd --orb /orb/state up") && procs.contains("worker.ts") && procs.contains("bun server.ts"), "{procs}");
-    assert_eq!(p.exec(&a, "ps -eo args | grep -cx 'bun server.ts'").trim(), "1", "exactly one service inside the sandbox");
+    assert!(
+        procs.contains("orbd agent")
+            && procs.contains("orbd --orb /orb/state up")
+            && procs.contains("worker.ts")
+            && procs.contains("bun server.ts"),
+        "{procs}"
+    );
+    assert_eq!(
+        p.exec(&a, "ps -eo args | grep -cx 'bun server.ts'").trim(),
+        "1",
+        "exactly one service inside the sandbox"
+    );
 
     // --- portal
     let port = p.serve();
     let token = p.token(&a);
     let host = format!("web--{a}.localhost");
     assert_eq!(http(port, &host, "/", &[]).0, 401);
-    assert_eq!(http(port, &host, "/", &[("Authorization", "Bearer wrong")]).0, 401);
+    assert_eq!(
+        http(port, &host, "/", &[("Authorization", "Bearer wrong")]).0,
+        401
+    );
     let (code, resp) = http(port, &host, &format!("/headers?x=1&orb_token={token}"), &[]);
     assert_eq!(code, 302);
     assert!(resp.contains("Location: /headers?x=1"), "{resp}");
     let cookie = format!("orb_portal_{}={token}", a.replace('-', "_"));
-    let (code, resp) = http(port, &host, "/headers", &[("Cookie", &format!("{cookie}; theme=dark"))]);
+    let (code, resp) = http(
+        port,
+        &host,
+        "/headers",
+        &[("Cookie", &format!("{cookie}; theme=dark"))],
+    );
     assert_eq!(code, 200, "{resp}");
-    assert!(!resp.contains(&token), "token leaked to the service: {resp}");
+    assert!(
+        !resp.contains(&token),
+        "token leaked to the service: {resp}"
+    );
     assert!(body(&resp).contains("\"cookie\":\"theme=dark\""), "{resp}");
-    let (code, resp) = http(port, "127.0.0.1", &format!("/orbs/{a}/web/pid"), &[("Authorization", &format!("Bearer {token}"))]);
+    let (code, resp) = http(
+        port,
+        "127.0.0.1",
+        &format!("/orbs/{a}/web/pid"),
+        &[("Authorization", &format!("Bearer {token}"))],
+    );
     assert_eq!(code, 200);
     let web_pid = body(&resp).trim().to_string();
-    let other_token_fails = http(port, &format!("web--{a}.localhost"), "/", &[("Authorization", "Bearer 00000000000000000000000000000000")]).0;
+    let other_token_fails = http(
+        port,
+        &format!("web--{a}.localhost"),
+        "/",
+        &[("Authorization", "Bearer 00000000000000000000000000000000")],
+    )
+    .0;
     assert_eq!(other_token_fails, 401);
 
     // --- work inside the sandbox; supervisor SIGKILL inside -> reconnect
-    let t = p.ok(&["submit", &a, &common::write_payload("a.txt", "from the sandbox", 3000)]).trim().parse::<i64>().unwrap();
+    let t = p
+        .ok(&[
+            "submit",
+            &a,
+            &common::write_payload("a.txt", "from the sandbox", 3000),
+        ])
+        .trim()
+        .parse::<i64>()
+        .unwrap();
     p.wait("task running", 30, || p.task(&a, t)["state"] == "Running");
     let worker_before = p.status(&a)["orb"]["worker"]["container_id"].clone();
     p.exec(&a, "pkill -KILL -f '[o]rbd --orb /orb/state up'");
-    p.wait("task completed", 40, || p.task(&a, t)["state"] == "Completed");
+    p.wait("task completed", 40, || {
+        p.task(&a, t)["state"] == "Completed"
+    });
     let st = p.status(&a);
-    assert_eq!(st["orb"]["worker"]["container_id"], worker_before, "worker must be reconnected, not replaced");
-    assert_eq!(st["orb"]["orb"]["activation_epoch"], 1, "supervisor restart is not a wake");
+    assert_eq!(
+        st["orb"]["worker"]["container_id"], worker_before,
+        "worker must be reconnected, not replaced"
+    );
+    assert_eq!(
+        st["orb"]["orb"]["activation_epoch"], 1,
+        "supervisor restart is not a wake"
+    );
     assert_eq!(p.lines(&a, ".state/resume-runs.log").len(), 1);
-    let ledger = std::fs::read_to_string(p.state_dir(&a).join("spool/ledger/executions.log")).unwrap();
-    assert_eq!(ledger.lines().filter(|l| l.starts_with(&format!("{t} "))).count(), 1);
+    let ledger =
+        std::fs::read_to_string(p.state_dir(&a).join("spool/ledger/executions.log")).unwrap();
+    assert_eq!(
+        ledger
+            .lines()
+            .filter(|l| l.starts_with(&format!("{t} ")))
+            .count(),
+        1
+    );
     p.wait("promotion", 20, || p.task(&a, t)["artifacts_promoted"] == 1);
     let art = p.state_dir(&a).join(format!("artifacts/{t}/a.txt"));
     assert_eq!(std::fs::read_to_string(&art).unwrap(), "from the sandbox");
-    assert_eq!(body(&http(port, &host, "/pid", &[("Cookie", &cookie)]).1).trim(), web_pid);
+    assert_eq!(
+        body(&http(port, &host, "/pid", &[("Cookie", &cookie)]).1).trim(),
+        web_pid
+    );
 
     // --- suspend (freeze) -> portal request wakes it (warm: same processes, new epoch)
     p.ok(&["suspend", &a]);
-    assert_eq!(Plat::docker(&["inspect", "-f", "{{.State.Status}}", &cid]), "paused");
-    assert!(!p.state_dir(&a).join("runtime/secrets.env").exists(), "secrets must be withdrawn on suspend");
+    assert_eq!(
+        Plat::docker(&["inspect", "-f", "{{.State.Status}}", &cid]),
+        "paused"
+    );
+    assert!(
+        !p.state_dir(&a).join("runtime/secrets.env").exists(),
+        "secrets must be withdrawn on suspend"
+    );
     let (code, resp) = http(port, &host, "/pid", &[("Cookie", &cookie)]);
     assert_eq!(code, 200, "{resp}");
-    assert_eq!(body(&resp).trim(), web_pid, "warm wake keeps the service process");
+    assert_eq!(
+        body(&resp).trim(),
+        web_pid,
+        "warm wake keeps the service process"
+    );
     let st = p.status(&a);
     assert_eq!(st["host"]["state"], "Running");
     assert_eq!(st["orb"]["orb"]["activation_epoch"], 2);
     let resume = p.lines(&a, ".state/resume-runs.log");
     assert_eq!(resume.len(), 2);
-    assert!(resume[1].contains("epoch=2") && resume[1].contains("secret=present"), "portal-initiated wake must deliver secrets: {resume:?}");
+    assert!(
+        resume[1].contains("epoch=2") && resume[1].contains("secret=present"),
+        "portal-initiated wake must deliver secrets: {resume:?}"
+    );
 
     // --- cold stop/start: processes gone; disk, artifacts and services restored
     p.ok(&["stop", &a]);
-    assert_eq!(Plat::docker(&["inspect", "-f", "{{.State.Status}}", &cid]), "exited");
+    assert_eq!(
+        Plat::docker(&["inspect", "-f", "{{.State.Status}}", &cid]),
+        "exited"
+    );
     assert!(!p.state_dir(&a).join("runtime/secrets.env").exists());
-    assert_eq!(http(port, &host, "/pid", &[("Cookie", &cookie)]).0, 200, "portal wakes a stopped orb too");
+    assert_eq!(
+        http(port, &host, "/pid", &[("Cookie", &cookie)]).0,
+        200,
+        "portal wakes a stopped orb too"
+    );
     let st = p.status(&a);
     assert_eq!(st["orb"]["orb"]["activation_epoch"], 3);
     assert_eq!(p.container(&a), cid, "same sandbox after cold start");
-    assert_eq!(p.lines(&a, ".state/resume-runs.log").len(), 3, "workspace disk persists across stop/start");
+    assert_eq!(
+        p.lines(&a, ".state/resume-runs.log").len(),
+        3,
+        "workspace disk persists across stop/start"
+    );
     assert_eq!(std::fs::read_to_string(&art).unwrap(), "from the sandbox");
 
     // --- create B from the same repo: snapshot restore, setup skipped
@@ -280,40 +466,130 @@ fn platform_lifecycle_snapshots_portals() {
     assert!(out.contains("restored from snapshot"), "{out}");
     let sb = p.status(&b);
     assert!(sb["orb"]["orb"]["provision_state"] == "Provisioned");
-    assert!(sb["orb"]["hook_runs"].as_array().unwrap().iter().all(|h| h["kind"] != "setup"), "setup ran on a snapshot hit");
-    assert_eq!(p.lines(&b, "prepared/setup-runs.log").len(), 1, "setup output comes from the snapshot");
-    assert_eq!(p.lines(&b, ".state/resume-runs.log").len(), 1, "A's runtime state must not be in the snapshot");
+    assert!(
+        sb["orb"]["hook_runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|h| h["kind"] != "setup"),
+        "setup ran on a snapshot hit"
+    );
+    assert_eq!(
+        p.lines(&b, "prepared/setup-runs.log").len(),
+        1,
+        "setup output comes from the snapshot"
+    );
+    assert_eq!(
+        p.lines(&b, ".state/resume-runs.log").len(),
+        1,
+        "A's runtime state must not be in the snapshot"
+    );
     assert_ne!(p.container(&b), cid);
     let tb = p.token(&b);
     assert_ne!(tb, token);
-    assert_eq!(http(port, &format!("web--{b}.localhost"), "/", &[("Authorization", &format!("Bearer {token}"))]).0, 401, "A's token must not open B");
-    assert_eq!(http(port, &format!("web--{b}.localhost"), "/healthz", &[("Authorization", &format!("Bearer {tb}"))]).0, 200);
-    assert!(p.exec(&b, "ls /orb/state/artifacts").trim().is_empty(), "orbs share no state");
+    assert_eq!(
+        http(
+            port,
+            &format!("web--{b}.localhost"),
+            "/",
+            &[("Authorization", &format!("Bearer {token}"))]
+        )
+        .0,
+        401,
+        "A's token must not open B"
+    );
+    assert_eq!(
+        http(
+            port,
+            &format!("web--{b}.localhost"),
+            "/healthz",
+            &[("Authorization", &format!("Bearer {tb}"))]
+        )
+        .0,
+        200
+    );
+    assert!(
+        p.exec(&b, "ls /orb/state/artifacts").trim().is_empty(),
+        "orbs share no state"
+    );
     let list = p.ok(&["list"]);
     assert!(list.contains(&a) && list.contains(&b));
 
     // --- the snapshot image carries no secret and no runtime state
     let in_image = |sh: &str| -> String {
-        let o = Command::new("docker").args(["run", "--rm", "--network", "none", "--entrypoint", "sh", &snap_image, "-c", sh]).output().unwrap();
+        let o = Command::new("docker")
+            .args([
+                "run",
+                "--rm",
+                "--network",
+                "none",
+                "--entrypoint",
+                "sh",
+                &snap_image,
+                "-c",
+                sh,
+            ])
+            .output()
+            .unwrap();
         String::from_utf8_lossy(&o.stdout).trim().to_string()
     };
-    assert_eq!(in_image(&format!("grep -rl '{SECRET}' /workspace /home /etc /tmp /root /run /opt 2>/dev/null; true")), "", "secret inside snapshot");
-    assert_eq!(in_image("test -e /workspace/project/.state && echo present || echo absent"), "absent", "runtime state in snapshot");
-    assert_eq!(in_image("cat /workspace/project/prepared/tool.txt"), "prepared tool v1", "setup output missing from snapshot");
-    assert_eq!(in_image("ls -A /orb/state"), "", "orb state (bind mount) leaked into snapshot");
-    assert!(!Plat::docker(&["image", "inspect", "-f", "{{json .Config.Env}}", &snap_image]).contains(SECRET));
+    assert_eq!(
+        in_image(&format!(
+            "grep -rl '{SECRET}' /workspace /home /etc /tmp /root /run /opt 2>/dev/null; true"
+        )),
+        "",
+        "secret inside snapshot"
+    );
+    assert_eq!(
+        in_image("test -e /workspace/project/.state && echo present || echo absent"),
+        "absent",
+        "runtime state in snapshot"
+    );
+    assert_eq!(
+        in_image("cat /workspace/project/prepared/tool.txt"),
+        "prepared tool v1",
+        "setup output missing from snapshot"
+    );
+    assert_eq!(
+        in_image("ls -A /orb/state"),
+        "",
+        "orb state (bind mount) leaked into snapshot"
+    );
+    assert!(
+        !Plat::docker(&[
+            "image",
+            "inspect",
+            "-f",
+            "{{json .Config.Env}}",
+            &snap_image
+        ])
+        .contains(SECRET)
+    );
 
     // --- destroy
     p.ok(&["destroy", &b]);
     assert!(Plat::docker(&["ps", "-aq", "--filter", &format!("label=orbd.orb={b}")]).is_empty());
     assert!(!p.home.join("orbs").join(&b).exists());
 
-    matrix("platform: create (setup in sandbox) + snapshot publish | PASS | limits 1 cpu/1g/512 pids, no secret in container env");
-    matrix("platform: portal auth | PASS | 401 without/wrong/other-orb token, 302+cookie via ?orb_token, token stripped before the service, host and path routing");
-    matrix("platform: supervisor SIGKILL inside sandbox | PASS | agent restarted it; same worker; epoch unchanged; 1 execution");
-    matrix("platform: suspend -> portal request | PASS | warm wake: same service pid, new epoch, resume got secrets from the host store");
-    matrix("platform: stop -> portal request | PASS | cold start: same container, new epoch, disk and artifacts persisted");
-    matrix(&format!("platform: second orb from same repo | PASS | restored from snapshot in {:.1}s, setup not run, no runtime state or secret in image", took.as_secs_f64()));
+    matrix(
+        "platform: create (setup in sandbox) + snapshot publish | PASS | limits 1 cpu/1g/512 pids, no secret in container env",
+    );
+    matrix(
+        "platform: portal auth | PASS | 401 without/wrong/other-orb token, 302+cookie via ?orb_token, token stripped before the service, host and path routing",
+    );
+    matrix(
+        "platform: supervisor SIGKILL inside sandbox | PASS | agent restarted it; same worker; epoch unchanged; 1 execution",
+    );
+    matrix(
+        "platform: suspend -> portal request | PASS | warm wake: same service pid, new epoch, resume got secrets from the host store",
+    );
+    matrix(
+        "platform: stop -> portal request | PASS | cold start: same container, new epoch, disk and artifacts persisted",
+    );
+    matrix(&format!(
+        "platform: second orb from same repo | PASS | restored from snapshot in {:.1}s, setup not run, no runtime state or secret in image",
+        took.as_secs_f64()
+    ));
 }
 
 #[test]
@@ -322,22 +598,52 @@ fn platform_create_is_crash_safe_and_fails_closed() {
     let mut p = Plat::new(|_| {});
     for point in ["host.after_container_create", "host.after_provision"] {
         let n = p.name("crash");
-        let o = p.cmd(&["create", &n, "--repo", p.repo.to_str().unwrap(), "--no-snapshot"]).env("ORBD_CRASH_AT", point).output().unwrap();
-        assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains(&format!("ORBD_CRASH_INJECTED {point}")));
-        let o = p.run(&["create", &n, "--repo", p.repo.to_str().unwrap(), "--no-snapshot"]);
+        let o = p
+            .cmd(&[
+                "create",
+                &n,
+                "--repo",
+                p.repo.to_str().unwrap(),
+                "--no-snapshot",
+            ])
+            .env("ORBD_CRASH_AT", point)
+            .output()
+            .unwrap();
+        assert!(
+            !o.status.success()
+                && String::from_utf8_lossy(&o.stderr)
+                    .contains(&format!("ORBD_CRASH_INJECTED {point}"))
+        );
+        let o = p.run(&[
+            "create",
+            &n,
+            "--repo",
+            p.repo.to_str().unwrap(),
+            "--no-snapshot",
+        ]);
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         assert!(String::from_utf8_lossy(&o.stderr).contains("resuming interrupted create"));
         let cs = Plat::docker(&["ps", "-aq", "--filter", &format!("label=orbd.orb={n}")]);
         assert_eq!(cs.lines().count(), 1, "{point}: duplicate sandboxes");
         assert_eq!(p.status(&n)["host"]["state"], "Running");
-        assert_eq!(p.lines(&n, "prepared/setup-runs.log").len(), 1, "{point}: setup ran twice");
+        assert_eq!(
+            p.lines(&n, "prepared/setup-runs.log").len(),
+            1,
+            "{point}: setup ran twice"
+        );
         p.ok(&["destroy", &n]);
-        matrix(&format!("platform: host crash at {point} | PASS | create resumed from its recorded step, 1 sandbox, setup once"));
+        matrix(&format!(
+            "platform: host crash at {point} | PASS | create resumed from its recorded step, 1 sandbox, setup once"
+        ));
     }
 
     // Setup failure inside the sandbox: Failed, no snapshot, nothing started.
     let bad = Plat::new(|r| {
-        std::fs::write(r.join(".agents/setup"), "#!/usr/bin/env bash\necho 'compile error' >&2\nexit 4\n").unwrap();
+        std::fs::write(
+            r.join(".agents/setup"),
+            "#!/usr/bin/env bash\necho 'compile error' >&2\nexit 4\n",
+        )
+        .unwrap();
     });
     let n = format!("bad-{}", rnd());
     let o = bad.run(&["create", &n, "--repo", bad.repo.to_str().unwrap()]);
@@ -346,30 +652,53 @@ fn platform_create_is_crash_safe_and_fails_closed() {
     assert_eq!(st["host"]["state"], "Failed");
     assert_eq!(st["orb"]["orb"]["provision_state"], "ProvisionFailed");
     let h = &st["orb"]["hook_runs"][0];
-    assert_eq!((h["status"].as_str(), h["exit_code"].as_i64()), (Some("Failed"), Some(4)));
+    assert_eq!(
+        (h["status"].as_str(), h["exit_code"].as_i64()),
+        (Some("Failed"), Some(4))
+    );
     assert!(h["log_tail"].as_str().unwrap().contains("compile error"));
     assert!(bad.ok(&["snapshots", "list"]).trim().is_empty());
-    assert!(!bad.run(&["start", &n]).status.success() || bad.status(&n)["host"]["state"] != "Running");
+    assert!(
+        !bad.run(&["start", &n]).status.success() || bad.status(&n)["host"]["state"] != "Running"
+    );
     bad.ok(&["destroy", &n]);
-    matrix("platform: setup fails inside sandbox | PASS | orb Failed (fail closed), exit code + log persisted, no snapshot");
+    matrix(
+        "platform: setup fails inside sandbox | PASS | orb Failed (fail closed), exit code + log persisted, no snapshot",
+    );
 
     // Credential audit: setup that leaves a credential file never becomes a snapshot.
     let leaky = Plat::new(|r| {
         let s = std::fs::read_to_string(r.join(".agents/setup")).unwrap();
-        std::fs::write(r.join(".agents/setup"), s.replace("echo \"setup done\"", "echo 'machine x login u password p' > \"$HOME/.netrc\"\necho \"setup done\"")).unwrap();
+        std::fs::write(
+            r.join(".agents/setup"),
+            s.replace(
+                "echo \"setup done\"",
+                "echo 'machine x login u password p' > \"$HOME/.netrc\"\necho \"setup done\"",
+            ),
+        )
+        .unwrap();
     });
     let n = format!("leaky-{}", rnd());
     let o = leaky.run(&["create", &n, "--repo", leaky.repo.to_str().unwrap()]);
     assert!(o.status.success());
-    assert!(String::from_utf8_lossy(&o.stderr).contains("snapshot rejected by credential audit"), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("snapshot rejected by credential audit"),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
     assert!(leaky.ok(&["snapshots", "list"]).trim().is_empty());
     leaky.ok(&["destroy", &n]);
-    matrix("platform: setup leaves ~/.netrc | PASS | snapshot rejected by credential audit; orb still runs");
+    matrix(
+        "platform: setup leaves ~/.netrc | PASS | snapshot rejected by credential audit; orb still runs",
+    );
 
     // Snapshot invalidation: changing setup changes the key, so setup runs again.
     let a = p.name("keyed");
     p.create(&a);
-    let key1 = p.status(&a)["host"]["env_key"].as_str().unwrap().to_string();
+    let key1 = p.status(&a)["host"]["env_key"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let setup = p.repo.join(".agents/setup");
     let s = std::fs::read_to_string(&setup).unwrap();
     std::fs::write(&setup, s.replace("setup done", "setup done v2")).unwrap();
@@ -377,10 +706,15 @@ fn platform_create_is_crash_safe_and_fails_closed() {
     let b = p.name("keyed2");
     let out = p.create(&b);
     assert!(out.contains("provisioned by setup"), "{out}");
-    let key2 = p.status(&b)["host"]["env_key"].as_str().unwrap().to_string();
+    let key2 = p.status(&b)["host"]["env_key"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert_ne!(key1, key2);
     assert_eq!(p.ok(&["snapshots", "list"]).lines().count(), 2);
-    matrix("platform: setup script changed | PASS | new environment key, snapshot miss, setup ran, second snapshot published");
+    matrix(
+        "platform: setup script changed | PASS | new environment key, snapshot miss, setup ran, second snapshot published",
+    );
 }
 
 /// These fixtures must never be launched on a shared/demo host. The public
@@ -388,14 +722,21 @@ fn platform_create_is_crash_safe_and_fails_closed() {
 #[test]
 fn isolation_gate_real_requests_and_lifecycle() {
     let _g = serial();
-    assert_eq!(std::env::var("ORBD_ISOLATION_DISPOSABLE").as_deref(), Ok("1"),
-        "run the isolation suite inside a disposable Linux Docker host");
+    assert_eq!(
+        std::env::var("ORBD_ISOLATION_DISPOSABLE").as_deref(),
+        Ok("1"),
+        "run the isolation suite inside a disposable Linux Docker host"
+    );
     let fixture = HostFixture::new(0);
     let gw = orbd::isolation::ensure().unwrap();
     let mut p = Plat::new(|r| {
         let config = r.join(".agents/orbd.toml");
         let text = std::fs::read_to_string(&config).unwrap();
-        std::fs::write(config, text.replace("[services.web]", "[services.web]\nport = 4333")).unwrap();
+        std::fs::write(
+            config,
+            text.replace("[services.web]", "[services.web]\nport = 4333"),
+        )
+        .unwrap();
         let setup = r.join(".agents/setup");
         let text = std::fs::read_to_string(&setup).unwrap();
         std::fs::write(setup, format!("{text}\nif curl --noproxy '*' -fsS --max-time 1 http://{gw}:{}/ >/dev/null 2>&1; then exit 9; fi\necho isolated > prepared/boundary\n", fixture.port)).unwrap();
@@ -416,27 +757,82 @@ fn isolation_gate_real_requests_and_lifecycle() {
     let portal_host = format!("web--{a}.localhost");
     let boundaries = |stage: &str| {
         // Positive control before AND after the negative requests.
-        assert!(http(fixture.port, "fixture", "/", &[]).1.contains("host-fixture-live"));
-        assert_eq!(p.exec(&b, "curl -fsS http://127.0.0.1:4333/healthz").trim(), "ok");
-        let positive = Command::new("curl").args(["--noproxy", "*", "-fsS", "--max-time", "2", &format!("http://{}/", metadata.ip)]).output().unwrap();
-        assert!(positive.status.success() && String::from_utf8_lossy(&positive.stdout).contains("egress-fixture-live"),
-            "authorized host client must reach the controlled metadata fixture at {stage}");
-        for target in [format!("{gw}:{}", fixture.port), format!("{b_ip}:4333"), "169.254.169.254:80".into(), "169.254.170.2:80".into()] {
+        assert!(
+            http(fixture.port, "fixture", "/", &[])
+                .1
+                .contains("host-fixture-live")
+        );
+        assert_eq!(
+            p.exec(&b, "curl -fsS http://127.0.0.1:4333/healthz").trim(),
+            "ok"
+        );
+        let positive = Command::new("curl")
+            .args([
+                "--noproxy",
+                "*",
+                "-fsS",
+                "--max-time",
+                "2",
+                &format!("http://{}/", metadata.ip),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            positive.status.success()
+                && String::from_utf8_lossy(&positive.stdout).contains("egress-fixture-live"),
+            "authorized host client must reach the controlled metadata fixture at {stage}"
+        );
+        for target in [
+            format!("{gw}:{}", fixture.port),
+            format!("{b_ip}:4333"),
+            "169.254.169.254:80".into(),
+            "169.254.170.2:80".into(),
+        ] {
             let out = p.exec(&a, &format!("curl --noproxy '*' -fsS --max-time 1 http://{target}/ >/dev/null 2>&1; echo exit=$?"));
             assert!(!out.contains("exit=0"), "{stage}: reached {target}");
         }
-        assert!(http(fixture.port, "fixture", "/", &[]).1.contains("host-fixture-live"));
-        assert_eq!(http(port, &portal_host, "/healthz", &[("Authorization", &format!("Bearer {token}"))]).0, 200);
-        assert_eq!(http(port, &portal_host, "/healthz", &[("Authorization", "Bearer wrong")]).0, 401);
+        assert!(
+            http(fixture.port, "fixture", "/", &[])
+                .1
+                .contains("host-fixture-live")
+        );
+        assert_eq!(
+            http(
+                port,
+                &portal_host,
+                "/healthz",
+                &[("Authorization", &format!("Bearer {token}"))]
+            )
+            .0,
+            200
+        );
+        assert_eq!(
+            http(
+                port,
+                &portal_host,
+                "/healthz",
+                &[("Authorization", "Bearer wrong")]
+            )
+            .0,
+            401
+        );
         let raw = p.exec(&a, r#"sudo bun -e 'const {dlopen, FFIType}=require("bun:ffi"); const c=dlopen("libc.so.6",{socket:{args:["i32","i32","i32"],returns:"i32"}}).symbols; if(c.socket(2,3,1)!==-1 || c.socket(17,3,0)!==-1) process.exit(7); console.log("raw-denied")'"#);
         assert!(raw.contains("raw-denied"));
-        assert_eq!(p.exec(&a, "cat /proc/sys/net/ipv6/conf/all/disable_ipv6").trim(), "1");
+        assert_eq!(
+            p.exec(&a, "cat /proc/sys/net/ipv6/conf/all/disable_ipv6")
+                .trim(),
+            "1"
+        );
         assert!(!p.exec(&a, "curl --noproxy '*' -g -fsS --max-time 1 'http://[::ffff:169.254.169.254]/' >/dev/null 2>&1; echo exit=$?").contains("exit=0"));
-        matrix(&format!("isolation {stage}: live host fixture + live peer denied, metadata denied, raw IPv4/packet sockets denied as root, IPv6 disabled, authenticated Portal 200/wrong token 401 | PASS"));
+        matrix(&format!(
+            "isolation {stage}: live host fixture + live peer denied, metadata denied, raw IPv4/packet sockets denied as root, IPv6 disabled, authenticated Portal 200/wrong token 401 | PASS"
+        ));
     };
     boundaries("create/snapshot-restore");
     p.exec(&a, "pkill -KILL -f '[o]rbd --orb /orb/state up'");
-    p.wait("supervisor recovered", 30, || p.status(&a)["orb"]["supervisor_running"] == true);
+    p.wait("supervisor recovered", 30, || {
+        p.status(&a)["orb"]["supervisor_running"] == true
+    });
     boundaries("supervisor recovery");
     p.ok(&["suspend", &a]);
     p.ok(&["wake", &a]);
@@ -446,54 +842,172 @@ fn isolation_gate_real_requests_and_lifecycle() {
     boundaries("cold start");
 
     let public = DestinationFixture::new("93.184.215.2", "93.184.215.0/24");
-    let mut proxy = ChildGuard(p.cmd(&["egress", "serve"]).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap());
-    p.wait("proxy listening", 10, || std::net::TcpStream::connect(format!("{gw}:7720")).is_ok());
+    let mut proxy = ChildGuard(
+        p.cmd(&["egress", "serve"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    p.wait("proxy listening", 10, || {
+        std::net::TcpStream::connect(format!("{gw}:7720")).is_ok()
+    });
     assert!(proxy.0.try_wait().unwrap().is_none());
-    let grant = p.ok(&["egress", "grant", "--orb-name", &a, "--allow", &public.ip, "--ttl-secs", "120"]).trim().to_string();
+    let grant = p
+        .ok(&[
+            "egress",
+            "grant",
+            "--orb-name",
+            &a,
+            "--allow",
+            &public.ip,
+            "--ttl-secs",
+            "120",
+        ])
+        .trim()
+        .to_string();
     let env = orbd::egress::proxy_env(&h, &a).unwrap().unwrap();
     let url = &env["HTTPS_PROXY"];
-    let fetch = |who: &str, proxy: &str, dest: &str| p.exec(who, &format!("curl --noproxy '' --proxytunnel -fsS --max-time 3 -x '{proxy}' 'http://{dest}:443/' 2>/dev/null; echo exit=$?"));
+    let fetch = |who: &str, proxy: &str, dest: &str| {
+        p.exec(who, &format!("curl --noproxy '' --proxytunnel -fsS --max-time 3 -x '{proxy}' 'http://{dest}:443/' 2>/dev/null; echo exit=$?"))
+    };
     assert!(fetch(&a, url, &public.ip).contains("egress-fixture-live"));
-    assert!(!fetch(&b, url, &public.ip).contains("egress-fixture-live"), "stolen A credential worked in B");
-    assert!(!fetch(&a, &format!("http://{a}:wrong@{gw}:7720"), &public.ip).contains("egress-fixture-live"));
-    assert!(!fetch(&a, &format!("http://{gw}:7720"), &public.ip).contains("egress-fixture-live"), "IP alone authorized egress");
+    assert!(
+        !fetch(&b, url, &public.ip).contains("egress-fixture-live"),
+        "stolen A credential worked in B"
+    );
+    assert!(
+        !fetch(&a, &format!("http://{a}:wrong@{gw}:7720"), &public.ip)
+            .contains("egress-fixture-live")
+    );
+    assert!(
+        !fetch(&a, &format!("http://{gw}:7720"), &public.ip).contains("egress-fixture-live"),
+        "IP alone authorized egress"
+    );
     // A valid credential cannot tunnel to a private/local/metadata destination,
     // even with an explicit suffix grant. No SYN may hit the host fixture.
     let local = HostFixture::new(443);
-    assert!(http(443, "fixture", "/", &[]).1.contains("host-fixture-live"));
+    assert!(
+        http(443, "fixture", "/", &[])
+            .1
+            .contains("host-fixture-live")
+    );
     let hits = local.hits.load(std::sync::atomic::Ordering::SeqCst);
-    for dest in ["127.0.0.1", "0.0.0.0", "169.254.169.254", "169.254.170.2", "100.100.100.200", &gw, &b_ip] {
-        p.ok(&["egress", "grant", "--orb-name", &a, "--allow", dest, "--ttl-secs", "30"]);
-        assert!(fetch(&a, url, dest).contains("exit=22"), "forbidden {dest} was not rejected");
+    for dest in [
+        "127.0.0.1",
+        "0.0.0.0",
+        "169.254.169.254",
+        "169.254.170.2",
+        "100.100.100.200",
+        &gw,
+        &b_ip,
+    ] {
+        p.ok(&[
+            "egress",
+            "grant",
+            "--orb-name",
+            &a,
+            "--allow",
+            dest,
+            "--ttl-secs",
+            "30",
+        ]);
+        assert!(
+            fetch(&a, url, dest).contains("exit=22"),
+            "forbidden {dest} was not rejected"
+        );
     }
-    assert_eq!(local.hits.load(std::sync::atomic::Ordering::SeqCst), hits, "proxy connected before checking destination");
-    assert!(http(443, "fixture", "/", &[]).1.contains("host-fixture-live"));
+    assert_eq!(
+        local.hits.load(std::sync::atomic::Ordering::SeqCst),
+        hits,
+        "proxy connected before checking destination"
+    );
+    assert!(
+        http(443, "fixture", "/", &[])
+            .1
+            .contains("host-fixture-live")
+    );
     assert!(fetch(&a, url, "example.com").contains("exit=22"));
 
     // Revocation terminates a busy existing tunnel, not just future CONNECTs.
-    let mut stream = ChildGuard(p.cmd(&["exec", &a, "--", "curl", "--noproxy", "", "--proxytunnel", "-NfsS", "--max-time", "15", "-x", url,
-        &format!("http://{}:443/stream", public.ip)]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap());
+    let mut stream = ChildGuard(
+        p.cmd(&[
+            "exec",
+            &a,
+            "--",
+            "curl",
+            "--noproxy",
+            "",
+            "--proxytunnel",
+            "-NfsS",
+            "--max-time",
+            "15",
+            "-x",
+            url,
+            &format!("http://{}:443/stream", public.ip),
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap(),
+    );
     let mut marker = [0; 4];
-    stream.0.stdout.as_mut().unwrap().read_exact(&mut marker).unwrap();
+    stream
+        .0
+        .stdout
+        .as_mut()
+        .unwrap()
+        .read_exact(&mut marker)
+        .unwrap();
     assert_eq!(&marker, b"live");
-    assert!(stream.0.try_wait().unwrap().is_none(), "stream must be live before revocation");
+    assert!(
+        stream.0.try_wait().unwrap().is_none(),
+        "stream must be live before revocation"
+    );
     p.ok(&["egress", "revoke", &grant]);
-    p.wait("revoked live tunnel closes", 3, || stream.0.try_wait().unwrap().is_some());
+    p.wait("revoked live tunnel closes", 3, || {
+        stream.0.try_wait().unwrap().is_some()
+    });
     assert!(fetch(&a, url, &public.ip).contains("exit=22"));
-    let expiring = p.ok(&["egress", "grant", "--orb-name", &a, "--allow", &public.ip, "--ttl-secs", "2"]);
+    let expiring = p.ok(&[
+        "egress",
+        "grant",
+        "--orb-name",
+        &a,
+        "--allow",
+        &public.ip,
+        "--ttl-secs",
+        "2",
+    ]);
     assert!(!expiring.is_empty());
     assert!(fetch(&a, url, &public.ip).contains("egress-fixture-live"));
     std::thread::sleep(Duration::from_secs(2));
     assert!(fetch(&a, url, &public.ip).contains("exit=22"));
-    p.ok(&["egress", "grant", "--orb-name", &a, "--allow", &public.ip, "--ttl-secs", "120"]);
+    p.ok(&[
+        "egress",
+        "grant",
+        "--orb-name",
+        &a,
+        "--allow",
+        &public.ip,
+        "--ttl-secs",
+        "120",
+    ]);
     p.ok(&["suspend", &a]);
     assert!(!p.state_dir(&a).join("runtime/egress.json").exists());
     p.ok(&["wake", &a]);
-    assert!(fetch(&a, url, &public.ip).contains("exit=22"), "pre-suspend token survived rotation");
+    assert!(
+        fetch(&a, url, &public.ip).contains("exit=22"),
+        "pre-suspend token survived rotation"
+    );
     let fresh = orbd::egress::proxy_env(&h, &a).unwrap().unwrap();
     assert!(fetch(&a, &fresh["HTTPS_PROXY"], &public.ip).contains("egress-fixture-live"));
-    assert!(!Plat::docker(&["inspect", "-f", "{{json .Config.Env}}", &p.container(&a)]).contains(url));
-    matrix("egress: controlled public fixture allowed; missing/wrong/stolen/revoked/expired credentials denied; forbidden destinations rejected before connect; active tunnel revoked; wake rotates credential | PASS");
+    assert!(
+        !Plat::docker(&["inspect", "-f", "{{json .Config.Env}}", &p.container(&a)]).contains(url)
+    );
+    matrix(
+        "egress: controlled public fixture allowed; missing/wrong/stolen/revoked/expired credentials denied; forbidden destinations rejected before connect; active tunnel revoked; wake rotates credential | PASS",
+    );
 
     // An unavailable nft binary refuses execution and freezes existing work.
     let fake = p.dir.join("bin");
@@ -503,7 +1017,13 @@ fn isolation_gate_real_requests_and_lifecycle() {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&sudo, std::fs::Permissions::from_mode(0o755)).unwrap();
     for args in [
-        vec!["exec", &a, "--", "touch", "/workspace/project/should-not-run"],
+        vec![
+            "exec",
+            &a,
+            "--",
+            "touch",
+            "/workspace/project/should-not-run",
+        ],
         vec!["contract", "--orb-name", &a],
         vec!["service", "start", "--orb-name", &a, "blocked"],
         vec!["service", "logs", "--orb-name", &a, "blocked"],
@@ -511,13 +1031,44 @@ fn isolation_gate_real_requests_and_lifecycle() {
         vec!["stop", &a],
     ] {
         if args[0] == "service" && args[1] == "start" {
-            p.ok(&["service", "register", "--orb-name", &a, "blocked", "--command", "touch should-not-run", "--port", "4334", "--restart", "never"]);
+            p.ok(&[
+                "service",
+                "register",
+                "--orb-name",
+                &a,
+                "blocked",
+                "--command",
+                "touch should-not-run",
+                "--port",
+                "4334",
+                "--restart",
+                "never",
+            ]);
         }
-        if args[0] == "stop" { p.ok(&["suspend", &a]); }
-        let denied = p.cmd(&args).env("PATH", format!("{}:{}", fake.display(), std::env::var("PATH").unwrap())).output().unwrap();
-        assert!(!denied.status.success(), "isolation unavailable but {args:?} succeeded");
-        assert!(String::from_utf8_lossy(&denied.stderr).contains("isolation nftables failed"), "{args:?}: {}", String::from_utf8_lossy(&denied.stderr));
-        assert_eq!(Plat::docker(&["inspect", "-f", "{{.State.Paused}}", &p.container(&a)]), "true");
+        if args[0] == "stop" {
+            p.ok(&["suspend", &a]);
+        }
+        let denied = p
+            .cmd(&args)
+            .env(
+                "PATH",
+                format!("{}:{}", fake.display(), std::env::var("PATH").unwrap()),
+            )
+            .output()
+            .unwrap();
+        assert!(
+            !denied.status.success(),
+            "isolation unavailable but {args:?} succeeded"
+        );
+        assert!(
+            String::from_utf8_lossy(&denied.stderr).contains("isolation nftables failed"),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&denied.stderr)
+        );
+        assert_eq!(
+            Plat::docker(&["inspect", "-f", "{{.State.Paused}}", &p.container(&a)]),
+            "true"
+        );
         // Prevent legitimate recovery from starting the intentionally blocked service.
         if args[0] == "service" && args[1] == "start" {
             p.ok(&["service", "stop", "--orb-name", &a, "blocked"]);
@@ -525,9 +1076,15 @@ fn isolation_gate_real_requests_and_lifecycle() {
         // Operator start reconciles quarantine without editing Orb lifecycle state.
         p.ok(&["start", &a]);
     }
-    assert_eq!(p.exec(&a, "test ! -e should-not-run && echo refused").trim(), "refused");
+    assert_eq!(
+        p.exec(&a, "test ! -e should-not-run && echo refused")
+            .trim(),
+        "refused"
+    );
     boundaries("isolation failure/recovery");
-    matrix("isolation unavailable: exec/contract/service/stop refused, container frozen, no marker created; recovery reapplied boundary before wake | PASS");
+    matrix(
+        "isolation unavailable: exec/contract/service/stop refused, container frozen, no marker created; recovery reapplied boundary before wake | PASS",
+    );
 
     for privileged in [false, true] {
         let n = p.name("bad-profile");
@@ -546,44 +1103,110 @@ fn isolation_gate_real_requests_and_lifecycle() {
         let denied = p.run(&["create", &n, "--repo", p.repo.to_str().unwrap()]);
         assert!(!denied.status.success());
         assert!(String::from_utf8_lossy(&denied.stderr).contains("hardened isolation profile"));
-        assert_eq!(Plat::docker(&["inspect", "-f", "{{.State.Running}}", &name]), "false");
+        assert_eq!(
+            Plat::docker(&["inspect", "-f", "{{.State.Running}}", &name]),
+            "false"
+        );
     }
-    matrix("isolation adoption: privileged and host-network containers refused before start | PASS");
+    matrix(
+        "isolation adoption: privileged and host-network containers refused before start | PASS",
+    );
 
     let setup = p.repo.join(".agents/setup");
     let text = std::fs::read_to_string(&setup).unwrap();
     std::fs::write(setup, format!("{text}\ncurl --noproxy '' --proxytunnel -fsS --max-time 5 http://{}:443/ > prepared/download\n", public.ip)).unwrap();
     commit(&p.repo, "setup with explicitly authorized download");
     let c = p.name("setup-grant");
-    let crashed = p.cmd(&["create", &c, "--repo", p.repo.to_str().unwrap(), "--allow-egress", &public.ip])
-        .env("ORBD_CRASH_AT", "host.after_provision").output().unwrap();
+    let crashed = p
+        .cmd(&[
+            "create",
+            &c,
+            "--repo",
+            p.repo.to_str().unwrap(),
+            "--allow-egress",
+            &public.ip,
+        ])
+        .env("ORBD_CRASH_AT", "host.after_provision")
+        .output()
+        .unwrap();
     assert!(!crashed.status.success());
-    assert!(String::from_utf8_lossy(&crashed.stderr).contains("ORBD_CRASH_INJECTED host.after_provision"));
+    assert!(
+        String::from_utf8_lossy(&crashed.stderr)
+            .contains("ORBD_CRASH_INJECTED host.after_provision")
+    );
     let old = orbd::egress::proxy_env(&h, &c).unwrap().unwrap();
     // Resume without renewing permission; the completed setup must not rerun,
     // and its interrupted cleanup must finish before snapshot publication.
     p.create(&c);
-    assert_eq!(p.exec(&c, "cat prepared/download").trim(), "egress-fixture-live");
-    let active: i64 = h.conn.query_row("SELECT count(*) FROM egress_grants WHERE orb = ?1 AND state = 'Active'", [&c], |r| r.get(0)).unwrap();
+    assert_eq!(
+        p.exec(&c, "cat prepared/download").trim(),
+        "egress-fixture-live"
+    );
+    let active: i64 = h
+        .conn
+        .query_row(
+            "SELECT count(*) FROM egress_grants WHERE orb = ?1 AND state = 'Active'",
+            [&c],
+            |r| r.get(0),
+        )
+        .unwrap();
     assert_eq!(active, 0, "setup grant survived provisioning");
     assert!(orbd::egress::proxy_env(&h, &c).unwrap().is_none());
-    p.ok(&["egress", "grant", "--orb-name", &c, "--allow", &public.ip, "--ttl-secs", "30"]);
+    p.ok(&[
+        "egress",
+        "grant",
+        "--orb-name",
+        &c,
+        "--allow",
+        &public.ip,
+        "--ttl-secs",
+        "30",
+    ]);
     let denied = p.exec(&c, &format!("curl --noproxy '' --proxytunnel -fsS --max-time 3 -x '{}' http://{}:443/ 2>/dev/null; echo exit=$?", old["HTTPS_PROXY"], public.ip));
-    assert!(denied.contains("exit=22"), "copied setup token regained authority");
+    assert!(
+        denied.contains("exit=22"),
+        "copied setup token regained authority"
+    );
     let d = p.name("setup-restore");
     assert!(p.create(&d).contains("restored from snapshot"));
-    assert_eq!(p.exec(&d, "cat prepared/download").trim(), "egress-fixture-live");
-    let image = h.lookup_snapshot(h.must(&c).unwrap().env_key.as_deref().unwrap()).unwrap().unwrap().0;
-    let check = orbd::docker::docker(&["run", "--rm", "--network", "none", "--entrypoint", "sh", &image, "-c",
-        "test ! -e /orb/state/runtime/egress.json && echo credential-free"]).unwrap();
+    assert_eq!(
+        p.exec(&d, "cat prepared/download").trim(),
+        "egress-fixture-live"
+    );
+    let image = h
+        .lookup_snapshot(h.must(&c).unwrap().env_key.as_deref().unwrap())
+        .unwrap()
+        .unwrap()
+        .0;
+    let check = orbd::docker::docker(&[
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--entrypoint",
+        "sh",
+        &image,
+        "-c",
+        "test ! -e /orb/state/runtime/egress.json && echo credential-free",
+    ])
+    .unwrap();
     assert!(check.contains("credential-free"));
-    assert!(!Plat::docker(&["image", "inspect", "-f", "{{json .Config.Env}}", &image]).to_ascii_lowercase().contains("_proxy="));
-    matrix("isolation setup: explicitly granted fixture download succeeded; SIGKILL after provision recovered with grant revoked before snapshot; copied token remained invalid after new grant; restored download present with no proxy runtime file or proxy image environment | PASS");
+    assert!(
+        !Plat::docker(&["image", "inspect", "-f", "{{json .Config.Env}}", &image])
+            .to_ascii_lowercase()
+            .contains("_proxy=")
+    );
+    matrix(
+        "isolation setup: explicitly granted fixture download succeeded; SIGKILL after provision recovered with grant revoked before snapshot; copied token remained invalid after new grant; restored download present with no proxy runtime file or proxy image environment | PASS",
+    );
 }
 
 struct ChildGuard(Child);
 impl Drop for ChildGuard {
-    fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); }
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
 }
 
 struct HostFixture {
@@ -594,7 +1217,10 @@ struct HostFixture {
 }
 impl HostFixture {
     fn new(port: u16) -> Self {
-        use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        };
         let listener = std::net::TcpListener::bind(("0.0.0.0", port)).unwrap();
         let port = listener.local_addr().unwrap().port();
         listener.set_nonblocking(true).unwrap();
@@ -605,13 +1231,21 @@ impl HostFixture {
             while !done.load(Ordering::SeqCst) {
                 if let Ok((mut c, _)) = listener.accept() {
                     count.fetch_add(1, Ordering::SeqCst);
-                    c.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+                    c.set_read_timeout(Some(Duration::from_millis(100)))
+                        .unwrap();
                     let _ = c.read(&mut [0; 1024]);
                     let _ = c.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 18\r\nConnection: close\r\n\r\nhost-fixture-live\n");
-                } else { std::thread::sleep(Duration::from_millis(10)); }
+                } else {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
             }
         });
-        Self { port, hits, stop, thread: Some(thread) }
+        Self {
+            port,
+            hits,
+            stop,
+            thread: Some(thread),
+        }
     }
 }
 impl Drop for HostFixture {
@@ -621,23 +1255,59 @@ impl Drop for HostFixture {
     }
 }
 
-struct DestinationFixture { name: String, network: String, ip: String }
+struct DestinationFixture {
+    name: String,
+    network: String,
+    ip: String,
+}
 impl DestinationFixture {
     fn new(ip: &str, subnet: &str) -> Self {
-        let f = Self { name: format!("egress-fixture-{}", rnd()), network: format!("fixture-{}", rnd()), ip: ip.into() };
-        orbd::docker::docker(&["network", "create", "--internal", "--subnet", subnet, &f.network]).unwrap();
+        let f = Self {
+            name: format!("egress-fixture-{}", rnd()),
+            network: format!("fixture-{}", rnd()),
+            ip: ip.into(),
+        };
+        orbd::docker::docker(&[
+            "network",
+            "create",
+            "--internal",
+            "--subnet",
+            subnet,
+            &f.network,
+        ])
+        .unwrap();
         let code = r#"for (const port of [80,443]) Bun.serve({port,hostname:'0.0.0.0',fetch(req){
             if(new URL(req.url).pathname==='/stream') { let timer; return new Response(new ReadableStream({start(c){timer=setInterval(()=>c.enqueue(new TextEncoder().encode('live\n')),50)},cancel(){clearInterval(timer)}})); }
             return new Response(req.headers.has('proxy-authorization')?'credential-leaked':'egress-fixture-live');
         }});"#;
-        orbd::docker::docker(&["run", "-d", "--name", &f.name, "--network", &f.network, "--ip", &f.ip, "oven/bun:1-debian", "bun", "-e", code]).unwrap();
+        orbd::docker::docker(&[
+            "run",
+            "-d",
+            "--name",
+            &f.name,
+            "--network",
+            &f.network,
+            "--ip",
+            &f.ip,
+            "oven/bun:1-debian",
+            "bun",
+            "-e",
+            code,
+        ])
+        .unwrap();
         let address = format!("{}:443", f.ip).parse().unwrap();
         for _ in 0..20 {
-            if let Ok(mut s) = std::net::TcpStream::connect_timeout(&address, Duration::from_millis(200)) {
+            if let Ok(mut s) =
+                std::net::TcpStream::connect_timeout(&address, Duration::from_millis(200))
+            {
                 s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-                s.write_all(b"GET / HTTP/1.0\r\nHost: fixture\r\n\r\n").unwrap();
-                let mut out = String::new(); let _ = s.read_to_string(&mut out);
-                if out.contains("egress-fixture-live") { return f; }
+                s.write_all(b"GET / HTTP/1.0\r\nHost: fixture\r\n\r\n")
+                    .unwrap();
+                let mut out = String::new();
+                let _ = s.read_to_string(&mut out);
+                if out.contains("egress-fixture-live") {
+                    return f;
+                }
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -682,21 +1352,43 @@ fn workbench_reconnects_without_effects_and_rejects_untrusted_clients() {
     assert!(config["agentd_heartbeat_at"].is_null());
     drop(reader);
     inspection_goal(&h);
-    h.conn.execute("UPDATE goal_steps SET state='Completed',run_id='run-b' WHERE goal_id='stored-goal'", []).unwrap();
-    let schema_before: i64 = h.conn.query_row("PRAGMA schema_version", [], |r| r.get(0)).unwrap();
+    h.conn
+        .execute(
+            "UPDATE goal_steps SET state='Completed',run_id='run-b' WHERE goal_id='stored-goal'",
+            [],
+        )
+        .unwrap();
+    let schema_before: i64 = h
+        .conn
+        .query_row("PRAGMA schema_version", [], |r| r.get(0))
+        .unwrap();
     let missing = h.home.join("absent");
     assert!(orbd::inspection::Inspector::open(&missing).is_err());
     assert!(!missing.exists(), "inspection cannot initialize a host");
-    let nonlocal = Command::new(env!("CARGO_BIN_EXE_orbd")).args(["host", "workbench", "--bind", "0.0.0.0:0"]).env("ORBD_HOME", &missing).output().unwrap();
+    let nonlocal = Command::new(env!("CARGO_BIN_EXE_orbd"))
+        .args(["host", "workbench", "--bind", "0.0.0.0:0"])
+        .env("ORBD_HOME", &missing)
+        .output()
+        .unwrap();
     assert!(!nonlocal.status.success());
     assert!(!missing.exists());
-    h.set_credential("OPENROUTER_API_KEY", Some("inspection-host-only-secret")).unwrap();
+    h.set_credential("OPENROUTER_API_KEY", Some("inspection-host-only-secret"))
+        .unwrap();
     for (id, value) in [("run-a", 11), ("run-b", 99), ("run-a", 22), ("run-a", 33)] {
-        orbd::coder::emit(&h.conn, id, "goal", "fixture", serde_json::json!({ "value": value })).unwrap();
+        orbd::coder::emit(
+            &h.conn,
+            id,
+            "goal",
+            "fixture",
+            serde_json::json!({ "value": value }),
+        )
+        .unwrap();
     }
     h.conn.execute("INSERT INTO model_calls (run_id, turn, attempt, state, request, request_sha256, reserved_usd, started_at) VALUES ('run-a', -1, 1, 'Lost', '{}', 'request-hash', 0.0312, 0)", []).unwrap();
     let reader = orbd::inspection::Inspector::open(&h.home).unwrap();
-    h.conn.execute("UPDATE agent_lease SET heartbeat_at=12345 WHERE id=1", []).unwrap();
+    h.conn
+        .execute("UPDATE agent_lease SET heartbeat_at=12345 WHERE id=1", [])
+        .unwrap();
     let config = reader.options().unwrap();
     assert_eq!(config["orbs"][0]["name"], "fixture");
     assert_eq!(config["agentd_heartbeat_at"], 12345);
@@ -708,7 +1400,10 @@ fn workbench_reconnects_without_effects_and_rejects_untrusted_clients() {
     let goal = reader.goal("stored-goal").unwrap();
     assert_eq!(goal["max_parallel"], 1);
     assert_eq!(goal["steps"][0]["run_state"], "Completed");
-    assert_eq!(goal["steps"][0]["evidence_valid_now"], false, "completion without artifacts is not evidence");
+    assert_eq!(
+        goal["steps"][0]["evidence_valid_now"], false,
+        "completion without artifacts is not evidence"
+    );
     assert_eq!(goal["usage"]["known_usd"], 0.0187);
     assert_eq!(goal["usage"]["lost_upper_usd"], 0.0312);
     assert_eq!(reader.runs(1).unwrap()[0]["id"], "run-b");
@@ -717,7 +1412,13 @@ fn workbench_reconnects_without_effects_and_rejects_untrusted_clients() {
     assert!(reader.events("run-a", 0, 201).is_err());
     assert!(reader.events("missing", 0, 1).is_err());
     let page = reader.events("run-a", 0, 2).unwrap();
-    assert_eq!(page.events.iter().map(|e| e.data["value"].as_i64().unwrap()).collect::<Vec<_>>(), vec![11, 22]);
+    assert_eq!(
+        page.events
+            .iter()
+            .map(|e| e.data["value"].as_i64().unwrap())
+            .collect::<Vec<_>>(),
+        vec![11, 22]
+    );
     assert!(page.has_more);
     assert_eq!(page.next_cursor, 2);
     let run = reader.run("run-a").unwrap();
@@ -727,29 +1428,62 @@ fn workbench_reconnects_without_effects_and_rejects_untrusted_clients() {
     // A live successor is not another unresolved lost attempt, and a completed
     // replacement does not erase the original conservative reservation.
     h.conn.execute("INSERT INTO model_calls (run_id, turn, attempt, state, request, request_sha256, reserved_usd, started_at) VALUES ('run-a', -1, 2, 'Completed', '{}', 'request-hash', 0.04, 0)", []).unwrap();
-    assert_eq!(reader.run("run-a").unwrap()["unresolved_model_calls"], serde_json::json!([]));
+    assert_eq!(
+        reader.run("run-a").unwrap()["unresolved_model_calls"],
+        serde_json::json!([])
+    );
     assert_eq!(reader.run("run-a").unwrap()["lost_cost_upper_usd"], 0.0312);
     drop(reader);
 
     let start = || {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_orbd")).args(["host", "workbench", "--bind", "127.0.0.1:0"])
-            .env("ORBD_HOME", &h.home).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_orbd"))
+            .args(["host", "workbench", "--bind", "127.0.0.1:0"])
+            .env("ORBD_HOME", &h.home)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
         let mut line = String::new();
-        std::io::BufReader::new(child.stderr.as_mut().unwrap()).read_line(&mut line).unwrap();
+        std::io::BufReader::new(child.stderr.as_mut().unwrap())
+            .read_line(&mut line)
+            .unwrap();
         let port: u16 = line.trim().rsplit(':').next().unwrap().parse().unwrap();
-        (common::Sup { child, log: h.home.join("unused.log") }, port, std::fs::read_to_string(h.home.join("workbench.token")).unwrap())
+        (
+            common::Sup {
+                child,
+                log: h.home.join("unused.log"),
+            },
+            port,
+            std::fs::read_to_string(h.home.join("workbench.token")).unwrap(),
+        )
     };
     let request = |port: u16, method: &str, target: &str, headers: &str| {
         let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        write!(s, "{method} {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{headers}\r\n").unwrap();
-        let mut response = String::new(); s.read_to_string(&mut response).unwrap();
+        write!(
+            s,
+            "{method} {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{headers}\r\n"
+        )
+        .unwrap();
+        let mut response = String::new();
+        s.read_to_string(&mut response).unwrap();
         let (head, body) = response.split_once("\r\n\r\n").unwrap();
-        (head.split(' ').nth(1).unwrap().parse::<u16>().unwrap(), head.to_string(), body.to_string())
+        (
+            head.split(' ').nth(1).unwrap().parse::<u16>().unwrap(),
+            head.to_string(),
+            body.to_string(),
+        )
     };
     let (mut server, port, token) = start();
     use std::os::unix::fs::PermissionsExt;
-    assert_eq!(std::fs::metadata(h.home.join("workbench.token")).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(
+        std::fs::metadata(h.home.join("workbench.token"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
     let auth = format!("Authorization: Bearer {token}\r\n");
     let (_, headers, html) = request(port, "GET", "/", "");
     assert!(html.contains("ImOrb · Workbench"));
@@ -758,44 +1492,143 @@ fn workbench_reconnects_without_effects_and_rejects_untrusted_clients() {
     assert_eq!(request(port, "GET", "/api/v1/goals", "").0, 401);
     assert_eq!(request(port, "GET", "/api/v1/goals/stored-goal", "").0, 401);
     assert_eq!(request(port, "GET", "/api/v1/goals/missing", &auth).0, 404);
-    for path in ["/api/v1/goals/", "/api/v1/goals/%2e%2e", "/api/v1/goals/stored-goal/extra"] {
+    for path in [
+        "/api/v1/goals/",
+        "/api/v1/goals/%2e%2e",
+        "/api/v1/goals/stored-goal/extra",
+    ] {
         assert_eq!(request(port, "GET", path, &auth).0, 400);
     }
-    assert_eq!(request(port, "POST", "/api/v1/commands", &auth).0, 405, "read-only cannot schedule goals");
-    for path in ["/api/v1/setup/models", "/api/v1/setup/provider", "/api/v1/connect", "/api/v1/launch"] {
-        assert_eq!(request(port, "POST", path, &format!("{auth}Origin: http://127.0.0.1:{port}\r\n")).0, 405, "read-only cannot mutate setup via {path}");
+    assert_eq!(
+        request(port, "POST", "/api/v1/commands", &auth).0,
+        405,
+        "read-only cannot schedule goals"
+    );
+    for path in [
+        "/api/v1/setup/models",
+        "/api/v1/setup/provider",
+        "/api/v1/connect",
+        "/api/v1/launch",
+    ] {
+        assert_eq!(
+            request(
+                port,
+                "POST",
+                path,
+                &format!("{auth}Origin: http://127.0.0.1:{port}\r\n")
+            )
+            .0,
+            405,
+            "read-only cannot mutate setup via {path}"
+        );
     }
     let (status, _, body) = request(port, "GET", "/api/v1/goals/stored-goal", &auth);
     assert_eq!(status, 200);
-    assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["state"], "Draft");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["state"],
+        "Draft"
+    );
     assert_eq!(request(port, "GET", "/api/v1/runs", "").0, 401);
-    assert_eq!(request(port, "GET", "/api/v1/runs?token=anything", "").0, 401, "query strings never authenticate");
-    assert_eq!(request(port, "GET", "/api/v1/runs", &format!("{auth}Origin: https://evil.example\r\n")).0, 403);
-    assert_eq!(request(port, "GET", "/api/v1/runs", &format!("{auth}Sec-Fetch-Site: cross-site\r\n")).0, 403);
-    assert_eq!(request(port, "GET", "/api/v1/runs", &format!("{auth}Host: evil.example\r\n")).0, 400, "duplicate Host refused");
-    assert_eq!(request(port, "POST", "/api/v1/runs/run-a/resume", &auth).0, 405);
-    assert_eq!(request(port, "GET", "/api/v1/runs/run-a/events?after=-1", &auth).0, 400);
-    assert_eq!(request(port, "GET", "/api/v1/runs/run-a/events?limit=201", &auth).0, 400);
-    assert_eq!(request(port, "GET", "/api/v1/runs/run-a/events?after=0&after=1", &auth).0, 400);
-    assert_eq!(request(port, "GET", "/api/v1/runs/%2e%2e/evidence", &auth).0, 400);
+    assert_eq!(
+        request(port, "GET", "/api/v1/runs?token=anything", "").0,
+        401,
+        "query strings never authenticate"
+    );
+    assert_eq!(
+        request(
+            port,
+            "GET",
+            "/api/v1/runs",
+            &format!("{auth}Origin: https://evil.example\r\n")
+        )
+        .0,
+        403
+    );
+    assert_eq!(
+        request(
+            port,
+            "GET",
+            "/api/v1/runs",
+            &format!("{auth}Sec-Fetch-Site: cross-site\r\n")
+        )
+        .0,
+        403
+    );
+    assert_eq!(
+        request(
+            port,
+            "GET",
+            "/api/v1/runs",
+            &format!("{auth}Host: evil.example\r\n")
+        )
+        .0,
+        400,
+        "duplicate Host refused"
+    );
+    assert_eq!(
+        request(port, "POST", "/api/v1/runs/run-a/resume", &auth).0,
+        405
+    );
+    assert_eq!(
+        request(port, "GET", "/api/v1/runs/run-a/events?after=-1", &auth).0,
+        400
+    );
+    assert_eq!(
+        request(port, "GET", "/api/v1/runs/run-a/events?limit=201", &auth).0,
+        400
+    );
+    assert_eq!(
+        request(
+            port,
+            "GET",
+            "/api/v1/runs/run-a/events?after=0&after=1",
+            &auth
+        )
+        .0,
+        400
+    );
+    assert_eq!(
+        request(port, "GET", "/api/v1/runs/%2e%2e/evidence", &auth).0,
+        400
+    );
     assert_eq!(request(port, "GET", "/api/v1/runs/missing", &auth).0, 404);
     let (_, _, body) = request(port, "GET", "/api/v1/runs", &auth);
     let list: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(list["runs"][0]["id"], "run-b");
     assert!(!body.contains("inspection-host-only-secret"));
     assert!(!body.contains("portal_token"));
-    let (_, _, body) = request(port, "GET", "/api/v1/runs/run-a/events?after=2&limit=1", &auth);
+    let (_, _, body) = request(
+        port,
+        "GET",
+        "/api/v1/runs/run-a/events?after=2&limit=1",
+        &auth,
+    );
     let page: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(page["events"][0]["data"]["value"], 33);
     assert_eq!(page["next_cursor"], 3);
-    assert_eq!(page["has_more"], false, "exact full final page is not more history");
+    assert_eq!(
+        page["has_more"], false,
+        "exact full final page is not more history"
+    );
     server.sigkill();
-    orbd::coder::emit(&h.conn, "run-a", "goal", "after_restart", serde_json::json!({ "value": 44 })).unwrap();
+    orbd::coder::emit(
+        &h.conn,
+        "run-a",
+        "goal",
+        "after_restart",
+        serde_json::json!({ "value": 44 }),
+    )
+    .unwrap();
     let (mut restarted, port, new_token) = start();
     assert_ne!(token, new_token);
     assert_eq!(request(port, "GET", "/api/v1/runs", &auth).0, 401);
     let auth = format!("Authorization: Bearer {new_token}\r\n");
-    let (_, _, body) = request(port, "GET", "/api/v1/runs/run-a/events?after=3&limit=2", &auth);
+    let (_, _, body) = request(
+        port,
+        "GET",
+        "/api/v1/runs/run-a/events?after=3&limit=2",
+        &auth,
+    );
     let page: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(page["events"].as_array().unwrap().len(), 1);
     assert_eq!(page["events"][0]["data"]["value"], 44);
@@ -824,18 +1657,54 @@ fn workbench_reconnects_without_effects_and_rejects_untrusted_clients() {
     "#]).env("CLIENT_PATH", Path::new(env!("CARGO_MANIFEST_DIR")).join("src/workbench/client.js"))
         .env("WORKBENCH_URL", format!("http://127.0.0.1:{port}"))
         .env("WORKBENCH_TOKEN", &new_token).output().unwrap();
-    assert!(js.status.success(), "{}", String::from_utf8_lossy(&js.stderr));
-    let state: String = h.conn.query_row("SELECT state FROM agent_runs WHERE id = 'run-a'", [], |r| r.get(0)).unwrap();
+    assert!(
+        js.status.success(),
+        "{}",
+        String::from_utf8_lossy(&js.stderr)
+    );
+    let state: String = h
+        .conn
+        .query_row("SELECT state FROM agent_runs WHERE id = 'run-a'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
     assert_eq!(state, "Paused");
-    let count: i64 = h.conn.query_row("SELECT count(*) FROM model_calls", [], |r| r.get(0)).unwrap();
+    let count: i64 = h
+        .conn
+        .query_row("SELECT count(*) FROM model_calls", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(count, 2, "inspection never adds a provider call");
-    assert_eq!(h.conn.query_row("PRAGMA schema_version", [], |r| r.get::<_,i64>(0)).unwrap(), schema_before, "read-only workbench never migrates");
-    assert_eq!(h.conn.query_row("SELECT state FROM goals WHERE id='stored-goal'", [], |r| r.get::<_,String>(0)).unwrap(), "Draft");
-    assert_eq!(h.conn.query_row("SELECT count(*) FROM workbench_commands", [], |r| r.get::<_,i64>(0)).unwrap(), 0);
-    assert_eq!(h.credential("OPENROUTER_API_KEY").as_deref(), Some("inspection-host-only-secret"));
+    assert_eq!(
+        h.conn
+            .query_row("PRAGMA schema_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        schema_before,
+        "read-only workbench never migrates"
+    );
+    assert_eq!(
+        h.conn
+            .query_row("SELECT state FROM goals WHERE id='stored-goal'", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap(),
+        "Draft"
+    );
+    assert_eq!(
+        h.conn
+            .query_row("SELECT count(*) FROM workbench_commands", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        h.credential("OPENROUTER_API_KEY").as_deref(),
+        Some("inspection-host-only-secret")
+    );
     restarted.sigkill();
     std::fs::remove_dir_all(&h.home).unwrap();
-    matrix("workbench | reconnect from exclusive per-run cursor after server restart; auth rotates; mutation/origin/traversal refused; no model dispatch or state change");
+    matrix(
+        "workbench | reconnect from exclusive per-run cursor after server restart; auth rotates; mutation/origin/traversal refused; no model dispatch or state change",
+    );
 }
 
 #[test]
@@ -873,36 +1742,89 @@ fn workbench_app_connect_and_provider_setup_are_private_and_explicit() {
         }});
         console.error(server.port);
     "#]).env("REQUESTS", &requests).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
-    let mut metadata = common::Sup { child, log: dir.join("unused-metadata.log") };
+    let mut metadata = common::Sup {
+        child,
+        log: dir.join("unused-metadata.log"),
+    };
     let mut line = String::new();
-    std::io::BufReader::new(metadata.child.stderr.as_mut().unwrap()).read_line(&mut line).unwrap();
-    let metadata_port: u16 = line.trim().parse().expect("metadata fixture listening port");
+    std::io::BufReader::new(metadata.child.stderr.as_mut().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let metadata_port: u16 = line
+        .trim()
+        .parse()
+        .expect("metadata fixture listening port");
     let start = || {
         let child = Command::new(env!("CARGO_BIN_EXE_orbd"))
-            .args(["app", "--home"]).arg(&home).args(["--bind", "127.0.0.1:0", "--no-open"])
-            .env("ORBD_MODEL_BASE_URL", format!("http://127.0.0.1:{metadata_port}"))
+            .args(["app", "--home"])
+            .arg(&home)
+            .args(["--bind", "127.0.0.1:0", "--no-open"])
+            .env(
+                "ORBD_MODEL_BASE_URL",
+                format!("http://127.0.0.1:{metadata_port}"),
+            )
             .env("ORBD_ALLOW_KEY_TO_CUSTOM_BASE", "1")
-            .env_remove("ORBD_CRASH_AT").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
-        let mut server = common::Sup { child, log: dir.join("unused-app.log") };
+            .env_remove("ORBD_CRASH_AT")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut server = common::Sup {
+            child,
+            log: dir.join("unused-app.log"),
+        };
         let mut line = String::new();
-        std::io::BufReader::new(server.child.stderr.as_mut().unwrap()).read_line(&mut line).unwrap();
-        let port: u16 = line.trim().rsplit(':').next().unwrap().parse().expect("app listening port");
+        std::io::BufReader::new(server.child.stderr.as_mut().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let port: u16 = line
+            .trim()
+            .rsplit(':')
+            .next()
+            .unwrap()
+            .parse()
+            .expect("app listening port");
         let until = Instant::now() + Duration::from_secs(5);
-        while std::fs::read_to_string(home.join("workbench.connect")).unwrap_or_default().is_empty() {
-            assert!(Instant::now() < until, "app must publish its private launch code");
+        while std::fs::read_to_string(home.join("workbench.connect"))
+            .unwrap_or_default()
+            .is_empty()
+        {
+            assert!(
+                Instant::now() < until,
+                "app must publish its private launch code"
+            );
             std::thread::sleep(Duration::from_millis(10));
         }
         (server, port)
     };
     assert!(!home.exists());
-    let nonlocal = Command::new(env!("CARGO_BIN_EXE_orbd")).args(["app", "--home"]).arg(&home)
-        .args(["--bind", "0.0.0.0:0", "--no-open"]).output().unwrap();
+    let nonlocal = Command::new(env!("CARGO_BIN_EXE_orbd"))
+        .args(["app", "--home"])
+        .arg(&home)
+        .args(["--bind", "0.0.0.0:0", "--no-open"])
+        .output()
+        .unwrap();
     assert!(!nonlocal.status.success());
-    assert!(!home.exists(), "invalid app bind must not initialize a home");
+    assert!(
+        !home.exists(),
+        "invalid app bind must not initialize a home"
+    );
     let (mut server, port) = start();
-    assert!(home.join("host.db").is_file(), "app initializes a new host without a separate CLI step");
+    assert!(
+        home.join("host.db").is_file(),
+        "app initializes a new host without a separate CLI step"
+    );
     for name in ["workbench.connect", "workbench.token"] {
-        assert_eq!(std::fs::metadata(home.join(name)).unwrap().permissions().mode() & 0o777, 0o600, "private {name}");
+        assert_eq!(
+            std::fs::metadata(home.join(name))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600,
+            "private {name}"
+        );
     }
     let host = format!("127.0.0.1:{port}");
     let origin = format!("http://{host}");
@@ -910,70 +1832,271 @@ fn workbench_app_connect_and_provider_setup_are_private_and_explicit() {
     assert!(!code.trim().is_empty());
     let connect = serde_json::json!({"code":code}).to_string();
     assert_eq!(http(port, &host, "/api/v1/config", &[]).0, 401);
-    for bad_origin in [None, Some("null"), Some("https://evil.example"), Some("http://127.0.0.1")] {
-        let headers = bad_origin.map(|value| vec![("Origin", value)]).unwrap_or_default();
-        assert_eq!(http_request(port, &host, "POST", "/api/v1/connect", &headers, &connect).0, 403);
+    for bad_origin in [
+        None,
+        Some("null"),
+        Some("https://evil.example"),
+        Some("http://127.0.0.1"),
+    ] {
+        let headers = bad_origin
+            .map(|value| vec![("Origin", value)])
+            .unwrap_or_default();
+        assert_eq!(
+            http_request(port, &host, "POST", "/api/v1/connect", &headers, &connect).0,
+            403
+        );
     }
     let other_loopback_origin = format!("http://localhost:{port}");
-    assert_eq!(http_request(port, &host, "POST", "/api/v1/connect", &[("Origin", &other_loopback_origin)], &connect).0, 403, "loopback aliases are not the exact Origin");
-    assert_eq!(http_request(port, &host, "POST", "/api/v1/connect", &[("Origin", &origin)], r#"{"code":"incorrect"}"#).0, 401);
-    let (status, response) = http_request(port, &host, "POST", "/api/v1/connect", &[("Origin", &origin)], &connect);
+    assert_eq!(
+        http_request(
+            port,
+            &host,
+            "POST",
+            "/api/v1/connect",
+            &[("Origin", &other_loopback_origin)],
+            &connect
+        )
+        .0,
+        403,
+        "loopback aliases are not the exact Origin"
+    );
+    assert_eq!(
+        http_request(
+            port,
+            &host,
+            "POST",
+            "/api/v1/connect",
+            &[("Origin", &origin)],
+            r#"{"code":"incorrect"}"#
+        )
+        .0,
+        401
+    );
+    let (status, response) = http_request(
+        port,
+        &host,
+        "POST",
+        "/api/v1/connect",
+        &[("Origin", &origin)],
+        &connect,
+    );
     assert_eq!(status, 200, "{response}");
-    let token = serde_json::from_str::<Value>(body(&response)).unwrap()["token"].as_str().unwrap().to_string();
-    assert_eq!(token, std::fs::read_to_string(home.join("workbench.token")).unwrap());
-    assert!(!home.join("workbench.connect").exists(), "successful exchange removes the launch code");
-    assert_eq!(http_request(port, &host, "POST", "/api/v1/connect", &[("Origin", &origin)], &connect).0, 401, "launch codes are single-use");
+    let token = serde_json::from_str::<Value>(body(&response)).unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        token,
+        std::fs::read_to_string(home.join("workbench.token")).unwrap()
+    );
+    assert!(
+        !home.join("workbench.connect").exists(),
+        "successful exchange removes the launch code"
+    );
+    assert_eq!(
+        http_request(
+            port,
+            &host,
+            "POST",
+            "/api/v1/connect",
+            &[("Origin", &origin)],
+            &connect
+        )
+        .0,
+        401,
+        "launch codes are single-use"
+    );
     let auth = format!("Bearer {token}");
-    assert_eq!(http_request(port, &host, "POST", "/api/v1/launch", &[("Origin", &origin)], "{}").0, 401);
-    assert_eq!(http_request(port, &host, "POST", "/api/v1/launch", &[("Authorization", &auth)], "{}").0, 403);
-    let (status, response) = http_request(port, &host, "POST", "/api/v1/launch", &[("Authorization", &auth), ("Origin", &origin)], "{}");
+    assert_eq!(
+        http_request(
+            port,
+            &host,
+            "POST",
+            "/api/v1/launch",
+            &[("Origin", &origin)],
+            "{}"
+        )
+        .0,
+        401
+    );
+    assert_eq!(
+        http_request(
+            port,
+            &host,
+            "POST",
+            "/api/v1/launch",
+            &[("Authorization", &auth)],
+            "{}"
+        )
+        .0,
+        403
+    );
+    let (status, response) = http_request(
+        port,
+        &host,
+        "POST",
+        "/api/v1/launch",
+        &[("Authorization", &auth), ("Origin", &origin)],
+        "{}",
+    );
     assert_eq!(status, 200);
     let fresh: Value = serde_json::from_str(body(&response)).unwrap();
     assert_ne!(fresh["code"].as_str(), Some(code.as_str()));
-    assert_eq!(http_request(port, &host, "POST", "/api/v1/connect", &[("Origin", &origin)], &fresh.to_string()).0, 200, "operator can reopen without restarting the app");
-    assert_eq!(http_request(port, &host, "POST", "/api/v1/connect", &[("Origin", &origin)], &fresh.to_string()).0, 401);
+    assert_eq!(
+        http_request(
+            port,
+            &host,
+            "POST",
+            "/api/v1/connect",
+            &[("Origin", &origin)],
+            &fresh.to_string()
+        )
+        .0,
+        200,
+        "operator can reopen without restarting the app"
+    );
+    assert_eq!(
+        http_request(
+            port,
+            &host,
+            "POST",
+            "/api/v1/connect",
+            &[("Origin", &origin)],
+            &fresh.to_string()
+        )
+        .0,
+        401
+    );
     // Exercise the desktop entry's actual app/open path without launching a GUI.
     let bin = dir.join("bin");
     std::fs::create_dir(&bin).unwrap();
     let opened = dir.join("opened-url");
-    let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    std::fs::write(bin.join(opener), "#!/bin/sh\nprintf '%s' \"$1\" > \"$OPENED_URL\"\n").unwrap();
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    std::fs::write(
+        bin.join(opener),
+        "#!/bin/sh\nprintf '%s' \"$1\" > \"$OPENED_URL\"\n",
+    )
+    .unwrap();
     std::fs::set_permissions(bin.join(opener), std::fs::Permissions::from_mode(0o700)).unwrap();
-    let reopened = Command::new(env!("CARGO_BIN_EXE_orbd")).args(["app", "--home"]).arg(&home)
-        .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()))
-        .env("OPENED_URL", &opened).output().unwrap();
-    assert!(reopened.status.success(), "{}", String::from_utf8_lossy(&reopened.stderr));
+    let reopened = Command::new(env!("CARGO_BIN_EXE_orbd"))
+        .args(["app", "--home"])
+        .arg(&home)
+        .env(
+            "PATH",
+            format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+        )
+        .env("OPENED_URL", &opened)
+        .output()
+        .unwrap();
+    assert!(
+        reopened.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reopened.stderr)
+    );
     let until = Instant::now() + Duration::from_secs(5);
-    while std::fs::read_to_string(&opened).unwrap_or_default().is_empty() {
-        assert!(Instant::now() < until, "launcher must open the local browser");
+    while std::fs::read_to_string(&opened)
+        .unwrap_or_default()
+        .is_empty()
+    {
+        assert!(
+            Instant::now() < until,
+            "launcher must open the local browser"
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
     let url = std::fs::read_to_string(&opened).unwrap();
-    let code = url.strip_prefix(&format!("{origin}/#connect=")).expect("fragment launch, never a query-string token");
-    assert_eq!(http_request(port, &host, "POST", "/api/v1/connect", &[("Origin", &origin)], &serde_json::json!({"code":code}).to_string()).0, 200);
-    assert_eq!(std::fs::read_to_string(home.join("workbench.token")).unwrap(), token, "reopen does not restart or rotate the existing server");
+    let code = url
+        .strip_prefix(&format!("{origin}/#connect="))
+        .expect("fragment launch, never a query-string token");
+    assert_eq!(
+        http_request(
+            port,
+            &host,
+            "POST",
+            "/api/v1/connect",
+            &[("Origin", &origin)],
+            &serde_json::json!({"code":code}).to_string()
+        )
+        .0,
+        200
+    );
+    assert_eq!(
+        std::fs::read_to_string(home.join("workbench.token")).unwrap(),
+        token,
+        "reopen does not restart or rotate the existing server"
+    );
     let config = || {
         let (status, response) = http(port, &host, "/api/v1/config", &[("Authorization", &auth)]);
         assert_eq!(status, 200, "{response}");
-        for secret in [code, token.as_str(), "setup-valid-secret", "setup-auth-failure-secret", "setup-redirect-secret", "setup-anthropic-secret"] {
-            assert!(!body(&response).contains(secret), "config must not expose authentication material");
+        for secret in [
+            code,
+            token.as_str(),
+            "setup-valid-secret",
+            "setup-auth-failure-secret",
+            "setup-redirect-secret",
+            "setup-anthropic-secret",
+        ] {
+            assert!(
+                !body(&response).contains(secret),
+                "config must not expose authentication material"
+            );
         }
         serde_json::from_str::<Value>(body(&response)).unwrap()
     };
     let initial = config();
     assert_eq!(initial["control"], true);
-    assert!(initial["setup"].is_object(), "config exposes beginner setup state");
+    assert!(
+        initial["setup"].is_object(),
+        "config exposes beginner setup state"
+    );
     assert!(initial["setup"]["provider"].is_null());
     assert_eq!(initial["setup"]["jobs"], serde_json::json!([]));
     let post = |action: &str, value: &Value| {
-        http_request(port, &host, "POST", &format!("/api/v1/setup/{action}"), &[("Authorization", &auth), ("Origin", &origin)], &value.to_string())
+        http_request(
+            port,
+            &host,
+            "POST",
+            &format!("/api/v1/setup/{action}"),
+            &[("Authorization", &auth), ("Origin", &origin)],
+            &value.to_string(),
+        )
     };
     let provider = serde_json::json!({"provider":"openrouter","key":"setup-valid-secret","model":"fixture/priced"});
     for action in ["models", "provider"] {
-        assert_eq!(http_request(port, &host, "POST", &format!("/api/v1/setup/{action}"), &[("Authorization", &auth)], &provider.to_string()).0, 403);
-        assert_eq!(http_request(port, &host, "POST", &format!("/api/v1/setup/{action}"), &[("Origin", &origin)], &provider.to_string()).0, 401);
+        assert_eq!(
+            http_request(
+                port,
+                &host,
+                "POST",
+                &format!("/api/v1/setup/{action}"),
+                &[("Authorization", &auth)],
+                &provider.to_string()
+            )
+            .0,
+            403
+        );
+        assert_eq!(
+            http_request(
+                port,
+                &host,
+                "POST",
+                &format!("/api/v1/setup/{action}"),
+                &[("Origin", &origin)],
+                &provider.to_string()
+            )
+            .0,
+            401
+        );
     }
-    assert_eq!(std::fs::read_to_string(&requests).unwrap(), "", "rejected requests cannot forward the key");
+    assert_eq!(
+        std::fs::read_to_string(&requests).unwrap(),
+        "",
+        "rejected requests cannot forward the key"
+    );
     let (status, response) = post("models", &provider);
     assert_eq!(status, 200, "{response}");
     assert!(!response.contains("setup-valid-secret"));
@@ -982,9 +2105,18 @@ fn workbench_app_connect_and_provider_setup_are_private_and_explicit() {
     assert_eq!(models["models"][0]["input_per_mtok"], 2.0);
     assert_eq!(models["models"][0]["output_per_mtok"], 8.0);
     assert!(models["models"][1]["input_per_mtok"].is_null());
-    assert!(!home.join("credentials.env").exists(), "listing models is not consent to save a key");
-    assert_eq!(std::fs::read_to_string(&requests).unwrap(), "GET /key\nGET /models\n");
-    for (key, http_status) in [("setup-auth-failure-secret", "401"), ("setup-redirect-secret", "302")] {
+    assert!(
+        !home.join("credentials.env").exists(),
+        "listing models is not consent to save a key"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&requests).unwrap(),
+        "GET /key\nGET /models\n"
+    );
+    for (key, http_status) in [
+        ("setup-auth-failure-secret", "401"),
+        ("setup-redirect-secret", "302"),
+    ] {
         let mut rejected = provider.clone();
         rejected["key"] = key.into();
         let before = std::fs::read_to_string(&requests).unwrap();
@@ -995,14 +2127,22 @@ fn workbench_app_connect_and_provider_setup_are_private_and_explicit() {
         assert!(!response.contains(key));
         assert!(!response.contains("UPSTREAM_PRIVATE_DETAIL"));
         assert!(!response.contains("redirect-target"));
-        assert_eq!(std::fs::read_to_string(&requests).unwrap(), format!("{before}GET /key\n"), "neither a redirect nor a failed key may reach models or another destination");
+        assert_eq!(
+            std::fs::read_to_string(&requests).unwrap(),
+            format!("{before}GET /key\n"),
+            "neither a redirect nor a failed key may reach models or another destination"
+        );
         assert!(!home.join("credentials.env").exists());
         assert!(config()["setup"]["provider"].is_null());
     }
     for model in ["fixture/unavailable", "fixture/unpriced"] {
         let mut rejected = provider.clone();
         rejected["model"] = model.into();
-        assert_eq!(post("provider", &rejected).0, 409, "must select an available model with known prices");
+        assert_eq!(
+            post("provider", &rejected).0,
+            409,
+            "must select an available model with known prices"
+        );
         assert!(!home.join("credentials.env").exists());
     }
     let anthropic = serde_json::json!({"provider":"anthropic","key":"setup-anthropic-secret","model":"claude-haiku-4-5-20251001"});
@@ -1015,61 +2155,147 @@ fn workbench_app_connect_and_provider_setup_are_private_and_explicit() {
     assert_eq!(config()["setup"]["provider"]["provider"], "anthropic");
     let (status, response) = post("provider", &provider);
     assert_eq!(status, 200, "{response}");
-    assert_eq!(serde_json::from_str::<Value>(body(&response)).unwrap()["saved"], true);
+    assert_eq!(
+        serde_json::from_str::<Value>(body(&response)).unwrap()["saved"],
+        true
+    );
     let saved = config()["setup"]["provider"].clone();
     assert_eq!(saved["provider"], "openrouter");
     assert_eq!(saved["model"], "fixture/priced");
     assert_eq!(saved["input_per_mtok"], 2.0);
     assert_eq!(saved["output_per_mtok"], 8.0);
-    assert_eq!(std::fs::metadata(home.join("credentials.env")).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(
+        std::fs::metadata(home.join("credentials.env"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
     let h = orbd::host::Host::open(&home).unwrap();
-    assert_eq!(h.credential("OPENROUTER_API_KEY").as_deref(), Some("setup-valid-secret"));
-    assert_eq!(h.credential("ANTHROPIC_API_KEY").as_deref(), Some("setup-anthropic-secret"));
+    assert_eq!(
+        h.credential("OPENROUTER_API_KEY").as_deref(),
+        Some("setup-valid-secret")
+    );
+    assert_eq!(
+        h.credential("ANTHROPIC_API_KEY").as_deref(),
+        Some("setup-anthropic-secret")
+    );
     inspection_runs(&h);
     let credentials = std::fs::read(home.join("credentials.env")).unwrap();
     let before = std::fs::read_to_string(&requests).unwrap();
     for state in ["Paused", "Running", "AwaitingApproval", "Verifying"] {
-        h.conn.execute("UPDATE agent_runs SET state=?1 WHERE id='run-a'", [state]).unwrap();
+        h.conn
+            .execute("UPDATE agent_runs SET state=?1 WHERE id='run-a'", [state])
+            .unwrap();
         let mut changed = provider.clone();
         changed["key"] = "setup-must-not-replace-secret".into();
         let (status, response) = post("provider", &changed);
         assert_eq!(status, 409, "active {state}: {response}");
-        assert!(body(&response).contains("active"), "active work is rejected before provider validation");
+        assert!(
+            body(&response).contains("active"),
+            "active work is rejected before provider validation"
+        );
         assert_eq!(config()["setup"]["provider"], saved);
-        assert_eq!(std::fs::read(home.join("credentials.env")).unwrap(), credentials);
+        assert_eq!(
+            std::fs::read(home.join("credentials.env")).unwrap(),
+            credentials
+        );
     }
-    assert_eq!(std::fs::read_to_string(&requests).unwrap(), before, "active work forbids even metadata validation for a settings change");
-    assert_eq!(h.conn.query_row("SELECT count(*) FROM workbench_commands", [], |r| r.get::<_,i64>(0)).unwrap(), 0, "provider keys and setup payloads never enter the command journal");
-    assert_eq!(h.conn.query_row("SELECT count(*) FROM model_calls", [], |r| r.get::<_,i64>(0)).unwrap(), 0, "setup does not dispatch model inference");
-    let command = |id: &str, value: Value| http_request(port, &host, "POST", "/api/v1/commands",
-        &[("Authorization", &auth), ("Origin", &origin), ("Idempotency-Key", id)], &value.to_string());
-    for (id, source, confirmed) in [("no-hooks", dir.to_str().unwrap(), false), ("bad-source", "https://evil.example/repo", true),
-        ("bad-path", "/nonexistent-imorb-workbench-fixture", true)] {
+    assert_eq!(
+        std::fs::read_to_string(&requests).unwrap(),
+        before,
+        "active work forbids even metadata validation for a settings change"
+    );
+    assert_eq!(
+        h.conn
+            .query_row("SELECT count(*) FROM workbench_commands", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        0,
+        "provider keys and setup payloads never enter the command journal"
+    );
+    assert_eq!(
+        h.conn
+            .query_row("SELECT count(*) FROM model_calls", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        0,
+        "setup does not dispatch model inference"
+    );
+    let command = |id: &str, value: Value| {
+        http_request(
+            port,
+            &host,
+            "POST",
+            "/api/v1/commands",
+            &[
+                ("Authorization", &auth),
+                ("Origin", &origin),
+                ("Idempotency-Key", id),
+            ],
+            &value.to_string(),
+        )
+    };
+    for (id, source, confirmed) in [
+        ("no-hooks", dir.to_str().unwrap(), false),
+        ("bad-source", "https://evil.example/repo", true),
+        ("bad-path", "/nonexistent-imorb-workbench-fixture", true),
+    ] {
         assert_eq!(command(id, serde_json::json!({"action":"create_workspace","name":"example","source":source,"setup_confirmed":confirmed})).0, 409);
     }
-    assert_eq!(config()["setup"]["jobs"], serde_json::json!([]), "refused setup never schedules a job");
+    assert_eq!(
+        config()["setup"]["jobs"],
+        serde_json::json!([]),
+        "refused setup never schedules a job"
+    );
     for (id, state) in [("queued-fixture", "Queued"), ("running-fixture", "Running")] {
         h.conn.execute("INSERT INTO workbench_setup_jobs(id,name,source,state,created_at,updated_at) VALUES (?1,?1,'/fixture',?2,0,0)", rusqlite::params![id,state]).unwrap();
     }
     server.sigkill();
     let (mut restarted, new_port) = start();
     let new_host = format!("127.0.0.1:{new_port}");
-    assert_eq!(http(new_port, &new_host, "/api/v1/config", &[("Authorization", &auth)]).0, 401);
+    assert_eq!(
+        http(
+            new_port,
+            &new_host,
+            "/api/v1/config",
+            &[("Authorization", &auth)]
+        )
+        .0,
+        401
+    );
     let new_token = std::fs::read_to_string(home.join("workbench.token")).unwrap();
-    let (status, response) = http(new_port, &new_host, "/api/v1/config", &[("Authorization", &format!("Bearer {new_token}"))]);
+    let (status, response) = http(
+        new_port,
+        &new_host,
+        "/api/v1/config",
+        &[("Authorization", &format!("Bearer {new_token}"))],
+    );
     assert_eq!(status, 200);
     let recovered: Value = serde_json::from_str(body(&response)).unwrap();
-    assert_eq!(recovered["setup"]["provider"], saved, "provider setup persists across app restart");
+    assert_eq!(
+        recovered["setup"]["provider"], saved,
+        "provider setup persists across app restart"
+    );
     let jobs = recovered["setup"]["jobs"].as_array().unwrap();
     assert_eq!(jobs.len(), 2);
-    assert!(jobs.iter().all(|job| job["state"] == "Interrupted"), "interrupted hooks are not automatically replayed");
+    assert!(
+        jobs.iter().all(|job| job["state"] == "Interrupted"),
+        "interrupted hooks are not automatically replayed"
+    );
     assert!(!response.contains("setup-valid-secret"));
-    assert_eq!(std::fs::read(home.join("credentials.env")).unwrap(), credentials);
+    assert_eq!(
+        std::fs::read(home.join("credentials.env")).unwrap(),
+        credentials
+    );
     restarted.sigkill();
     metadata.sigkill();
     drop(h);
     std::fs::remove_dir_all(dir).unwrap();
-    matrix("workbench app | new home; private single-use connect; exact Origin; metadata-only provider validation; private persistent key; priced available model; active settings locked; redirect/auth failures sanitized");
+    matrix(
+        "workbench app | new home; private single-use connect; exact Origin; metadata-only provider validation; private persistent key; priced available model; active settings locked; redirect/auth failures sanitized",
+    );
 }
 
 #[test]
@@ -1077,52 +2303,153 @@ fn workbench_installation_is_explicit_durable_and_fail_closed() {
     let h = inspection_host();
     let start = |control: bool| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_orbd"));
-        command.args(["host","workbench","--bind","127.0.0.1:0"]);
-        if control { command.arg("--control"); }
-        let mut child = command.env("ORBD_HOME", &h.home).env("ORBD_PACKAGED", "1")
-            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+        command.args(["host", "workbench", "--bind", "127.0.0.1:0"]);
+        if control {
+            command.arg("--control");
+        }
+        let mut child = command
+            .env("ORBD_HOME", &h.home)
+            .env("ORBD_PACKAGED", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
         let mut line = String::new();
-        std::io::BufReader::new(child.stderr.as_mut().unwrap()).read_line(&mut line).unwrap();
+        std::io::BufReader::new(child.stderr.as_mut().unwrap())
+            .read_line(&mut line)
+            .unwrap();
         let port: u16 = line.trim().rsplit(':').next().unwrap().parse().unwrap();
-        (common::Sup {child, log:h.home.join("unused.log")}, port)
+        (
+            common::Sup {
+                child,
+                log: h.home.join("unused.log"),
+            },
+            port,
+        )
     };
     let (mut server, port) = start(true);
     let host = format!("127.0.0.1:{port}");
     let origin = format!("http://{host}");
-    let token = format!("Bearer {}", std::fs::read_to_string(h.home.join("workbench.token")).unwrap());
-    let post = |id: &str, command: Value| http_request(port, &host, "POST", "/api/v1/commands",
-        &[("Authorization", &token),("Origin", &origin),("Idempotency-Key", id)], &command.to_string());
+    let token = format!(
+        "Bearer {}",
+        std::fs::read_to_string(h.home.join("workbench.token")).unwrap()
+    );
+    let post = |id: &str, command: Value| {
+        http_request(
+            port,
+            &host,
+            "POST",
+            "/api/v1/commands",
+            &[
+                ("Authorization", &token),
+                ("Origin", &origin),
+                ("Idempotency-Key", id),
+            ],
+            &command.to_string(),
+        )
+    };
     let config = || {
         let (status, response) = http(port, &host, "/api/v1/config", &[("Authorization", &token)]);
         assert_eq!(status, 200);
         serde_json::from_str::<Value>(body(&response)).unwrap()
     };
     assert_eq!(config()["installation"]["state"], "Needed");
-    assert_eq!(post("no-consent", serde_json::json!({"action":"prepare_host","setup_confirmed":false})).0, 409);
-    assert_eq!(post("active-work", serde_json::json!({"action":"prepare_host","setup_confirmed":true})).0, 409, "paused work also blocks system configuration");
-    assert_eq!(h.conn.query_row("SELECT count(*) FROM workbench_installation", [], |r|r.get::<_,i64>(0)).unwrap(), 0);
+    assert_eq!(
+        post(
+            "no-consent",
+            serde_json::json!({"action":"prepare_host","setup_confirmed":false})
+        )
+        .0,
+        409
+    );
+    assert_eq!(
+        post(
+            "active-work",
+            serde_json::json!({"action":"prepare_host","setup_confirmed":true})
+        )
+        .0,
+        409,
+        "paused work also blocks system configuration"
+    );
+    assert_eq!(
+        h.conn
+            .query_row("SELECT count(*) FROM workbench_installation", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
     assert_eq!(post("blocked-workspace", serde_json::json!({"action":"create_workspace","name":"new","source":"https://github.com/octocat/Hello-World","setup_confirmed":true})).0, 409);
-    assert_eq!(h.conn.query_row("SELECT count(*) FROM workbench_setup_jobs", [], |r|r.get::<_,i64>(0)).unwrap(), 0);
+    assert_eq!(
+        h.conn
+            .query_row("SELECT count(*) FROM workbench_setup_jobs", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
     // Seed an interrupted operation without ever invoking the privileged helper.
-    h.conn.execute("INSERT INTO workbench_installation VALUES(1,'Running',NULL)", []).unwrap();
+    h.conn
+        .execute(
+            "INSERT INTO workbench_installation VALUES(1,'Running',NULL)",
+            [],
+        )
+        .unwrap();
     server.sigkill();
     let (mut server, port) = start(true);
     let host = format!("127.0.0.1:{port}");
-    let token = format!("Bearer {}", std::fs::read_to_string(h.home.join("workbench.token")).unwrap());
+    let token = format!(
+        "Bearer {}",
+        std::fs::read_to_string(h.home.join("workbench.token")).unwrap()
+    );
     let (_, response) = http(port, &host, "/api/v1/config", &[("Authorization", &token)]);
     let config: Value = serde_json::from_str(body(&response)).unwrap();
     assert_eq!(config["installation"]["state"], "Interrupted");
-    assert!(config["installation"]["error"].as_str().unwrap().contains("retry explicitly"));
-    assert_eq!(h.conn.query_row("SELECT count(*) FROM model_calls", [], |r|r.get::<_,i64>(0)).unwrap(), 0);
+    assert!(
+        config["installation"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("retry explicitly")
+    );
+    assert_eq!(
+        h.conn
+            .query_row("SELECT count(*) FROM model_calls", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
     server.sigkill();
-    h.conn.execute("UPDATE workbench_installation SET state='Running'", []).unwrap();
+    h.conn
+        .execute("UPDATE workbench_installation SET state='Running'", [])
+        .unwrap();
     let (mut server, port) = start(false);
     let host = format!("127.0.0.1:{port}");
-    let token = format!("Bearer {}", std::fs::read_to_string(h.home.join("workbench.token")).unwrap());
+    let token = format!(
+        "Bearer {}",
+        std::fs::read_to_string(h.home.join("workbench.token")).unwrap()
+    );
     let (_, response) = http(port, &host, "/api/v1/config", &[("Authorization", &token)]);
-    assert_eq!(serde_json::from_str::<Value>(body(&response)).unwrap()["installation"]["state"], "Running", "read-only inspection never recovers or writes installation state");
+    assert_eq!(
+        serde_json::from_str::<Value>(body(&response)).unwrap()["installation"]["state"],
+        "Running",
+        "read-only inspection never recovers or writes installation state"
+    );
     let command = serde_json::json!({"action":"prepare_host","setup_confirmed":true}).to_string();
-    assert_eq!(http_request(port, &host, "POST", "/api/v1/commands", &[("Authorization", &token),("Origin", &format!("http://{host}")),("Idempotency-Key","readonly")], &command).0, 405);
+    assert_eq!(
+        http_request(
+            port,
+            &host,
+            "POST",
+            "/api/v1/commands",
+            &[
+                ("Authorization", &token),
+                ("Origin", &format!("http://{host}")),
+                ("Idempotency-Key", "readonly")
+            ],
+            &command
+        )
+        .0,
+        405
+    );
     server.sigkill();
     std::fs::remove_dir_all(&h.home).unwrap();
 }
@@ -1131,7 +2458,11 @@ fn workbench_installation_is_explicit_durable_and_fail_closed() {
 fn workbench_evidence_requires_host_digests_and_contained_files() {
     let h = inspection_host();
     let reader = orbd::inspection::Inspector::open(&h.home).unwrap();
-    assert_eq!(reader.evidence("run-b").unwrap()["receipt"]["available"], false, "Completed without an artifact is not evidence");
+    assert_eq!(
+        reader.evidence("run-b").unwrap()["receipt"]["available"],
+        false,
+        "Completed without an artifact is not evidence"
+    );
     let root = orbd::coder::run_dir(&h.home, "run-b");
     let proof = root.join("proof-1");
     std::fs::create_dir_all(&proof).unwrap();
@@ -1142,62 +2473,130 @@ fn workbench_evidence_requires_host_digests_and_contained_files() {
     std::fs::write(proof.join("check.log"), "1 pass; 0 fail").unwrap();
     let manifest = serde_json::json!({ "files": [{ "path": "check.log", "sha256": orbd::util::sha256_file(&proof.join("check.log")).unwrap() }] }).to_string();
     std::fs::write(proof.join("manifest.json"), &manifest).unwrap();
-    h.conn.execute("INSERT INTO proof_bundles VALUES ('run-b', 1, ?1, ?2, 1, 0)", rusqlite::params![proof.to_str(), orbd::util::sha256_hex(manifest.as_bytes())]).unwrap();
+    h.conn
+        .execute(
+            "INSERT INTO proof_bundles VALUES ('run-b', 1, ?1, ?2, 1, 0)",
+            rusqlite::params![proof.to_str(), orbd::util::sha256_hex(manifest.as_bytes())],
+        )
+        .unwrap();
     let evidence = reader.evidence("run-b").unwrap();
     assert_eq!(evidence["diff"]["text"], "-wrong\n+right\n");
     assert_eq!(evidence["receipt"]["integrity_ok"], true);
     assert_eq!(evidence["proof"]["integrity_ok"], true);
     std::fs::write(proof.join("check.log"), "forged success").unwrap();
-    assert_eq!(reader.evidence("run-b").unwrap()["proof"]["integrity_ok"], false);
+    assert_eq!(
+        reader.evidence("run-b").unwrap()["proof"]["integrity_ok"],
+        false
+    );
     // Rewriting BOTH a log and its manifest cannot replace the host's anchor.
     std::fs::write(proof.join("manifest.json"), serde_json::json!({ "files": [{ "path": "check.log", "sha256": orbd::util::sha256_file(&proof.join("check.log")).unwrap() }] }).to_string()).unwrap();
-    assert_eq!(reader.evidence("run-b").unwrap()["proof"]["integrity_ok"], false);
+    assert_eq!(
+        reader.evidence("run-b").unwrap()["proof"]["integrity_ok"],
+        false
+    );
     std::fs::write(&diff, "forged diff").unwrap();
     let bad = reader.evidence("run-b").unwrap();
     assert_eq!(bad["diff"]["integrity_ok"], false);
-    assert!(bad["diff"]["text"].is_null(), "never render untrusted evidence as verified");
+    assert!(
+        bad["diff"]["text"].is_null(),
+        "never render untrusted evidence as verified"
+    );
     // Even a host-recorded matching hash cannot turn the reader into a file API.
     let outside = h.home.join("private.txt");
     std::fs::write(&outside, "not-for-browser").unwrap();
     std::fs::remove_file(&diff).unwrap();
     std::os::unix::fs::symlink(&outside, &diff).unwrap();
-    h.conn.execute("UPDATE agent_runs SET diff_sha256 = ?1 WHERE id = 'run-b'", [orbd::util::sha256_file(&outside).unwrap()]).unwrap();
+    h.conn
+        .execute(
+            "UPDATE agent_runs SET diff_sha256 = ?1 WHERE id = 'run-b'",
+            [orbd::util::sha256_file(&outside).unwrap()],
+        )
+        .unwrap();
     let bad = reader.evidence("run-b").unwrap();
     assert_eq!(bad["diff"]["integrity_ok"], false);
     assert!(!bad.to_string().contains("not-for-browser"));
     std::fs::remove_file(root.join("receipt.json")).unwrap();
-    assert_eq!(reader.evidence("run-b").unwrap()["receipt"]["integrity_ok"], false);
+    assert_eq!(
+        reader.evidence("run-b").unwrap()["receipt"]["integrity_ok"],
+        false
+    );
     // Manifest paths cannot escape the bundle, even with a matching host anchor.
     let escaped = serde_json::json!({ "files": [{ "path": "../../private.txt", "sha256": orbd::util::sha256_file(&outside).unwrap() }] }).to_string();
     std::fs::write(proof.join("manifest.json"), &escaped).unwrap();
-    h.conn.execute("UPDATE proof_bundles SET manifest_sha256 = ?1 WHERE run_id = 'run-b'", [orbd::util::sha256_hex(escaped.as_bytes())]).unwrap();
-    assert_eq!(reader.evidence("run-b").unwrap()["proof"]["integrity_ok"], false);
+    h.conn
+        .execute(
+            "UPDATE proof_bundles SET manifest_sha256 = ?1 WHERE run_id = 'run-b'",
+            [orbd::util::sha256_hex(escaped.as_bytes())],
+        )
+        .unwrap();
+    assert_eq!(
+        reader.evidence("run-b").unwrap()["proof"]["integrity_ok"],
+        false
+    );
     std::fs::remove_dir_all(&h.home).unwrap();
-    matrix("workbench evidence | missing receipt not inferred; diff/receipt/manifest anchored to host digest; forged bundle and escaping symlink rejected");
+    matrix(
+        "workbench evidence | missing receipt not inferred; diff/receipt/manifest anchored to host digest; forged bundle and escaping symlink rejected",
+    );
 }
 
 #[test]
 fn workbench_chat_commands_are_scoped_durable_and_not_replayed() {
     let h = inspection_host();
     inspection_goal(&h);
-    for (seq, role, content) in [(1,"user","goal plus generated instructions"), (2,"assistant","Checked Ω and <script>literal text</script>")] {
+    for (seq, role, content) in [
+        (1, "user", "goal plus generated instructions"),
+        (
+            2,
+            "assistant",
+            "Checked Ω and <script>literal text</script>",
+        ),
+    ] {
         h.conn.execute("INSERT INTO agent_messages (run_id,seq,role,content,created_at) VALUES ('run-a',?1,?2,?3,0)", rusqlite::params![seq,role,content]).unwrap();
     }
     h.conn.execute("INSERT INTO agent_approvals (id,run_id,call_id,kind,summary,payload,payload_sha256,state,created_at) VALUES ('approval-a','run-a','call-a','effect','fixture effect','{}','payload-hash','Pending',0)", []).unwrap();
     let start = |crash: bool| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_orbd"));
-        cmd.args(["host","workbench","--control","--bind","127.0.0.1:0"]).env("ORBD_HOME", &h.home).stdout(Stdio::null()).stderr(Stdio::piped());
-        if crash { cmd.env("ORBD_CRASH_AT","workbench.after_command"); }
+        cmd.args(["host", "workbench", "--control", "--bind", "127.0.0.1:0"])
+            .env("ORBD_HOME", &h.home)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        if crash {
+            cmd.env("ORBD_CRASH_AT", "workbench.after_command");
+        }
         let mut child = cmd.spawn().unwrap();
         let mut line = String::new();
-        std::io::BufReader::new(child.stderr.as_mut().unwrap()).read_line(&mut line).unwrap();
+        std::io::BufReader::new(child.stderr.as_mut().unwrap())
+            .read_line(&mut line)
+            .unwrap();
         let port: u16 = line.trim().rsplit(':').next().unwrap().parse().unwrap();
-        (common::Sup { child, log:h.home.join("unused.log") }, port)
+        (
+            common::Sup {
+                child,
+                log: h.home.join("unused.log"),
+            },
+            port,
+        )
     };
     let check = |port: u16, code: &str| {
-        let output = Command::new("bun").args(["-e", code]).env("CLIENT_PATH", Path::new(env!("CARGO_MANIFEST_DIR")).join("src/workbench/client.js"))
-            .env("BASE", format!("http://127.0.0.1:{port}")).env("TOKEN",std::fs::read_to_string(h.home.join("workbench.token")).unwrap()).output().unwrap();
-        assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        let output = Command::new("bun")
+            .args(["-e", code])
+            .env(
+                "CLIENT_PATH",
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("src/workbench/client.js"),
+            )
+            .env("BASE", format!("http://127.0.0.1:{port}"))
+            .env(
+                "TOKEN",
+                std::fs::read_to_string(h.home.join("workbench.token")).unwrap(),
+            )
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
     };
     let (mut server, port) = start(false);
     // A rejected upload must deliver its HTTP response, not reset the connection
@@ -1205,17 +2604,35 @@ fn workbench_chat_commands_are_scoped_durable_and_not_replayed() {
     for i in 0..10 {
         let token = std::fs::read_to_string(h.home.join("workbench.token")).unwrap();
         let mut socket = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
-        socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
         // A sender that stalls after one byte must receive the rejection too.
-        let body = if i % 2 == 0 { "x".repeat(66000) } else { "x".to_string() };
-        let request = format!("POST /api/v1/commands HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: 66000\r\n\r\n{body}");
+        let body = if i % 2 == 0 {
+            "x".repeat(66000)
+        } else {
+            "x".to_string()
+        };
+        let request = format!(
+            "POST /api/v1/commands HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: 66000\r\n\r\n{body}"
+        );
         socket.write_all(request.as_bytes()).unwrap();
         let mut response = String::new();
-        socket.read_to_string(&mut response).expect("oversized upload must receive HTTP 413 without a reset");
+        socket
+            .read_to_string(&mut response)
+            .expect("oversized upload must receive HTTP 413 without a reset");
         assert!(response.starts_with("HTTP/1.1 413 "), "{response}");
     }
-    assert_eq!(h.conn.query_row("SELECT count(*) FROM workbench_commands", [], |r| r.get::<_,i64>(0)).unwrap(), 0);
-    check(port, r#"
+    assert_eq!(
+        h.conn
+            .query_row("SELECT count(*) FROM workbench_commands", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    check(
+        port,
+        r#"
         const {ImOrbClient} = await import(process.env.CLIENT_PATH);
         const c=new ImOrbClient(process.env.BASE,process.env.TOKEN);
         const assert=(v,m)=>{if(!v)throw Error(m)};
@@ -1267,21 +2684,27 @@ fn workbench_chat_commands_are_scoped_durable_and_not_replayed() {
         assert((await c.run('run-a')).pause_requested===true,'pause intent');
         await c.command({action:'cancel',run:'run-a'},'cancel-1');
         assert((await c.run('run-a')).cancel_requested===true,'cancel intent');
-    "#);
+    "#,
+    );
     server.sigkill();
     // Genuine SIGKILL after steering commits, before its HTTP outcome is saved.
     let (mut crashed, port) = start(true);
-    check(port, r#"
+    check(
+        port,
+        r#"
         const {ImOrbClient}=await import(process.env.CLIENT_PATH);
         const c=new ImOrbClient(process.env.BASE,process.env.TOKEN);
         let lost=false;
         try { await c.command({action:'message',run:'run-a',message:'Crash boundary instruction'},'crash-1'); }
         catch(e) { if(e.status)throw e; lost=true; }
         if(!lost)throw Error('expected disconnect');
-    "#);
+    "#,
+    );
     assert!(!crashed.child.wait().unwrap().success());
     let (mut restarted, port) = start(false);
-    check(port, r#"
+    check(
+        port,
+        r#"
         const {ImOrbClient}=await import(process.env.CLIENT_PATH);
         const c=new ImOrbClient(process.env.BASE,process.env.TOKEN);
         try { await c.command({action:'message',run:'run-a',message:'Crash boundary instruction'},'crash-1'); throw Error('replayed uncertain command'); }
@@ -1290,11 +2713,20 @@ fn workbench_chat_commands_are_scoped_durable_and_not_replayed() {
         if(queued.length!==3||queued[0].content!=='Keep Ω and the public API stable'||queued[2].content!=='Crash boundary instruction')throw Error('instruction was duplicated or lost');
         if(!queued[1].content.startsWith('Host resume freshness: unknown.'))throw Error('legacy resume omitted freshness guidance');
         if((await c.run('run-a')).max_usd!==0.5)throw Error('commands raised cumulative budget');
-    "#);
-    assert_eq!(h.conn.query_row("SELECT count(*) FROM model_calls", [], |r| r.get::<_,i64>(0)).unwrap(),0);
+    "#,
+    );
+    assert_eq!(
+        h.conn
+            .query_row("SELECT count(*) FROM model_calls", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
     restarted.sigkill();
     std::fs::remove_dir_all(h.home).unwrap();
-    matrix("workbench chat | scoped operator commands, explicit spending, cursor messages, approvals, SIGKILL after delivery; uncertain command never replayed; no provider dispatch in control-plane test");
+    matrix(
+        "workbench chat | scoped operator commands, explicit spending, cursor messages, approvals, SIGKILL after delivery; uncertain command never replayed; no provider dispatch in control-plane test",
+    );
 }
 
 #[test]
@@ -1305,13 +2737,32 @@ fn goals_reject_unbounded_plans_and_persist_controls() {
     for orb in ["research", "build"] {
         h.conn.execute("INSERT INTO orbs (name,orb_id,state,step,size,repo,container_name,state_dir,portal_token,created_at,updated_at) VALUES (?1,?1,'Running','Started','small','fixture',?1,'unused','unused',0,0)", [orb]).unwrap();
     }
-    let step = |id: &str, role: &str| json!({"id":id,"role":role,"orb":id,"instruction":"Check the arithmetic","model":"scripted/acceptance","max_usd":0.25,
-        "verify":"bun test","proof":{"criteria":[{"id":"arithmetic","description":"Arithmetic checks pass","command":"bun test"}]}});
+    let step = |id: &str, role: &str| {
+        json!({"id":id,"role":role,"orb":id,"instruction":"Check the arithmetic","model":"scripted/acceptance","max_usd":0.25,
+        "verify":"bun test","proof":{"criteria":[{"id":"arithmetic","description":"Arithmetic checks pass","command":"bun test"}]}})
+    };
     let mut plan = json!({"objective":"Ship arithmetic","acceptance":"Checks pass in both isolated workspaces","max_usd":0.5,"deadline_secs":300,
         "steps":[step("research","researcher"),step("build","builder")]});
     plan["steps"][1]["depends_on"] = json!(["research"]);
     let original = plan.clone();
-    for change in ["budget", "zero_tokens", "negative_tokens", "cycle", "orb", "proof", "role", "engine", "review_model", "duplicate_dependency", "empty_acceptance", "too_many", "zero_parallel", "excess_parallel", "integration_without_dependency", "integration_read_only"] {
+    for change in [
+        "budget",
+        "zero_tokens",
+        "negative_tokens",
+        "cycle",
+        "orb",
+        "proof",
+        "role",
+        "engine",
+        "review_model",
+        "duplicate_dependency",
+        "empty_acceptance",
+        "too_many",
+        "zero_parallel",
+        "excess_parallel",
+        "integration_without_dependency",
+        "integration_read_only",
+    ] {
         let mut bad = original.clone();
         match change {
             "budget" => bad["steps"][1]["max_usd"] = json!(0.3),
@@ -1322,65 +2773,133 @@ fn goals_reject_unbounded_plans_and_persist_controls() {
             "proof" => bad["steps"][1]["proof"]["criteria"] = json!([]),
             "role" => bad["steps"][0]["role"] = json!("god-mode"),
             "engine" => bad["steps"][1]["engine"] = json!("claude-code"),
-            "review_model" => { bad["steps"][0]["role"] = json!("builder"); bad["steps"][1]["role"] = json!("reviewer"); }
-            "duplicate_dependency" => bad["steps"][1]["depends_on"] = json!(["research","research"]),
+            "review_model" => {
+                bad["steps"][0]["role"] = json!("builder");
+                bad["steps"][1]["role"] = json!("reviewer");
+            }
+            "duplicate_dependency" => {
+                bad["steps"][1]["depends_on"] = json!(["research", "research"])
+            }
             "empty_acceptance" => bad["acceptance"] = json!(" "),
-            "too_many" => bad["steps"] = json!(vec![step("research","researcher");9]),
+            "too_many" => bad["steps"] = json!(vec![step("research", "researcher"); 9]),
             "zero_parallel" => bad["max_parallel"] = json!(0),
             "excess_parallel" => bad["max_parallel"] = json!(3),
-            "integration_without_dependency" => { bad["steps"][1]["depends_on"] = json!([]); bad["steps"][1]["integrate_dependencies"] = json!(true); }
-            "integration_read_only" => { bad["steps"][1]["role"] = json!("researcher"); bad["steps"][1]["integrate_dependencies"] = json!(true); }
+            "integration_without_dependency" => {
+                bad["steps"][1]["depends_on"] = json!([]);
+                bad["steps"][1]["integrate_dependencies"] = json!(true);
+            }
+            "integration_read_only" => {
+                bad["steps"][1]["role"] = json!("researcher");
+                bad["steps"][1]["integrate_dependencies"] = json!(true);
+            }
             _ => unreachable!(),
         }
-        assert!(goals::create(&h,"refused",&bad.to_string()).is_err(),"accepted {change}");
+        assert!(
+            goals::create(&h, "refused", &bad.to_string()).is_err(),
+            "accepted {change}"
+        );
     }
-    assert!(goals::create(&h,"goal",&original.to_string()).is_err(),"cannot adopt existing runs under a fresh budget");
-    goals::create(&h,"durable-goal",&original.to_string()).unwrap();
-    goals::create(&h,"durable-goal",&original.to_string()).unwrap();
+    assert!(
+        goals::create(&h, "goal", &original.to_string()).is_err(),
+        "cannot adopt existing runs under a fresh budget"
+    );
+    goals::create(&h, "durable-goal", &original.to_string()).unwrap();
+    goals::create(&h, "durable-goal", &original.to_string()).unwrap();
     // Upgrade fixture: older stored plans lack the new defaulted fields.
-    let encoded: String = h.conn.query_row("SELECT spec FROM goals WHERE id='durable-goal'",[],|r|r.get(0)).unwrap();
+    let encoded: String = h
+        .conn
+        .query_row("SELECT spec FROM goals WHERE id='durable-goal'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
     let mut legacy: Value = serde_json::from_str(&encoded).unwrap();
     legacy.as_object_mut().unwrap().remove("max_parallel");
     for step in legacy["steps"].as_array_mut().unwrap() {
-        step.as_object_mut().unwrap().remove("integrate_dependencies");
+        step.as_object_mut()
+            .unwrap()
+            .remove("integrate_dependencies");
         step.as_object_mut().unwrap().remove("share_report");
         step.as_object_mut().unwrap().remove("max_tokens");
     }
     let encoded = legacy.to_string();
     let digest = orbd::util::sha256_hex(encoded.as_bytes());
-    h.conn.execute("UPDATE goals SET spec=?1,spec_sha256=?2 WHERE id='durable-goal'",rusqlite::params![encoded,digest]).unwrap();
-    goals::create(&h,"durable-goal",&original.to_string()).unwrap();
-    assert_eq!(h.conn.query_row("SELECT spec_sha256 FROM goals WHERE id='durable-goal'",[],|r|r.get::<_,String>(0)).unwrap(),digest,"replaying a legacy plan must not rewrite its original identity");
-    assert_eq!(goals::list(&h.conn).unwrap().len(),1);
-    assert_eq!(goals::show(&h,"durable-goal").unwrap()["state"],"Draft");
-    assert_eq!(goals::show(&h,"durable-goal").unwrap()["max_parallel"],1,"old plans remain sequential by default");
-    assert_eq!(goals::show(&h,"durable-goal").unwrap()["steps"][0]["share_report"],false,"old plans do not share reports by default");
-    assert_eq!(h.conn.query_row("SELECT count(*) FROM agent_runs",[],|r|r.get::<_,i64>(0)).unwrap(),2,"storing a plan must not start an agent");
+    h.conn
+        .execute(
+            "UPDATE goals SET spec=?1,spec_sha256=?2 WHERE id='durable-goal'",
+            rusqlite::params![encoded, digest],
+        )
+        .unwrap();
+    goals::create(&h, "durable-goal", &original.to_string()).unwrap();
+    assert_eq!(
+        h.conn
+            .query_row(
+                "SELECT spec_sha256 FROM goals WHERE id='durable-goal'",
+                [],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+        digest,
+        "replaying a legacy plan must not rewrite its original identity"
+    );
+    assert_eq!(goals::list(&h.conn).unwrap().len(), 1);
+    assert_eq!(goals::show(&h, "durable-goal").unwrap()["state"], "Draft");
+    assert_eq!(
+        goals::show(&h, "durable-goal").unwrap()["max_parallel"],
+        1,
+        "old plans remain sequential by default"
+    );
+    assert_eq!(
+        goals::show(&h, "durable-goal").unwrap()["steps"][0]["share_report"],
+        false,
+        "old plans do not share reports by default"
+    );
+    assert_eq!(
+        h.conn
+            .query_row("SELECT count(*) FROM agent_runs", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        2,
+        "storing a plan must not start an agent"
+    );
     plan["objective"] = json!("A different instruction");
-    assert!(goals::create(&h,"durable-goal",&plan.to_string()).is_err());
-    goals::control(&h.conn,"durable-goal","start").unwrap();
-    goals::control(&h.conn,"durable-goal","pause").unwrap();
+    assert!(goals::create(&h, "durable-goal", &plan.to_string()).is_err());
+    goals::control(&h.conn, "durable-goal", "start").unwrap();
+    goals::control(&h.conn, "durable-goal", "pause").unwrap();
     let home = h.home.clone();
     drop(h);
     // A new connection, not an in-memory projection, retains the scheduling state.
     let h = orbd::host::Host::open(&home).unwrap();
-    assert_eq!(goals::show(&h,"durable-goal").unwrap()["state"],"Paused");
-    goals::control(&h.conn,"durable-goal","start").unwrap();
-    goals::control(&h.conn,"durable-goal","cancel").unwrap();
-    assert!(goals::control(&h.conn,"durable-goal","start").is_err());
-    assert_eq!(goals::show(&h,"durable-goal").unwrap()["progress"],json!({"completed":0,"total":2}));
-    goals::create(&h,"expired",&original.to_string()).unwrap();
-    h.conn.execute("UPDATE goals SET deadline_at=0 WHERE id='expired'",[]).unwrap();
-    assert!(goals::control(&h.conn,"expired","start").is_err());
+    assert_eq!(goals::show(&h, "durable-goal").unwrap()["state"], "Paused");
+    goals::control(&h.conn, "durable-goal", "start").unwrap();
+    goals::control(&h.conn, "durable-goal", "cancel").unwrap();
+    assert!(goals::control(&h.conn, "durable-goal", "start").is_err());
+    assert_eq!(
+        goals::show(&h, "durable-goal").unwrap()["progress"],
+        json!({"completed":0,"total":2})
+    );
+    goals::create(&h, "expired", &original.to_string()).unwrap();
+    h.conn
+        .execute("UPDATE goals SET deadline_at=0 WHERE id='expired'", [])
+        .unwrap();
+    assert!(goals::control(&h.conn, "expired", "start").is_err());
     let mut configured = original.clone();
     configured["steps"][1]["max_tokens"] = json!(1_000_000);
-    goals::create(&h,"token-budget",&configured.to_string()).unwrap();
-    let configured_view = goals::show(&h,"token-budget").unwrap();
-    assert_eq!(configured_view["steps"][0]["max_tokens"],50_000,"legacy limits must not silently expand");
-    assert_eq!(configured_view["steps"][1]["max_tokens"],1_000_000);
-    assert_eq!(configured_view["max_usd"],0.5,"a larger token allowance does not increase spend authority");
+    goals::create(&h, "token-budget", &configured.to_string()).unwrap();
+    let configured_view = goals::show(&h, "token-budget").unwrap();
+    assert_eq!(
+        configured_view["steps"][0]["max_tokens"], 50_000,
+        "legacy limits must not silently expand"
+    );
+    assert_eq!(configured_view["steps"][1]["max_tokens"], 1_000_000);
+    assert_eq!(
+        configured_view["max_usd"], 0.5,
+        "a larger token allowance does not increase spend authority"
+    );
     configured["steps"][1]["max_tokens"] = json!(2_000_000);
-    assert!(goals::create(&h,"token-budget",&configured.to_string()).is_err(),"token allocations are immutable too");
+    assert!(
+        goals::create(&h, "token-budget", &configured.to_string()).is_err(),
+        "token allocations are immutable too"
+    );
     drop(h);
     std::fs::remove_dir_all(home).unwrap();
 }
@@ -1389,13 +2908,43 @@ fn goals_reject_unbounded_plans_and_persist_controls() {
 fn goals_show_is_read_only_and_does_not_initialize_a_home() {
     let h = inspection_host();
     inspection_goal(&h);
-    let output = Command::new(env!("CARGO_BIN_EXE_orbd")).args(["host", "--home", h.home.to_str().unwrap(), "goal", "show", "stored-goal"]).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(serde_json::from_slice::<Value>(&output.stdout).unwrap()["state"], "Draft");
+    let output = Command::new(env!("CARGO_BIN_EXE_orbd"))
+        .args([
+            "host",
+            "--home",
+            h.home.to_str().unwrap(),
+            "goal",
+            "show",
+            "stored-goal",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["state"],
+        "Draft"
+    );
     let missing = h.home.join("not-a-host");
-    let output = Command::new(env!("CARGO_BIN_EXE_orbd")).args(["host", "--home", missing.to_str().unwrap(), "goal", "show", "stored-goal"]).output().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_orbd"))
+        .args([
+            "host",
+            "--home",
+            missing.to_str().unwrap(),
+            "goal",
+            "show",
+            "stored-goal",
+        ])
+        .output()
+        .unwrap();
     assert!(!output.status.success());
-    assert!(!missing.exists(), "goal inspection must not initialize or migrate a host");
+    assert!(
+        !missing.exists(),
+        "goal inspection must not initialize or migrate a host"
+    );
     let home = h.home.clone();
     drop(h);
     std::fs::remove_dir_all(home).unwrap();

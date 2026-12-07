@@ -1,9 +1,9 @@
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use orbd::config::Config;
+use orbd::host::Host;
 use orbd::paths::OrbPaths;
 use orbd::supervisor::{self, Supervisor, UpOpts};
-use orbd::host::Host;
 use orbd::{db, docker, orb, services, snapshot, tasks, worker};
 use std::path::PathBuf;
 
@@ -117,8 +117,12 @@ enum PilotOp {
     },
     List,
     /// Confirm a proposed action (e.g. a fix run). A human decision, recorded with your user.
-    Confirm { action: String },
-    Decline { action: String },
+    Confirm {
+        action: String,
+    },
+    Decline {
+        action: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -127,16 +131,22 @@ enum ThreadOp {
         #[arg(long, default_value_t = 30)]
         limit: usize,
     },
-    Show { id: String },
+    Show {
+        id: String,
+    },
     /// Engine-neutral context export for a thread.
-    Context { id: String },
+    Context {
+        id: String,
+    },
     Search {
         query: String,
         #[arg(long, default_value_t = 15)]
         limit: usize,
     },
     /// "Why does this exist?": commits, threads and decisions for a path or commit.
-    Why { target: String },
+    Why {
+        target: String,
+    },
     /// Index commits from an orb's git history into a thread.
     IngestGit {
         #[arg(long = "orb-name")]
@@ -173,7 +183,9 @@ enum ThreadOp {
         body: Option<String>,
     },
     /// Rebuild the search index for a thread.
-    Reindex { id: String },
+    Reindex {
+        id: String,
+    },
     /// Structured investigation of a failed run (what failed, which change,
     /// goal, available context, assumption, proposals), linked to its thread.
     Investigate {
@@ -182,9 +194,14 @@ enum ThreadOp {
         #[arg(long)]
         assumption: Option<String>,
     },
-    Investigation { id: String },
+    Investigation {
+        id: String,
+    },
     /// Record the incorrect assumption for an investigation (human judgement).
-    Assume { id: String, text: String },
+    Assume {
+        id: String,
+        text: String,
+    },
     /// Propose a regression test / AGENTS.md rule / skill / script / doc (never auto-applied).
     Propose {
         #[arg(long)]
@@ -267,11 +284,21 @@ enum HostOp {
     Status {
         name: String,
     },
-    Start { name: String },
-    Stop { name: String },
-    Suspend { name: String },
-    Wake { name: String },
-    Destroy { name: String },
+    Start {
+        name: String,
+    },
+    Stop {
+        name: String,
+    },
+    Suspend {
+        name: String,
+    },
+    Wake {
+        name: String,
+    },
+    Destroy {
+        name: String,
+    },
     /// Run a command inside the orb (default: interactive bash).
     Exec {
         name: String,
@@ -381,7 +408,9 @@ enum RunnerOp {
     },
     List,
     /// Revoke a runner's identity; its unfinished jobs are requeued or ended.
-    Revoke { runner: String },
+    Revoke {
+        runner: String,
+    },
     /// Export an orb's working tree and run an allowlisted operation on a runner.
     Submit {
         #[arg(long = "orb-name")]
@@ -412,7 +441,9 @@ enum RunnerOp {
         #[arg(long)]
         log: bool,
     },
-    Cancel { id: String },
+    Cancel {
+        id: String,
+    },
     /// Expose runnerd on a private address (e.g. a Tailscale IP); pausable for partition tests.
     Relay {
         #[arg(long)]
@@ -434,15 +465,30 @@ enum RunnerOp {
 #[derive(Subcommand)]
 enum GoalOp {
     /// Store an immutable plan without starting work. Identical IDs replay.
-    Create { #[arg(long)] id: String, #[arg(long)] file: PathBuf },
+    Create {
+        #[arg(long)]
+        id: String,
+        #[arg(long)]
+        file: PathBuf,
+    },
     /// Authorize the plan's fixed allocations (also resumes scheduling).
-    Start { id: String, #[arg(long)] confirm_spend: bool },
+    Start {
+        id: String,
+        #[arg(long)]
+        confirm_spend: bool,
+    },
     /// Stop admitting new steps; the currently admitted run keeps its budget.
-    Pause { id: String },
+    Pause {
+        id: String,
+    },
     /// Stop scheduling and request cancellation of the admitted run.
-    Cancel { id: String },
+    Cancel {
+        id: String,
+    },
     /// JSON progress, usage, dependency mail and hash-checked evidence.
-    Show { id: String },
+    Show {
+        id: String,
+    },
     List,
 }
 
@@ -526,7 +572,9 @@ enum AgentOp {
         json: bool,
     },
     List,
-    Status { run: String },
+    Status {
+        run: String,
+    },
     /// Print the event stream (model messages, tool calls, diffs, test results, approvals).
     Watch {
         run: String,
@@ -536,14 +584,20 @@ enum AgentOp {
         json: bool,
     },
     Approvals,
-    Approve { id: String },
+    Approve {
+        id: String,
+    },
     Deny {
         id: String,
         #[arg(long, default_value = "denied")]
         reason: String,
     },
-    Pause { run: String },
-    Cancel { run: String },
+    Pause {
+        run: String,
+    },
+    Cancel {
+        run: String,
+    },
     /// Resume a paused run; ambiguous calls need --resolve <call_id>=retry|fail|applied.
     Resume {
         run: String,
@@ -568,11 +622,18 @@ enum AgentOp {
         extra_secs: i64,
     },
     /// Print the evidence receipt path and contents.
-    Receipt { run: String },
+    Receipt {
+        run: String,
+    },
     /// Queue an instruction for the next complete turn (first-party engine only).
-    Steer { run: String, message: String },
+    Steer {
+        run: String,
+        message: String,
+    },
     /// Print the complete verified diff, checking its recorded hash.
-    Diff { run: String },
+    Diff {
+        run: String,
+    },
     /// Record human acceptance/rejection; never applies, pushes or deploys.
     Review {
         run: String,
@@ -591,16 +652,24 @@ enum ProjectOp {
         file: PathBuf,
     },
     List,
-    Show { id: String },
+    Show {
+        id: String,
+    },
     /// Resolve free text (name, owner/repo, URL) to a registered project.
-    Resolve { text: String },
+    Resolve {
+        text: String,
+    },
 }
 
 #[derive(Subcommand)]
 enum SecretOp {
     /// Value is read from stdin so it stays out of shell history and argv.
-    Set { name: String },
-    Unset { name: String },
+    Set {
+        name: String,
+    },
+    Unset {
+        name: String,
+    },
     List,
 }
 
@@ -626,17 +695,41 @@ enum ServiceOp {
         #[arg(long)]
         start: bool,
     },
-    Start { #[arg(long = "orb-name")] orb_name: String, name: String },
-    Stop { #[arg(long = "orb-name")] orb_name: String, name: String },
-    Restart { #[arg(long = "orb-name")] orb_name: String, name: String },
-    List { #[arg(long = "orb-name")] orb_name: String },
-    Logs { #[arg(long = "orb-name")] orb_name: String, name: String, #[arg(long, default_value_t = 8192)] max: usize },
+    Start {
+        #[arg(long = "orb-name")]
+        orb_name: String,
+        name: String,
+    },
+    Stop {
+        #[arg(long = "orb-name")]
+        orb_name: String,
+        name: String,
+    },
+    Restart {
+        #[arg(long = "orb-name")]
+        orb_name: String,
+        name: String,
+    },
+    List {
+        #[arg(long = "orb-name")]
+        orb_name: String,
+    },
+    Logs {
+        #[arg(long = "orb-name")]
+        orb_name: String,
+        name: String,
+        #[arg(long, default_value_t = 8192)]
+        max: usize,
+    },
 }
 
 #[derive(Subcommand)]
 enum EgressOp {
     /// Run the allowlisting proxy (default bind: the internal network gateway).
-    Serve { #[arg(long)] bind: Option<String> },
+    Serve {
+        #[arg(long)]
+        bind: Option<String>,
+    },
     /// Grant an orb egress to host suffixes for a time (e.g. registry.npmjs.org).
     Grant {
         #[arg(long = "orb-name")]
@@ -648,9 +741,16 @@ enum EgressOp {
         #[arg(long, default_value_t = 3600)]
         ttl_secs: i64,
     },
-    Revoke { id: String },
+    Revoke {
+        id: String,
+    },
     /// Show the audit log of proxied connections.
-    Log { #[arg(long = "orb-name")] orb_name: Option<String>, #[arg(long, default_value_t = 50)] limit: usize },
+    Log {
+        #[arg(long = "orb-name")]
+        orb_name: Option<String>,
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+    },
 }
 
 #[derive(Subcommand)]
@@ -678,13 +778,16 @@ fn status_json(p: &OrbPaths) -> Result<serde_json::Value> {
             let mut m = serde_json::Map::new();
             for (i, c) in cols.iter().enumerate() {
                 let v: rusqlite::types::Value = r.get(i)?;
-                m.insert(c.clone(), match v {
-                    rusqlite::types::Value::Null => serde_json::Value::Null,
-                    rusqlite::types::Value::Integer(i) => i.into(),
-                    rusqlite::types::Value::Real(f) => f.into(),
-                    rusqlite::types::Value::Text(t) => t.into(),
-                    rusqlite::types::Value::Blob(_) => "<blob>".into(),
-                });
+                m.insert(
+                    c.clone(),
+                    match v {
+                        rusqlite::types::Value::Null => serde_json::Value::Null,
+                        rusqlite::types::Value::Integer(i) => i.into(),
+                        rusqlite::types::Value::Real(f) => f.into(),
+                        rusqlite::types::Value::Text(t) => t.into(),
+                        rusqlite::types::Value::Blob(_) => "<blob>".into(),
+                    },
+                );
             }
             Ok(serde_json::Value::Object(m))
         })?;
@@ -716,10 +819,18 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     let p = OrbPaths::new(std::path::absolute(&cli.orb)?);
     match cli.cmd {
-        Cmd::App { home, bind, no_open } => orbd::workbench::app(&home.unwrap_or_else(Host::default_home), &bind, !no_open)?,
+        Cmd::App {
+            home,
+            bind,
+            no_open,
+        } => orbd::workbench::app(&home.unwrap_or_else(Host::default_home), &bind, !no_open)?,
         Cmd::Create { project, id } => {
             let conn = orb::create(&p, &project, id)?;
-            println!("created orb {} at {}", orb::row(&conn)?.orb_id, p.root.display());
+            println!(
+                "created orb {} at {}",
+                orb::row(&conn)?.orb_id,
+                p.root.display()
+            );
             println!("{}", orb::provision(&conn, &p)?);
         }
         Cmd::Provision => {
@@ -733,7 +844,10 @@ fn main() -> Result<()> {
             Supervisor::start(p, UpOpts { drain_ms })?.run()?;
         }
         Cmd::Deactivate { wait_ms } => println!("{}", supervisor::deactivate(&p, wait_ms)?),
-        Cmd::Submit { payload, timeout_ms } => {
+        Cmd::Submit {
+            payload,
+            timeout_ms,
+        } => {
             let conn = orb::open(&p)?;
             println!("{}", tasks::submit(&conn, &payload, timeout_ms)?);
         }
@@ -743,20 +857,41 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&v)?);
             } else {
                 let o = &v["orb"];
-                println!("orb {} provision={} activation={} epoch={} supervisor_running={}",
-                    o["orb_id"], o["provision_state"], o["activation_state"], o["activation_epoch"], v["supervisor_running"]);
-                println!("worker gen={} state={} container={}", v["worker"]["generation"], v["worker"]["state"], v["worker"]["container_id"]);
+                println!(
+                    "orb {} provision={} activation={} epoch={} supervisor_running={}",
+                    o["orb_id"],
+                    o["provision_state"],
+                    o["activation_state"],
+                    o["activation_epoch"],
+                    v["supervisor_running"]
+                );
+                println!(
+                    "worker gen={} state={} container={}",
+                    v["worker"]["generation"], v["worker"]["state"], v["worker"]["container_id"]
+                );
                 for h in v["hook_runs"].as_array().unwrap() {
-                    println!("hook #{} {} epoch={} attempt={} status={} exit={} log={}",
-                        h["id"], h["kind"], h["activation_epoch"], h["attempt"], h["status"], h["exit_code"], h["log_path"]);
+                    println!(
+                        "hook #{} {} epoch={} attempt={} status={} exit={} log={}",
+                        h["id"],
+                        h["kind"],
+                        h["activation_epoch"],
+                        h["attempt"],
+                        h["status"],
+                        h["exit_code"],
+                        h["log_path"]
+                    );
                 }
                 for s in v["services"].as_array().unwrap() {
-                    println!("service {} state={} pid={} port={} starts={} restarts={}",
-                        s["name"], s["state"], s["pid"], s["port"], s["starts"], s["restarts"]);
+                    println!(
+                        "service {} state={} pid={} port={} starts={} restarts={}",
+                        s["name"], s["state"], s["pid"], s["port"], s["starts"], s["restarts"]
+                    );
                 }
                 for t in v["tasks"].as_array().unwrap() {
-                    println!("task {} state={} token={} attempts={} paused_reason={}",
-                        t["id"], t["state"], t["fence_token"], t["attempts"], t["paused_reason"]);
+                    println!(
+                        "task {} state={} token={} attempts={} paused_reason={}",
+                        t["id"], t["state"], t["fence_token"], t["attempts"], t["paused_reason"]
+                    );
                 }
             }
         }
@@ -786,7 +921,9 @@ fn main() -> Result<()> {
             let conn = orb::open(&p)?;
             let o = orb::row(&conn)?;
             let cfg = Config::load(&o.project_dir)?;
-            let image = worker::row(&conn)?.image.unwrap_or_else(|| worker::DEFAULT_IMAGE.into());
+            let image = worker::row(&conn)?
+                .image
+                .unwrap_or_else(|| worker::DEFAULT_IMAGE.into());
             let (_, image_id) = docker::resolve_image(&image)?;
             let k = snapshot::compute(&o.project_dir, &image_id, &format!("{:?}", cfg.hooks))?;
             println!("{}", serde_json::to_string_pretty(&k)?);
@@ -810,7 +947,9 @@ fn main() -> Result<()> {
 }
 
 fn parse_kv(s: &str) -> Result<(String, String), String> {
-    s.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())).ok_or_else(|| "expected KEY=VALUE".into())
+    s.split_once('=')
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .ok_or_else(|| "expected KEY=VALUE".into())
 }
 
 fn host_cmd(home: PathBuf, op: HostOp) -> Result<()> {
@@ -818,7 +957,10 @@ fn host_cmd(home: PathBuf, op: HostOp) -> Result<()> {
     if let HostOp::Workbench { ref bind, control } = op {
         return orbd::workbench::serve(&home, bind, control);
     }
-    if let HostOp::Goal { op: GoalOp::Show { ref id } } = op {
+    if let HostOp::Goal {
+        op: GoalOp::Show { ref id },
+    } = op
+    {
         let inspector = orbd::inspection::Inspector::open(&home)?;
         println!("{}", serde_json::to_string_pretty(&inspector.goal(id)?)?);
         return Ok(());
@@ -828,42 +970,100 @@ fn host_cmd(home: PathBuf, op: HostOp) -> Result<()> {
         HostOp::Init => {
             h.ensure_network()?;
             let (tag, id) = h.ensure_base_image()?;
-            println!("base template {tag} ({id}); network {}", orbd::host::NETWORK);
+            println!(
+                "base template {tag} ({id}); network {}",
+                orbd::host::NETWORK
+            );
         }
-        HostOp::Create { name, repo, project, git_ref, size, no_snapshot, allow_egress } => {
+        HostOp::Create {
+            name,
+            repo,
+            project,
+            git_ref,
+            size,
+            no_snapshot,
+            allow_egress,
+        } => {
             let r = match project.as_deref() {
                 Some(p) => {
                     let (spec, _) = orbd::projects::must(&h.conn, p)?;
-                    if !allow_egress.is_empty() { bail!("--project uses the registered restrictions.allow_egress; do not also pass --allow-egress"); }
+                    if !allow_egress.is_empty() {
+                        bail!(
+                            "--project uses the registered restrictions.allow_egress; do not also pass --allow-egress"
+                        );
+                    }
                     h.create_for_project(&name, &spec, git_ref.as_deref(), &size, !no_snapshot)?
                 }
-                None => h.create_from(&name, &repo.ok_or_else(|| anyhow::anyhow!("--repo or --project is required"))?, git_ref.as_deref(), &size, !no_snapshot, &allow_egress)?,
+                None => h.create_from(
+                    &name,
+                    &repo.ok_or_else(|| anyhow::anyhow!("--repo or --project is required"))?,
+                    git_ref.as_deref(),
+                    &size,
+                    !no_snapshot,
+                    &allow_egress,
+                )?,
             };
-            println!("orb {} {} (container {}, {})", r.name, r.state, &r.container_id.unwrap_or_default()[..12],
-                match &r.restored_from { Some(k) => format!("restored from snapshot {k}"), None => "provisioned by setup".into() });
+            println!(
+                "orb {} {} (container {}, {})",
+                r.name,
+                r.state,
+                &r.container_id.unwrap_or_default()[..12],
+                match &r.restored_from {
+                    Some(k) => format!("restored from snapshot {k}"),
+                    None => "provisioned by setup".into(),
+                }
+            );
         }
         HostOp::List { json } => {
             let all = h.list()?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&all)?);
             } else {
-                println!("{:<20} {:<10} {:<7} {:<12} REPO", "NAME", "STATE", "SIZE", "SOURCE");
+                println!(
+                    "{:<20} {:<10} {:<7} {:<12} REPO",
+                    "NAME", "STATE", "SIZE", "SOURCE"
+                );
                 for r in all {
-                    let src = if r.restored_from.is_some() { "snapshot" } else { "setup" };
-                    println!("{:<20} {:<10} {:<7} {:<12} {}", r.name, r.state, r.size, src, r.repo);
+                    let src = if r.restored_from.is_some() {
+                        "snapshot"
+                    } else {
+                        "setup"
+                    };
+                    println!(
+                        "{:<20} {:<10} {:<7} {:<12} {}",
+                        r.name, r.state, r.size, src, r.repo
+                    );
                 }
             }
         }
         HostOp::Status { name } => {
             let r = h.must(&name)?;
             let inner = status_json(&h.orb_paths(&r)).unwrap_or(serde_json::Value::Null);
-            println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "host": r, "orb": inner }))?);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({ "host": r, "orb": inner }))?
+            );
         }
-        HostOp::Start { name } => { h.start(&name)?; println!("{name} running"); }
-        HostOp::Stop { name } => { h.stop(&name)?; println!("{name} stopped"); }
-        HostOp::Suspend { name } => { h.suspend(&name)?; println!("{name} suspended"); }
-        HostOp::Wake { name } => { h.wake(&name)?; println!("{name} running"); }
-        HostOp::Destroy { name } => { h.destroy(&name)?; println!("{name} destroyed"); }
+        HostOp::Start { name } => {
+            h.start(&name)?;
+            println!("{name} running");
+        }
+        HostOp::Stop { name } => {
+            h.stop(&name)?;
+            println!("{name} stopped");
+        }
+        HostOp::Suspend { name } => {
+            h.suspend(&name)?;
+            println!("{name} suspended");
+        }
+        HostOp::Wake { name } => {
+            h.wake(&name)?;
+            println!("{name} running");
+        }
+        HostOp::Destroy { name } => {
+            h.destroy(&name)?;
+            println!("{name} destroyed");
+        }
         HostOp::Workbench { .. } => unreachable!(),
         HostOp::Exec { name, cmd } => {
             let r = h.must(&name)?;
@@ -872,48 +1072,112 @@ fn host_cmd(home: PathBuf, op: HostOp) -> Result<()> {
             let cid = r.container_id.unwrap_or_default();
             let tty = unsafe { libc::isatty(0) } == 1;
             let mut args = vec!["exec".to_string(), "-i".into()];
-            if tty { args.push("-t".into()); }
-            for (k, v) in env { args.extend(["-e".into(), format!("{k}={v}")]); }
+            if tty {
+                args.push("-t".into());
+            }
+            for (k, v) in env {
+                args.extend(["-e".into(), format!("{k}={v}")]);
+            }
             args.extend(["-w".into(), "/workspace/project".into(), cid]);
-            if cmd.is_empty() { args.push("bash".into()); } else { args.extend(cmd); }
+            if cmd.is_empty() {
+                args.push("bash".into());
+            } else {
+                args.extend(cmd);
+            }
             let st = std::process::Command::new("docker").args(&args).status()?;
             std::process::exit(st.code().unwrap_or(1));
         }
-        HostOp::Submit { name, payload, timeout_ms } => println!("{}", h.submit(&name, &payload, timeout_ms)?),
+        HostOp::Submit {
+            name,
+            payload,
+            timeout_ms,
+        } => println!("{}", h.submit(&name, &payload, timeout_ms)?),
         HostOp::Service { op } => service_cmd(&h, op)?,
         HostOp::Project { op } => match op {
             ProjectOp::Add { file } => {
                 let spec = orbd::projects::add(&h.conn, &std::fs::read_to_string(&file)?)?;
                 println!("project {} ({}) registered", spec.id, spec.identity);
             }
-            ProjectOp::List => println!("{}", serde_json::to_string_pretty(&orbd::projects::list(&h.conn)?)?),
+            ProjectOp::List => println!(
+                "{}",
+                serde_json::to_string_pretty(&orbd::projects::list(&h.conn)?)?
+            ),
             ProjectOp::Show { id } => {
                 let (spec, sha) = orbd::projects::must(&h.conn, &id)?;
-                println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "spec": spec, "spec_sha256": sha }))?);
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(
+                        &serde_json::json!({ "spec": spec, "spec_sha256": sha })
+                    )?
+                );
             }
             ProjectOp::Resolve { text } => match orbd::projects::resolve(&h.conn, &text)? {
                 Some(id) => println!("{id}"),
-                None => bail!("no registered project matches {text:?}; register it with `orbd host project add --file projects/<id>.toml`"),
+                None => bail!(
+                    "no registered project matches {text:?}; register it with `orbd host project add --file projects/<id>.toml`"
+                ),
             },
         },
-        HostOp::Contract { orb_name } => println!("{}", serde_json::to_string_pretty(&orbd::contract::inspect(&h, &orb_name)?)?),
-        HostOp::PortalOpen { orb_name, service, base } => {
+        HostOp::Contract { orb_name } => println!(
+            "{}",
+            serde_json::to_string_pretty(&orbd::contract::inspect(&h, &orb_name)?)?
+        ),
+        HostOp::PortalOpen {
+            orb_name,
+            service,
+            base,
+        } => {
             use orbd::orbservices;
             orbservices::start(&h, &orb_name, &service)?;
             if !orbservices::wait_healthy(&h, &orb_name, &service, 60)? {
-                bail!("service {service} did not become healthy; see `orbd host service logs --orb-name {orb_name} {service}`");
+                bail!(
+                    "service {service} did not become healthy; see `orbd host service logs --orb-name {orb_name} {service}`"
+                );
             }
             let (a, b) = orbd::portal::portal_urls(&h.must(&orb_name)?, &service, &base)?;
             println!("{a}\n{b}");
         }
         HostOp::Egress { op } => match op {
             EgressOp::Serve { bind } => orbd::egress::serve(&home, bind.as_deref())?,
-            EgressOp::Grant { orb_name, allow, reason, ttl_secs } =>
-                println!("{}", orbd::egress::grant(&h, &orb_name, None, &allow, reason.as_deref(), "operator", ttl_secs)?),
-            EgressOp::Revoke { id } => println!("{}", if orbd::egress::revoke(&h, &id)? { "revoked" } else { "not active" }),
-            EgressOp::Log { orb_name, limit } => println!("{}", serde_json::to_string_pretty(&orbd::egress::recent_log(&h, orb_name.as_deref(), limit)?)?),
+            EgressOp::Grant {
+                orb_name,
+                allow,
+                reason,
+                ttl_secs,
+            } => println!(
+                "{}",
+                orbd::egress::grant(
+                    &h,
+                    &orb_name,
+                    None,
+                    &allow,
+                    reason.as_deref(),
+                    "operator",
+                    ttl_secs
+                )?
+            ),
+            EgressOp::Revoke { id } => println!(
+                "{}",
+                if orbd::egress::revoke(&h, &id)? {
+                    "revoked"
+                } else {
+                    "not active"
+                }
+            ),
+            EgressOp::Log { orb_name, limit } => println!(
+                "{}",
+                serde_json::to_string_pretty(&orbd::egress::recent_log(
+                    &h,
+                    orb_name.as_deref(),
+                    limit
+                )?)?
+            ),
         },
-        HostOp::PortalUrl { name, service, base } => {
+        HostOp::PortalUrl {
+            name,
+            service,
+            base,
+        } => {
             let (a, b) = orbd::portal::portal_urls(&h.must(&name)?, &service, &base)?;
             println!("{a}\n{b}");
         }
@@ -928,13 +1192,21 @@ fn host_cmd(home: PathBuf, op: HostOp) -> Result<()> {
                 println!("{id}");
             }
             GoalOp::Start { id, confirm_spend } => {
-                if !confirm_spend { bail!("starting a goal can spend its declared budget; pass --confirm-spend"); }
+                if !confirm_spend {
+                    bail!("starting a goal can spend its declared budget; pass --confirm-spend");
+                }
                 orbd::goals::control(&h.conn, &id, "start")?;
             }
             GoalOp::Pause { id } => orbd::goals::control(&h.conn, &id, "pause")?,
             GoalOp::Cancel { id } => orbd::goals::control(&h.conn, &id, "cancel")?,
-            GoalOp::Show { id } => println!("{}", serde_json::to_string_pretty(&orbd::goals::show(&h, &id)?)?),
-            GoalOp::List => println!("{}", serde_json::to_string_pretty(&orbd::goals::list(&h.conn)?)?),
+            GoalOp::Show { id } => println!(
+                "{}",
+                serde_json::to_string_pretty(&orbd::goals::show(&h, &id)?)?
+            ),
+            GoalOp::List => println!(
+                "{}",
+                serde_json::to_string_pretty(&orbd::goals::list(&h.conn)?)?
+            ),
         },
         HostOp::Credential { op } => match op {
             SecretOp::Set { name } => {
@@ -943,8 +1215,15 @@ fn host_cmd(home: PathBuf, op: HostOp) -> Result<()> {
                 h.set_credential(&name, Some(v.trim_end_matches('\n')))?;
                 println!("set host credential {name}");
             }
-            SecretOp::Unset { name } => { h.set_credential(&name, None)?; println!("removed {name}"); }
-            SecretOp::List => for n in h.credential_names() { println!("{n}"); },
+            SecretOp::Unset { name } => {
+                h.set_credential(&name, None)?;
+                println!("removed {name}");
+            }
+            SecretOp::List => {
+                for n in h.credential_names() {
+                    println!("{n}");
+                }
+            }
         },
         HostOp::Secret { op } => match op {
             SecretOp::Set { name } => {
@@ -952,7 +1231,14 @@ fn host_cmd(home: PathBuf, op: HostOp) -> Result<()> {
                 std::io::Read::read_to_string(&mut std::io::stdin(), &mut v)?;
                 println!("set {}", h.set_secret(&name, v.trim_end_matches('\n'))?);
             }
-            SecretOp::Unset { name } => println!("{}", if h.unset_secret(&name)? { "removed" } else { "not set" }),
+            SecretOp::Unset { name } => println!(
+                "{}",
+                if h.unset_secret(&name)? {
+                    "removed"
+                } else {
+                    "not set"
+                }
+            ),
             SecretOp::List => {
                 for (k, _) in h.secrets() {
                     println!("{k}");
@@ -962,7 +1248,14 @@ fn host_cmd(home: PathBuf, op: HostOp) -> Result<()> {
         HostOp::Snapshots { op } => match op {
             SnapOp::List => {
                 let mut st = h.conn.prepare("SELECT env_key, image, source_orb, uses, created_at, expires_at FROM snapshots ORDER BY created_at")?;
-                let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?)))?;
+                let rows = st.query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, i64>(3)?,
+                    ))
+                })?;
                 for row in rows {
                     let (k, img, src, uses) = row?;
                     println!("{k}  {img}  from={src} uses={uses}");
@@ -979,73 +1272,176 @@ fn agent_cmd(h: &Host, op: AgentOp) -> Result<()> {
     use orbd::coder;
     let conn = &h.conn;
     match op {
-        AgentOp::Start { orb_name: orb, goal, model, verify, protect, require, permissions, push_remote, push_prefix, max_turns,
-                         max_tool_calls, max_tokens, max_usd, max_verifications, deadline_secs, tool_timeout_secs, root_goal, network, max_runner_jobs, verify_runner, allow_egress, engine, handoff_from, kind, project, parent, proof } => {
-            let proof_contract = proof.map(|p| -> Result<serde_json::Value> { Ok(serde_json::from_str(&std::fs::read_to_string(&p)?)?) }).transpose()?;
-            let id = coder::create_run(h, &coder::RunSpec {
-                orb, goal, model, verify_command: verify, protect, require, permissions, push_remote, push_prefix,
-                max_turns, max_tool_calls, max_tokens, max_usd, max_verifications, deadline_secs, tool_timeout_secs,
-                root_goal_id: root_goal, network, max_runner_jobs,
-                verify_runner: verify_runner.map(|v| serde_json::from_str(&v)).transpose()?,
-                allow_egress, engine, handoff_from, kind, project, parent_run: parent, proof_contract,
-            })?;
+        AgentOp::Start {
+            orb_name: orb,
+            goal,
+            model,
+            verify,
+            protect,
+            require,
+            permissions,
+            push_remote,
+            push_prefix,
+            max_turns,
+            max_tool_calls,
+            max_tokens,
+            max_usd,
+            max_verifications,
+            deadline_secs,
+            tool_timeout_secs,
+            root_goal,
+            network,
+            max_runner_jobs,
+            verify_runner,
+            allow_egress,
+            engine,
+            handoff_from,
+            kind,
+            project,
+            parent,
+            proof,
+        } => {
+            let proof_contract = proof
+                .map(|p| -> Result<serde_json::Value> {
+                    Ok(serde_json::from_str(&std::fs::read_to_string(&p)?)?)
+                })
+                .transpose()?;
+            let id = coder::create_run(
+                h,
+                &coder::RunSpec {
+                    orb,
+                    goal,
+                    model,
+                    verify_command: verify,
+                    protect,
+                    require,
+                    permissions,
+                    push_remote,
+                    push_prefix,
+                    max_turns,
+                    max_tool_calls,
+                    max_tokens,
+                    max_usd,
+                    max_verifications,
+                    deadline_secs,
+                    tool_timeout_secs,
+                    root_goal_id: root_goal,
+                    network,
+                    max_runner_jobs,
+                    verify_runner: verify_runner
+                        .map(|v| serde_json::from_str(&v))
+                        .transpose()?,
+                    allow_egress,
+                    engine,
+                    handoff_from,
+                    kind,
+                    project,
+                    parent_run: parent,
+                    proof_contract,
+                },
+            )?;
             println!("{id}");
         }
         AgentOp::Proof { run, json } => {
             let row: Option<(i64, String, String, bool)> = conn.query_row(
                 "SELECT seq, path, manifest_sha256, passed FROM proof_bundles WHERE run_id = ?1 ORDER BY seq DESC LIMIT 1", [&run],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).ok();
-            let Some((seq, path, sha, passed)) = row else { bail!("run {run} has no proof bundle yet") };
+            let Some((seq, path, sha, passed)) = row else {
+                bail!("run {run} has no proof bundle yet")
+            };
             let dir = PathBuf::from(&path);
             let tampered = orbd::proof::verify_bundle(&dir)?;
             if json {
-                println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "run": run, "attempt": seq, "path": path, "manifest_sha256": sha,
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(
+                        &serde_json::json!({ "run": run, "attempt": seq, "path": path, "manifest_sha256": sha,
                     "passed": passed, "digests_ok": tampered.is_empty(), "tampered": tampered,
-                    "manifest": serde_json::from_slice::<serde_json::Value>(&std::fs::read(dir.join("manifest.json"))?)? }))?);
+                    "manifest": serde_json::from_slice::<serde_json::Value>(&std::fs::read(dir.join("manifest.json"))?)? })
+                    )?
+                );
             } else {
                 print!("{}", std::fs::read_to_string(dir.join("README.md"))?);
-                println!("\nBundle: {path}\nManifest sha256: {sha}\nDigests: {}", if tampered.is_empty() { "all files match".to_string() } else { format!("MISMATCH {tampered:?}") });
+                println!(
+                    "\nBundle: {path}\nManifest sha256: {sha}\nDigests: {}",
+                    if tampered.is_empty() {
+                        "all files match".to_string()
+                    } else {
+                        format!("MISMATCH {tampered:?}")
+                    }
+                );
             }
         }
         AgentOp::List => {
             let mut st = conn.prepare("SELECT id, orb, state, turns, tool_calls, cost_usd, substr(goal, 1, 60) FROM agent_runs ORDER BY created_at")?;
-            let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?, r.get::<_, f64>(5)?, r.get::<_, String>(6)?)))?;
+            let rows = st.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, f64>(5)?,
+                    r.get::<_, String>(6)?,
+                ))
+            })?;
             for row in rows {
                 let (id, orb, state, t, tc, cost, goal) = row?;
-                println!("{id}  {orb:<16} {state:<16} turns={t:<3} tools={tc:<4} ${cost:.4}  {goal}");
+                println!(
+                    "{id}  {orb:<16} {state:<16} turns={t:<3} tools={tc:<4} ${cost:.4}  {goal}"
+                );
             }
         }
         AgentOp::Status { run } => {
             let r = coder::load(conn, &run)?;
-            let approvals: Vec<(String, String, String)> = conn.prepare("SELECT id, state, summary FROM agent_approvals WHERE run_id = ?1")?
-                .query_map([&run], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
-            println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-                "run": r.id, "root_goal_id": r.root_goal_id, "orb": r.orb, "state": r.state, "reason": r.state_reason,
-                "model": r.model, "goal": r.goal,
-                "usage": { "turns": r.turns, "tool_calls": r.tool_calls, "prompt_tokens": r.prompt_tokens,
-                           "completion_tokens": r.completion_tokens, "cost_usd": r.cost_usd, "lost_model_calls": r.lost_model_calls,
-                           "lost_cost_upper_usd": r.lost_cost_upper_usd,
-                           "verifications": r.verifications },
-                "limits": { "max_turns": r.max_turns, "max_tool_calls": r.max_tool_calls, "max_tokens": r.max_tokens, "max_usd": r.max_usd,
-                            "deadline_at": r.deadline_at },
-                "approvals": approvals, "receipt": r.receipt_path,
-            }))?);
+            let approvals: Vec<(String, String, String)> = conn
+                .prepare("SELECT id, state, summary FROM agent_approvals WHERE run_id = ?1")?
+                .query_map([&run], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "run": r.id, "root_goal_id": r.root_goal_id, "orb": r.orb, "state": r.state, "reason": r.state_reason,
+                    "model": r.model, "goal": r.goal,
+                    "usage": { "turns": r.turns, "tool_calls": r.tool_calls, "prompt_tokens": r.prompt_tokens,
+                               "completion_tokens": r.completion_tokens, "cost_usd": r.cost_usd, "lost_model_calls": r.lost_model_calls,
+                               "lost_cost_upper_usd": r.lost_cost_upper_usd,
+                               "verifications": r.verifications },
+                    "limits": { "max_turns": r.max_turns, "max_tool_calls": r.max_tool_calls, "max_tokens": r.max_tokens, "max_usd": r.max_usd,
+                                "deadline_at": r.deadline_at },
+                    "approvals": approvals, "receipt": r.receipt_path,
+                }))?
+            );
         }
         AgentOp::Watch { run, follow, json } => {
             let mut last = 0i64;
             loop {
                 let mut st = conn.prepare("SELECT seq, at, type, data FROM agent_events WHERE run_id = ?1 AND seq > ?2 ORDER BY seq")?;
-                let rows: Vec<(i64, i64, String, String)> = st.query_map(rusqlite::params![run, last], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
+                let rows: Vec<(i64, i64, String, String)> = st
+                    .query_map(rusqlite::params![run, last], |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                    })?
+                    .collect::<rusqlite::Result<_>>()?;
                 for (seq, at, ty, data) in rows {
                     last = seq;
                     if json {
-                        println!("{}", serde_json::json!({ "seq": seq, "at": at, "type": ty, "data": serde_json::from_str::<serde_json::Value>(&data)? }));
+                        println!(
+                            "{}",
+                            serde_json::json!({ "seq": seq, "at": at, "type": ty, "data": serde_json::from_str::<serde_json::Value>(&data)? })
+                        );
                     } else {
                         let d: serde_json::Value = serde_json::from_str(&data)?;
-                        println!("{seq:>4} {:>13} {ty:<20} {}", at, coder::format_event(&ty, &d));
+                        println!(
+                            "{seq:>4} {:>13} {ty:<20} {}",
+                            at,
+                            coder::format_event(&ty, &d)
+                        );
                     }
                 }
-                let state: String = conn.query_row("SELECT state FROM agent_runs WHERE id = ?1", [&run], |r| r.get(0))?;
+                let state: String =
+                    conn.query_row("SELECT state FROM agent_runs WHERE id = ?1", [&run], |r| {
+                        r.get(0)
+                    })?;
                 if !follow || matches!(state.as_str(), "Completed" | "Failed" | "Cancelled") {
                     break;
                 }
@@ -1054,41 +1450,101 @@ fn agent_cmd(h: &Host, op: AgentOp) -> Result<()> {
         }
         AgentOp::Approvals => {
             let mut st = conn.prepare("SELECT id, run_id, kind, summary, payload_sha256 FROM agent_approvals WHERE state = 'Pending' ORDER BY created_at")?;
-            for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)))? {
+            for row in st.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                ))
+            })? {
                 let (id, run, kind, summary, sha) = row?;
-                println!("{id}  {run}  {kind}  {summary}  (payload sha256 {})", &sha[..12]);
+                println!(
+                    "{id}  {run}  {kind}  {summary}  (payload sha256 {})",
+                    &sha[..12]
+                );
             }
         }
-        AgentOp::Approve { id } => { coder::decide_approval(conn, &id, true, None)?; println!("{id} approved"); }
-        AgentOp::Deny { id, reason } => { coder::decide_approval(conn, &id, false, Some(&reason))?; println!("{id} denied"); }
-        AgentOp::Pause { run } => { coder::request_flag(conn, &run, "pause")?; println!("pause requested"); }
-        AgentOp::Cancel { run } => { coder::request_flag(conn, &run, "cancel")?; println!("cancel requested"); }
+        AgentOp::Approve { id } => {
+            coder::decide_approval(conn, &id, true, None)?;
+            println!("{id} approved");
+        }
+        AgentOp::Deny { id, reason } => {
+            coder::decide_approval(conn, &id, false, Some(&reason))?;
+            println!("{id} denied");
+        }
+        AgentOp::Pause { run } => {
+            coder::request_flag(conn, &run, "pause")?;
+            println!("pause requested");
+        }
+        AgentOp::Cancel { run } => {
+            coder::request_flag(conn, &run, "cancel")?;
+            println!("cancel requested");
+        }
         AgentOp::Resume { run, resolve } => {
-            let res = resolve.as_deref().map(|r| r.split_once('=').ok_or_else(|| anyhow::anyhow!("use --resolve <call_id>=retry|fail|applied"))).transpose()?;
+            let res = resolve
+                .as_deref()
+                .map(|r| {
+                    r.split_once('=').ok_or_else(|| {
+                        anyhow::anyhow!("use --resolve <call_id>=retry|fail|applied")
+                    })
+                })
+                .transpose()?;
             coder::resume(conn, &run, res)?;
             println!("{run} resumed");
         }
-        AgentOp::RetryModel { run, turn, attempt, reason } => {
+        AgentOp::RetryModel {
+            run,
+            turn,
+            attempt,
+            reason,
+        } => {
             coder::retry_model(conn, &run, turn, attempt, &reason)?;
-            println!("{run}: one replacement for model turn {turn} attempt {attempt} authorized; prior reservations retained");
+            println!(
+                "{run}: one replacement for model turn {turn} attempt {attempt} authorized; prior reservations retained"
+            );
         }
-        AgentOp::Continue { run, message, extra_secs } => { coder::continue_run(conn, &run, &message, extra_secs)?; println!("{run} continuing"); }
-        AgentOp::Steer { run, message } => { println!("queued instruction {}", coder::steer(conn, &run, &message)?); }
-        AgentOp::Review { run, decision, reason } => {
+        AgentOp::Continue {
+            run,
+            message,
+            extra_secs,
+        } => {
+            coder::continue_run(conn, &run, &message, extra_secs)?;
+            println!("{run} continuing");
+        }
+        AgentOp::Steer { run, message } => {
+            println!("queued instruction {}", coder::steer(conn, &run, &message)?);
+        }
+        AgentOp::Review {
+            run,
+            decision,
+            reason,
+        } => {
             coder::review_result(conn, &run, decision == "accept", &reason)?;
             println!("{run}: {decision} recorded (no apply, push or deploy)");
         }
         AgentOp::Diff { run } => {
-            let (path, sha): (Option<String>, Option<String>) = conn.query_row("SELECT diff_path, diff_sha256 FROM agent_runs WHERE id = ?1", [&run], |r| Ok((r.get(0)?, r.get(1)?)))?;
-            let path = path.ok_or_else(|| anyhow::anyhow!("no verification diff yet; use watch for live edits"))?;
+            let (path, sha): (Option<String>, Option<String>) = conn.query_row(
+                "SELECT diff_path, diff_sha256 FROM agent_runs WHERE id = ?1",
+                [&run],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            let path = path.ok_or_else(|| {
+                anyhow::anyhow!("no verification diff yet; use watch for live edits")
+            })?;
             let bytes = std::fs::read(&path)?;
-            if Some(orbd::util::sha256_hex(&bytes)) != sha { bail!("diff hash mismatch"); }
+            if Some(orbd::util::sha256_hex(&bytes)) != sha {
+                bail!("diff hash mismatch");
+            }
             use std::io::Write;
             std::io::stdout().write_all(&bytes)?;
         }
         AgentOp::Receipt { run } => {
             let r = coder::load(conn, &run)?;
-            let p = r.receipt_path.ok_or_else(|| anyhow::anyhow!("run {run} has no receipt (state {})", r.state))?;
+            let p = r
+                .receipt_path
+                .ok_or_else(|| anyhow::anyhow!("run {run} has no receipt (state {})", r.state))?;
             println!("{p}");
             println!("{}", std::fs::read_to_string(&p)?);
         }
@@ -1099,27 +1555,78 @@ fn agent_cmd(h: &Host, op: AgentOp) -> Result<()> {
 fn runner_cmd(h: &Host, op: RunnerOp) -> Result<()> {
     use orbd::runners;
     match op {
-        RunnerOp::Token { name, ttl_secs } => println!("{}", runners::create_enrollment(h, &name, ttl_secs)?),
-        RunnerOp::List => println!("{}", serde_json::to_string_pretty(&runners::runners_json(&h.conn)?)?),
-        RunnerOp::Revoke { runner } => println!("revoked; {} unfinished job(s) requeued or ended", runners::revoke(h, &runner)?),
-        RunnerOp::Submit { orb_name, op, args, runner, os, timeout_secs, max_attempts, key, root_goal } => {
-            let key = key.unwrap_or_else(|| format!("cli:{}", hex::encode(orbd_runner::proto::random_bytes::<6>())));
+        RunnerOp::Token { name, ttl_secs } => {
+            println!("{}", runners::create_enrollment(h, &name, ttl_secs)?)
+        }
+        RunnerOp::List => println!(
+            "{}",
+            serde_json::to_string_pretty(&runners::runners_json(&h.conn)?)?
+        ),
+        RunnerOp::Revoke { runner } => println!(
+            "revoked; {} unfinished job(s) requeued or ended",
+            runners::revoke(h, &runner)?
+        ),
+        RunnerOp::Submit {
+            orb_name,
+            op,
+            args,
+            runner,
+            os,
+            timeout_secs,
+            max_attempts,
+            key,
+            root_goal,
+        } => {
+            let key = key.unwrap_or_else(|| {
+                format!(
+                    "cli:{}",
+                    hex::encode(orbd_runner::proto::random_bytes::<6>())
+                )
+            });
             let limits = orbd_runner::proto::Limits::default();
-            let source = runners::export_orb_source(h, &orb_name, &format!("{key}:source"), limits.max_source_bytes)?;
-            let id = runners::submit(&h.conn, &runners::JobRequest {
-                client_key: Some(key.clone()),
-                root_goal_id: root_goal.unwrap_or_else(|| format!("goal-{key}")),
-                run_id: None, orb: Some(orb_name), operation: op, args: serde_json::from_str(&args)?, note: None,
-                requirements: serde_json::json!({ "runner": runner, "os": os }),
-                source, timeout_secs, deadline_at: None, max_attempts, limits,
-            })?;
+            let source = runners::export_orb_source(
+                h,
+                &orb_name,
+                &format!("{key}:source"),
+                limits.max_source_bytes,
+            )?;
+            let id = runners::submit(
+                &h.conn,
+                &runners::JobRequest {
+                    client_key: Some(key.clone()),
+                    root_goal_id: root_goal.unwrap_or_else(|| format!("goal-{key}")),
+                    run_id: None,
+                    orb: Some(orb_name),
+                    operation: op,
+                    args: serde_json::from_str(&args)?,
+                    note: None,
+                    requirements: serde_json::json!({ "runner": runner, "os": os }),
+                    source,
+                    timeout_secs,
+                    deadline_at: None,
+                    max_attempts,
+                    limits,
+                },
+            )?;
             println!("{id}");
         }
         RunnerOp::Jobs => {
             let mut st = h.conn.prepare("SELECT id, state, operation, runner_id, attempt, fence_token FROM runner_jobs ORDER BY created_at")?;
-            for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, i64>(4)?, r.get::<_, Option<i64>>(5)?)))? {
+            for row in st.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, Option<i64>>(5)?,
+                ))
+            })? {
                 let (id, st, op, rn, at, f) = row?;
-                println!("{id}  {st:<11} {op:<16} runner={} attempt={at} fence={f:?}", rn.unwrap_or_default());
+                println!(
+                    "{id}  {st:<11} {op:<16} runner={} attempt={at} fence={f:?}",
+                    rn.unwrap_or_default()
+                );
             }
         }
         RunnerOp::Job { id, log } => {
@@ -1127,8 +1634,19 @@ fn runner_cmd(h: &Host, op: RunnerOp) -> Result<()> {
             j["events"] = serde_json::Value::Array(runners::events_since(&h.conn, &id, 0, log)?);
             println!("{}", serde_json::to_string_pretty(&j)?);
         }
-        RunnerOp::Cancel { id } => println!("{}", if runners::cancel(&h.conn, &id, "operator")? { "cancelled" } else { "not active" }),
-        RunnerOp::Relay { listen, to, pause_file } => runners::relay(&listen, &to, pause_file.as_deref())?,
+        RunnerOp::Cancel { id } => println!(
+            "{}",
+            if runners::cancel(&h.conn, &id, "operator")? {
+                "cancelled"
+            } else {
+                "not active"
+            }
+        ),
+        RunnerOp::Relay {
+            listen,
+            to,
+            pause_file,
+        } => runners::relay(&listen, &to, pause_file.as_deref())?,
         RunnerOp::Artifact { sha256, out } => {
             std::fs::write(&out, runners::read_blob(&h.home, &sha256)?)?;
             println!("{} verified ({sha256})", out.display());
@@ -1141,8 +1659,23 @@ fn pilot_cmd(home: PathBuf, op: PilotOp) -> Result<()> {
     use orbd::coder::pilot;
     let h = Host::open(&home)?;
     match op {
-        PilotOp::Ask { request, model, max_turns, max_usd, wait } => {
-            let id = pilot::ask(&h.conn, &pilot::Ask { request, model, max_turns, max_usd, by: operator() })?;
+        PilotOp::Ask {
+            request,
+            model,
+            max_turns,
+            max_usd,
+            wait,
+        } => {
+            let id = pilot::ask(
+                &h.conn,
+                &pilot::Ask {
+                    request,
+                    model,
+                    max_turns,
+                    max_usd,
+                    by: operator(),
+                },
+            )?;
             if !wait {
                 println!("{id}");
                 return Ok(());
@@ -1158,23 +1691,44 @@ fn pilot_cmd(home: PathBuf, op: PilotOp) -> Result<()> {
         }
         PilotOp::Show { session, json } => {
             let v = pilot::show(&h.conn, &session)?;
-            if json { println!("{}", serde_json::to_string_pretty(&v)?) } else { print!("{}", pilot::render(&v)) }
+            if json {
+                println!("{}", serde_json::to_string_pretty(&v)?)
+            } else {
+                print!("{}", pilot::render(&v))
+            }
         }
         PilotOp::List => {
-            let mut st = h.conn.prepare("SELECT id, state, substr(request, 1, 70) FROM pilot_sessions ORDER BY created_at")?;
-            for r in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))? {
+            let mut st = h.conn.prepare(
+                "SELECT id, state, substr(request, 1, 70) FROM pilot_sessions ORDER BY created_at",
+            )?;
+            for r in st.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })? {
                 let (id, st, req) = r?;
                 println!("{id}  {st:<8} {req}");
             }
         }
-        PilotOp::Confirm { action } => println!("{}", serde_json::to_string_pretty(&pilot::decide(&h, &action, true, &operator())?)?),
-        PilotOp::Decline { action } => println!("{}", serde_json::to_string_pretty(&pilot::decide(&h, &action, false, &operator())?)?),
+        PilotOp::Confirm { action } => println!(
+            "{}",
+            serde_json::to_string_pretty(&pilot::decide(&h, &action, true, &operator())?)?
+        ),
+        PilotOp::Decline { action } => println!(
+            "{}",
+            serde_json::to_string_pretty(&pilot::decide(&h, &action, false, &operator())?)?
+        ),
     }
     Ok(())
 }
 
 fn operator() -> String {
-    format!("human:{}", std::env::var("USER").unwrap_or_else(|_| "operator".into()))
+    format!(
+        "human:{}",
+        std::env::var("USER").unwrap_or_else(|_| "operator".into())
+    )
 }
 
 fn thread_cmd(home: PathBuf, op: ThreadOp) -> Result<()> {
@@ -1186,29 +1740,126 @@ fn thread_cmd(home: PathBuf, op: ThreadOp) -> Result<()> {
         ThreadOp::List { limit } => pp(&serde_json::json!(threads::list_threads(c, limit)?)),
         ThreadOp::Show { id } => pp(&threads::show(c, &id)?),
         ThreadOp::Context { id } => pp(&threads::context(c, &id)?),
-        ThreadOp::Search { query, limit } => pp(&serde_json::json!(threads::search(c, &query, limit)?)),
+        ThreadOp::Search { query, limit } => {
+            pp(&serde_json::json!(threads::search(c, &query, limit)?))
+        }
         ThreadOp::Why { target } => pp(&threads::find_related_changes(c, &target, 20)?),
-        ThreadOp::IngestGit { orb_name, thread, max } => println!("indexed {} commit(s)", threads::ingest_git(&h, &orb_name, &thread, max)?),
-        ThreadOp::Decision { thread, summary, rationale, evidence } =>
-            println!("{}", threads::record_decision(c, &thread, &summary, &rationale, serde_json::from_str(&evidence)?, "operator")?),
-        ThreadOp::Link { kind, id, thread, url, title, body } =>
-            println!("{}", threads::record_link(c, thread.as_deref(), &kind, &id, url.as_deref(), title.as_deref(), body.as_deref(), "operator-cli")?),
+        ThreadOp::IngestGit {
+            orb_name,
+            thread,
+            max,
+        } => println!(
+            "indexed {} commit(s)",
+            threads::ingest_git(&h, &orb_name, &thread, max)?
+        ),
+        ThreadOp::Decision {
+            thread,
+            summary,
+            rationale,
+            evidence,
+        } => println!(
+            "{}",
+            threads::record_decision(
+                c,
+                &thread,
+                &summary,
+                &rationale,
+                serde_json::from_str(&evidence)?,
+                "operator"
+            )?
+        ),
+        ThreadOp::Link {
+            kind,
+            id,
+            thread,
+            url,
+            title,
+            body,
+        } => println!(
+            "{}",
+            threads::record_link(
+                c,
+                thread.as_deref(),
+                &kind,
+                &id,
+                url.as_deref(),
+                title.as_deref(),
+                body.as_deref(),
+                "operator-cli"
+            )?
+        ),
         ThreadOp::Reindex { id } => println!("indexed {} doc(s)", threads::reindex(c, &id)?),
         ThreadOp::Investigate { run, assumption } => {
             let iid = orbd::learning::investigate(c, &run, assumption.as_deref(), &operator())?;
             pp(&orbd::learning::show_investigation(c, &iid)?);
         }
         ThreadOp::Investigation { id } => pp(&orbd::learning::show_investigation(c, &id)?),
-        ThreadOp::Assume { id, text } => { orbd::learning::set_assumption(c, &id, &text)?; println!("recorded"); }
-        ThreadOp::Propose { investigation, thread, kind, path, mode, file, orb_name, rationale } => {
-            let text = anyhow::Context::with_context(std::fs::read_to_string(&file), || format!("read {}", file.display()))?;
-            let base = match &orb_name { Some(o) => orbd::learning::committed_file(&h, o, &path)?, None => None };
-            println!("{}", orbd::learning::propose(c, investigation.as_deref(), thread.as_deref(), &kind, &path, base, &mode, &text, &rationale, &operator())?);
+        ThreadOp::Assume { id, text } => {
+            orbd::learning::set_assumption(c, &id, &text)?;
+            println!("recorded");
         }
-        ThreadOp::Proposals { investigation } => pp(&serde_json::json!(orbd::learning::list_proposals(c, investigation.as_deref())?)),
-        ThreadOp::ProposalVerify { id, broken_run, fixed_run, command } => pp(&orbd::learning::verify(&h, &id, &broken_run, &fixed_run, &command)?),
-        ThreadOp::ProposalApprove { id, note } => pp(&orbd::learning::review(&h, &id, true, &operator(), note.as_deref())?),
-        ThreadOp::ProposalReject { id, note } => pp(&orbd::learning::review(&h, &id, false, &operator(), Some(&note))?),
+        ThreadOp::Propose {
+            investigation,
+            thread,
+            kind,
+            path,
+            mode,
+            file,
+            orb_name,
+            rationale,
+        } => {
+            let text = anyhow::Context::with_context(std::fs::read_to_string(&file), || {
+                format!("read {}", file.display())
+            })?;
+            let base = match &orb_name {
+                Some(o) => orbd::learning::committed_file(&h, o, &path)?,
+                None => None,
+            };
+            println!(
+                "{}",
+                orbd::learning::propose(
+                    c,
+                    investigation.as_deref(),
+                    thread.as_deref(),
+                    &kind,
+                    &path,
+                    base,
+                    &mode,
+                    &text,
+                    &rationale,
+                    &operator()
+                )?
+            );
+        }
+        ThreadOp::Proposals { investigation } => pp(&serde_json::json!(
+            orbd::learning::list_proposals(c, investigation.as_deref())?
+        )),
+        ThreadOp::ProposalVerify {
+            id,
+            broken_run,
+            fixed_run,
+            command,
+        } => pp(&orbd::learning::verify(
+            &h,
+            &id,
+            &broken_run,
+            &fixed_run,
+            &command,
+        )?),
+        ThreadOp::ProposalApprove { id, note } => pp(&orbd::learning::review(
+            &h,
+            &id,
+            true,
+            &operator(),
+            note.as_deref(),
+        )?),
+        ThreadOp::ProposalReject { id, note } => pp(&orbd::learning::review(
+            &h,
+            &id,
+            false,
+            &operator(),
+            Some(&note),
+        )?),
     }
     Ok(())
 }
@@ -1216,21 +1867,76 @@ fn thread_cmd(home: PathBuf, op: ThreadOp) -> Result<()> {
 fn service_cmd(h: &Host, op: ServiceOp) -> Result<()> {
     use orbd::orbservices::{self, Spec};
     match op {
-        ServiceOp::Register { orb_name, name, command, cwd, port, health, env, restart, start } => {
-            let spec = Spec { command, cwd, port, health, env: env.into_iter().collect(), restart };
+        ServiceOp::Register {
+            orb_name,
+            name,
+            command,
+            cwd,
+            port,
+            health,
+            env,
+            restart,
+            start,
+        } => {
+            let spec = Spec {
+                command,
+                cwd,
+                port,
+                health,
+                env: env.into_iter().collect(),
+                restart,
+            };
             orbservices::register(h, &orb_name, &name, &spec, "operator", None)?;
             println!("registered {name} (port {port})");
             if start {
                 orbservices::start(h, &orb_name, &name)?;
                 let ok = orbservices::wait_healthy(h, &orb_name, &name, 60)?;
-                println!("{}", if ok { "healthy" } else { "not healthy (see logs)" });
+                println!(
+                    "{}",
+                    if ok {
+                        "healthy"
+                    } else {
+                        "not healthy (see logs)"
+                    }
+                );
             }
         }
-        ServiceOp::Start { orb_name, name } => { orbservices::start(h, &orb_name, &name)?; println!("{}", if orbservices::wait_healthy(h, &orb_name, &name, 60)? { "healthy" } else { "started (not healthy yet)" }); }
-        ServiceOp::Stop { orb_name, name } => { orbservices::stop(h, &orb_name, &name)?; println!("stopped"); }
-        ServiceOp::Restart { orb_name, name } => { orbservices::stop(h, &orb_name, &name)?; orbservices::start(h, &orb_name, &name)?; println!("{}", if orbservices::wait_healthy(h, &orb_name, &name, 60)? { "healthy" } else { "restarted" }); }
-        ServiceOp::List { orb_name } => println!("{}", serde_json::to_string_pretty(&orbservices::all(h, &orb_name)?)?),
-        ServiceOp::Logs { orb_name, name, max } => print!("{}", orbservices::logs(h, &orb_name, &name, max)?),
+        ServiceOp::Start { orb_name, name } => {
+            orbservices::start(h, &orb_name, &name)?;
+            println!(
+                "{}",
+                if orbservices::wait_healthy(h, &orb_name, &name, 60)? {
+                    "healthy"
+                } else {
+                    "started (not healthy yet)"
+                }
+            );
+        }
+        ServiceOp::Stop { orb_name, name } => {
+            orbservices::stop(h, &orb_name, &name)?;
+            println!("stopped");
+        }
+        ServiceOp::Restart { orb_name, name } => {
+            orbservices::stop(h, &orb_name, &name)?;
+            orbservices::start(h, &orb_name, &name)?;
+            println!(
+                "{}",
+                if orbservices::wait_healthy(h, &orb_name, &name, 60)? {
+                    "healthy"
+                } else {
+                    "restarted"
+                }
+            );
+        }
+        ServiceOp::List { orb_name } => println!(
+            "{}",
+            serde_json::to_string_pretty(&orbservices::all(h, &orb_name)?)?
+        ),
+        ServiceOp::Logs {
+            orb_name,
+            name,
+            max,
+        } => print!("{}", orbservices::logs(h, &orb_name, &name, max)?),
     }
     Ok(())
 }

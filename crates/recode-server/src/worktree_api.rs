@@ -1525,7 +1525,11 @@ async fn spawn_one_thread(
         Some(model)
     };
     let pref_dir = resolve_server_pref_dir(state);
+    let sem = state.agent_run_semaphore.clone();
     tokio::spawn(async move {
+        let Ok(_permit) = sem.acquire_owned().await else {
+            return;
+        };
         run_thread_task(ThreadRunContext {
             manager: mgr,
             id,

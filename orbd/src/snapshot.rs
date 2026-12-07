@@ -7,8 +7,8 @@
 //! never contain workspace data or credentials. See docs/snapshot-contract.md.
 use crate::paths::OrbPaths;
 use crate::util::{now_ms, sha256_file, sha256_hex};
-use anyhow::{bail, Context, Result};
-use rusqlite::{params, Connection, OptionalExtension};
+use anyhow::{Context, Result, bail};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
@@ -20,17 +20,43 @@ pub const SNAPSHOT_TTL_MS: i64 = 72 * 3600 * 1000;
 
 /// Dependency lockfiles that determine what setup installs.
 pub const LOCKFILES: &[&str] = &[
-    "bun.lock", "bun.lockb", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "npm-shrinkwrap.json",
-    "Cargo.lock", "go.sum", "uv.lock", "poetry.lock", "Pipfile.lock", "requirements.txt",
-    "Gemfile.lock", "composer.lock", "mix.lock", "flake.lock",
+    "bun.lock",
+    "bun.lockb",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "npm-shrinkwrap.json",
+    "Cargo.lock",
+    "go.sum",
+    "uv.lock",
+    "poetry.lock",
+    "Pipfile.lock",
+    "requirements.txt",
+    "Gemfile.lock",
+    "composer.lock",
+    "mix.lock",
+    "flake.lock",
 ];
 const SKIP_DIRS: &[&str] = &[".git", "node_modules", "target", ".amp", ".venv", "vendor"];
 
 /// Never part of a prepared environment, regardless of what setup touched.
 pub const EXCLUDE: &[&str] = &[
-    ".git/config", ".env", ".env.*", "*.pem", "*.key", "id_rsa*", "id_ed25519*",
-    ".ssh/", ".aws/", ".config/gh/", ".docker/config.json", ".netrc", ".npmrc", ".pypirc",
-    ".amp/in/", ".amp/portals/",
+    ".git/config",
+    ".env",
+    ".env.*",
+    "*.pem",
+    "*.key",
+    "id_rsa*",
+    "id_ed25519*",
+    ".ssh/",
+    ".aws/",
+    ".config/gh/",
+    ".docker/config.json",
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+    ".amp/in/",
+    ".amp/portals/",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -69,9 +95,17 @@ impl KeyComponents {
 }
 
 fn git(project: &Path, args: &[&str]) -> Result<String> {
-    let out = Command::new("git").arg("-C").arg(project).args(args).output()?;
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(project)
+        .args(args)
+        .output()?;
     if !out.status.success() {
-        bail!("git {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
+        bail!(
+            "git {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
@@ -82,7 +116,9 @@ pub fn setup_digest(project: &Path) -> Result<String> {
         return Ok("absent".into());
     }
     let mode = std::fs::metadata(&path)?.permissions().mode() & 0o777;
-    Ok(sha256_hex(format!("{}:{mode:o}", sha256_file(&path)?).as_bytes()))
+    Ok(sha256_hex(
+        format!("{}:{mode:o}", sha256_file(&path)?).as_bytes(),
+    ))
 }
 
 pub fn find_lockfiles(project: &Path) -> Result<BTreeMap<String, String>> {
@@ -95,7 +131,11 @@ pub fn find_lockfiles(project: &Path) -> Result<BTreeMap<String, String>> {
             if ft.is_dir() && !SKIP_DIRS.contains(&name.as_str()) {
                 stack.push(e.path());
             } else if ft.is_file() && LOCKFILES.contains(&name.as_str()) {
-                let rel = e.path().strip_prefix(project)?.to_string_lossy().into_owned();
+                let rel = e
+                    .path()
+                    .strip_prefix(project)?
+                    .to_string_lossy()
+                    .into_owned();
                 out.insert(rel, sha256_file(&e.path())?);
             }
         }
@@ -107,7 +147,10 @@ pub fn compute(project: &Path, base_image_digest: &str, hook_config: &str) -> Re
     let (tree, commit, dirty) = match git(project, &["rev-parse", "HEAD^{tree}"]) {
         Ok(tree) => {
             let commit = git(project, &["rev-parse", "HEAD"])?;
-            let status = git(project, &["status", "--porcelain", "--untracked-files=normal"])?;
+            let status = git(
+                project,
+                &["status", "--porcelain", "--untracked-files=normal"],
+            )?;
             (tree, commit, !status.is_empty())
         }
         Err(_) => ("none".into(), "none".into(), true),
@@ -127,7 +170,11 @@ pub fn compute(project: &Path, base_image_digest: &str, hook_config: &str) -> Re
     // commits with the same tree prepare the same environment.
     let mut keyed = components.clone();
     keyed.repo_commit = String::new();
-    Ok(EnvKey { key: keyed.key(), cacheable: !dirty && components.repo_tree != "none", components })
+    Ok(EnvKey {
+        key: keyed.key(),
+        cacheable: !dirty && components.repo_tree != "none",
+        components,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -177,7 +224,10 @@ impl SnapshotStore for ManifestOnlyStore<'_> {
 
     fn publish(&self, key: &EnvKey, manifest: &SnapshotManifest) -> Result<()> {
         if !key.cacheable {
-            bail!("environment key {} is not cacheable (dirty or unversioned tree)", key.key);
+            bail!(
+                "environment key {} is not cacheable (dirty or unversioned tree)",
+                key.key
+            );
         }
         check_manifest(manifest)?;
         self.conn.execute(
@@ -195,7 +245,10 @@ impl SnapshotStore for ManifestOnlyStore<'_> {
     }
 
     fn invalidate(&self, key: &str) -> Result<()> {
-        self.conn.execute("UPDATE env_snapshots SET state = 'Invalidated' WHERE env_key = ?1", [key])?;
+        self.conn.execute(
+            "UPDATE env_snapshots SET state = 'Invalidated' WHERE env_key = ?1",
+            [key],
+        )?;
         Ok(())
     }
 }
@@ -235,9 +288,14 @@ pub fn check_manifest(m: &SnapshotManifest) -> Result<()> {
 pub fn check_not_inside(m: &SnapshotManifest, orb: &OrbPaths) -> Result<()> {
     let root = orb.root.canonicalize().context("orb root")?;
     for inc in &m.include {
-        let p = PathBuf::from(inc).canonicalize().unwrap_or_else(|_| PathBuf::from(inc));
+        let p = PathBuf::from(inc)
+            .canonicalize()
+            .unwrap_or_else(|_| PathBuf::from(inc));
         if p.starts_with(&root) || root.starts_with(&p) {
-            bail!("manifest include {inc} overlaps orb state {}", root.display());
+            bail!(
+                "manifest include {inc} overlaps orb state {}",
+                root.display()
+            );
         }
     }
     Ok(())
@@ -252,13 +310,36 @@ mod tests {
         std::fs::create_dir_all(d.join(".agents")).unwrap();
         std::fs::create_dir_all(d.join("app/node_modules/x")).unwrap();
         std::fs::write(d.join(".agents/setup"), "#!/bin/sh\necho hi\n").unwrap();
-        std::fs::set_permissions(d.join(".agents/setup"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(
+            d.join(".agents/setup"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
         std::fs::write(d.join("app/bun.lock"), "lock-v1").unwrap();
         std::fs::write(d.join("app/node_modules/x/package-lock.json"), "ignored").unwrap();
-        let g = |a: &[&str]| assert!(Command::new("git").arg("-C").arg(&d).args(a).output().unwrap().status.success());
+        let g = |a: &[&str]| {
+            assert!(
+                Command::new("git")
+                    .arg("-C")
+                    .arg(&d)
+                    .args(a)
+                    .output()
+                    .unwrap()
+                    .status
+                    .success()
+            )
+        };
         g(&["init", "-q"]);
         g(&["-c", "user.email=t@t", "-c", "user.name=t", "add", "-A"]);
-        g(&["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x"]);
+        g(&[
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-qm",
+            "x",
+        ]);
         d
     }
 
@@ -267,22 +348,64 @@ mod tests {
         let d = repo();
         std::fs::write(d.join(".gitignore"), "node_modules\n").unwrap();
         let commit = |m: &str| {
-            Command::new("git").arg("-C").arg(&d)
-                .args(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", m]).output().unwrap();
+            Command::new("git")
+                .arg("-C")
+                .arg(&d)
+                .args([
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "user.name=t",
+                    "commit",
+                    "-qam",
+                    m,
+                ])
+                .output()
+                .unwrap();
         };
-        Command::new("git").arg("-C").arg(&d).args(["add", ".gitignore"]).output().unwrap();
+        Command::new("git")
+            .arg("-C")
+            .arg(&d)
+            .args(["add", ".gitignore"])
+            .output()
+            .unwrap();
         commit("ignore");
         let a = compute(&d, "sha256:img1", "cfg").unwrap();
         let b = compute(&d, "sha256:img1", "cfg").unwrap();
         assert_eq!(a, b);
         assert!(a.cacheable);
-        assert_eq!(a.components.lockfiles.keys().collect::<Vec<_>>(), vec!["app/bun.lock"]);
-        assert_ne!(a.key, compute(&d, "sha256:img2", "cfg").unwrap().key, "base image");
-        assert_ne!(a.key, compute(&d, "sha256:img1", "cfg2").unwrap().key, "hook config");
+        assert_eq!(
+            a.components.lockfiles.keys().collect::<Vec<_>>(),
+            vec!["app/bun.lock"]
+        );
+        assert_ne!(
+            a.key,
+            compute(&d, "sha256:img2", "cfg").unwrap().key,
+            "base image"
+        );
+        assert_ne!(
+            a.key,
+            compute(&d, "sha256:img1", "cfg2").unwrap().key,
+            "hook config"
+        );
 
         // An empty commit changes the commit id but not the tree: same key.
-        Command::new("git").arg("-C").arg(&d)
-            .args(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "e"]).output().unwrap();
+        Command::new("git")
+            .arg("-C")
+            .arg(&d)
+            .args([
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "user.name=t",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "e",
+            ])
+            .output()
+            .unwrap();
         let c = compute(&d, "sha256:img1", "cfg").unwrap();
         assert_ne!(a.components.repo_commit, c.components.repo_commit);
         assert_eq!(a.key, c.key);
@@ -298,7 +421,11 @@ mod tests {
 
         // Setup digest covers the executable bit too.
         let before = setup_digest(&d).unwrap();
-        std::fs::set_permissions(d.join(".agents/setup"), std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::set_permissions(
+            d.join(".agents/setup"),
+            std::fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
         assert_ne!(before, setup_digest(&d).unwrap());
         std::fs::remove_dir_all(&d).unwrap();
     }

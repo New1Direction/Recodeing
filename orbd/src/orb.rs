@@ -6,8 +6,8 @@ use crate::procs;
 use crate::snapshot::{self, ManifestOnlyStore, SnapshotStore};
 use crate::util::{nonce, now_ms};
 use crate::{db, docker, worker};
-use anyhow::{bail, Context, Result};
-use rusqlite::{params, Connection};
+use anyhow::{Context, Result, bail};
+use rusqlite::{Connection, params};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
@@ -50,7 +50,10 @@ pub fn row(conn: &Connection) -> Result<OrbRow> {
 }
 
 pub fn set_activation_state(conn: &Connection, state: &str) -> Result<()> {
-    conn.execute("UPDATE orb SET activation_state = ?1, updated_at = ?2 WHERE id = 1", params![state, now_ms()])?;
+    conn.execute(
+        "UPDATE orb SET activation_state = ?1, updated_at = ?2 WHERE id = 1",
+        params![state, now_ms()],
+    )?;
     Ok(())
 }
 
@@ -81,7 +84,11 @@ pub fn acquire_lease(conn: &Connection, p: &OrbPaths) -> Result<Lease> {
         params![std::process::id(), n, now_ms()],
         |r| r.get(0),
     )?;
-    Ok(Lease { _lock: lock, epoch, nonce: n })
+    Ok(Lease {
+        _lock: lock,
+        epoch,
+        nonce: n,
+    })
 }
 
 pub fn renew_lease(conn: &Connection, lease: &Lease) -> Result<()> {
@@ -103,7 +110,9 @@ pub fn create(p: &OrbPaths, project: &Path, orb_id: Option<String>) -> Result<Co
     if p.db().exists() {
         bail!("orb already exists at {}", p.root.display());
     }
-    let project = project.canonicalize().with_context(|| format!("project {}", project.display()))?;
+    let project = project
+        .canonicalize()
+        .with_context(|| format!("project {}", project.display()))?;
     Config::load(&project)?; // fail before creating anything
     p.ensure()?;
     let conn = db::open(&p.db())?;
@@ -134,7 +143,10 @@ pub fn provision(conn: &Connection, p: &OrbPaths) -> Result<String> {
     let _lease = acquire_lease(conn, p)?; // no supervisor may run concurrently with setup
     hooks::recover(conn)?;
     let cfg = Config::load(&orb.project_dir)?;
-    conn.execute("UPDATE orb SET provision_state = 'Provisioning', updated_at = ?1", [now_ms()])?;
+    conn.execute(
+        "UPDATE orb SET provision_state = 'Provisioning', updated_at = ?1",
+        [now_ms()],
+    )?;
 
     // Environment key before setup runs: the key names the *inputs*. In a
     // sandboxed orb (local worker mode) the host computes the key and owns
@@ -142,10 +154,18 @@ pub fn provision(conn: &Connection, p: &OrbPaths) -> Result<String> {
     let key = if worker::local_mode() {
         None
     } else {
-        let image = std::env::var("ORBD_WORKER_IMAGE").unwrap_or_else(|_| worker::DEFAULT_IMAGE.into());
+        let image =
+            std::env::var("ORBD_WORKER_IMAGE").unwrap_or_else(|_| worker::DEFAULT_IMAGE.into());
         let (pinned, image_id) = docker::resolve_image(&image)?;
-        conn.execute("UPDATE worker SET image = coalesce(image, ?1) WHERE id = 1", [&pinned])?;
-        Some(snapshot::compute(&orb.project_dir, &image_id, &hook_config_text(&cfg))?)
+        conn.execute(
+            "UPDATE worker SET image = coalesce(image, ?1) WHERE id = 1",
+            [&pinned],
+        )?;
+        Some(snapshot::compute(
+            &orb.project_dir,
+            &image_id,
+            &hook_config_text(&cfg),
+        )?)
     };
 
     let res = hooks::run(
@@ -162,8 +182,15 @@ pub fn provision(conn: &Connection, p: &OrbPaths) -> Result<String> {
     )?;
     let ok = res.ok() || !cfg.hooks.setup.required;
     if !ok {
-        conn.execute("UPDATE orb SET provision_state = 'ProvisionFailed', updated_at = ?1", [now_ms()])?;
-        bail!("setup {} (exit {:?}); orb fails closed — see `orbd status`", res.status, res.exit_code);
+        conn.execute(
+            "UPDATE orb SET provision_state = 'ProvisionFailed', updated_at = ?1",
+            [now_ms()],
+        )?;
+        bail!(
+            "setup {} (exit {:?}); orb fails closed — see `orbd status`",
+            res.status,
+            res.exit_code
+        );
     }
     let setup_digest = snapshot::setup_digest(&orb.project_dir)?;
     conn.execute(
@@ -176,7 +203,9 @@ pub fn provision(conn: &Connection, p: &OrbPaths) -> Result<String> {
     };
     let manifest = snapshot::plan_manifest(&key, &orb.project_dir);
     let store = ManifestOnlyStore { conn };
-    let note = match snapshot::check_not_inside(&manifest, p).and_then(|_| store.publish(&key, &manifest)) {
+    let note = match snapshot::check_not_inside(&manifest, p)
+        .and_then(|_| store.publish(&key, &manifest))
+    {
         Ok(()) => format!("snapshot manifest planned for {}", key.key),
         Err(e) => format!("no snapshot planned: {e}"),
     };

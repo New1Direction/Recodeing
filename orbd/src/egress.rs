@@ -11,7 +11,7 @@
 //! HTTPS destinations are supported; resolution is checked before connecting.
 use crate::host::{Host, NETWORK};
 use crate::util::now_ms;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use base64::Engine;
 use rusqlite::params;
 use std::collections::HashMap;
@@ -19,8 +19,8 @@ use std::io::{Read, Write};
 use std::net::{IpAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::time::{Duration, Instant};
 
 pub const DEFAULT_PORT: u16 = 7720;
 
@@ -28,7 +28,11 @@ pub const DEFAULT_PORT: u16 = 7720;
 pub fn allowed(allow: &[String], host: &str) -> bool {
     let h = host.trim_end_matches('.').to_ascii_lowercase();
     allow.iter().any(|a| {
-        let a = a.trim().trim_start_matches("*.").trim_end_matches('.').to_ascii_lowercase();
+        let a = a
+            .trim()
+            .trim_start_matches("*.")
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
         !a.is_empty() && (h == a || h.ends_with(&format!(".{a}")))
     })
 }
@@ -40,25 +44,49 @@ struct Proxy {
 impl Proxy {
     /// Return the actual matching grant, never an unrelated grant from a union.
     fn authorize(&self, orb: &str, token: &str, host: &str, port: u16) -> Option<String> {
-        if port != 443 { return None; }
+        if port != 443 {
+            return None;
+        }
         let db = self.db.lock().unwrap();
         let (expected, owner, run): (String, String, Option<String>) = db.query_row(
             "SELECT token, coalesce(parent_orb, orb), run_id FROM egress_credentials WHERE orb = ?1 AND (expires_at IS NULL OR expires_at > ?2)",
             params![orb, now_ms()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).ok()?;
-        if token.len() != expected.len() || token.bytes().zip(expected.bytes()).fold(0, |n, (a, b)| n | (a ^ b)) != 0 { return None; }
+        if token.len() != expected.len()
+            || token
+                .bytes()
+                .zip(expected.bytes())
+                .fold(0, |n, (a, b)| n | (a ^ b))
+                != 0
+        {
+            return None;
+        }
         let mut st = db.prepare("SELECT id, allow FROM egress_grants WHERE orb = ?1 AND state = 'Active' AND expires_at > ?2 AND (?3 IS NULL OR run_id = ?3)").ok()?;
         let rows: Vec<(String, String)> = st
-            .query_map(params![owner, now_ms(), run], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_map(params![owner, now_ms(), run], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
             .map(|it| it.flatten().collect())
             .unwrap_or_default();
         for (id, a) in rows {
             if let Ok(list) = serde_json::from_str::<Vec<String>>(&a)
-                && allowed(&list, host) { return Some(id); }
+                && allowed(&list, host)
+            {
+                return Some(id);
+            }
         }
         None
     }
 
-    fn log(&self, orb: Option<&str>, host: &str, port: u16, decision: &str, grant: Option<&str>, up: u64, down: u64) {
+    fn log(
+        &self,
+        orb: Option<&str>,
+        host: &str,
+        port: u16,
+        decision: &str,
+        grant: Option<&str>,
+        up: u64,
+        down: u64,
+    ) {
         let db = self.db.lock().unwrap();
         let _ = db.execute(
             "INSERT INTO egress_log (at, orb, host, port, decision, grant_id, bytes_up, bytes_down) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
@@ -67,7 +95,10 @@ impl Proxy {
     }
 
     fn handle(self: &Arc<Self>, mut client: TcpStream) {
-        let peer = client.peer_addr().map(|a| a.ip().to_string()).unwrap_or_default();
+        let peer = client
+            .peer_addr()
+            .map(|a| a.ip().to_string())
+            .unwrap_or_default();
         let orb = ip_to_orb_map().ok().and_then(|m| m.get(&peer).cloned());
         let _ = client.set_read_timeout(Some(Duration::from_secs(30)));
         // Read the request line + headers (we only act on CONNECT).
@@ -90,7 +121,8 @@ impl Proxy {
         let mut parts = line.split_whitespace();
         let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
         if method != "CONNECT" {
-            let _ = client.write_all(b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n");
+            let _ =
+                client.write_all(b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n");
             return;
         }
         let (host, port) = target.rsplit_once(':').unwrap_or((target, ""));
@@ -100,42 +132,80 @@ impl Proxy {
             let _ = client.write_all(b"HTTP/1.1 403 Unknown orb\r\nContent-Length: 0\r\n\r\n");
             return;
         };
-        let auth: Vec<_> = headers.lines().skip(1).filter_map(|l| l.split_once(':'))
-            .filter(|(k, _)| k.eq_ignore_ascii_case("proxy-authorization")).collect();
-        let decoded = auth.first().filter(|_| auth.len() == 1)
+        let auth: Vec<_> = headers
+            .lines()
+            .skip(1)
+            .filter_map(|l| l.split_once(':'))
+            .filter(|(k, _)| k.eq_ignore_ascii_case("proxy-authorization"))
+            .collect();
+        let decoded = auth
+            .first()
+            .filter(|_| auth.len() == 1)
             .and_then(|(_, v)| v.trim().strip_prefix("Basic "))
             .and_then(|s| base64::engine::general_purpose::STANDARD.decode(s).ok())
-            .and_then(|v| String::from_utf8(v).ok()).unwrap_or_default();
+            .and_then(|v| String::from_utf8(v).ok())
+            .unwrap_or_default();
         let (claimed, token) = decoded.split_once(':').unwrap_or(("", ""));
-        let gid = if claimed == orb { self.authorize(&orb, token, host, port) } else { None };
+        let gid = if claimed == orb {
+            self.authorize(&orb, token, host, port)
+        } else {
+            None
+        };
         let Some(gid) = gid else {
             self.log(Some(&orb), host, port, "deny", None, 0, 0);
-            let _ = client.write_all(b"HTTP/1.1 403 Invalid credential or grant\r\nContent-Length: 0\r\n\r\n");
+            let _ = client.write_all(
+                b"HTTP/1.1 403 Invalid credential or grant\r\nContent-Length: 0\r\n\r\n",
+            );
             return;
         };
         // Pin the checked numeric addresses; do not resolve again when connecting.
-        let addresses = (host, port).to_socket_addrs().map(|a| a.filter(|a| a.is_ipv4()).collect::<Vec<_>>()).unwrap_or_default();
+        let addresses = (host, port)
+            .to_socket_addrs()
+            .map(|a| a.filter(|a| a.is_ipv4()).collect::<Vec<_>>())
+            .unwrap_or_default();
         let local = local_addresses().unwrap_or_default();
-        if addresses.is_empty() || local.is_empty() || addresses.iter().any(|a| !public_ip(a.ip()) || local.contains(&a.ip())) {
-                self.log(Some(&orb), host, port, "deny", Some(&gid), 0, 0);
-                let _ = client.write_all(b"HTTP/1.1 403 Non-public target\r\nContent-Length: 0\r\n\r\n");
-                return;
+        if addresses.is_empty()
+            || local.is_empty()
+            || addresses
+                .iter()
+                .any(|a| !public_ip(a.ip()) || local.contains(&a.ip()))
+        {
+            self.log(Some(&orb), host, port, "deny", Some(&gid), 0, 0);
+            let _ =
+                client.write_all(b"HTTP/1.1 403 Non-public target\r\nContent-Length: 0\r\n\r\n");
+            return;
         }
-        let mut upstream = match addresses.iter().find_map(|a| TcpStream::connect_timeout(a, Duration::from_secs(5)).ok()) {
+        let mut upstream = match addresses
+            .iter()
+            .find_map(|a| TcpStream::connect_timeout(a, Duration::from_secs(5)).ok())
+        {
             Some(u) => u,
             None => {
                 let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n");
                 return;
             }
         };
-        if self.authorize(&orb, token, host, port).is_none() { return; }
-        if client.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n").is_err() {
+        if self.authorize(&orb, token, host, port).is_none() {
             return;
         }
-        if upstream.write_all(&buf[head + 4..]).is_err() { return; }
+        if client
+            .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            .is_err()
+        {
+            return;
+        }
+        if upstream.write_all(&buf[head + 4..]).is_err() {
+            return;
+        }
         let _ = client.set_read_timeout(None);
         let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let (p, finished, name, secret, destination) = (self.clone(), done.clone(), orb.clone(), token.to_string(), host.to_string());
+        let (p, finished, name, secret, destination) = (
+            self.clone(),
+            done.clone(),
+            orb.clone(),
+            token.to_string(),
+            host.to_string(),
+        );
         let (a, b) = (client.try_clone().unwrap(), upstream.try_clone().unwrap());
         let watchdog = std::thread::spawn(move || {
             while !finished.load(std::sync::atomic::Ordering::SeqCst) {
@@ -158,18 +228,32 @@ impl Proxy {
 fn public_ip(ip: IpAddr) -> bool {
     let IpAddr::V4(v) = ip else { return false };
     let [a, b, c, _] = v.octets();
-    !(v.is_private() || v.is_loopback() || v.is_link_local() || v.is_documentation()
-        || a == 0 || a >= 224 || a == 100 && (64..128).contains(&b)
-        || a == 192 && b == 0 && c == 0 || a == 198 && (18..=19).contains(&b))
+    !(v.is_private()
+        || v.is_loopback()
+        || v.is_link_local()
+        || v.is_documentation()
+        || a == 0
+        || a >= 224
+        || a == 100 && (64..128).contains(&b)
+        || a == 192 && b == 0 && c == 0
+        || a == 198 && (18..=19).contains(&b))
 }
 
 #[cfg(target_os = "linux")]
 fn local_addresses() -> Result<Vec<IpAddr>> {
-    let o = std::process::Command::new("ip").args(["-j", "address", "show"]).output()?;
-    if !o.status.success() { bail!("cannot inspect host addresses"); }
+    let o = std::process::Command::new("ip")
+        .args(["-j", "address", "show"])
+        .output()?;
+    if !o.status.success() {
+        bail!("cannot inspect host addresses");
+    }
     let v: serde_json::Value = serde_json::from_slice(&o.stdout)?;
-    Ok(v.as_array().context("host addresses")?.iter().flat_map(|a| a["addr_info"].as_array().into_iter().flatten())
-        .filter_map(|a| a["local"].as_str()?.parse().ok()).collect())
+    Ok(v.as_array()
+        .context("host addresses")?
+        .iter()
+        .flat_map(|a| a["addr_info"].as_array().into_iter().flatten())
+        .filter_map(|a| a["local"].as_str()?.parse().ok())
+        .collect())
 }
 
 #[cfg(target_os = "macos")]
@@ -197,7 +281,9 @@ fn local_addresses() -> Result<Vec<IpAddr>> {
             if family == libc::AF_INET {
                 // SAFETY: `getifaddrs` provides a valid `sockaddr_in` for `AF_INET`; `read_unaligned` avoids alignment assumptions.
                 let sin = unsafe { std::ptr::read_unaligned(addr.cast::<libc::sockaddr_in>()) };
-                out.push(IpAddr::V4(std::net::Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr))));
+                out.push(IpAddr::V4(std::net::Ipv4Addr::from(u32::from_be(
+                    sin.sin_addr.s_addr,
+                ))));
             } else if family == libc::AF_INET6 {
                 // SAFETY: `getifaddrs` provides a valid `sockaddr_in6` for `AF_INET6`; `read_unaligned` avoids alignment assumptions.
                 let sin6 = unsafe { std::ptr::read_unaligned(addr.cast::<libc::sockaddr_in6>()) };
@@ -215,29 +301,60 @@ fn splice(a: TcpStream, b: TcpStream) -> (u64, u64) {
     let (mut a1, mut b1) = (a.try_clone().unwrap(), b.try_clone().unwrap());
     let u2 = up.clone();
     let t = std::thread::spawn(move || {
-        u2.store(std::io::copy(&mut a1, &mut b1).unwrap_or(0), std::sync::atomic::Ordering::SeqCst);
+        u2.store(
+            std::io::copy(&mut a1, &mut b1).unwrap_or(0),
+            std::sync::atomic::Ordering::SeqCst,
+        );
         let _ = b1.shutdown(std::net::Shutdown::Write);
     });
     let (mut b2, mut a2) = (b, a);
-    down.store(std::io::copy(&mut b2, &mut a2).unwrap_or(0), std::sync::atomic::Ordering::SeqCst);
+    down.store(
+        std::io::copy(&mut b2, &mut a2).unwrap_or(0),
+        std::sync::atomic::Ordering::SeqCst,
+    );
     let _ = a2.shutdown(std::net::Shutdown::Write);
     let _ = t.join();
-    (up.load(std::sync::atomic::Ordering::SeqCst), down.load(std::sync::atomic::Ordering::SeqCst))
+    (
+        up.load(std::sync::atomic::Ordering::SeqCst),
+        down.load(std::sync::atomic::Ordering::SeqCst),
+    )
 }
 
-/// Map each orb's internal-network IP to its orb name.
+/// Map each orb's internal-network IP to its orb name, cached for 5 seconds to avoid
+/// spawning `docker network inspect` on every proxy connection.
 pub fn ip_to_orb_map() -> Result<HashMap<String, String>> {
+    const TTL: Duration = Duration::from_secs(5);
+    static CACHE: OnceLock<RwLock<(Instant, HashMap<String, String>)>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| RwLock::new((Instant::now() - TTL, HashMap::new())));
+    if let Ok(guard) = cache.read()
+        && guard.0.elapsed() < TTL
+        && !guard.1.is_empty()
+    {
+        return Ok(guard.1.clone());
+    }
     let out = std::process::Command::new("docker")
-        .args(["network", "inspect", "-f", "{{range .Containers}}{{.Name}} {{.IPv4Address}}\n{{end}}", NETWORK])
+        .args([
+            "network",
+            "inspect",
+            "-f",
+            "{{range .Containers}}{{.Name}} {{.IPv4Address}}\n{{end}}",
+            NETWORK,
+        ])
         .output()?;
-    if !out.status.success() { bail!("cannot inspect isolated endpoints"); }
+    if !out.status.success() {
+        bail!("cannot inspect isolated endpoints");
+    }
     let mut m = HashMap::new();
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         if let Some((name, cidr)) = line.trim().split_once(' ')
             && let Some(orb) = name.strip_prefix("orbd-")
-                && let Some(ip) = cidr.split('/').next() {
-                    m.insert(ip.to_string(), orb.to_string());
-                }
+            && let Some(ip) = cidr.split('/').next()
+        {
+            m.insert(ip.to_string(), orb.to_string());
+        }
+    }
+    if let Ok(mut guard) = cache.write() {
+        *guard = (Instant::now(), m.clone());
     }
     Ok(m)
 }
@@ -252,18 +369,26 @@ pub fn serve(home: &Path, bind: Option<&str>) -> Result<()> {
         Some(b) => b.to_string(),
         None => format!("{}:{DEFAULT_PORT}", internal_gateway(home)?),
     };
-    let ip: IpAddr = addr.rsplit_once(':').context("bind must be IP:PORT")?.0.parse().context("bind IP")?;
+    let ip: IpAddr = addr
+        .rsplit_once(':')
+        .context("bind must be IP:PORT")?
+        .0
+        .parse()
+        .context("bind IP")?;
     if !(ip.is_loopback() || crate::runners::is_private_ip(&ip)) {
         bail!("refusing to bind the egress proxy to a public address ({addr})");
     }
-    let listener = TcpListener::bind(&addr).with_context(|| format!("bind {addr} (is another egress proxy running?)"))?;
+    let listener = TcpListener::bind(&addr)
+        .with_context(|| format!("bind {addr} (is another egress proxy running?)"))?;
     let conn = crate::coder::hconn(home)?;
     crate::util::exit_when_home_gone(home);
     conn.pragma_update(None, "busy_timeout", 5000)?;
     let proxy = Arc::new(Proxy {
         db: Mutex::new(conn),
     });
-    eprintln!("orbd egress proxy on http://{addr} (allowlisting CONNECT; orbs reach it via the internal gateway)");
+    eprintln!(
+        "orbd egress proxy on http://{addr} (allowlisting CONNECT; orbs reach it via the internal gateway)"
+    );
     for c in listener.incoming() {
         let Ok(c) = c else { continue };
         let p = proxy.clone();
@@ -275,9 +400,19 @@ pub fn serve(home: &Path, bind: Option<&str>) -> Result<()> {
 // ---------------------------------------------------------------------------
 // Grants (operator / host)
 
-pub fn grant(h: &Host, orb: &str, run_id: Option<&str>, allow: &[String], reason: Option<&str>, by: &str, ttl_secs: i64) -> Result<String> {
+pub fn grant(
+    h: &Host,
+    orb: &str,
+    run_id: Option<&str>,
+    allow: &[String],
+    reason: Option<&str>,
+    by: &str,
+    ttl_secs: i64,
+) -> Result<String> {
     h.must(orb)?;
-    if ttl_secs <= 0 || ttl_secs > 86400 { bail!("egress lifetime must be 1..86400 seconds"); }
+    if ttl_secs <= 0 || ttl_secs > 86400 {
+        bail!("egress lifetime must be 1..86400 seconds");
+    }
     for a in allow {
         if a.trim().is_empty() || a.contains('/') || a.contains(':') {
             bail!("egress allow entries are bare host suffixes (e.g. registry.npmjs.org)");
@@ -294,7 +429,10 @@ pub fn grant(h: &Host, orb: &str, run_id: Option<&str>, allow: &[String], reason
 }
 
 pub fn revoke(h: &Host, id: &str) -> Result<bool> {
-    Ok(h.conn.execute("UPDATE egress_grants SET state = 'Revoked' WHERE id = ?1 AND state = 'Active'", [id])? == 1)
+    Ok(h.conn.execute(
+        "UPDATE egress_grants SET state = 'Revoked' WHERE id = ?1 AND state = 'Active'",
+        [id],
+    )? == 1)
 }
 
 /// Proxy env for an orb's commands if it has any active grant, else None.
@@ -307,14 +445,29 @@ pub fn proxy_env(h: &Host, orb: &str) -> Result<Option<HashMap<String, String>>>
     if n == 0 {
         return Ok(None);
     }
-    h.conn.execute("INSERT OR IGNORE INTO egress_credentials (orb, token) VALUES (?1, ?2)", params![orb, format!("{}{}", crate::util::nonce(), crate::util::nonce())])?;
-    let token: String = h.conn.query_row("SELECT token FROM egress_credentials WHERE orb = ?1", [orb], |r| r.get(0))?;
+    h.conn.execute(
+        "INSERT OR IGNORE INTO egress_credentials (orb, token) VALUES (?1, ?2)",
+        params![
+            orb,
+            format!("{}{}", crate::util::nonce(), crate::util::nonce())
+        ],
+    )?;
+    let token: String = h.conn.query_row(
+        "SELECT token FROM egress_credentials WHERE orb = ?1",
+        [orb],
+        |r| r.get(0),
+    )?;
     Ok(Some(environment(h, orb, &token)?))
 }
 
 /// A verifier cannot reuse the original Orb's credential. Its independent
 /// endpoint gets a short-lived credential limited to this run's grants.
-pub fn verifier_env(h: &Host, orb: &str, run: &str, endpoint: &str) -> Result<HashMap<String, String>> {
+pub fn verifier_env(
+    h: &Host,
+    orb: &str,
+    run: &str,
+    endpoint: &str,
+) -> Result<HashMap<String, String>> {
     let token = format!("{}{}", crate::util::nonce(), crate::util::nonce());
     h.conn.execute("INSERT OR REPLACE INTO egress_credentials (orb, token, parent_orb, run_id, expires_at) VALUES (?1,?2,?3,?4,?5)",
         params![endpoint, token, orb, run, now_ms() + 960_000])?;
@@ -343,9 +496,12 @@ pub fn deliver(h: &Host, r: &crate::host::OrbRec) -> Result<()> {
 }
 
 pub fn withdraw(h: &Host, r: &crate::host::OrbRec) -> Result<()> {
-    h.conn.execute("DELETE FROM egress_credentials WHERE orb = ?1", [&r.name])?;
+    h.conn
+        .execute("DELETE FROM egress_credentials WHERE orb = ?1", [&r.name])?;
     let path = h.orb_paths(r).runtime().join("egress.json");
-    if path.exists() { std::fs::remove_file(path)?; }
+    if path.exists() {
+        std::fs::remove_file(path)?;
+    }
     Ok(())
 }
 
@@ -365,7 +521,11 @@ mod tests {
 
     #[test]
     fn allowlist_matches_suffixes_only() {
-        let allow = vec!["registry.npmjs.org".into(), "pypi.org".into(), "*.githubusercontent.com".into()];
+        let allow = vec![
+            "registry.npmjs.org".into(),
+            "pypi.org".into(),
+            "*.githubusercontent.com".into(),
+        ];
         assert!(allowed(&allow, "registry.npmjs.org"));
         assert!(allowed(&allow, "pypi.org"));
         assert!(allowed(&allow, "raw.githubusercontent.com"));

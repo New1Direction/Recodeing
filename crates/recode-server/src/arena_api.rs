@@ -486,6 +486,14 @@ pub(crate) async fn run_arena(
         );
     }
 
+    let Ok(_permit) = state.agent_run_semaphore.clone().try_acquire_owned() else {
+        return json_response(
+            &state,
+            StatusCode::TOO_MANY_REQUESTS,
+            json!({ "error": "busy", "message": "Maximum concurrent background agent runs reached; try again once an active run completes." }),
+        );
+    };
+
     let project = state.current_project();
     let exe = state.config.executable.clone();
     let (arm_a, arm_b) = tokio::join!(

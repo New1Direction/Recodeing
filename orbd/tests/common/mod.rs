@@ -14,8 +14,15 @@ pub fn serial() -> MutexGuard<'static, ()> {
 }
 
 pub fn require_docker() {
-    let ok = Command::new("docker").arg("info").output().map(|o| o.status.success()).unwrap_or(false);
-    assert!(ok, "E2E tests need a reachable Docker daemon (see README: start dockerd)");
+    let ok = Command::new("docker")
+        .arg("info")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    assert!(
+        ok,
+        "E2E tests need a reachable Docker daemon (see README: start dockerd)"
+    );
 }
 
 pub struct Orb {
@@ -46,14 +53,38 @@ impl Orb {
         let project = dir.join("project");
         std::fs::create_dir_all(&dir).unwrap();
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/project");
-        assert!(Command::new("cp").arg("-a").arg(&fixture).arg(&project).status().unwrap().success());
+        assert!(
+            Command::new("cp")
+                .arg("-a")
+                .arg(&fixture)
+                .arg(&project)
+                .status()
+                .unwrap()
+                .success()
+        );
         tweak(&project);
         for args in [
             vec!["init", "-q"],
             vec!["add", "-A"],
-            vec!["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "fixture"],
+            vec![
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "user.name=t",
+                "commit",
+                "-qm",
+                "fixture",
+            ],
         ] {
-            assert!(Command::new("git").arg("-C").arg(&project).args(&args).status().unwrap().success());
+            assert!(
+                Command::new("git")
+                    .arg("-C")
+                    .arg(&project)
+                    .args(&args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
         }
         let boot_file = dir.join("boot_id");
         std::fs::write(&boot_file, "boot-A").unwrap();
@@ -62,7 +93,10 @@ impl Orb {
             project,
             dir,
             id,
-            env: vec![("ORBD_BOOT_ID_FILE".into(), boot_file.to_string_lossy().into())],
+            env: vec![(
+                "ORBD_BOOT_ID_FILE".into(),
+                boot_file.to_string_lossy().into(),
+            )],
             ups: 0,
         }
     }
@@ -82,12 +116,23 @@ impl Orb {
 
     pub fn ok(&self, args: &[&str]) -> String {
         let o = self.run(args);
-        assert!(o.status.success(), "orbd {args:?} failed:\n{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        assert!(
+            o.status.success(),
+            "orbd {args:?} failed:\n{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        );
         String::from_utf8_lossy(&o.stdout).into_owned()
     }
 
     pub fn create(&self) -> String {
-        self.ok(&["create", "--project", self.project.to_str().unwrap(), "--id", &self.id])
+        self.ok(&[
+            "create",
+            "--project",
+            self.project.to_str().unwrap(),
+            "--id",
+            &self.id,
+        ])
     }
 
     /// Starts `orbd up` in the background with extra env; stderr goes to a log file.
@@ -112,11 +157,20 @@ impl Orb {
     }
 
     pub fn submit(&self, payload: &str, timeout_ms: i64) -> i64 {
-        self.ok(&["submit", payload, "--timeout-ms", &timeout_ms.to_string()]).trim().parse().unwrap()
+        self.ok(&["submit", payload, "--timeout-ms", &timeout_ms.to_string()])
+            .trim()
+            .parse()
+            .unwrap()
     }
 
     pub fn task(&self, id: i64) -> Value {
-        self.status()["tasks"].as_array().unwrap().iter().find(|t| t["id"] == id).unwrap().clone()
+        self.status()["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["id"] == id)
+            .unwrap()
+            .clone()
     }
 
     pub fn wait_task(&self, id: i64, states: &[&str], secs: u64) -> Value {
@@ -126,7 +180,12 @@ impl Orb {
             if states.contains(&t["state"].as_str().unwrap()) {
                 return t;
             }
-            assert!(Instant::now() < until, "task {id} stuck in {} (wanted {states:?})\n{}", t["state"], self.diag());
+            assert!(
+                Instant::now() < until,
+                "task {id} stuck in {} (wanted {states:?})\n{}",
+                t["state"],
+                self.diag()
+            );
             std::thread::sleep(Duration::from_millis(100));
         }
     }
@@ -134,7 +193,11 @@ impl Orb {
     pub fn wait_for(&self, what: &str, secs: u64, mut f: impl FnMut() -> bool) {
         let until = Instant::now() + Duration::from_secs(secs);
         while !f() {
-            assert!(Instant::now() < until, "timed out waiting for {what}\n{}", self.diag());
+            assert!(
+                Instant::now() < until,
+                "timed out waiting for {what}\n{}",
+                self.diag()
+            );
             std::thread::sleep(Duration::from_millis(100));
         }
     }
@@ -142,7 +205,9 @@ impl Orb {
     pub fn wait_active(&self, epoch: i64) {
         self.wait_for(&format!("activation epoch {epoch}"), 60, || {
             let s = self.status();
-            s["orb"]["activation_state"] == "Active" && s["orb"]["activation_epoch"] == epoch && s["supervisor_running"] == true
+            s["orb"]["activation_state"] == "Active"
+                && s["orb"]["activation_epoch"] == epoch
+                && s["supervisor_running"] == true
         });
     }
 
@@ -157,34 +222,63 @@ impl Orb {
 
     pub fn containers(&self) -> Vec<String> {
         let o = Command::new("docker")
-            .args(["ps", "-aq", "--no-trunc", "--filter", &format!("label=orbd.orb={}", self.id)])
+            .args([
+                "ps",
+                "-aq",
+                "--no-trunc",
+                "--filter",
+                &format!("label=orbd.orb={}", self.id),
+            ])
             .output()
             .unwrap();
-        String::from_utf8_lossy(&o.stdout).lines().map(str::to_string).collect()
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .map(str::to_string)
+            .collect()
     }
 
     pub fn container_running(&self, id: &str) -> bool {
-        let o = Command::new("docker").args(["inspect", "-f", "{{.State.Running}}", id]).output().unwrap();
+        let o = Command::new("docker")
+            .args(["inspect", "-f", "{{.State.Running}}", id])
+            .output()
+            .unwrap();
         String::from_utf8_lossy(&o.stdout).trim() == "true"
     }
 
     pub fn lines(&self, rel: &str) -> Vec<String> {
-        std::fs::read_to_string(self.project.join(rel)).unwrap_or_default().lines().map(str::to_string).collect()
+        std::fs::read_to_string(self.project.join(rel))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
     }
 
     pub fn hook_runs(&self, kind: &str) -> Vec<Value> {
-        self.status()["hook_runs"].as_array().unwrap().iter().filter(|h| h["kind"] == kind).cloned().collect()
+        self.status()["hook_runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|h| h["kind"] == kind)
+            .cloned()
+            .collect()
     }
 
     pub fn service(&self, name: &str) -> Value {
-        self.status()["services"].as_array().unwrap().iter().find(|s| s["name"] == name).cloned().unwrap_or(Value::Null)
+        self.status()["services"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == name)
+            .cloned()
+            .unwrap_or(Value::Null)
     }
 
     pub fn http(&self, port: i64, path: &str) -> Option<String> {
         use std::io::{Read, Write};
         let mut s = std::net::TcpStream::connect(("127.0.0.1", port as u16)).ok()?;
         s.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
-        s.write_all(format!("GET {path} HTTP/1.0\r\nHost: x\r\n\r\n").as_bytes()).ok()?;
+        s.write_all(format!("GET {path} HTTP/1.0\r\nHost: x\r\n\r\n").as_bytes())
+            .ok()?;
         let mut out = String::new();
         s.read_to_string(&mut out).ok()?;
         Some(out)
@@ -196,9 +290,15 @@ impl Orb {
             s += &String::from_utf8_lossy(&o.stdout);
         }
         for i in 1..=self.ups {
-            s += &format!("--- up-{i}.log\n{}", std::fs::read_to_string(self.dir.join(format!("up-{i}.log"))).unwrap_or_default());
+            s += &format!(
+                "--- up-{i}.log\n{}",
+                std::fs::read_to_string(self.dir.join(format!("up-{i}.log"))).unwrap_or_default()
+            );
         }
-        s += &format!("--- worker.log\n{}", std::fs::read_to_string(self.orb.join("spool/worker/worker.log")).unwrap_or_default());
+        s += &format!(
+            "--- worker.log\n{}",
+            std::fs::read_to_string(self.orb.join("spool/worker/worker.log")).unwrap_or_default()
+        );
         s
     }
 
@@ -210,15 +310,18 @@ impl Orb {
 impl Drop for Orb {
     fn drop(&mut self) {
         // Kill any supervisor for this orb, the service process groups, and the containers.
-        let _ = Command::new("pkill").args(["-KILL", "-f", &format!("orbd --orb {}", self.orb.display())]).status();
+        let _ = Command::new("pkill")
+            .args(["-KILL", "-f", &format!("orbd --orb {}", self.orb.display())])
+            .status();
         if let Ok(o) = self.cmd(&["status", "--json"]).output()
-            && let Ok(v) = serde_json::from_slice::<Value>(&o.stdout) {
-                for s in v["services"].as_array().cloned().unwrap_or_default() {
-                    if let Some(pid) = s["pid"].as_i64() {
-                        unsafe { libc_kill(-(pid as i32), 9) };
-                    }
+            && let Ok(v) = serde_json::from_slice::<Value>(&o.stdout)
+        {
+            for s in v["services"].as_array().cloned().unwrap_or_default() {
+                if let Some(pid) = s["pid"].as_i64() {
+                    unsafe { libc_kill(-(pid as i32), 9) };
                 }
             }
+        }
         for c in self.containers() {
             let _ = Command::new("docker").args(["rm", "-f", &c]).output();
         }
@@ -251,7 +354,11 @@ impl Sup {
             if let Some(st) = self.child.try_wait().unwrap() {
                 return (st.success(), self.log_text());
             }
-            assert!(Instant::now() < until, "supervisor did not exit:\n{}", self.log_text());
+            assert!(
+                Instant::now() < until,
+                "supervisor did not exit:\n{}",
+                self.log_text()
+            );
             std::thread::sleep(Duration::from_millis(100));
         }
     }
@@ -277,7 +384,13 @@ impl Drop for Sup {
 #[cfg(target_os = "linux")]
 pub fn pid_alive(pid: i64) -> bool {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
-    !stat.is_empty() && !stat.rsplit(')').next().unwrap_or("").trim_start().starts_with('Z')
+    !stat.is_empty()
+        && !stat
+            .rsplit(')')
+            .next()
+            .unwrap_or("")
+            .trim_start()
+            .starts_with('Z')
 }
 
 #[cfg(target_os = "macos")]
@@ -303,7 +416,11 @@ pub fn write_payload(name: &str, content: &str, sleep_ms: u64) -> String {
 pub fn matrix(row: &str) {
     use std::io::Write;
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/failure-matrix.log");
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap();
     writeln!(f, "{row}").unwrap();
 }
 
@@ -311,12 +428,19 @@ pub fn matrix(row: &str) {
 /// command text merely mentions the command must not count).
 #[cfg(target_os = "linux")]
 pub fn pids_with_argv(argv: &[&str]) -> Vec<i32> {
-    let want: Vec<u8> = argv.iter().flat_map(|a| a.bytes().chain(std::iter::once(0))).collect();
-    std::fs::read_dir("/proc").unwrap().flatten().filter_map(|e| {
-        let pid: i32 = e.file_name().to_string_lossy().parse().ok()?;
-        let cmd = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
-        (cmd == want).then_some(pid)
-    }).collect()
+    let want: Vec<u8> = argv
+        .iter()
+        .flat_map(|a| a.bytes().chain(std::iter::once(0)))
+        .collect();
+    std::fs::read_dir("/proc")
+        .unwrap()
+        .flatten()
+        .filter_map(|e| {
+            let pid: i32 = e.file_name().to_string_lossy().parse().ok()?;
+            let cmd = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+            (cmd == want).then_some(pid)
+        })
+        .collect()
 }
 
 /// Like `pids_with_argv`, restricted to processes whose working directory is `cwd`
@@ -326,7 +450,11 @@ pub fn pids_with_argv_in(argv: &[&str], cwd: &Path) -> Vec<i32> {
     let want = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
     pids_with_argv(argv)
         .into_iter()
-        .filter(|pid| std::fs::read_link(format!("/proc/{pid}/cwd")).map(|c| c == want).unwrap_or(false))
+        .filter(|pid| {
+            std::fs::read_link(format!("/proc/{pid}/cwd"))
+                .map(|c| c == want)
+                .unwrap_or(false)
+        })
         .collect()
 }
 
@@ -342,13 +470,32 @@ fn macos_proc_args_raw(pid: i32) -> Option<Vec<u8>> {
     }
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
     let mut size: libc::size_t = 0;
-    if unsafe { libc::sysctl(mib.as_mut_ptr(), 3, std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) } != 0
+    if unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            3,
+            std::ptr::null_mut(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    } != 0
         || size < 4
     {
         return None;
     }
     let mut buf = vec![0u8; size];
-    if unsafe { libc::sysctl(mib.as_mut_ptr(), 3, buf.as_mut_ptr().cast(), &mut size, std::ptr::null_mut(), 0) } != 0 {
+    if unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            3,
+            buf.as_mut_ptr().cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    } != 0
+    {
         return None;
     }
     buf.truncate(size);
@@ -403,7 +550,10 @@ fn macos_pid_cwd(pid: i32) -> Option<PathBuf> {
             std::mem::size_of_val(&info.pvi_cdir.vip_path),
         )
     };
-    let len = raw_bytes.iter().position(|&b| b == 0).unwrap_or(raw_bytes.len());
+    let len = raw_bytes
+        .iter()
+        .position(|&b| b == 0)
+        .unwrap_or(raw_bytes.len());
     let bytes = &raw_bytes[..len];
     if bytes.is_empty() {
         return None;
@@ -420,7 +570,8 @@ pub fn pids_with_argv(argv: &[&str]) -> Vec<i32> {
         return vec![];
     }
     let mut pids = vec![0 as libc::pid_t; (est as usize).saturating_add(256)];
-    let bytes = (pids.len() * std::mem::size_of::<libc::pid_t>()).min(libc::c_int::MAX as usize) as libc::c_int;
+    let bytes = (pids.len() * std::mem::size_of::<libc::pid_t>()).min(libc::c_int::MAX as usize)
+        as libc::c_int;
     let count = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
     if count <= 0 {
         return vec![];
@@ -431,8 +582,9 @@ pub fn pids_with_argv(argv: &[&str]) -> Vec<i32> {
         .copied()
         .filter(|&pid| {
             pid > 0
-                && macos_parse_procargs2(pid)
-                    .is_some_and(|(args, _)| args.iter().map(Vec::as_slice).eq(want.iter().copied()))
+                && macos_parse_procargs2(pid).is_some_and(|(args, _)| {
+                    args.iter().map(Vec::as_slice).eq(want.iter().copied())
+                })
         })
         .collect()
 }
@@ -448,5 +600,7 @@ pub fn pids_with_argv_in(argv: &[&str], cwd: &Path) -> Vec<i32> {
 
 #[cfg(target_os = "macos")]
 pub fn pid_environ(pid: i32) -> Vec<u8> {
-    macos_parse_procargs2(pid).map(|(_, env)| env).unwrap_or_default()
+    macos_parse_procargs2(pid)
+        .map(|(_, env)| env)
+        .unwrap_or_default()
 }

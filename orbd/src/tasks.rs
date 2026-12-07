@@ -8,12 +8,11 @@
 //!    a newer claim, and can never promote effects.
 use crate::crash;
 use crate::util::now_ms;
-use anyhow::{bail, Result};
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use anyhow::{Result, bail};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 pub const LEASE_MS: i64 = 15_000;
-
 
 #[derive(Debug)]
 pub struct FencedError(pub String);
@@ -69,7 +68,9 @@ pub fn get(conn: &Connection, id: i64) -> Result<Option<Task>> {
 
 pub fn list(conn: &Connection) -> Result<Vec<Task>> {
     let mut st = conn.prepare("SELECT * FROM tasks ORDER BY id")?;
-    let rows = st.query_map([], row_to_task)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let rows = st
+        .query_map([], row_to_task)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
@@ -77,7 +78,9 @@ pub fn in_flight(conn: &Connection) -> Result<Vec<Task>> {
     let mut st = conn.prepare(
         "SELECT * FROM tasks WHERE state IN ('Claimed','Dispatched','Running') ORDER BY id",
     )?;
-    let rows = st.query_map([], row_to_task)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let rows = st
+        .query_map([], row_to_task)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
@@ -85,11 +88,20 @@ pub fn unpromoted(conn: &Connection) -> Result<Vec<Task>> {
     let mut st = conn.prepare(
         "SELECT * FROM tasks WHERE state = 'Completed' AND artifacts_promoted = 0 ORDER BY id",
     )?;
-    let rows = st.query_map([], row_to_task)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let rows = st
+        .query_map([], row_to_task)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
-fn event(tx: &Transaction, task: i64, token: Option<i64>, from: &str, to: &str, detail: &str) -> Result<()> {
+fn event(
+    tx: &Transaction,
+    task: i64,
+    token: Option<i64>,
+    from: &str,
+    to: &str,
+    detail: &str,
+) -> Result<()> {
     tx.execute(
         "INSERT INTO task_events (task_id, at, fence_token, from_state, to_state, detail)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -100,9 +112,14 @@ fn event(tx: &Transaction, task: i64, token: Option<i64>, from: &str, to: &str, 
 
 /// Abort unless `epoch` is still the current supervisor epoch.
 pub fn check_epoch(tx: &Transaction, epoch: i64) -> Result<()> {
-    let current: i64 = tx.query_row("SELECT epoch FROM supervisor_lease WHERE id = 1", [], |r| r.get(0))?;
+    let current: i64 =
+        tx.query_row("SELECT epoch FROM supervisor_lease WHERE id = 1", [], |r| {
+            r.get(0)
+        })?;
     if current != epoch {
-        return Err(FencedError(format!("supervisor epoch {epoch} superseded by {current}")).into());
+        return Err(
+            FencedError(format!("supervisor epoch {epoch} superseded by {current}")).into(),
+        );
     }
     Ok(())
 }
@@ -120,7 +137,12 @@ pub fn submit(conn: &Connection, payload: &str, timeout_ms: i64) -> Result<i64> 
 
 /// Idempotent submit: the same `client_key` always yields the same task, so a
 /// caller that crashes between "submit" and "record the id" cannot duplicate work.
-pub fn submit_keyed(conn: &Connection, client_key: &str, payload: &str, timeout_ms: i64) -> Result<i64> {
+pub fn submit_keyed(
+    conn: &Connection,
+    client_key: &str,
+    payload: &str,
+    timeout_ms: i64,
+) -> Result<i64> {
     serde_json::from_str::<serde_json::Value>(payload)?;
     let now = now_ms();
     conn.execute(
@@ -128,7 +150,11 @@ pub fn submit_keyed(conn: &Connection, client_key: &str, payload: &str, timeout_
          VALUES (?1, ?2, 'Pending', ?3, ?4, ?4) ON CONFLICT (client_key) WHERE client_key IS NOT NULL DO NOTHING",
         params![payload, timeout_ms, client_key, now],
     )?;
-    Ok(conn.query_row("SELECT id FROM tasks WHERE client_key = ?1", [client_key], |r| r.get(0))?)
+    Ok(conn.query_row(
+        "SELECT id FROM tasks WHERE client_key = ?1",
+        [client_key],
+        |r| r.get(0),
+    )?)
 }
 
 #[derive(Clone, Debug)]
@@ -151,7 +177,9 @@ pub fn claim_next(conn: &mut Connection, epoch: i64) -> Result<Option<Claim>> {
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
-    let Some((id, payload, timeout_ms)) = next else { return Ok(None) };
+    let Some((id, payload, timeout_ms)) = next else {
+        return Ok(None);
+    };
     let token: i64 = tx.query_row(
         "UPDATE fence_counter SET value = value + 1 WHERE id = 1 RETURNING value",
         [],
@@ -169,11 +197,23 @@ pub fn claim_next(conn: &mut Connection, epoch: i64) -> Result<Option<Claim>> {
     if n != 1 {
         bail!("claim race on task {id}");
     }
-    event(&tx, id, Some(token), "Pending", "Claimed", &format!("epoch={epoch} deadline_at={deadline}"))?;
+    event(
+        &tx,
+        id,
+        Some(token),
+        "Pending",
+        "Claimed",
+        &format!("epoch={epoch} deadline_at={deadline}"),
+    )?;
     crash::point("claim.before_commit");
     tx.commit()?;
     crash::point("claim.after_commit");
-    Ok(Some(Claim { task_id: id, token, deadline_at: deadline, payload }))
+    Ok(Some(Claim {
+        task_id: id,
+        token,
+        deadline_at: deadline,
+        payload,
+    }))
 }
 
 /// Fenced transition. Returns false (and changes nothing) if `token` is not the
@@ -193,13 +233,23 @@ fn transition(
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     check_epoch(&tx, epoch)?;
     let cur: Option<(String, Option<i64>)> = tx
-        .query_row("SELECT state, fence_token FROM tasks WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_row(
+            "SELECT state, fence_token FROM tasks WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .optional()?;
-    let Some((state, cur_token)) = cur else { bail!("no task {id}") };
+    let Some((state, cur_token)) = cur else {
+        bail!("no task {id}")
+    };
     if cur_token != Some(token) || !from.contains(&state.as_str()) {
         return Ok(false);
     }
-    let from_list = from.iter().map(|s| format!("'{s}'")).collect::<Vec<_>>().join(",");
+    let from_list = from
+        .iter()
+        .map(|s| format!("'{s}'"))
+        .collect::<Vec<_>>()
+        .join(",");
     let sql = format!(
         "UPDATE tasks SET state = ?1, updated_at = ?2, lease_expires_at = ?3 {set_extra}
          WHERE id = ?4 AND fence_token = ?5 AND state IN ({from_list})"
@@ -226,15 +276,40 @@ fn transition(
 }
 
 pub fn mark_dispatched(conn: &mut Connection, epoch: i64, id: i64, token: i64) -> Result<bool> {
-    let r = transition(conn, epoch, id, token, &["Claimed"], "Dispatched", "", &[], "job written to inbox", None)?;
+    let r = transition(
+        conn,
+        epoch,
+        id,
+        token,
+        &["Claimed"],
+        "Dispatched",
+        "",
+        &[],
+        "job written to inbox",
+        None,
+    )?;
     crash::point("dispatch.after_commit");
     Ok(r)
 }
 
-pub fn mark_running(conn: &mut Connection, epoch: i64, id: i64, token: i64, boot: &str) -> Result<bool> {
+pub fn mark_running(
+    conn: &mut Connection,
+    epoch: i64,
+    id: i64,
+    token: i64,
+    boot: &str,
+) -> Result<bool> {
     transition(
-        conn, epoch, id, token, &["Claimed", "Dispatched"], "Running",
-        ", worker_boot_id = ?6", &[&boot], &format!("worker boot {boot} claimed job"), None,
+        conn,
+        epoch,
+        id,
+        token,
+        &["Claimed", "Dispatched"],
+        "Running",
+        ", worker_boot_id = ?6",
+        &[&boot],
+        &format!("worker boot {boot} claimed job"),
+        None,
     )
 }
 
@@ -252,8 +327,15 @@ pub fn finish(
     assert!(matches!(to, "Completed" | "Failed" | "TimedOut"));
     crash::point("complete.before_commit");
     let r = transition(
-        conn, epoch, id, token, IN_FLIGHT, to,
-        ", result = ?6, artifacts = ?7", &[&result, &artifacts], "receipt committed",
+        conn,
+        epoch,
+        id,
+        token,
+        IN_FLIGHT,
+        to,
+        ", result = ?6, artifacts = ?7",
+        &[&result, &artifacts],
+        "receipt committed",
         None,
     )?;
     if r {
@@ -264,15 +346,40 @@ pub fn finish(
 
 /// Ambiguous: effects may or may not have happened. Never auto-replayed.
 pub fn pause(conn: &mut Connection, epoch: i64, id: i64, token: i64, reason: &str) -> Result<bool> {
-    transition(conn, epoch, id, token, IN_FLIGHT, "Paused", ", paused_reason = ?6", &[&reason], reason, None)
+    transition(
+        conn,
+        epoch,
+        id,
+        token,
+        IN_FLIGHT,
+        "Paused",
+        ", paused_reason = ?6",
+        &[&reason],
+        reason,
+        None,
+    )
 }
 
 /// Provably-not-started jobs only (inbox file revoked before any worker took it).
 /// The old token is retired: the next claim draws a strictly larger one.
-pub fn requeue_unstarted(conn: &mut Connection, epoch: i64, id: i64, token: i64, why: &str) -> Result<bool> {
+pub fn requeue_unstarted(
+    conn: &mut Connection,
+    epoch: i64,
+    id: i64,
+    token: i64,
+    why: &str,
+) -> Result<bool> {
     transition(
-        conn, epoch, id, token, &["Claimed", "Dispatched"], "Pending",
-        ", fence_token = NULL, deadline_at = NULL, worker_boot_id = NULL", &[], why, None,
+        conn,
+        epoch,
+        id,
+        token,
+        &["Claimed", "Dispatched"],
+        "Pending",
+        ", fence_token = NULL, deadline_at = NULL, worker_boot_id = NULL",
+        &[],
+        why,
+        None,
     )
 }
 
@@ -378,7 +485,9 @@ pub fn decide(
         SpoolView::Claimed { boot_id } => match worker_boot {
             Some(live) if live == boot_id => {
                 if past_deadline {
-                    Decision::Pause(format!("deadline passed by >{DEADLINE_GRACE_MS}ms with no receipt"))
+                    Decision::Pause(format!(
+                        "deadline passed by >{DEADLINE_GRACE_MS}ms with no receipt"
+                    ))
                 } else {
                     Decision::Attach
                 }
@@ -392,7 +501,9 @@ pub fn decide(
             if state == "Claimed" {
                 Decision::RequeueNeverDispatched
             } else {
-                Decision::Pause(format!("{state} task has no inbox, claim, or receipt record"))
+                Decision::Pause(format!(
+                    "{state} task has no inbox, claim, or receipt record"
+                ))
             }
         }
     }
@@ -409,8 +520,12 @@ mod tests {
     }
 
     fn take_epoch(c: &Connection) -> i64 {
-        c.query_row("UPDATE supervisor_lease SET epoch = epoch + 1 WHERE id = 1 RETURNING epoch", [], |r| r.get(0))
-            .unwrap()
+        c.query_row(
+            "UPDATE supervisor_lease SET epoch = epoch + 1 WHERE id = 1 RETURNING epoch",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -438,7 +553,10 @@ mod tests {
         assert!(!pause(&mut c, e, id, old.token, "stale").unwrap());
         assert!(!requeue_unstarted(&mut c, e, id, old.token, "stale").unwrap());
         let t = get(&c, id).unwrap().unwrap();
-        assert_eq!((t.state.as_str(), t.fence_token), ("Dispatched", Some(new.token)));
+        assert_eq!(
+            (t.state.as_str(), t.fence_token),
+            ("Dispatched", Some(new.token))
+        );
         assert!(finish(&mut c, e, id, new.token, "Completed", "{}", "[]").unwrap());
         // A completed task cannot be re-finished even with its own token.
         assert!(!finish(&mut c, e, id, new.token, "Failed", "{}", "[]").unwrap());
@@ -491,14 +609,26 @@ mod tests {
         use SpoolView::*;
         let claimed = |b: &str| SpoolView::Claimed { boot_id: b.into() };
         assert_eq!(decide("Claimed", &InInbox, live, fut, now), RevokeInbox);
-        assert_eq!(decide("Claimed", &Nothing, live, fut, now), RequeueNeverDispatched);
+        assert_eq!(
+            decide("Claimed", &Nothing, live, fut, now),
+            RequeueNeverDispatched
+        );
         assert_eq!(decide("Dispatched", &InInbox, live, fut, now), Wait);
         assert_eq!(decide("Dispatched", &InInbox, live, past, now), RevokeInbox);
         assert_eq!(decide("Running", &claimed("B"), live, fut, now), Attach);
-        assert!(matches!(decide("Running", &claimed("A"), live, fut, now), Pause(_)));
-        assert!(matches!(decide("Running", &claimed("B"), live, past, now), Pause(_)));
+        assert!(matches!(
+            decide("Running", &claimed("A"), live, fut, now),
+            Pause(_)
+        ));
+        assert!(matches!(
+            decide("Running", &claimed("B"), live, past, now),
+            Pause(_)
+        ));
         assert_eq!(decide("Running", &claimed("A"), None, fut, now), Wait);
-        assert!(matches!(decide("Dispatched", &Nothing, live, fut, now), Pause(_)));
+        assert!(matches!(
+            decide("Dispatched", &Nothing, live, fut, now),
+            Pause(_)
+        ));
         assert_eq!(decide("Running", &Receipt, None, past, now), ProcessReceipt);
     }
 }

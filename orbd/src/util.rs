@@ -5,7 +5,10 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub fn now_ms() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -34,7 +37,8 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
         nonce()
     ));
     {
-        let mut f = std::fs::File::create(&tmp).with_context(|| format!("create {}", tmp.display()))?;
+        let mut f =
+            std::fs::File::create(&tmp).with_context(|| format!("create {}", tmp.display()))?;
         f.write_all(bytes)?;
         f.sync_all()?;
     }
@@ -83,11 +87,30 @@ pub fn boot_id() -> String {
 fn macos_boot_id() -> Option<String> {
     let mut len: libc::size_t = 0;
     let name = c"kern.bootsessionuuid".as_ptr();
-    if unsafe { libc::sysctlbyname(name, std::ptr::null_mut(), &mut len, std::ptr::null_mut(), 0) } != 0 || len == 0 {
+    if unsafe {
+        libc::sysctlbyname(
+            name,
+            std::ptr::null_mut(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    } != 0
+        || len == 0
+    {
         return None;
     }
     let mut buf = vec![0u8; len];
-    if unsafe { libc::sysctlbyname(name, buf.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0) } != 0 {
+    if unsafe {
+        libc::sysctlbyname(
+            name,
+            buf.as_mut_ptr().cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    } != 0
+    {
         return None;
     }
     let s = std::str::from_utf8(&buf[..len.min(buf.len())]).ok()?;
@@ -104,11 +127,13 @@ fn macos_boot_id() -> Option<String> {
 /// a stale daemon holding a well-known port with an orphaned database.
 pub fn exit_when_home_gone(home: &Path) {
     let db = home.join("host.db");
-    std::thread::spawn(move || loop {
-        std::thread::sleep(std::time::Duration::from_secs(2));
-        if !db.exists() {
-            eprintln!("orbd: {} is gone; exiting", db.display());
-            std::process::exit(0);
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            if !db.exists() {
+                eprintln!("orbd: {} is gone; exiting", db.display());
+                std::process::exit(0);
+            }
         }
     });
 }
@@ -129,10 +154,17 @@ mod tests {
         let native = boot_id();
         assert!(!native.is_empty());
         #[cfg(any(target_os = "macos", target_os = "linux"))]
-        assert_ne!(native, "unknown", "native boot_id must resolve on macOS/Linux");
+        assert_ne!(
+            native, "unknown",
+            "native boot_id must resolve on macOS/Linux"
+        );
 
-        let nanos = std::time::SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let path = std::env::temp_dir().join(format!("orbd-boot-id-{}-{nanos}", std::process::id()));
+        let nanos = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("orbd-boot-id-{}-{nanos}", std::process::id()));
         std::fs::write(&path, "test-boot-id-123\n").unwrap();
         unsafe { std::env::set_var("ORBD_BOOT_ID_FILE", &path) };
         assert_eq!(boot_id(), "test-boot-id-123");

@@ -14,13 +14,15 @@ use crate::paths::OrbPaths;
 use crate::procs;
 use crate::util::{file_tail, now_ms, sha256_file};
 use anyhow::{Context, Result};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-pub const ENV_ALLOWLIST: &[&str] = &["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TZ", "TMPDIR"];
+pub const ENV_ALLOWLIST: &[&str] = &[
+    "PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TZ", "TMPDIR",
+];
 pub const SECRET_PREFIX: &str = "ORB_SECRET_";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -39,16 +41,20 @@ impl HookResult {
 /// Marks runs left `Running` by a dead supervisor as `Crashed`, killing any
 /// still-live hook process group first so two copies never overlap.
 pub fn recover(conn: &Connection) -> Result<()> {
-    let mut st = conn.prepare("SELECT id, pid, pid_start_time FROM hook_runs WHERE status = 'Running'")?;
-    let rows: Vec<(i64, Option<i32>, Option<i64>)> =
-        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+    let mut st =
+        conn.prepare("SELECT id, pid, pid_start_time FROM hook_runs WHERE status = 'Running'")?;
+    let rows: Vec<(i64, Option<i32>, Option<i64>)> = st
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
     for (id, pid, start) in rows {
         let mut detail = "supervisor died while hook was running".to_string();
         if let (Some(pid), Some(start)) = (pid, start)
-            && (procs::is_same_process(pid, start as u64) || !procs::session_members(pid).is_empty()) {
-                procs::terminate_session(pid, 2000);
-                detail.push_str("; orphaned hook process group killed");
-            }
+            && (procs::is_same_process(pid, start as u64)
+                || !procs::session_members(pid).is_empty())
+        {
+            procs::terminate_session(pid, 2000);
+            detail.push_str("; orphaned hook process group killed");
+        }
         conn.execute(
             "UPDATE hook_runs SET status = 'Crashed', finished_at = ?1,
                log_tail = coalesce(log_tail, '') || ?2 WHERE id = ?3",
@@ -103,14 +109,21 @@ pub fn run(conn: &Connection, p: &OrbPaths, project: &Path, call: HookCall) -> R
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
             params![call.kind, call.epoch, attempt, status, call.timeout_ms, tail, now],
         )?;
-        Ok(HookResult { id: conn.last_insert_rowid(), status: status.into(), exit_code: None })
+        Ok(HookResult {
+            id: conn.last_insert_rowid(),
+            status: status.into(),
+            exit_code: None,
+        })
     };
     let meta = match std::fs::metadata(&script) {
         Ok(m) => m,
         Err(_) => return insert("Skipped", "no hook present"),
     };
     if meta.permissions().mode() & 0o111 == 0 || !meta.is_file() {
-        return insert("NotExecutable", &format!("{} exists but is not an executable file", script.display()));
+        return insert(
+            "NotExecutable",
+            &format!("{} exists but is not an executable file", script.display()),
+        );
     }
     let digest = sha256_file(&script)?;
     let log_path = p.hook_logs().join(format!(
@@ -145,7 +158,8 @@ pub fn run(conn: &Connection, p: &OrbPaths, project: &Path, call: HookCall) -> R
         if crate::worker::local_mode() {
             let path = p.runtime().join("egress.json");
             if path.exists() {
-                let env: std::collections::HashMap<String, String> = serde_json::from_slice(&std::fs::read(path)?)?;
+                let env: std::collections::HashMap<String, String> =
+                    serde_json::from_slice(&std::fs::read(path)?)?;
                 cmd.envs(env);
             }
         }
@@ -178,7 +192,11 @@ pub fn run(conn: &Connection, p: &OrbPaths, project: &Path, call: HookCall) -> R
                 log_path.to_string_lossy(), now],
     )?;
     let id = conn.last_insert_rowid();
-    crash::point(if call.kind == "setup" { "setup.running" } else { "resume.running" });
+    crash::point(if call.kind == "setup" {
+        "setup.running"
+    } else {
+        "resume.running"
+    });
 
     // Supervisor-side bound (and primary deadline when coreutils `timeout` is absent).
     let soft_deadline = now + call.timeout_ms;
@@ -209,7 +227,10 @@ pub fn run(conn: &Connection, p: &OrbPaths, project: &Path, call: HookCall) -> R
     // Nothing a hook starts may outlive it (unless it escapes via setsid).
     let survivors = procs::terminate_session(pid, 1000);
     if !survivors.is_empty() {
-        eprintln!("orbd: hook {} left unkillable processes {survivors:?}", call.kind);
+        eprintln!(
+            "orbd: hook {} left unkillable processes {survivors:?}",
+            call.kind
+        );
     }
     let elapsed = now_ms() - now;
     let (exit_code, signal) = match status {
@@ -217,7 +238,8 @@ pub fn run(conn: &Connection, p: &OrbPaths, project: &Path, call: HookCall) -> R
         None => (None, Some(libc::SIGKILL)),
     };
     // coreutils timeout exits 124 on SIGTERM timeout, 137 if it had to SIGKILL.
-    let timed_out = did_timeout || (elapsed >= call.timeout_ms && matches!(exit_code, Some(124) | Some(137) | None));
+    let timed_out = did_timeout
+        || (elapsed >= call.timeout_ms && matches!(exit_code, Some(124) | Some(137) | None));
     let st = if timed_out {
         "TimedOut"
     } else if exit_code == Some(0) {
@@ -230,7 +252,11 @@ pub fn run(conn: &Connection, p: &OrbPaths, project: &Path, call: HookCall) -> R
         "UPDATE hook_runs SET status = ?1, exit_code = ?2, signal = ?3, log_tail = ?4, finished_at = ?5 WHERE id = ?6",
         params![st, exit_code, signal, tail, now_ms(), id],
     )?;
-    Ok(HookResult { id, status: st.into(), exit_code })
+    Ok(HookResult {
+        id,
+        status: st.into(),
+        exit_code,
+    })
 }
 
 /// Secrets for resume: `ORB_SECRET_*` from the supervisor's own environment.
@@ -240,13 +266,17 @@ pub fn run(conn: &Connection, p: &OrbPaths, project: &Path, call: HookCall) -> R
 /// bind mount (`ORBD_SECRETS_FILE`), never as container environment (which
 /// `docker commit` would bake into snapshot images).
 pub fn runtime_secrets() -> Vec<(String, String)> {
-    let mut v: Vec<(String, String)> = std::env::vars().filter(|(k, _)| k.starts_with(SECRET_PREFIX)).collect();
+    let mut v: Vec<(String, String)> = std::env::vars()
+        .filter(|(k, _)| k.starts_with(SECRET_PREFIX))
+        .collect();
     if let Ok(path) = std::env::var("ORBD_SECRETS_FILE") {
         for line in std::fs::read_to_string(path).unwrap_or_default().lines() {
             if let Some((k, val)) = line.split_once('=')
-                && k.starts_with(SECRET_PREFIX) && !v.iter().any(|(e, _)| e == k) {
-                    v.push((k.to_string(), val.to_string()));
-                }
+                && k.starts_with(SECRET_PREFIX)
+                && !v.iter().any(|(e, _)| e == k)
+            {
+                v.push((k.to_string(), val.to_string()));
+            }
         }
     }
     v
@@ -263,7 +293,8 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = std::env::temp_dir().join(format!("orbd-hooks-unit-{}-{nanos}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("orbd-hooks-unit-{}-{nanos}", std::process::id()));
         let orb_dir = root.join("orb");
         let project = root.join("project");
         std::fs::create_dir_all(project.join(".agents")).unwrap();

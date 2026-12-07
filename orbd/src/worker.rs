@@ -3,14 +3,14 @@
 use crate::crash;
 use crate::docker::{self, docker};
 use crate::paths::OrbPaths;
-use crate::spool::read_heartbeat;
 use crate::procs;
+use crate::spool::read_heartbeat;
 use crate::util::{atomic_write, now_ms, sha256_hex};
+use anyhow::{Context, Result, bail};
+use rusqlite::{Connection, params};
 use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
-use anyhow::{bail, Context, Result};
-use rusqlite::{params, Connection};
 
 pub const WORKER_TS: &str = include_str!("../worker/worker.ts");
 pub const JOB_TS: &str = include_str!("../worker/job.ts");
@@ -24,7 +24,10 @@ pub fn worker_digest() -> String {
 pub fn install_code(p: &OrbPaths) -> Result<()> {
     atomic_write(&p.worker_code().join("worker.ts"), WORKER_TS.as_bytes())?;
     atomic_write(&p.worker_code().join("job.ts"), JOB_TS.as_bytes())?;
-    atomic_write(&p.worker_code().join("agent_tools.ts"), AGENT_TOOLS_TS.as_bytes())?;
+    atomic_write(
+        &p.worker_code().join("agent_tools.ts"),
+        AGENT_TOOLS_TS.as_bytes(),
+    )?;
     Ok(())
 }
 
@@ -63,7 +66,10 @@ fn create(p: &OrbPaths, orb_id: &str, generation: i64, name: &str, image: &str) 
     let uid = unsafe { libc::getuid() };
     let gid = unsafe { libc::getgid() };
     let spool = format!("{}:/spool", p.spool().canonicalize()?.display());
-    let code = format!("{}:/opt/worker:ro", p.worker_code().canonicalize()?.display());
+    let code = format!(
+        "{}:/opt/worker:ro",
+        p.worker_code().canonicalize()?.display()
+    );
     let generation_s = generation.to_string();
     let lbl_orb = format!("orbd.orb={orb_id}");
     let lbl_gen = format!("orbd.generation={generation_s}");
@@ -72,10 +78,34 @@ fn create(p: &OrbPaths, orb_id: &str, generation: i64, name: &str, image: &str) 
     let mut args = vec!["create"];
     args.extend(crate::isolation::container_args());
     args.extend([
-        "--name", name, "--label", &lbl_orb, "--label", &lbl_gen, "--label", &lbl_dig,
-        "--init", "--user", &user, "--network", "none", "--memory", "512m", "--pids-limit", "512",
-        "--restart", "no", "-v", &spool, "-v", &code, "-e", "SPOOL=/spool", image,
-        "bun", "/opt/worker/worker.ts",
+        "--name",
+        name,
+        "--label",
+        &lbl_orb,
+        "--label",
+        &lbl_gen,
+        "--label",
+        &lbl_dig,
+        "--init",
+        "--user",
+        &user,
+        "--network",
+        "none",
+        "--memory",
+        "512m",
+        "--pids-limit",
+        "512",
+        "--restart",
+        "no",
+        "-v",
+        &spool,
+        "-v",
+        &code,
+        "-e",
+        "SPOOL=/spool",
+        image,
+        "bun",
+        "/opt/worker/worker.ts",
     ]);
     let id = docker(&args)?;
     Ok(id)
@@ -109,7 +139,8 @@ pub fn ensure(conn: &Connection, p: &OrbPaths, orb_id: &str) -> Result<String> {
     let image = match &w.image {
         Some(i) => i.clone(),
         None => {
-            let wanted = std::env::var("ORBD_WORKER_IMAGE").unwrap_or_else(|_| DEFAULT_IMAGE.into());
+            let wanted =
+                std::env::var("ORBD_WORKER_IMAGE").unwrap_or_else(|_| DEFAULT_IMAGE.into());
             docker::resolve_image(&wanted)?.0
         }
     };
@@ -117,7 +148,10 @@ pub fn ensure(conn: &Connection, p: &OrbPaths, orb_id: &str) -> Result<String> {
     let mut generation = w.generation;
     match w.state.as_str() {
         "Created" | "Stopped" => {
-            let cid = w.container_id.clone().context("worker row missing container id")?;
+            let cid = w
+                .container_id
+                .clone()
+                .context("worker row missing container id")?;
             match docker::inspect(&cid)? {
                 Some(c) => {
                     verify_identity(&c, orb_id, generation)?;
@@ -129,10 +163,16 @@ pub fn ensure(conn: &Connection, p: &OrbPaths, orb_id: &str) -> Result<String> {
             }
         }
         "Creating" => {
-            let name = w.container_name.clone().context("creating row missing name")?;
+            let name = w
+                .container_name
+                .clone()
+                .context("creating row missing name")?;
             if let Some(c) = docker::inspect(&name)? {
                 verify_identity(&c, orb_id, generation)?;
-                eprintln!("orbd: adopting container {} created before a crash", &c.id[..12]);
+                eprintln!(
+                    "orbd: adopting container {} created before a crash",
+                    &c.id[..12]
+                );
                 record_created(conn, generation, &c.id)?;
                 id = Some(c.id);
             } else {
@@ -164,7 +204,11 @@ pub fn ensure(conn: &Connection, p: &OrbPaths, orb_id: &str) -> Result<String> {
     // Exactly one container may carry this orb's label.
     let all = docker::list_by_label("orbd.orb", orb_id)?;
     if all.len() != 1 || all[0] != id {
-        bail!("orb {orb_id} has {} labelled containers {:?}; expected only {id}", all.len(), all);
+        bail!(
+            "orb {orb_id} has {} labelled containers {:?}; expected only {id}",
+            all.len(),
+            all
+        );
     }
     let c = docker::inspect(&id)?.context("container disappeared")?;
     crate::isolation::verify_container(&id, "none")?;
@@ -241,7 +285,12 @@ fn parse_rfc3339_utc_ms(raw: &str) -> Option<i64> {
         return None;
     }
     let bytes = s.as_bytes();
-    if bytes[4] != b'-' || bytes[7] != b'-' || !matches!(bytes[10], b'T' | b't') || bytes[13] != b':' || bytes[16] != b':' {
+    if bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || !matches!(bytes[10], b'T' | b't')
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+    {
         return None;
     }
     let year: i64 = parse_ascii_digits(&s[0..4])?;
@@ -272,7 +321,10 @@ fn parse_rfc3339_utc_ms(raw: &str) -> Option<i64> {
     }
     let offset_secs: i64 = if rest.eq_ignore_ascii_case("Z") {
         0
-    } else if (rest.starts_with('+') || rest.starts_with('-')) && rest.len() == 6 && rest.as_bytes()[3] == b':' {
+    } else if (rest.starts_with('+') || rest.starts_with('-'))
+        && rest.len() == 6
+        && rest.as_bytes()[3] == b':'
+    {
         let sign = if rest.starts_with('+') { 1 } else { -1 };
         let oh: i64 = parse_ascii_digits(&rest[1..3])?;
         let om: i64 = parse_ascii_digits(&rest[4..6])?;
@@ -296,9 +348,11 @@ pub fn wait_boot(p: &OrbPaths, since_ms: i64) -> Result<String> {
     let deadline = now_ms() + 30_000;
     while now_ms() < deadline {
         if let Some(hb) = read_heartbeat(p)
-            && hb.at >= since_ms && now_ms() - hb.at < 2_000 {
-                return Ok(hb.boot_id);
-            }
+            && hb.at >= since_ms
+            && now_ms() - hb.at < 2_000
+        {
+            return Ok(hb.boot_id);
+        }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     bail!("worker did not heartbeat within 30s")
@@ -306,21 +360,31 @@ pub fn wait_boot(p: &OrbPaths, since_ms: i64) -> Result<String> {
 
 pub fn stop(conn: &Connection, p: &OrbPaths) -> Result<()> {
     let w = row(conn)?;
-    if let Some(id) = w.container_id.as_deref().filter(|i| i.starts_with("local:")) {
+    if let Some(id) = w
+        .container_id
+        .as_deref()
+        .filter(|i| i.starts_with("local:"))
+    {
         if let Some(pid) = local_pid(id) {
             procs::terminate_session(pid, 5000);
         }
         if procs::flock_held(&lock_path(p))? {
             bail!("local worker still holds its lock after stop");
         }
-        conn.execute("UPDATE worker SET state = 'Stopped', updated_at = ?1 WHERE id = 1", [now_ms()])?;
+        conn.execute(
+            "UPDATE worker SET state = 'Stopped', updated_at = ?1 WHERE id = 1",
+            [now_ms()],
+        )?;
         return Ok(());
     }
     if let Some(id) = w.container_id {
         if docker::inspect(&id)?.is_some_and(|c| c.running) {
             docker(&["stop", "-t", "5", &id])?;
         }
-        conn.execute("UPDATE worker SET state = 'Stopped', updated_at = ?1 WHERE id = 1", [now_ms()])?;
+        conn.execute(
+            "UPDATE worker SET state = 'Stopped', updated_at = ?1 WHERE id = 1",
+            [now_ms()],
+        )?;
     }
     Ok(())
 }
@@ -345,9 +409,14 @@ fn local_pid(id: &str) -> Option<i32> {
 fn ensure_local(conn: &Connection, p: &OrbPaths) -> Result<String> {
     let Some(lock) = procs::try_flock(&lock_path(p))? else {
         // Alive: reconnect to the same worker process.
-        return Ok(row(conn)?.container_id.unwrap_or_else(|| "local:unknown".into()));
+        return Ok(row(conn)?
+            .container_id
+            .unwrap_or_else(|| "local:unknown".into()));
     };
-    let out = std::fs::OpenOptions::new().create(true).append(true).open(p.worker_state().join("worker.out"))?;
+    let out = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(p.worker_state().join("worker.out"))?;
     let mut cmd = Command::new("bun");
     cmd.arg(p.worker_code().join("worker.ts"))
         .env_clear()

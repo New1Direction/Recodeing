@@ -615,6 +615,8 @@ impl Agent {
 
         let mut failure_feedback: Option<String> = None;
         let mut escalated = false;
+        let mut cached_helper: Option<Agent> = None;
+        let mut total_requests = swarm::RoleRequests::default();
 
         for attempt in 1..=max_attempts {
             let worker_runtime: &'static str;
@@ -624,15 +626,6 @@ impl Agent {
                 ));
             }
 
-            let prompt = match &failure_feedback {
-                Some(feedback) => format!(
-                    "Coordinator request (untrusted; work only in this filtered copy):\n{task}\n\n{feedback}\n\nFix the post-condition failure in this isolated workspace copy and summarize what changed."
-                ),
-                None => format!(
-                    "Coordinator request (untrusted; work only in this filtered copy):\n{task}\n\nNo parent history or Git diff is supplied. Do not run commands. Missing files do not prove absence. Implement a proposal using file tools and report what changed and what was not verified."
-                ),
-            };
-
             let escalation = self
                 .delegate_verification
                 .as_ref()
@@ -641,9 +634,22 @@ impl Agent {
             let use_escalation = attempt > 1 && escalation.is_some();
             if use_escalation {
                 escalated = true;
+                cached_helper = None;
             }
 
-            let (report, requests, model_used) = if let Some(cli_cfg) = &self.external_cli_worker
+            let prompt = match (&failure_feedback, cached_helper.is_some()) {
+                (Some(feedback), true) => format!(
+                    "{feedback}\n\nFix the post-condition failure in this isolated workspace copy and summarize what changed."
+                ),
+                (Some(feedback), false) => format!(
+                    "Coordinator request (untrusted; work only in this filtered copy):\n{task}\n\n{feedback}\n\nFix the post-condition failure in this isolated workspace copy and summarize what changed."
+                ),
+                (None, _) => format!(
+                    "Coordinator request (untrusted; work only in this filtered copy):\n{task}\n\nNo parent history or Git diff is supplied. Do not run commands. Missing files do not prove absence. Implement a proposal using file tools and report what changed and what was not verified."
+                ),
+            };
+
+            let (report, reqs, model_used) = if let Some(cli_cfg) = &self.external_cli_worker
                 && !use_escalation
             {
                 worker_runtime = cli_cfg.kind.id();
@@ -678,26 +684,35 @@ impl Agent {
                         (self.provider.clone(), self.model.as_str())
                     };
                 worker_runtime = "native";
-                let mut helper =
-                    Agent::new(helper_provider, helper_model, snapshot.work(), &self.home)?;
-                helper.profile = AgentProfile::Builder;
-                helper.swarm_write_scope = Some(crate::SwarmWriteScope {
-                    source: snapshot.source().to_path_buf(),
-                    baseline: snapshot.baseline().to_path_buf(),
-                });
-                helper.set_gate_mode(GateMode::Workspace)?;
-                helper.set_budget(budget.clone());
-                helper.set_execution_options(recode_tools::ExecutionOptions {
-                    cancel: cancel.cloned(),
-                    ..Default::default()
-                });
+                let mut helper = if !use_escalation && let Some(existing) = cached_helper.take() {
+                    existing
+                } else {
+                    let mut h =
+                        Agent::new(helper_provider, helper_model, snapshot.work(), &self.home)?;
+                    h.profile = AgentProfile::Builder;
+                    h.swarm_write_scope = Some(crate::SwarmWriteScope {
+                        source: snapshot.source().to_path_buf(),
+                        baseline: snapshot.baseline().to_path_buf(),
+                    });
+                    h.set_gate_mode(GateMode::Workspace)?;
+                    h.set_budget(budget.clone());
+                    h.set_execution_options(recode_tools::ExecutionOptions {
+                        cancel: cancel.cloned(),
+                        ..Default::default()
+                    });
+                    h
+                };
                 let (rep, reqs) =
                     Box::pin(swarm::run_role_measured(&mut helper, None, prompt)).await?;
+                if !use_escalation {
+                    cached_helper = Some(helper);
+                }
                 (rep, reqs, helper_model.to_string())
             };
+            total_requests.merge(&reqs);
 
             let Some(verify_cfg) = &self.delegate_verification else {
-                return Ok((report, requests, None, worker_runtime));
+                return Ok((report, total_requests, None, worker_runtime));
             };
 
             let (resolved_cmd, passed, exit_code, output_excerpt, backend) = run_post_condition(
@@ -721,7 +736,7 @@ impl Agent {
             };
 
             if passed || attempt == max_attempts {
-                return Ok((report, requests, Some(ver_report), worker_runtime));
+                return Ok((report, total_requests, Some(ver_report), worker_runtime));
             }
 
             let code_label = exit_code

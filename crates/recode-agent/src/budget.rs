@@ -129,6 +129,14 @@ impl Count {
         }
     }
 
+    pub(crate) fn merge(&mut self, other: &Self) {
+        if other.missing {
+            self.missing = true;
+        } else if let Some(value) = other.total {
+            self.observe(Some(value));
+        }
+    }
+
     pub(crate) fn reported(&self, all_complete: bool) -> Option<u64> {
         (all_complete && !self.missing)
             .then_some(self.total)

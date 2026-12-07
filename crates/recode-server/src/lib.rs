@@ -288,10 +288,20 @@ pub(crate) struct Shared {
     pub(crate) chatgpt: Arc<chatgpt_api::ChatGptManager>,
     pub(crate) claude_agent: Arc<claude_agent_api::ClaudeAgentManager>,
     pub(crate) trace_vault: Arc<trace_vault_api::TraceVaultManager>,
+    pub(crate) agent_run_semaphore: Arc<tokio::sync::Semaphore>,
     /// Present in live sessions unless disabled with `RECODE_BOTS=0`.
     pub(crate) bots: Option<Arc<bots_api::BotsRuntime>>,
     /// The Climb panel's `uphill` run, one at a time.
     pub(crate) uphill_runs: uphill_run::UphillRuns,
+}
+
+pub(crate) fn default_agent_run_semaphore() -> Arc<tokio::sync::Semaphore> {
+    let limit = std::env::var("RECODE_MAX_CONCURRENT_AGENTS")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .unwrap_or(4)
+        .clamp(1, 32);
+    Arc::new(tokio::sync::Semaphore::new(limit))
 }
 
 impl Shared {
@@ -394,6 +404,7 @@ impl Dashboard {
             chatgpt: Arc::new(chatgpt_api::ChatGptManager::default()),
             claude_agent: Arc::new(claude_agent_api::ClaudeAgentManager::default()),
             trace_vault: Arc::new(trace_vault_api::TraceVaultManager::default()),
+            agent_run_semaphore: default_agent_run_semaphore(),
             bots,
         });
         Ok(Self {
@@ -1501,6 +1512,7 @@ mod tests {
             chatgpt: Arc::new(chatgpt_api::ChatGptManager::default()),
             claude_agent: Arc::new(claude_agent_api::ClaudeAgentManager::default()),
             trace_vault: Arc::new(trace_vault_api::TraceVaultManager::default()),
+            agent_run_semaphore: default_agent_run_semaphore(),
             bots: None,
         })
     }

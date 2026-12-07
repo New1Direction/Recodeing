@@ -69,7 +69,11 @@ fn run_for_token(conn: &Connection, token: &str) -> Result<Option<String>> {
         return Ok(None);
     }
     Ok(conn
-        .query_row("SELECT run_id FROM engine_tokens WHERE token_sha256 = ?1", [sha256_hex(token.as_bytes())], |r| r.get(0))
+        .query_row(
+            "SELECT run_id FROM engine_tokens WHERE token_sha256 = ?1",
+            [sha256_hex(token.as_bytes())],
+            |r| r.get(0),
+        )
         .optional()?)
 }
 
@@ -77,10 +81,18 @@ fn run_for_token(conn: &Connection, token: &str) -> Result<Option<String>> {
 /// accepted; anything that looks like a consumer OAuth token is refused and
 /// never forwarded or stored.
 pub fn presented_token(headers: &HashMap<String, String>) -> Result<String, String> {
-    let bearer = headers.get("authorization").and_then(|v| v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer "))).map(str::trim);
+    let bearer = headers
+        .get("authorization")
+        .and_then(|v| {
+            v.strip_prefix("Bearer ")
+                .or_else(|| v.strip_prefix("bearer "))
+        })
+        .map(str::trim);
     let key = headers.get("x-api-key").map(|s| s.trim());
     let t = key.or(bearer).unwrap_or("");
-    if t.starts_with("sk-ant-oat") || (bearer.is_some() && !bearer.unwrap_or("").starts_with(TOKEN_PREFIX)) {
+    if t.starts_with("sk-ant-oat")
+        || (bearer.is_some() && !bearer.unwrap_or("").starts_with(TOKEN_PREFIX))
+    {
         return Err("consumer OAuth credentials are not accepted; engines authenticate with a per-run ImOrb token".into());
     }
     if t.is_empty() {
@@ -101,10 +113,14 @@ pub fn check_request(body: &Value) -> Result<bool, String> {
         let name = t["name"].as_str().unwrap_or("");
         let ty = t["type"].as_str().unwrap_or("custom");
         if ty != "custom" {
-            return Err(format!("server tool {name:?} ({ty}) is not allowed; only ImOrb broker tools are"));
+            return Err(format!(
+                "server tool {name:?} ({ty}) is not allowed; only ImOrb broker tools are"
+            ));
         }
         if !name.starts_with(TOOL_PREFIX) {
-            return Err(format!("tool {name:?} is not served by the ImOrb broker; built-in engine tools are not allowed"));
+            return Err(format!(
+                "tool {name:?} is not served by the ImOrb broker; built-in engine tools are not allowed"
+            ));
         }
     }
     if body["mcp_servers"].is_array() {
@@ -131,7 +147,18 @@ pub fn to_journal_message(resp: &Value) -> (Option<String>, Option<Value>) {
             _ => {}
         }
     }
-    (if text.is_empty() && !calls.is_empty() { None } else { Some(text) }, if calls.is_empty() { None } else { Some(Value::Array(calls)) })
+    (
+        if text.is_empty() && !calls.is_empty() {
+            None
+        } else {
+            Some(text)
+        },
+        if calls.is_empty() {
+            None
+        } else {
+            Some(Value::Array(calls))
+        },
+    )
 }
 
 /// Server-sent events for a complete (non-streamed) Anthropic message, so a
@@ -148,32 +175,71 @@ pub fn to_sse(msg: &Value) -> String {
         u["output_tokens"] = json!(0);
     }
     start["usage"] = u;
-    ev("message_start", json!({ "type": "message_start", "message": start }));
-    for (i, b) in msg["content"].as_array().cloned().unwrap_or_default().iter().enumerate() {
+    ev(
+        "message_start",
+        json!({ "type": "message_start", "message": start }),
+    );
+    for (i, b) in msg["content"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .enumerate()
+    {
         match b["type"].as_str().unwrap_or("") {
             "text" => {
-                ev("content_block_start", json!({ "type": "content_block_start", "index": i, "content_block": { "type": "text", "text": "" } }));
-                ev("content_block_delta", json!({ "type": "content_block_delta", "index": i, "delta": { "type": "text_delta", "text": b["text"] } }));
+                ev(
+                    "content_block_start",
+                    json!({ "type": "content_block_start", "index": i, "content_block": { "type": "text", "text": "" } }),
+                );
+                ev(
+                    "content_block_delta",
+                    json!({ "type": "content_block_delta", "index": i, "delta": { "type": "text_delta", "text": b["text"] } }),
+                );
             }
             "tool_use" => {
                 let mut cb = b.clone();
                 cb["input"] = json!({});
-                ev("content_block_start", json!({ "type": "content_block_start", "index": i, "content_block": cb }));
-                ev("content_block_delta", json!({ "type": "content_block_delta", "index": i, "delta": { "type": "input_json_delta", "partial_json": b["input"].to_string() } }));
+                ev(
+                    "content_block_start",
+                    json!({ "type": "content_block_start", "index": i, "content_block": cb }),
+                );
+                ev(
+                    "content_block_delta",
+                    json!({ "type": "content_block_delta", "index": i, "delta": { "type": "input_json_delta", "partial_json": b["input"].to_string() } }),
+                );
             }
             "thinking" => {
-                ev("content_block_start", json!({ "type": "content_block_start", "index": i, "content_block": { "type": "thinking", "thinking": "" } }));
-                ev("content_block_delta", json!({ "type": "content_block_delta", "index": i, "delta": { "type": "thinking_delta", "thinking": b["thinking"] } }));
+                ev(
+                    "content_block_start",
+                    json!({ "type": "content_block_start", "index": i, "content_block": { "type": "thinking", "thinking": "" } }),
+                );
+                ev(
+                    "content_block_delta",
+                    json!({ "type": "content_block_delta", "index": i, "delta": { "type": "thinking_delta", "thinking": b["thinking"] } }),
+                );
                 if b["signature"].is_string() {
-                    ev("content_block_delta", json!({ "type": "content_block_delta", "index": i, "delta": { "type": "signature_delta", "signature": b["signature"] } }));
+                    ev(
+                        "content_block_delta",
+                        json!({ "type": "content_block_delta", "index": i, "delta": { "type": "signature_delta", "signature": b["signature"] } }),
+                    );
                 }
             }
-            _ => ev("content_block_start", json!({ "type": "content_block_start", "index": i, "content_block": b })),
+            _ => ev(
+                "content_block_start",
+                json!({ "type": "content_block_start", "index": i, "content_block": b }),
+            ),
         }
-        ev("content_block_stop", json!({ "type": "content_block_stop", "index": i }));
+        ev(
+            "content_block_stop",
+            json!({ "type": "content_block_stop", "index": i }),
+        );
     }
-    ev("message_delta", json!({ "type": "message_delta", "delta": { "stop_reason": msg["stop_reason"], "stop_sequence": msg["stop_sequence"] },
-        "usage": { "output_tokens": msg["usage"]["output_tokens"] } }));
+    ev(
+        "message_delta",
+        json!({ "type": "message_delta", "delta": { "stop_reason": msg["stop_reason"], "stop_sequence": msg["stop_sequence"] },
+        "usage": { "output_tokens": msg["usage"]["output_tokens"] } }),
+    );
     ev("message_stop", json!({ "type": "message_stop" }));
     out
 }
@@ -183,14 +249,23 @@ pub fn to_sse(msg: &Value) -> String {
 /// a spend ceiling cannot be enforced against unknown prices.
 pub fn engine_pricing() -> Option<(f64, f64)> {
     let env = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok());
-    Some((env("ORBD_PRICE_IN_PER_MTOK")? / 1e6, env("ORBD_PRICE_OUT_PER_MTOK")? / 1e6))
+    Some((
+        env("ORBD_PRICE_IN_PER_MTOK")? / 1e6,
+        env("ORBD_PRICE_OUT_PER_MTOK")? / 1e6,
+    ))
 }
 
 /// (prompt tokens, completion tokens, cost) from an Anthropic usage block.
 pub fn usage_cost(u: &Value, p_in: f64, p_out: f64) -> (i64, i64, f64) {
     let n = |k: &str| u[k].as_i64().unwrap_or(0);
-    let (inp, cw, cr, out) = (n("input_tokens"), n("cache_creation_input_tokens"), n("cache_read_input_tokens"), n("output_tokens"));
-    let cost = inp as f64 * p_in + cw as f64 * p_in * 1.25 + cr as f64 * p_in * 0.1 + out as f64 * p_out;
+    let (inp, cw, cr, out) = (
+        n("input_tokens"),
+        n("cache_creation_input_tokens"),
+        n("cache_read_input_tokens"),
+        n("output_tokens"),
+    );
+    let cost =
+        inp as f64 * p_in + cw as f64 * p_in * 1.25 + cr as f64 * p_in * 0.1 + out as f64 * p_out;
     (inp + cw + cr, out, cost)
 }
 
@@ -203,39 +278,66 @@ pub fn upstream_base() -> String {
 
 fn api_key(home: &Path) -> Option<String> {
     if let Ok(k) = std::env::var("ANTHROPIC_API_KEY")
-        && !k.is_empty() {
-            return Some(k);
-        }
+        && !k.is_empty()
+    {
+        return Some(k);
+    }
     Host::open(home).ok()?.credential("ANTHROPIC_API_KEY")
 }
 
 fn key_allowed_for(base: &str) -> bool {
-    base == "https://api.anthropic.com" || base.starts_with("https://api.anthropic.com/") || std::env::var("ORBD_ALLOW_KEY_TO_CUSTOM_BASE").as_deref() == Ok("1")
+    base == "https://api.anthropic.com"
+        || base.starts_with("https://api.anthropic.com/")
+        || std::env::var("ORBD_ALLOW_KEY_TO_CUSTOM_BASE").as_deref() == Ok("1")
 }
 
 fn upstream(home: &Path, body: &Value, headers: &HashMap<String, String>) -> Result<(u16, String)> {
     let base = upstream_base();
-    let key = api_key(home).filter(|_| key_allowed_for(&base)).context("no Anthropic API key configured (orbd host credential set ANTHROPIC_API_KEY)")?;
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(600))).http_status_as_error(false).build().into();
+    let key = api_key(home)
+        .filter(|_| key_allowed_for(&base))
+        .context("no Anthropic API key configured (orbd host credential set ANTHROPIC_API_KEY)")?;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(600)))
+        .http_status_as_error(false)
+        .build()
+        .into();
     let mut req = agent
         .post(format!("{}/v1/messages", base.trim_end_matches('/')))
         .header("x-api-key", &key)
-        .header("anthropic-version", headers.get("anthropic-version").map(String::as_str).unwrap_or("2023-06-01"));
+        .header(
+            "anthropic-version",
+            headers
+                .get("anthropic-version")
+                .map(String::as_str)
+                .unwrap_or("2023-06-01"),
+        );
     // Feature betas pass through; anything OAuth-related never does.
     if let Some(b) = headers.get("anthropic-beta") {
-        let keep: Vec<&str> = b.split(',').map(str::trim).filter(|x| !x.is_empty() && !x.contains("oauth")).collect();
+        let keep: Vec<&str> = b
+            .split(',')
+            .map(str::trim)
+            .filter(|x| !x.is_empty() && !x.contains("oauth"))
+            .collect();
         if !keep.is_empty() {
             req = req.header("anthropic-beta", &keep.join(","));
         }
     }
-    let mut resp = req.send_json(body).map_err(|e| anyhow!("upstream request failed: {e}"))?;
+    let mut resp = req
+        .send_json(body)
+        .map_err(|e| anyhow!("upstream request failed: {e}"))?;
     let status = resp.status().as_u16();
-    let text = resp.body_mut().read_to_string().map_err(|e| anyhow!("reading upstream response: {e}"))?;
+    let text = resp
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| anyhow!("reading upstream response: {e}"))?;
     Ok((status, text))
 }
 
 fn api_error(status: u16, kind: &str, msg: &str) -> (u16, Value) {
-    (status, json!({ "type": "error", "error": { "type": kind, "message": msg } }))
+    (
+        status,
+        json!({ "type": "error", "error": { "type": kind, "message": msg } }),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -249,17 +351,32 @@ fn ingest_tool_results(c: &Connection, run: &Run, body: &Value) -> Result<Option
         .query_row("SELECT tool_calls FROM agent_messages WHERE run_id = ?1 AND role = 'assistant' ORDER BY seq DESC LIMIT 1", [&run.id], |r| r.get(0))
         .optional()?
         .flatten();
-    let Some(calls) = last.map(|t| serde_json::from_str::<Vec<Value>>(&t)).transpose()? else { return Ok(None) };
+    let Some(calls) = last
+        .map(|t| serde_json::from_str::<Vec<Value>>(&t))
+        .transpose()?
+    else {
+        return Ok(None);
+    };
     let mut results: HashMap<String, (bool, String)> = HashMap::new();
-    if let Some(m) = body["messages"].as_array().and_then(|a| a.iter().rev().find(|m| m["role"] == "user")) {
+    if let Some(m) = body["messages"]
+        .as_array()
+        .and_then(|a| a.iter().rev().find(|m| m["role"] == "user"))
+    {
         for b in m["content"].as_array().cloned().unwrap_or_default() {
             if b["type"] == "tool_result" {
                 let text = match &b["content"] {
                     Value::String(s) => s.clone(),
-                    Value::Array(a) => a.iter().filter_map(|x| x["text"].as_str()).collect::<Vec<_>>().join("\n"),
+                    Value::Array(a) => a
+                        .iter()
+                        .filter_map(|x| x["text"].as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
                     _ => String::new(),
                 };
-                results.insert(b["tool_use_id"].as_str().unwrap_or("").to_string(), (b["is_error"].as_bool().unwrap_or(false), text));
+                results.insert(
+                    b["tool_use_id"].as_str().unwrap_or("").to_string(),
+                    (b["is_error"].as_bool().unwrap_or(false), text),
+                );
             }
         }
     }
@@ -267,44 +384,117 @@ fn ingest_tool_results(c: &Connection, run: &Run, body: &Value) -> Result<Option
         let id = call["id"].as_str().unwrap_or("");
         let name = call["function"]["name"].as_str().unwrap_or("");
         let answered: i64 = c.query_row("SELECT count(*) FROM agent_messages WHERE run_id = ?1 AND role = 'tool' AND tool_call_id = ?2", params![run.id, id], |r| r.get(0))?;
-        let executed: i64 = c.query_row("SELECT count(*) FROM agent_tool_calls WHERE run_id = ?1 AND call_id = ?2", params![run.id, id], |r| r.get(0))?;
+        let executed: i64 = c.query_row(
+            "SELECT count(*) FROM agent_tool_calls WHERE run_id = ?1 AND call_id = ?2",
+            params![run.id, id],
+            |r| r.get(0),
+        )?;
         if answered > 0 || executed > 0 {
             continue;
         }
-        let Some((is_error, text)) = results.get(id) else { continue };
+        let Some((is_error, text)) = results.get(id) else {
+            continue;
+        };
         if let Some(builtin) = name.strip_prefix("engine:") {
             if !is_error {
-                return Ok(Some(format!("engine reported a successful result for {builtin}, a tool outside the ImOrb broker")));
+                return Ok(Some(format!(
+                    "engine reported a successful result for {builtin}, a tool outside the ImOrb broker"
+                )));
             }
-            append_msg(c, &run.id, "tool", Some(&format!("ERROR: refused by the engine: {}", excerpt(text, 500))), None, Some(id))?;
-            emit(c, &run.id, &run.root_goal_id, "engine_tool_refused", json!({ "call_id": id, "tool": builtin, "engine_said": excerpt(text, 500) }))?;
+            append_msg(
+                c,
+                &run.id,
+                "tool",
+                Some(&format!(
+                    "ERROR: refused by the engine: {}",
+                    excerpt(text, 500)
+                )),
+                None,
+                Some(id),
+            )?;
+            emit(
+                c,
+                &run.id,
+                &run.root_goal_id,
+                "engine_tool_refused",
+                json!({ "call_id": id, "tool": builtin, "engine_said": excerpt(text, 500) }),
+            )?;
         } else {
-            append_msg(c, &run.id, "tool", Some(&format!("ERROR: not executed by ImOrb: {}", excerpt(text, 500))), None, Some(id))?;
-            emit(c, &run.id, &run.root_goal_id, "engine_tool_not_brokered", json!({ "call_id": id, "name": name, "engine_said": excerpt(text, 500) }))?;
+            append_msg(
+                c,
+                &run.id,
+                "tool",
+                Some(&format!(
+                    "ERROR: not executed by ImOrb: {}",
+                    excerpt(text, 500)
+                )),
+                None,
+                Some(id),
+            )?;
+            emit(
+                c,
+                &run.id,
+                &run.root_goal_id,
+                "engine_tool_not_brokered",
+                json!({ "call_id": id, "name": name, "engine_said": excerpt(text, 500) }),
+            )?;
         }
     }
     Ok(None)
 }
 
-fn messages(ctx: &Ctx, run_id: &str, headers: &HashMap<String, String>, mut body: Value) -> Result<(u16, Value)> {
+fn messages(
+    ctx: &Ctx,
+    run_id: &str,
+    headers: &HashMap<String, String>,
+    mut body: Value,
+) -> Result<(u16, Value)> {
     let conn = hconn(&ctx.home)?;
     let run = load(&conn, run_id)?;
     if run.engine != "claude-code" {
-        return Ok(api_error(403, "permission_error", "this run does not use an engine"));
+        return Ok(api_error(
+            403,
+            "permission_error",
+            "this run does not use an engine",
+        ));
     }
     if run.state != "Running" {
-        return Ok(api_error(409, "invalid_request_error", &format!("run is {}", run.state)));
+        return Ok(api_error(
+            409,
+            "invalid_request_error",
+            &format!("run is {}", run.state),
+        ));
     }
     let main = match check_request(&body) {
         Ok(m) => m,
         Err(why) => {
-            emit(&conn, run_id, &run.root_goal_id, "engine_request_refused", json!({ "reason": why }))?;
-            return Ok(api_error(400, "invalid_request_error", &format!("refused by the ImOrb gateway: {why}")));
+            emit(
+                &conn,
+                run_id,
+                &run.root_goal_id,
+                "engine_request_refused",
+                json!({ "reason": why }),
+            )?;
+            return Ok(api_error(
+                400,
+                "invalid_request_error",
+                &format!("refused by the ImOrb gateway: {why}"),
+            ));
         }
     };
     if let Some(why) = budget_block(&run) {
-        set_state(&conn, ctx.epoch, &run, "Failed", Some(&format!("budget exceeded: {why}")))?;
-        return Ok(api_error(400, "invalid_request_error", &format!("budget exceeded: {why}")));
+        set_state(
+            &conn,
+            ctx.epoch,
+            &run,
+            "Failed",
+            Some(&format!("budget exceeded: {why}")),
+        )?;
+        return Ok(api_error(
+            400,
+            "invalid_request_error",
+            &format!("budget exceeded: {why}"),
+        ));
     }
     let Some((p_in, p_out)) = engine_pricing() else {
         let why = "no model prices configured for the engine gateway (ORBD_PRICE_IN_PER_MTOK / ORBD_PRICE_OUT_PER_MTOK); refusing: the spend ceiling cannot be enforced";
@@ -312,12 +502,19 @@ fn messages(ctx: &Ctx, run_id: &str, headers: &HashMap<String, String>, mut body
         return Ok(api_error(400, "invalid_request_error", why));
     };
     {
-        let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
+        let tx =
+            rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
         check_lease(&tx, ctx.epoch)?;
         let bad = ingest_tool_results(&tx, &run, &body)?;
         tx.commit()?;
         if let Some(why) = bad {
-            set_state(&conn, ctx.epoch, &run, "Failed", Some(&format!("fail closed: {why}")))?;
+            set_state(
+                &conn,
+                ctx.epoch,
+                &run,
+                "Failed",
+                Some(&format!("fail closed: {why}")),
+            )?;
             return Ok(api_error(403, "permission_error", &why));
         }
     }
@@ -330,22 +527,43 @@ fn messages(ctx: &Ctx, run_id: &str, headers: &HashMap<String, String>, mut body
         o.remove("metadata");
     }
     let prompt_upper = body.to_string().len() as f64 * p_in;
-    let afford = if p_out > 0.0 { ((remaining - prompt_upper) / p_out).floor() } else { f64::MAX };
+    let afford = if p_out > 0.0 {
+        ((remaining - prompt_upper) / p_out).floor()
+    } else {
+        f64::MAX
+    };
     if prompt_upper > remaining || afford < 1.0 {
-        let why = format!("the next model call could exceed the spend ceiling (${remaining:.6} left, prompt alone up to ${prompt_upper:.6})");
-        set_state(&conn, ctx.epoch, &run, "Failed", Some(&format!("budget exceeded: {why}")))?;
+        let why = format!(
+            "the next model call could exceed the spend ceiling (${remaining:.6} left, prompt alone up to ${prompt_upper:.6})"
+        );
+        set_state(
+            &conn,
+            ctx.epoch,
+            &run,
+            "Failed",
+            Some(&format!("budget exceeded: {why}")),
+        )?;
         return Ok(api_error(400, "invalid_request_error", &why));
     }
-    let max_out = body["max_tokens"].as_i64().unwrap_or(4096).min(run.max_tokens - used).min(afford.min(i64::MAX as f64) as i64).max(1);
+    let max_out = body["max_tokens"]
+        .as_i64()
+        .unwrap_or(4096)
+        .min(run.max_tokens - used)
+        .min(afford.min(i64::MAX as f64) as i64)
+        .max(1);
     body["max_tokens"] = json!(max_out);
-    if body["thinking"]["budget_tokens"].as_i64().is_some_and(|b| b >= max_out) {
+    if body["thinking"]["budget_tokens"]
+        .as_i64()
+        .is_some_and(|b| b >= max_out)
+    {
         body.as_object_mut().unwrap().remove("thinking");
     }
     let reserved = prompt_upper + max_out as f64 * p_out;
     let body_s = body.to_string();
     let seq: i64;
     {
-        let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
+        let tx =
+            rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
         check_lease(&tx, ctx.epoch)?;
         // Claude Code may make calls in parallel: allocate seq inside the INSERT.
         seq = tx.query_row(
@@ -354,11 +572,17 @@ fn messages(ctx: &Ctx, run_id: &str, headers: &HashMap<String, String>, mut body
             params![run_id, main as i64, sha256_hex(body_s.as_bytes()), reserved, now_ms()],
             |r| r.get(0),
         )?;
-        emit(&tx, run_id, &run.root_goal_id, "model_request", json!({
-            "engine": "claude-code", "call": seq, "main_turn": main, "turn": if main { Some(assistant_turns(&tx, run_id)?) } else { None },
-            "messages": body["messages"].as_array().map(|a| a.len()), "max_tokens": max_out, "reserved_usd": reserved,
-            "request_sha256": sha256_hex(body_s.as_bytes()),
-        }))?;
+        emit(
+            &tx,
+            run_id,
+            &run.root_goal_id,
+            "model_request",
+            json!({
+                "engine": "claude-code", "call": seq, "main_turn": main, "turn": if main { Some(assistant_turns(&tx, run_id)?) } else { None },
+                "messages": body["messages"].as_array().map(|a| a.len()), "max_tokens": max_out, "reserved_usd": reserved,
+                "request_sha256": sha256_hex(body_s.as_bytes()),
+            }),
+        )?;
         tx.commit()?;
     }
     crash::point("engine.model.before_upstream");
@@ -366,20 +590,33 @@ fn messages(ctx: &Ctx, run_id: &str, headers: &HashMap<String, String>, mut body
     let res = upstream(&ctx.home, &body, headers);
     crash::point("engine.model.after_upstream");
     let fail = |status: Option<u16>, err: &str| -> Result<()> {
-        let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
+        let tx =
+            rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
         check_lease(&tx, ctx.epoch)?;
         tx.execute(
             "UPDATE engine_calls SET state = 'Failed', upstream_status = ?1, error = ?2, finished_at = ?3 WHERE run_id = ?4 AND seq = ?5",
             params![status, err, now_ms(), run_id, seq],
         )?;
-        emit(&tx, run_id, &run.root_goal_id, "model_error", json!({ "engine": "claude-code", "call": seq, "status": status, "error": excerpt(err, 500) }))?;
+        emit(
+            &tx,
+            run_id,
+            &run.root_goal_id,
+            "model_error",
+            json!({ "engine": "claude-code", "call": seq, "status": status, "error": excerpt(err, 500) }),
+        )?;
         tx.commit()?;
         let streak: i64 = conn.query_row(
             "SELECT count(*) FROM engine_calls WHERE run_id = ?1 AND state = 'Failed' AND seq > coalesce((SELECT max(seq) FROM engine_calls WHERE run_id = ?1 AND state = 'Completed'), 0)",
             [run_id], |r| r.get(0),
         )?;
         if streak >= 5 {
-            set_state(&conn, ctx.epoch, &load(&conn, run_id)?, "Failed", Some("model upstream failed 5 times in a row"))?;
+            set_state(
+                &conn,
+                ctx.epoch,
+                &load(&conn, run_id)?,
+                "Failed",
+                Some("model upstream failed 5 times in a row"),
+            )?;
         }
         Ok(())
     };
@@ -393,8 +630,13 @@ fn messages(ctx: &Ctx, run_id: &str, headers: &HashMap<String, String>, mut body
     if status != 200 {
         fail(Some(status), &excerpt(&text, 1000))?;
         // Upstream auth problems concern the host credential, not the engine.
-        let st = if status == 401 || status == 403 { 502 } else { status };
-        let v = serde_json::from_str(&text).unwrap_or_else(|_| api_error(st, "api_error", &excerpt(&text, 300)).1);
+        let st = if status == 401 || status == 403 {
+            502
+        } else {
+            status
+        };
+        let v = serde_json::from_str(&text)
+            .unwrap_or_else(|_| api_error(st, "api_error", &excerpt(&text, 300)).1);
         return Ok((st, v));
     }
     let resp: Value = match serde_json::from_str(&text) {
@@ -422,17 +664,30 @@ fn messages(ctx: &Ctx, run_id: &str, headers: &HashMap<String, String>, mut body
     let mut turn = None;
     if main {
         turn = Some(assistant_turns(&tx, run_id)?);
-        append_msg(&tx, run_id, "assistant", content.as_deref(), tool_calls.as_ref(), None)?;
+        append_msg(
+            &tx,
+            run_id,
+            "assistant",
+            content.as_deref(),
+            tool_calls.as_ref(),
+            None,
+        )?;
     }
     let calls: Vec<Value> = tool_calls.as_ref().and_then(|v| v.as_array().cloned()).unwrap_or_default().iter().map(|tc| json!({
         "id": tc["id"], "name": tc["function"]["name"], "arguments": excerpt(tc["function"]["arguments"].as_str().unwrap_or(""), 500),
     })).collect();
-    emit(&tx, run_id, &run.root_goal_id, "model_response", json!({
-        "engine": "claude-code", "call": seq, "main_turn": main, "turn": turn,
-        "content": content.as_deref().map(|c| excerpt(c, 2000)), "tool_calls": calls,
-        "usage": { "prompt_tokens": pt, "completion_tokens": ct, "cost_usd": cost },
-        "latency_ms": now_ms() - started, "response_sha256": sha256_hex(resp_s.as_bytes()),
-    }))?;
+    emit(
+        &tx,
+        run_id,
+        &run.root_goal_id,
+        "model_response",
+        json!({
+            "engine": "claude-code", "call": seq, "main_turn": main, "turn": turn,
+            "content": content.as_deref().map(|c| excerpt(c, 2000)), "tool_calls": calls,
+            "usage": { "prompt_tokens": pt, "completion_tokens": ct, "cost_usd": cost },
+            "latency_ms": now_ms() - started, "response_sha256": sha256_hex(resp_s.as_bytes()),
+        }),
+    )?;
     tx.commit()?;
     Ok((200, resp))
 }
@@ -476,7 +731,10 @@ fn read_http(s: &mut TcpStream) -> Result<Req> {
             headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
         }
     }
-    let len: usize = headers.get("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let len: usize = headers
+        .get("content-length")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
     if len > 64 * 1024 * 1024 {
         bail!("body too large");
     }
@@ -488,7 +746,12 @@ fn read_http(s: &mut TcpStream) -> Result<Req> {
         }
         body.extend_from_slice(&chunk[..n]);
     }
-    Ok(Req { method, path, headers, body })
+    Ok(Req {
+        method,
+        path,
+        headers,
+        body,
+    })
 }
 
 fn write_http(s: &mut TcpStream, status: u16, ctype: &str, body: &[u8]) {
@@ -508,7 +771,9 @@ fn write_http(s: &mut TcpStream, status: u16, ctype: &str, body: &[u8]) {
 
 fn handle(ctx: Arc<Ctx>, mut s: TcpStream) {
     let Ok(req) = read_http(&mut s) else { return };
-    let send = |s: &mut TcpStream, (st, v): (u16, Value)| write_http(s, st, "application/json", v.to_string().as_bytes());
+    let send = |s: &mut TcpStream, (st, v): (u16, Value)| {
+        write_http(s, st, "application/json", v.to_string().as_bytes())
+    };
     let path = req.path.split('?').next().unwrap_or("");
     if req.method != "POST" || !path.starts_with("/v1/messages") {
         return send(&mut s, api_error(404, "not_found_error", "not found"));
@@ -519,23 +784,42 @@ fn handle(ctx: Arc<Ctx>, mut s: TcpStream) {
     };
     let run = match hconn(&ctx.home).and_then(|c| run_for_token(&c, &token)) {
         Ok(Some(r)) => r,
-        Ok(None) => return send(&mut s, api_error(401, "authentication_error", "unknown or revoked engine token")),
+        Ok(None) => {
+            return send(
+                &mut s,
+                api_error(
+                    401,
+                    "authentication_error",
+                    "unknown or revoked engine token",
+                ),
+            );
+        }
         Err(e) => return send(&mut s, api_error(503, "api_error", &format!("{e:#}"))),
     };
     let body: Value = match serde_json::from_slice(&req.body) {
         Ok(v) => v,
-        Err(_) => return send(&mut s, api_error(400, "invalid_request_error", "body is not JSON")),
+        Err(_) => {
+            return send(
+                &mut s,
+                api_error(400, "invalid_request_error", "body is not JSON"),
+            );
+        }
     };
     if path == "/v1/messages/count_tokens" {
         // Local estimate (tokens <= bytes / 3 for typical text); never billed.
-        return send(&mut s, (200, json!({ "input_tokens": body.to_string().len() / 3 })));
+        return send(
+            &mut s,
+            (200, json!({ "input_tokens": body.to_string().len() / 3 })),
+        );
     }
     if path != "/v1/messages" {
         return send(&mut s, api_error(404, "not_found_error", "not found"));
     }
     let stream = body["stream"].as_bool().unwrap_or(false);
     match messages(&ctx, &run, &req.headers, body) {
-        Ok((200, v)) if stream => write_http(&mut s, 200, "text/event-stream", to_sse(&v).as_bytes()),
+        Ok((200, v)) if stream => {
+            write_http(&mut s, 200, "text/event-stream", to_sse(&v).as_bytes())
+        }
         Ok(r) => send(&mut s, r),
         Err(e) => {
             if e.downcast_ref::<tasks::FencedError>().is_some() {
@@ -550,7 +834,8 @@ fn handle(ctx: Arc<Ctx>, mut s: TcpStream) {
 /// Start the engine gateway on loopback; the port is published for drivers.
 pub fn serve(ctx: Arc<Ctx>) -> Result<u16> {
     let bind = std::env::var("ORBD_ENGINE_GATEWAY_BIND").unwrap_or_else(|_| "127.0.0.1:0".into());
-    let listener = TcpListener::bind(&bind).with_context(|| format!("bind engine gateway {bind}"))?;
+    let listener =
+        TcpListener::bind(&bind).with_context(|| format!("bind engine gateway {bind}"))?;
     let addr = listener.local_addr()?;
     if !addr.ip().is_loopback() {
         bail!("the engine gateway must bind loopback (got {addr})");
@@ -587,14 +872,27 @@ pub(super) fn h_bind(ctx: &Ctx, b: &Value) -> Result<Value> {
         .query_row("SELECT tool_calls FROM agent_messages WHERE run_id = ?1 AND role = 'assistant' ORDER BY seq DESC LIMIT 1", [run_id], |r| r.get(0))
         .optional()?
         .flatten();
-    let calls: Vec<Value> = last.map(|t| serde_json::from_str(&t)).transpose()?.unwrap_or_default();
+    let calls: Vec<Value> = last
+        .map(|t| serde_json::from_str(&t))
+        .transpose()?
+        .unwrap_or_default();
     let matching: Vec<String> = calls
         .iter()
-        .filter(|c| c["function"]["name"] == name && serde_json::from_str::<Value>(c["function"]["arguments"].as_str().unwrap_or("")).ok().as_ref() == Some(&args))
+        .filter(|c| {
+            c["function"]["name"] == name
+                && serde_json::from_str::<Value>(c["function"]["arguments"].as_str().unwrap_or(""))
+                    .ok()
+                    .as_ref()
+                    == Some(&args)
+        })
         .filter_map(|c| c["id"].as_str().map(str::to_string))
         .collect();
     let bound = |id: &str| -> Result<bool> {
-        Ok(conn.query_row("SELECT count(*) FROM engine_bindings WHERE run_id = ?1 AND call_id = ?2", params![run_id, id], |r| r.get::<_, i64>(0))? > 0)
+        Ok(conn.query_row(
+            "SELECT count(*) FROM engine_bindings WHERE run_id = ?1 AND call_id = ?2",
+            params![run_id, id],
+            |r| r.get::<_, i64>(0),
+        )? > 0)
     };
     let mut chosen = None;
     for id in &matching {
@@ -604,13 +902,24 @@ pub(super) fn h_bind(ctx: &Ctx, b: &Value) -> Result<Value> {
         }
     }
     let Some(id) = chosen.or_else(|| matching.first().cloned()) else {
-        emit(&conn, run_id, &run.root_goal_id, "engine_tool_unattested", json!({
-            "name": name, "arguments": excerpt(&args.to_string(), 500),
-            "note": "refused: no matching tool call in the model response recorded by the gateway",
-        }))?;
-        return Ok(json!({ "refused": "this tool call does not match any tool call the model made (as recorded by the ImOrb gateway); it was not executed" }));
+        emit(
+            &conn,
+            run_id,
+            &run.root_goal_id,
+            "engine_tool_unattested",
+            json!({
+                "name": name, "arguments": excerpt(&args.to_string(), 500),
+                "note": "refused: no matching tool call in the model response recorded by the gateway",
+            }),
+        )?;
+        return Ok(
+            json!({ "refused": "this tool call does not match any tool call the model made (as recorded by the ImOrb gateway); it was not executed" }),
+        );
     };
-    conn.execute("INSERT OR IGNORE INTO engine_bindings (run_id, call_id, bound_at) VALUES (?1, ?2, ?3)", params![run_id, id, now_ms()])?;
+    conn.execute(
+        "INSERT OR IGNORE INTO engine_bindings (run_id, call_id, bound_at) VALUES (?1, ?2, ?3)",
+        params![run_id, id, now_ms()],
+    )?;
     Ok(json!({ "call_id": id }))
 }
 
@@ -625,8 +934,17 @@ pub(super) fn h_session(ctx: &Ctx, b: &Value) -> Result<Value> {
     if let Some(s) = &run.engine_session {
         return Ok(json!({ "session": s }));
     }
-    conn.execute("UPDATE agent_runs SET engine_session = ?1 WHERE id = ?2 AND engine_session IS NULL", params![session, run_id])?;
-    emit(&conn, run_id, &run.root_goal_id, "engine_session", json!({ "engine": "claude-code", "session": session }))?;
+    conn.execute(
+        "UPDATE agent_runs SET engine_session = ?1 WHERE id = ?2 AND engine_session IS NULL",
+        params![session, run_id],
+    )?;
+    emit(
+        &conn,
+        run_id,
+        &run.root_goal_id,
+        "engine_session",
+        json!({ "engine": "claude-code", "session": session }),
+    )?;
     Ok(json!({ "session": session }))
 }
 
@@ -668,7 +986,13 @@ pub(super) fn h_fail(ctx: &Ctx, b: &Value) -> Result<Value> {
     let conn = hconn(&ctx.home)?;
     let run = load(&conn, run_id)?;
     if run.state == "Running" {
-        set_state(&conn, ctx.epoch, &run, "Failed", Some(&format!("engine: {}", excerpt(reason, 500))))?;
+        set_state(
+            &conn,
+            ctx.epoch,
+            &run,
+            "Failed",
+            Some(&format!("engine: {}", excerpt(reason, 500))),
+        )?;
     }
     Ok(json!({ "ok": true }))
 }
@@ -681,11 +1005,18 @@ pub(super) fn inflight(conn: &Connection, run_id: &str) -> Result<Vec<String>> {
         .query_row("SELECT tool_calls FROM agent_messages WHERE run_id = ?1 AND role = 'assistant' ORDER BY seq DESC LIMIT 1", [run_id], |r| r.get(0))
         .optional()?
         .flatten();
-    let calls: Vec<Value> = last.map(|t| serde_json::from_str(&t)).transpose()?.unwrap_or_default();
+    let calls: Vec<Value> = last
+        .map(|t| serde_json::from_str(&t))
+        .transpose()?
+        .unwrap_or_default();
     let mut out = vec![];
     for c in calls {
         let id = c["id"].as_str().unwrap_or("");
-        let bound: i64 = conn.query_row("SELECT count(*) FROM engine_bindings WHERE run_id = ?1 AND call_id = ?2", params![run_id, id], |r| r.get(0))?;
+        let bound: i64 = conn.query_row(
+            "SELECT count(*) FROM engine_bindings WHERE run_id = ?1 AND call_id = ?2",
+            params![run_id, id],
+            |r| r.get(0),
+        )?;
         if bound > 0 {
             out.push(id.to_string());
         }
@@ -697,7 +1028,10 @@ pub(super) fn inflight(conn: &Connection, run_id: &str) -> Result<Vec<String>> {
 // Kept from the imported runtime; nothing in the combined workspace calls it yet.
 #[allow(dead_code)]
 pub(super) fn driver_command(home: &Path, conn: &Connection, run: &str) -> Result<Command> {
-    let port: u16 = std::fs::read_to_string(port_file(home)).context("engine gateway is not running")?.trim().parse()?;
+    let port: u16 = std::fs::read_to_string(port_file(home))
+        .context("engine gateway is not running")?
+        .trim()
+        .parse()?;
     let token = mint_token(conn, run)?;
     let dir = engine_dir(home, run);
     std::fs::create_dir_all(dir.join("home"))?;
@@ -713,7 +1047,10 @@ pub(super) fn driver_command(home: &Path, conn: &Connection, run: &str) -> Resul
         .env("ORBD_ENGINE_DIR", &dir)
         .env("ORBD_ENGINE_GATEWAY", format!("http://127.0.0.1:{port}"))
         .env("ORBD_ENGINE_TOKEN", token)
-        .env("ORBD_CLAUDE_BIN", std::env::var("ORBD_CLAUDE_BIN").unwrap_or_else(|_| "claude".into()));
+        .env(
+            "ORBD_CLAUDE_BIN",
+            std::env::var("ORBD_CLAUDE_BIN").unwrap_or_else(|_| "claude".into()),
+        );
     Ok(cmd)
 }
 
@@ -739,7 +1076,10 @@ mod tests {
         assert!(presented_token(&h("x-api-key", "sk-ant-oat01-abc")).is_err());
         assert!(presented_token(&h("authorization", "Bearer something-else")).is_err());
         assert!(presented_token(&HashMap::new()).is_err());
-        assert_eq!(presented_token(&h("x-api-key", "orbd-engine-abc")).unwrap(), "orbd-engine-abc");
+        assert_eq!(
+            presented_token(&h("x-api-key", "orbd-engine-abc")).unwrap(),
+            "orbd-engine-abc"
+        );
     }
 
     #[test]
@@ -749,7 +1089,11 @@ mod tests {
         let t1 = mint_token(&conn, "run-a").unwrap();
         assert_eq!(run_for_token(&conn, &t1).unwrap().as_deref(), Some("run-a"));
         let t2 = mint_token(&conn, "run-a").unwrap();
-        assert_eq!(run_for_token(&conn, &t1).unwrap(), None, "a restarted driver's old token must stop working");
+        assert_eq!(
+            run_for_token(&conn, &t1).unwrap(),
+            None,
+            "a restarted driver's old token must stop working"
+        );
         assert_eq!(run_for_token(&conn, &t2).unwrap().as_deref(), Some("run-a"));
         assert_eq!(run_for_token(&conn, "sk-ant-api03-whatever").unwrap(), None);
         revoke_token(&conn, "run-a").unwrap();
@@ -767,11 +1111,21 @@ mod tests {
         assert_eq!(text.as_deref(), Some("Let me look."));
         let calls = calls.unwrap();
         assert_eq!(calls[0]["function"]["name"], "read_file");
-        assert_eq!(calls[1]["function"]["name"], "engine:Bash", "non-broker tools are marked, never mapped onto ImOrb tools");
-        assert_eq!(serde_json::from_str::<Value>(calls[0]["function"]["arguments"].as_str().unwrap()).unwrap(), json!({ "path": "a.ts" }));
+        assert_eq!(
+            calls[1]["function"]["name"], "engine:Bash",
+            "non-broker tools are marked, never mapped onto ImOrb tools"
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(calls[0]["function"]["arguments"].as_str().unwrap())
+                .unwrap(),
+            json!({ "path": "a.ts" })
+        );
         let sse = to_sse(&resp);
         assert!(sse.starts_with("event: message_start\n"));
-        assert!(sse.contains(r#""partial_json":"{\"path\":\"a.ts\"}""#), "{sse}");
+        assert!(
+            sse.contains(r#""partial_json":"{\"path\":\"a.ts\"}""#),
+            "{sse}"
+        );
         assert!(sse.trim_end().ends_with(r#"data: {"type":"message_stop"}"#));
         let (pt, ct, cost) = usage_cost(&resp["usage"], 3e-6, 15e-6);
         assert_eq!((pt, ct), (1100, 7));

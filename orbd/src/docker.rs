@@ -1,11 +1,14 @@
 //! Thin wrapper over the docker CLI.
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::process::Command;
 
 pub fn docker(args: &[&str]) -> Result<String> {
-    let out = Command::new("docker").args(args).output().context("spawn docker")?;
+    let out = Command::new("docker")
+        .args(args)
+        .output()
+        .context("spawn docker")?;
     if !out.status.success() {
         bail!(
             "docker {} failed: {}",
@@ -52,7 +55,9 @@ pub struct Container {
 }
 
 pub fn inspect(name_or_id: &str) -> Result<Option<Container>> {
-    let out = Command::new("docker").args(["container", "inspect", name_or_id]).output()?;
+    let out = Command::new("docker")
+        .args(["container", "inspect", name_or_id])
+        .output()?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         if err.contains("No such") || err.contains("no such") {
@@ -76,8 +81,18 @@ pub fn inspect(name_or_id: &str) -> Result<Option<Container>> {
 
 /// Containers carrying `label=value` (any state).
 pub fn list_by_label(label: &str, value: &str) -> Result<Vec<String>> {
-    let out = docker(&["ps", "-aq", "--no-trunc", "--filter", &format!("label={label}={value}")])?;
-    Ok(out.lines().map(str::to_string).filter(|s| !s.is_empty()).collect())
+    let out = docker(&[
+        "ps",
+        "-aq",
+        "--no-trunc",
+        "--filter",
+        &format!("label={label}={value}"),
+    ])?;
+    Ok(out
+        .lines()
+        .map(str::to_string)
+        .filter(|s| !s.is_empty())
+        .collect())
 }
 
 /// Resolve an image reference to an immutable `repo@sha256:...`, pulling if needed.
@@ -85,9 +100,18 @@ pub fn resolve_image(image: &str) -> Result<(String, String)> {
     if docker(&["image", "inspect", image]).is_err() {
         docker(&["pull", "-q", image])?;
     }
-    let digests = docker(&["image", "inspect", "--format", "{{json .RepoDigests}}", image])?;
+    let digests = docker(&[
+        "image",
+        "inspect",
+        "--format",
+        "{{json .RepoDigests}}",
+        image,
+    ])?;
     let digests: Vec<String> = serde_json::from_str(&digests).unwrap_or_default();
     let id = docker(&["image", "inspect", "--format", "{{.Id}}", image])?;
-    let pinned = digests.into_iter().next().unwrap_or_else(|| image.to_string());
+    let pinned = digests
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| image.to_string());
     Ok((pinned, id))
 }

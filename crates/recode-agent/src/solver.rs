@@ -324,8 +324,10 @@ where
             if candidates.is_empty() {
                 return Err("BestOfN strategy requires at least one candidate".to_string());
             }
+            let early_stop = config.preferences_dir.is_none();
             let sem = Arc::new(Semaphore::new((*max_parallel).clamp(1, 4)));
-            let mut handles = Vec::with_capacity(candidates.len());
+            let mut join_set: tokio::task::JoinSet<Result<EvaluatedArm, String>> =
+                tokio::task::JoinSet::new();
             for spec in candidates.iter().take(4) {
                 let spec = spec.clone();
                 let permit = Arc::clone(&sem);
@@ -333,7 +335,7 @@ where
                 let prompt_owned = prompt.to_string();
                 let verify_owned = config.verify_command.clone();
                 let runner = run_candidate.clone();
-                handles.push(tokio::spawn(async move {
+                join_set.spawn(async move {
                     let _permit = permit
                         .acquire_owned()
                         .await
@@ -347,14 +349,20 @@ where
                         &runner,
                     )
                     .await
-                }));
+                });
             }
-            let mut evaluated = Vec::with_capacity(handles.len());
-            for handle in handles {
-                let arm = handle
-                    .await
-                    .map_err(|e| format!("Solver candidate panicked or cancelled: {e}"))??;
+            let mut evaluated = Vec::with_capacity(candidates.len().min(4));
+            while let Some(res) = join_set.join_next().await {
+                let arm =
+                    res.map_err(|e| format!("Solver candidate panicked or cancelled: {e}"))??;
+                let clean_win = early_stop
+                    && arm.trace.verify_ok
+                    && count_critical_findings(&arm.trace.review_findings) == 0;
                 evaluated.push(arm);
+                if clean_win {
+                    join_set.abort_all();
+                    break;
+                }
             }
             (evaluated, false, "best_of_n")
         }
@@ -663,5 +671,60 @@ mod tests {
         assert_eq!(pairs[0].source, "best_of_n");
         assert_eq!(pairs[0].chosen.label, "cand-surgical");
         assert_eq!(pairs[0].rejected.label, "cand-broken");
+    }
+
+    #[tokio::test]
+    async fn best_of_n_early_cancels_remaining_when_no_preference_collection() {
+        let repo = init_py_git_repo();
+        let slow_finished = Arc::new(AtomicUsize::new(0));
+        let slow_finished_cb = Arc::clone(&slow_finished);
+
+        let outcome = run_solver(
+            repo.path(),
+            "Fix add(a, b) in calc.py",
+            SolverConfig {
+                strategy: SolverStrategy::BestOfN {
+                    candidates: vec![
+                        CandidateSpec {
+                            label: "fast-winner".to_string(),
+                            provider: None,
+                            model: Some("m1".to_string()),
+                            prompt_suffix: None,
+                        },
+                        CandidateSpec {
+                            label: "slow-loser".to_string(),
+                            provider: None,
+                            model: Some("m2".to_string()),
+                            prompt_suffix: None,
+                        },
+                    ],
+                    max_parallel: 2,
+                },
+                verify_command: Some(
+                    "python3 -B -c \"import test_calc; test_calc.test_add()\"".to_string(),
+                ),
+                verify_timeout_secs: 30,
+                preferences_dir: None,
+                keep_winner_worktree: false,
+            },
+            move |wt, spec, _| {
+                let sf = Arc::clone(&slow_finished_cb);
+                async move {
+                    if spec.label == "slow-loser" {
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                        sf.fetch_add(1, Ordering::SeqCst);
+                    }
+                    fs::write(wt.join("calc.py"), "def add(a, b):\n    return a + b\n")
+                        .map_err(|e| e.to_string())?;
+                    Ok("done".to_string())
+                }
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(outcome.winner.label, "fast-winner");
+        assert_eq!(outcome.attempts.len(), 1);
+        assert_eq!(slow_finished.load(Ordering::SeqCst), 0);
     }
 }

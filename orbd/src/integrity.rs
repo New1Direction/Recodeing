@@ -7,7 +7,7 @@
 //! detection. Unsupported/malformed patches and resource limits set `truncated`;
 //! even a complete scan is not a claim that the change preserves test coverage.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 const POLICY: &str = "imorb.integrity.v1";
@@ -272,10 +272,11 @@ pub fn inspect(diff: &str) -> Value {
             let key = (kind, normalized(&line.text));
             let opposite = if removal { &mut added } else { &mut removed };
             if let Some(count) = opposite.get_mut(&key)
-                && *count > 0 {
-                    *count -= 1;
-                    continue;
-                }
+                && *count > 0
+            {
+                *count -= 1;
+                continue;
+            }
             // Replacing/renaming collection declarations is not their removal.
             if (kind == "removed_test_module" && replacements.contains(kind))
                 || (kind == "removed_test_collection"
@@ -923,33 +924,43 @@ mod tests {
         let value = inspect(&"é".repeat(MAX_BYTES));
         assert_eq!(value["truncated"], true);
         assert!(value["scanned_bytes"].as_u64().unwrap() <= MAX_BYTES as u64);
-        assert!(value["truncation_reasons"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("input_bytes")));
+        assert!(
+            value["truncation_reasons"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("input_bytes"))
+        );
         let value = inspect(&"\n".repeat(MAX_LINES + 1));
-        assert!(value["truncation_reasons"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("input_lines")));
+        assert!(
+            value["truncation_reasons"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("input_lines"))
+        );
         let value = inspect(&format!("{}\n", "x".repeat(MAX_LINE_BYTES)));
-        assert!(value["truncation_reasons"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("line_bytes")));
+        assert!(
+            value["truncation_reasons"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("line_bytes"))
+        );
         let files = "diff --git a/tests/a.rs b/tests/b.rs\nsimilarity index 100%\nrename from tests/a.rs\nrename to tests/b.rs\n".repeat(MAX_FILES + 1);
         let value = inspect(&files);
-        assert!(value["truncation_reasons"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("file_limit")));
+        assert!(
+            value["truncation_reasons"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("file_limit"))
+        );
         let lines: Vec<_> = (0..MAX_WARNINGS + 2).map(|_| "#[ignore]").collect();
         let value = inspect(&patch("tests/basic.rs", &[], &lines));
         assert_eq!(value["warnings"].as_array().unwrap().len(), MAX_WARNINGS);
-        assert!(value["truncation_reasons"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("warning_limit")));
+        assert!(
+            value["truncation_reasons"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("warning_limit"))
+        );
         let long = format!("#[ignore = \"{}\"]", "é".repeat(300));
         let value = inspect(&patch("src/lib.rs", &[], &[&long]));
         assert_eq!(value["warnings"][0]["evidence_truncated"], true);

@@ -12,29 +12,48 @@
 //! artifacts are accepted only for the current token, idempotently.
 use crate::host::Host;
 use crate::util::{atomic_write, now_ms, sha256_hex};
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use ed25519_dalek::SigningKey;
 use orbd_runner::http::{read_request, write_response};
 use orbd_runner::proto::{self, Capabilities, JobResult, JobSpec, Limits, LocalJob, SourceRef};
-use rusqlite::{params, Connection, OptionalExtension};
-use serde_json::{json, Value};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Value, json};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
+
+fn job_wake() -> &'static (Mutex<u64>, Condvar) {
+    static WAKE: OnceLock<(Mutex<u64>, Condvar)> = OnceLock::new();
+    WAKE.get_or_init(|| (Mutex::new(0), Condvar::new()))
+}
+
+fn notify_job_wake() {
+    let (lock, cvar) = job_wake();
+    if let Ok(mut seq) = lock.lock() {
+        *seq = seq.wrapping_add(1);
+        cvar.notify_all();
+    }
+}
 
 pub const LEASE_MS: i64 = 30_000;
 
 /// Lease length (overridable for tests via ORBD_RUNNER_LEASE_MS).
 pub fn lease_ms() -> i64 {
-    std::env::var("ORBD_RUNNER_LEASE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(LEASE_MS)
+    std::env::var("ORBD_RUNNER_LEASE_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(LEASE_MS)
 }
 pub const ONLINE_MS: i64 = 20_000;
 /// An offered lease the runner has not accepted within this time goes back to
 /// the queue (the runner never started it: runners execute only accepted jobs).
 pub fn offer_ms() -> i64 {
-    std::env::var("ORBD_RUNNER_OFFER_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(10_000)
+    std::env::var("ORBD_RUNNER_OFFER_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(10_000)
 }
 pub const DEADLINE_GRACE_MS: i64 = 30_000;
 
@@ -99,19 +118,34 @@ pub fn create_enrollment(h: &Host, name: &str, ttl_secs: i64) -> Result<String> 
         "INSERT INTO runner_enrollments (token_hash, name, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)",
         params![sha256_hex(secret.as_bytes()), name, now_ms(), now_ms() + ttl_secs * 1000],
     )?;
-    Ok(proto::EnrollToken::render(&secret, &proto::fingerprint(&proto::public_hex(&key))))
+    Ok(proto::EnrollToken::render(
+        &secret,
+        &proto::fingerprint(&proto::public_hex(&key)),
+    ))
 }
 
 pub fn revoke(h: &Host, runner: &str) -> Result<usize> {
-    let tx = rusqlite::Transaction::new_unchecked(&h.conn, rusqlite::TransactionBehavior::Immediate)?;
+    let tx =
+        rusqlite::Transaction::new_unchecked(&h.conn, rusqlite::TransactionBehavior::Immediate)?;
     let id: String = tx
-        .query_row("SELECT id FROM runners WHERE id = ?1 OR name = ?1", [runner], |r| r.get(0))
+        .query_row(
+            "SELECT id FROM runners WHERE id = ?1 OR name = ?1",
+            [runner],
+            |r| r.get(0),
+        )
         .optional()?
         .with_context(|| format!("no runner {runner}"))?;
-    tx.execute("UPDATE runners SET state = 'Revoked', revoked_at = ?1 WHERE id = ?2", params![now_ms(), id])?;
+    tx.execute(
+        "UPDATE runners SET state = 'Revoked', revoked_at = ?1 WHERE id = ?2",
+        params![now_ms(), id],
+    )?;
     // Its leases can never be completed now (requests are refused): requeue or end them.
-    let mut st = tx.prepare("SELECT id FROM runner_jobs WHERE runner_id = ?1 AND state IN ('Leased','Stalled')")?;
-    let jobs: Vec<String> = st.query_map([&id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    let mut st = tx.prepare(
+        "SELECT id FROM runner_jobs WHERE runner_id = ?1 AND state IN ('Leased','Stalled')",
+    )?;
+    let jobs: Vec<String> = st
+        .query_map([&id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
     drop(st);
     for j in &jobs {
         interrupt(&tx, j, "runner revoked by operator")?;
@@ -123,7 +157,14 @@ pub fn revoke(h: &Host, runner: &str) -> Result<usize> {
 // ---------------------------------------------------------------------------
 // Jobs
 
-pub fn event(conn: &Connection, job: &str, ty: &str, fence: Option<i64>, runner: Option<&str>, data: Value) -> Result<()> {
+pub fn event(
+    conn: &Connection,
+    job: &str,
+    ty: &str,
+    fence: Option<i64>,
+    runner: Option<&str>,
+    data: Value,
+) -> Result<()> {
     // Sequence allocated inside the INSERT: safe against concurrent writers.
     conn.execute(
         "INSERT INTO runner_job_events (job_id, seq, at, fence_token, runner_id, type, data)
@@ -153,14 +194,24 @@ pub struct JobRequest {
 
 /// Idempotent by client_key: resubmitting returns the existing job.
 pub fn submit(conn: &Connection, r: &JobRequest) -> Result<String> {
-    orbd_runner::ops::plan(&r.operation, &r.args, Path::new("/v"), Path::new("/o")).map_err(|e| anyhow!("{e}"))?;
+    orbd_runner::ops::plan(&r.operation, &r.args, Path::new("/v"), Path::new("/o"))
+        .map_err(|e| anyhow!("{e}"))?;
     if let Some(k) = &r.client_key
-        && let Some(id) = conn.query_row("SELECT id FROM runner_jobs WHERE client_key = ?1", [k], |x| x.get::<_, String>(0)).optional()? {
-            return Ok(id);
-        }
+        && let Some(id) = conn
+            .query_row(
+                "SELECT id FROM runner_jobs WHERE client_key = ?1",
+                [k],
+                |x| x.get::<_, String>(0),
+            )
+            .optional()?
+    {
+        return Ok(id);
+    }
     let id = format!("job-{}", hex::encode(proto::random_bytes::<5>()));
     let now = now_ms();
-    let deadline = r.deadline_at.unwrap_or(now + r.timeout_secs * 1000 + 600_000);
+    let deadline = r
+        .deadline_at
+        .unwrap_or(now + r.timeout_secs * 1000 + 600_000);
     let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     tx.execute(
         "INSERT INTO runner_jobs (id, client_key, root_goal_id, run_id, orb, requirements, operation, args, note, source_sha256,
@@ -170,28 +221,53 @@ pub fn submit(conn: &Connection, r: &JobRequest) -> Result<String> {
                 r.source.sha256, r.source.size as i64, r.source.identity.to_string(), r.max_attempts, deadline, r.timeout_secs,
                 serde_json::to_string(&r.limits)?, now],
     )?;
-    event(&tx, &id, "queued", None, None, json!({ "operation": r.operation, "args": r.args, "requirements": r.requirements,
-        "source": r.source, "root_goal_id": r.root_goal_id, "note": r.note }))?;
+    event(
+        &tx,
+        &id,
+        "queued",
+        None,
+        None,
+        json!({ "operation": r.operation, "args": r.args, "requirements": r.requirements,
+        "source": r.source, "root_goal_id": r.root_goal_id, "note": r.note }),
+    )?;
     tx.commit()?;
+    notify_job_wake();
     Ok(id)
 }
 
 /// Back to the queue with the token retired, or terminal when out of attempts.
 fn interrupt(conn: &Connection, job: &str, why: &str) -> Result<()> {
     let (attempt, max, fence, runner): (i64, i64, Option<i64>, Option<String>) = conn.query_row(
-        "SELECT attempt, max_attempts, fence_token, runner_id FROM runner_jobs WHERE id = ?1", [job], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        "SELECT attempt, max_attempts, fence_token, runner_id FROM runner_jobs WHERE id = ?1",
+        [job],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )?;
     if attempt < max {
         conn.execute(
             "UPDATE runner_jobs SET state = 'Queued', runner_id = NULL, fence_token = NULL, lease_expires_at = NULL, updated_at = ?1 WHERE id = ?2",
             params![now_ms(), job],
         )?;
-        event(conn, job, "retry", fence, runner.as_deref(), json!({ "reason": why, "next_attempt": attempt + 1 }))?;
+        event(
+            conn,
+            job,
+            "retry",
+            fence,
+            runner.as_deref(),
+            json!({ "reason": why, "next_attempt": attempt + 1 }),
+        )?;
     } else {
         conn.execute(
             "UPDATE runner_jobs SET state = 'Interrupted', finished_at = ?1, updated_at = ?1 WHERE id = ?2",
             params![now_ms(), job],
         )?;
-        event(conn, job, "interrupted", fence, runner.as_deref(), json!({ "reason": why, "attempts": attempt }))?;
+        event(
+            conn,
+            job,
+            "interrupted",
+            fence,
+            runner.as_deref(),
+            json!({ "reason": why, "attempts": attempt }),
+        )?;
     }
     Ok(())
 }
@@ -215,13 +291,19 @@ pub fn job_json(conn: &Connection, job: &str) -> Result<Value> {
             let mut m = serde_json::Map::new();
             for (i, c) in cols.iter().enumerate() {
                 let v: rusqlite::types::Value = r.get(i)?;
-                m.insert(c.clone(), match v {
-                    rusqlite::types::Value::Null => Value::Null,
-                    rusqlite::types::Value::Integer(i) => i.into(),
-                    rusqlite::types::Value::Real(f) => f.into(),
-                    rusqlite::types::Value::Text(t) => serde_json::from_str::<Value>(&t).ok().filter(|v| v.is_object() || v.is_array()).unwrap_or(Value::String(t)),
-                    rusqlite::types::Value::Blob(_) => "<blob>".into(),
-                });
+                m.insert(
+                    c.clone(),
+                    match v {
+                        rusqlite::types::Value::Null => Value::Null,
+                        rusqlite::types::Value::Integer(i) => i.into(),
+                        rusqlite::types::Value::Real(f) => f.into(),
+                        rusqlite::types::Value::Text(t) => serde_json::from_str::<Value>(&t)
+                            .ok()
+                            .filter(|v| v.is_object() || v.is_array())
+                            .unwrap_or(Value::String(t)),
+                        rusqlite::types::Value::Blob(_) => "<blob>".into(),
+                    },
+                );
             }
             Ok(Value::Object(m))
         })
@@ -230,7 +312,12 @@ pub fn job_json(conn: &Connection, job: &str) -> Result<Value> {
     Ok(v)
 }
 
-pub fn events_since(conn: &Connection, job: &str, after: i64, include_log: bool) -> Result<Vec<Value>> {
+pub fn events_since(
+    conn: &Connection,
+    job: &str,
+    after: i64,
+    include_log: bool,
+) -> Result<Vec<Value>> {
     let mut st = conn.prepare(
         "SELECT seq, at, fence_token, runner_id, type, data FROM runner_job_events WHERE job_id = ?1 AND seq > ?2 AND (?3 OR type <> 'log') ORDER BY seq",
     )?;
@@ -247,7 +334,14 @@ pub fn events_since(conn: &Connection, job: &str, after: i64, include_log: bool)
 pub fn runners_json(conn: &Connection) -> Result<Vec<Value>> {
     let mut st = conn.prepare("SELECT id, name, state, capabilities, last_seen_at, enrolled_at FROM runners ORDER BY enrolled_at")?;
     let rows = st.query_map([], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, Option<i64>>(4)?, r.get::<_, i64>(5)?))
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+            r.get::<_, Option<i64>>(4)?,
+            r.get::<_, i64>(5)?,
+        ))
     })?;
     let mut out = vec![];
     for row in rows {
@@ -269,29 +363,62 @@ pub fn runners_json(conn: &Connection) -> Result<Vec<Value>> {
 pub fn maintain(conn: &Connection) -> Result<()> {
     let now = now_ms();
     let mut st = conn.prepare("SELECT id, fence_token, runner_id FROM runner_jobs WHERE state = 'Leased' AND accepted_at IS NULL AND leased_at < ?1")?;
-    let unaccepted: Vec<(String, Option<i64>, Option<String>)> = st.query_map([now - offer_ms()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+    let unaccepted: Vec<(String, Option<i64>, Option<String>)> = st
+        .query_map([now - offer_ms()], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
     for (id, fence, runner) in unaccepted {
         conn.execute(
             "UPDATE runner_jobs SET state = 'Queued', runner_id = NULL, fence_token = NULL, lease_expires_at = NULL, attempt = attempt - 1,
                updated_at = ?1 WHERE id = ?2 AND state = 'Leased' AND accepted_at IS NULL",
             params![now, id],
         )?;
-        event(conn, &id, "offer_expired", fence, runner.as_deref(), json!({ "note": "the runner never accepted the lease, so it never ran; requeued (attempt not consumed, fence retired)" }))?;
+        event(
+            conn,
+            &id,
+            "offer_expired",
+            fence,
+            runner.as_deref(),
+            json!({ "note": "the runner never accepted the lease, so it never ran; requeued (attempt not consumed, fence retired)" }),
+        )?;
     }
     let mut st = conn.prepare("SELECT id, fence_token, runner_id FROM runner_jobs WHERE state = 'Leased' AND accepted_at IS NOT NULL AND lease_expires_at < ?1")?;
-    let stalled: Vec<(String, Option<i64>, Option<String>)> = st.query_map([now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+    let stalled: Vec<(String, Option<i64>, Option<String>)> = st
+        .query_map([now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
     for (id, fence, runner) in stalled {
         conn.execute("UPDATE runner_jobs SET state = 'Stalled', updated_at = ?1 WHERE id = ?2 AND state = 'Leased'", params![now, id])?;
-        event(conn, &id, "runner_unreachable", fence, runner.as_deref(),
-            json!({ "note": "lease expired without a heartbeat; the runner may still be executing, so the job is held, not re-leased" }))?;
+        event(
+            conn,
+            &id,
+            "runner_unreachable",
+            fence,
+            runner.as_deref(),
+            json!({ "note": "lease expired without a heartbeat; the runner may still be executing, so the job is held, not re-leased" }),
+        )?;
     }
     let mut st = conn.prepare("SELECT id, fence_token, runner_id FROM runner_jobs WHERE state IN ('Queued','Leased','Stalled') AND deadline_at + ?1 < ?2")?;
-    let late: Vec<(String, Option<i64>, Option<String>)> = st.query_map(params![DEADLINE_GRACE_MS, now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+    let late: Vec<(String, Option<i64>, Option<String>)> = st
+        .query_map(params![DEADLINE_GRACE_MS, now], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
     for (id, fence, runner) in late {
         conn.execute("UPDATE runner_jobs SET state = 'TimedOut', finished_at = ?1, updated_at = ?1 WHERE id = ?2", params![now, id])?;
-        event(conn, &id, "timed_out", fence, runner.as_deref(), json!({ "note": "deadline passed without a result" }))?;
+        event(
+            conn,
+            &id,
+            "timed_out",
+            fence,
+            runner.as_deref(),
+            json!({ "note": "deadline passed without a result" }),
+        )?;
     }
-    conn.execute("DELETE FROM runner_nonces WHERE seen_at < ?1", [now - 4 * proto::MAX_CLOCK_SKEW_MS])?;
+    conn.execute(
+        "DELETE FROM runner_nonces WHERE seen_at < ?1",
+        [now - 4 * proto::MAX_CLOCK_SKEW_MS],
+    )?;
     Ok(())
 }
 
@@ -303,19 +430,43 @@ fn matches(req: &Value, runner_id: &str, name: &str, caps: &Capabilities, op: &s
         && s("arch").is_none_or(|a| a == caps.arch)
 }
 
-fn lease_one(conn: &Connection, runner_id: &str, name: &str, caps: &Capabilities, slots: i64) -> Result<Option<JobSpec>> {
-    let busy: i64 = conn.query_row("SELECT count(*) FROM runner_jobs WHERE runner_id = ?1 AND state IN ('Leased','Stalled')", [runner_id], |r| r.get(0))?;
+fn lease_one(
+    conn: &Connection,
+    runner_id: &str,
+    name: &str,
+    caps: &Capabilities,
+    slots: i64,
+) -> Result<Option<JobSpec>> {
+    let busy: i64 = conn.query_row(
+        "SELECT count(*) FROM runner_jobs WHERE runner_id = ?1 AND state IN ('Leased','Stalled')",
+        [runner_id],
+        |r| r.get(0),
+    )?;
     if busy >= caps.max_concurrent.max(1) as i64 || slots <= 0 {
         return Ok(None);
     }
     let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     let mut st = tx.prepare("SELECT id, requirements, operation FROM runner_jobs WHERE state = 'Queued' ORDER BY created_at")?;
-    let queued: Vec<(String, String, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+    let queued: Vec<(String, String, String)> = st
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
     drop(st);
-    let Some((id, _, _)) = queued.into_iter().find(|(_, req, op)| matches(&serde_json::from_str(req).unwrap_or(Value::Null), runner_id, name, caps, op)) else {
+    let Some((id, _, _)) = queued.into_iter().find(|(_, req, op)| {
+        matches(
+            &serde_json::from_str(req).unwrap_or(Value::Null),
+            runner_id,
+            name,
+            caps,
+            op,
+        )
+    }) else {
         return Ok(None);
     };
-    let fence: i64 = tx.query_row("UPDATE runner_fence SET value = value + 1 WHERE id = 1 RETURNING value", [], |r| r.get(0))?;
+    let fence: i64 = tx.query_row(
+        "UPDATE runner_fence SET value = value + 1 WHERE id = 1 RETURNING value",
+        [],
+        |r| r.get(0),
+    )?;
     let now = now_ms();
     let n = tx.execute(
         "UPDATE runner_jobs SET state = 'Leased', runner_id = ?1, fence_token = ?2, attempt = attempt + 1, leased_at = ?3,
@@ -326,7 +477,14 @@ fn lease_one(conn: &Connection, runner_id: &str, name: &str, caps: &Capabilities
         return Ok(None);
     }
     let j = job_json(&tx, &id)?;
-    event(&tx, &id, "leased", Some(fence), Some(runner_id), json!({ "attempt": j["attempt"], "runner": name }))?;
+    event(
+        &tx,
+        &id,
+        "leased",
+        Some(fence),
+        Some(runner_id),
+        json!({ "attempt": j["attempt"], "runner": name }),
+    )?;
     tx.commit()?;
     let spec = JobSpec {
         job_id: id,
@@ -335,7 +493,11 @@ fn lease_one(conn: &Connection, runner_id: &str, name: &str, caps: &Capabilities
         root_goal_id: j["root_goal_id"].as_str().unwrap_or("").into(),
         operation: j["operation"].as_str().unwrap_or("").into(),
         args: j["args"].clone(),
-        source: SourceRef { sha256: j["source_sha256"].as_str().unwrap_or("").into(), size: j["source_size"].as_u64().unwrap_or(0), identity: j["source_identity"].clone() },
+        source: SourceRef {
+            sha256: j["source_sha256"].as_str().unwrap_or("").into(),
+            size: j["source_size"].as_u64().unwrap_or(0),
+            identity: j["source_identity"].clone(),
+        },
         deadline_at: j["deadline_at"].as_i64().unwrap_or(0),
         timeout_secs: j["timeout_secs"].as_u64().unwrap_or(600),
         limits: serde_json::from_value(j["limits"].clone()).unwrap_or_default(),
@@ -358,7 +520,10 @@ struct Reply {
 }
 
 fn reply(status: u16, v: Value) -> Reply {
-    Reply { status, body: v.to_string().into_bytes() }
+    Reply {
+        status,
+        body: v.to_string().into_bytes(),
+    }
 }
 
 fn err(status: u16, msg: &str) -> Reply {
@@ -366,11 +531,16 @@ fn err(status: u16, msg: &str) -> Reply {
 }
 
 fn header<'a>(h: &'a [(String, String)], name: &str) -> Option<&'a str> {
-    h.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+    h.iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.as_str())
 }
 
 fn query(path: &str, key: &str) -> Option<String> {
-    path.split_once('?')?.1.split('&').find_map(|kv| kv.strip_prefix(&format!("{key}=")).map(str::to_string))
+    path.split_once('?')?
+        .1
+        .split('&')
+        .find_map(|kv| kv.strip_prefix(&format!("{key}=")).map(str::to_string))
 }
 
 #[derive(Debug)]
@@ -382,8 +552,20 @@ struct Caller {
 
 impl Server {
     /// Verify a signed runner request; returns the caller or an error reply.
-    fn authenticate(&self, conn: &Connection, method: &str, path: &str, h: &[(String, String)], body: &[u8]) -> Result<Caller, Reply> {
-        let (Some(id), Some(ts), Some(nonce), Some(sig)) = (header(h, "X-Orbd-Runner"), header(h, "X-Orbd-Timestamp"), header(h, "X-Orbd-Nonce"), header(h, "X-Orbd-Signature")) else {
+    fn authenticate(
+        &self,
+        conn: &Connection,
+        method: &str,
+        path: &str,
+        h: &[(String, String)],
+        body: &[u8],
+    ) -> Result<Caller, Reply> {
+        let (Some(id), Some(ts), Some(nonce), Some(sig)) = (
+            header(h, "X-Orbd-Runner"),
+            header(h, "X-Orbd-Timestamp"),
+            header(h, "X-Orbd-Nonce"),
+            header(h, "X-Orbd-Signature"),
+        ) else {
             return Err(err(401, "unsigned request"));
         };
         let ts: i64 = ts.parse().map_err(|_| err(401, "bad timestamp"))?;
@@ -391,11 +573,21 @@ impl Server {
             return Err(err(401, "timestamp outside the allowed clock skew"));
         }
         let row: Option<(String, String, String)> = conn
-            .query_row("SELECT name, public_key, state FROM runners WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .query_row(
+                "SELECT name, public_key, state FROM runners WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
             .optional()
             .map_err(|e| err(500, &e.to_string()))?;
-        let Some((name, pk, state)) = row else { return Err(err(401, "unknown runner")) };
-        if !proto::verify_hex(&pk, &proto::request_message(method, path, ts, nonce, body), sig) {
+        let Some((name, pk, state)) = row else {
+            return Err(err(401, "unknown runner"));
+        };
+        if !proto::verify_hex(
+            &pk,
+            &proto::request_message(method, path, ts, nonce, body),
+            sig,
+        ) {
             return Err(err(401, "bad signature"));
         }
         if state != "Active" {
@@ -408,27 +600,52 @@ impl Server {
             return Err(err(401, "replayed request"));
         }
         let receipt = json!({ "runner_id": id, "timestamp": ts, "nonce": nonce, "signature": sig, "body_sha256": sha256_hex(body), "path": path });
-        Ok(Caller { id: id.into(), name, receipt })
+        Ok(Caller {
+            id: id.into(),
+            name,
+            receipt,
+        })
     }
 
     fn enroll(&self, conn: &Connection, h: &[(String, String)], body: &[u8]) -> Reply {
         let v: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
-        let (Some(secret), Some(pk), Some(name)) = (v["token_secret"].as_str(), v["public_key"].as_str(), v["name"].as_str()) else {
+        let (Some(secret), Some(pk), Some(name)) = (
+            v["token_secret"].as_str(),
+            v["public_key"].as_str(),
+            v["name"].as_str(),
+        ) else {
             return err(400, "token_secret, public_key and name are required");
         };
-        let (ts, nonce, sig) = (header(h, "X-Orbd-Timestamp").and_then(|t| t.parse::<i64>().ok()).unwrap_or(0), header(h, "X-Orbd-Nonce").unwrap_or(""), header(h, "X-Orbd-Signature").unwrap_or(""));
-        if (now_ms() - ts).abs() > proto::MAX_CLOCK_SKEW_MS || !proto::verify_hex(pk, &proto::request_message("POST", "/v1/enroll", ts, nonce, body), sig) {
+        let (ts, nonce, sig) = (
+            header(h, "X-Orbd-Timestamp")
+                .and_then(|t| t.parse::<i64>().ok())
+                .unwrap_or(0),
+            header(h, "X-Orbd-Nonce").unwrap_or(""),
+            header(h, "X-Orbd-Signature").unwrap_or(""),
+        );
+        if (now_ms() - ts).abs() > proto::MAX_CLOCK_SKEW_MS
+            || !proto::verify_hex(
+                pk,
+                &proto::request_message("POST", "/v1/enroll", ts, nonce, body),
+                sig,
+            )
+        {
             return err(401, "enrollment must be signed by the new machine key");
         }
         if !proto::identity_ok(name) {
             return err(400, "bad runner name");
         }
         let res = (|| -> Result<Reply> {
-            let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+            let tx = rusqlite::Transaction::new_unchecked(
+                conn,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
             let row: Option<(String, i64, Option<i64>)> = tx
                 .query_row("SELECT name, expires_at, used_at FROM runner_enrollments WHERE token_hash = ?1", [sha256_hex(secret.as_bytes())], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
                 .optional()?;
-            let Some((tname, exp, used)) = row else { return Ok(err(403, "unknown enrollment token")) };
+            let Some((tname, exp, used)) = row else {
+                return Ok(err(403, "unknown enrollment token"));
+            };
             if used.is_some() {
                 return Ok(err(403, "enrollment token already used"));
             }
@@ -436,29 +653,46 @@ impl Server {
                 return Ok(err(403, "enrollment token expired"));
             }
             let id = format!("rn-{}", hex::encode(proto::random_bytes::<5>()));
-            let caps: Capabilities = serde_json::from_value(v["capabilities"].clone()).unwrap_or_default();
+            let caps: Capabilities =
+                serde_json::from_value(v["capabilities"].clone()).unwrap_or_default();
             tx.execute(
                 "INSERT INTO runners (id, name, public_key, state, capabilities, enrolled_at, last_seen_at) VALUES (?1, ?2, ?3, 'Active', ?4, ?5, ?5)",
                 params![id, tname, pk, serde_json::to_string(&caps)?, now_ms()],
             )?;
-            tx.execute("UPDATE runner_enrollments SET used_at = ?1, runner_id = ?2 WHERE token_hash = ?3", params![now_ms(), id, sha256_hex(secret.as_bytes())])?;
+            tx.execute(
+                "UPDATE runner_enrollments SET used_at = ?1, runner_id = ?2 WHERE token_hash = ?3",
+                params![now_ms(), id, sha256_hex(secret.as_bytes())],
+            )?;
             tx.commit()?;
-            Ok(reply(200, json!({ "runner_id": id, "name": tname, "host_public_key": proto::public_hex(&self.key) })))
+            Ok(reply(
+                200,
+                json!({ "runner_id": id, "name": tname, "host_public_key": proto::public_hex(&self.key) }),
+            ))
         })();
         res.unwrap_or_else(|e| err(500, &format!("{e:#}")))
     }
 
     fn heartbeat(&self, conn: &Connection, c: &Caller, body: &[u8]) -> Result<Reply> {
         let v: Value = serde_json::from_slice(body)?;
-        let caps: Capabilities = serde_json::from_value(v["capabilities"].clone()).unwrap_or_default();
-        let locals: Vec<LocalJob> = serde_json::from_value(v["local_jobs"].clone()).unwrap_or_default();
+        let caps: Capabilities =
+            serde_json::from_value(v["capabilities"].clone()).unwrap_or_default();
+        let locals: Vec<LocalJob> =
+            serde_json::from_value(v["local_jobs"].clone()).unwrap_or_default();
         let now = now_ms();
-        let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
-        tx.execute("UPDATE runners SET capabilities = ?1, last_seen_at = ?2 WHERE id = ?3", params![serde_json::to_string(&caps)?, now, c.id])?;
+        let tx =
+            rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute(
+            "UPDATE runners SET capabilities = ?1, last_seen_at = ?2 WHERE id = ?3",
+            params![serde_json::to_string(&caps)?, now, c.id],
+        )?;
         let (mut cancel, mut forget) = (vec![], vec![]);
         for l in &locals {
             let row: Option<(String, Option<i64>, Option<String>)> = tx
-                .query_row("SELECT state, fence_token, runner_id FROM runner_jobs WHERE id = ?1", [&l.job_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .query_row(
+                    "SELECT state, fence_token, runner_id FROM runner_jobs WHERE id = ?1",
+                    [&l.job_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
                 .optional()?;
             let Some((state, fence, holder)) = row else {
                 forget.push(json!({ "job_id": l.job_id, "fence_token": l.fence_token }));
@@ -478,44 +712,85 @@ impl Server {
                 ("Leased" | "Stalled", "running" | "finished") => {
                     tx.execute("UPDATE runner_jobs SET state = 'Leased', lease_expires_at = ?1, updated_at = ?2 WHERE id = ?3", params![now + lease_ms(), now, l.job_id])?;
                     if state == "Stalled" {
-                        event(&tx, &l.job_id, "runner_reconnected", fence, Some(&c.id), json!({ "runner_status": l.status }))?;
+                        event(
+                            &tx,
+                            &l.job_id,
+                            "runner_reconnected",
+                            fence,
+                            Some(&c.id),
+                            json!({ "runner_status": l.status }),
+                        )?;
                     }
                 }
                 ("Leased" | "Stalled", "interrupted") => {
-                    interrupt(&tx, &l.job_id, "the runner restarted and did not finish the job (it does not re-run jobs itself)")?;
+                    interrupt(
+                        &tx,
+                        &l.job_id,
+                        "the runner restarted and did not finish the job (it does not re-run jobs itself)",
+                    )?;
                     forget.push(json!({ "job_id": l.job_id, "fence_token": l.fence_token }));
                 }
-                ("Cancelled" | "TimedOut", "running") => cancel.push(json!({ "job_id": l.job_id, "fence_token": l.fence_token })),
-                (_, "interrupted") => forget.push(json!({ "job_id": l.job_id, "fence_token": l.fence_token })),
+                ("Cancelled" | "TimedOut", "running") => {
+                    cancel.push(json!({ "job_id": l.job_id, "fence_token": l.fence_token }))
+                }
+                (_, "interrupted") => {
+                    forget.push(json!({ "job_id": l.job_id, "fence_token": l.fence_token }))
+                }
                 _ => {}
             }
         }
         tx.commit()?;
-        Ok(reply(200, json!({ "cancel": cancel, "forget": forget, "server_time": now })))
+        Ok(reply(
+            200,
+            json!({ "cancel": cancel, "forget": forget, "server_time": now }),
+        ))
     }
 
     fn poll(&self, c: &Caller, body: &[u8]) -> Result<Reply> {
         let v: Value = serde_json::from_slice(body).unwrap_or(json!({}));
         let slots = v["slots"].as_i64().unwrap_or(1);
         let until = now_ms() + v["wait_ms"].as_i64().unwrap_or(15_000).clamp(0, 20_000);
+        let (lock, cvar) = job_wake();
         loop {
+            let seq = *lock.lock().unwrap_or_else(|e| e.into_inner());
             let conn = hconn(&self.home)?;
-            conn.execute("UPDATE runners SET last_seen_at = ?1 WHERE id = ?2", params![now_ms(), c.id])?;
-            let caps: Capabilities = serde_json::from_str(&conn.query_row("SELECT capabilities FROM runners WHERE id = ?1", [&c.id], |r| r.get::<_, String>(0))?).unwrap_or_default();
+            conn.execute(
+                "UPDATE runners SET last_seen_at = ?1 WHERE id = ?2",
+                params![now_ms(), c.id],
+            )?;
+            let caps: Capabilities = serde_json::from_str(&conn.query_row(
+                "SELECT capabilities FROM runners WHERE id = ?1",
+                [&c.id],
+                |r| r.get::<_, String>(0),
+            )?)
+            .unwrap_or_default();
             if let Some(spec) = lease_one(&conn, &c.id, &c.name, &caps, slots)? {
                 return Ok(reply(200, json!({ "job": spec })));
             }
-            if now_ms() > until {
+            let remaining = until - now_ms();
+            if remaining <= 0 {
                 return Ok(reply(200, json!({ "job": null })));
             }
-            std::thread::sleep(Duration::from_millis(250));
+            let wait_for = Duration::from_millis((remaining as u64).min(5_000));
+            let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            if *guard == seq {
+                let _ = cvar.wait_timeout(guard, wait_for);
+            }
         }
     }
 
     /// The caller must hold the current lease of `job` at `fence`.
-    fn current_lease(&self, conn: &Connection, c: &Caller, job: &str, fence: i64) -> Result<Option<Value>> {
+    fn current_lease(
+        &self,
+        conn: &Connection,
+        c: &Caller,
+        job: &str,
+        fence: i64,
+    ) -> Result<Option<Value>> {
         let j = job_json(conn, job)?;
-        let ok = j["fence_token"].as_i64() == Some(fence) && j["runner_id"] == c.id.as_str() && matches!(j["state"].as_str(), Some("Leased" | "Stalled"));
+        let ok = j["fence_token"].as_i64() == Some(fence)
+            && j["runner_id"] == c.id.as_str()
+            && matches!(j["state"].as_str(), Some("Leased" | "Stalled"));
         Ok(ok.then_some(j))
     }
 
@@ -526,7 +801,11 @@ impl Server {
         if self.current_lease(conn, c, job, fence)?.is_none() {
             return Ok(err(409, "offer expired or not yours: do not run"));
         }
-        let first: bool = conn.query_row("SELECT accepted_at IS NULL FROM runner_jobs WHERE id = ?1", [job], |r| r.get(0))?;
+        let first: bool = conn.query_row(
+            "SELECT accepted_at IS NULL FROM runner_jobs WHERE id = ?1",
+            [job],
+            |r| r.get(0),
+        )?;
         conn.execute(
             "UPDATE runner_jobs SET accepted_at = coalesce(accepted_at, ?1), lease_expires_at = ?2, updated_at = ?1 WHERE id = ?3 AND fence_token = ?4",
             params![now_ms(), now_ms() + lease_ms(), job, fence],
@@ -538,19 +817,45 @@ impl Server {
     }
 
     fn get_blob(&self, conn: &Connection, c: &Caller, path: &str) -> Result<Reply> {
-        let sha = path.trim_start_matches("/v1/blobs/").split('?').next().unwrap_or("");
-        let (Some(job), Some(fence)) = (query(path, "job"), query(path, "fence").and_then(|f| f.parse().ok())) else { return Ok(err(400, "job and fence required")) };
-        let Some(j) = self.current_lease(conn, c, &job, fence)? else { return Ok(err(409, "not the current lease holder")) };
+        let sha = path
+            .trim_start_matches("/v1/blobs/")
+            .split('?')
+            .next()
+            .unwrap_or("");
+        let (Some(job), Some(fence)) = (
+            query(path, "job"),
+            query(path, "fence").and_then(|f| f.parse().ok()),
+        ) else {
+            return Ok(err(400, "job and fence required"));
+        };
+        let Some(j) = self.current_lease(conn, c, &job, fence)? else {
+            return Ok(err(409, "not the current lease holder"));
+        };
         if j["source_sha256"] != sha {
             return Ok(err(403, "blob is not this job's source"));
         }
-        Ok(Reply { status: 200, body: read_blob(&self.home, sha)? })
+        Ok(Reply {
+            status: 200,
+            body: read_blob(&self.home, sha)?,
+        })
     }
 
     fn put_blob(&self, conn: &Connection, c: &Caller, path: &str, body: &[u8]) -> Result<Reply> {
-        let sha = path.trim_start_matches("/v1/blobs/").split('?').next().unwrap_or("").to_string();
-        let (Some(job), Some(fence)) = (query(path, "job"), query(path, "fence").and_then(|f| f.parse::<i64>().ok())) else { return Ok(err(400, "job and fence required")) };
-        let Some(j) = self.current_lease(conn, c, &job, fence)? else { return Ok(err(409, "stale fence: artifacts are not accepted")) };
+        let sha = path
+            .trim_start_matches("/v1/blobs/")
+            .split('?')
+            .next()
+            .unwrap_or("")
+            .to_string();
+        let (Some(job), Some(fence)) = (
+            query(path, "job"),
+            query(path, "fence").and_then(|f| f.parse::<i64>().ok()),
+        ) else {
+            return Ok(err(400, "job and fence required"));
+        };
+        let Some(j) = self.current_lease(conn, c, &job, fence)? else {
+            return Ok(err(409, "stale fence: artifacts are not accepted"));
+        };
         let limits: Limits = serde_json::from_value(j["limits"].clone()).unwrap_or_default();
         if body.len() as u64 > limits.max_artifact_bytes.max(limits.max_log_bytes) {
             return Ok(err(413, "artifact exceeds the size limit"));
@@ -558,7 +863,12 @@ impl Server {
         if sha256_hex(body) != sha {
             return Ok(err(400, "artifact bytes do not match their sha256"));
         }
-        put_blob(conn, &self.home, body, &format!("runner {} job {job} fence {fence}", c.id))?;
+        put_blob(
+            conn,
+            &self.home,
+            body,
+            &format!("runner {} job {job} fence {fence}", c.id),
+        )?;
         Ok(reply(200, json!({ "stored": sha })))
     }
 
@@ -569,8 +879,16 @@ impl Server {
             return Ok(err(409, "stale fence"));
         }
         let from = v["from_seq"].as_i64().unwrap_or(0);
-        let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
-        for (i, e) in v["events"].as_array().cloned().unwrap_or_default().iter().take(5000).enumerate() {
+        let tx =
+            rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+        for (i, e) in v["events"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .take(5000)
+            .enumerate()
+        {
             let line = e["line"].as_str().unwrap_or("");
             // seq is allocated inside the INSERT (never collides); the only
             // conflict left is a re-sent line (same fence + line_seq): skipped.
@@ -592,34 +910,71 @@ impl Server {
             return Ok(err(400, "result names another job"));
         }
         // Idempotent repeat of an accepted result.
-        if j["state"] == "Completed" && j["fence_token"].as_i64() == Some(r.fence_token) && j["result_sha256"] == sha256_hex(body).as_str() {
+        if j["state"] == "Completed"
+            && j["fence_token"].as_i64() == Some(r.fence_token)
+            && j["result_sha256"] == sha256_hex(body).as_str()
+        {
             return Ok(reply(200, json!({ "accepted": true, "repeat": true })));
         }
         if self.current_lease(conn, c, job, r.fence_token)?.is_none() {
-            event(conn, job, "stale_result_rejected", Some(r.fence_token), Some(&c.id), json!({ "current_fence": j["fence_token"], "state": j["state"] }))?;
-            return Ok(err(409, "stale fence or job no longer leased; result rejected"));
+            event(
+                conn,
+                job,
+                "stale_result_rejected",
+                Some(r.fence_token),
+                Some(&c.id),
+                json!({ "current_fence": j["fence_token"], "state": j["state"] }),
+            )?;
+            return Ok(err(
+                409,
+                "stale fence or job no longer leased; result rejected",
+            ));
         }
         // Every artifact must already be stored with exactly this digest and size.
         for a in &r.artifacts {
-            let ok = proto::sha_ok(&a.sha256) && read_blob(&self.home, &a.sha256).map(|b| b.len() as u64 == a.size).unwrap_or(false);
+            let ok = proto::sha_ok(&a.sha256)
+                && read_blob(&self.home, &a.sha256)
+                    .map(|b| b.len() as u64 == a.size)
+                    .unwrap_or(false);
             if !ok {
-                return Ok(err(400, &format!("artifact {} is missing or does not match its digest", a.name)));
+                return Ok(err(
+                    400,
+                    &format!(
+                        "artifact {} is missing or does not match its digest",
+                        a.name
+                    ),
+                ));
             }
         }
-        let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+        let tx =
+            rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
         if j["state"] == "Stalled" {
             // The result can arrive before the next heartbeat: the runner is back either way.
-            event(&tx, job, "runner_reconnected", Some(r.fence_token), Some(&c.id), json!({ "runner_status": "delivered result" }))?;
+            event(
+                &tx,
+                job,
+                "runner_reconnected",
+                Some(r.fence_token),
+                Some(&c.id),
+                json!({ "runner_status": "delivered result" }),
+            )?;
         }
         tx.execute(
             "UPDATE runner_jobs SET state = 'Completed', result = ?1, result_sha256 = ?2, result_receipt = ?3, finished_at = ?4, updated_at = ?4
              WHERE id = ?5 AND fence_token = ?6 AND state IN ('Leased','Stalled')",
             params![String::from_utf8_lossy(body), sha256_hex(body), c.receipt.to_string(), now_ms(), job, r.fence_token],
         )?;
-        event(&tx, job, "result", Some(r.fence_token), Some(&c.id), json!({
-            "status": r.status, "exit_code": r.exit_code, "duration_ms": r.duration_ms, "tests": r.tests,
-            "diagnostics": r.diagnostics.len(), "artifacts": r.artifacts, "result_sha256": sha256_hex(body), "receipt": c.receipt,
-        }))?;
+        event(
+            &tx,
+            job,
+            "result",
+            Some(r.fence_token),
+            Some(&c.id),
+            json!({
+                "status": r.status, "exit_code": r.exit_code, "duration_ms": r.duration_ms, "tests": r.tests,
+                "diagnostics": r.diagnostics.len(), "artifacts": r.artifacts, "result_sha256": sha256_hex(body), "receipt": c.receipt,
+            }),
+        )?;
         tx.commit()?;
         Ok(reply(200, json!({ "accepted": true })))
     }
@@ -642,15 +997,27 @@ impl Server {
             ("POST", "/v1/poll") => self.poll(&c, body),
             ("GET", p) if p.starts_with("/v1/blobs/") => self.get_blob(&conn, &c, path),
             ("PUT", p) if p.starts_with("/v1/blobs/") => self.put_blob(&conn, &c, path, body),
-            ("POST", p) if p.starts_with("/v1/jobs/") && p.ends_with("/events") => {
-                self.job_events(&conn, &c, p.trim_start_matches("/v1/jobs/").trim_end_matches("/events"), body)
-            }
-            ("POST", p) if p.starts_with("/v1/jobs/") && p.ends_with("/accept") => {
-                self.accept(&conn, &c, p.trim_start_matches("/v1/jobs/").trim_end_matches("/accept"), body)
-            }
-            ("POST", p) if p.starts_with("/v1/jobs/") && p.ends_with("/result") => {
-                self.result(&conn, &c, p.trim_start_matches("/v1/jobs/").trim_end_matches("/result"), body)
-            }
+            ("POST", p) if p.starts_with("/v1/jobs/") && p.ends_with("/events") => self.job_events(
+                &conn,
+                &c,
+                p.trim_start_matches("/v1/jobs/")
+                    .trim_end_matches("/events"),
+                body,
+            ),
+            ("POST", p) if p.starts_with("/v1/jobs/") && p.ends_with("/accept") => self.accept(
+                &conn,
+                &c,
+                p.trim_start_matches("/v1/jobs/")
+                    .trim_end_matches("/accept"),
+                body,
+            ),
+            ("POST", p) if p.starts_with("/v1/jobs/") && p.ends_with("/result") => self.result(
+                &conn,
+                &c,
+                p.trim_start_matches("/v1/jobs/")
+                    .trim_end_matches("/result"),
+                body,
+            ),
             _ => Ok(err(404, "no route")),
         };
         res.unwrap_or_else(|e| err(500, &format!("{e:#}")))
@@ -659,32 +1026,64 @@ impl Server {
     fn serve_conn(&self, mut s: TcpStream) {
         let _ = s.set_read_timeout(Some(Duration::from_secs(60)));
         let Ok((method, path, h, body)) = read_request(&mut s, self.max_body) else {
-            let _ = write_response(&mut s, 413, &[], b"{\"error\":\"bad or oversized request\"}");
+            let _ = write_response(
+                &mut s,
+                413,
+                &[],
+                b"{\"error\":\"bad or oversized request\"}",
+            );
             return;
         };
         let r = self.handle(&method, &path, &h, &body);
         let nonce = header(&h, "X-Orbd-Nonce").unwrap_or("");
-        let sig = proto::sign_hex(&self.key, &proto::response_message(nonce, r.status, &r.body));
-        let _ = write_response(&mut s, r.status, &[("Content-Type".into(), "application/json".into()), ("X-Orbd-Host-Signature".into(), sig)], &r.body);
+        let sig = proto::sign_hex(
+            &self.key,
+            &proto::response_message(nonce, r.status, &r.body),
+        );
+        let _ = write_response(
+            &mut s,
+            r.status,
+            &[
+                ("Content-Type".into(), "application/json".into()),
+                ("X-Orbd-Host-Signature".into(), sig),
+            ],
+            &r.body,
+        );
     }
 }
 
 /// Run the runner service. `bind` must be a private address.
 pub fn runnerd(home: &Path, bind: &str) -> Result<()> {
     let addr: std::net::SocketAddr = bind.parse().context("bind must be IP:PORT")?;
-    if !(addr.ip().is_loopback() || is_private(&addr.ip())) && std::env::var("ORBD_ALLOW_PUBLIC_BIND").as_deref() != Ok("1") {
-        bail!("refusing to bind the runner service to a public address ({bind}); use loopback or a private network");
+    if !(addr.ip().is_loopback() || is_private(&addr.ip()))
+        && std::env::var("ORBD_ALLOW_PUBLIC_BIND").as_deref() != Ok("1")
+    {
+        bail!(
+            "refusing to bind the runner service to a public address ({bind}); use loopback or a private network"
+        );
     }
     let key = host_key(home)?;
     let listener = TcpListener::bind(addr)?;
-    eprintln!("orbd runnerd listening on http://{} (host key fingerprint {})", listener.local_addr()?, proto::fingerprint(&proto::public_hex(&key)));
-    let srv = Arc::new(Server { home: home.to_path_buf(), key, max_body: (Limits::default().max_source_bytes as usize).max(Limits::default().max_artifact_bytes as usize) + (1 << 20) });
+    eprintln!(
+        "orbd runnerd listening on http://{} (host key fingerprint {})",
+        listener.local_addr()?,
+        proto::fingerprint(&proto::public_hex(&key))
+    );
+    let srv = Arc::new(Server {
+        home: home.to_path_buf(),
+        key,
+        max_body: (Limits::default().max_source_bytes as usize)
+            .max(Limits::default().max_artifact_bytes as usize)
+            + (1 << 20),
+    });
     let m = srv.clone();
-    std::thread::spawn(move || loop {
-        if let Err(e) = hconn(&m.home).and_then(|c| maintain(&c)) {
-            eprintln!("runnerd: maintain: {e:#}");
+    std::thread::spawn(move || {
+        loop {
+            if let Err(e) = hconn(&m.home).and_then(|c| maintain(&c)) {
+                eprintln!("runnerd: maintain: {e:#}");
+            }
+            std::thread::sleep(Duration::from_secs(2));
         }
-        std::thread::sleep(Duration::from_secs(2));
     });
     for s in listener.incoming() {
         let Ok(s) = s else { continue };
@@ -700,7 +1099,9 @@ pub fn is_private_ip(ip: &std::net::IpAddr) -> bool {
 
 fn is_private(ip: &std::net::IpAddr) -> bool {
     match ip {
-        std::net::IpAddr::V4(v) => v.is_private() || v.octets()[0] == 100 && (64..128).contains(&v.octets()[1]), // RFC1918 + CGNAT (Tailscale)
+        std::net::IpAddr::V4(v) => {
+            v.is_private() || v.octets()[0] == 100 && (64..128).contains(&v.octets()[1])
+        } // RFC1918 + CGNAT (Tailscale)
         std::net::IpAddr::V6(v) => (v.segments()[0] & 0xfe00) == 0xfc00, // ULA
     }
 }
@@ -725,11 +1126,15 @@ pub fn export_orb_source(h: &Host, orb: &str, key: &str, max_bytes: u64) -> Resu
         let t = crate::tasks::get(&oc, tid)?.context("export task vanished")?;
         match t.state.as_str() {
             "Completed" if t.artifacts_promoted == 1 => {
-                let arts: Vec<crate::spool::ArtifactRef> = serde_json::from_str(t.artifacts.as_deref().unwrap_or("[]"))?;
+                let arts: Vec<crate::spool::ArtifactRef> =
+                    serde_json::from_str(t.artifacts.as_deref().unwrap_or("[]"))?;
                 let dir = h.orb_paths(&rec).artifacts().join(tid.to_string());
                 let digest = |n: &str| arts.iter().find(|a| a.name == n).map(|a| a.sha256.clone());
-                let result: Value = serde_json::from_slice(&std::fs::read(dir.join("result.json"))?)?;
-                if digest("result.json") != Some(sha256_hex(&std::fs::read(dir.join("result.json"))?)) {
+                let result: Value =
+                    serde_json::from_slice(&std::fs::read(dir.join("result.json"))?)?;
+                if digest("result.json")
+                    != Some(sha256_hex(&std::fs::read(dir.join("result.json"))?))
+                {
                     bail!("export result does not match its receipt");
                 }
                 if result["is_error"].as_bool().unwrap_or(true) {
@@ -737,14 +1142,23 @@ pub fn export_orb_source(h: &Host, orb: &str, key: &str, max_bytes: u64) -> Resu
                 }
                 let tar = std::fs::read(dir.join("source.tar"))?;
                 let sha = sha256_hex(&tar);
-                if Some(sha.clone()) != digest("source.tar") || result["data"]["sha256"] != sha.as_str() {
+                if Some(sha.clone()) != digest("source.tar")
+                    || result["data"]["sha256"] != sha.as_str()
+                {
                     bail!("source bundle does not match its receipt digest");
                 }
                 put_blob(&h.conn, &h.home, &tar, &format!("orb {orb} task {tid}"))?;
-                return Ok(SourceRef { sha256: sha, size: tar.len() as u64, identity: result["data"]["identity"].clone() });
+                return Ok(SourceRef {
+                    sha256: sha,
+                    size: tar.len() as u64,
+                    identity: result["data"]["identity"].clone(),
+                });
             }
             "Completed" | "Pending" | "Claimed" | "Dispatched" | "Running" => {}
-            other => bail!("source export ended {other}: {}", t.result.unwrap_or_default()),
+            other => bail!(
+                "source export ended {other}: {}",
+                t.result.unwrap_or_default()
+            ),
         }
         if now_ms() > until {
             bail!("source export timed out");
@@ -760,12 +1174,23 @@ pub fn export_orb_source(h: &Host, orb: &str, key: &str, max_bytes: u64) -> Resu
 /// cut and new ones refused (a controllable network partition).
 pub fn relay(listen: &str, to: &str, pause_file: Option<&Path>) -> Result<()> {
     let addr: std::net::SocketAddr = listen.parse().context("listen must be IP:PORT")?;
-    if !(addr.ip().is_loopback() || is_private(&addr.ip())) && std::env::var("ORBD_ALLOW_PUBLIC_BIND").as_deref() != Ok("1") {
-        bail!("refusing to relay on a public address ({listen}); use loopback or a private network");
+    if !(addr.ip().is_loopback() || is_private(&addr.ip()))
+        && std::env::var("ORBD_ALLOW_PUBLIC_BIND").as_deref() != Ok("1")
+    {
+        bail!(
+            "refusing to relay on a public address ({listen}); use loopback or a private network"
+        );
     }
     let listener = TcpListener::bind(addr)?;
-    eprintln!("orbd relay {} -> {to}{}", listener.local_addr()?, pause_file.map(|p| format!(" (paused while {} exists)", p.display())).unwrap_or_default());
-    let conns: Arc<std::sync::Mutex<Vec<TcpStream>>> = Arc::default();
+    eprintln!(
+        "orbd relay {} -> {to}{}",
+        listener.local_addr()?,
+        pause_file
+            .map(|p| format!(" (paused while {} exists)", p.display()))
+            .unwrap_or_default()
+    );
+    let conns: Arc<Mutex<std::collections::HashMap<u64, (TcpStream, TcpStream)>>> = Arc::default();
+    let next_id = std::sync::atomic::AtomicU64::new(1);
     let paused = |p: Option<&Path>| p.is_some_and(|p| p.exists());
     if let Some(pf) = pause_file.map(Path::to_path_buf) {
         let conns = conns.clone();
@@ -775,8 +1200,9 @@ pub fn relay(listen: &str, to: &str, pause_file: Option<&Path>) -> Result<()> {
                 let now = pf.exists();
                 if now && !was {
                     eprintln!("orbd relay: paused (partition)");
-                    for c in conns.lock().unwrap().drain(..) {
+                    for (_, (c, u)) in conns.lock().unwrap().drain() {
                         let _ = c.shutdown(std::net::Shutdown::Both);
+                        let _ = u.shutdown(std::net::Shutdown::Both);
                     }
                 }
                 if !now && was {
@@ -792,17 +1218,36 @@ pub fn relay(listen: &str, to: &str, pause_file: Option<&Path>) -> Result<()> {
             let _ = c.shutdown(std::net::Shutdown::Both);
             continue;
         }
-        let Ok(u) = TcpStream::connect(to) else { continue };
-        conns.lock().unwrap().extend([c.try_clone()?, u.try_clone()?]);
+        let Ok(u) = TcpStream::connect(to) else {
+            continue;
+        };
+        let conn_id = next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        conns
+            .lock()
+            .unwrap()
+            .insert(conn_id, (c.try_clone()?, u.try_clone()?));
+        let remaining = Arc::new(std::sync::atomic::AtomicU8::new(2));
         let (mut c1, mut u1) = (c.try_clone()?, u.try_clone()?);
+        let conns1 = conns.clone();
+        let rem1 = remaining.clone();
         std::thread::spawn(move || {
             let _ = std::io::copy(&mut c1, &mut u1);
             let _ = u1.shutdown(std::net::Shutdown::Write);
+            let _ = c1.shutdown(std::net::Shutdown::Read);
+            if rem1.fetch_sub(1, std::sync::atomic::Ordering::AcqRel) == 1 {
+                conns1.lock().unwrap().remove(&conn_id);
+            }
         });
         let (mut u2, mut c2) = (u, c);
+        let conns2 = conns.clone();
+        let rem2 = remaining;
         std::thread::spawn(move || {
             let _ = std::io::copy(&mut u2, &mut c2);
             let _ = c2.shutdown(std::net::Shutdown::Write);
+            let _ = u2.shutdown(std::net::Shutdown::Read);
+            if rem2.fetch_sub(1, std::sync::atomic::Ordering::AcqRel) == 1 {
+                conns2.lock().unwrap().remove(&conn_id);
+            }
         });
     }
     Ok(())
@@ -814,7 +1259,14 @@ mod tests {
 
     #[test]
     fn refuses_public_binds() {
-        for (a, ok) in [("127.0.0.1", true), ("10.1.2.3", true), ("192.168.1.5", true), ("100.101.1.2", true), ("8.8.8.8", false), ("0.0.0.0", false)] {
+        for (a, ok) in [
+            ("127.0.0.1", true),
+            ("10.1.2.3", true),
+            ("192.168.1.5", true),
+            ("100.101.1.2", true),
+            ("8.8.8.8", false),
+            ("0.0.0.0", false),
+        ] {
             let ip: std::net::IpAddr = a.parse().unwrap();
             assert_eq!(ip.is_loopback() || is_private(&ip), ok, "{a}");
         }

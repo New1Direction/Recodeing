@@ -1,5 +1,5 @@
 //! Process identity and supervision primitives.
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use std::fs::{File, OpenOptions};
 use std::os::fd::AsRawFd;
 #[cfg(target_os = "linux")]
@@ -28,15 +28,8 @@ pub fn start_time(pid: i32) -> Option<u64> {
     }
     let mut bsd: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-    let ret = unsafe {
-        libc::proc_pidinfo(
-            pid,
-            libc::PROC_PIDTBSDINFO,
-            0,
-            (&raw mut bsd).cast(),
-            size,
-        )
-    };
+    let ret =
+        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut bsd).cast(), size) };
     if ret != size || bsd.pbi_status == libc::SZOMB {
         return None;
     }
@@ -60,12 +53,18 @@ fn stat_fields(pid: i32) -> Option<Vec<String>> {
 #[cfg(target_os = "linux")]
 pub fn session_members(sid: i32) -> Vec<i32> {
     let mut out = vec![];
-    let Ok(rd) = std::fs::read_dir("/proc") else { return out };
+    let Ok(rd) = std::fs::read_dir("/proc") else {
+        return out;
+    };
     for e in rd.flatten() {
-        let Ok(pid) = e.file_name().to_string_lossy().parse::<i32>() else { continue };
+        let Ok(pid) = e.file_name().to_string_lossy().parse::<i32>() else {
+            continue;
+        };
         if let Some(f) = stat_fields(pid) {
             // f[0]=state, f[3]=session
-            if f.first().map(String::as_str) != Some("Z") && f.get(3).and_then(|x| x.parse().ok()) == Some(sid) {
+            if f.first().map(String::as_str) != Some("Z")
+                && f.get(3).and_then(|x| x.parse().ok()) == Some(sid)
+            {
                 out.push(pid);
             }
         }
@@ -86,8 +85,10 @@ pub fn session_members(sid: i32) -> Vec<i32> {
     let mut pids: Vec<libc::pid_t>;
     let actual_count = loop {
         pids = vec![0 as libc::pid_t; cap];
-        let buf_bytes = (pids.len().saturating_mul(std::mem::size_of::<libc::pid_t>()))
-            .min(libc::c_int::MAX as usize) as libc::c_int;
+        let buf_bytes = (pids
+            .len()
+            .saturating_mul(std::mem::size_of::<libc::pid_t>()))
+        .min(libc::c_int::MAX as usize) as libc::c_int;
         let ret = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), buf_bytes) };
         if ret <= 0 {
             return vec![];
@@ -109,13 +110,7 @@ pub fn session_members(sid: i32) -> Vec<i32> {
         }
         let mut bsd: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
         let ret = unsafe {
-            libc::proc_pidinfo(
-                pid,
-                libc::PROC_PIDTBSDINFO,
-                0,
-                (&raw mut bsd).cast(),
-                size,
-            )
+            libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut bsd).cast(), size)
         };
         if ret == size && bsd.pbi_status != libc::SZOMB {
             out.push(pid);
@@ -186,7 +181,12 @@ pub fn reap_any() {
 
 /// Exclusive non-blocking flock. Ok(Some(file)) = we hold it; Ok(None) = held elsewhere.
 pub fn try_flock(path: &Path) -> Result<Option<File>> {
-    let f = OpenOptions::new().create(true).read(true).write(true).truncate(false).open(path)?;
+    let f = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(path)?;
     let r = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
     if r == 0 {
         return Ok(Some(f));
@@ -207,7 +207,12 @@ pub fn flock_held(path: &Path) -> Result<bool> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(e.into()),
     };
-    let identity = format!("{:02x}:{:02x}:{}", libc::major(metadata.dev()), libc::minor(metadata.dev()), metadata.ino());
+    let identity = format!(
+        "{:02x}:{:02x}:{}",
+        libc::major(metadata.dev()),
+        libc::minor(metadata.dev()),
+        metadata.ino()
+    );
     Ok(lock_list_holds(|| File::open("/proc/locks"), &identity)?)
 }
 
@@ -227,7 +232,10 @@ const PROC_LOCKS_PASSES: usize = 3;
 /// missed (never invented). A list read in one call is trusted; one that took several calls is
 /// read again, up to `PROC_LOCKS_PASSES` times, before the answer is "not held".
 #[cfg(any(target_os = "linux", test))]
-fn lock_list_holds<R: std::io::Read>(mut open: impl FnMut() -> std::io::Result<R>, identity: &str) -> std::io::Result<bool> {
+fn lock_list_holds<R: std::io::Read>(
+    mut open: impl FnMut() -> std::io::Result<R>,
+    identity: &str,
+) -> std::io::Result<bool> {
     for _ in 0..PROC_LOCKS_PASSES {
         let (text, calls) = read_lock_list(open()?)?;
         if text.lines().any(|line| is_flock_on(line, identity)) {
@@ -299,7 +307,10 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        std::env::temp_dir().join(format!("orbd-procs-{tag}-{}-{nanos}.lock", std::process::id()))
+        std::env::temp_dir().join(format!(
+            "orbd-procs-{tag}-{}-{nanos}.lock",
+            std::process::id()
+        ))
     }
 
     /// /proc/locks as the kernel serves it: each read() call is one consistent look at the list,
@@ -330,7 +341,9 @@ mod tests {
                 let room = out.len() - n;
                 let mut chunk: Vec<u8> = Vec::new();
                 while let Some(record) = kernel.list.get(self.index) {
-                    if !chunk.is_empty() && (chunk.len() >= room || chunk.len() + record.len() > kernel.page) {
+                    if !chunk.is_empty()
+                        && (chunk.len() >= room || chunk.len() + record.len() > kernel.page)
+                    {
                         break;
                     }
                     chunk.extend_from_slice(record.as_bytes());
@@ -354,14 +367,30 @@ mod tests {
     const LATER: &str = "3: FLOCK  ADVISORY  WRITE 4103 08:01:3003 0 EOF\n";
     const OUR_IDENTITY: &str = "08:01:2002";
 
-    fn kernel(list: Vec<&'static str>, page: usize, drop_first_after_read: Option<usize>) -> std::rc::Rc<std::cell::RefCell<KernelLocks>> {
-        std::rc::Rc::new(std::cell::RefCell::new(KernelLocks { list, page, reads: 0, drop_first_after_read, opens: 0 }))
+    fn kernel(
+        list: Vec<&'static str>,
+        page: usize,
+        drop_first_after_read: Option<usize>,
+    ) -> std::rc::Rc<std::cell::RefCell<KernelLocks>> {
+        std::rc::Rc::new(std::cell::RefCell::new(KernelLocks {
+            list,
+            page,
+            reads: 0,
+            drop_first_after_read,
+            opens: 0,
+        }))
     }
 
-    fn opener(kernel: &std::rc::Rc<std::cell::RefCell<KernelLocks>>) -> impl FnMut() -> std::io::Result<ProcLocksFile> + '_ {
+    fn opener(
+        kernel: &std::rc::Rc<std::cell::RefCell<KernelLocks>>,
+    ) -> impl FnMut() -> std::io::Result<ProcLocksFile> + '_ {
         move || {
             kernel.borrow_mut().opens += 1;
-            Ok(ProcLocksFile { kernel: kernel.clone(), index: 0, pending: Vec::new() })
+            Ok(ProcLocksFile {
+                kernel: kernel.clone(),
+                index: 0,
+                pending: Vec::new(),
+            })
         }
     }
 
@@ -386,7 +415,11 @@ mod tests {
     fn a_lock_that_is_not_held_costs_one_read_or_a_few_bounded_ones() {
         let short = kernel(vec![OTHER, LATER], 4096, None);
         assert!(!lock_list_holds(opener(&short), OUR_IDENTITY).unwrap());
-        assert_eq!(short.borrow().opens, 1, "a list read in one call is trusted");
+        assert_eq!(
+            short.borrow().opens,
+            1,
+            "a list read in one call is trusted"
+        );
 
         let long = kernel(vec![OTHER, LATER], OTHER.len(), None);
         assert!(!lock_list_holds(opener(&long), OUR_IDENTITY).unwrap());
@@ -395,8 +428,14 @@ mod tests {
 
     #[test]
     fn a_blocked_waiter_is_not_a_held_lock() {
-        assert!(!is_flock_on("2: -> FLOCK  ADVISORY  WRITE 4102 08:01:2002 0 EOF", OUR_IDENTITY));
-        assert!(!is_flock_on("2: POSIX  ADVISORY  WRITE 4102 08:01:2002 0 EOF", OUR_IDENTITY));
+        assert!(!is_flock_on(
+            "2: -> FLOCK  ADVISORY  WRITE 4102 08:01:2002 0 EOF",
+            OUR_IDENTITY
+        ));
+        assert!(!is_flock_on(
+            "2: POSIX  ADVISORY  WRITE 4102 08:01:2002 0 EOF",
+            OUR_IDENTITY
+        ));
         assert!(is_flock_on(OURS.trim_end(), OUR_IDENTITY));
     }
 
@@ -408,11 +447,20 @@ mod tests {
         // Same-process lock + read-only 0o444 file + release on drop.
         {
             let lock = try_flock(&path).unwrap().expect("initial lock succeeds");
-            assert!(try_flock(&path).unwrap().is_none(), "competing try_flock must fail");
-            assert!(flock_held(&path).unwrap(), "same-process flock must be observed");
+            assert!(
+                try_flock(&path).unwrap().is_none(),
+                "competing try_flock must fail"
+            );
+            assert!(
+                flock_held(&path).unwrap(),
+                "same-process flock must be observed"
+            );
 
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
-            assert!(flock_held(&path).unwrap(), "flock_held must work on 0o444 read-only file");
+            assert!(
+                flock_held(&path).unwrap(),
+                "flock_held must work on 0o444 read-only file"
+            );
             drop(lock);
         }
         // Sibling unit tests running in parallel may briefly hold a duplicated fd across
@@ -421,7 +469,10 @@ mod tests {
         while flock_held(&path).unwrap() && std::time::Instant::now() < release_until {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert!(!flock_held(&path).unwrap(), "lock must be released after drop");
+        assert!(
+            !flock_held(&path).unwrap(),
+            "lock must be released after drop"
+        );
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
 
         // Cross-process lock via python3 or flock-holding child (pure POSIX python/sh? No, use a child running a tiny python3 script or `flock`? Wait: stock macOS has no `flock` CLI, python3 is in /usr/bin/python3!).
@@ -436,12 +487,21 @@ mod tests {
         let n = std::io::Read::read(child.stdout.as_mut().unwrap(), &mut buf).unwrap();
         assert!(std::str::from_utf8(&buf[..n]).unwrap().contains("locked"));
 
-        assert!(flock_held(&path).unwrap(), "cross-process flock must be observed");
-        assert!(try_flock(&path).unwrap().is_none(), "try_flock must see cross-process lock");
+        assert!(
+            flock_held(&path).unwrap(),
+            "cross-process flock must be observed"
+        );
+        assert!(
+            try_flock(&path).unwrap().is_none(),
+            "try_flock must see cross-process lock"
+        );
 
         let _ = child.kill();
         let _ = child.wait();
-        assert!(!flock_held(&path).unwrap(), "lock must be released after child exits");
+        assert!(
+            !flock_held(&path).unwrap(),
+            "lock must be released after child exits"
+        );
         let _ = std::fs::remove_file(&path);
     }
 
@@ -456,7 +516,10 @@ mod tests {
 
         let _ = child.kill();
         let _ = child.wait();
-        assert!(start_time(pid).is_none(), "reaped child must have no start_time");
+        assert!(
+            start_time(pid).is_none(),
+            "reaped child must have no start_time"
+        );
         assert!(!is_same_process(pid, started));
     }
 
@@ -485,12 +548,21 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
-        assert!(members.contains(&sid), "session_members must include leader {sid}: {members:?}");
+        assert!(
+            members.contains(&sid),
+            "session_members must include leader {sid}: {members:?}"
+        );
 
         let survivors = terminate_session(sid, 500);
-        assert!(survivors.is_empty(), "terminate_session left survivors: {survivors:?}");
+        assert!(
+            survivors.is_empty(),
+            "terminate_session left survivors: {survivors:?}"
+        );
         // Even before calling leader.wait() (zombie state), session_members must be empty.
-        assert!(session_members(sid).is_empty(), "zombies must not appear in session_members");
+        assert!(
+            session_members(sid).is_empty(),
+            "zombies must not appear in session_members"
+        );
         let _ = leader.wait();
     }
 }

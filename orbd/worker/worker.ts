@@ -10,27 +10,36 @@ import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
   appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync,
-  readFileSync, renameSync, statSync, writeFileSync,
+  readFileSync, renameSync, statSync, watch, writeFileSync,
 } from "node:fs";
 
 const SPOOL = process.env.SPOOL ?? "/spool";
-const POLL_MS = Number(process.env.WORKER_POLL_MS ?? 100);
+const POLL_MS = Number(process.env.WORKER_POLL_MS ?? 1000);
+const HEARTBEAT_MS = Number(process.env.WORKER_HEARTBEAT_MS ?? 1000);
+const HEARTBEAT_PATH = existsSync("/run/orb") ? "/run/orb/heartbeat.json" : `${SPOOL}/worker/heartbeat.json`;
+const USE_HEARTBEAT_FSYNC = !HEARTBEAT_PATH.startsWith("/run/orb");
 const BOOT = randomBytes(8).toString("hex");
 const JOB_TS = new URL("./job.ts", import.meta.url).pathname;
 let busy: string | null = null;
+let wakeInbox: (() => void) | null = null;
 
-function atomicWrite(path: string, data: string) {
+function atomicWrite(path: string, data: string, sync = true) {
   const tmp = `${path.substring(0, path.lastIndexOf("/"))}/.tmp-${randomBytes(6).toString("hex")}`;
   writeFileSync(tmp, data);
-  const fd = openSync(tmp, "r");
-  fsyncSync(fd);
-  closeSync(fd);
+  if (sync) {
+    const fd = openSync(tmp, "r");
+    fsyncSync(fd);
+    closeSync(fd);
+  }
   renameSync(tmp, path);
 }
 
 function heartbeat() {
-  atomicWrite(`${SPOOL}/worker/heartbeat.json`,
-    JSON.stringify({ boot_id: BOOT, at: Date.now(), pid: process.pid, busy }));
+  atomicWrite(
+    HEARTBEAT_PATH,
+    JSON.stringify({ boot_id: BOOT, at: Date.now(), pid: process.pid, busy }),
+    USE_HEARTBEAT_FSYNC,
+  );
 }
 
 function log(msg: string) {
@@ -144,18 +153,40 @@ async function run(file: string) {
 
 mkdirSync(`${SPOOL}/worker`, { recursive: true });
 heartbeat();
-setInterval(heartbeat, 250);
+setInterval(heartbeat, HEARTBEAT_MS);
 log(`boot pid=${process.pid}`);
 appendFileSync(`${SPOOL}/worker/boots.log`, `${BOOT} ${Date.now()}\n`);
+
+try {
+  watch(`${SPOOL}/inbox`, () => {
+    const wake = wakeInbox;
+    wakeInbox = null;
+    if (wake) wake();
+  });
+} catch {}
+
+function waitInboxOrTimeout(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      if (wakeInbox === done) wakeInbox = null;
+      resolve();
+    }, ms);
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    wakeInbox = done;
+  });
+}
 
 while (true) {
   // Operator hold: keep heartbeating but take no new jobs.
   if (existsSync(`${SPOOL}/worker/hold`)) {
-    await Bun.sleep(POLL_MS);
+    await waitInboxOrTimeout(POLL_MS);
     continue;
   }
   const files = readdirSync(`${SPOOL}/inbox`).filter((f) => /^\d+-\d+\.json$/.test(f))
     .sort((a, b) => Number(a.split("-")[0]) - Number(b.split("-")[0]));
   if (files.length > 0) await run(files[0]);
-  else await Bun.sleep(POLL_MS);
+  else await waitInboxOrTimeout(POLL_MS);
 }

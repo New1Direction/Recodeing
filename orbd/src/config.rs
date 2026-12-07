@@ -1,5 +1,5 @@
 //! Project configuration: `.agents/orbd.toml` in the project repository.
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -24,7 +24,10 @@ pub struct Hooks {
 
 impl Default for Hooks {
     fn default() -> Self {
-        Self { setup: HookCfg::setup_default(), resume: HookCfg::resume_default() }
+        Self {
+            setup: HookCfg::setup_default(),
+            resume: HookCfg::resume_default(),
+        }
     }
 }
 
@@ -39,11 +42,23 @@ pub struct HookCfg {
 
 impl HookCfg {
     // Amp stops setup after 20 minutes; resume should be short.
-    fn setup_default() -> Self { Self { timeout_secs: 1200.0, required: true } }
-    fn resume_default() -> Self { Self { timeout_secs: 60.0, required: true } }
+    fn setup_default() -> Self {
+        Self {
+            timeout_secs: 1200.0,
+            required: true,
+        }
+    }
+    fn resume_default() -> Self {
+        Self {
+            timeout_secs: 60.0,
+            required: true,
+        }
+    }
 }
 
-fn yes() -> bool { true }
+fn yes() -> bool {
+    true
+}
 
 #[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
@@ -82,21 +97,38 @@ pub struct ServiceSpec {
     pub stop_grace_ms: u64,
 }
 
-fn default_max_restarts() -> u32 { 5 }
-fn default_startup() -> f64 { 30.0 }
-fn default_interval() -> u64 { 1000 }
-fn default_threshold() -> u32 { 3 }
-fn default_grace() -> u64 { 3000 }
+fn default_max_restarts() -> u32 {
+    5
+}
+fn default_startup() -> f64 {
+    30.0
+}
+fn default_interval() -> u64 {
+    1000
+}
+fn default_threshold() -> u32 {
+    3
+}
+fn default_grace() -> u64 {
+    3000
+}
 
 pub const RESERVED_ENV: &[&str] = &["PORT", "ORB_ID", "ORB_SERVICE", "ORB_ACTIVATION_EPOCH"];
 
 pub fn validate_service_name(name: &str) -> Result<()> {
     let ok = !name.is_empty()
         && name.len() <= 32
-        && name.chars().next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        && name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
     if !ok {
-        bail!("invalid service name {name:?}: lowercase letters, digits, hyphens; start alphanumeric; max 32");
+        bail!(
+            "invalid service name {name:?}: lowercase letters, digits, hyphens; start alphanumeric; max 32"
+        );
     }
     Ok(())
 }
@@ -130,13 +162,15 @@ impl Config {
                 }
             }
             if let Some(h) = &s.health
-                && !h.starts_with('/') {
-                    bail!("service {name}: health must be a path starting with /");
-                }
+                && !h.starts_with('/')
+            {
+                bail!("service {name}: health must be a path starting with /");
+            }
             if let Some(cwd) = &s.cwd
-                && (Path::new(cwd).is_absolute() || cwd.split('/').any(|c| c == "..")) {
-                    bail!("service {name}: cwd must be relative to the project root");
-                }
+                && (Path::new(cwd).is_absolute() || cwd.split('/').any(|c| c == ".."))
+            {
+                bail!("service {name}: cwd must be relative to the project root");
+            }
         }
         for h in [&self.hooks.setup, &self.hooks.resume] {
             if h.timeout_secs.is_nan() || h.timeout_secs <= 0.0 {
@@ -182,7 +216,10 @@ mod tests {
             "[services.web]\ncommand='x'\nbogus=1",
         ] {
             let parsed: Result<Config> = toml::from_str(bad).map_err(Into::into);
-            assert!(parsed.and_then(|c| c.validate()).is_err(), "accepted: {bad}");
+            assert!(
+                parsed.and_then(|c| c.validate()).is_err(),
+                "accepted: {bad}"
+            );
         }
     }
 }

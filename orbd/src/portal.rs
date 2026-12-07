@@ -13,7 +13,7 @@
 //! Amp portal ensures its service.
 use crate::host::{Host, OrbRec};
 use crate::util::now_ms;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -38,25 +38,48 @@ pub fn route(host_header: &str, target: &str) -> Option<Route> {
     let host = host_header.split(':').next().unwrap_or("");
     let first = host.split('.').next().unwrap_or("");
     if let Some((service, orb)) = first.split_once("--")
-        && !service.is_empty() && !orb.is_empty() {
-            return Some(Route { orb: orb.into(), service: service.into(), path: target.into(), prefix: None });
-        }
+        && !service.is_empty()
+        && !orb.is_empty()
+    {
+        return Some(Route {
+            orb: orb.into(),
+            service: service.into(),
+            path: target.into(),
+            prefix: None,
+        });
+    }
     let rest = target.strip_prefix("/orbs/")?;
     let mut it = rest.splitn(3, '/');
     let orb = it.next().filter(|s| !s.is_empty())?;
     let service = it.next().filter(|s| !s.is_empty())?.split('?').next()?;
     let tail = it.next().unwrap_or("");
-    let query = target.split_once('?').map(|(_, q)| format!("?{q}")).unwrap_or_default();
+    let query = target
+        .split_once('?')
+        .map(|(_, q)| format!("?{q}"))
+        .unwrap_or_default();
     let path = if tail.is_empty() {
-        if query.is_empty() { "/".to_string() } else { format!("/{query}") }
+        if query.is_empty() {
+            "/".to_string()
+        } else {
+            format!("/{query}")
+        }
     } else {
         format!("/{tail}")
     };
-    Some(Route { orb: orb.into(), service: service.into(), path, prefix: Some(format!("/orbs/{orb}/{service}")) })
+    Some(Route {
+        orb: orb.into(),
+        service: service.into(),
+        path,
+        prefix: Some(format!("/orbs/{orb}/{service}")),
+    })
 }
 
 fn ct_eq(a: &str, b: &str) -> bool {
-    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
 }
 
 struct Head {
@@ -68,7 +91,10 @@ struct Head {
 
 impl Head {
     fn get(&self, name: &str) -> Option<&str> {
-        self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
     }
 }
 
@@ -76,7 +102,11 @@ fn parse_head(buf: &[u8]) -> Option<Head> {
     let text = std::str::from_utf8(buf).ok()?;
     let mut lines = text.split("\r\n");
     let mut first = lines.next()?.split(' ');
-    let (method, target, version) = (first.next()?.to_string(), first.next()?.to_string(), first.next()?.to_string());
+    let (method, target, version) = (
+        first.next()?.to_string(),
+        first.next()?.to_string(),
+        first.next()?.to_string(),
+    );
     let mut headers = vec![];
     for l in lines {
         if l.is_empty() {
@@ -85,11 +115,19 @@ fn parse_head(buf: &[u8]) -> Option<Head> {
         let (k, v) = l.split_once(':')?;
         headers.push((k.trim().to_string(), v.trim().to_string()));
     }
-    Some(Head { method, target, version, headers })
+    Some(Head {
+        method,
+        target,
+        version,
+        headers,
+    })
 }
 
 fn respond(s: &mut TcpStream, code: u16, reason: &str, extra: &[(&str, String)], body: &str) {
-    let mut out = format!("HTTP/1.1 {code} {reason}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n", body.len());
+    let mut out = format!(
+        "HTTP/1.1 {code} {reason}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n",
+        body.len()
+    );
     for (k, v) in extra {
         out.push_str(&format!("{k}: {v}\r\n"));
     }
@@ -104,7 +142,9 @@ fn cookie_name(orb: &str) -> String {
 
 /// Removes `orb_token=` from a request target; returns (clean target, token).
 fn take_token(target: &str) -> (String, Option<String>) {
-    let Some((path, q)) = target.split_once('?') else { return (target.into(), None) };
+    let Some((path, q)) = target.split_once('?') else {
+        return (target.into(), None);
+    };
     let mut token = None;
     let kept: Vec<&str> = q
         .split('&')
@@ -116,7 +156,11 @@ fn take_token(target: &str) -> (String, Option<String>) {
             None => true,
         })
         .collect();
-    let clean = if kept.is_empty() { path.to_string() } else { format!("{path}?{}", kept.join("&")) };
+    let clean = if kept.is_empty() {
+        path.to_string()
+    } else {
+        format!("{path}?{}", kept.join("&"))
+    };
     (clean, token)
 }
 
@@ -128,7 +172,11 @@ pub struct Portal {
 
 impl Portal {
     pub fn new(home: PathBuf) -> Arc<Self> {
-        Arc::new(Portal { home, ip_cache: Mutex::new(HashMap::new()), wake_lock: Mutex::new(()) })
+        Arc::new(Portal {
+            home,
+            ip_cache: Mutex::new(HashMap::new()),
+            wake_lock: Mutex::new(()),
+        })
     }
 
     pub fn serve(self: Arc<Self>, bind: &str) -> Result<()> {
@@ -154,15 +202,23 @@ impl Portal {
             Some(p) => p,
             None => {
                 let conn = host.orb_db(r)?;
-                let port: Option<i64> = conn.query_row("SELECT port FROM services WHERE name = ?1", [service], |row| row.get(0)).ok().flatten();
+                let port: Option<i64> = conn
+                    .query_row(
+                        "SELECT port FROM services WHERE name = ?1",
+                        [service],
+                        |row| row.get(0),
+                    )
+                    .ok()
+                    .flatten();
                 port.with_context(|| format!("orb {} has no service {service}", r.name))? as u16
             }
         };
         let mut cache = self.ip_cache.lock().unwrap();
         if let Some((ip, at)) = cache.get(&r.name)
-            && now_ms() - at < 5_000 {
-                return Ok((ip.clone(), port));
-            }
+            && now_ms() - at < 5_000
+        {
+            return Ok((ip.clone(), port));
+        }
         let ip = host.orb_ip(r)?;
         cache.insert(r.name.clone(), (ip.clone(), now_ms()));
         Ok((ip, port))
@@ -182,7 +238,13 @@ impl Portal {
                 break i + 4;
             }
             if buf.len() > MAX_HEAD {
-                respond(&mut client, 431, "Request Header Fields Too Large", &[], "header too large\n");
+                respond(
+                    &mut client,
+                    431,
+                    "Request Header Fields Too Large",
+                    &[],
+                    "header too large\n",
+                );
                 return Ok(());
             }
         };
@@ -192,12 +254,24 @@ impl Portal {
         };
         let host_header = head.get("Host").unwrap_or("").to_string();
         let Some(route) = route(&host_header, &head.target) else {
-            respond(&mut client, 404, "Not Found", &[], "no orb portal route; use <service>--<orb>.<host> or /orbs/<orb>/<service>/\n");
+            respond(
+                &mut client,
+                404,
+                "Not Found",
+                &[],
+                "no orb portal route; use <service>--<orb>.<host> or /orbs/<orb>/<service>/\n",
+            );
             return Ok(());
         };
         let host = Host::open(&self.home)?;
         let Some(rec) = host.get(&route.orb)? else {
-            respond(&mut client, 404, "Not Found", &[], &format!("no orb named {}\n", route.orb));
+            respond(
+                &mut client,
+                404,
+                "Not Found",
+                &[],
+                &format!("no orb named {}\n", route.orb),
+            );
             return Ok(());
         };
 
@@ -205,23 +279,49 @@ impl Portal {
         let (clean_path, query_token) = take_token(&route.path);
         let cname = cookie_name(&rec.name);
         let cookie_token = head.get("Cookie").and_then(|c| {
-            c.split(';').map(str::trim).find_map(|kv| kv.strip_prefix(&format!("{cname}=")).map(str::to_string))
+            c.split(';')
+                .map(str::trim)
+                .find_map(|kv| kv.strip_prefix(&format!("{cname}=")).map(str::to_string))
         });
-        let bearer = head.get("Authorization").and_then(|a| a.strip_prefix("Bearer ")).map(str::to_string);
+        let bearer = head
+            .get("Authorization")
+            .and_then(|a| a.strip_prefix("Bearer "))
+            .map(str::to_string);
         if let Some(t) = &query_token
-            && ct_eq(t, &rec.portal_token) {
-                let (clean_target, _) = take_token(&head.target);
-                let cookie_path = route.prefix.clone().unwrap_or_else(|| "/".into());
-                respond(&mut client, 302, "Found", &[
+            && ct_eq(t, &rec.portal_token)
+        {
+            let (clean_target, _) = take_token(&head.target);
+            let cookie_path = route.prefix.clone().unwrap_or_else(|| "/".into());
+            respond(
+                &mut client,
+                302,
+                "Found",
+                &[
                     ("Location", clean_target),
-                    ("Set-Cookie", format!("{cname}={t}; Path={cookie_path}; HttpOnly; SameSite=Lax")),
-                ], "authenticated\n");
-                return Ok(());
-            }
-        let authed = [cookie_token.as_deref(), bearer.as_deref()].iter().flatten().any(|t| ct_eq(t, &rec.portal_token));
+                    (
+                        "Set-Cookie",
+                        format!("{cname}={t}; Path={cookie_path}; HttpOnly; SameSite=Lax"),
+                    ),
+                ],
+                "authenticated\n",
+            );
+            return Ok(());
+        }
+        let authed = [cookie_token.as_deref(), bearer.as_deref()]
+            .iter()
+            .flatten()
+            .any(|t| ct_eq(t, &rec.portal_token));
         if !authed {
-            respond(&mut client, 401, "Unauthorized", &[("WWW-Authenticate", "Bearer realm=\"orbd portal\"".into())],
-                &format!("portal for orb {} requires its token (orbd host portal-url {} {})\n", rec.name, rec.name, route.service));
+            respond(
+                &mut client,
+                401,
+                "Unauthorized",
+                &[("WWW-Authenticate", "Bearer realm=\"orbd portal\"".into())],
+                &format!(
+                    "portal for orb {} requires its token (orbd host portal-url {} {})\n",
+                    rec.name, rec.name, route.service
+                ),
+            );
             return Ok(());
         }
 
@@ -232,9 +332,18 @@ impl Portal {
             let _g = self.wake_lock.lock().unwrap();
             let fresh = host.must(&rec.name)?;
             if fresh.state != "Running" {
-                eprintln!("orbd portal: waking orb {} ({}) for a portal request", fresh.name, fresh.state);
+                eprintln!(
+                    "orbd portal: waking orb {} ({}) for a portal request",
+                    fresh.name, fresh.state
+                );
                 if let Err(e) = host.wake(&fresh.name) {
-                    respond(&mut client, 503, "Service Unavailable", &[], &format!("orb {} could not wake: {e:#}\n", fresh.name));
+                    respond(
+                        &mut client,
+                        503,
+                        "Service Unavailable",
+                        &[],
+                        &format!("orb {} could not wake: {e:#}\n", fresh.name),
+                    );
                     return Ok(());
                 }
                 self.ip_cache.lock().unwrap().remove(&fresh.name);
@@ -244,7 +353,13 @@ impl Portal {
             rec
         };
         if rec.state != "Running" {
-            respond(&mut client, 503, "Service Unavailable", &[], &format!("orb {} is {}\n", rec.name, rec.state));
+            respond(
+                &mut client,
+                503,
+                "Service Unavailable",
+                &[],
+                &format!("orb {} is {}\n", rec.name, rec.state),
+            );
             return Ok(());
         }
         let (ip, port) = match self.upstream(&host, &rec, &route.service) {
@@ -257,7 +372,12 @@ impl Portal {
         let addr = format!("{ip}:{port}").parse()?;
         // Right after a wake, services are still being (re)started by
         // reconcile: give them a bounded grace period instead of a 502.
-        let grace = Instant::now() + if woke { Duration::from_secs(30) } else { Duration::ZERO };
+        let grace = Instant::now()
+            + if woke {
+                Duration::from_secs(30)
+            } else {
+                Duration::ZERO
+            };
         let connected = loop {
             match TcpStream::connect_timeout(&addr, Duration::from_secs(3)) {
                 Err(_) if Instant::now() < grace => std::thread::sleep(Duration::from_millis(250)),
@@ -267,7 +387,16 @@ impl Portal {
         let mut up = match connected {
             Ok(s) => s,
             Err(e) => {
-                respond(&mut client, 502, "Bad Gateway", &[], &format!("service {} in orb {} is not accepting connections: {e}\n", route.service, rec.name));
+                respond(
+                    &mut client,
+                    502,
+                    "Bad Gateway",
+                    &[],
+                    &format!(
+                        "service {} in orb {} is not accepting connections: {e}\n",
+                        route.service, rec.name
+                    ),
+                );
                 return Ok(());
             }
         };
@@ -277,11 +406,19 @@ impl Portal {
         let mut out = format!("{} {} {}\r\n", head.method, clean_path, head.version);
         for (k, v) in &head.headers {
             let lk = k.to_ascii_lowercase();
-            if lk == "authorization" && bearer.as_deref().is_some_and(|b| ct_eq(b, &rec.portal_token)) {
+            if lk == "authorization"
+                && bearer
+                    .as_deref()
+                    .is_some_and(|b| ct_eq(b, &rec.portal_token))
+            {
                 continue;
             }
             if lk == "cookie" {
-                let rest: Vec<&str> = v.split(';').map(str::trim).filter(|kv| !kv.starts_with(&format!("{cname}="))).collect();
+                let rest: Vec<&str> = v
+                    .split(';')
+                    .map(str::trim)
+                    .filter(|kv| !kv.starts_with(&format!("{cname}=")))
+                    .collect();
                 if !rest.is_empty() {
                     out.push_str(&format!("Cookie: {}\r\n", rest.join("; ")));
                 }
@@ -301,7 +438,10 @@ impl Portal {
             // authenticated on its own.
             out.push_str("Connection: close\r\n");
         }
-        let peer = client.peer_addr().map(|a| a.ip().to_string()).unwrap_or_default();
+        let peer = client
+            .peer_addr()
+            .map(|a| a.ip().to_string())
+            .unwrap_or_default();
         out.push_str(&format!("X-Forwarded-For: {peer}\r\nX-Forwarded-Host: {host_header}\r\nX-Forwarded-Proto: http\r\n"));
         if let Some(p) = &route.prefix {
             out.push_str(&format!("X-Forwarded-Prefix: {p}\r\n"));
@@ -328,13 +468,21 @@ impl Portal {
 
 pub fn portal_urls(rec: &OrbRec, service: &str, base: &str) -> Result<(String, String)> {
     let base = base.trim_end_matches('/');
-    let Some((scheme, hostport)) = base.split_once("://") else { bail!("base must be like http://localhost:7600") };
+    let Some((scheme, hostport)) = base.split_once("://") else {
+        bail!("base must be like http://localhost:7600")
+    };
     let (h, port) = match hostport.split_once(':') {
         Some((h, p)) => (h, format!(":{p}")),
         None => (hostport, String::new()),
     };
-    let host_style = format!("{scheme}://{service}--{}.{h}{port}/?orb_token={}", rec.name, rec.portal_token);
-    let path_style = format!("{base}/orbs/{}/{service}/?orb_token={}", rec.name, rec.portal_token);
+    let host_style = format!(
+        "{scheme}://{service}--{}.{h}{port}/?orb_token={}",
+        rec.name, rec.portal_token
+    );
+    let path_style = format!(
+        "{base}/orbs/{}/{service}/?orb_token={}",
+        rec.name, rec.portal_token
+    );
     Ok((host_style, path_style))
 }
 
@@ -345,12 +493,26 @@ mod tests {
     #[test]
     fn routes_by_host_then_path() {
         let r = route("web--demo.localhost:7600", "/a/b?x=1").unwrap();
-        assert_eq!((r.orb.as_str(), r.service.as_str(), r.path.as_str(), r.prefix), ("demo", "web", "/a/b?x=1", None));
+        assert_eq!(
+            (
+                r.orb.as_str(),
+                r.service.as_str(),
+                r.path.as_str(),
+                r.prefix
+            ),
+            ("demo", "web", "/a/b?x=1", None)
+        );
         let r = route("127.0.0.1:7600", "/orbs/demo/web/a/b?x=1").unwrap();
-        assert_eq!((r.orb.as_str(), r.service.as_str(), r.path.as_str()), ("demo", "web", "/a/b?x=1"));
+        assert_eq!(
+            (r.orb.as_str(), r.service.as_str(), r.path.as_str()),
+            ("demo", "web", "/a/b?x=1")
+        );
         assert_eq!(r.prefix.as_deref(), Some("/orbs/demo/web"));
         let r = route("x", "/orbs/demo/web?orb_token=t").unwrap();
-        assert_eq!((r.service.as_str(), r.path.as_str()), ("web", "/?orb_token=t"));
+        assert_eq!(
+            (r.service.as_str(), r.path.as_str()),
+            ("web", "/?orb_token=t")
+        );
         assert_eq!(route("x", "/orbs/demo/web").unwrap().path, "/");
         assert!(route("localhost:7600", "/").is_none());
         assert!(route("localhost", "/orbs/demo").is_none());
@@ -359,8 +521,14 @@ mod tests {
 
     #[test]
     fn token_is_removed_from_target() {
-        assert_eq!(take_token("/a?orb_token=s3&x=1"), ("/a?x=1".into(), Some("s3".into())));
-        assert_eq!(take_token("/a?orb_token=s3"), ("/a".into(), Some("s3".into())));
+        assert_eq!(
+            take_token("/a?orb_token=s3&x=1"),
+            ("/a?x=1".into(), Some("s3".into()))
+        );
+        assert_eq!(
+            take_token("/a?orb_token=s3"),
+            ("/a".into(), Some("s3".into()))
+        );
         assert_eq!(take_token("/a?x=1"), ("/a?x=1".into(), None));
         assert!(ct_eq("abc", "abc") && !ct_eq("abc", "abd") && !ct_eq("abc", "ab"));
     }

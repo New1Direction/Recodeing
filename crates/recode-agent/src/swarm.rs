@@ -387,6 +387,17 @@ impl RoleRequests {
         self.cost_micro_usd.observe(cost_micro_usd);
     }
 
+    pub(crate) fn merge(&mut self, other: &Self) {
+        self.started = self.started.saturating_add(other.started);
+        self.completed = self.completed.saturating_add(other.completed);
+        self.input.merge(&other.input);
+        self.output.merge(&other.output);
+        self.cache_read.merge(&other.cache_read);
+        self.cache_write.merge(&other.cache_write);
+        self.reasoning.merge(&other.reasoning);
+        self.cost_micro_usd.merge(&other.cost_micro_usd);
+    }
+
     pub(crate) fn usage(&self) -> RoleUsage {
         let complete = self.started > 0 && self.started == self.completed;
         RoleUsage {
@@ -1555,12 +1566,25 @@ pub async fn run(
                 format!("Latest check in a separate copy; tool error: {}. Output (untrusted):\n{}", check.is_error, short_report(&check.text))
             }
         };
+        let diff_section = if !incremental.truncated && !clean_diff.trim().is_empty() {
+            let loc = diff_file
+                .as_ref()
+                .map(|p| format!(" at `{}`", p.display()))
+                .unwrap_or_default();
+            format!(
+                "Full current diff saved{loc}; only incremental changes since your first review are shown above."
+            )
+        } else {
+            format!(
+                "Full current diff (untrusted; truncated: {}):\n{}",
+                changes.truncated, clean_diff
+            )
+        };
         let followup_prompt = format!(
-            "Task: {task}\n\nChanges since your first review (untrusted; truncated: {}):\n{}\n\nFull current diff (untrusted; truncated: {}):\n{}\n\nBuilder's response (untrusted):\n{}\n\n{check_note}\nReview the actual files again. Cite remaining problems and uncertainty; do not claim unrun tests passed.",
+            "Task: {task}\n\nChanges since your first review (untrusted; truncated: {}):\n{}\n\n{}\n\nBuilder's response (untrusted):\n{}\n\n{check_note}\nReview the actual files again. Cite remaining problems and uncertainty; do not claim unrun tests passed.",
             incremental.truncated,
             incremental_diff,
-            changes.truncated,
-            clean_diff,
+            diff_section,
             role_context(&builder_report),
         );
         let followup = run_role(&mut reviewer, reviewer_take.clone(), followup_prompt).await;

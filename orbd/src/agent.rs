@@ -4,10 +4,10 @@
 //! supervisor (`orbd up`) when that dies, so a supervisor crash inside the
 //! sandbox is a *reconnect* (worker and services survive), while a container
 //! restart is a genuine *wake* (the tmpfs boot marker is gone).
+use crate::db;
 use crate::orb;
 use crate::paths::OrbPaths;
 use crate::util::{atomic_write, nonce, now_ms};
-use crate::db;
 use anyhow::{Context, Result};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,7 +27,9 @@ pub fn run(p: OrbPaths) -> Result<i32> {
         libc::signal(libc::SIGINT, on_term as *const () as libc::sighandler_t);
     }
     // Boot marker on tmpfs: survives supervisor restarts, not container restarts.
-    let boot_file = PathBuf::from(std::env::var("ORBD_BOOT_ID_FILE").unwrap_or_else(|_| "/run/orb/boot_id".into()));
+    let boot_file = PathBuf::from(
+        std::env::var("ORBD_BOOT_ID_FILE").unwrap_or_else(|_| "/run/orb/boot_id".into()),
+    );
     if !boot_file.exists() {
         std::fs::create_dir_all(boot_file.parent().unwrap())?;
         atomic_write(&boot_file, nonce().as_bytes())?;
@@ -35,14 +37,19 @@ pub fn run(p: OrbPaths) -> Result<i32> {
     unsafe { std::env::set_var("ORBD_BOOT_ID_FILE", &boot_file) };
 
     if !p.db().exists() {
-        let project = PathBuf::from(std::env::var("ORB_PROJECT").unwrap_or_else(|_| "/workspace/project".into()));
+        let project = PathBuf::from(
+            std::env::var("ORB_PROJECT").unwrap_or_else(|_| "/workspace/project".into()),
+        );
         let id = std::env::var("ORB_ID").ok();
         orb::create(&p, &project, id).context("create orb state")?;
         eprintln!("orbd-agent: created orb state at {}", p.root.display());
     }
     let conn = db::open(&p.db())?;
     if orb::row(&conn)?.provision_state != "Provisioned" {
-        match std::env::var("ORBD_RESTORED_FROM").ok().filter(|s| !s.is_empty()) {
+        match std::env::var("ORBD_RESTORED_FROM")
+            .ok()
+            .filter(|s| !s.is_empty())
+        {
             Some(key) => {
                 orb::mark_restored(&conn, &key)?;
                 eprintln!("orbd-agent: restored from snapshot {key}; setup not run");
@@ -71,7 +78,13 @@ pub fn run(p: OrbPaths) -> Result<i32> {
         }
         let started = now_ms();
         let mut child = std::process::Command::new(&exe)
-            .args(["--orb", &p.root.to_string_lossy(), "up", "--drain-ms", "30000"])
+            .args([
+                "--orb",
+                &p.root.to_string_lossy(),
+                "up",
+                "--drain-ms",
+                "30000",
+            ])
             .spawn()
             .context("spawn supervisor")?;
         eprintln!("orbd-agent: supervisor pid {}", child.id());

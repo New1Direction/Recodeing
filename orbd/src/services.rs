@@ -11,8 +11,8 @@ use crate::hooks::ENV_ALLOWLIST;
 use crate::paths::OrbPaths;
 use crate::procs;
 use crate::util::now_ms;
-use anyhow::{bail, Context, Result};
-use rusqlite::{params, Connection, OptionalExtension};
+use anyhow::{Context, Result, bail};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -71,18 +71,27 @@ fn event(conn: &Connection, name: &str, ev: &str, pid: Option<i64>, detail: &str
 }
 
 fn set_state(conn: &Connection, name: &str, state: &str) -> Result<()> {
-    conn.execute("UPDATE services SET state = ?1, updated_at = ?2 WHERE name = ?3", params![state, now_ms(), name])?;
+    conn.execute(
+        "UPDATE services SET state = ?1, updated_at = ?2 WHERE name = ?3",
+        params![state, now_ms(), name],
+    )?;
     Ok(())
 }
 
 /// HTTP GET over a raw socket. 2xx/3xx = healthy. No health path = port accepts.
 pub fn probe(port: u16, path: Option<&str>) -> bool {
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else { return false };
+    let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else {
+        return false;
+    };
     let Some(path) = path else { return true };
     let _ = s.set_read_timeout(Some(Duration::from_millis(1500)));
     let _ = s.set_write_timeout(Some(Duration::from_millis(500)));
-    if s.write_all(format!("GET {path} HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").as_bytes()).is_err() {
+    if s.write_all(
+        format!("GET {path} HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").as_bytes(),
+    )
+    .is_err()
+    {
         return false;
     }
     let mut buf = [0u8; 64];
@@ -94,7 +103,11 @@ pub fn probe(port: u16, path: Option<&str>) -> bool {
         }
     }
     let line = String::from_utf8_lossy(&got);
-    let code: u16 = line.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
+    let code: u16 = line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(0);
     (200..400).contains(&code)
 }
 
@@ -113,8 +126,21 @@ pub struct Manager {
 }
 
 impl Manager {
-    pub fn new(p: OrbPaths, project: PathBuf, orb_id: String, specs: BTreeMap<String, ServiceSpec>) -> Self {
-        Self { p, project, orb_id, specs, children: HashMap::new(), next_check: HashMap::new(), backoff_until: HashMap::new() }
+    pub fn new(
+        p: OrbPaths,
+        project: PathBuf,
+        orb_id: String,
+        specs: BTreeMap<String, ServiceSpec>,
+    ) -> Self {
+        Self {
+            p,
+            project,
+            orb_id,
+            specs,
+            children: HashMap::new(),
+            next_check: HashMap::new(),
+            backoff_until: HashMap::new(),
+        }
     }
 
     pub fn lock_path(&self, name: &str) -> PathBuf {
@@ -129,8 +155,12 @@ impl Manager {
         if let Some(p) = spec.port {
             return Ok(p);
         }
-        let persisted: Option<i64> =
-            conn.query_row("SELECT port FROM services WHERE name = ?1", [name], |r| r.get(0)).optional()?.flatten();
+        let persisted: Option<i64> = conn
+            .query_row("SELECT port FROM services WHERE name = ?1", [name], |r| {
+                r.get(0)
+            })
+            .optional()?
+            .flatten();
         Ok(match persisted {
             Some(p) => p as u16,
             None => free_port()?,
@@ -148,11 +178,20 @@ impl Manager {
             params![name, port, now_ms()],
         )?;
         let Some(lock) = procs::try_flock(&self.lock_path(name))? else {
-            event(conn, name, "adopted", row(conn, name)?.and_then(|r| r.pid), "instance already holds the service lock")?;
+            event(
+                conn,
+                name,
+                "adopted",
+                row(conn, name)?.and_then(|r| r.pid),
+                "instance already holds the service lock",
+            )?;
             return Ok(false);
         };
         let log_path = self.p.services().join(format!("{name}.log"));
-        let log = std::fs::OpenOptions::new().create(true).append(true).open(&log_path)?;
+        let log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_path)?;
         let mut cmd = Command::new("bash");
         cmd.arg("-c").arg(&spec.command);
         cmd.current_dir(match &spec.cwd {
@@ -187,7 +226,9 @@ impl Manager {
                 Ok(())
             });
         }
-        let child = cmd.spawn().with_context(|| format!("spawn service {name}"))?;
+        let child = cmd
+            .spawn()
+            .with_context(|| format!("spawn service {name}"))?;
         drop(lock); // the child's copy keeps the lock held
         let pid = child.id() as i64;
         let start = procs::start_time(pid as i32).map(|s| s as i64);
@@ -218,12 +259,22 @@ impl Manager {
             std::thread::sleep(Duration::from_millis(100));
         }
         set_state(conn, name, "Unhealthy")?;
-        event(conn, name, "startup_failed", None, "not healthy before startup timeout")?;
+        event(
+            conn,
+            name,
+            "startup_failed",
+            None,
+            "not healthy before startup timeout",
+        )?;
         Ok(false)
     }
 
     fn mark_healthy(&self, conn: &Connection, name: &str) -> Result<()> {
-        let was: Option<String> = conn.query_row("SELECT state FROM services WHERE name = ?1", [name], |r| r.get(0)).optional()?;
+        let was: Option<String> = conn
+            .query_row("SELECT state FROM services WHERE name = ?1", [name], |r| {
+                r.get(0)
+            })
+            .optional()?;
         conn.execute(
             "UPDATE services SET state = 'Running', health_failures = 0, last_healthy_at = ?1, updated_at = ?1 WHERE name = ?2",
             params![now_ms(), name],
@@ -236,21 +287,28 @@ impl Manager {
 
     fn reap(&mut self, name: &str) -> Option<String> {
         if let Some(mut c) = self.children.remove(name)
-            && let Ok(st) = c.wait() {
-                return Some(format!("{st}"));
-            }
+            && let Ok(st) = c.wait()
+        {
+            return Some(format!("{st}"));
+        }
         procs::reap_any();
         None
     }
 
     /// Stop with SIGTERM -> grace -> SIGKILL on the whole process group.
     pub fn stop(&mut self, conn: &Connection, name: &str, why: &str) -> Result<()> {
-        let grace = self.specs.get(name).map(|s| s.stop_grace_ms).unwrap_or(3000);
+        let grace = self
+            .specs
+            .get(name)
+            .map(|s| s.stop_grace_ms)
+            .unwrap_or(3000);
         if let Some(r) = row(conn, name)?
             && let (Some(pid), Some(st)) = (r.pid, r.pid_start_time)
-                && (procs::is_same_process(pid as i32, st as u64) || !procs::session_members(pid as i32).is_empty()) {
-                    procs::terminate_session(pid as i32, grace);
-                }
+            && (procs::is_same_process(pid as i32, st as u64)
+                || !procs::session_members(pid as i32).is_empty())
+        {
+            procs::terminate_session(pid as i32, grace);
+        }
         self.reap(name);
         let deadline = now_ms() + 2000;
         while self.alive(name) && now_ms() < deadline {
@@ -314,7 +372,10 @@ impl Manager {
             }
             if r.state == "Backoff" {
                 if now >= *self.backoff_until.get(&name).unwrap_or(&0) {
-                    conn.execute("UPDATE services SET restarts = restarts + 1 WHERE name = ?1", [&name])?;
+                    conn.execute(
+                        "UPDATE services SET restarts = restarts + 1 WHERE name = ?1",
+                        [&name],
+                    )?;
                     event(conn, &name, "restart", None, "backoff elapsed")?;
                     self.start(conn, &name, epoch)?;
                 }
@@ -322,8 +383,11 @@ impl Manager {
             }
             if !self.alive(&name) {
                 let exit = self.reap(&name);
-                let clean = exit.as_deref().is_some_and(|e| e.ends_with("exit status: 0"));
-                let exit_desc = exit.unwrap_or_else(|| "exited (not our child; status unknown)".into());
+                let clean = exit
+                    .as_deref()
+                    .is_some_and(|e| e.ends_with("exit status: 0"));
+                let exit_desc =
+                    exit.unwrap_or_else(|| "exited (not our child; status unknown)".into());
                 conn.execute(
                     "UPDATE services SET last_exit = ?1, pid = NULL, pid_start_time = NULL WHERE name = ?2",
                     params![exit_desc, name],
@@ -340,19 +404,32 @@ impl Manager {
             if now < *self.next_check.get(&name).unwrap_or(&0) {
                 continue;
             }
-            self.next_check.insert(name.clone(), now + spec.health_interval_ms as i64);
+            self.next_check
+                .insert(name.clone(), now + spec.health_interval_ms as i64);
             let port = r.port.unwrap_or(0) as u16;
             if probe(port, spec.health.as_deref()) {
                 self.mark_healthy(conn, &name)?;
             } else {
                 let fails = r.health_failures + 1;
-                conn.execute("UPDATE services SET health_failures = ?1 WHERE name = ?2", params![fails, name])?;
-                if r.state == "Starting" && now - self.started_at(conn, &name)? < (spec.startup_timeout_secs * 1000.0) as i64 {
+                conn.execute(
+                    "UPDATE services SET health_failures = ?1 WHERE name = ?2",
+                    params![fails, name],
+                )?;
+                if r.state == "Starting"
+                    && now - self.started_at(conn, &name)?
+                        < (spec.startup_timeout_secs * 1000.0) as i64
+                {
                     continue;
                 }
                 if fails >= spec.unhealthy_threshold as i64 {
                     set_state(conn, &name, "Unhealthy")?;
-                    event(conn, &name, "unhealthy", r.pid, &format!("{fails} consecutive failed probes"))?;
+                    event(
+                        conn,
+                        &name,
+                        "unhealthy",
+                        r.pid,
+                        &format!("{fails} consecutive failed probes"),
+                    )?;
                     if spec.restart != RestartPolicy::Never {
                         self.stop(conn, &name, "unhealthy")?;
                         let r2 = row(conn, &name)?.unwrap();
@@ -374,14 +451,28 @@ impl Manager {
             .unwrap_or(0))
     }
 
-    fn schedule_restart(&mut self, conn: &Connection, name: &str, spec: &ServiceSpec, r: &ServiceRow, restart: bool) -> Result<()> {
+    fn schedule_restart(
+        &mut self,
+        conn: &Connection,
+        name: &str,
+        spec: &ServiceSpec,
+        r: &ServiceRow,
+        restart: bool,
+    ) -> Result<()> {
         if restart && (r.restarts as u32) < spec.max_restarts {
             let delay = (200i64 << r.restarts.min(5)).min(5_000);
-            self.backoff_until.insert(name.to_string(), now_ms() + delay);
+            self.backoff_until
+                .insert(name.to_string(), now_ms() + delay);
             set_state(conn, name, "Backoff")?;
         } else {
             set_state(conn, name, if restart { "Failed" } else { "Stopped" })?;
-            event(conn, name, if restart { "gave_up" } else { "not_restarted" }, None, &format!("restarts={}", r.restarts))?;
+            event(
+                conn,
+                name,
+                if restart { "gave_up" } else { "not_restarted" },
+                None,
+                &format!("restarts={}", r.restarts),
+            )?;
         }
         Ok(())
     }

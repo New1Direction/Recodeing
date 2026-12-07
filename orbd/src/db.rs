@@ -3,12 +3,30 @@ use rusqlite::Connection;
 use std::path::Path;
 
 pub const MIGRATIONS: &[(&str, &str)] = &[
-    ("0001_baseline", include_str!("../migrations/0001_baseline.sql")),
-    ("0002_lifecycle", include_str!("../migrations/0002_lifecycle.sql")),
-    ("0003_services", include_str!("../migrations/0003_services.sql")),
-    ("0004_snapshots", include_str!("../migrations/0004_snapshots.sql")),
-    ("0005_platform", include_str!("../migrations/0005_platform.sql")),
-    ("0006_agent_tasks", include_str!("../migrations/0006_agent_tasks.sql")),
+    (
+        "0001_baseline",
+        include_str!("../migrations/0001_baseline.sql"),
+    ),
+    (
+        "0002_lifecycle",
+        include_str!("../migrations/0002_lifecycle.sql"),
+    ),
+    (
+        "0003_services",
+        include_str!("../migrations/0003_services.sql"),
+    ),
+    (
+        "0004_snapshots",
+        include_str!("../migrations/0004_snapshots.sql"),
+    ),
+    (
+        "0005_platform",
+        include_str!("../migrations/0005_platform.sql"),
+    ),
+    (
+        "0006_agent_tasks",
+        include_str!("../migrations/0006_agent_tasks.sql"),
+    ),
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {
@@ -70,7 +88,8 @@ pub fn migrate_with(conn: &Connection, migrations: &[(&str, &str)]) -> Result<()
             if applied > i as i64 {
                 return Ok(()); // another process got there first
             }
-            conn.execute_batch(sql).with_context(|| format!("migration {name}"))?;
+            conn.execute_batch(sql)
+                .with_context(|| format!("migration {name}"))?;
             conn.pragma_update(None, "user_version", (i + 1) as i64)?;
             Ok(())
         })();
@@ -94,20 +113,28 @@ mod tests {
     #[test]
     fn concurrent_first_opens_migrate_once() {
         for round in 0..5 {
-            let dir = std::env::temp_dir().join(format!("orbd-mig-{}-{round}", crate::util::nonce()));
+            let dir =
+                std::env::temp_dir().join(format!("orbd-mig-{}-{round}", crate::util::nonce()));
             std::fs::create_dir_all(&dir).unwrap();
             let path = dir.join("h.db");
             let threads: Vec<_> = (0..6)
                 .map(|_| {
                     let p = path.clone();
-                    std::thread::spawn(move || super::open_with(&p, crate::host::HOST_MIGRATIONS).map(|_| ()).map_err(|e| format!("{e:#}")))
+                    std::thread::spawn(move || {
+                        super::open_with(&p, crate::host::HOST_MIGRATIONS)
+                            .map(|_| ())
+                            .map_err(|e| format!("{e:#}"))
+                    })
                 })
                 .collect();
             for t in threads {
                 t.join().unwrap().unwrap();
             }
             let c = super::open_with(&path, crate::host::HOST_MIGRATIONS).unwrap();
-            assert_eq!(super::schema_version(&c).unwrap(), crate::host::HOST_MIGRATIONS.len() as i64);
+            assert_eq!(
+                super::schema_version(&c).unwrap(),
+                crate::host::HOST_MIGRATIONS.len() as i64
+            );
             std::fs::remove_dir_all(&dir).unwrap();
         }
     }

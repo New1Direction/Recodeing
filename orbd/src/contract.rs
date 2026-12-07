@@ -21,9 +21,9 @@
 use crate::docker::docker;
 use crate::host::Host;
 use crate::util::{now_ms, sha256_hex};
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use rusqlite::params;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 // An observation checkpoint, not an execution snapshot or permission grant.
 // Ignored build outputs are excluded; tracked deletions and symlink targets count.
@@ -75,11 +75,24 @@ console.log(JSON.stringify({policy:1, head, files:files.length, sha256:crypto.cr
 pub fn workspace_identity(h: &Host, orb: &str) -> Result<Value> {
     let rec = h.must(orb)?;
     crate::host::ensure_orb_isolation(&rec)?;
-    let cid = rec.container_id.as_deref().context("orb has no container")?;
+    let cid = rec
+        .container_id
+        .as_deref()
+        .context("orb has no container")?;
     let out = std::process::Command::new("timeout")
-        .args(["-k", "2", "20", "docker", "exec", cid, "timeout", "-k", "2", "15", "bun", "-e", WORKSPACE]).output()?;
-    if !out.status.success() { bail!("workspace checkpoint unavailable (exit {:?})", out.status.code()); }
-    let identity: Value = serde_json::from_slice(&out.stdout).context("invalid workspace checkpoint")?;
+        .args([
+            "-k", "2", "20", "docker", "exec", cid, "timeout", "-k", "2", "15", "bun", "-e",
+            WORKSPACE,
+        ])
+        .output()?;
+    if !out.status.success() {
+        bail!(
+            "workspace checkpoint unavailable (exit {:?})",
+            out.status.code()
+        );
+    }
+    let identity: Value =
+        serde_json::from_slice(&out.stdout).context("invalid workspace checkpoint")?;
     Ok(identity)
 }
 
@@ -104,7 +117,10 @@ printf 'H\t%s\n' "$(git rev-parse HEAD 2>/dev/null)"
 /// Inspect the contract inside a running orb's workspace.
 pub fn inspect(h: &Host, orb: &str) -> Result<Value> {
     let rec = h.must(orb)?;
-    let cid = rec.container_id.as_deref().context("orb has no container")?;
+    let cid = rec
+        .container_id
+        .as_deref()
+        .context("orb has no container")?;
     if rec.state != "Running" {
         bail!("orb {orb} is {} (start it first)", rec.state);
     }
@@ -119,8 +135,12 @@ pub fn inspect(h: &Host, orb: &str) -> Result<Value> {
     for line in out.lines() {
         let p: Vec<&str> = line.split('\t').collect();
         match p.as_slice() {
-            ["F", sha, x, path] => files.push(json!({ "path": path, "sha256": sha, "executable": *x == "x" })),
-            ["S", path, name, desc] => skills.push(json!({ "path": path, "name": name, "description": desc })),
+            ["F", sha, x, path] => {
+                files.push(json!({ "path": path, "sha256": sha, "executable": *x == "x" }))
+            }
+            ["S", path, name, desc] => {
+                skills.push(json!({ "path": path, "name": name, "description": desc }))
+            }
             ["D", _] => docs = true,
             ["C", _] => defers = true,
             ["B", b] => branch = b.to_string(),
@@ -138,17 +158,34 @@ pub fn inspect(h: &Host, orb: &str) -> Result<Value> {
     }
     for f in &files {
         let path = f["path"].as_str().unwrap_or("");
-        let must_exec = path == ".agents/setup" || path == ".agents/resume" || (path.starts_with("scripts/") && path.ends_with(".sh"));
+        let must_exec = path == ".agents/setup"
+            || path == ".agents/resume"
+            || (path.starts_with("scripts/") && path.ends_with(".sh"));
         if must_exec && f["executable"] == false {
             problems.push(format!("{path} is not executable"));
         }
     }
     for s in &skills {
-        if s["name"].as_str().unwrap_or("").is_empty() || s["description"].as_str().unwrap_or("").is_empty() {
-            problems.push(format!("{} lacks name/description frontmatter", s["path"].as_str().unwrap_or("")));
+        if s["name"].as_str().unwrap_or("").is_empty()
+            || s["description"].as_str().unwrap_or("").is_empty()
+        {
+            problems.push(format!(
+                "{} lacks name/description frontmatter",
+                s["path"].as_str().unwrap_or("")
+            ));
         }
     }
-    let canon: String = files.iter().map(|f| format!("{} {} {}\n", f["path"].as_str().unwrap_or(""), f["sha256"].as_str().unwrap_or(""), f["executable"])).collect();
+    let canon: String = files
+        .iter()
+        .map(|f| {
+            format!(
+                "{} {} {}\n",
+                f["path"].as_str().unwrap_or(""),
+                f["sha256"].as_str().unwrap_or(""),
+                f["executable"]
+            )
+        })
+        .collect();
     Ok(json!({
         "orb": orb, "branch": branch, "head": head,
         "digest": format!("sha256:{}", sha256_hex(canon.as_bytes())),
@@ -161,10 +198,23 @@ pub fn inspect(h: &Host, orb: &str) -> Result<Value> {
 /// Idempotent (safe to re-run after a crash).
 pub fn init_workspace(h: &Host, orb: &str) -> Result<Value> {
     let rec = h.must(orb)?;
-    let cid = rec.container_id.as_deref().context("orb has no container")?;
+    let cid = rec
+        .container_id
+        .as_deref()
+        .context("orb has no container")?;
     let branch = format!("orb/{orb}");
-    docker(&["exec", "-w", "/workspace/project", cid, "git", "checkout", "-q", "-B", &branch])
-        .with_context(|| format!("create branch {branch} in orb {orb}"))?;
+    docker(&[
+        "exec",
+        "-w",
+        "/workspace/project",
+        cid,
+        "git",
+        "checkout",
+        "-q",
+        "-B",
+        &branch,
+    ])
+    .with_context(|| format!("create branch {branch} in orb {orb}"))?;
     let c = inspect(h, orb)?;
     h.conn.execute(
         "UPDATE orbs SET branch = ?1, contract_digest = ?2, updated_at = ?3 WHERE name = ?4",
@@ -178,16 +228,36 @@ pub fn init_workspace(h: &Host, orb: &str) -> Result<Value> {
 /// legacy contract scan. None if the project has no AGENTS.md.
 pub fn instructions(h: &Host, orb: &str) -> Result<Option<(String, Value)>> {
     let c = inspect(h, orb)?;
-    let Some(agents) = c["files"].as_array().and_then(|f| f.iter().find(|f| f["path"] == "AGENTS.md")).cloned() else {
+    let Some(agents) = c["files"]
+        .as_array()
+        .and_then(|f| f.iter().find(|f| f["path"] == "AGENTS.md"))
+        .cloned()
+    else {
         return Ok(None);
     };
     let rec = h.must(orb)?;
-    let cid = rec.container_id.as_deref().context("orb has no container")?;
-    let text = docker(&["exec", "-w", "/workspace/project", cid, "head", "-c", "12000", "AGENTS.md"])?;
+    let cid = rec
+        .container_id
+        .as_deref()
+        .context("orb has no container")?;
+    let text = docker(&[
+        "exec",
+        "-w",
+        "/workspace/project",
+        cid,
+        "head",
+        "-c",
+        "12000",
+        "AGENTS.md",
+    ])?;
     let section = format!(
         "## Project instructions (AGENTS.md {}, reviewed in Git)\n\n{}",
-        &agents["sha256"].as_str().unwrap_or("")[..12.min(agents["sha256"].as_str().unwrap_or("").len())],
+        &agents["sha256"].as_str().unwrap_or("")
+            [..12.min(agents["sha256"].as_str().unwrap_or("").len())],
         text.trim_end(),
     );
-    Ok(Some((section, json!({ "digest": c["digest"], "agents_md_sha256": agents["sha256"], "skills": c["skills"] }))))
+    Ok(Some((
+        section,
+        json!({ "digest": c["digest"], "agents_md_sha256": agents["sha256"], "skills": c["skills"] }),
+    )))
 }
