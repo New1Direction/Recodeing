@@ -8,12 +8,13 @@ export const metadata: Metadata = {
 };
 
 export default function Layout({ children }: LayoutProps<'/'>) {
+  const searchApi = `${process.env.NEXT_PUBLIC_DOCS_BASE_PATH || ''}/api/search`;
   return (
     <html lang="en" suppressHydrationWarning>
       <body className="flex flex-col min-h-screen">
         <RootProvider
           theme={{ defaultTheme: 'dark', enableSystem: false }}
-          search={{ options: { type: 'static' } }}
+          search={{ options: { type: 'static', api: searchApi } }}
         >
           {children}
         </RootProvider>

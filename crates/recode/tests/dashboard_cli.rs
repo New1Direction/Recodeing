@@ -12,22 +12,47 @@ use tokio_tungstenite::tungstenite::{
     http::{HeaderValue, header},
 };
 
-#[test]
-fn dashboard_requires_an_explicit_model_or_mock_before_listening() {
+#[tokio::test]
+async fn dashboard_starts_with_default_model_when_no_flags_given() {
     let project = tempfile::tempdir().unwrap();
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_recode"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_recode"))
         .arg("dashboard")
+        .arg("--port")
+        .arg("0")
         .current_dir(project.path())
         .env_clear()
         .env("HOME", project.path())
-        .output()
+        .env("RECODE_HOME", project.path().join("state"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
         .unwrap();
-    assert!(!output.status.success());
-    assert!(
-        String::from_utf8_lossy(&output.stderr)
-            .contains("requires --model, RECODE_MODEL, or --mock")
-    );
-    assert!(output.stdout.is_empty());
+
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let mut link = None;
+    for _ in 0..10 {
+        let mut line = String::new();
+        let read = timeout(Duration::from_secs(10), output.read_line(&mut line))
+            .await
+            .expect("timed out waiting for dashboard URL")
+            .unwrap();
+        if read == 0 {
+            break;
+        }
+        if let Ok(parsed) = url::Url::parse(line.trim()) {
+            link = Some(parsed);
+            break;
+        }
+    }
+
+    let _ = child.kill().await;
+    let _ = child.wait().await;
+
+    let link = link.expect("expected dashboard listener URL on stdout");
+    assert_eq!(link.host_str(), Some("127.0.0.1"));
+    assert!(link.port().is_some());
 }
 
 #[test]
