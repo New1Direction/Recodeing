@@ -2,6 +2,15 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [1.2.0] - 2026-12-07
+
+### Cross-Provider SOTA: Claude Opus 5.5 + Gemini 4 Neon
+- **Native `gemini-4-neon` capabilities, `XHIGH` thinking, and routing (`7b5167b`):** Added `gemini-4-neon` (`LOW_TO_XHIGH`, \$3/\$15 per 1M tokens, \$0.15 cached input) to `recode-llm`, enabled `"XHIGH"` `thinkingLevel` emission for `Effort::Xhigh`/`Max`, and updated `GOOGLE_TABLE` (`warm`/`hot`/`overdrive`/`ear`).
+- **Catalogs, escalation, & live Swarm roster (`7b5167b`):** Added `Gemini 4 Neon` to the built-in catalog, prioritized `claude-opus-5-5` & `gemini-4-neon` on CLI/dashboard startup, enabled `gemini`/`google` escalation targets in `router_api`, and introduced `live_available_models` so Swarms pick up newly connected accounts immediately.
+- **True cross-provider Swarms & 1-click SOTA pairing (`7b5167b`):** Added explicit `provider` + `model` selection and safe prefix-based provider inference across `swarm_api`/`swarm_runtime`/`swarms.js`, team pairing options in the New Swarm modal and `/swarm` coordinator prompt, and one-click **`Opus 5.5 + Gemini 4 Neon`** / **`Gemini 4 Neon + Opus 5.5`** Lead + Helper + Escalation presets in the Models panel (`recodeing-browser-os-v19`).
+
+---
+
 ## [1.1.0] - 2026-12-07
 
 ### Performance, Swarms & Reliability

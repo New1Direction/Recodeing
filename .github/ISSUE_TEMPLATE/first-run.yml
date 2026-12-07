@@ -44,7 +44,7 @@ body:
     attributes:
       label: Recodeing version
       description: The output of `recode --version`, if you got that far.
-      placeholder: recode 1.1.0
+      placeholder: recode 1.2.0
   - type: dropdown
     id: provider
     attributes:

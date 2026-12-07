@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const VERSION = process.env.RECODE_VERSION || "v1.1.0";
+const VERSION = process.env.RECODE_VERSION || "v1.2.0";
 const REPO = process.env.RECODE_REPO || "New1Direction/Recodeing";
 
 function targetTriple() {
