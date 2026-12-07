@@ -147,14 +147,15 @@ jobs:
           save-if: ${{ github.event_name == 'push' }}
       - name: Build static musl binary in rust:1-alpine
         run: |
-          mkdir -p release-out "$HOME/.cargo"
+          mkdir -p release-out "$HOME/.cargo/registry" "$HOME/.cargo/git"
           docker run --rm \
             -e TARGET="${{ matrix.target }}" \
             -e HOST_UID="$(id -u)" \
             -e HOST_GID="$(id -g)" \
             -e CARGO_TERM_COLOR=always \
             -v "$PWD:/work" \
-            -v "$HOME/.cargo:/usr/local/cargo" \
+            -v "$HOME/.cargo/registry:/usr/local/cargo/registry" \
+            -v "$HOME/.cargo/git:/usr/local/cargo/git" \
             -w /work \
             rust:1-alpine \
             sh -euxc '
@@ -164,7 +165,7 @@ jobs:
               RUSTFLAGS="-C target-feature=+crt-static -C linker=gcc" \
                 cargo build --release --locked --bin recode --target "$TARGET"
               cp "target/$TARGET/release/recode" "release-out/recode"
-              chown -R "$HOST_UID:$HOST_GID" release-out
+              chown -R "$HOST_UID:$HOST_GID" release-out target /usr/local/cargo/registry /usr/local/cargo/git 2>/dev/null || true
             '
       - name: Verify static binary and package release archive
         run: |
