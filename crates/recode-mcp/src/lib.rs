@@ -33,6 +33,7 @@ pub mod hub;
 pub mod naming;
 pub mod oauth;
 pub mod rmcp_client;
+pub mod server;
 pub mod tool;
 pub mod trust;
 mod util;

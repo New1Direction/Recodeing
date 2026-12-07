@@ -18,6 +18,7 @@
 //! | [`paths`] | Where settings, data and cache live. |
 //! | [`error`] | Stable error codes. |
 
+pub mod checklist;
 pub mod config;
 pub mod content;
 pub mod decision;

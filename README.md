@@ -258,6 +258,7 @@ Starting a durable goal requires an explicit `--confirm-spend`. See the [workspa
 | [**Pressings**](docs/PRESSINGS.md) | Pages agents publish, the gallery, and the MCP tools for other agents |
 | [**Looks and materials**](docs/MATERIALS.md) · [**Wallpapers**](docs/WALLPAPERS.md) · [**Themes and mods**](docs/THEMES_AND_MODS.md) | Presets, glass, hover, Pick and Set, the 24 wallpapers, and custom themes |
 | [**Monitor, Worktrees & Omarchy**](docs/MONITOR.md) | `recode top` live dashboard, Waybar `--bar` status, Omarchy themes, and worktree pruning |
+| [**Split-screen QA TUI & `mcp serve`**](docs/AGENT_TUI.md) | Side-by-side Markdown QA checklist pane, `checklist_update` tools, and `recode mcp serve` (`snapshot`/`act`/`find`/`cell`) |
 | [**Harness hygiene & config sync**](docs/HARNESS.md) | 6 KB output cap with auto-pruned logs, giant-dump blocker, and `recode config` Git sync |
 | [**Memory, receipts and Trace Vault**](docs/MEMORY_AND_VAULT.md) | Markdown memory, compaction without a model, checkpoints, and dataset archives |
 | [**Swarm guide**](docs/SWARM_GUIDE.md) · [**Workspace goals**](docs/IMORB.md) · [**Bots**](docs/BOTS.md) | Multi-agent work, durable goals in containers, and long-running bots (behind a flag) |

@@ -1,0 +1,85 @@
+# Split-Screen QA Checklist TUI & `recode mcp serve`
+
+Recodeing is a native compiled Rust binary (~2 ms startup, zero Node runtime required) with a built-in split-screen QA/gameplay checklist pane and one-command MCP server exposure so AI agents can inspect the screen, click or press keys deterministically, and check off verification items live.
+
+## Split-Screen Checklist TUI (`--checklist`)
+
+Launch the TUI with any standard Markdown task list:
+
+```sh
+recode --checklist QA_CHECKLIST.md --mcp
+```
+
+- **Left pane (36% width on terminals >= 60 cols):** Displays checklist title, progress bar, section headers (`##`), item IDs (`#1`, `#2`, ...), status icons, selected-row details, and keyboard hints.
+- **Right pane:** Runs your interactive AI agent conversation as usual.
+- **Built-in agent tools:** When `--checklist` (or `/checklist load <FILE>`) is active, the agent receives `checklist_read` and `checklist_update`. Whenever the agent calls `checklist_update`, it persists the Markdown change atomically to disk and ticks the left pane live.
+
+### Markdown Syntax
+
+```markdown
+# Visual Regression & World QA
+
+## Spawn & Camera
+- [ ] Frame rate stays >= 60fps
+- [~] Compare screenshot delta
+  > Running baseline capture
+- [x] HUD contrast legible
+- [!] Villager trade room reachable
+  > Door hinge blocked at chunk (-2, 4)
+- [-] Software WebGL fallback
+```
+
+Markers: `[ ]` (`pending`), `[~]` (`running`), `[x]` (`pass`), `[!]` (`fail`), `[-]` (`skip`), with optional `  > evidence` line beneath any item.
+
+### Keyboard & Slash Controls
+
+- `Ctrl-B` or `Tab` (when prompt input is empty): focus the checklist pane (`Tab` / `Esc` / `Ctrl-B` returns to the prompt).
+- Inside the checklist pane: `j`/`k` or `Down`/`Up` move selection; `Space` cycles status; `x`/`p` marks `pass`, `!`/`f` marks `fail`, `r` marks `running`, `-` marks `skip`, `0` resets to `pending`; `Enter` switches to the agent and asks it to verify that item with `checklist_update`.
+- Slash commands: `/checklist`, `/checklist load <FILE>`, `/checklist pass|fail|run|skip|reset <ID> [evidence]`.
+
+## Expose Any TUI over MCP (`recode mcp serve`)
+
+Run as a headless stdio MCP server backed by `ratatui`'s `TestBackend`:
+
+```sh
+recode mcp serve --checklist QA_CHECKLIST.md
+```
+
+Or attach over the private Unix domain socket printed when launching `recode --mcp`:
+
+```sh
+recode mcp serve --attach /path/to/cache/run/tui-12345.sock
+```
+
+Example MCP client config (`~/.config/recode/settings.json` or Claude/Cursor):
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "recode-tui": {
+        "command": "recode",
+        "args": ["mcp", "serve", "--checklist", "QA_CHECKLIST.md"]
+      }
+    }
+  }
+}
+```
+
+### Exposed MCP Tools
+
+| Tool | Read-only | Purpose |
+| --- | --- | --- |
+| `tui_snapshot` | Yes | Returns ANSI-free `screen` lines, `components` bounds, `focus`, `input`, `checklist`, and `recent_entries`. |
+| `tui_act` | No | Executes ordered `steps` (`press`, `type`, `click`, `wheel`, `focus`, `set_checklist_status`) and returns a fresh snapshot. |
+| `tui_find` | Yes | Finds exact `(x, y)` grid coordinates for visible screen text. |
+| `tui_cell` | Yes | Returns symbol and fg/bg styles for grid cell `(x, y)`. |
+| `checklist_read` | Yes | Returns structured checklist items, statuses, evidence, and completion summary. |
+| `checklist_update` | No | Updates an item (`pending`/`running`/`pass`/`fail`/`skip`), redacts evidence, and writes atomically to disk. |
+
+## Limits
+
+- **Unix socket attach:** `recode --mcp`, `--mcp-socket`, and `recode mcp serve --attach` use Unix domain sockets (`0700` parent dir, `0600` socket file) and require macOS/Linux; non-Unix builds report an explicit error. Headless `recode mcp serve` works everywhere via stdio JSON-RPC.
+- **Screen-grid bounds:** `tui_find` and `tui_cell` match exact single-line substrings rendered inside `width` (`20..400`) × `height` (`6..200`); split-screen layout activates when terminal width is `>= 60` columns and height `>= 8` rows.
+- **Checklist file bounds:** Markdown checklists are bounded to `2 MiB` and store single-line sanitized/redacted `  > evidence` quotes directly below items; recognized secrets in evidence are redacted via `recode_tape::redact::redact_string` before hitting disk, though unknown custom secret formats may not be matched.
+- **No external TypeScript runtime compilation:** `recode` compiles natively via Cargo to machine code rather than bundling `scriptc`; `recode mcp serve` exposes the Recode TUI and QA checklist directly over standard MCP stdio JSON-RPC.

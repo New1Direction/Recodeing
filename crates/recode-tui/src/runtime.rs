@@ -1,7 +1,13 @@
 //! Interactive event loop tying crossterm terminal I/O to `Agent`.
 
 use crate::TuiConfig;
+use crate::bridge::{BridgeEnvelope, BridgeRequest, BridgeResponse, BridgeServer};
+use crate::headless::{
+    SnapshotChecklist, SnapshotChecklistItem, apply_tui_action, build_snapshot, cell_in_snapshot,
+    find_in_snapshot,
+};
 use crate::render::draw;
+use crate::sanitize::redact_and_sanitize;
 use crate::state::{AppState, SandboxCommand, StatusInfo, UiAction};
 use crossterm::cursor::{Hide, Show};
 use crossterm::event::{Event, EventStream};
@@ -13,6 +19,7 @@ use futures_util::StreamExt;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use recode_agent::{Agent, ApprovalRequest, ChoiceRequest, TurnObservation, Update};
+use recode_core::checklist::Checklist;
 use recode_core::paths::Dirs;
 use recode_core::sandbox::SandboxPreset;
 use recode_core::{Answer, CancellationToken, ToolCall, ToolOutput, Usage};
@@ -105,11 +112,172 @@ fn apply_agent_msg(state: &mut AppState, msg: AgentMsg) {
         AgentMsg::AssistantMessage(message) => state.on_assistant_message(&message),
         AgentMsg::ToolStarted(call) => state.on_tool_started(&call),
         AgentMsg::ToolFinished(call, output, duration_ms) => {
+            let sync_path = if call.name == "checklist_update" && !output.is_error {
+                state
+                    .checklist
+                    .as_ref()
+                    .and_then(|cl| cl.source_path.clone())
+            } else {
+                None
+            };
             state.on_tool_finished(&call, &output, duration_ms);
+            if let Some(path) = sync_path
+                && let Ok(reloaded) = Checklist::load(&path)
+            {
+                state.sync_checklist(reloaded);
+            }
         }
         AgentMsg::ModelCompleted(usage, window) => state.on_model_completed(usage, window),
         AgentMsg::Bounced(before, after) => state.on_bounced(before, after),
         AgentMsg::Notice(text) => state.push_notice(&text, false),
+    }
+}
+
+async fn recv_bridge(rx: &mut Option<mpsc::Receiver<BridgeEnvelope>>) -> Option<BridgeEnvelope> {
+    match rx.as_mut() {
+        Some(receiver) => receiver.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+fn current_size(guard: &TerminalGuard) -> (u16, u16) {
+    match guard.terminal.size() {
+        Ok(sz) => (sz.width.max(20), sz.height.max(6)),
+        Err(_) => (120, 36),
+    }
+}
+
+fn resolve_checklist_path(workspace_root: &std::path::Path, path: &std::path::Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        workspace_root.join(path)
+    }
+}
+
+fn handle_bridge_envelope(
+    env: BridgeEnvelope,
+    state: &mut AppState,
+    guard: &TerminalGuard,
+) -> UiAction {
+    let (w, h) = current_size(guard);
+    match env.request {
+        BridgeRequest::Snapshot => {
+            let snap = build_snapshot(state, w, h);
+            let _ = env.reply.send(BridgeResponse::ok(&snap));
+            UiAction::None
+        }
+        BridgeRequest::Find { text } => {
+            let hits = find_in_snapshot(state, w, h, &text);
+            let _ = env.reply.send(BridgeResponse::ok(&hits));
+            UiAction::None
+        }
+        BridgeRequest::Cell { x, y } => {
+            let cell = cell_in_snapshot(state, w, h, x, y);
+            let _ = env.reply.send(BridgeResponse::ok(&cell));
+            UiAction::None
+        }
+        BridgeRequest::ChecklistRead => {
+            let Some(cl) = &state.checklist else {
+                let _ = env.reply.send(BridgeResponse::err(
+                    "no checklist is loaded in this TUI session",
+                ));
+                return UiAction::None;
+            };
+            let snap_cl = SnapshotChecklist {
+                title: cl.title.clone(),
+                path: cl.source_path.as_ref().map(|p| p.display().to_string()),
+                summary: cl.summary(),
+                items: cl
+                    .items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| SnapshotChecklistItem {
+                        id: item.id.clone(),
+                        section: item.section.clone(),
+                        title: item.title.clone(),
+                        status: item.status,
+                        evidence: item.evidence.clone(),
+                        selected: i == state.checklist_selected,
+                    })
+                    .collect(),
+            };
+            let _ = env.reply.send(BridgeResponse::ok(&snap_cl));
+            UiAction::None
+        }
+        BridgeRequest::ChecklistUpdate {
+            id,
+            status,
+            evidence,
+        } => {
+            let clean_ev = evidence
+                .as_deref()
+                .map(redact_and_sanitize)
+                .filter(|s| !s.is_empty());
+            let Some(cl) = &mut state.checklist else {
+                let _ = env.reply.send(BridgeResponse::err(
+                    "no checklist is loaded in this TUI session",
+                ));
+                return UiAction::None;
+            };
+            match cl.set_status(&id, status, clean_ev) {
+                Ok(item) => {
+                    if let Some(pos) = cl.items.iter().position(|it| it.id == item.id) {
+                        state.checklist_selected = pos;
+                    }
+                    state.show_checklist = true;
+                    if let Err(err) = cl.save() {
+                        let _ = env.reply.send(BridgeResponse::err(format!(
+                            "failed to save checklist: {err}"
+                        )));
+                        return UiAction::None;
+                    }
+                    let payload = serde_json::json!({
+                        "item": item,
+                        "summary": cl.summary(),
+                    });
+                    let _ = env.reply.send(BridgeResponse::ok(&payload));
+                }
+                Err(err) => {
+                    let _ = env.reply.send(BridgeResponse::err(err));
+                }
+            }
+            UiAction::None
+        }
+        BridgeRequest::Act { steps } => {
+            let mut actions = Vec::new();
+            let mut last_ui_action = UiAction::None;
+            for step in steps {
+                match apply_tui_action(state, w, h, step) {
+                    Ok((mut notes, ui_act)) => {
+                        actions.append(&mut notes);
+                        if matches!(ui_act, UiAction::SaveChecklist)
+                            && let Some(cl) = &state.checklist
+                            && cl.source_path.is_some()
+                            && let Err(err) = cl.save()
+                        {
+                            let _ = env.reply.send(BridgeResponse::err(format!(
+                                "failed to save checklist: {err}"
+                            )));
+                            return UiAction::None;
+                        }
+                        if !matches!(ui_act, UiAction::None | UiAction::SaveChecklist) {
+                            last_ui_action = ui_act;
+                        }
+                    }
+                    Err(err) => {
+                        let _ = env.reply.send(BridgeResponse::err(err));
+                        return UiAction::None;
+                    }
+                }
+            }
+            let result = crate::headless::TuiActResult {
+                actions,
+                snapshot: build_snapshot(state, w, h),
+            };
+            let _ = env.reply.send(BridgeResponse::ok(&result));
+            last_ui_action
+        }
     }
 }
 
@@ -172,6 +340,52 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
     let workspace_root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     state.set_workspace_files(collect_workspace_files(&workspace_root, 200));
 
+    if let Some(ref cl_path) = config.checklist_path {
+        let resolved = resolve_checklist_path(&workspace_root, cl_path);
+        match Checklist::load(&resolved) {
+            Ok(cl) => {
+                let count = cl.items.len();
+                agent.set_checklist_path(Some(resolved.clone()));
+                state.set_checklist(Some(cl));
+                state.push_notice(
+                    &format!(
+                        "Loaded QA checklist: {} ({count} items · Ctrl-B or Tab to focus)",
+                        resolved.display()
+                    ),
+                    false,
+                );
+            }
+            Err(err) => {
+                state.push_notice(
+                    &format!("Could not load checklist {}: {err}", resolved.display()),
+                    true,
+                );
+            }
+        }
+    }
+
+    let (_bridge_server, mut bridge_rx) = if let Some(ref sock_path) = config.mcp_socket {
+        match BridgeServer::bind(sock_path.clone()) {
+            Ok((srv, rx)) => {
+                state.push_notice(
+                    &format!(
+                        "MCP TUI bridge listening at {} — attach with: recode mcp serve --attach {}",
+                        sock_path.display(),
+                        sock_path.display()
+                    ),
+                    false,
+                );
+                (Some(srv), Some(rx))
+            }
+            Err(err) => {
+                state.push_notice(&format!("Could not start MCP TUI bridge: {err}"), true);
+                (None, None)
+            }
+        }
+    } else {
+        (None, None)
+    };
+
     guard.terminal.draw(|frame| draw(frame, &state))?;
 
     let mut term_events = EventStream::new();
@@ -184,6 +398,11 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
             std::mem::replace(&mut next_action, UiAction::None)
         } else {
             tokio::select! {
+                Some(env) = recv_bridge(&mut bridge_rx) => {
+                    let act = handle_bridge_envelope(env, &mut state, &guard);
+                    guard.terminal.draw(|frame| draw(frame, &state))?;
+                    act
+                }
                 maybe_ev = term_events.next() => {
                     match maybe_ev {
                         Some(Ok(Event::Key(key))) => state.handle_key(key),
@@ -201,6 +420,39 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
         match action {
             UiAction::Quit => break,
             UiAction::None | UiAction::CancelTurn | UiAction::AnswerModal(_) => {
+                guard.terminal.draw(|frame| draw(frame, &state))?;
+            }
+            UiAction::LoadChecklist(path) => {
+                let resolved = resolve_checklist_path(&workspace_root, &path);
+                match Checklist::load(&resolved) {
+                    Ok(cl) => {
+                        let count = cl.items.len();
+                        agent.set_checklist_path(Some(resolved.clone()));
+                        state.set_checklist(Some(cl));
+                        state.push_notice(
+                            &format!(
+                                "Loaded QA checklist {} ({count} items).",
+                                resolved.display()
+                            ),
+                            false,
+                        );
+                    }
+                    Err(err) => {
+                        state.push_notice(
+                            &format!("Cannot load checklist {}: {err}", resolved.display()),
+                            true,
+                        );
+                    }
+                }
+                guard.terminal.draw(|frame| draw(frame, &state))?;
+            }
+            UiAction::SaveChecklist => {
+                if let Some(cl) = &state.checklist
+                    && cl.source_path.is_some()
+                    && let Err(err) = cl.save()
+                {
+                    state.push_notice(&format!("Failed saving checklist: {err}"), true);
+                }
                 guard.terminal.draw(|frame| draw(frame, &state))?;
             }
             UiAction::InlineShell(cmd) => {
@@ -393,6 +645,32 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
                                 } else {
                                     let _ = req.answer(Answer::Unavailable);
                                 }
+                            }
+                            Some(env) = recv_bridge(&mut bridge_rx) => {
+                                let act = handle_bridge_envelope(env, &mut state, &guard);
+                                match act {
+                                    UiAction::CancelTurn => {
+                                        cancel.cancel();
+                                        if let Some(q) = active_question.take() {
+                                            q.answer(Answer::Unavailable);
+                                        }
+                                    }
+                                    UiAction::AnswerModal(ans) => {
+                                        if let Some(q) = active_question.take() {
+                                            let _ = q.question();
+                                            q.answer(ans);
+                                        }
+                                    }
+                                    UiAction::Quit => {
+                                        cancel.cancel();
+                                        state.should_quit = true;
+                                        if let Some(q) = active_question.take() {
+                                            q.answer(Answer::Unavailable);
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                                guard.terminal.draw(|frame| draw(frame, &state))?;
                             }
                             maybe_ev = term_events.next() => {
                                 match maybe_ev {

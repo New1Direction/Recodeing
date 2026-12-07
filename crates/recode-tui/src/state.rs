@@ -2,11 +2,14 @@
 
 use crate::sanitize::{redact_and_sanitize, sanitize_terminal_text};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use recode_core::checklist::{Checklist, ChecklistStatus};
 use recode_core::{
     Answer, Block, Display, Message, Question, QuestionKind, ToolCall, ToolOutput, Usage,
     theme::{ThemePack, builtin_themes},
 };
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 const MAX_DIFF_LINES: usize = 200;
 
@@ -83,6 +86,14 @@ pub enum SandboxCommand {
     Stop,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaneFocus {
+    #[default]
+    Agent,
+    Checklist,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UiAction {
     None,
@@ -90,6 +101,8 @@ pub enum UiAction {
     Handoff(Option<String>),
     Sandbox(SandboxCommand),
     InlineShell(String),
+    LoadChecklist(PathBuf),
+    SaveChecklist,
     Rewind,
     CancelTurn,
     AnswerModal(Answer),
@@ -106,6 +119,7 @@ const TUI_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/diff", "Show git status & diff summary"),
     ("/shortcuts", "Show keyboard shortcuts"),
     ("/theme", "List or switch terminal theme"),
+    ("/checklist", "Toggle, load, or update QA checklist"),
     ("/sandbox", "Control instant Linux sandbox"),
     ("/handoff", "Carry context into a new take"),
     ("/ralph", "Autonomous loop until checks pass"),
@@ -127,6 +141,10 @@ pub struct AppState {
     pub theme: ThemePack,
     pub available_themes: Vec<ThemePack>,
     pub workspace_files: Vec<String>,
+    pub checklist: Option<Checklist>,
+    pub checklist_selected: usize,
+    pub focus: PaneFocus,
+    pub show_checklist: bool,
     active_thinking_idx: Option<usize>,
     active_text_idx: Option<usize>,
     active_tools: HashMap<String, usize>,
@@ -163,6 +181,10 @@ impl AppState {
             theme,
             available_themes,
             workspace_files: Vec::new(),
+            checklist: None,
+            checklist_selected: 0,
+            focus: PaneFocus::Agent,
+            show_checklist: false,
             active_thinking_idx: None,
             active_text_idx: None,
             active_tools: HashMap::new(),
@@ -179,6 +201,27 @@ impl AppState {
 
     pub fn set_workspace_files(&mut self, files: Vec<String>) {
         self.workspace_files = files;
+    }
+
+    pub fn set_checklist(&mut self, checklist: Option<Checklist>) {
+        let has = checklist.is_some();
+        self.checklist = checklist;
+        self.checklist_selected = 0;
+        self.show_checklist = has;
+        if !has {
+            self.focus = PaneFocus::Agent;
+        }
+    }
+
+    pub fn sync_checklist(&mut self, checklist: Checklist) {
+        let count = checklist.items.len();
+        self.checklist = Some(checklist);
+        self.show_checklist = true;
+        if count == 0 {
+            self.checklist_selected = 0;
+        } else if self.checklist_selected >= count {
+            self.checklist_selected = count - 1;
+        }
     }
 
     pub fn tick_spinner(&mut self) {
@@ -313,7 +356,14 @@ impl AppState {
         };
         let needs_space = matches!(
             cmd,
-            "/mode" | "/theme" | "/sandbox" | "/handoff" | "/ralph" | "/critique" | "/graph"
+            "/mode"
+                | "/theme"
+                | "/checklist"
+                | "/sandbox"
+                | "/handoff"
+                | "/ralph"
+                | "/critique"
+                | "/graph"
         );
         self.input = if needs_space {
             format!("{cmd} ")
@@ -438,8 +488,31 @@ impl AppState {
                     self.active_tools.clear();
                     return UiAction::None;
                 }
+                KeyCode::Char('b') | KeyCode::Char('B') => {
+                    if self.checklist.is_some() {
+                        if !self.show_checklist {
+                            self.show_checklist = true;
+                            self.focus = PaneFocus::Checklist;
+                        } else {
+                            self.focus = match self.focus {
+                                PaneFocus::Agent => PaneFocus::Checklist,
+                                PaneFocus::Checklist => PaneFocus::Agent,
+                            };
+                        }
+                    } else {
+                        self.push_notice(
+                            "No QA checklist loaded. Run `/checklist load <FILE>` or pass `--checklist <FILE>`.",
+                            false,
+                        );
+                    }
+                    return UiAction::None;
+                }
                 _ => {}
             }
+        }
+
+        if self.focus == PaneFocus::Checklist && self.show_checklist && self.checklist.is_some() {
+            return self.handle_checklist_key(key);
         }
 
         match key.code {
@@ -514,8 +587,14 @@ impl AppState {
                 UiAction::None
             }
             KeyCode::Tab => {
-                if !self.status.running && !self.complete_slash_command() {
-                    self.complete_at_mention();
+                if !self.status.running
+                    && !self.complete_slash_command()
+                    && !self.complete_at_mention()
+                    && self.input.is_empty()
+                    && self.show_checklist
+                    && self.checklist.is_some()
+                {
+                    self.focus = PaneFocus::Checklist;
                 }
                 UiAction::None
             }
@@ -524,6 +603,95 @@ impl AppState {
                     self.insert_char(c);
                 }
                 UiAction::None
+            }
+            _ => UiAction::None,
+        }
+    }
+
+    fn handle_checklist_key(&mut self, key: KeyEvent) -> UiAction {
+        let Some(cl) = &mut self.checklist else {
+            self.focus = PaneFocus::Agent;
+            return UiAction::None;
+        };
+        let len = cl.items.len();
+        if self.checklist_selected >= len && len > 0 {
+            self.checklist_selected = len - 1;
+        }
+
+        let set_selected_status =
+            |cl: &mut Checklist, sel: usize, status: ChecklistStatus| -> UiAction {
+                if let Some(id) = cl.items.get(sel).map(|it| it.id.clone())
+                    && cl.set_status(&id, status, None).is_ok()
+                {
+                    return UiAction::SaveChecklist;
+                }
+                UiAction::None
+            };
+
+        match key.code {
+            KeyCode::Esc | KeyCode::Tab => {
+                self.focus = PaneFocus::Agent;
+                UiAction::None
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                if len > 0 {
+                    self.checklist_selected = self.checklist_selected.saturating_sub(1);
+                }
+                UiAction::None
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                if len > 0 && self.checklist_selected + 1 < len {
+                    self.checklist_selected += 1;
+                }
+                UiAction::None
+            }
+            KeyCode::Char(' ') => {
+                let next = cl
+                    .items
+                    .get(self.checklist_selected)
+                    .map(|it| it.status.cycle_next());
+                if let Some(st) = next {
+                    set_selected_status(cl, self.checklist_selected, st)
+                } else {
+                    UiAction::None
+                }
+            }
+            KeyCode::Char('p') | KeyCode::Char('x') => {
+                set_selected_status(cl, self.checklist_selected, ChecklistStatus::Pass)
+            }
+            KeyCode::Char('f') | KeyCode::Char('!') => {
+                set_selected_status(cl, self.checklist_selected, ChecklistStatus::Fail)
+            }
+            KeyCode::Char('r') => {
+                set_selected_status(cl, self.checklist_selected, ChecklistStatus::Running)
+            }
+            KeyCode::Char('-') => {
+                set_selected_status(cl, self.checklist_selected, ChecklistStatus::Skip)
+            }
+            KeyCode::Char('0') => {
+                set_selected_status(cl, self.checklist_selected, ChecklistStatus::Pending)
+            }
+            KeyCode::Enter => {
+                let Some(item) = cl.items.get(self.checklist_selected).cloned() else {
+                    return UiAction::None;
+                };
+                self.focus = PaneFocus::Agent;
+                if self.status.running {
+                    self.push_notice(
+                        "Agent is currently busy; wait or press Ctrl-C before dispatching an item.",
+                        false,
+                    );
+                    return UiAction::None;
+                }
+                let prompt = format!(
+                    "Verify checklist item #{} ({}) using tools, then call `checklist_update` with the resulting status (`pass`, `fail`, or `skip`) and concise evidence.",
+                    item.id, item.title
+                );
+                self.entries.push(TranscriptEntry {
+                    kind: EntryKind::User,
+                    text: redact_and_sanitize(&format!("[checklist #{}] {}", item.id, item.title)),
+                });
+                UiAction::SubmitPrompt(prompt)
             }
             _ => UiAction::None,
         }
@@ -813,6 +981,82 @@ impl AppState {
                     true,
                 );
             }
+            return UiAction::None;
+        }
+        if trimmed == "/checklist" {
+            if self.checklist.is_some() {
+                self.show_checklist = !self.show_checklist;
+                if !self.show_checklist {
+                    self.focus = PaneFocus::Agent;
+                }
+                self.push_notice(
+                    if self.show_checklist {
+                        "Checklist pane shown (Ctrl-B focuses pane)."
+                    } else {
+                        "Checklist pane hidden."
+                    },
+                    false,
+                );
+            } else {
+                self.push_notice(
+                    "Usage: /checklist load <FILE> | /checklist pass|fail|run|skip|reset <ID> [evidence]",
+                    false,
+                );
+            }
+            return UiAction::None;
+        }
+        if let Some(rest) = trimmed.strip_prefix("/checklist ") {
+            let arg = rest.trim();
+            if let Some(path_str) = arg.strip_prefix("load ") {
+                let p = path_str.trim();
+                if p.is_empty() {
+                    self.push_notice("Usage: /checklist load <FILE>", true);
+                    return UiAction::None;
+                }
+                return UiAction::LoadChecklist(PathBuf::from(p));
+            }
+            let mut parts = arg.splitn(3, char::is_whitespace);
+            if let (Some(verb), Some(id)) = (parts.next(), parts.next())
+                && let Some(status) = ChecklistStatus::from_str_lossy(verb)
+            {
+                let evidence = parts
+                    .next()
+                    .map(redact_and_sanitize)
+                    .filter(|s| !s.is_empty());
+                if let Some(cl) = &mut self.checklist {
+                    match cl.set_status(id, status, evidence) {
+                        Ok(item) => {
+                            if let Some(pos) = cl.items.iter().position(|it| it.id == item.id) {
+                                self.checklist_selected = pos;
+                            }
+                            self.show_checklist = true;
+                            self.push_notice(
+                                &format!(
+                                    "Checklist #{} -> {} ({})",
+                                    item.id,
+                                    item.status.as_str(),
+                                    item.title
+                                ),
+                                false,
+                            );
+                            return UiAction::SaveChecklist;
+                        }
+                        Err(err) => {
+                            self.push_notice(&err, true);
+                            return UiAction::None;
+                        }
+                    }
+                }
+                self.push_notice(
+                    "No QA checklist loaded. Run `/checklist load <FILE>` first.",
+                    true,
+                );
+                return UiAction::None;
+            }
+            self.push_notice(
+                "Usage: /checklist | /checklist load <FILE> | /checklist pass|fail|run|skip|reset <ID> [evidence]",
+                true,
+            );
             return UiAction::None;
         }
         if trimmed == "/handoff" {

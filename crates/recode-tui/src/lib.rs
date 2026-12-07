@@ -1,5 +1,7 @@
 //! The terminal UI: prompt editor, board, meter, mix view.
 
+pub mod bridge;
+pub mod headless;
 pub mod monitor;
 pub mod render;
 pub mod runtime;
@@ -19,4 +21,6 @@ pub struct TuiConfig {
     pub startup_notices: Vec<String>,
     pub theme: recode_core::theme::ThemePack,
     pub available_themes: Vec<recode_core::theme::ThemePack>,
+    pub checklist_path: Option<std::path::PathBuf>,
+    pub mcp_socket: Option<std::path::PathBuf>,
 }

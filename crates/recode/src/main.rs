@@ -43,6 +43,7 @@ mod imorb;
 mod line;
 mod live_input;
 mod mcp;
+mod mcp_serve;
 mod monitor;
 mod patch_review;
 mod permissions;
@@ -320,6 +321,15 @@ struct Args {
     /// Commit dirty worktree changes and sequentially merge worktree branches back into the current branch.
     #[arg(long, requires = "worktree_task")]
     worktree_merge: bool,
+    /// Open a split-screen Visual QA / Testing Checklist pane backed by a Markdown file, enabling `checklist_read` and `checklist_update`.
+    #[arg(long, value_name = "FILE")]
+    checklist: Option<PathBuf>,
+    /// Start an interactive MCP TUI bridge socket (`$RECODE_HOME/cache/run/tui-<pid>.sock`) so external agents can inspect and drive this TUI via `recode mcp serve --attach`.
+    #[arg(long)]
+    mcp: bool,
+    /// Start the interactive MCP TUI bridge on an explicit Unix domain socket path.
+    #[arg(long, value_name = "PATH")]
+    mcp_socket: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -2845,6 +2855,28 @@ async fn run_cli() -> Result<()> {
         output_tail_bytes,
         overflow_log_dir,
     });
+    let effective_checklist = args
+        .checklist
+        .clone()
+        .map(|p| if p.is_absolute() { p } else { cwd.join(p) });
+    agent.set_checklist_path(effective_checklist.clone());
+    let effective_mcp_socket = args.mcp_socket.clone().or_else(|| {
+        if args.mcp {
+            Some(
+                Dirs::from_env()
+                    .map(|d| {
+                        d.cache
+                            .join("run")
+                            .join(format!("tui-{}.sock", std::process::id()))
+                    })
+                    .unwrap_or_else(|_| {
+                        std::env::temp_dir().join(format!("recode-tui-{}.sock", std::process::id()))
+                    }),
+            )
+        } else {
+            None
+        }
+    });
     let mut line_take = None;
     if !args.no_save {
         let store = if let Some(store) = history_store {
@@ -3053,6 +3085,8 @@ async fn run_cli() -> Result<()> {
                     startup_notices,
                     theme: tui_theme,
                     available_themes,
+                    checklist_path: effective_checklist.clone(),
+                    mcp_socket: effective_mcp_socket.clone(),
                 },
             )
             .await
@@ -5352,5 +5386,42 @@ mod choice_tests {
             let parsed = Args::try_parse_from(argv).unwrap();
             assert!(matches!(parsed.command, Some(Command::Config { .. })));
         }
+    }
+
+    #[test]
+    fn cli_accepts_checklist_mcp_flags_and_mcp_serve_subcommand() {
+        let flags =
+            Args::try_parse_from(["recode", "--checklist", "QA_CHECKLIST.md", "--mcp"]).unwrap();
+        assert_eq!(
+            flags.checklist.as_deref(),
+            Some(std::path::Path::new("QA_CHECKLIST.md"))
+        );
+        assert!(flags.mcp);
+
+        let sock_flags =
+            Args::try_parse_from(["recode", "--mcp-socket", "/tmp/recode-tui.sock"]).unwrap();
+        assert_eq!(
+            sock_flags.mcp_socket.as_deref(),
+            Some(std::path::Path::new("/tmp/recode-tui.sock"))
+        );
+
+        let serve_headless = Args::try_parse_from([
+            "recode",
+            "mcp",
+            "serve",
+            "--checklist",
+            "QA_CHECKLIST.md",
+            "--width",
+            "100",
+            "--height",
+            "32",
+        ])
+        .unwrap();
+        assert!(matches!(serve_headless.command, Some(Command::Mcp { .. })));
+
+        let serve_attach =
+            Args::try_parse_from(["recode", "mcp", "serve", "--attach", "/tmp/recode-tui.sock"])
+                .unwrap();
+        assert!(matches!(serve_attach.command, Some(Command::Mcp { .. })));
     }
 }

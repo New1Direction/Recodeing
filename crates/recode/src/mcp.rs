@@ -49,6 +49,22 @@ pub(super) enum Action {
         #[command(subcommand)]
         action: ProjectTrustAction,
     },
+    /// Expose Recodeing's TUI (`tui_snapshot`, `tui_act`, `tui_find`, `tui_cell`) and QA
+    /// checklist tools (`checklist_read`, `checklist_update`) as a stdio MCP server.
+    Serve {
+        /// Attach to an active `recode --mcp` / `--mcp-socket` Unix socket instead of headless mode.
+        #[arg(long, value_name = "SOCKET", conflicts_with = "checklist")]
+        attach: Option<std::path::PathBuf>,
+        /// Optional Markdown checklist file for headless mode.
+        #[arg(long, value_name = "FILE")]
+        checklist: Option<std::path::PathBuf>,
+        /// Virtual terminal width when running in headless mode.
+        #[arg(long, default_value_t = 120)]
+        width: u16,
+        /// Virtual terminal height when running in headless mode.
+        #[arg(long, default_value_t = 36)]
+        height: u16,
+    },
 }
 
 #[derive(Subcommand)]
@@ -86,6 +102,15 @@ pub(super) enum ProjectTrustAction {
 }
 
 pub(super) async fn run(action: Action) -> Result<()> {
+    if let Action::Serve {
+        attach,
+        checklist,
+        width,
+        height,
+    } = action
+    {
+        return crate::mcp_serve::run_serve(attach, checklist, width, height).await;
+    }
     let dirs = Dirs::from_env().context("could not locate Recode settings")?;
     let cwd = std::env::current_dir().context("could not locate the project")?;
     let root = match &action {
@@ -103,6 +128,7 @@ pub(super) async fn run(action: Action) -> Result<()> {
         Action::Approve { name, review_id } => approve(&dirs, &root, &name, &review_id),
         Action::Revoke { name } => revoke(&dirs, &root, &name),
         Action::ProjectTrust { action } => project_trust(&dirs, &root, action),
+        Action::Serve { .. } => unreachable!("handled before inspection"),
     })
     .await
     .context("MCP inspection task failed")??;

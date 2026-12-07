@@ -15,6 +15,7 @@ mod ask_choice;
 pub use ask_choice::valid_choice_answer;
 mod batch_read;
 pub mod budget;
+mod checklist;
 mod checkpoint;
 pub mod cli_worker;
 mod compaction;
@@ -360,6 +361,7 @@ pub struct Agent {
     /// Pressings, when this session offers the Pressings tools.
     pressings: Option<Arc<pressings::Source>>,
     pressings_server: Option<pressings::StartServer>,
+    checklist_path: Option<PathBuf>,
     memory_index_snippet: Option<String>,
     memory_take: TakeId,
 }
@@ -577,6 +579,7 @@ impl Agent {
             memory_dir: None,
             pressings: None,
             pressings_server: None,
+            checklist_path: None,
             memory_index_snippet: None,
             memory_take: TakeId::new(),
         })
@@ -742,6 +745,12 @@ impl Agent {
     /// return a link. If it cannot start, the call still runs and its result says so.
     pub fn set_pressings_server(&mut self, start: pressings::StartServer) {
         self.pressings_server = Some(start);
+    }
+
+    /// Attach or detach a Markdown Visual QA / Testing Checklist so the agent gets
+    /// `checklist_read` and `checklist_update` tools backed by that file.
+    pub fn set_checklist_path(&mut self, path: Option<PathBuf>) {
+        self.checklist_path = path;
     }
 
     /// Enable or disable UltraSpeed mode: adds a terse parallel-execution directive to the
@@ -1728,6 +1737,9 @@ impl Agent {
             }
             if self.pressings.is_some() {
                 tools.extend(pressings::specs());
+            }
+            if self.checklist_path.is_some() {
+                tools.extend(checklist::specs());
             }
             if self.session.is_some() || self.history_store.is_some() {
                 tools.push(recall::read_spec());
@@ -2726,6 +2738,9 @@ impl Agent {
             return self
                 .call_pressing(call, spec, (can_ask, approvals), ask, cancel)
                 .await;
+        }
+        if matches!(call.name.as_str(), "checklist_read" | "checklist_update") {
+            return self.call_checklist_tool(call).await;
         }
         if call.name == "notes" {
             return self
