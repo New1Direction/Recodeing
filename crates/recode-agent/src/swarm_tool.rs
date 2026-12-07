@@ -19,10 +19,7 @@ const LOOPBACK_PREFIX: &str = "http://127.0.0.1:";
 pub(crate) fn parse_loopback_origin(raw: &str) -> Option<(String, u16)> {
     let trimmed = raw.trim().trim_end_matches('/');
     let port_str = trimmed.strip_prefix(LOOPBACK_PREFIX)?;
-    if port_str.is_empty()
-        || port_str.len() > 5
-        || !port_str.bytes().all(|b| b.is_ascii_digit())
-    {
+    if port_str.is_empty() || port_str.len() > 5 || !port_str.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     let port = port_str.parse::<u16>().ok().filter(|p| *p != 0)?;
@@ -297,7 +294,16 @@ impl Agent {
         };
         if !matches!(
             action,
-            "title" | "add" | "post" | "status" | "models" | "model" | "kill" | "tasks" | "capture" | "wait"
+            "title"
+                | "add"
+                | "post"
+                | "status"
+                | "models"
+                | "model"
+                | "kill"
+                | "tasks"
+                | "capture"
+                | "wait"
         ) {
             return Ok(ToolOutput::error(format!(
                 "unsupported swarm action `{action}`"
@@ -371,7 +377,10 @@ impl Agent {
             && let Ok(member) = std::env::var("RECODE_SWARM_MEMBER")
             && !member.trim().is_empty()
         {
-            map.insert("author".to_string(), Value::String(member.trim().to_string()));
+            map.insert(
+                "author".to_string(),
+                Value::String(member.trim().to_string()),
+            );
         }
 
         let path = format!("/api/swarms/{swarm_id}/action");

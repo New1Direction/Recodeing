@@ -11,7 +11,12 @@ static SWARMS_JS: CachedAsset = CachedAsset::new("swarms.js", include_bytes!("..
 static SWARMS_CSS: CachedAsset = CachedAsset::new("swarms.css", include_bytes!("../ui/swarms.css"));
 
 pub(crate) async fn swarms_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset_cached(&headers, &state, "text/javascript; charset=utf-8", &SWARMS_JS)
+    asset_cached(
+        &headers,
+        &state,
+        "text/javascript; charset=utf-8",
+        &SWARMS_JS,
+    )
 }
 
 pub(crate) async fn swarms_css(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {

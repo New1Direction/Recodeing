@@ -61,10 +61,7 @@ fn swarm_with_metrics(state: &Shared, record: &SwarmRecord) -> Value {
     })
 }
 
-pub(crate) async fn list_swarms(
-    State(state): State<Arc<Shared>>,
-    headers: HeaderMap,
-) -> Response {
+pub(crate) async fn list_swarms(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
@@ -124,11 +121,7 @@ pub(crate) async fn create_swarm(
         .create_swarm(&state, req.title.as_deref(), goal, demo)
     {
         Ok(record) => json_response(&state, StatusCode::OK, swarm_with_metrics(&state, &record)),
-        Err(err) => json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({ "error": err }),
-        ),
+        Err(err) => json_response(&state, StatusCode::BAD_REQUEST, json!({ "error": err })),
     }
 }
 
@@ -230,11 +223,7 @@ pub(crate) async fn swarm_action(
             }
             json_response(&state, StatusCode::OK, val)
         }
-        Err(err) => json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({ "error": err }),
-        ),
+        Err(err) => json_response(&state, StatusCode::BAD_REQUEST, json!({ "error": err })),
     }
 }
 
@@ -259,11 +248,7 @@ pub(crate) async fn get_member_diff(
         .await
     {
         Ok(val) => json_response(&state, StatusCode::OK, val),
-        Err(err) => json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({ "error": err }),
-        ),
+        Err(err) => json_response(&state, StatusCode::BAD_REQUEST, json!({ "error": err })),
     }
 }
 
@@ -288,11 +273,7 @@ pub(crate) async fn merge_member(
         .await
     {
         Ok(val) => json_response(&state, StatusCode::OK, val),
-        Err(err) => json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({ "error": err }),
-        ),
+        Err(err) => json_response(&state, StatusCode::BAD_REQUEST, json!({ "error": err })),
     }
 }
 
@@ -335,12 +316,7 @@ pub(crate) async fn get_capture(
         Some("gif") => "image/gif",
         _ => "application/octet-stream",
     };
-    let mut response = (
-        StatusCode::OK,
-        [(header::CONTENT_TYPE, mime)],
-        bytes,
-    )
-        .into_response();
+    let mut response = (StatusCode::OK, [(header::CONTENT_TYPE, mime)], bytes).into_response();
     apply_security_headers(&mut response, &state);
     response
 }
@@ -360,11 +336,7 @@ pub(crate) async fn delete_swarm(
             StatusCode::NOT_FOUND,
             json!({ "error": "Swarm not found." }),
         ),
-        Err(err) => json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({ "error": err }),
-        ),
+        Err(err) => json_response(&state, StatusCode::BAD_REQUEST, json!({ "error": err })),
     }
 }
 
@@ -390,7 +362,11 @@ mod tests {
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
 
         // Unauthenticated GET and POST are refused
-        let unauth_get = client.get(format!("{base}/api/swarms")).send().await.unwrap();
+        let unauth_get = client
+            .get(format!("{base}/api/swarms"))
+            .send()
+            .await
+            .unwrap();
         assert_eq!(unauth_get.status(), StatusCode::FORBIDDEN);
         let unauth_post = client
             .post(format!("{base}/api/swarms"))

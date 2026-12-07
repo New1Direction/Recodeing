@@ -465,7 +465,8 @@ fn append_board_post(
     override_mentions: Option<Vec<String>>,
 ) -> BoardPost {
     let clean_body = redact_string(body.trim()).0;
-    let mentions = override_mentions.unwrap_or_else(|| parse_mentions(&clean_body, &record.members));
+    let mentions =
+        override_mentions.unwrap_or_else(|| parse_mentions(&clean_body, &record.members));
     let waiting_on: Vec<String> = if matches!(kind, PostKind::Post | PostKind::Brief) {
         mentions
             .iter()
@@ -1283,9 +1284,8 @@ impl SwarmManager {
                         ));
                     }
                     Err(reason) => {
-                        system_notes.push(format!(
-                            "Worktree fallback for @{worker_name}: {reason}"
-                        ));
+                        system_notes
+                            .push(format!("Worktree fallback for @{worker_name}: {reason}"));
                         prepared_worktrees.push((
                             worker_name.clone(),
                             WorkspaceMode::Inherit,
@@ -1854,7 +1854,9 @@ impl SwarmManager {
             let bytes = decode_base64_standard(b64)?;
             let dir = data_dir
                 .as_deref()
-                .ok_or_else(|| "Recodeing data directory unavailable for Field capture.".to_string())?
+                .ok_or_else(|| {
+                    "Recodeing data directory unavailable for Field capture.".to_string()
+                })?
                 .join("swarms")
                 .join(swarm_id);
             fs::create_dir_all(&dir).map_err(|e| format!("Create capture directory: {e}"))?;
@@ -1868,7 +1870,9 @@ impl SwarmManager {
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .ok_or_else(|| "`path` (or `from_field: true`) is required for `capture`.".to_string())?;
+                .ok_or_else(|| {
+                    "`path` (or `from_field: true`) is required for `capture`.".to_string()
+                })?;
             let candidate = Path::new(raw_path);
             let resolved = if candidate.is_absolute() {
                 candidate.to_path_buf()
@@ -1884,7 +1888,9 @@ impl SwarmManager {
                 .and_then(|d| fs::canonicalize(d).ok())
                 .is_some_and(|d| canonical.starts_with(d));
             if !allowed_in_proj && !allowed_in_data {
-                return Err("Capture path must stay inside project or Recodeing data folder.".to_string());
+                return Err(
+                    "Capture path must stay inside project or Recodeing data folder.".to_string(),
+                );
             }
             let ext = canonical
                 .extension()
@@ -2138,7 +2144,9 @@ impl SwarmManager {
             .await
             .map_err(|e| format!("git diff: {e}"))?;
 
-        let stat = String::from_utf8_lossy(&status_out.stdout).trim().to_string();
+        let stat = String::from_utf8_lossy(&status_out.stdout)
+            .trim()
+            .to_string();
         let mut diff_text = String::from_utf8_lossy(&diff_out.stdout).to_string();
         if diff_text.trim().is_empty()
             && let Some(branch) = member.branch.as_deref()
@@ -2535,7 +2543,11 @@ impl SwarmManager {
         cancel_notify: &Arc<Notify>,
         observed_tools: &mut Vec<String>,
     ) -> Result<String, String> {
-        let steps = ["Read project manifest", "Search relevant symbols", "Verify changes"];
+        let steps = [
+            "Read project manifest",
+            "Search relevant symbols",
+            "Verify changes",
+        ];
         for step in steps {
             if cancelled.load(Ordering::SeqCst) {
                 return Err("Stopped by user".to_string());
@@ -2578,7 +2590,15 @@ impl SwarmManager {
     ) -> Result<String, String> {
         let mut cmd = Command::new(&state.config.executable);
         cmd.current_dir(workdir);
-        cmd.args(["-x", prompt, "--output-format", "stream-json", "--no-save", "--max-requests", "24"]);
+        cmd.args([
+            "-x",
+            prompt,
+            "--output-format",
+            "stream-json",
+            "--no-save",
+            "--max-requests",
+            "24",
+        ]);
         cmd.args(active_permission_flags(state));
         if let Some(p) = provider.filter(|s| !s.trim().is_empty()) {
             cmd.args(["--provider", p]);
@@ -2731,10 +2751,7 @@ impl SwarmManager {
 }
 
 fn decode_base64_standard(input: &str) -> Result<Vec<u8>, String> {
-    let clean: Vec<u8> = input
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect();
+    let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if !clean.len().is_multiple_of(4) || clean.is_empty() {
         return Err("invalid base64 screenshot length".to_string());
     }
@@ -2811,8 +2828,7 @@ mod tests {
             sample_member("qa-verifier"),
             sample_member("vfx_combat"),
         ];
-        let body =
-            "Check with foo@qa-verifier.com, then notify @qa-verifier, @vfx_combat, @qa-verifier and @all or @unknown.";
+        let body = "Check with foo@qa-verifier.com, then notify @qa-verifier, @vfx_combat, @qa-verifier and @all or @unknown.";
         let parsed = parse_mentions(body, &roster);
         assert_eq!(parsed, vec!["qa-verifier", "vfx_combat", "all"]);
     }
@@ -2855,9 +2871,11 @@ mod tests {
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].id, rec.id);
         assert_eq!(loaded[0].status, SwarmStatus::Stopped);
-        assert!(loaded[0]
-            .members
-            .iter()
-            .all(|m| m.state != MemberState::Working));
+        assert!(
+            loaded[0]
+                .members
+                .iter()
+                .all(|m| m.state != MemberState::Working)
+        );
     }
 }
