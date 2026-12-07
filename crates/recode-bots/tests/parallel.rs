@@ -170,28 +170,29 @@ fn accepted_tasks_are_combined_and_verified_together() {
         "integrate": [{"key": "both", "title": "Lib and other together", "inputs": ["a", "b"]}],
         "accept": [{"task": "a"}, {"task": "b"}]
     });
-    // Whichever worker result arrives second, the lead combines both.
-    h.lead_says(2, "", json!({"format": "recode-bot-actions@v1"}));
-    h.lead_says(3, "", combine.clone());
-    h.lead_says(
-        4,
-        "",
-        json!({"format": "recode-bot-actions@v1", "accept": [{"task": "both"}]}),
-    );
+    // Wait for both independent worker runs and any automated lead reactions to settle first.
     commands::send_message(h.ctl.conn(), &bot.id, "Edit both, ship together.").unwrap();
     h.until(30, "both reviewing", |h| {
         h.task_state(&bot, "a") == Some(TaskState::Reviewing)
             && h.task_state(&bot, "b") == Some(TaskState::Reviewing)
+            && runs::count_live(h.ctl.conn(), &bot.id, "lead").unwrap() == 0
     });
-    // Make sure the combining reply is the next lead run.
+    // Combine them in a dedicated lead turn and wait until verification finishes cleanly.
     let next = h.lead_count() + 1;
     h.lead_says(next, "", combine);
+    commands::send_message(h.ctl.conn(), &bot.id, "Combine them.").unwrap();
+    h.until(30, "combined task reviewing", |h| {
+        h.task_state(&bot, "both") == Some(TaskState::Reviewing)
+            && runs::count_live(h.ctl.conn(), &bot.id, "lead").unwrap() == 0
+    });
+    // Only once verification finished and "both" is Reviewing, accept it for human approval.
+    let approve_turn = h.lead_count() + 1;
     h.lead_says(
-        next + 1,
+        approve_turn,
         "",
         json!({"format": "recode-bot-actions@v1", "accept": [{"task": "both"}]}),
     );
-    commands::send_message(h.ctl.conn(), &bot.id, "Combine them.").unwrap();
+    commands::send_message(h.ctl.conn(), &bot.id, "Ship it.").unwrap();
     h.until(30, "combined review item", |h| {
         h.task_state(&bot, "both") == Some(TaskState::AwaitingApproval)
     });
