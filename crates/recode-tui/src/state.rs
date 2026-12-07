@@ -125,6 +125,7 @@ const TUI_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/ralph", "Autonomous loop until checks pass"),
     ("/critique", "Audit code/UI against DESIGN.md"),
     ("/graph", "Inspect local codebase dependency graph"),
+    ("/update", "Check current version and update commands"),
     ("/rewind", "Rewind to last saved checkpoint"),
     ("/quit", "Exit Recode TUI"),
 ];
@@ -794,7 +795,17 @@ impl AppState {
         }
         if trimmed == "/help" {
             self.push_notice(
-                "Commands: /help, /clear, /status, /cost, /mode [name], /thinking, /diff, /shortcuts, /theme [name], /sandbox [start|run|stop], /sb <cmd>, /handoff [goal], /rewind, !<cmd>, /quit | Keys: Enter send, Shift+Tab mode, Up/Down history, Tab complete, Ctrl-L clear, Ctrl-C cancel",
+                "Commands: /help, /clear, /status, /cost, /mode [name], /thinking, /diff, /shortcuts, /theme [name], /checklist, /sandbox [start|run|stop], /sb <cmd>, /handoff [goal], /update, /rewind, !<cmd>, /quit | Keys: Enter send, Shift+Tab mode, Up/Down history, Tab complete, Ctrl-L clear, Ctrl-C cancel",
+                false,
+            );
+            return UiAction::None;
+        }
+        if trimmed == "/update" {
+            self.push_notice(
+                &format!(
+                    "Installed: v{}. Check with `recode update --check`; install latest via `recode update` (or `brew upgrade recode`); mute a notice with `recode update --dismiss`.",
+                    env!("CARGO_PKG_VERSION")
+                ),
                 false,
             );
             return UiAction::None;
@@ -1568,6 +1579,15 @@ mod tests {
         );
         assert!(
             matches!(state.submit_text("/graph auth".into()), UiAction::SubmitPrompt(p) if p.contains("code_graph"))
+        );
+        assert_eq!(state.submit_text("/update".into()), UiAction::None);
+        assert!(
+            state
+                .entries
+                .last()
+                .unwrap()
+                .text
+                .contains("recode update --check")
         );
     }
 }

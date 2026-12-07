@@ -51,6 +51,7 @@ mod press;
 mod project_files;
 mod skill_inventory;
 mod skill_review;
+mod update_check;
 mod worktrees;
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum)]
@@ -432,9 +433,12 @@ enum Command {
         /// Install a specific release tag (for example `v0.9.2`) instead of the latest release.
         #[arg(long)]
         version: Option<String>,
-        /// Print current versions and the update command without downloading or modifying anything.
+        /// Check whether a newer release is available and print the update command without modifying anything.
         #[arg(long)]
         check: bool,
+        /// Mute startup update notices for the currently advertised release until a newer version ships.
+        #[arg(long)]
+        dismiss: bool,
     },
     /// Plan and control an explicitly configured ImOrb swarm.
     Imorb {
@@ -1171,6 +1175,20 @@ async fn run_cli() -> Result<()> {
                 } else {
                     None
                 };
+                if !demo
+                    && mock.is_none()
+                    && let Ok(dirs) = Dirs::from_env()
+                    && let Some(notice) = update_check::check_on_startup(
+                        &dirs,
+                        env!("CARGO_PKG_VERSION"),
+                        std::env::current_exe().ok().as_deref(),
+                        user_settings_ui.as_ref().is_none_or(|ui| ui.check_updates),
+                        io::stderr().is_terminal() || desktop_window,
+                        false,
+                    )
+                {
+                    eprintln!("[{}]", terminal_safe(&notice));
+                }
                 let (provider, model) = resolve_dashboard_provider_and_model(
                     provider,
                     model,
@@ -1425,7 +1443,11 @@ async fn run_cli() -> Result<()> {
             Command::Press { action } => press::run(action).await,
             Command::Skills { action } => skill_review::run(action).await,
             Command::Setup { check } => run_setup(check).await,
-            Command::Update { version, check } => run_update(version, check),
+            Command::Update {
+                version,
+                check,
+                dismiss,
+            } => run_update(version, check, dismiss),
             Command::Imorb { action } => imorb::run(action),
             Command::Top {
                 project,
@@ -3055,6 +3077,18 @@ async fn run_cli() -> Result<()> {
             }
             result?;
         } else if use_tui {
+            if let Ok(dirs) = Dirs::from_env()
+                && let Some(notice) = update_check::check_on_startup(
+                    &dirs,
+                    env!("CARGO_PKG_VERSION"),
+                    std::env::current_exe().ok().as_deref(),
+                    settings.ui.check_updates,
+                    true,
+                    args.mock.is_some(),
+                )
+            {
+                startup_notices.push(format!("[{notice}]"));
+            }
             let initial_context = if context.is_some() {
                 let with_ctx = add_context("", context.take())?;
                 let trimmed = with_ctx.trim().to_owned();
@@ -3092,6 +3126,19 @@ async fn run_cli() -> Result<()> {
             .await
             .map_err(|error| anyhow::anyhow!("{error}"))?;
         } else {
+            if io::stdin().is_terminal()
+                && let Ok(dirs) = Dirs::from_env()
+                && let Some(notice) = update_check::check_on_startup(
+                    &dirs,
+                    env!("CARGO_PKG_VERSION"),
+                    std::env::current_exe().ok().as_deref(),
+                    settings.ui.check_updates,
+                    true,
+                    args.mock.is_some(),
+                )
+            {
+                eprintln!("[{}]", terminal_safe(&notice));
+            }
             eprintln!("Enter a prompt, /help for commands, or /quit to exit.");
             loop {
                 eprint!("recode> ");
@@ -3793,8 +3840,19 @@ fn validate_release_tag(tag: &str) -> Result<&str> {
     Ok(trimmed)
 }
 
-fn run_update(version: Option<String>, check: bool) -> Result<()> {
+fn run_update(version: Option<String>, check: bool, dismiss: bool) -> Result<()> {
+    let current = env!("CARGO_PKG_VERSION");
+    if dismiss {
+        let dirs = Dirs::from_env().context("cannot resolve Recodeing directories")?;
+        match update_check::dismiss_latest(&dirs, current)? {
+            Some(tag) => println!("Dismissed update notifications for {tag}."),
+            None => println!("No newer release found to dismiss (installed: v{current})."),
+        }
+        return Ok(());
+    }
+
     let exe = std::env::current_exe().ok();
+    let method = update_check::detect_install_method(exe.as_deref());
     let mac_app = if cfg!(target_os = "macos") {
         let home = std::env::var_os("HOME").map(PathBuf::from);
         find_installed_macos_app(home.as_deref()).map(|path| {
@@ -3805,7 +3863,7 @@ fn run_update(version: Option<String>, check: bool) -> Result<()> {
         None
     };
     for line in format_install_lines(
-        env!("CARGO_PKG_VERSION"),
+        current,
         exe.as_deref(),
         mac_app
             .as_ref()
@@ -3820,8 +3878,46 @@ fn run_update(version: Option<String>, check: bool) -> Result<()> {
     let target = validated.as_deref().unwrap_or("latest");
     if check {
         println!("Target release: {target}");
+        if version.is_none() {
+            match update_check::fetch_latest_release_tag(5) {
+                Ok(latest) => {
+                    if let Ok(dirs) = Dirs::from_env() {
+                        update_check::record_latest(&dirs, &latest);
+                    }
+                    if update_check::is_newer(&latest, current) {
+                        println!(
+                            "{}",
+                            update_check::format_update_notice(current, &latest, method)
+                        );
+                    } else {
+                        println!("Up to date (v{current}).");
+                    }
+                }
+                Err(err) => {
+                    println!("Could not check latest GitHub release: {err}");
+                }
+            }
+        }
         println!("Installer: {INSTALLER_URL}");
-        println!("Run `recode update` (without --check) to download and install.");
+        println!(
+            "Update command: `{}`.",
+            update_check::upgrade_command(method)
+        );
+        return Ok(());
+    }
+
+    if version.is_none() && method == update_check::InstallMethod::Homebrew {
+        if let Some(path) = &exe {
+            println!(
+                "Recodeing appears to be installed via Homebrew ({}).",
+                path.display()
+            );
+        } else {
+            println!("Recodeing appears to be installed via Homebrew.");
+        }
+        println!(
+            "Run `brew upgrade recode` to update without shadowing your Homebrew install (or pass `--version <tag>` to install into ~/.local/bin)."
+        );
         return Ok(());
     }
 
@@ -5123,6 +5219,7 @@ mod choice_tests {
             Some(Command::Update {
                 version: None,
                 check: false,
+                dismiss: false,
             })
         ));
 
@@ -5133,6 +5230,18 @@ mod choice_tests {
             Some(Command::Update {
                 version: Some(_),
                 check: true,
+                dismiss: false,
+            })
+        ));
+
+        let dismiss = Args::try_parse_from(["recode", "update", "--dismiss"])
+            .expect("recode update --dismiss should parse cleanly");
+        assert!(matches!(
+            dismiss.command,
+            Some(Command::Update {
+                version: None,
+                check: false,
+                dismiss: true,
             })
         ));
 

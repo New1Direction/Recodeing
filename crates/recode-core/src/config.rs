@@ -564,6 +564,9 @@ pub struct UiSettings {
     /// Days of inactivity before `recode worktrees prune` removes clean managed worktrees.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree_auto_prune_days: Option<u16>,
+    /// Check GitHub releases at most once every 24h in interactive sessions for newer versions.
+    #[serde(default = "default_true")]
+    pub check_updates: bool,
 }
 
 impl Default for UiSettings {
@@ -592,6 +595,7 @@ impl Default for UiSettings {
             default_provider: None,
             default_model: None,
             worktree_auto_prune_days: None,
+            check_updates: true,
         }
     }
 }

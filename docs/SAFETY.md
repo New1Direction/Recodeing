@@ -176,11 +176,11 @@ rolled back. Inspect the workspace and journals before continuing.
 
 ## No telemetry
 
-Recodeing sends no analytics, crash reports or update checks. It contacts the model provider you
-choose, and other services only when you use a feature that needs them:
+Recodeing sends no analytics or crash reports. In interactive sessions (unless disabled via `RECODE_NO_UPDATE_CHECK=1` or `ui.check_updates = false`, and never in CI, non-TTY pipes, `--mock`, or `--demo`), it runs at most one background bare `HEAD` request per 24 hours to check `releases/latest`. It contacts the model provider you choose, and other services only when you use a feature that needs them:
 
 | When you use | It contacts |
 | --- | --- |
+| Interactive CLI / TUI / Dashboard (at most once per 24h) | GitHub (`github.com/New1Direction/Recodeing/releases/latest` bare `HEAD` redirect only; disable via `RECODE_NO_UPDATE_CHECK=1` or `ui.check_updates = false`). |
 | A conversation, a swarm, a helper, `recode imorb` | The provider and model you set. With `web.search` set to `provider`, that provider runs the web search. |
 | A ChatGPT plan | OpenAI's sign-in service (`auth.openai.com`) and its API. |
 | `/oracle` or `/librarian` in the dashboard | Anthropic, OpenAI or OpenRouter: the first whose key is set in the environment, which may not be the model you picked. |
