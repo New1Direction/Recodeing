@@ -239,7 +239,7 @@ The last line. Exactly one, on success and on failure.
 | `subtype` | Exit code | When |
 | --- | --- | --- |
 | `success` | 0 | The last turn ended on its own, or no turn was asked for. |
-| `error_during_execution` | 1 | The agent reported a failure (`error_code` is the agent's), or the run ended while a turn was in progress (`error_code` `turn_incomplete`). |
+| `error_during_execution` | 1 | The agent reported a failure (`error_code` is the agent's), the run ended while a turn was in progress (`error_code` `turn_incomplete`), or a serialized output line exceeded `init.max_line_bytes` (`error_code` `output_too_large`). |
 | `error_max_turns` | 1 | The limit on model requests in one turn was reached (`error_code` `max_steps` or `max_turns`). |
 | `error_cancelled` | 1 | **ext** The last turn was cut (`error_code` `cancelled`). The agent may report a cut as a turn that finished with the stop reason `cancelled` or as a failure with the code `cancelled`; both give this subtype. |
 | `error_max_tokens` | 1 | **ext** The model hit its output limit, so the last reply is incomplete (`error_code` `max_tokens`). |

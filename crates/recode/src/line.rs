@@ -12,7 +12,9 @@ use recode_core::{
     AgentCommand, AgentEvent, Answer, Block, CancellationToken, Coded, Delivery, Gain, GateVerdict,
     NoticeLevel, RunId, StopReason, ToolOutput, Usage,
 };
-use recode_line::{Encoder, EncoderOptions, McpServerInfo, OutMessage, SessionInfo};
+use recode_line::{
+    Encoder, EncoderOptions, Failure, McpServerInfo, OutMessage, SessionInfo, SystemMessage,
+};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::Path;
@@ -712,11 +714,19 @@ pub(super) async fn read_live_first(input: &mut LiveInput) -> Result<(Vec<Block>
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OutputFailure {
+    LineTooLarge { bytes: usize },
+    SerializeFailed,
+    QueueFull,
+}
+
 struct Emitter {
     encoder: Encoder,
     sender: mpsc::Sender<String>,
     cancel: CancellationToken,
     failed: bool,
+    output_failure: Option<OutputFailure>,
 }
 
 pub(super) struct SavedTake {
@@ -779,6 +789,12 @@ fn mcp_server_snapshot(hub: Option<&recode_mcp::Hub>) -> Vec<McpServerInfo> {
 }
 
 impl Emitter {
+    fn record_output_failure(&mut self, failure: OutputFailure) {
+        self.failed = true;
+        self.output_failure.get_or_insert(failure);
+        self.cancel.cancel();
+    }
+
     fn send(&mut self, messages: Vec<OutMessage>) {
         if self.failed {
             return;
@@ -787,21 +803,67 @@ impl Emitter {
             let line = match recode_line::to_line(&message) {
                 Ok(line) => super::json_terminal_safe(&line),
                 _ => {
-                    self.failed = true;
-                    self.cancel.cancel();
+                    self.record_output_failure(OutputFailure::SerializeFailed);
                     return;
                 }
             };
             if line.len() > MAX_LINE_BYTES {
-                self.failed = true;
-                self.cancel.cancel();
+                self.record_output_failure(OutputFailure::LineTooLarge { bytes: line.len() });
                 return;
             }
             if self.sender.try_send(format!("{line}\n")).is_err() {
-                self.failed = true;
-                self.cancel.cancel();
+                self.record_output_failure(OutputFailure::QueueFull);
                 return;
             }
+        }
+    }
+
+    fn output_failure_lines(&mut self, elapsed: u64) -> Vec<String> {
+        let failure = match self.output_failure {
+            Some(OutputFailure::LineTooLarge { bytes }) => Failure::execution(
+                "output_too_large",
+                format!(
+                    "JSON output line exceeded {MAX_LINE_BYTES} bytes ({bytes} bytes); the turn was stopped"
+                ),
+            ),
+            Some(OutputFailure::SerializeFailed) => Failure::execution(
+                "output_serialize_failed",
+                "could not serialize JSON output line; the turn was stopped",
+            ),
+            Some(OutputFailure::QueueFull) | None => return Vec::new(),
+        };
+
+        let mut encoded = Vec::new();
+        for message in self.encoder.fail(failure, elapsed) {
+            let line = match message {
+                init @ OutMessage::System(SystemMessage::Init(_)) => recode_line::to_line(&init),
+                OutMessage::Result(mut res) => {
+                    let serialized = recode_line::to_line(&OutMessage::Result(res.clone()));
+                    match serialized {
+                        Ok(s) if s.len() <= MAX_LINE_BYTES => Ok(s),
+                        Ok(_) => {
+                            res.result = None;
+                            recode_line::to_line(&OutMessage::Result(res))
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
+                _ => continue,
+            };
+            if let Ok(raw) = line {
+                let safe = super::json_terminal_safe(&raw);
+                if safe.len() <= MAX_LINE_BYTES {
+                    encoded.push(format!("{safe}\n"));
+                }
+            }
+        }
+        encoded
+    }
+
+    #[cfg(test)]
+    fn finish_with_output_failure(&mut self, elapsed: u64) {
+        for line in self.output_failure_lines(elapsed) {
+            let _ = self.sender.try_send(line);
         }
     }
 
@@ -1168,6 +1230,7 @@ pub(super) async fn run(
         sender,
         cancel: cancel.clone(),
         failed: false,
+        output_failure: None,
     });
     let started = Instant::now();
     {
@@ -1530,46 +1593,54 @@ pub(super) async fn run(
                 });
             }
         }
-        match (&result, &usage, interrupted) {
-            (Ok(()), Ok(_), false) => {
-                if let Some(failure) = &refused {
-                    emitter.event(AgentEvent::Failed {
-                        run: Some(run),
-                        code: super::permissions::APPROVAL_UNAVAILABLE.into(),
-                        message: failure.clone(),
-                        retryable: false,
-                    });
-                }
-            }
-            (Ok(()), Err(error), false) => emitter.event(AgentEvent::Failed {
-                run: Some(run),
-                code: error.code().into(),
-                message: error.to_string(),
-                retryable: false,
-            }),
-            (Ok(()), _, true) => emitter.event(AgentEvent::Failed {
-                run: Some(run),
-                code: "cancelled".into(),
-                message: "turn interrupted; review any changes before continuing".into(),
-                retryable: false,
-            }),
-            (Err(error), _, _) => emitter.event(AgentEvent::Failed {
-                run: Some(run),
-                code: if interrupted {
-                    "cancelled"
-                } else {
-                    error.code()
-                }
-                .into(),
-                message: recode_tape::redact::redact_string(&error.to_string()).0,
-                retryable: false,
-            }),
-        }
         let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        let lines = emitter.encoder.finish(elapsed);
-        emitter.send(lines);
+        if emitter.output_failure.is_none() {
+            match (&result, &usage, interrupted) {
+                (Ok(()), Ok(_), false) => {
+                    if let Some(failure) = &refused {
+                        emitter.event(AgentEvent::Failed {
+                            run: Some(run),
+                            code: super::permissions::APPROVAL_UNAVAILABLE.into(),
+                            message: failure.clone(),
+                            retryable: false,
+                        });
+                    }
+                }
+                (Ok(()), Err(error), false) => emitter.event(AgentEvent::Failed {
+                    run: Some(run),
+                    code: error.code().into(),
+                    message: error.to_string(),
+                    retryable: false,
+                }),
+                (Ok(()), _, true) => emitter.event(AgentEvent::Failed {
+                    run: Some(run),
+                    code: "cancelled".into(),
+                    message: "turn interrupted; review any changes before continuing".into(),
+                    retryable: false,
+                }),
+                (Err(error), _, _) => emitter.event(AgentEvent::Failed {
+                    run: Some(run),
+                    code: if interrupted {
+                        "cancelled"
+                    } else {
+                        error.code()
+                    }
+                    .into(),
+                    message: recode_tape::redact::redact_string(&error.to_string()).0,
+                    retryable: false,
+                }),
+            }
+            let lines = emitter.encoder.finish(elapsed);
+            emitter.send(lines);
+        }
     }
-    let emitter = emitter.into_inner();
+    let mut emitter = emitter.into_inner();
+    if emitter.output_failure.is_some() {
+        let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        for line in emitter.output_failure_lines(elapsed) {
+            let _ = emitter.sender.send(line).await;
+        }
+    }
     let output_failed = emitter.failed;
     let exit_code = emitter.encoder.exit_code();
     drop(emitter);
@@ -1634,6 +1705,7 @@ mod tests {
             sender,
             cancel: cancel.clone(),
             failed: false,
+            output_failure: None,
         };
         let init = emitter.encoder.start_without_take();
         emitter.send(init);
@@ -1642,6 +1714,7 @@ mod tests {
             text: "another line".into(),
         });
         assert!(emitter.failed);
+        assert_eq!(emitter.output_failure, Some(OutputFailure::QueueFull));
         assert!(cancel.is_cancelled());
     }
 
@@ -1654,6 +1727,7 @@ mod tests {
             sender,
             cancel: cancel.clone(),
             failed: false,
+            output_failure: None,
         };
         let init = emitter.encoder.start_without_take();
         emitter.send(init);
@@ -1662,7 +1736,87 @@ mod tests {
             text: "x".repeat(MAX_LINE_BYTES),
         });
         assert!(emitter.failed);
+        assert!(matches!(
+            emitter.output_failure,
+            Some(OutputFailure::LineTooLarge { .. })
+        ));
         assert!(cancel.is_cancelled());
+    }
+
+    #[test]
+    fn an_oversized_line_still_emits_a_final_result_line() {
+        let cancel = CancellationToken::new();
+        let (sender, mut receiver) = mpsc::channel(8);
+        let mut emitter = Emitter {
+            encoder: Encoder::new(EncoderOptions::default(), SessionInfo::default()),
+            sender,
+            cancel: cancel.clone(),
+            failed: false,
+            output_failure: None,
+        };
+        let init = emitter.encoder.start_without_take();
+        emitter.send(init);
+        emitter.event(AgentEvent::Notice {
+            level: NoticeLevel::Info,
+            text: "x".repeat(MAX_LINE_BYTES),
+        });
+        assert!(matches!(
+            emitter.output_failure,
+            Some(OutputFailure::LineTooLarge { .. })
+        ));
+        assert!(cancel.is_cancelled());
+        emitter.finish_with_output_failure(12);
+
+        let mut drained = Vec::new();
+        while let Ok(raw) = receiver.try_recv() {
+            drained.push(raw);
+        }
+        let last = drained.last().expect("expected final result line");
+        assert!(last.trim_end_matches('\n').len() <= MAX_LINE_BYTES);
+        let value: serde_json::Value = serde_json::from_str(last).expect("valid result JSON");
+        assert_eq!(value["type"], "result");
+        assert_eq!(value["subtype"], "error_during_execution");
+        assert_eq!(value["is_error"], true);
+        assert_eq!(value["error_code"], "output_too_large");
+        assert_eq!(emitter.encoder.exit_code(), Some(recode_line::EXIT_ERROR));
+    }
+
+    #[test]
+    fn an_oversized_result_text_is_dropped_on_output_failure() {
+        let cancel = CancellationToken::new();
+        let (sender, mut receiver) = mpsc::channel(8);
+        let mut emitter = Emitter {
+            encoder: Encoder::new(EncoderOptions::default(), SessionInfo::default()),
+            sender,
+            cancel: cancel.clone(),
+            failed: false,
+            output_failure: None,
+        };
+        let init = emitter.encoder.start_without_take();
+        emitter.send(init);
+        let run = RunId::new();
+        emitter.event(AgentEvent::TurnStarted { run: run.clone() });
+        emitter.event(AgentEvent::AssistantMessage {
+            run,
+            message: recode_core::Message::assistant(vec![Block::text(
+                "y".repeat(MAX_LINE_BYTES - 128),
+            )]),
+        });
+        assert!(matches!(
+            emitter.output_failure,
+            Some(OutputFailure::LineTooLarge { .. })
+        ));
+        emitter.finish_with_output_failure(25);
+        let mut drained = Vec::new();
+        while let Ok(raw) = receiver.try_recv() {
+            drained.push(raw);
+        }
+        let last = drained.last().expect("expected final result line");
+        assert!(last.trim_end_matches('\n').len() <= MAX_LINE_BYTES);
+        let value: serde_json::Value = serde_json::from_str(last).expect("valid result JSON");
+        assert_eq!(value["type"], "result");
+        assert_eq!(value["error_code"], "output_too_large");
+        assert!(value["result"].is_null());
     }
 
     #[test]
@@ -1674,6 +1828,7 @@ mod tests {
             sender,
             cancel: cancel.clone(),
             failed: false,
+            output_failure: None,
         };
         let init = emitter.encoder.start_without_take();
         emitter.send(init);
