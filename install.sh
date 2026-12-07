@@ -9,7 +9,7 @@
 # Every download is checked against its SHA-256 checksum before anything is installed.
 #
 # Settings, all optional:
-#   RECODE_VERSION=v0.9.5      a release tag. Default: the latest release
+#   RECODE_VERSION=v0.9.6      a release tag. Default: the latest release
 #   RECODE_INSTALL_DIR=~/bin   where to put `recode`. Default: ~/.local/bin
 #   RECODE_NO_MODIFY_PATH=1    leave shell startup files alone
 #   RECODE_NO_APP=1            on a Mac, install only the command
