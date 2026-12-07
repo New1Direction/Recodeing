@@ -49,11 +49,14 @@ test("the picker shows the stills and never draws scenes for them", () => {
   assert.ok(!/\.thumbnail\(|thumbnailJob/.test(picker), "the picker must not draw stills in the page");
 });
 
-test("the page loads the stills before the picker", () => {
+test("the page lazy-loads the stills on demand instead of blocking initial load", () => {
   const html = read("index.html");
-  const stillsAt = html.indexOf('src="/wallpaper-stills.js"');
-  assert.ok(stillsAt > 0, "index.html loads wallpaper-stills.js");
-  assert.ok(stillsAt < html.indexOf('src="/wallpaper.js"'));
+  assert.equal(html.indexOf('src="/wallpaper-stills.js"'), -1, "index.html must not eagerly load wallpaper-stills.js");
+  assert.ok(html.indexOf('src="/wallpaper.js"') > 0, "index.html loads wallpaper.js");
+  const dashboard = read("dashboard.js");
+  assert.ok(dashboard.includes("./wallpaper-stills.js"), "dashboard.js lazy-loads ./wallpaper-stills.js");
+  const sw = read("sw.js");
+  assert.ok(sw.includes('"./wallpaper-stills.js"'), "sw.js caches ./wallpaper-stills.js for offline use");
 });
 
 test("the offline worker caches every script and stylesheet the page loads", () => {

@@ -775,6 +775,8 @@ let themeFilter = "all";
 let backdropEnabled = true;
 /** Live wallpaper controller, set once the page has its API headers. */
 let wallpaper = null;
+let appearancePresets = null;
+let wallpaperStillsLoading = null;
 let sceneTimeOverride = "auto";
 let latestMeterSnapshot = { pct: "--", tokens: "0", cost: "$0.00" };
 let currentPermissionMode = "ask";
@@ -4812,6 +4814,37 @@ function closeThemePopover() {
   }
 }
 
+/** Loads ui/wallpaper-stills.js (~559 kB) only when the Appearance popover opens. */
+function loadWallpaperStills() {
+  if (globalThis.RecodeWallpaperStills) return Promise.resolve();
+  wallpaperStillsLoading ||= new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "./wallpaper-stills.js";
+    script.onload = () => resolve();
+    script.onerror = () => {
+      wallpaperStillsLoading = null;
+      script.remove();
+      reject(new Error("wallpaper-stills.js did not load"));
+    };
+    document.head.append(script);
+  });
+  return wallpaperStillsLoading;
+}
+
+function openThemePopover() {
+  const pop = ui["theme-popover"];
+  if (!pop) return;
+  pop.hidden = false;
+  ui["theme-trigger"]?.setAttribute("aria-expanded", "true");
+  if (loadedThemes.length === 0) void loadThemes();
+  void loadWallpaperStills()
+    .then(() => {
+      appearancePresets?.sync?.();
+      wallpaper?.refreshStills?.();
+    })
+    .catch(() => {});
+}
+
 function applyTheme(theme, fontOverride) {
   if (!theme || !theme.colors) return;
   const root = document.documentElement;
@@ -5137,12 +5170,8 @@ ui["theme-trigger"]?.addEventListener("click", (event) => {
   event.stopPropagation();
   const pop = ui["theme-popover"];
   if (!pop) return;
-  const open = pop.hidden;
-  pop.hidden = !open;
-  ui["theme-trigger"].setAttribute("aria-expanded", open ? "true" : "false");
-  if (open && loadedThemes.length === 0) {
-    void loadThemes();
-  }
+  if (pop.hidden) openThemePopover();
+  else closeThemePopover();
 });
 
 ui["theme-close"]?.addEventListener("click", closeThemePopover);
@@ -5620,7 +5649,7 @@ async function bootStandaloneBrowserOs() {
 function initWallpaper() {
   wallpaper = window.RecodeWallpaper?.init({ apiHeaders }) || null;
   window.RecodeMaterialStudio?.init({ apiHeaders });
-  window.RecodeAppearancePresets?.init({ themes: themeControl });
+  appearancePresets = window.RecodeAppearancePresets?.init({ themes: themeControl }) || null;
   // Re-apply the theme when a wallpaper turns on or off so the scene and glass follow it.
   window.addEventListener("recode:wallpaper-change", () => {
     const current = loadedThemes.find((t) => t.id === activeThemeId) || loadedThemes[0];
@@ -7668,12 +7697,7 @@ async function executeSlashCommand(parsed) {
           return;
         }
       }
-      const pop = ui["theme-popover"];
-      if (pop) {
-        pop.hidden = false;
-        ui["theme-trigger"]?.setAttribute("aria-expanded", "true");
-        if (loadedThemes.length === 0) void loadThemes();
-      }
+      openThemePopover();
       return;
     }
     case "files": {

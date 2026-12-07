@@ -121,9 +121,10 @@ opt-level = 3
 opt-level = 3
 
 [profile.release]
+opt-level = "s"
 lto = "thin"
-strip = "debuginfo"
-codegen-units = 16
+strip = "symbols"
+codegen-units = 1
 
 [profile.dist]
 inherits = "release"

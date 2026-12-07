@@ -733,6 +733,8 @@
       refreshColors() {
         engine.refreshColors();
       },
+      /** Fill in picker stills once wallpaper-stills.js loads on demand. */
+      refreshStills: showStills,
     };
   }
 

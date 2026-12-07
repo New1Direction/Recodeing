@@ -302,12 +302,18 @@
 
     function sync() {
       const live = now();
-      for (const { preset, button, pane } of cards.values()) {
+      const presetStills = globalThis.RecodePresetStills || {};
+      const loadedSceneStills = globalThis.RecodeWallpaperStills || {};
+      for (const { preset, button, art, pane } of cards.values()) {
         const on = isInUse(preset, live);
         button.classList.toggle("active", on);
         button.setAttribute("aria-pressed", on ? "true" : "false");
         // The themes arrive after the panel is built, so the accent is filled in here.
         pane?.style.setProperty("--pw-accent", themes.colors(preset.theme)?.accent || FALLBACK_ACCENT);
+        if (art && !art.style.backgroundImage) {
+          const still = presetStills[preset.id]?.url || loadedSceneStills[preset.wallpaper.scene];
+          if (still) art.style.backgroundImage = `url("${still}")`;
+        }
       }
       undoButton.disabled = history.length === 0;
     }
@@ -331,7 +337,7 @@
       badge.setAttribute("aria-hidden", "true"); // the button's pressed state says it
       button.append(art, text, badge);
       button.addEventListener("click", () => void apply(preset));
-      return { preset, button, pane };
+      return { preset, button, art, pane };
     }
 
     function snapshot(studio) {
