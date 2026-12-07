@@ -38,7 +38,7 @@
 
 use crate::error::GateError;
 use crate::paths::NormalPath;
-use globset::{Glob, GlobBuilder, GlobMatcher};
+use globset::{Glob, GlobBuilder, GlobMatcher, GlobSet, GlobSetBuilder};
 use recode_core::config::GateSettings;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -241,7 +241,8 @@ struct Category {
     id: &'static str,
     what: &'static str,
     patterns: Vec<Pattern>,
-    except: Vec<Pattern>,
+    patterns_set: GlobSet,
+    except_set: GlobSet,
 }
 
 /// The compiled list of guarded paths for one gate.
@@ -250,7 +251,9 @@ pub struct GuardedSet {
     /// Built-in categories switched off by name in settings.
     disabled: Vec<&'static str>,
     extra: Vec<Pattern>,
-    unguarded: Vec<Pattern>,
+    extra_set: GlobSet,
+    unguarded_sources: Vec<String>,
+    unguarded_set: GlobSet,
 }
 
 /// Built-in guarded categories that store credentials, private keys, or secrets and are
@@ -275,47 +278,79 @@ impl GuardedSet {
         let mut categories = Vec::new();
         for built_in in BUILT_IN {
             let mut patterns = Vec::new();
+            let mut pat_builder = GlobSetBuilder::new();
             for source in built_in.patterns {
                 for expanded in expand(source, dirs) {
-                    patterns.push(compile(source, &expanded, case_insensitive)?);
+                    let (pattern, glob) = compile_glob(source, &expanded, case_insensitive)?;
+                    pat_builder.add(glob);
+                    patterns.push(pattern);
                 }
             }
-            let mut except = Vec::new();
+            let patterns_set = pat_builder.build().map_err(|error| GateError::BadGlob {
+                pattern: built_in.id.to_string(),
+                reason: error.to_string(),
+            })?;
+
+            let mut exc_builder = GlobSetBuilder::new();
             for source in built_in.except {
-                except.push(compile(source, source, case_insensitive)?);
+                let (_, glob) = compile_glob(source, source, case_insensitive)?;
+                exc_builder.add(glob);
             }
+            let except_set = exc_builder.build().map_err(|error| GateError::BadGlob {
+                pattern: built_in.id.to_string(),
+                reason: error.to_string(),
+            })?;
             categories.push(Category {
                 id: built_in.id,
                 what: built_in.what,
                 patterns,
-                except,
+                patterns_set,
+                except_set,
             });
         }
 
         let mut extra = Vec::new();
+        let mut extra_builder = GlobSetBuilder::new();
         for source in &settings.guarded_files {
             for expanded in expand(source, dirs) {
-                extra.push(compile(source, &expanded, case_insensitive)?);
+                let (pattern, glob) = compile_glob(source, &expanded, case_insensitive)?;
+                extra_builder.add(glob);
+                extra.push(pattern);
             }
         }
+        let extra_set = extra_builder.build().map_err(|error| GateError::BadGlob {
+            pattern: "gate.guarded_files".to_string(),
+            reason: error.to_string(),
+        })?;
 
         let mut disabled = Vec::new();
-        let mut unguarded = Vec::new();
+        let mut unguarded_sources = Vec::new();
+        let mut unguarded_builder = GlobSetBuilder::new();
         for source in &settings.unguarded_files {
             if let Some(built_in) = BUILT_IN.iter().find(|b| b.id == source.trim()) {
                 disabled.push(built_in.id);
                 continue;
             }
+            unguarded_sources.push(source.clone());
             for expanded in expand(source, dirs) {
-                unguarded.push(compile(source, &expanded, case_insensitive)?);
+                let (_, glob) = compile_glob(source, &expanded, case_insensitive)?;
+                unguarded_builder.add(glob);
             }
         }
+        let unguarded_set = unguarded_builder
+            .build()
+            .map_err(|error| GateError::BadGlob {
+                pattern: "gate.unguarded_files".to_string(),
+                reason: error.to_string(),
+            })?;
 
         Ok(GuardedSet {
             categories,
             disabled,
             extra,
-            unguarded,
+            extra_set,
+            unguarded_sources,
+            unguarded_set,
         })
     }
 
@@ -365,20 +400,19 @@ impl GuardedSet {
         path: &Path,
         allowed_categories: Option<&[&str]>,
     ) -> Option<(String, String, String)> {
-        for pattern in &self.extra {
-            if pattern.matcher.is_match(path) {
-                return Some((
-                    "settings".to_string(),
-                    "a file listed in `gate.guarded_files`".to_string(),
-                    pattern.source.clone(),
-                ));
-            }
-        }
-        if self
-            .unguarded
-            .iter()
-            .any(|pattern| pattern.matcher.is_match(path))
+        if self.extra_set.is_match(path)
+            && let Some(pattern) = self
+                .extra
+                .iter()
+                .find(|pattern| pattern.matcher.is_match(path))
         {
+            return Some((
+                "settings".to_string(),
+                "a file listed in `gate.guarded_files`".to_string(),
+                pattern.source.clone(),
+            ));
+        }
+        if self.unguarded_set.is_match(path) {
             return None;
         }
         for category in &self.categories {
@@ -390,17 +424,14 @@ impl GuardedSet {
             {
                 continue;
             }
-            if category
-                .except
-                .iter()
-                .any(|pattern| pattern.matcher.is_match(path))
-            {
+            if category.except_set.is_match(path) {
                 continue;
             }
-            if let Some(pattern) = category
-                .patterns
-                .iter()
-                .find(|pattern| pattern.matcher.is_match(path))
+            if category.patterns_set.is_match(path)
+                && let Some(pattern) = category
+                    .patterns
+                    .iter()
+                    .find(|pattern| pattern.matcher.is_match(path))
             {
                 return Some((
                     category.id.to_string(),
@@ -428,8 +459,9 @@ impl GuardedSet {
             sources.dedup();
             lines.push(format!("added in settings: {}", sources.join(", ")));
         }
-        if !self.unguarded.is_empty() {
-            let mut sources: Vec<&str> = self.unguarded.iter().map(|p| p.source.as_str()).collect();
+        if !self.unguarded_sources.is_empty() {
+            let mut sources: Vec<&str> =
+                self.unguarded_sources.iter().map(String::as_str).collect();
             sources.dedup();
             lines.push(format!("exempted in settings: {}", sources.join(", ")));
         }
@@ -484,7 +516,11 @@ fn expand(source: &str, dirs: &GuardDirs) -> Vec<String> {
     under(&dirs.roots, source.trim_start_matches("./"))
 }
 
-fn compile(source: &str, expanded: &str, case_insensitive: bool) -> Result<Pattern, GateError> {
+fn compile_glob(
+    source: &str,
+    expanded: &str,
+    case_insensitive: bool,
+) -> Result<(Pattern, Glob), GateError> {
     let glob: Glob = GlobBuilder::new(expanded)
         .literal_separator(true)
         .case_insensitive(case_insensitive)
@@ -493,10 +529,11 @@ fn compile(source: &str, expanded: &str, case_insensitive: bool) -> Result<Patte
             pattern: source.to_string(),
             reason: error.kind().to_string(),
         })?;
-    Ok(Pattern {
+    let pattern = Pattern {
         source: source.to_string(),
         matcher: glob.compile_matcher(),
-    })
+    };
+    Ok((pattern, glob))
 }
 
 #[cfg(test)]

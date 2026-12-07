@@ -18,7 +18,7 @@
 use crate::error::{LARGEST_STORED, StoreError, shown};
 use crate::reel::index_put;
 use crate::store::{Result, Store};
-use crate::takes::{is_message_id, require_take_exists};
+use crate::takes::{is_message_id, parse_message_id, require_take_exists};
 use recode_core::{Message, MessageId, MessageKind, TakeId};
 use rusqlite::{Connection, OptionalExtension, Params, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -566,6 +566,50 @@ impl Store {
         })
     }
 
+    /// Return only the ordered message IDs that would appear in [`Store::context`], avoiding
+    /// JSON body decoding when the caller only needs IDs or existence/count verification.
+    pub fn context_message_ids(&self, take: &TakeId) -> Result<Vec<MessageId>> {
+        fn query_ids(conn: &Connection, sql: &str, params: impl Params) -> Result<Vec<MessageId>> {
+            let mut statement = conn.prepare(sql)?;
+            let raw_ids = statement
+                .query_map(params, |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            raw_ids.iter().map(|raw| parse_message_id(raw)).collect()
+        }
+
+        self.read(|conn| {
+            require_take_exists(conn, take)?;
+            let latest: Option<(u64, u64)> = conn
+                .query_row(
+                    "SELECT from_seq, summary_seq FROM bounces WHERE take_id = ?1 \
+                     ORDER BY n DESC LIMIT 1",
+                    [take.as_str()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let Some((from_seq, summary_seq)) = latest else {
+                return query_ids(
+                    conn,
+                    "SELECT id FROM messages WHERE take_id = ?1 ORDER BY seq",
+                    [take.as_str()],
+                );
+            };
+            let mut ids = query_ids(
+                conn,
+                "SELECT id FROM messages WHERE take_id = ?1 AND seq = ?2",
+                params![take.as_str(), summary_seq],
+            )?;
+            ids.extend(query_ids(
+                conn,
+                "SELECT id FROM messages WHERE take_id = ?1 AND seq >= ?2 \
+                   AND seq NOT IN (SELECT summary_seq FROM bounces WHERE take_id = ?1) \
+                 ORDER BY seq",
+                params![take.as_str(), from_seq],
+            )?);
+            Ok(ids)
+        })
+    }
+
     /// Bounce: store `summary` and record that the model's context now starts with it.
     ///
     /// `keep_from_seq` is the first earlier message the context still keeps after the summary;
@@ -676,5 +720,64 @@ mod tests {
             serde_json::to_string(&IndexText::Custom("x".into())).unwrap(),
             r#"{"custom":"x"}"#
         );
+    }
+
+    #[test]
+    fn context_message_ids_matches_context_before_and_after_bounce() {
+        use crate::takes::NewTake;
+        use recode_core::{Gain, ModelRef};
+
+        let store = Store::open_in_memory().unwrap();
+        let take = store
+            .create_take(&NewTake::new(
+                "/w",
+                "/w",
+                Gain::Warm,
+                ModelRef::parse("mock/m").unwrap(),
+            ))
+            .unwrap();
+        let m1 = store
+            .append_message(&take.id, &Message::user("one"))
+            .unwrap();
+        let m2 = store
+            .append_message(
+                &take.id,
+                &Message::assistant(vec![recode_core::Block::Text { text: "two".into() }]),
+            )
+            .unwrap();
+        let m3 = store
+            .append_message(&take.id, &Message::user("three"))
+            .unwrap();
+
+        assert_eq!(
+            store.context_message_ids(&take.id).unwrap(),
+            vec![
+                m1.message.id.clone(),
+                m2.message.id.clone(),
+                m3.message.id.clone()
+            ]
+        );
+
+        let mut summary = Message::assistant(vec![recode_core::Block::Text {
+            text: "summary".into(),
+        }]);
+        summary.meta.kind = MessageKind::BounceSummary;
+        let _summary_stored = store
+            .bounce(&take.id, &summary, Some(m3.seq), Some(100), Some(20))
+            .unwrap();
+        let m4 = store
+            .append_message(&take.id, &Message::user("four"))
+            .unwrap();
+
+        let expected: Vec<MessageId> = store
+            .context(&take.id)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.message.id)
+            .collect();
+        assert_eq!(expected.len(), 3);
+        assert_eq!(expected[1], m3.message.id);
+        assert_eq!(expected[2], m4.message.id);
+        assert_eq!(store.context_message_ids(&take.id).unwrap(), expected);
     }
 }

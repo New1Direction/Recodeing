@@ -14,8 +14,9 @@
 //! `regex` crate and Python `re` disagree on their Unicode semantics, and a split
 //! would let one implementation persist what the other would redact.
 
-use regex::{Captures, Regex};
+use regex::{Captures, Regex, RegexSet};
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 use std::sync::OnceLock;
 
 /// Policy identifier recorded on every redacted event.
@@ -102,6 +103,7 @@ type Replacer = fn(&Captures) -> String;
 
 struct Rule {
     id: &'static str,
+    pat: String,
     re: Regex,
     repl: Replacer,
 }
@@ -114,10 +116,9 @@ fn rules() -> &'static [Rule] {
     static RULES: OnceLock<Vec<Rule>> = OnceLock::new();
     RULES.get_or_init(|| {
         // Every pattern below is a fixed literal; the frozen-vector test compiles all of them.
-        let r = |id: &'static str, pat: String, repl: Replacer| Rule {
-            id,
-            re: Regex::new(&pat).expect("korg-redact@v1 pattern compiles"),
-            repl,
+        let r = |id: &'static str, pat: String, repl: Replacer| {
+            let re = Regex::new(&pat).expect("korg-redact@v1 pattern compiles");
+            Rule { id, pat, re, repl }
         };
         vec![
             r(
@@ -183,6 +184,14 @@ fn rules() -> &'static [Rule] {
     })
 }
 
+fn rule_set() -> &'static RegexSet {
+    static SET: OnceLock<RegexSet> = OnceLock::new();
+    SET.get_or_init(|| {
+        let patterns: Vec<&str> = rules().iter().map(|r| r.pat.as_str()).collect();
+        RegexSet::new(patterns).expect("korg-redact@v1 RegexSet compiles")
+    })
+}
+
 fn marker_re() -> &'static Regex {
     static M: OnceLock<Regex> = OnceLock::new();
     // The marker expression is a fixed literal and is exercised by the frozen-vector test.
@@ -194,11 +203,16 @@ fn marker_re() -> &'static Regex {
 /// fail-closed gate (REDACTION.md R4) then refuses to persist.
 pub const MAX_PASSES: usize = 8;
 
-/// Apply the value-pattern rules, in order, repeatedly until the string stops
-/// changing (a fixed point — idempotent by construction even where one
-/// replacement exposes a new match, e.g. two keys back to back). Returns the
-/// redacted string and the ids of the rules that fired, in normative order.
-pub fn redact_string(s: &str) -> (String, Vec<&'static str>) {
+/// Fast zero-allocation prefilter returning whether `s` contains any value-pattern match.
+pub fn has_value_findings(s: &str) -> bool {
+    rule_set().is_match(s)
+}
+
+/// Borrow `s` directly when no rule matches; otherwise apply [`redact_string`].
+pub fn redact_string_cow<'a>(s: &'a str) -> (Cow<'a, str>, Vec<&'static str>) {
+    if !rule_set().is_match(s) {
+        return (Cow::Borrowed(s), Vec::new());
+    }
     let mut cur = s.to_string();
     let mut fired: Vec<&'static str> = Vec::new();
     for _ in 0..MAX_PASSES {
@@ -219,7 +233,16 @@ pub fn redact_string(s: &str) -> (String, Vec<&'static str>) {
     }
     let order = rule_ids();
     fired.sort_by_key(|r| order.iter().position(|x| x == r));
-    (cur, fired)
+    (Cow::Owned(cur), fired)
+}
+
+/// Apply the value-pattern rules, in order, repeatedly until the string stops
+/// changing (a fixed point — idempotent by construction even where one
+/// replacement exposes a new match, e.g. two keys back to back). Returns the
+/// redacted string and the ids of the rules that fired, in normative order.
+pub fn redact_string(s: &str) -> (String, Vec<&'static str>) {
+    let (out, fired) = redact_string_cow(s);
+    (out.into_owned(), fired)
 }
 
 fn pointer_escape(token: &str) -> String {
@@ -272,6 +295,62 @@ fn redact_inner(v: &Value, path: &str, findings: &mut Vec<Finding>) -> Value {
     }
 }
 
+fn scan_inner(v: &Value, path: &str, findings: &mut Vec<Finding>) {
+    match v {
+        Value::String(s) if has_value_findings(s) => {
+            let (_, fired) = redact_string_cow(s);
+            for rule in fired {
+                findings.push(Finding {
+                    path: path.to_string(),
+                    rule,
+                });
+            }
+        }
+        Value::String(_) => {}
+        Value::Array(a) => {
+            for (i, x) in a.iter().enumerate() {
+                scan_inner(x, &format!("{path}/{i}"), findings);
+            }
+        }
+        Value::Object(m) => {
+            for (k, x) in m {
+                let p = format!("{path}/{}", pointer_escape(k));
+                if is_sensitive_key(k) && !keeps_under_sensitive_key(x) {
+                    findings.push(Finding {
+                        path: p,
+                        rule: "sensitive_key",
+                    });
+                } else {
+                    scan_inner(x, &p, findings);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Fast short-circuiting predicate checking whether `value` contains any finding without cloning.
+pub fn has_findings(value: &Value) -> bool {
+    match value {
+        Value::String(s) => has_value_findings(s),
+        Value::Array(a) => a.iter().any(has_findings),
+        Value::Object(m) => m.iter().any(|(k, x)| {
+            (is_sensitive_key(k) && !keeps_under_sensitive_key(x)) || has_findings(x)
+        }),
+        _ => false,
+    }
+}
+
+/// Fast short-circuiting predicate checking a ledger record while ignoring [`STRUCTURAL_FIELDS`].
+pub fn has_record_findings(record: &Value) -> bool {
+    let Some(m) = record.as_object() else {
+        return false;
+    };
+    m.iter()
+        .filter(|(k, _)| !STRUCTURAL_FIELDS.contains(&k.as_str()))
+        .any(|(k, x)| (is_sensitive_key(k) && !keeps_under_sensitive_key(x)) || has_findings(x))
+}
+
 /// Redact a JSON value under korg-redact@v1. Returns the redacted copy and one
 /// finding per rule application. Object keys are never rewritten.
 pub fn redact(value: &Value) -> (Value, Vec<Finding>) {
@@ -282,7 +361,12 @@ pub fn redact(value: &Value) -> (Value, Vec<Finding>) {
 
 /// Findings that [`redact`] would produce — empty iff `value` is clean.
 pub fn scan(value: &Value) -> Vec<Finding> {
-    redact(value).1
+    if !has_findings(value) {
+        return Vec::new();
+    }
+    let mut findings = Vec::new();
+    scan_inner(value, "", &mut findings);
+    findings
 }
 
 /// Normative rule order: `sensitive_key`, then the value-pattern rules.
@@ -306,15 +390,26 @@ pub fn finding_order(a: &Finding, b: &Finding) -> std::cmp::Ordering {
 /// Lint one persisted ledger record (flat or nested) for unredacted secrets,
 /// ignoring the structural hash fields.
 pub fn scan_record(record: &Value) -> Vec<Finding> {
-    match record.as_object() {
-        Some(m) => {
-            let body: Map<String, Value> = m
-                .iter()
-                .filter(|(k, _)| !STRUCTURAL_FIELDS.contains(&k.as_str()))
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
-            scan(&Value::Object(body))
-        }
-        None => Vec::new(),
+    let Some(m) = record.as_object() else {
+        return Vec::new();
+    };
+    if !has_record_findings(record) {
+        return Vec::new();
     }
+    let mut findings = Vec::new();
+    for (k, x) in m {
+        if STRUCTURAL_FIELDS.contains(&k.as_str()) {
+            continue;
+        }
+        let p = format!("/{}", pointer_escape(k));
+        if is_sensitive_key(k) && !keeps_under_sensitive_key(x) {
+            findings.push(Finding {
+                path: p,
+                rule: "sensitive_key",
+            });
+        } else {
+            scan_inner(x, &p, &mut findings);
+        }
+    }
+    findings
 }

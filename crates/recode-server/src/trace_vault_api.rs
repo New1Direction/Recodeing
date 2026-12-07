@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Write;
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -534,15 +534,9 @@ fn anonymize_project_id(project_root: &str, cwd: &str) -> String {
 // ---------------------------------------------------------------------------
 
 fn crc32_ieee(data: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFFu32;
-    for &byte in data {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
-        }
-    }
-    !crc
+    let mut crc = flate2::Crc::new();
+    crc.update(data);
+    crc.sum()
 }
 
 fn dos_datetime_utc(epoch_ms: u64) -> (u16, u16) {
@@ -597,21 +591,44 @@ struct ZipEntryRecord {
 }
 
 struct ZipArchiveBuilder {
-    buf: Vec<u8>,
+    writer: BufWriter<tempfile::NamedTempFile>,
+    written: u64,
     entries: Vec<ZipEntryRecord>,
     dos_time: u16,
     dos_date: u16,
 }
 
 impl ZipArchiveBuilder {
-    fn new(created_ms: u64) -> Self {
+    #[cfg(test)]
+    fn new(created_ms: u64) -> Result<Self, String> {
+        Self::new_in(created_ms, None)
+    }
+
+    fn new_in(created_ms: u64, dir: Option<&Path>) -> Result<Self, String> {
         let (dos_time, dos_date) = dos_datetime_utc(created_ms);
-        Self {
-            buf: Vec::new(),
+        let temp = match dir {
+            Some(parent) => tempfile::NamedTempFile::new_in(parent),
+            None => tempfile::NamedTempFile::new(),
+        }
+        .map_err(|err| format!("Failed creating ZIP temp file: {err}"))?;
+        Ok(Self {
+            writer: BufWriter::new(temp),
+            written: 0,
             entries: Vec::new(),
             dos_time,
             dos_date,
-        }
+        })
+    }
+
+    fn write_slice(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.writer
+            .write_all(bytes)
+            .map_err(|err| format!("Failed writing ZIP archive: {err}"))?;
+        self.written = self
+            .written
+            .checked_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX))
+            .ok_or_else(|| "ZIP archive exceeded byte counter".to_string())?;
+        Ok(())
     }
 
     fn add_file(&mut self, name: &str, data: &[u8]) -> Result<(), String> {
@@ -627,7 +644,7 @@ impl ZipArchiveBuilder {
         let name_bytes = name.as_bytes();
         let name_len = u16::try_from(name_bytes.len())
             .map_err(|_| "ZIP entry filename too long".to_string())?;
-        let local_offset = u32::try_from(self.buf.len())
+        let local_offset = u32::try_from(self.written)
             .map_err(|_| "ZIP archive exceeded 4 GiB offset limit".to_string())?;
         let comp_size = u32::try_from(compressed.len())
             .map_err(|_| "ZIP compressed entry exceeded 4 GiB limit".to_string())?;
@@ -635,19 +652,19 @@ impl ZipArchiveBuilder {
             .map_err(|_| "ZIP uncompressed entry exceeded 4 GiB limit".to_string())?;
 
         // Local file header (30 bytes + filename)
-        self.buf.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
-        self.buf.extend_from_slice(&20u16.to_le_bytes()); // version needed: 2.0 (Deflate)
-        self.buf.extend_from_slice(&0x0800u16.to_le_bytes()); // UTF-8 filename flag
-        self.buf.extend_from_slice(&8u16.to_le_bytes()); // method 8: Deflate
-        self.buf.extend_from_slice(&self.dos_time.to_le_bytes());
-        self.buf.extend_from_slice(&self.dos_date.to_le_bytes());
-        self.buf.extend_from_slice(&crc.to_le_bytes());
-        self.buf.extend_from_slice(&comp_size.to_le_bytes());
-        self.buf.extend_from_slice(&uncomp_size.to_le_bytes());
-        self.buf.extend_from_slice(&name_len.to_le_bytes());
-        self.buf.extend_from_slice(&0u16.to_le_bytes()); // extra len
-        self.buf.extend_from_slice(name_bytes);
-        self.buf.extend_from_slice(&compressed);
+        self.write_slice(&0x0403_4b50u32.to_le_bytes())?;
+        self.write_slice(&20u16.to_le_bytes())?; // version needed: 2.0 (Deflate)
+        self.write_slice(&0x0800u16.to_le_bytes())?; // UTF-8 filename flag
+        self.write_slice(&8u16.to_le_bytes())?; // method 8: Deflate
+        self.write_slice(&self.dos_time.to_le_bytes())?;
+        self.write_slice(&self.dos_date.to_le_bytes())?;
+        self.write_slice(&crc.to_le_bytes())?;
+        self.write_slice(&comp_size.to_le_bytes())?;
+        self.write_slice(&uncomp_size.to_le_bytes())?;
+        self.write_slice(&name_len.to_le_bytes())?;
+        self.write_slice(&0u16.to_le_bytes())?; // extra len
+        self.write_slice(name_bytes)?;
+        self.write_slice(&compressed)?;
 
         self.entries.push(ZipEntryRecord {
             name: name_bytes.to_vec(),
@@ -661,54 +678,72 @@ impl ZipArchiveBuilder {
         Ok(())
     }
 
-    fn finish(mut self) -> Result<Vec<u8>, String> {
-        let cd_offset = u32::try_from(self.buf.len())
+    fn finalize(mut self) -> Result<(tempfile::NamedTempFile, u64), String> {
+        let cd_offset = u32::try_from(self.written)
             .map_err(|_| "ZIP central directory offset exceeded 4 GiB".to_string())?;
 
-        for entry in &self.entries {
+        let entries = std::mem::take(&mut self.entries);
+        for entry in &entries {
             let name_len = u16::try_from(entry.name.len())
                 .map_err(|_| "ZIP entry name exceeded u16".to_string())?;
-            self.buf.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
-            self.buf.extend_from_slice(&0x031eu16.to_le_bytes()); // version made by: Unix
-            self.buf.extend_from_slice(&20u16.to_le_bytes()); // version needed
-            self.buf.extend_from_slice(&0x0800u16.to_le_bytes()); // UTF-8 flag
-            self.buf.extend_from_slice(&8u16.to_le_bytes()); // Deflate
-            self.buf.extend_from_slice(&entry.dos_time.to_le_bytes());
-            self.buf.extend_from_slice(&entry.dos_date.to_le_bytes());
-            self.buf.extend_from_slice(&entry.crc32.to_le_bytes());
-            self.buf
-                .extend_from_slice(&entry.compressed_size.to_le_bytes());
-            self.buf
-                .extend_from_slice(&entry.uncompressed_size.to_le_bytes());
-            self.buf.extend_from_slice(&name_len.to_le_bytes());
-            self.buf.extend_from_slice(&0u16.to_le_bytes()); // extra len
-            self.buf.extend_from_slice(&0u16.to_le_bytes()); // comment len
-            self.buf.extend_from_slice(&0u16.to_le_bytes()); // disk number
-            self.buf.extend_from_slice(&0u16.to_le_bytes()); // internal attrs
-            self.buf
-                .extend_from_slice(&(0o10_0644u32 << 16).to_le_bytes()); // external attrs (-rw-r--r--)
-            self.buf
-                .extend_from_slice(&entry.local_header_offset.to_le_bytes());
-            self.buf.extend_from_slice(&entry.name);
+            self.write_slice(&0x0201_4b50u32.to_le_bytes())?;
+            self.write_slice(&0x031eu16.to_le_bytes())?; // version made by: Unix
+            self.write_slice(&20u16.to_le_bytes())?; // version needed
+            self.write_slice(&0x0800u16.to_le_bytes())?; // UTF-8 flag
+            self.write_slice(&8u16.to_le_bytes())?; // Deflate
+            self.write_slice(&entry.dos_time.to_le_bytes())?;
+            self.write_slice(&entry.dos_date.to_le_bytes())?;
+            self.write_slice(&entry.crc32.to_le_bytes())?;
+            self.write_slice(&entry.compressed_size.to_le_bytes())?;
+            self.write_slice(&entry.uncompressed_size.to_le_bytes())?;
+            self.write_slice(&name_len.to_le_bytes())?;
+            self.write_slice(&0u16.to_le_bytes())?; // extra len
+            self.write_slice(&0u16.to_le_bytes())?; // comment len
+            self.write_slice(&0u16.to_le_bytes())?; // disk number
+            self.write_slice(&0u16.to_le_bytes())?; // internal attrs
+            self.write_slice(&(0o10_0644u32 << 16).to_le_bytes())?; // external attrs (-rw-r--r--)
+            self.write_slice(&entry.local_header_offset.to_le_bytes())?;
+            self.write_slice(&entry.name)?;
         }
 
-        let cd_size = u32::try_from(self.buf.len())
+        let cd_size = u32::try_from(self.written)
             .map_err(|_| "ZIP size exceeded 4 GiB".to_string())?
             .saturating_sub(cd_offset);
-        let total_entries = u16::try_from(self.entries.len())
+        let total_entries = u16::try_from(entries.len())
             .map_err(|_| "Too many entries for ZIP EOCD".to_string())?;
 
         // End of Central Directory (22 bytes)
-        self.buf.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
-        self.buf.extend_from_slice(&0u16.to_le_bytes()); // disk num
-        self.buf.extend_from_slice(&0u16.to_le_bytes()); // cd start disk
-        self.buf.extend_from_slice(&total_entries.to_le_bytes());
-        self.buf.extend_from_slice(&total_entries.to_le_bytes());
-        self.buf.extend_from_slice(&cd_size.to_le_bytes());
-        self.buf.extend_from_slice(&cd_offset.to_le_bytes());
-        self.buf.extend_from_slice(&0u16.to_le_bytes()); // comment len
+        self.write_slice(&0x0605_4b50u32.to_le_bytes())?;
+        self.write_slice(&0u16.to_le_bytes())?; // disk num
+        self.write_slice(&0u16.to_le_bytes())?; // cd start disk
+        self.write_slice(&total_entries.to_le_bytes())?;
+        self.write_slice(&total_entries.to_le_bytes())?;
+        self.write_slice(&cd_size.to_le_bytes())?;
+        self.write_slice(&cd_offset.to_le_bytes())?;
+        self.write_slice(&0u16.to_le_bytes())?; // comment len
 
-        Ok(self.buf)
+        self.writer
+            .flush()
+            .map_err(|err| format!("Failed flushing ZIP archive: {err}"))?;
+        let written = self.written;
+        let temp = self
+            .writer
+            .into_inner()
+            .map_err(|err| format!("Failed finalizing ZIP archive buffer: {err}"))?;
+        Ok((temp, written))
+    }
+
+    fn finish_to_path(self, dest: &Path) -> Result<u64, String> {
+        let (temp, size_bytes) = self.finalize()?;
+        temp.persist(dest)
+            .map_err(|err| format!("Failed finalizing bundle archive: {}", err.error))?;
+        Ok(size_bytes)
+    }
+
+    #[cfg(test)]
+    fn finish(self) -> Result<Vec<u8>, String> {
+        let (temp, _size_bytes) = self.finalize()?;
+        fs::read(temp.path()).map_err(|err| format!("Failed reading ZIP archive bytes: {err}"))
     }
 }
 
@@ -1210,21 +1245,16 @@ fn build_bundle_sync(
         format_compact_utc(created_ms)
     );
 
-    let mut zip = ZipArchiveBuilder::new(created_ms);
+    fs::create_dir_all(vault_dir)
+        .map_err(|err| format!("Failed creating vault directory: {err}"))?;
+    let dest = vault_dir.join(&filename);
+    let mut zip = ZipArchiveBuilder::new_in(created_ms, Some(vault_dir))?;
     zip.add_file("manifest.json", &manifest_bytes)?;
     zip.add_file("DATASET_CARD.md", card_bytes)?;
     zip.add_file("trajectories.jsonl", traj_bytes)?;
     zip.add_file("sft_messages.jsonl", sft_bytes)?;
     zip.add_file("preference_pairs.jsonl", pref_bytes)?;
-    let zip_bytes = zip.finish()?;
-    let size_bytes = zip_bytes.len() as u64;
-
-    fs::create_dir_all(vault_dir)
-        .map_err(|err| format!("Failed creating vault directory: {err}"))?;
-    let dest = vault_dir.join(&filename);
-    let tmp = vault_dir.join(format!("{filename}.tmp"));
-    fs::write(&tmp, &zip_bytes).map_err(|err| format!("Failed writing bundle archive: {err}"))?;
-    fs::rename(&tmp, &dest).map_err(|err| format!("Failed finalizing bundle archive: {err}"))?;
+    let size_bytes = zip.finish_to_path(&dest)?;
 
     let trace_count = exported_pairs.len();
     {
@@ -1853,7 +1883,7 @@ mod tests {
 
     #[test]
     fn zip_writer_produces_valid_deflate_archive() {
-        let mut builder = ZipArchiveBuilder::new(1_760_000_000_000);
+        let mut builder = ZipArchiveBuilder::new(1_760_000_000_000).unwrap();
         builder
             .add_file("hello.txt", b"hello trace market world!")
             .unwrap();

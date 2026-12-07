@@ -118,12 +118,23 @@ struct IndexEntry {
     model: String,
 }
 
+static TEMP_NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn unique_tmp_path(path: &Path, suffix: &str) -> PathBuf {
+    let seq = TEMP_NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let file = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("memory");
+    path.with_file_name(format!(".{file}.{}.{}.{suffix}", std::process::id(), seq))
+}
+
 fn write_atomic(path: &Path, content: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .map_err(|err| format!("Failed creating memory dir {}: {err}", parent.display()))?;
     }
-    let tmp = path.with_extension("md.tmp");
+    let tmp = unique_tmp_path(path, "md.tmp");
     fs::write(&tmp, content)
         .map_err(|err| format!("Failed writing memory temp {}: {err}", tmp.display()))?;
     fs::rename(&tmp, path)
@@ -136,7 +147,7 @@ fn write_json_atomic(path: &Path, content: &str) -> Result<(), String> {
         fs::create_dir_all(parent)
             .map_err(|err| format!("Failed creating memory dir {}: {err}", parent.display()))?;
     }
-    let tmp = path.with_extension("json.tmp");
+    let tmp = unique_tmp_path(path, "json.tmp");
     fs::write(&tmp, content).map_err(|err| format!("Failed writing memory index temp: {err}"))?;
     fs::rename(&tmp, path).map_err(|err| format!("Failed finalizing memory index: {err}"))?;
     Ok(())
@@ -175,7 +186,12 @@ pub fn project_take_to_memory(
 
     let slug = project_slug(input.project_root);
     let proj_dir = memory_dir.join("projects").join(&slug);
-    let date_prefix = format_date_utc(input.created_ms.max(input.updated_ms));
+    let stable_ms = if input.created_ms > 0 {
+        input.created_ms
+    } else {
+        input.updated_ms
+    };
+    let date_prefix = format_date_utc(stable_ms);
     let md_name = format!("{date_prefix}_{}.md", input.take_id);
     let md_path = proj_dir.join(&md_name);
 
@@ -350,7 +366,7 @@ pub fn project_take_to_memory(
     // Remove older filename if created_ms date changed across runs.
     let entry = IndexEntry {
         take_id: input.take_id.to_string(),
-        date: format_date_utc(input.updated_ms),
+        date: date_prefix,
         updated_ms: input.updated_ms,
         max_seq,
         rl_grade: receipt.rl_grade,

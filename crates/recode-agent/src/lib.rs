@@ -42,7 +42,7 @@ use recode_core::{
     ModelRequest, Part, Provider, Question, RunId, StopReason, StreamEvent, SystemPart, TakeId,
     Tool, ToolCall, ToolCx, ToolOutput, ToolSpec,
 };
-use recode_gate::{Decision, Gate, GateEnv, GateRequest, GuardDirs, GuardedSet};
+use recode_gate::{Decision, Gate, GateEnv, GateRequest, GuardedSet};
 use recode_store::{
     ModelCallDone, ModelCallFailure, ModelCallStart, RunOutcome, Store, ToolIntent, ToolResult,
 };
@@ -519,21 +519,14 @@ impl Agent {
         };
         let env = GateEnv::new(vec![root.clone()], home);
         let gate = Gate::new(&settings, env)?;
-        let dirs = GuardDirs {
-            home: guard_forms(home, &root),
-            roots: guard_forms(&root, &root),
-            ..GuardDirs::default()
-        };
-        let fold = recode_gate::paths::probe_case_insensitive(&root)
-            .unwrap_or_else(recode_gate::paths::default_case_insensitive);
-        let guarded = GuardedSet::new(&settings, &dirs, fold)?;
+        let guarded = gate.guarded();
         Ok(Self {
             provider,
             model: model.into(),
             root,
             home: home.to_path_buf(),
             gate,
-            guarded: Arc::new(guarded),
+            guarded,
             messages: Vec::new(),
             failed: false,
             spend_counted: false,
@@ -844,6 +837,7 @@ impl Agent {
     /// block, rules, guarded files, hooks) before starting a turn.
     pub fn set_gate_settings(&mut self, settings: GateSettings) -> Result<(), AgentError> {
         self.gate = Gate::new(&settings, GateEnv::new(vec![self.root.clone()], &self.home))?;
+        self.guarded = self.gate.guarded();
         Ok(())
     }
 

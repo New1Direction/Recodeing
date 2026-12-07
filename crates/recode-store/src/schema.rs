@@ -22,7 +22,7 @@ use std::time::Duration;
 pub const APPLICATION_ID: i32 = 0x5243_4F44;
 
 /// The schema version this build reads and writes: the number of the last migration.
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 /// One migration that has been applied to a database.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -250,6 +250,13 @@ CREATE TABLE kv (
 ) STRICT, WITHOUT ROWID;
 "#,
     },
+    Migration {
+        version: 5,
+        name: "takes project updated index",
+        sql: r#"
+CREATE INDEX IF NOT EXISTS idx_takes_project_updated ON takes (project_root, updated_ms);
+"#,
+    },
 ];
 
 const MIGRATIONS_TABLE: &str = "
@@ -383,6 +390,8 @@ pub(crate) fn prepare(conn: &mut Connection, label: &str, now_ms: u64) -> Result
     // power cut at the wrong moment can still lose the last commits on that platform.
     conn.pragma_update(None, "synchronous", "FULL")?;
     conn.pragma_update(None, "foreign_keys", true)?;
+    conn.pragma_update(None, "journal_size_limit", 67_108_864)?;
+    conn.pragma_update(None, "cache_size", -16_384)?;
     if version == SCHEMA_VERSION {
         // Up to date already. Opening must not queue for the write lock when there is nothing
         // to write.

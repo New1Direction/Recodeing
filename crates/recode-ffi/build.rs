@@ -49,7 +49,16 @@ fn main() {
         .unwrap_or(false);
 
     // The engine is far too slow at -O0, so both libraries are always optimised.
-    let c_sources = sources(&native.join("src"), "c");
+    // Compile only C sources wrapped by recode-ffi (`tape.c` / `tape_json.c` are C-only test targets).
+    let c_sources: Vec<PathBuf> = sources(&native.join("src"), "c")
+        .into_iter()
+        .filter(|p| {
+            !matches!(
+                p.file_name().and_then(|n| n.to_str()),
+                Some("tape.c" | "tape_json.c")
+            )
+        })
+        .collect();
     if !c_sources.is_empty() {
         let mut c = cc::Build::new();
         c.files(&c_sources)
@@ -74,7 +83,16 @@ fn main() {
         c.compile("recode_native");
     }
 
-    let cpp_sources = sources(&engine.join("src"), "cpp");
+    // Compile only C++ units reachable from recode-ffi (omits unused `html*`, `patch`, `search_tree`).
+    let cpp_sources: Vec<PathBuf> = sources(&engine.join("src"), "cpp")
+        .into_iter()
+        .filter(|p| {
+            !matches!(
+                p.file_name().and_then(|n| n.to_str()),
+                Some("html.cpp" | "html_entities.cpp" | "search_tree.cpp" | "patch.cpp")
+            )
+        })
+        .collect();
     if !cpp_sources.is_empty() {
         let mut cpp = cc::Build::new();
         cpp.cpp(true)

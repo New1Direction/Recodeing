@@ -886,12 +886,19 @@ impl SandboxHandle {
             .map_err(|err| format!("Could not start sandbox runtime: {err}"))?;
         let Some(stdin) = child.stdin.take() else {
             let _ = child.kill();
+            let _ = child.wait();
             return Err("Sandbox stdin pipe unavailable.".into());
         };
         let Some(stdout) = child.stdout.take() else {
             let _ = child.kill();
+            let _ = child.wait();
             return Err("Sandbox stdout pipe unavailable.".into());
         };
+        if let Some(mut stderr) = child.stderr.take() {
+            std::thread::spawn(move || {
+                let _ = std::io::copy(&mut stderr, &mut std::io::sink());
+            });
+        }
 
         let mut worker = WorkerProcess {
             child,
@@ -1026,17 +1033,41 @@ struct PoolKey {
     network: bool,
 }
 
-static SANDBOX_POOL: OnceLock<Mutex<BTreeMap<PoolKey, Arc<SandboxHandle>>>> = OnceLock::new();
+const SANDBOX_IDLE_TTL: Duration = Duration::from_secs(300);
 
-fn pool() -> &'static Mutex<BTreeMap<PoolKey, Arc<SandboxHandle>>> {
+struct PooledSandbox {
+    handle: Arc<SandboxHandle>,
+    last_used: Instant,
+}
+
+static SANDBOX_POOL: OnceLock<Mutex<BTreeMap<PoolKey, PooledSandbox>>> = OnceLock::new();
+
+fn pool() -> &'static Mutex<BTreeMap<PoolKey, PooledSandbox>> {
     SANDBOX_POOL.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+fn evict_stale_pooled(guard: &mut BTreeMap<PoolKey, PooledSandbox>) {
+    let now = Instant::now();
+    let stale: Vec<PoolKey> = guard
+        .iter()
+        .filter(|(_, entry)| {
+            now.saturating_duration_since(entry.last_used) >= SANDBOX_IDLE_TTL
+                || !entry.handle.info().running
+        })
+        .map(|(k, _)| k.clone())
+        .collect();
+    for key in stale {
+        if let Some(entry) = guard.remove(&key) {
+            entry.handle.stop();
+        }
+    }
 }
 
 /// Stop every cached agent-session sandbox.
 pub fn stop_pooled_sandboxes() {
     if let Ok(mut guard) = pool().lock() {
-        for (_, handle) in guard.iter() {
-            handle.stop();
+        for (_, entry) in guard.iter() {
+            entry.handle.stop();
         }
         guard.clear();
     }
@@ -1096,11 +1127,13 @@ pub fn run_pooled_exec(
         network,
     };
 
-    let existing = pool()
-        .lock()
-        .ok()
-        .and_then(|guard| guard.get(&key).cloned())
-        .filter(|handle| handle.info().running);
+    let existing = pool().lock().ok().and_then(|mut guard| {
+        evict_stale_pooled(&mut guard);
+        guard.get_mut(&key).map(|entry| {
+            entry.last_used = Instant::now();
+            entry.handle.clone()
+        })
+    });
 
     let handle = match existing {
         Some(h) => h,
@@ -1108,12 +1141,19 @@ pub fn run_pooled_exec(
             Ok(started) => {
                 let arc = Arc::new(started);
                 if let Ok(mut guard) = pool().lock() {
+                    evict_stale_pooled(&mut guard);
                     if guard.len() >= 4
                         && let Some((_, old)) = guard.pop_first()
                     {
-                        old.stop();
+                        old.handle.stop();
                     }
-                    guard.insert(key.clone(), arc.clone());
+                    guard.insert(
+                        key.clone(),
+                        PooledSandbox {
+                            handle: arc.clone(),
+                            last_used: Instant::now(),
+                        },
+                    );
                 }
                 arc
             }

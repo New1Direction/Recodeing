@@ -119,6 +119,7 @@ struct CachedAsset {
     path: &'static str,
     raw: &'static [u8],
     gz: std::sync::OnceLock<Vec<u8>>,
+    etag: std::sync::OnceLock<String>,
 }
 
 impl CachedAsset {
@@ -127,7 +128,18 @@ impl CachedAsset {
             path,
             raw,
             gz: std::sync::OnceLock::new(),
+            etag: std::sync::OnceLock::new(),
         }
+    }
+
+    fn etag(&self) -> &str {
+        self.etag
+            .get_or_init(|| {
+                use sha2::Digest;
+                let digest = sha2::Sha256::digest(self.raw);
+                format!("\"{}\"", &hex::encode(digest)[..16])
+            })
+            .as_str()
     }
 
     fn gzipped(&self) -> &[u8] {
@@ -289,10 +301,18 @@ pub(crate) struct Shared {
     pub(crate) claude_agent: Arc<claude_agent_api::ClaudeAgentManager>,
     pub(crate) trace_vault: Arc<trace_vault_api::TraceVaultManager>,
     pub(crate) agent_run_semaphore: Arc<tokio::sync::Semaphore>,
+    pub(crate) http_client: reqwest::Client,
     /// Present in live sessions unless disabled with `RECODE_BOTS=0`.
     pub(crate) bots: Option<Arc<bots_api::BotsRuntime>>,
     /// The Climb panel's `uphill` run, one at a time.
     pub(crate) uphill_runs: uphill_run::UphillRuns,
+}
+
+pub(crate) fn default_http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
 }
 
 pub(crate) fn default_agent_run_semaphore() -> Arc<tokio::sync::Semaphore> {
@@ -405,6 +425,7 @@ impl Dashboard {
             claude_agent: Arc::new(claude_agent_api::ClaudeAgentManager::default()),
             trace_vault: Arc::new(trace_vault_api::TraceVaultManager::default()),
             agent_run_semaphore: default_agent_run_semaphore(),
+            http_client: default_http_client(),
             bots,
         });
         Ok(Self {
@@ -985,6 +1006,21 @@ fn accepts_gzip(headers: &HeaderMap) -> bool {
     false
 }
 
+fn if_none_match_matches(headers: &HeaderMap, etag: &str) -> bool {
+    for raw in headers.get_all(header::IF_NONE_MATCH) {
+        let Ok(val) = raw.to_str() else {
+            continue;
+        };
+        for candidate in val.split(',') {
+            let tag = candidate.trim().trim_start_matches("W/");
+            if tag == "*" || tag == etag {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn asset_cached(
     headers: &HeaderMap,
     state: &Shared,
@@ -997,6 +1033,16 @@ fn asset_cached(
     if let Some(folder) = &state.config.ui_dir {
         return live_asset(state, folder, content_type, asset.path);
     }
+    let etag = asset.etag();
+    if if_none_match_matches(headers, etag) {
+        let mut response = (
+            StatusCode::NOT_MODIFIED,
+            [(header::ETAG, etag), (header::VARY, "Accept-Encoding")],
+        )
+            .into_response();
+        apply_security_headers(&mut response, state);
+        return response;
+    }
     let use_gzip = accepts_gzip(headers);
     let gz = if use_gzip { asset.gzipped() } else { &[] };
     let mut response = if use_gzip && !gz.is_empty() && gz.len() < asset.raw.len() {
@@ -1005,6 +1051,7 @@ fn asset_cached(
                 (header::CONTENT_TYPE, content_type),
                 (header::CONTENT_ENCODING, "gzip"),
                 (header::VARY, "Accept-Encoding"),
+                (header::ETAG, etag),
             ],
             gz,
         )
@@ -1014,6 +1061,7 @@ fn asset_cached(
             [
                 (header::CONTENT_TYPE, content_type),
                 (header::VARY, "Accept-Encoding"),
+                (header::ETAG, etag),
             ],
             asset.raw,
         )
@@ -1513,6 +1561,7 @@ mod tests {
             claude_agent: Arc::new(claude_agent_api::ClaudeAgentManager::default()),
             trace_vault: Arc::new(trace_vault_api::TraceVaultManager::default()),
             agent_run_semaphore: default_agent_run_semaphore(),
+            http_client: default_http_client(),
             bots: None,
         })
     }
@@ -4269,6 +4318,19 @@ mod tests {
                 .and_then(|v| v.to_str().ok())
                 .is_some_and(|csp| csp.contains("script-src 'self' 'wasm-unsafe-eval'"))
         );
+        assert!(
+            gz_res
+                .headers()
+                .get(reqwest::header::ETAG)
+                .and_then(|v| v.to_str().ok())
+                .is_some()
+        );
+        let etag = gz_res
+            .headers()
+            .get(reqwest::header::ETAG)
+            .and_then(|v| v.to_str().ok())
+            .unwrap()
+            .to_string();
         let gz_bytes = gz_res.bytes().await.unwrap();
         assert!(
             gz_bytes.len() * 3 < raw_bytes.len(),
@@ -4278,6 +4340,14 @@ mod tests {
         let mut decoded = Vec::new();
         std::io::Read::read_to_end(&mut decoder, &mut decoded).unwrap();
         assert_eq!(decoded.as_slice(), JS_ASSET.raw);
+
+        let not_mod_res = raw_client
+            .get(format!("{base}/dashboard.js"))
+            .header(reqwest::header::IF_NONE_MATCH, etag)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(not_mod_res.status(), StatusCode::NOT_MODIFIED);
 
         server.abort();
     }

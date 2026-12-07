@@ -286,6 +286,13 @@ impl Store {
     }
 }
 
+impl Drop for Store {
+    fn drop(&mut self) {
+        let conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = conn.execute_batch("PRAGMA optimize;");
+    }
+}
+
 /// A name no other open store has: `own_` and 80 random bits in hex. SQLite supplies the
 /// randomness, which saves a dependency.
 fn new_owner(conn: &Connection) -> Result<String> {

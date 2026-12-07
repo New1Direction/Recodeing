@@ -57,6 +57,15 @@ struct GuestAsset {
     executable: bool,
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn kvm_available() -> bool {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/kvm")
+        .is_ok()
+}
+
 /// Explicitly pinned, trusted VM components. Files are checked again before each launch.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -308,13 +317,20 @@ fn execute(
         file.write_all(&archive).map_err(|_| VmError::Io)?;
         file.sync_all().map_err(|_| VmError::Io)?;
         let mut argv = vec![config.qemu.path.as_os_str().to_os_string()];
+        let use_kvm = kvm_available();
+        let machine = if use_kvm {
+            "pc,accel=kvm:tcg"
+        } else {
+            "pc,accel=tcg"
+        };
+        let cpu = if use_kvm { "host" } else { "max" };
         for item in [
             "-L",
             firmware.to_str().ok_or(VmError::Config)?,
             "-machine",
-            "pc,accel=tcg",
+            machine,
             "-cpu",
-            "max",
+            cpu,
             "-m",
             "256",
             "-smp",

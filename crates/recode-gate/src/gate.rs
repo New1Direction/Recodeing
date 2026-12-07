@@ -450,7 +450,7 @@ struct Inner {
     block_git_push: bool,
     block_giant_dumps: bool,
     world: World,
-    guarded: GuardedSet,
+    guarded: Arc<GuardedSet>,
     rules: RuleSet,
     hooks: HookSet,
     runner: Arc<dyn ProgramRunner>,
@@ -574,7 +574,11 @@ impl GateBuilder {
                 dev_allowlist: self.settings.dev_allowlist,
                 block_git_push: self.settings.block_git_push,
                 block_giant_dumps: self.settings.block_giant_dumps,
-                guarded: GuardedSet::new(&self.settings, &guard_dirs, case_insensitive)?,
+                guarded: Arc::new(GuardedSet::new(
+                    &self.settings,
+                    &guard_dirs,
+                    case_insensitive,
+                )?),
                 rules: RuleSet::new(&self.settings.rules)?,
                 hooks: HookSet::new(&self.settings.hooks)?,
                 world,
@@ -633,6 +637,11 @@ impl Gate {
     /// The mode this gate was built with.
     pub fn mode(&self) -> GateMode {
         self.inner.mode
+    }
+
+    /// The compiled guarded-file matcher shared by this gate.
+    pub fn guarded(&self) -> Arc<GuardedSet> {
+        Arc::clone(&self.inner.guarded)
     }
 
     /// The approvals remembered so far. The handle is shared with the gate.

@@ -1064,14 +1064,11 @@ impl FieldSession {
     }
 }
 
-async fn fetch_chrome_targets(port: u16) -> Result<Vec<Value>, String> {
+async fn fetch_chrome_targets(client: &reqwest::Client, port: u16) -> Result<Vec<Value>, String> {
     let url = format!("http://127.0.0.1:{port}/json/list");
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(4))
-        .build()
-        .map_err(|e| format!("HTTP client error: {e}"))?;
     let val: Value = client
         .get(&url)
+        .timeout(std::time::Duration::from_secs(4))
         .send()
         .await
         .map_err(|e| format!("Failed listing Chrome targets: {e}"))?
@@ -1094,6 +1091,7 @@ pub(crate) struct FieldManager {
 }
 
 async fn spawn_chrome_once(
+    client: &reqwest::Client,
     bin: &Path,
     profile_dir: PathBuf,
     persistent_profile: bool,
@@ -1127,6 +1125,7 @@ async fn spawn_chrome_once(
 
     let Some(stderr) = child.stderr.take() else {
         let _ = child.kill().await;
+        let _ = child.wait().await;
         if !persistent_profile {
             let _ = std::fs::remove_dir_all(&profile_dir);
         }
@@ -1158,6 +1157,7 @@ async fn spawn_chrome_once(
 
     let Some(browser_ws) = ws_browser_url else {
         let _ = child.kill().await;
+        let _ = child.wait().await;
         if !persistent_profile {
             let _ = std::fs::remove_dir_all(&profile_dir);
         }
@@ -1172,7 +1172,7 @@ async fn spawn_chrome_once(
 
     let mut page_target: Option<(String, String)> = None;
     for _ in 0..25 {
-        if let Ok(targets) = fetch_chrome_targets(port).await
+        if let Ok(targets) = fetch_chrome_targets(client, port).await
             && let Some(hit) = targets.iter().find(|t| {
                 t.get("type").and_then(Value::as_str) == Some("page")
                     && t.get("webSocketDebuggerUrl")
@@ -1194,6 +1194,7 @@ async fn spawn_chrome_once(
 
     let Some((target_id, page_ws)) = page_target else {
         let _ = child.kill().await;
+        let _ = child.wait().await;
         if !persistent_profile {
             let _ = std::fs::remove_dir_all(&profile_dir);
         }
@@ -1254,6 +1255,7 @@ impl FieldManager {
 
     async fn ensure_started_with_opts(
         &self,
+        client: &reqwest::Client,
         visible: bool,
         persistent_profile: bool,
         persistent_dir: PathBuf,
@@ -1297,7 +1299,15 @@ impl FieldManager {
         };
         let mut last_err = String::new();
         for _attempt in 0..2 {
-            match spawn_chrome_once(&bin, profile_dir.clone(), persistent_profile, visible).await {
+            match spawn_chrome_once(
+                client,
+                &bin,
+                profile_dir.clone(),
+                persistent_profile,
+                visible,
+            )
+            .await
+            {
                 Ok(sess) => {
                     let mut guard = self.inner.lock().await;
                     guard.session = Some(sess);
@@ -1314,12 +1324,16 @@ impl FieldManager {
         Err(last_err)
     }
 
-    async fn ensure_started(&self) -> Result<(), String> {
-        self.ensure_started_with_opts(false, false, PathBuf::new(), false)
+    async fn ensure_started(&self, client: &reqwest::Client) -> Result<(), String> {
+        self.ensure_started_with_opts(client, false, false, PathBuf::new(), false)
             .await
     }
 
-    async fn snapshot_with_global_policy(&self, global_policy: &str) -> Value {
+    async fn snapshot_with_global_policy(
+        &self,
+        client: &reqwest::Client,
+        global_policy: &str,
+    ) -> Value {
         let (running, cdp_port, active_tid, base_payload) = {
             let guard = self.inner.lock().await;
             let chrome_available = find_chrome_binary().is_some();
@@ -1395,7 +1409,7 @@ impl FieldManager {
 
         let mut payload = base_payload;
         if running && cdp_port > 0 {
-            let tabs: Vec<Value> = fetch_chrome_targets(cdp_port)
+            let tabs: Vec<Value> = fetch_chrome_targets(client, cdp_port)
                 .await
                 .unwrap_or_default()
                 .into_iter()
@@ -1530,7 +1544,7 @@ pub(crate) async fn get_status(State(state): State<Arc<Shared>>, headers: Header
     Json(
         state
             .field_manager
-            .snapshot_with_global_policy(&policy)
+            .snapshot_with_global_policy(&state.http_client, &policy)
             .await,
     )
     .into_response()
@@ -1569,7 +1583,7 @@ pub(crate) async fn start_browser(
     };
     if let Err(err) = state
         .field_manager
-        .ensure_started_with_opts(visible, persistent, profile_dir, true)
+        .ensure_started_with_opts(&state.http_client, visible, persistent, profile_dir, true)
         .await
     {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response();
@@ -1581,7 +1595,7 @@ pub(crate) async fn start_browser(
     Json(
         state
             .field_manager
-            .snapshot_with_global_policy(&policy)
+            .snapshot_with_global_policy(&state.http_client, &policy)
             .await,
     )
     .into_response()
@@ -1596,7 +1610,7 @@ pub(crate) async fn stop_browser(State(state): State<Arc<Shared>>, headers: Head
     Json(
         state
             .field_manager
-            .snapshot_with_global_policy(&policy)
+            .snapshot_with_global_policy(&state.http_client, &policy)
             .await,
     )
     .into_response()
@@ -1626,7 +1640,7 @@ async fn navigate_to_url(state: &Shared, raw_url: &str) -> Response {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": msg }))).into_response();
     }
     let global = global_browser_policy(state);
-    if let Err(err) = state.field_manager.ensure_started().await {
+    if let Err(err) = state.field_manager.ensure_started(&state.http_client).await {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response();
     }
     {
@@ -1652,7 +1666,7 @@ async fn navigate_to_url(state: &Shared, raw_url: &str) -> Response {
     Json(
         state
             .field_manager
-            .snapshot_with_global_policy(&global)
+            .snapshot_with_global_policy(&state.http_client, &global)
             .await,
     )
     .into_response()
@@ -2054,7 +2068,7 @@ pub(crate) async fn perform_action(
     Json(
         state
             .field_manager
-            .snapshot_with_global_policy(&global)
+            .snapshot_with_global_policy(&state.http_client, &global)
             .await,
     )
     .into_response()
@@ -2067,7 +2081,7 @@ pub(crate) async fn list_tabs(State(state): State<Arc<Shared>>, headers: HeaderM
     let global = global_browser_policy(&state);
     let snap = state
         .field_manager
-        .snapshot_with_global_policy(&global)
+        .snapshot_with_global_policy(&state.http_client, &global)
         .await;
     Json(json!({
         "running": snap["running"],
@@ -2109,7 +2123,7 @@ pub(crate) async fn manage_tabs(
         }
     }
 
-    if let Err(err) = state.field_manager.ensure_started().await {
+    if let Err(err) = state.field_manager.ensure_started(&state.http_client).await {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response();
     }
 
@@ -2141,7 +2155,7 @@ pub(crate) async fn manage_tabs(
                         .to_string();
                     let mut page_ws: Option<String> = None;
                     for _ in 0..20 {
-                        if let Ok(targets) = fetch_chrome_targets(port).await
+                        if let Ok(targets) = fetch_chrome_targets(&state.http_client, port).await
                             && let Some(hit) = targets.iter().find(|t| {
                                 t.get("id").and_then(Value::as_str) == Some(new_tid.as_str())
                                     && t.get("webSocketDebuggerUrl")
@@ -2172,7 +2186,7 @@ pub(crate) async fn manage_tabs(
                     if tid.is_empty() {
                         return Err("Missing `target_id` for tab switch.".to_string());
                     }
-                    let targets = fetch_chrome_targets(port).await?;
+                    let targets = fetch_chrome_targets(&state.http_client, port).await?;
                     let Some(ws_url) = targets
                         .iter()
                         .find(|t| t.get("id").and_then(Value::as_str) == Some(tid))
@@ -2191,7 +2205,7 @@ pub(crate) async fn manage_tabs(
                     } else {
                         body.target_id.trim().to_string()
                     };
-                    let targets = fetch_chrome_targets(port).await?;
+                    let targets = fetch_chrome_targets(&state.http_client, port).await?;
                     let page_targets: Vec<Value> = targets
                         .into_iter()
                         .filter(|t| t.get("type").and_then(Value::as_str) == Some("page"))
@@ -2236,7 +2250,7 @@ pub(crate) async fn manage_tabs(
     Json(
         state
             .field_manager
-            .snapshot_with_global_policy(&global)
+            .snapshot_with_global_policy(&state.http_client, &global)
             .await,
     )
     .into_response()
@@ -2293,7 +2307,7 @@ pub(crate) async fn set_origin_policy(
     Json(
         state
             .field_manager
-            .snapshot_with_global_policy(&global)
+            .snapshot_with_global_policy(&state.http_client, &global)
             .await,
     )
     .into_response()
@@ -2313,7 +2327,7 @@ pub(crate) async fn get_webmcp(State(state): State<Arc<Shared>>, headers: Header
     Json(
         state
             .field_manager
-            .snapshot_with_global_policy(&global)
+            .snapshot_with_global_policy(&state.http_client, &global)
             .await,
     )
     .into_response()
@@ -2748,7 +2762,7 @@ pub(crate) async fn run_routine(
         )
             .into_response();
     };
-    if let Err(err) = state.field_manager.ensure_started().await {
+    if let Err(err) = state.field_manager.ensure_started(&state.http_client).await {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response();
     }
     let mut logs = Vec::new();
@@ -2818,7 +2832,7 @@ pub(crate) async fn run_routine(
     let global = global_browser_policy(&state);
     let mut snap = state
         .field_manager
-        .snapshot_with_global_policy(&global)
+        .snapshot_with_global_policy(&state.http_client, &global)
         .await;
     if let Some(obj) = snap.as_object_mut() {
         obj.insert("routine_logs".to_string(), Value::Array(logs));

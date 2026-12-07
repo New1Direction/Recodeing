@@ -17,21 +17,21 @@ const ENV_KEYWORDS: &[&str] = &[
     "ACCESS_KEY",
 ];
 
-const JSON_SECRET_KEYS: &[&str] = &[
-    "password",
-    "passwd",
-    "passphrase",
-    "secret",
-    "client_secret",
-    "api_key",
-    "apikey",
-    "access_token",
-    "refresh_token",
-    "auth_token",
-    "id_token",
-    "token",
-    "private_key",
-    "authorization",
+const JSON_SECRET_NEEDLES: &[&str] = &[
+    "\"password\"",
+    "\"passwd\"",
+    "\"passphrase\"",
+    "\"secret\"",
+    "\"client_secret\"",
+    "\"api_key\"",
+    "\"apikey\"",
+    "\"access_token\"",
+    "\"refresh_token\"",
+    "\"auth_token\"",
+    "\"id_token\"",
+    "\"token\"",
+    "\"private_key\"",
+    "\"authorization\"",
 ];
 
 const TOKEN_PREFIXES: &[&str] = &[
@@ -342,10 +342,9 @@ fn find_active_env_value(line: &str) -> Option<usize> {
 }
 
 fn find_active_json_value(line: &str) -> Option<usize> {
-    for key in JSON_SECRET_KEYS {
-        let needle = format!("\"{key}\"");
+    for needle in JSON_SECRET_NEEDLES {
         let mut search = 0;
-        while let Some(rel) = line[search..].find(&needle) {
+        while let Some(rel) = line[search..].find(needle) {
             let key_idx = search + rel;
             search = key_idx + needle.len();
             let after = &line.as_bytes()[key_idx + needle.len()..];
