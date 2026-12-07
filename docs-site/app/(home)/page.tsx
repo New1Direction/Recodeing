@@ -1,10 +1,10 @@
 import Link from 'next/link';
 
 const paths = [
-  { number: '01', title: 'Meet Recodeing', description: 'Understand the coding team and its workspaces in plain language.', href: '/docs/explained', label: 'Read the explainer' },
-  { number: '02', title: 'Try it for yourself', description: 'Build the CLI and run a scripted demo without an AI account.', href: '/docs/getting-started', label: 'Get started' },
-  { number: '03', title: 'Work with goals', description: 'Set up durable workspaces, checks, and budgets.', href: '/docs/workspaces', label: 'Explore workspaces' },
-  { number: '04', title: 'Know the boundaries', description: 'Understand what is copied, what is sent, and what you control.', href: '/docs/safety', label: 'Read the safety guide' },
+  { number: '01', title: 'What is in v1.0', description: 'See what shipped in Recodeing v1.0.0 — Swarms, receipts, updater, and Mac app.', href: '/docs/v1-release', label: 'Read v1.0 release notes' },
+  { number: '02', title: 'Try it in five minutes', description: 'Install the CLI & Mac app, explore offline demos, and connect your first model.', href: '/docs/try-it', label: 'Start quickstart' },
+  { number: '03', title: 'Interactive Swarms', description: 'Coordinate parallel agents on a live @mention board with isolated Git worktrees.', href: '/docs/swarm-guide', label: 'Explore Swarms' },
+  { number: '04', title: 'Know the boundaries', description: 'Understand OS sandboxing, permission gates, redaction, and update checks.', href: '/docs/safety', label: 'Read the safety guide' },
 ];
 
 function Arrow() {
@@ -44,7 +44,7 @@ export default function HomePage() {
           <div><strong>02</strong><span>Read-only investigators</span></div>
           <div><strong>01</strong><span>Builder&apos;s work copy</span></div>
           <div><strong>You</strong><span>Review and decide</span></div>
-          <div className="fact-note">LOCAL WORKFLOW<br />EARLY BUILD <Arrow /></div>
+          <div className="fact-note">LOCAL WORKFLOW<br />v1.0.0 RELEASE <Arrow /></div>
         </div>
       </div>
 

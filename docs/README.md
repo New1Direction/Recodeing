@@ -1,72 +1,77 @@
 # Recodeing documentation
 
-**Start with the idea, try it safely, then go as deep as you need.** Recodeing is an early coding
-assistant with a local dashboard, swarm, and durable workspaces. Its swarm coordinates a small
-team and leaves the decision to apply a proposal with you.
+**Start with the idea, try it safely, then go as deep as you need.** Recodeing **`v1.0.0`** pairs a local coding agent (terminal, Mac app, browser dashboard, ACP editor agent) with **Interactive Multi-Agent Swarms**, OS-sandboxed command execution, verified turn receipts, Bots, Pressings, and durable workspaces.
 
 ![A task moves from parallel scouts to a builder, an optional check, a reviewer, and your decision.](assets/orb-workflow.svg)
 
 ## Choose your path
 
+### Start Here
 | I want to… | Start here |
 | --- | --- |
+| See what shipped in v1.0 | [v1.0 Release Notes](V1_RELEASE.md) · [Changelog](../CHANGELOG.md) |
 | Try it in five minutes, then say what broke | [Try it](TRY_IT.md) |
-| Use Bitter-Lesson memory, RL receipts, or Trace Vault | [Memory, Receipts & Trace Vault](MEMORY_AND_VAULT.md) |
-| Read benchmark & ablation numbers | [V2 Benchmarks (`RESULTS_V2.md`)](../RESULTS_V2.md) · [V1 Results](../RESULTS.md) |
-| Understand Recodeing in plain English | [Recodeing, explained](EXPLAINED.md) |
-| Understand the intended everyday experience | [Product direction](PRODUCT_DIRECTION.md) |
-| Explore the original local swarm | [Overview](OVERVIEW.md) |
 | Build it and run an offline demo | [Getting started](GETTING_STARTED.md) |
-| Follow a task through the swarm | [Swarm guide](SWARM_GUIDE.md) |
-| Follow a normal agent live or start it from an editor | [Live dashboard and editor launchers](DASHBOARD.md) |
-| Use Recodeing as the agent inside Zed or T3 Code | [ACP agent](ACP.md) |
+| Understand Recodeing in plain English | [Recodeing, explained](EXPLAINED.md) |
+| Explore the overall architecture & story | [Recodeing and its swarm](OVERVIEW.md) |
+| Get quick answers | [Frequently asked questions](FAQ.md) |
+
+### Multi-Agent & Workflows
+| I want to… | Start here |
+| --- | --- |
+| Launch Interactive Swarms (`/swarm`) or CLI proposals (`--swarm`) | [Swarm guide](SWARM_GUIDE.md) |
 | Keep a persistent coding bot on one project | [Bots](BOTS.md) |
-| Publish pages from any agent, keep every version, and browse them in a gallery | [Pressings](PRESSINGS.md) |
-| Use a Claude plan instead of an API key | [Use a Claude plan](CLAUDE_AGENT.md) |
-| Use a ChatGPT plan instead of an API key | [Use a ChatGPT plan](CHATGPT_PLAN.md) |
-| Put a live wallpaper behind the dashboard, or write one | [Live wallpapers](WALLPAPERS.md) |
-| Change the dashboard's look: complete looks, materials per area, button styles, hover | [Appearance](MATERIALS.md) |
 | Use durable workspaces and goals | [Workspace guide](IMORB.md) |
 | Connect tools from another program or service | [MCP guide](MCP_GUIDE.md) |
-| Understand permissions and where data goes | [Safety and boundaries](SAFETY.md) |
-| Get quick answers | [Frequently asked questions](FAQ.md) |
-| Look up flags, commands, and limits | [CLI reference](REFERENCE.md) |
-| Explore the workflow visually | [Interactive field guide](explorer.html) |
-| Understand the code and contracts | [Architecture](ARCHITECTURE.md), [tools](TOOLS.md), [names and status](NAMES.md), and [the decision kernel](KERNEL.md) |
-| Compare the remaining product gaps | [Competitive roadmap](COMPETITIVE_GAPS.md) |
-| Change or verify the project | [Contributing](CONTRIBUTING.md) |
-| Cut a release, or switch on Apple signing and notarization for the Mac app | [Releasing](RELEASING.md) |
-| Score a project with Uphill, set exact targets, and climb them from the dashboard | [Uphill and Climb](UPHILL.md) |
-| Review public launch preparation | [Launch checklist](LAUNCH_CHECKLIST.md) |
-| Investigate the remote-worker idea | [Remote execution note](REMOTE_EXECUTION.md) |
+| Use Recodeing as the agent inside Zed or T3 Code | [ACP agent](ACP.md) |
+| Use a Claude plan instead of an API key | [Use a Claude plan](CLAUDE_AGENT.md) |
+| Use a ChatGPT plan instead of an API key | [Use a ChatGPT plan](CHATGPT_PLAN.md) |
 
-The interactive guide is a **local simulation**, not a live view of your agent. Open
-`docs/explorer.html` in a browser after cloning or downloading the repository. GitHub's file view
-shows the HTML source; the guide needs no account, server, or network connection.
+### App & Customization
+| I want to… | Start here |
+| --- | --- |
+| Use the live dashboard, Mac app, and editor launchers | [Live dashboard and editors](DASHBOARD.md) |
+| Publish pages from any agent, keep every version, and browse them | [Pressings](PRESSINGS.md) |
+| Change looks, glass materials, buttons, and hover styles | [Appearance](MATERIALS.md) |
+| Put a live wallpaper behind the dashboard, or write one | [Live wallpapers](WALLPAPERS.md) |
+| Customize themes and mods | [Themes and mods](THEMES_AND_MODS.md) |
+| Explore the workflow visually offline | [Interactive field guide](explorer.html) |
 
-If your browser blocks local files, serve the guide on your own computer from the repository root:
+### Operations, Safety & Benchmarks
+| I want to… | Start here |
+| --- | --- |
+| Understand sandboxing, permissions, redaction, and update checks | [Safety and boundaries](SAFETY.md) |
+| Track live spend, cache hit rate, and worktrees (`recode top`) | [Monitor & Worktrees](MONITOR.md) |
+| Learn harness output caps and config Git sync | [Harness hygiene & config sync](HARNESS.md) |
+| Use Bitter-Lesson memory, RL receipts, or Trace Vault | [Memory, Receipts & Trace Vault](MEMORY_AND_VAULT.md) |
+| Score a project with Uphill, set exact targets, and climb them | [Uphill and Climb](UPHILL.md) |
+| Read benchmark & ablation numbers | [V2 Benchmarks (`RESULTS_V2.md`)](../RESULTS_V2.md) · [V1 Results](../RESULTS.md) |
+
+### Architecture & Reference
+| I want to… | Start here |
+| --- | --- |
+| Look up flags, commands, JSON streaming, and limits | [CLI reference](REFERENCE.md) |
+| Inspect split-screen QA TUI & headless `mcp serve` tools | [QA TUI & `mcp serve`](AGENT_TUI.md) |
+| Understand the crates, tools, and kernel | [Architecture](ARCHITECTURE.md), [tools](TOOLS.md), [names and status](NAMES.md), [decision kernel](KERNEL.md) |
+| Read product direction & remaining gaps | [Product direction](PRODUCT_DIRECTION.md) · [Competitive roadmap](COMPETITIVE_GAPS.md) |
+| Change, verify, or release Recodeing | [Contributing](CONTRIBUTING.md) · [Releasing](RELEASING.md) · [Launch checklist](LAUNCH_CHECKLIST.md) |
+| Review remote-worker design notes | [Remote execution note](REMOTE_EXECUTION.md) · [Combined project notes](MERGE_NOTES.md) |
+
+## Interactive Field Guide
+
+The interactive guide is a **local simulation**, not a live view of your agent. Open `docs/explorer.html` in a browser after cloning or downloading the repository, or serve it locally:
 
 ```sh
 python3 -m http.server 8000 --bind 127.0.0.1 --directory docs
 ```
 
-Then visit `http://127.0.0.1:8000/explorer.html` and stop the server with Ctrl-C when finished.
-This uses only your local loopback connection; the page does not contact a model or provider.
+Then visit `http://127.0.0.1:8000/explorer.html` and stop the server with Ctrl-C when finished. This uses only your local loopback connection; the page does not contact a model or provider.
 
-## The short version
+## The two Swarm modes at a glance
 
-1. A task starts two read-only investigators: one studies code, one studies tests and risks.
-2. A builder uses their reports to edit a separate work copy.
-3. An optional check runs only when you request it; a reviewer examines the proposal.
-4. You inspect the result and choose whether to apply it. The Linux plan/apply flow is explicit.
+1. **Interactive Swarms (`/swarm` or **Swarms** tab):** Dynamic Coordinator + specialist workers communicating on a live `@mention` board, editing in optional isolated Git worktrees (`share` / `branch`) with live tool streaming, visual Captures, Inspector diff & merge, and an animated Flow & Mentions Graph.
+2. **CLI Swarm Proposals (`--swarm`):** Fixed isolated workflow where two read-only investigators inspect code and tests, a builder edits a separate copy, an optional check runs in a sandbox or VM, and a reviewer inspects the diff before you plan and apply.
 
-The workers available through `--local-workers` are two filtered snapshots on the **same
-machine**. The workspace runtime has an optional remote runner; the `recode imorb` workflow
-does not yet dispatch runner jobs. The model provider still receives relevant project information.
+## Safety defaults and limits
 
-## Limits
-
-The project is not a finished product, and the copies are not an operating-system sandbox. Normal
-mode defaults to allowing file changes and commands without asking. A model review, redaction rule,
-or passing check is not a guarantee. Read [safety and boundaries](SAFETY.md) before working with
-sensitive data or valuable projects. See the [CLI reference](REFERENCE.md) for the exact limits.
+Recodeing defaults to `ask` permission mode and confines shell commands inside the OS sandbox (`--booth required` — Seatbelt on macOS, confinement on Linux). Pass `--gate workspace`, `--gate dev` (unreadable `.ssh`, `.aws`, `.env*`), `--no-push`, or `--full-auto` when appropriate. Snapshots are not operating-system sandboxes, and neither model reviews, redaction rules, nor passing checks guarantee correctness. See [safety and boundaries](SAFETY.md) and the [CLI reference](REFERENCE.md) for the exact boundaries.

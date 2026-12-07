@@ -1,19 +1,44 @@
 # Swarms: interactive multi-agent orchestration and CLI proposals
 
-Recodeing supports two swarm workflows:
+Recodeing v1.0 supports two swarm workflows:
 
 1. **Interactive Swarms (Dashboard & Mac App)**: Launch `/swarm <goal>` (or open **Swarms** in the left rail) to coordinate a dynamic Coordinator + Worker roster with a public `@mention` board, optional isolated Git worktrees, live tool streaming, task-group tracking, a Capture verification timeline, an Inspector diff/merge drawer, and a live Flow & Mentions Graph.
 2. **CLI Swarm Proposals (`--swarm`)**: Run an isolated one-shot proposal pipeline where two investigators work in parallel, a builder edits a separate copy, and a reviewer checks the result before you inspect and apply.
 
-## Interactive Swarms UI (`/swarm`)
+## Part 1: Interactive Swarms UI (`/swarm`)
 
-- Open **Swarms** from the left rail (Shift-click to split side-by-side with chat) or type `/swarm <goal>` in chat.
-- Click **Start Swarm…** for a live multi-agent run, or **Load Live Demo Swarm** to inspect the full flow offline.
-- Inside a running swarm, **Coordinator** creates task groups and spawns workers (`share` / `branch` git worktrees or shared workspace), workers post progress and wake each other via `@name`, and **Inspector** lets you review member transcripts, view worktree diffs, and merge finished branches cleanly.
+### Launching a Swarm
+
+- Click **Swarms** in the left navigation rail (or **Shift-click** to open Swarms split side-by-side next to chat), or type `/swarm <goal>` in chat.
+- Inside the Swarms view, choose **Start Swarm…** to launch a Coordinator on a live goal, or click **Load Live Demo Swarm** to explore the board, graph, captures, and worktree inspector offline.
+- Assets (`swarms.js` and `swarms.css`) lazy-load on demand (`ensureSwarmsLoaded()`), keeping initial dashboard load lean.
+
+### The Four Views
+
+| Tab | What it shows |
+| --- | --- |
+| **Overview** | Active status card, overall goal, grouped task checklists with progress counts, active worker strip, and visual **Captures** timeline. |
+| **Board** | Chronological public feed of briefs, status posts, system notices, and `[DONE]` handoffs with `@mention` routing that wakes mentioned members automatically. |
+| **Members** | Hex-crest roster cards showing each agent's role, model, workspace mode (`inherit`, `share`, `branch`), live tool activity, and controls to inspect, switch models, stop, or kill workers. |
+| **Graph** | Animated canvas Flow & Mentions graph rendering coordinator and worker stations, live pulse edges, pair mention counts, and a step-replay timeline scrubber. |
+
+### Inspector Drawer: Diffs, Transcripts & Merging
+
+Click any member card or graph node to open the slide-over **Inspector** drawer:
+- Inspect the member's brief, turn transcripts, and live worktree status.
+- View the bounded redacted **Git Diff** (`GET /api/swarms/{id}/members/{name}/diff`).
+- Click **Merge Branch** (`POST /api/swarms/{id}/members/{name}/merge`) to commit uncommitted worktree edits and merge the worker branch cleanly back into your main workspace.
+
+### Coordinator Tool (`swarm`) & Limits
+
+Live Swarm turns expose the built-in `swarm` loopback tool (`crates/recode-agent/src/swarm_tool.rs`) with actions `title`, `tasks`, `add`, `post`, `status`, `models`, `model`, `capture`, `wait`, and `kill`:
+- Worker names are validated (`a-z`, `0-9`, `-`, `_`, max 24 chars, excluding `all` and `coordinator*`).
+- Swarms persist to disk under `<data_dir>/swarms/` across restarts (`persistence_round_trip_resets_stuck_working_members`).
+- Hard bounds (`swarm_runtime.rs`): max `32` swarms, `16` members per swarm, `500` board posts, `60` transcript turns per member, `48` captures, `30` reactive auto-wake hops, and a bounded 4 KiB stderr tail per child turn.
 
 ---
 
-# Follow a CLI swarm task
+## Part 2: Follow a CLI `--swarm` task
 
 A CLI `--swarm` run turns a task into a **reviewable proposal**. Two investigators work in parallel, a builder changes a separate copy, and a reviewer examines the result. The original project is not changed by the swarm run itself.
 

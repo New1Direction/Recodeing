@@ -1,25 +1,18 @@
 # Recodeing and its swarm
 
-Recodeing brings a small coding team to your terminal. Give it a task, and its swarm can investigate the code, propose a change in a separate copy, and review the result. You can inspect the proposal before deciding what to do with it.
-
-The project is an early build. Its strength is the combination of distinct roles, bounded work, and a reviewable handoff. It is designed to make the team's work visible, so you can see what happened and decide what comes next.
+Recodeing **`v1.0.0`** brings a local-first AI coding assistant, **Interactive Multi-Agent Swarms (`/swarm`)**, isolated **CLI Swarm Proposals (`--swarm`)**, persistent **Bots**, **Pressings**, and a sandboxed terminal + Mac desktop app to your machine. You can inspect every diff, check receipt, and worker branch before deciding what lands.
 
 ![The original project branches into a frozen investigation copy and a builder's work copy; an optional check uses a further copy.](assets/copy-boundaries.svg)
 
-For a hands-on walkthrough, open [the interactive field guide](explorer.html) in a browser after
-cloning or downloading the repository. It is a simulation, not a live view of an agent.
+For a hands-on walkthrough, open [the interactive field guide](explorer.html) in a browser after cloning or downloading the repository. It is a simulation, not a live view of an agent.
 
 ## What makes it different?
 
-The distinctive idea is a fixed team workflow: two investigators start together, a builder works
-on a separate copy, and a reviewer looks at the proposal before you decide whether to apply it.
-Many other coding agents also offer parallel helpers, reviews, or isolated workspaces; those
-features are not unique to Recodeing. The combination here is explicit and inspectable.
+Recodeing offers two complementary ways to organize multi-agent work:
+- **Interactive Swarms (`/swarm` in the Dashboard & Mac app):** A Coordinator dynamically spawns specialist workers onto shared or isolated Git worktrees (`share`/`branch`), coordinates via a public `@mention` board and reactive wakeups, streams tool progress live over SSE into a Flow & Mentions Graph, and lets you diff and merge finished branches in one click.
+- **CLI Swarm Proposals (`--swarm`):** A deterministic pipeline where two read-only investigators inspect code and tests in parallel, a builder edits a separate copy, an optional check runs in an OS sandbox or VM, and a reviewer examines the proposal before you apply it.
 
-Recodeing coordinates work on your machine and lets you bring a supported model provider. A model
-request still sends its conversation and relevant project information to that provider. The use
-of Rust, C, and C++ does not by itself make the model smarter or prove that the agent is faster.
-There is not yet evidence that Recodeing outperforms Amp or other coding agents.
+Recodeing coordinates work on your machine and lets you bring any supported model provider (Anthropic, OpenAI, Gemini, OpenRouter, local OpenAI-compatible servers, ChatGPT plan, or Claude Code). A model request sends the conversation and relevant project context to the provider you choose. Using Rust, C, and C++ keeps local tooling fast and predictable; it does not by itself make the underlying model smarter. See [`RESULTS_V2.md`](../RESULTS_V2.md) for measured trial data and caveats.
 
 ## How the local swarm works
 

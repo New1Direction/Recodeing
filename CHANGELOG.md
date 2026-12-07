@@ -1,0 +1,50 @@
+# Changelog
+
+All notable changes to **Recodeing** are documented in this file.
+
+## [1.0.0] - 2026-12-07
+
+### Highlights & Reliability
+- **`recode-line@v1` final `result` guarantee (`#95`):** Emits a bounded terminal `result` line (`subtype: "error_during_execution"`, `error_code: "output_too_large"`) when serialized `stream-json` output exceeds `MAX_LINE_BYTES` (1 MiB), dropping oversized `res.result` payloads if needed so readers never see a stream end without `result` (`44cfd93`).
+- **Inline & code-block copy in chat UI:** Added one-click copy (`⧉`) controls for inline code values, standalone hex/base58 addresses, external links, and fenced code blocks (`Copy`) in `dashboard.js`, without polluting `textContent` or splitting URLs/paths (`2f3bb1f`).
+- **Live Swarms hardening & footprint optimization:**
+  - Added bounded 4 KiB child `stderr` draining (`read_stderr_tail`) so worker stderr pipes cannot block execution, surfaced structured `OutMessage::Result` errors, and broadcast real-time tool-activity updates over SSE (`2f3bb1f`).
+  - Added git worktree `member_diff` and `merge_member` round-trip test coverage (`2f3bb1f`).
+  - Switched `swarms.js` and `swarms.css` to on-demand relative loading (`ensureSwarmsLoaded`), updated service worker cache (`recodeing-browser-os-v17`), and added `swarms.test.cjs` to `scripts/check.sh` (`2f3bb1f`).
+- **Documentation & cleanup:** Closed stale PR `#110` (`brew/v0.9.2`), refreshed `README.md`, `docs/SWARM_GUIDE.md`, `docs/COMPETITIVE_GAPS.md`, `docs/LAUNCH_CHECKLIST.md`, `CHANGELOG.md`, `docs/V1_RELEASE.md`, and the `docs-site` Fumadocs index (`8e18f19`).
+
+---
+
+## [0.9.8] - 2026-12-07
+
+### UI & Branding
+- **Hex-hive Swarms icon & member crest medallions:** Upgraded `#nav-swarms`, `.sw-brand-icon`, empty-state hero badge `.sw-hero-logo`, and per-member hexagonal crest avatars (`createAvatarSvg`) using CSP-safe `createElementNS` SVG geometry (`dc880d4`).
+
+---
+
+## [0.9.7] - 2026-12-06
+
+### Added
+- **Interactive Multi-Agent Swarms (`/swarm` & Swarms rail view):** Added the Coordinator + dynamic worker runtime (`swarm_runtime.rs`, `swarm_api.rs`, built-in `swarm` agent tool), public `@mention` board with reactive worker wakeups, isolated `share` and `branch` git worktrees, live Flow & Mentions canvas graph with step replay scrubber, Capture visual verification timeline, Inspector diff/merge drawer, and disk persistence under `<data_dir>/swarms/` (`c97b28d`, `1962f0e`).
+
+---
+
+## [0.9.6] - 2026-12-06
+
+### Added
+- **Codex-style cached update notifications & `recode update --check`:** Added daily cached bare `HEAD` release checks (`RECODE_NO_UPDATE_CHECK=1` / `ui.check_updates = false` opt-out, zero tracking headers) and non-mutating `--check` inspection alongside `recode update` (`8ebe43a`).
+
+---
+
+## [0.9.5] - 2026-12-06
+
+### Added & Fixed
+- **Live spend & cache telemetry (`recode top`):** Surfaced real-time session spend, prompt cache hit rate, and channel cost breakdown in `recode top` (`4f76980`).
+- **CI, Docs & Release builds:** Fixed `dashboard_cli` test hang, deployed static `docs-site` on GitHub Pages, and mounted Cargo cache subdirs so `rust:1-alpine` Linux musl release builds keep `rustc` (`6640b64`, `80ade8f`).
+
+---
+
+## [0.9.0] - [0.9.4] - 2026-12-01 to 2026-12-06
+
+- **Performance & cost waves:** Eliminated `orbd` daemon polling storms, reused helper sessions, deduplicated diffs, tightened prompt cache hygiene, added single-phase `patch` editing, cliff compaction, deferred MCP loading, APFS CoW sandbox staging, and static Docs export (`03746e2`, `f8b66ea`, `7dd466f`, `cac83a4`).
+- **QA & Automation tooling:** Added split-screen QA checklist TUI, headless `snapshot`/`act`/`find`/`cell` engine (`recode mcp serve`), Bots, Pressings gallery, Trace Vault redacted dataset exports, Looks & 24 live wallpapers, and Uphill/Climb score targets (`165ab98`).

@@ -2,16 +2,24 @@
 
 ## What is Recodeing?
 
-It is an early coding assistant with a terminal, local dashboard, swarm, and durable workspaces.
-In normal mode it can read and edit files and run foreground commands. Its swarm divides a task
-among two read-only investigators, a builder, and a reviewer.
+Recodeing (`v1.0.0`) is a local-first coding agent with a terminal UI (`recode`), native Mac desktop app (`Recodeing.app`), loopback browser dashboard, Interactive Multi-Agent Swarms (`/swarm`), CLI swarm proposals (`--swarm`), Bots, Pressings, and durable workspaces.
 
-## Why use the swarm?
+## What is the difference between `/swarm` and `--swarm`?
 
-The workflow makes the roles and handoff visible: two investigations happen in parallel, the
-builder works from their reports, and the reviewer examines the proposal before you decide what
-to do. Other agents offer overlapping features. We do not yet have evidence that Recodeing
-outperforms another coding agent.
+- **`/swarm <goal>` (Interactive Swarms UI):** Opens inside the Dashboard or Mac app with a Coordinator + dynamic workers, a public `@mention` board, optional isolated Git worktrees (`share` / `branch`), live SSE tool streaming, visual Captures, a Flow & Mentions Graph, and an Inspector diff/merge drawer.
+- **`recode --swarm` (CLI Swarm Proposals):** Runs an isolated one-shot pipeline (two read-only investigators, a builder copy, optional sandboxed check, and a reviewer) before you plan and apply.
+
+## Why use Swarms?
+
+The workflow makes roles, ownership, diffs, and handoffs visible rather than hidden inside one long prompt. For risky or multi-part tasks, isolated copies or git worktrees keep changes inspectable until you choose to merge.
+
+## How do updates work? Is there telemetry?
+
+Recodeing sends **no analytics or crash reports**. Interactive sessions run at most one cached daily bare `HEAD` check to `github.com/New1Direction/Recodeing/releases/latest` (skipped in CI, pipes, `--mock`, and `--demo`; disable with `RECODE_NO_UPDATE_CHECK=1` or `ui.check_updates = false`). Run `recode update` to upgrade both `~/.local/bin/recode` and `~/Applications/Recodeing.app` via SHA-256 verified release archives, or `recode update --check` to check without installing.
+
+## How can I monitor spend and cache hit rate?
+
+Run `recode top` to open the live monitor showing real-time spend, prompt cache hit rate, and per-channel cost breakdown (see [the Monitor guide](MONITOR.md)).
 
 ## Can I try it without an AI account?
 
@@ -79,6 +87,4 @@ covers cleanup and exact limits.
 
 ## Limits
 
-The project is an early build. Snapshots are filtered, copies are not OS sandboxes, model reviews
-can miss issues, and redaction is incomplete. The [safety guide](SAFETY.md) and [full reference](REFERENCE.md#limits)
-explain the boundaries and platform restrictions.
+Snapshots are filtered, copies are not OS sandboxes, model reviews can miss issues, and redaction is incomplete. Releases ship for macOS and Linux (no Windows build), and `Recodeing.app` is signed ad hoc unless Apple Developer ID secrets are configured. The [safety guide](SAFETY.md) and [full reference](REFERENCE.md#limits) explain the exact boundaries and platform restrictions.
