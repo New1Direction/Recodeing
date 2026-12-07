@@ -1,7 +1,7 @@
 class Recode < Formula
   desc "Local-first AI coding IDE & agent orchestrator with Web dashboard, TUI, & Instant Linux Sandbox"
   homepage "https://github.com/New1Direction/Recodeing"
-  version "1.0.0"
+  version "1.1.0"
   license "MIT OR Apache-2.0"
 
   on_macos do

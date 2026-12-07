@@ -2,6 +2,15 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [1.1.0] - 2026-12-07
+
+### Performance, Swarms & Reliability
+- **Lazy-loaded wallpaper stills & smaller release binary (`58f0a03`):** Deferred `wallpaper-stills.js` (`558.5 kB`) until the Appearance popover opens (-57% first-load JS) and tuned `[profile.release]` (`opt-level = "s"`, thin LTO, stripped symbols), cutting release binary size from 67.5 MB to 35.8 MB (-47%).
+- **Live Swarm streaming & pre-merge verification (`c76b9ae`):** Added live `--partial-messages` streaming into Swarm member `live_stream` and the Inspector live output card, plus optional pre-merge `check_cmd` verification (`Verify & Merge` in the Swarms Inspector and `merge_member`).
+- **Showcase & test stability (`c76b9ae`, `d14fd0e`):** Refreshed `site/index.html` for v1.0 Swarms and fixed a race condition in `recode-bots` parallel integration tests.
+
+---
+
 ## [1.0.0] - 2026-12-07
 
 ### Highlights & Reliability

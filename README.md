@@ -4,7 +4,7 @@
 
 **A coding agent that works with any model, runs on your machine and shows its work.**
 
-[![Release v1.0.0](https://img.shields.io/badge/Release-v1.0.0-10b981?style=flat-square)](https://github.com/New1Direction/Recodeing/releases/tag/v1.0.0)
+[![Release v1.1.0](https://img.shields.io/badge/Release-v1.1.0-10b981?style=flat-square)](https://github.com/New1Direction/Recodeing/releases/tag/v1.1.0)
 [![Rust 1.92+](https://img.shields.io/badge/Rust-1.92%2B-orange?style=flat-square&logo=rust)](Cargo.toml)
 [![Unsafe Forbidden](https://img.shields.io/badge/unsafe-denied-brightgreen?style=flat-square)](Cargo.toml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue?style=flat-square)](LICENSE-MIT)
@@ -76,7 +76,7 @@ Put a setting before `sh`, for example `curl -fsSL … | RECODE_NO_APP=1 sh`.
 
 | Setting | What it does |
 | --- | --- |
-| `RECODE_VERSION=v1.0.0` | Install that release instead of the latest. |
+| `RECODE_VERSION=v1.1.0` | Install that release instead of the latest. |
 | `RECODE_INSTALL_DIR=~/bin` | Put `recode` in another folder. |
 | `RECODE_NO_MODIFY_PATH=1` | Leave your shell's startup files alone. |
 | `RECODE_NO_APP=1` | On a Mac, install only the command. |
