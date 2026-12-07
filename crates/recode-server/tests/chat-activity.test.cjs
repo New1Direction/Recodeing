@@ -127,43 +127,60 @@ test("a step still running when its turn ended says it has no result, never done
 
 // ---- the reply's inline Markdown ---------------------------------------------------------------
 
-/** dashboard.js's appendInlineMarkdown, run against a small fake document. */
+/** dashboard.js's appendInlineMarkdown and renderMarkdown, run against a small fake document. */
 function inlineMarkdown() {
   const fs = require("node:fs");
   const path = require("node:path");
   const source = fs.readFileSync(path.join(__dirname, "../ui/dashboard.js"), "utf8");
-  const start = source.indexOf("function appendInlineMarkdown(");
-  const end = source.indexOf("function renderMarkdown(", start);
+  const start = source.indexOf("function inlineCopy(");
+  const end = source.indexOf("function renderTableRow(", start);
+  const blockEnd = end > -1 ? end : source.indexOf("\nfunction ", source.indexOf("function renderMarkdown(") + 25);
   const element = (tag) => ({
     tagName: tag.toUpperCase(),
+    attrs: {},
+    dataset: {},
     children: [],
     append(...nodes) {
       this.children.push(...nodes);
+    },
+    setAttribute(k, v) {
+      this.attrs[k] = String(v);
     },
     addEventListener() {},
     set textContent(value) {
       this.children = [{ text: String(value), textContent: String(value) }];
     },
     get textContent() {
-      return this.children.map((child) => child.textContent).join("");
+      return this.children.map((child) => child.textContent || "").join("");
     },
   });
   const document = {
     createElement: element,
     createTextNode: (text) => ({ text, textContent: text }),
+    createDocumentFragment: () => element("fragment"),
   };
-  const build = new Function("document", "openEditorFile", "switchView", `${source.slice(start, end)}; return appendInlineMarkdown;`);
-  return { append: build(document, () => {}, () => {}), element };
+  const build = new Function(
+    "document",
+    "openEditorFile",
+    "switchView",
+    "showMagicToast",
+    "displayText",
+    `${source.slice(start, blockEnd)}; return { appendInlineMarkdown, renderMarkdown };`,
+  );
+  const exports = build(document, () => {}, () => {}, () => {}, (s) => s);
+  return { append: exports.appendInlineMarkdown, render: exports.renderMarkdown, element };
 }
 
 test("a link's text keeps its bold instead of showing the asterisks", () => {
   const { append, element } = inlineMarkdown();
   const line = element("p");
   append(line, "[**New1Direction**](https://github.com/New1Direction) builds tools");
-  const [link, rest] = line.children;
+  const [link, copy, rest] = line.children;
   assert.equal(link.tagName, "A");
   assert.equal(link.children[0].tagName, "STRONG");
   assert.equal(link.textContent, "New1Direction");
+  assert.equal(copy.tagName, "INPUT");
+  assert.equal(copy.type, "button");
   assert.equal(rest.textContent, " builds tools");
 });
 
@@ -175,4 +192,31 @@ test("a file path inside a link is code, not a second button inside the link", (
   const outside = element("p");
   append(outside, "`crates/app/src/main.rs`");
   assert.equal(outside.children[0].tagName, "BUTTON");
+  assert.equal(outside.children[1].tagName, "INPUT");
+});
+
+test("inline hex/base58 addresses get copy buttons without splitting paths or leaking text", () => {
+  const { append, element } = inlineMarkdown();
+  const line = element("p");
+  const eth = "0x1234567890abcdef1234567890abcdef12345678";
+  append(line, `Send to ${eth} now`);
+  const inputs = line.children.filter((c) => c.tagName === "INPUT");
+  assert.equal(inputs.length, 1);
+  assert.equal(inputs[0].attrs["aria-label"], "Copy address");
+  assert.equal(line.textContent, `Send to ${eth} now`);
+
+  const pathLine = element("p");
+  pathLine.textContent = "";
+  append(pathLine, `Check /api/${eth}/status`);
+  assert.equal(pathLine.children.filter((c) => c.tagName === "INPUT").length, 0);
+});
+
+test("fenced code blocks include a Copy input control without polluting textContent", () => {
+  const { render } = inlineMarkdown();
+  const frag = render("```sh\necho hi\n```");
+  const wrapper = frag.children[0];
+  assert.equal(wrapper.children[0].tagName, "INPUT");
+  assert.equal(wrapper.children[0].value, "Copy");
+  assert.equal(wrapper.children[1].tagName, "PRE");
+  assert.equal(frag.textContent, "echo hi");
 });

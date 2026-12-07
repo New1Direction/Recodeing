@@ -1737,6 +1737,9 @@ mod tests {
             }
         }
         assert!(paths.contains("/appearance-panel.css") && paths.contains("/hover.css"));
+        // On-demand Swarms UI assets must also stay served cleanly.
+        paths.insert("/swarms.js");
+        paths.insert("/swarms.css");
         let mut missing = Vec::new();
         for path in paths {
             let status = client

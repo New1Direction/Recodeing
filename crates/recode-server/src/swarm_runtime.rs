@@ -15,7 +15,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::{Notify, broadcast};
 
@@ -28,6 +28,7 @@ pub(crate) const MAX_AUTO_WAKE_HOPS: u32 = 30;
 const WORKER_TURN_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_DIFF_BYTES: usize = 64 * 1024;
 const MAX_SUMMARY_CHARS: usize = 280;
+const MAX_STDERR_TAIL_BYTES: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -2574,6 +2575,27 @@ impl SwarmManager {
         ))
     }
 
+    fn update_member_activity(&self, swarm_id: &str, member_name: &str, label: &str) {
+        let emit_seq = if let Ok(mut guard) = self.swarms.lock()
+            && let Some(rec) = guard.get_mut(swarm_id)
+            && let Some(m) = rec.members.iter_mut().find(|m| m.name == member_name)
+        {
+            if m.current_activity == label {
+                None
+            } else {
+                m.current_activity = label.to_string();
+                m.updated_at_ms = now_ms();
+                rec.next_seq = rec.next_seq.saturating_add(1);
+                Some(rec.next_seq)
+            }
+        } else {
+            None
+        };
+        if let Some(seq) = emit_seq {
+            self.emit(swarm_id, seq);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn run_live_child_turn(
         &self,
@@ -2616,12 +2638,17 @@ impl SwarmManager {
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("Failed to start worker process: {e}"))?;
+        let stderr_task = child
+            .stderr
+            .take()
+            .map(|stderr| tokio::spawn(read_stderr_tail(stderr)));
         let Some(stdout) = child.stdout.take() else {
             return Err("Worker stdout unavailable".to_string());
         };
         let mut lines = BufReader::new(stdout).lines();
         let mut last_assistant_text = String::new();
         let mut final_result_text = String::new();
+        let mut result_error: Option<String> = None;
 
         let mut line_no = 0_u64;
         let deadline = tokio::time::Instant::now() + WORKER_TURN_TIMEOUT;
@@ -2657,14 +2684,7 @@ impl SwarmManager {
                                 if observed_tools.len() < 32 {
                                     observed_tools.push(label.clone());
                                 }
-                                if let Ok(mut guard) = self.swarms.lock()
-                                    && let Some(rec) = guard.get_mut(swarm_id)
-                                    && let Some(m) =
-                                        rec.members.iter_mut().find(|m| m.name == member_name)
-                                {
-                                    m.current_activity = label;
-                                    m.updated_at_ms = now_ms();
-                                }
+                                self.update_member_activity(swarm_id, member_name, &label);
                             }
                             OutMessage::Assistant(a) => {
                                 let mut buf = String::new();
@@ -2681,16 +2701,11 @@ impl SwarmManager {
                                             if observed_tools.len() < 32 {
                                                 observed_tools.push(label.clone());
                                             }
-                                            if let Ok(mut guard) = self.swarms.lock()
-                                                && let Some(rec) = guard.get_mut(swarm_id)
-                                                && let Some(m) = rec
-                                                    .members
-                                                    .iter_mut()
-                                                    .find(|m| m.name == member_name)
-                                            {
-                                                m.current_activity = label;
-                                                m.updated_at_ms = now_ms();
-                                            }
+                                            self.update_member_activity(
+                                                swarm_id,
+                                                member_name,
+                                                &label,
+                                            );
                                         }
                                         _ => {}
                                     }
@@ -2700,6 +2715,12 @@ impl SwarmManager {
                                 }
                             }
                             OutMessage::Result(res) => {
+                                if res.is_error
+                                    && let Some(err) = res.error
+                                    && !err.trim().is_empty()
+                                {
+                                    result_error = Some(err);
+                                }
                                 if let Some(txt) = res.result
                                     && !txt.trim().is_empty()
                                 {
@@ -2708,11 +2729,18 @@ impl SwarmManager {
                             }
                             _ => {}
                         }
-                    } else if let Ok(val) = serde_json::from_str::<Value>(&line)
-                        && let Some(txt) = val.get("result").and_then(Value::as_str)
-                        && !txt.trim().is_empty()
-                    {
-                        final_result_text = txt.to_string();
+                    } else if let Ok(val) = serde_json::from_str::<Value>(&line) {
+                        if val.get("is_error").and_then(Value::as_bool) == Some(true)
+                            && let Some(err) = val.get("error").and_then(Value::as_str)
+                            && !err.trim().is_empty()
+                        {
+                            result_error = Some(err.to_string());
+                        }
+                        if let Some(txt) = val.get("result").and_then(Value::as_str)
+                            && !txt.trim().is_empty()
+                        {
+                            final_result_text = txt.to_string();
+                        }
                     }
                 }
                 Ok(Ok(None)) => break,
@@ -2731,16 +2759,28 @@ impl SwarmManager {
             .wait()
             .await
             .map_err(|e| format!("Waiting on worker exit: {e}"))?;
+        let stderr_tail = match stderr_task {
+            Some(handle) => match tokio::time::timeout(Duration::from_secs(2), handle).await {
+                Ok(Ok(tail)) => tail,
+                _ => String::new(),
+            },
+            None => String::new(),
+        };
         let text = if !final_result_text.trim().is_empty() {
             final_result_text
         } else {
             last_assistant_text
         };
         if !status.success() && text.trim().is_empty() {
-            return Err(format!(
-                "Worker exited with status {}",
-                status.code().unwrap_or(-1)
-            ));
+            let code = status.code().unwrap_or(-1);
+            let msg = if let Some(err) = result_error {
+                err
+            } else if !stderr_tail.trim().is_empty() {
+                format!("Worker exited with status {code}: {}", stderr_tail.trim())
+            } else {
+                format!("Worker exited with status {code}")
+            };
+            return Err(redact_string(&msg).0);
         }
         Ok(if text.trim().is_empty() {
             format!("@coordinator [DONE] @{member_name} finished.")
@@ -2748,6 +2788,28 @@ impl SwarmManager {
             text
         })
     }
+}
+
+async fn read_stderr_tail<R: AsyncRead + Unpin>(mut reader: R) -> String {
+    let mut tail = Vec::new();
+    let mut buf = [0_u8; 2048];
+    loop {
+        match reader.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                tail.extend_from_slice(&buf[..n]);
+                if tail.len() > MAX_STDERR_TAIL_BYTES * 2 {
+                    let drop_to = tail.len().saturating_sub(MAX_STDERR_TAIL_BYTES);
+                    tail.drain(..drop_to);
+                }
+            }
+        }
+    }
+    if tail.len() > MAX_STDERR_TAIL_BYTES {
+        let drop_to = tail.len() - MAX_STDERR_TAIL_BYTES;
+        tail.drain(..drop_to);
+    }
+    redact_string(&String::from_utf8_lossy(&tail)).0
 }
 
 fn decode_base64_standard(input: &str) -> Result<Vec<u8>, String> {
@@ -2877,5 +2939,92 @@ mod tests {
                 .iter()
                 .all(|m| m.state != MemberState::Working)
         );
+    }
+
+    #[tokio::test]
+    async fn member_diff_and_merge_member_apply_worktree_commit_to_main_repo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("repo");
+        fs::create_dir_all(&project).unwrap();
+
+        let init = std::process::Command::new("git")
+            .args(["init"])
+            .current_dir(&project)
+            .output()
+            .unwrap();
+        assert!(init.status.success());
+        for args in [
+            ["config", "user.email", "test@recode.dev"].as_slice(),
+            ["config", "user.name", "Recode Test"].as_slice(),
+        ] {
+            let cfg = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&project)
+                .output()
+                .unwrap();
+            assert!(cfg.status.success());
+        }
+        fs::write(project.join("README.md"), "base\n").unwrap();
+        assert!(
+            std::process::Command::new("git")
+                .args(["add", "-A"])
+                .current_dir(&project)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            std::process::Command::new("git")
+                .args(["commit", "-m", "initial"])
+                .current_dir(&project)
+                .status()
+                .unwrap()
+                .success()
+        );
+
+        let mut shared = Arc::try_unwrap(crate::tests::test_state("mock", None))
+            .ok()
+            .unwrap();
+        let dirs = crate::tests::temp_dirs(&tmp.path().join("recode-home"));
+        fs::create_dir_all(&dirs.data).unwrap();
+        shared.dirs_override = Some(dirs.clone());
+        *shared.project_dir.write().unwrap() = project.clone();
+        let state = Arc::new(shared);
+
+        let manager = state.swarm_manager.clone();
+        let rec = manager
+            .create_swarm(&state, None, "Worktree merge test", false)
+            .unwrap();
+        let (wt_path, branch) = create_worker_worktree(&project, &dirs.data, &rec.id, "builder")
+            .await
+            .unwrap();
+        {
+            let mut guard = manager.swarms.lock().unwrap();
+            let rec_mut = guard.get_mut(&rec.id).unwrap();
+            let mut worker = sample_member("builder");
+            worker.workspace = WorkspaceMode::Share;
+            worker.worktree_path = Some(wt_path.display().to_string());
+            worker.branch = Some(branch.clone());
+            rec_mut.members.push(worker);
+        }
+
+        fs::write(wt_path.join("feature.txt"), "shipped\n").unwrap();
+        let diff = manager
+            .member_diff(&state, &rec.id, "builder")
+            .await
+            .unwrap();
+        assert_eq!(diff["isolated"], true);
+        assert!(diff["stat"].as_str().unwrap().contains("feature.txt"));
+
+        let merged = manager
+            .merge_member(&state, &rec.id, "builder")
+            .await
+            .unwrap();
+        assert_eq!(merged["ok"], true);
+        assert_eq!(
+            fs::read_to_string(project.join("feature.txt")).unwrap(),
+            "shipped\n"
+        );
+        remove_worker_worktree(&project, &wt_path).await;
     }
 }

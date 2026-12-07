@@ -1506,7 +1506,7 @@ function ensureViewLoaded(view) {
     void globalThis.RecodeBots?.open();
   }
   if (view === "swarms") {
-    globalThis.RecodeSwarms?.open();
+    openSwarms();
   }
   if (view === "pressings") openPressings();
   if (view === "sessions") {
@@ -1769,13 +1769,48 @@ function switchView(view) {
 
 /** `allowPills`: whether a path in backticks becomes a button that opens the file. Never
     inside a link, where a button would be a control inside a control. */
+function inlineCopy(value, kind) {
+  const copy = document.createElement("input");
+  copy.type = "button";
+  copy.value = "⧉";
+  copy.className = "entry-action-btn";
+  copy.title = `Copy ${kind}`;
+  copy.setAttribute("aria-label", copy.title);
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      showMagicToast("Copied", "");
+    } catch {
+      showMagicToast("Couldn't copy", "Select the value and copy it manually.");
+    }
+  });
+  return copy;
+}
+
+function appendAddressText(parent, text, enabled) {
+  if (!enabled) {
+    parent.append(document.createTextNode(text));
+    return;
+  }
+  const addresses = /\b(?:0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})\b/g;
+  let offset = 0;
+  for (const m of text.matchAll(addresses)) {
+    // Avoid inserting controls into the middle of a path or URL.
+    if (/[/:?=#@%-]/.test(text[m.index - 1] || "") || /[/?=#%-]/.test(text[m.index + m[0].length] || "")) continue;
+    const end = m.index + m[0].length;
+    parent.append(document.createTextNode(text.slice(offset, end)), inlineCopy(m[0], "address"));
+    offset = end;
+  }
+  parent.append(document.createTextNode(text.slice(offset)));
+}
+
 function appendInlineMarkdown(parent, rawText, allowPills = true) {
   const tokenRe = /`([^`\n]+)`|\[([^\]\n]+)\]\(([^)\s]+)\)|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*/g;
   let last = 0;
   let match;
   while ((match = tokenRe.exec(rawText)) !== null) {
     if (match.index > last) {
-      parent.append(document.createTextNode(rawText.slice(last, match.index)));
+      appendAddressText(parent, rawText.slice(last, match.index), allowPills);
     }
     if (match[1] !== undefined) {
       const token = match[1];
@@ -1798,6 +1833,7 @@ function appendInlineMarkdown(parent, rawText, allowPills = true) {
         code.textContent = token;
         parent.append(code);
       }
+      if (allowPills) parent.append(inlineCopy(token, "inline value"));
     } else if (match[2] !== undefined && match[3] !== undefined) {
       let safeHref = null;
       try {
@@ -1818,6 +1854,7 @@ function appendInlineMarkdown(parent, rawText, allowPills = true) {
         a.rel = "noopener noreferrer";
         appendInlineMarkdown(a, match[2], false);
         parent.append(a);
+        if (allowPills) parent.append(inlineCopy(safeHref, "link address"));
       } else {
         parent.append(document.createTextNode(match[0]));
       }
@@ -1833,7 +1870,7 @@ function appendInlineMarkdown(parent, rawText, allowPills = true) {
     last = tokenRe.lastIndex;
   }
   if (last < rawText.length) {
-    parent.append(document.createTextNode(rawText.slice(last)));
+    appendAddressText(parent, rawText.slice(last), allowPills);
   }
 }
 
@@ -1861,7 +1898,32 @@ function renderMarkdown(rawText) {
       const code = document.createElement("code");
       code.textContent = codeLines.join("\n");
       pre.append(code);
-      frag.append(pre);
+      const block = document.createElement("div");
+      // A button input's label does not leak into Copy response's textContent.
+      const copy = document.createElement("input");
+      copy.type = "button";
+      copy.className = "entry-action-btn";
+      copy.value = "Copy";
+      copy.setAttribute("aria-label", "Copy code block");
+      copy.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(code.textContent);
+          showMagicToast("Code copied", "");
+        } catch {
+          const selection = window.getSelection();
+          if (selection) {
+            const range = document.createRange();
+            range.selectNodeContents(code);
+            selection.removeAllRanges();
+            selection.addRange(range);
+            showMagicToast("Code selected", "Use your system Copy command.");
+          } else {
+            showMagicToast("Couldn't copy code", "Select the code and copy it manually.");
+          }
+        }
+      });
+      block.append(copy, pre);
+      frag.append(block);
       continue;
     }
 
@@ -3077,7 +3139,7 @@ function renderStoredOrLiveMessage(event) {
             : null;
         const callKey = block.tool_use_id || event.tool?.id || event.tool?.name || null;
         if (event.tool?.name === "swarm") {
-          globalThis.RecodeSwarms?.refreshNow();
+          void ensureSwarmsLoaded().then((api) => api?.refreshNow()).catch(() => {});
         }
         upsertToolEntry(
           callKey,
@@ -4062,7 +4124,7 @@ function upsertSwarmChatCard(swarm, metrics = {}, createIfMissing = false) {
   openBtn.addEventListener("click", () => {
     if (currentView === "session") setSplitView("swarms");
     else switchView("swarms");
-    globalThis.RecodeSwarms?.open();
+    openSwarms();
   });
   card.append(openBtn);
 }
@@ -4072,20 +4134,6 @@ globalThis.RecodeBots?.init({
   nav: ui["nav-bots"],
   badge: ui["rail-bots-badge"],
   panel: ui["bots-view"],
-});
-globalThis.RecodeSwarms?.init({
-  apiHeaders,
-  nav: ui["nav-swarms"],
-  badge: ui["rail-swarms-badge"],
-  panel: ui["swarms-view"],
-  openSplit: () => {
-    if (currentView === "session") setSplitView("swarms");
-    else switchView("swarms");
-  },
-  showChat: () => switchView("session"),
-  postChatStatus: (title, meta, detail) => entry("status", title, meta, detail),
-  onSwarmUpdate: (swarm, metrics, createIfMissing) =>
-    upsertSwarmChatCard(swarm, metrics, createIfMissing),
 });
 ui["custom-model-form"]?.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -4332,6 +4380,58 @@ function loadPressings() {
     document.head.append(script);
   });
   return pressingsLoading;
+}
+
+let swarmsLoading = null;
+let swarmsInitialized = false;
+
+/** Loads ui/swarms.css and ui/swarms.js the first time Swarms opens or runs. */
+function ensureSwarmsLoaded() {
+  if (globalThis.RecodeSwarms) {
+    if (!swarmsInitialized) {
+      swarmsInitialized = true;
+      globalThis.RecodeSwarms.init({
+        apiHeaders,
+        nav: ui["nav-swarms"],
+        badge: ui["rail-swarms-badge"],
+        panel: ui["swarms-view"],
+        openSplit: () => {
+          if (currentView === "session") setSplitView("swarms");
+          else switchView("swarms");
+        },
+        showChat: () => switchView("session"),
+        postChatStatus: (title, meta, detail) => entry("status", title, meta, detail),
+        onSwarmUpdate: (swarm, metrics, createIfMissing) =>
+          upsertSwarmChatCard(swarm, metrics, createIfMissing),
+      });
+    }
+    return Promise.resolve(globalThis.RecodeSwarms);
+  }
+  swarmsLoading ||= new Promise((resolve, reject) => {
+    const style = document.createElement("link");
+    style.rel = "stylesheet";
+    style.href = "./swarms.css";
+    document.head.append(style);
+    const script = document.createElement("script");
+    script.src = "./swarms.js";
+    script.onload = () => {
+      void ensureSwarmsLoaded().then(resolve, reject);
+    };
+    script.onerror = () => {
+      swarmsLoading = null;
+      style.remove();
+      script.remove();
+      reject(new Error("swarms.js did not load"));
+    };
+    document.head.append(script);
+  });
+  return swarmsLoading;
+}
+
+function openSwarms() {
+  void ensureSwarmsLoaded()
+    .then((api) => api?.open())
+    .catch((error) => showMagicToast("Swarms did not open", error.message, "error"));
 }
 
 /** Frames the Pressings gallery. Its "Ask an agent" fills the message box; it never sends. */
@@ -7645,10 +7745,15 @@ async function executeSlashCommand(parsed) {
       if (!args) {
         if (currentView === "session") setSplitView("swarms");
         else switchView("swarms");
+        openSwarms();
         return;
       }
-      if (globalThis.RecodeSwarms?.launchFromChat) {
-        const launched = await globalThis.RecodeSwarms.launchFromChat(args);
+      const api = await ensureSwarmsLoaded().catch((error) => {
+        showMagicToast("Swarms did not open", error.message, "error");
+        return null;
+      });
+      if (api?.launchFromChat) {
+        const launched = await api.launchFromChat(args);
         if (launched?.coordinatorPrompt) {
           await submitPromptText(launched.coordinatorPrompt);
         }
