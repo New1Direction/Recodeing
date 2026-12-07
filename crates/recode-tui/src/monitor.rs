@@ -26,6 +26,38 @@ pub struct MonitorAgentRow {
     pub updated_ms: i64,
     pub tokens_label: String,
     pub cost_label: String,
+    pub cache_hit_label: String,
+}
+
+/// Compact spend and prompt-cache row per model call channel (`main`, `helper`, etc.).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MonitorChannelSpendRow {
+    pub channel: String,
+    pub calls: u64,
+    pub cost_label: String,
+    pub cache_hit_label: String,
+}
+
+/// Aggregated spend and cache hit summary for `recode top` and status bars.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MonitorCostSummary {
+    pub total_cost_label: String,
+    pub recent_1h_cost_label: String,
+    pub cache_hit_pct: Option<u8>,
+    pub cache_hit_label: String,
+    pub by_channel: Vec<MonitorChannelSpendRow>,
+}
+
+impl Default for MonitorCostSummary {
+    fn default() -> Self {
+        Self {
+            total_cost_label: "—".to_string(),
+            recent_1h_cost_label: "—".to_string(),
+            cache_hit_pct: None,
+            cache_hit_label: "—".to_string(),
+            by_channel: Vec::new(),
+        }
+    }
 }
 
 /// Active bot run row in `recode top`.
@@ -99,6 +131,7 @@ pub struct MonitorView {
     pub storage: Vec<MonitorStorageBucket>,
     pub worktrees: Vec<MonitorWorktreeRow>,
     pub total_storage_bytes: u64,
+    pub cost: MonitorCostSummary,
 }
 
 /// Format byte sizes in compact binary units (B / KiB / MiB / GiB).
@@ -123,13 +156,20 @@ pub fn render_waybar_json(view: &MonitorView) -> serde_json::Value {
     let active_total = view.active_runs.saturating_add(view.active_bots);
     let disk = format_bytes(view.total_storage_bytes);
 
-    let text = if active_total > 0 {
+    let base_text = if active_total > 0 {
         format!("recode {active_total} active · {disk}")
     } else if view.total_tool_failures > 0 {
         format!("recode !{} err · {disk}", view.total_tool_failures)
     } else {
         format!("recode idle · {disk}")
     };
+    let mut text = base_text;
+    if view.cost.total_cost_label != "—" {
+        let _ = write!(text, " · {}", view.cost.total_cost_label);
+    }
+    if view.cost.cache_hit_pct.is_some() {
+        let _ = write!(text, " · {} cache", view.cost.cache_hit_label);
+    }
 
     let alt = if active_total > 0 {
         "active"
@@ -152,11 +192,14 @@ pub fn render_waybar_json(view: &MonitorView) -> serde_json::Value {
         .unwrap_or_else(|| "none".to_string());
 
     let tooltip = format!(
-        "Recodeing ({})\nRuns: {} active | Bots: {} active | Tools in-flight: {}\nTool errors: {} | Telemetry: {}\nStorage: {} (top: {})",
+        "Recodeing ({})\nRuns: {} active | Bots: {} active | Tools in-flight: {}\nSpend: {} (1h: {}) | Cache hit: {}\nTool errors: {} | Telemetry: {}\nStorage: {} (top: {})",
         view.theme_id,
         view.active_runs,
         view.active_bots,
         view.open_tool_calls,
+        view.cost.total_cost_label,
+        view.cost.recent_1h_cost_label,
+        view.cost.cache_hit_label,
         view.total_tool_failures,
         view.telemetry,
         disk,
@@ -176,11 +219,14 @@ pub fn render_plain_text(view: &MonitorView) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "Recodeing Monitor  |  Active: {} agents, {} bots  |  In-flight tools: {}  |  Failures: {}  |  Telemetry: OFF ({})  |  Disk: {}",
+        "Recodeing Monitor  |  Active: {} agents, {} bots  |  In-flight tools: {}  |  Failures: {}  |  Spend: {} (1h: {})  |  Cache: {}  |  Telemetry: OFF ({})  |  Disk: {}",
         view.active_runs,
         view.active_bots,
         view.open_tool_calls,
         view.total_tool_failures,
+        view.cost.total_cost_label,
+        view.cost.recent_1h_cost_label,
+        view.cost.cache_hit_label,
         view.telemetry,
         format_bytes(view.total_storage_bytes)
     );
@@ -192,8 +238,15 @@ pub fn render_plain_text(view: &MonitorView) -> String {
         for a in &view.agents {
             let _ = writeln!(
                 out,
-                "  [{}] {} ({}) model={} tok={} cost={} dir={}",
-                a.state, a.take_id, a.title, a.model, a.tokens_label, a.cost_label, a.project
+                "  [{}] {} ({}) model={} tok={} cost={} cache={} dir={}",
+                a.state,
+                a.take_id,
+                a.title,
+                a.model,
+                a.tokens_label,
+                a.cost_label,
+                a.cache_hit_label,
+                a.project
             );
         }
         for b in &view.bots {
@@ -202,6 +255,17 @@ pub fn render_plain_text(view: &MonitorView) -> String {
                 out,
                 "  [bot:{}] {} kind={} pid={} dir={} {}",
                 b.state, b.bot_name, b.kind, pid_str, b.project, b.note
+            );
+        }
+    }
+
+    if !view.cost.by_channel.is_empty() {
+        out.push_str("\nSpend by Channel:\n");
+        for ch in &view.cost.by_channel {
+            let _ = writeln!(
+                out,
+                "  {:<14} {:>4} calls  cost={:<9} cache={}",
+                ch.channel, ch.calls, ch.cost_label, ch.cache_hit_label
             );
         }
     }
@@ -376,6 +440,21 @@ pub(crate) fn draw_monitor(
         ),
         Span::styled("Telemetry: ", Style::default().fg(muted)),
         Span::styled("OFF  ", Style::default().fg(secondary)),
+        Span::styled("Spend: ", Style::default().fg(muted)),
+        Span::styled(
+            format!("{}  ", view.cost.total_cost_label),
+            Style::default().fg(text).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled("Cache: ", Style::default().fg(muted)),
+        Span::styled(
+            format!("{}  ", view.cost.cache_hit_label),
+            Style::default().fg(match view.cost.cache_hit_pct {
+                Some(pct) if pct >= 60 => secondary,
+                Some(pct) if pct >= 30 => accent,
+                Some(_) => danger,
+                None => muted,
+            }),
+        ),
         Span::styled("Disk: ", Style::default().fg(muted)),
         Span::styled(
             format_bytes(view.total_storage_bytes),
@@ -460,10 +539,31 @@ fn draw_agents_pane(
             ),
             Span::styled(format!("{} ", a.title), Style::default().fg(text)),
             Span::styled(
-                format!("[{}] tok={} cost={}", a.model, a.tokens_label, a.cost_label),
+                format!(
+                    "[{}] tok={} cost={} cache={}",
+                    a.model, a.tokens_label, a.cost_label, a.cache_hit_label
+                ),
                 Style::default().fg(muted),
             ),
         ]));
+    }
+    if !view.cost.by_channel.is_empty() {
+        lines.push(Line::from(Span::styled(
+            "Spend by channel:",
+            Style::default().fg(muted).add_modifier(Modifier::BOLD),
+        )));
+        for ch in view.cost.by_channel.iter().take(4) {
+            lines.push(Line::from(vec![
+                Span::styled(format!("  {:<12} ", ch.channel), Style::default().fg(text)),
+                Span::styled(
+                    format!(
+                        "{} calls · {} · cache={}",
+                        ch.calls, ch.cost_label, ch.cache_hit_label
+                    ),
+                    Style::default().fg(muted),
+                ),
+            ]));
+        }
     }
     if lines.is_empty() {
         lines.push(Line::from(Span::styled(
@@ -697,6 +797,7 @@ mod tests {
                 updated_ms: 999,
                 tokens_label: "—".into(),
                 cost_label: "—".into(),
+                cache_hit_label: "—".into(),
             }],
             bots: Vec::new(),
             recent_tools: vec![MonitorToolRow {
@@ -738,6 +839,7 @@ mod tests {
                 merged: true,
             }],
             total_storage_bytes: 2 * 1024 * 1024,
+            cost: MonitorCostSummary::default(),
         }
     }
 
@@ -775,6 +877,49 @@ mod tests {
         assert!(text.contains("tok=—"));
         assert!(text.contains("2/3 failed"));
         assert!(text.contains("2.0 MiB"));
+
+        let backend = TestBackend::new(120, 36);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let theme = ThemePack::builtin_default();
+        terminal
+            .draw(|frame| draw_monitor(frame, &view, &theme, 0))
+            .unwrap();
+    }
+
+    #[test]
+    fn waybar_json_and_tui_surface_spend_and_cache_hit_metrics() {
+        let mut view = sample_view(1, 0);
+        view.agents[0].cost_label = "$0.1234".into();
+        view.agents[0].cache_hit_label = "80%".into();
+        view.cost = MonitorCostSummary {
+            total_cost_label: "$0.4200".into(),
+            recent_1h_cost_label: "$0.1500".into(),
+            cache_hit_pct: Some(82),
+            cache_hit_label: "82%".into(),
+            by_channel: vec![MonitorChannelSpendRow {
+                channel: "main".into(),
+                calls: 6,
+                cost_label: "$0.4000".into(),
+                cache_hit_label: "84%".into(),
+            }],
+        };
+
+        let bar = render_waybar_json(&view);
+        let text = bar["text"].as_str().unwrap();
+        assert!(text.contains("$0.4200"));
+        assert!(text.contains("82% cache"));
+        assert!(
+            bar["tooltip"]
+                .as_str()
+                .unwrap()
+                .contains("Spend: $0.4200 (1h: $0.1500) | Cache hit: 82%")
+        );
+
+        let plain = render_plain_text(&view);
+        assert!(plain.contains("Spend: $0.4200 (1h: $0.1500)"));
+        assert!(plain.contains("Cache: 82%"));
+        assert!(plain.contains("Spend by Channel:"));
+        assert!(plain.contains("main"));
 
         let backend = TestBackend::new(120, 36);
         let mut terminal = Terminal::new(backend).unwrap();

@@ -5,7 +5,7 @@ use crate::store::Result;
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MONITOR_BUSY_TIMEOUT: Duration = Duration::from_millis(500);
 const MAX_SNAPSHOT_ROWS: usize = 50;
@@ -35,6 +35,10 @@ pub struct AgentSnapshot {
     pub output_tokens: Option<i64>,
     /// Known spend in micro-USD (`None` when unpriced/unknown, never `0`).
     pub known_cost_micro_usd: Option<i64>,
+    /// Total prompt-cache read tokens across recorded calls (`None` when unknown).
+    pub cache_read_tokens: Option<i64>,
+    /// Total prompt-cache write tokens across recorded calls (`None` when unknown).
+    pub cache_write_tokens: Option<i64>,
 }
 
 /// Summary row for a single tool invocation recorded in `tool_calls`.
@@ -84,6 +88,44 @@ pub struct RunErrorSnapshot {
     pub ended_ms: Option<i64>,
 }
 
+/// Aggregated model spend and prompt-cache metrics per channel (e.g. `main`, `helper`, `compaction`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ChannelSpendSnapshot {
+    /// Call channel name recorded on `model_calls`.
+    pub channel: String,
+    /// Total model call count recorded for this channel.
+    pub calls: u64,
+    /// Total non-cached input tokens (`None` when unknown).
+    pub input_tokens: Option<i64>,
+    /// Total output tokens (`None` when unknown).
+    pub output_tokens: Option<i64>,
+    /// Total prompt-cache read tokens (`None` when unknown).
+    pub cache_read_tokens: Option<i64>,
+    /// Total prompt-cache write tokens (`None` when unknown).
+    pub cache_write_tokens: Option<i64>,
+    /// Total known spend in micro-USD (`None` when unpriced).
+    pub cost_micro_usd: Option<i64>,
+}
+
+/// Aggregate spend and prompt-cache summary across `model_calls`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct CostSummarySnapshot {
+    /// Total known spend across all recorded model calls (`None` when unknown).
+    pub total_cost_micro_usd: Option<i64>,
+    /// Total known spend in the last hour (`None` when no priced calls exist in the window).
+    pub recent_1h_cost_micro_usd: Option<i64>,
+    /// Total non-cached input tokens (`None` when unknown).
+    pub total_input_tokens: Option<i64>,
+    /// Total output tokens (`None` when unknown).
+    pub total_output_tokens: Option<i64>,
+    /// Total prompt-cache read tokens (`None` when unknown).
+    pub total_cache_read_tokens: Option<i64>,
+    /// Total prompt-cache write tokens (`None` when unknown).
+    pub total_cache_write_tokens: Option<i64>,
+    /// Per-channel breakdown ordered by spend then call count.
+    pub by_channel: Vec<ChannelSpendSnapshot>,
+}
+
 /// Complete read-only monitor snapshot extracted from `recode.db`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct StoreMonitorSnapshot {
@@ -95,6 +137,8 @@ pub struct StoreMonitorSnapshot {
     pub failure_hotspots: Vec<FailureHotspot>,
     /// Recent failed runs.
     pub recent_run_errors: Vec<RunErrorSnapshot>,
+    /// Aggregate spend and prompt-cache telemetry across model calls.
+    pub cost: CostSummarySnapshot,
     /// Count of currently running runs (`state = 'running'`).
     pub active_runs: u64,
     /// Count of in-flight tool calls (`outcome IS NULL`).
@@ -141,7 +185,9 @@ pub fn monitor_snapshot(path: &Path, limit: usize) -> Result<Option<StoreMonitor
               ORDER BY r.seq DESC LIMIT 1) AS active_run_state,
              t.input_tokens,
              t.output_tokens,
-             t.known_cost_micro_usd
+             t.known_cost_micro_usd,
+             (SELECT SUM(mc.cache_read_tokens) FROM model_calls mc WHERE mc.take_id = t.id) AS cache_read_tokens,
+             (SELECT SUM(mc.cache_write_tokens) FROM model_calls mc WHERE mc.take_id = t.id) AS cache_write_tokens
          FROM takes t
          ORDER BY (CASE WHEN t.state IN ('running', 'waiting') THEN 0 ELSE 1 END), t.updated_ms DESC
          LIMIT ?1",
@@ -159,6 +205,8 @@ pub fn monitor_snapshot(path: &Path, limit: usize) -> Result<Option<StoreMonitor
                 input_tokens: r.get(7)?,
                 output_tokens: r.get(8)?,
                 known_cost_micro_usd: r.get(9)?,
+                cache_read_tokens: r.get(10)?,
+                cache_write_tokens: r.get(11)?,
             })
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -227,11 +275,85 @@ pub fn monitor_snapshot(path: &Path, limit: usize) -> Result<Option<StoreMonitor
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
 
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0);
+    let cutoff_1h_ms = now_ms.saturating_sub(3_600_000);
+
+    let (
+        total_cost_micro_usd,
+        recent_1h_cost_micro_usd,
+        total_input_tokens,
+        total_output_tokens,
+        total_cache_read_tokens,
+        total_cache_write_tokens,
+    ) = conn.query_row(
+        "SELECT
+             SUM(cost_micro_usd),
+             SUM(CASE WHEN sent_ms >= ?1 THEN cost_micro_usd END),
+             SUM(input_tokens),
+             SUM(output_tokens),
+             SUM(cache_read_tokens),
+             SUM(cache_write_tokens)
+         FROM model_calls",
+        [cutoff_1h_ms],
+        |r| {
+            Ok((
+                r.get::<_, Option<i64>>(0)?,
+                r.get::<_, Option<i64>>(1)?,
+                r.get::<_, Option<i64>>(2)?,
+                r.get::<_, Option<i64>>(3)?,
+                r.get::<_, Option<i64>>(4)?,
+                r.get::<_, Option<i64>>(5)?,
+            ))
+        },
+    )?;
+
+    let mut channel_stmt = conn.prepare(
+        "SELECT
+             channel,
+             COUNT(*),
+             SUM(input_tokens),
+             SUM(output_tokens),
+             SUM(cache_read_tokens),
+             SUM(cache_write_tokens),
+             SUM(cost_micro_usd)
+         FROM model_calls
+         GROUP BY channel
+         ORDER BY COALESCE(SUM(cost_micro_usd), 0) DESC, COUNT(*) DESC
+         LIMIT 8",
+    )?;
+    let by_channel = channel_stmt
+        .query_map([], |r| {
+            Ok(ChannelSpendSnapshot {
+                channel: r.get(0)?,
+                calls: r.get(1)?,
+                input_tokens: r.get(2)?,
+                output_tokens: r.get(3)?,
+                cache_read_tokens: r.get(4)?,
+                cache_write_tokens: r.get(5)?,
+                cost_micro_usd: r.get(6)?,
+            })
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+
+    let cost = CostSummarySnapshot {
+        total_cost_micro_usd,
+        recent_1h_cost_micro_usd,
+        total_input_tokens,
+        total_output_tokens,
+        total_cache_read_tokens,
+        total_cache_write_tokens,
+        by_channel,
+    };
+
     Ok(Some(StoreMonitorSnapshot {
         agents,
         recent_tools,
         failure_hotspots,
         recent_run_errors,
+        cost,
         active_runs,
         open_tool_calls,
     }))
@@ -280,6 +402,14 @@ mod tests {
                 ('run_1', 'c2', 'tk_1', 2, 'shell', 'h2', 'non_idempotent_effect', 1700, 'failed', 55, 1755),
                 ('run_1', 'c3', 'tk_1', 3, 'read_file', 'h3', 'read_only', 1800, 'ok', 4, 1804),
                 ('run_1', 'c4', 'tk_1', 4, 'read_file', 'h4', 'read_only', 1900, NULL, NULL, NULL);
+
+            INSERT INTO model_calls (
+                run_id, take_id, step, owner, channel, model, request_hash, state, sent_ms, ended_ms,
+                input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_micro_usd
+            ) VALUES
+                ('run_1', 'tk_1', 1, 'pid1', 'main', 'claude-sonnet-5-5', 'rh1', 'completed', CAST(unixepoch('now') * 1000 AS INTEGER), CAST(unixepoch('now') * 1000 AS INTEGER) + 100, 1000, 200, 8000, 1000, 4200),
+                ('run_2', 'tk_2', 1, 'pid1', 'helper', 'gpt-6-sol', 'rh2', 'completed', 1000, 1200, 200, 50, NULL, NULL, 300),
+                ('run_2', 'tk_2', 2, 'pid1', 'compaction', 'gpt-6-sol', 'rh3', 'completed', CAST(unixepoch('now') * 1000 AS INTEGER), CAST(unixepoch('now') * 1000 AS INTEGER) + 50, NULL, NULL, NULL, NULL, NULL);
             ",
         )
         .expect("insert fixture rows");
@@ -297,6 +427,22 @@ mod tests {
         // Unknown token/cost values must remain None, never zero.
         assert_eq!(snap.agents[0].input_tokens, None);
         assert_eq!(snap.agents[0].known_cost_micro_usd, None);
+        assert_eq!(snap.agents[0].cache_read_tokens, Some(8000));
+        assert_eq!(snap.agents[0].cache_write_tokens, Some(1000));
+        assert_eq!(snap.agents[1].cache_read_tokens, None);
+
+        assert_eq!(snap.cost.total_cost_micro_usd, Some(4500));
+        assert_eq!(snap.cost.recent_1h_cost_micro_usd, Some(4200));
+        assert_eq!(snap.cost.total_input_tokens, Some(1200));
+        assert_eq!(snap.cost.total_output_tokens, Some(250));
+        assert_eq!(snap.cost.total_cache_read_tokens, Some(8000));
+        assert_eq!(snap.cost.total_cache_write_tokens, Some(1000));
+        assert_eq!(snap.cost.by_channel.len(), 3);
+        assert_eq!(snap.cost.by_channel[0].channel, "main");
+        assert_eq!(snap.cost.by_channel[0].cost_micro_usd, Some(4200));
+        assert_eq!(snap.cost.by_channel[1].channel, "helper");
+        assert_eq!(snap.cost.by_channel[2].channel, "compaction");
+        assert_eq!(snap.cost.by_channel[2].cost_micro_usd, None);
 
         assert_eq!(snap.recent_tools.len(), 4);
         assert_eq!(snap.recent_tools[0].call_id_or_tool(), "read_file");

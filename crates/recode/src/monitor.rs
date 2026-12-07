@@ -6,8 +6,9 @@ use recode_core::paths::Dirs;
 use recode_core::theme::ThemePack;
 use recode_ext::{settings, themes};
 use recode_tui::monitor::{
-    MonitorAgentRow, MonitorBotRow, MonitorFailureRow, MonitorStorageBucket, MonitorToolRow,
-    MonitorView, MonitorWorktreeRow, render_plain_text, render_waybar_json, run_live,
+    MonitorAgentRow, MonitorBotRow, MonitorChannelSpendRow, MonitorCostSummary, MonitorFailureRow,
+    MonitorStorageBucket, MonitorToolRow, MonitorView, MonitorWorktreeRow, render_plain_text,
+    render_waybar_json, run_live,
 };
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
@@ -59,6 +60,25 @@ fn format_cost_label(micro_usd: Option<i64>) -> String {
         None => "—".to_string(),
         Some(micros) => format!("${:.4}", (micros as f64) / 1_000_000.0),
     }
+}
+
+fn format_cache_hit(
+    input: Option<i64>,
+    cache_read: Option<i64>,
+    cache_write: Option<i64>,
+) -> (Option<u8>, String) {
+    let Some(read) = cache_read else {
+        return (None, "—".to_string());
+    };
+    let read = read.max(0);
+    let uncached = input.unwrap_or(0).max(0);
+    let write = cache_write.unwrap_or(0).max(0);
+    let denom = i128::from(uncached) + i128::from(read) + i128::from(write);
+    if denom <= 0 {
+        return (None, "—".to_string());
+    }
+    let pct = ((i128::from(read) * 100) / denom).clamp(0, 100) as u8;
+    (Some(pct), format!("{pct}%"))
 }
 
 fn resolve_monitor_theme(
@@ -133,10 +153,39 @@ fn collect_monitor_view_for(dirs: &Dirs, project_filter: Option<&Path>) -> Resul
     let mut total_tool_failures = 0u64;
     let mut recent_tools = Vec::new();
     let mut failure_hotspots = Vec::new();
+    let mut cost = MonitorCostSummary::default();
 
     if let Some(snap) = store_snap {
         active_runs = snap.active_runs;
         open_tool_calls = snap.open_tool_calls;
+
+        let (cache_hit_pct, cache_hit_label) = format_cache_hit(
+            snap.cost.total_input_tokens,
+            snap.cost.total_cache_read_tokens,
+            snap.cost.total_cache_write_tokens,
+        );
+        let by_channel = snap
+            .cost
+            .by_channel
+            .into_iter()
+            .map(|ch| {
+                let (_, ch_cache) =
+                    format_cache_hit(ch.input_tokens, ch.cache_read_tokens, ch.cache_write_tokens);
+                MonitorChannelSpendRow {
+                    channel: ch.channel,
+                    calls: ch.calls,
+                    cost_label: format_cost_label(ch.cost_micro_usd),
+                    cache_hit_label: ch_cache,
+                }
+            })
+            .collect();
+        cost = MonitorCostSummary {
+            total_cost_label: format_cost_label(snap.cost.total_cost_micro_usd),
+            recent_1h_cost_label: format_cost_label(snap.cost.recent_1h_cost_micro_usd),
+            cache_hit_pct,
+            cache_hit_label,
+            by_channel,
+        };
 
         for a in snap.agents {
             if let Some(ref target) = filter_canon
@@ -145,6 +194,8 @@ fn collect_monitor_view_for(dirs: &Dirs, project_filter: Option<&Path>) -> Resul
                 continue;
             }
             matching_take_ids.insert(a.take_id.clone());
+            let (_, agent_cache) =
+                format_cache_hit(a.input_tokens, a.cache_read_tokens, a.cache_write_tokens);
             agents.push(MonitorAgentRow {
                 take_id: a.take_id,
                 title: a.title.unwrap_or_else(|| "Untitled session".to_string()),
@@ -154,6 +205,7 @@ fn collect_monitor_view_for(dirs: &Dirs, project_filter: Option<&Path>) -> Resul
                 updated_ms: a.updated_ms,
                 tokens_label: format_tokens_label(a.input_tokens, a.output_tokens),
                 cost_label: format_cost_label(a.known_cost_micro_usd),
+                cache_hit_label: agent_cache,
             });
         }
 
@@ -314,6 +366,7 @@ fn collect_monitor_view_for(dirs: &Dirs, project_filter: Option<&Path>) -> Resul
         storage,
         worktrees,
         total_storage_bytes,
+        cost,
     })
 }
 
@@ -376,6 +429,27 @@ mod tests {
         assert_eq!(view.active_runs, 0);
         assert_eq!(view.active_bots, 0);
         assert_eq!(view.telemetry, "off (none built in)");
+        assert_eq!(view.cost.total_cost_label, "—");
         assert!(!dirs.db_file().exists());
+    }
+
+    #[test]
+    fn format_cache_hit_handles_unknown_zero_and_cached_ratios() {
+        assert_eq!(
+            super::format_cache_hit(None, None, None),
+            (None, "—".into())
+        );
+        assert_eq!(
+            super::format_cache_hit(Some(0), Some(0), Some(0)),
+            (None, "—".into())
+        );
+        assert_eq!(
+            super::format_cache_hit(Some(2000), Some(8000), Some(0)),
+            (Some(80), "80%".into())
+        );
+        assert_eq!(
+            super::format_cache_hit(Some(1000), Some(8000), Some(1000)),
+            (Some(80), "80%".into())
+        );
     }
 }
