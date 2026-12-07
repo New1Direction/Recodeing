@@ -4,7 +4,7 @@
 //!
 //! | Request part | Wire form |
 //! | --- | --- |
-//! | `system` parts | An array of text blocks. A part with `cache: true` carries `cache_control`. At most three such marks are kept (the last three), because the top-level mark below uses the fourth slot |
+//! | `system` parts | An array of text blocks. Adjacent `cache: true` parts are coalesced into one block with `cache_control`. At most three cached groups keep their mark (the last three), because the top-level mark below uses the fourth slot |
 //! | Prompt cache for the conversation | Top-level `cache_control: {"type":"ephemeral"}`, so the cached prefix grows with the conversation |
 //! | Assistant message from this family | `Origin::wire` exactly as it was received |
 //! | Assistant message from another family, or without an origin | Rebuilt from its text and tool-call blocks. Reasoning and opaque blocks are left out |
@@ -248,20 +248,26 @@ fn wire_effort(wanted: Effort, info: Option<&'static caps::ModelInfo>) -> Option
 }
 
 fn wire_system(request: &ModelRequest, max_marks: usize) -> Vec<Value> {
-    let parts: Vec<_> = request
-        .system
-        .iter()
-        .filter(|part| !part.text.is_empty())
-        .collect();
-    let marked = parts.iter().filter(|part| part.cache).count();
+    let mut coalesced: Vec<(String, bool)> = Vec::new();
+    for part in request.system.iter().filter(|part| !part.text.is_empty()) {
+        if part.cache
+            && let Some((prev_text, true)) = coalesced.last_mut()
+        {
+            prev_text.push_str("\n\n");
+            prev_text.push_str(&part.text);
+        } else {
+            coalesced.push((part.text.clone(), part.cache));
+        }
+    }
+    let marked = coalesced.iter().filter(|(_, cache)| *cache).count();
     let mut to_skip = marked.saturating_sub(max_marks);
-    parts
-        .iter()
-        .map(|part| {
+    coalesced
+        .into_iter()
+        .map(|(text, cache)| {
             let mut block = Map::new();
             block.insert("type".into(), json!("text"));
-            block.insert("text".into(), json!(part.text));
-            if part.cache {
+            block.insert("text".into(), json!(text));
+            if cache {
                 if to_skip > 0 {
                     to_skip -= 1;
                 } else {
@@ -1462,6 +1468,7 @@ mod tests {
         let mut request = request("claude-opus-5-5");
         request.system = vec![
             SystemPart::stable("one"),
+            SystemPart::volatile("v1"),
             SystemPart::stable("two"),
             SystemPart::volatile(""),
             SystemPart::stable("three"),
@@ -1475,9 +1482,28 @@ mod tests {
             .iter()
             .map(|block| block.get("cache_control").is_some())
             .collect();
-        // The empty part is gone; the first of four marks is dropped.
-        assert_eq!(marks, vec![false, true, true, false, true]);
-        assert_eq!(system[0]["text"], "one");
+        // The empty volatile part drops out, which merges "two" and "three" into one block; add a
+        // fifth marked group before "one" or separate with a non-empty volatile to reach 4 marks:
+        assert_eq!(marks, vec![true, false, true, false, true]);
+
+        request.system = vec![
+            SystemPart::stable("g1"),
+            SystemPart::volatile("s1"),
+            SystemPart::stable("g2"),
+            SystemPart::volatile("s2"),
+            SystemPart::stable("g3"),
+            SystemPart::volatile("s3"),
+            SystemPart::stable("g4"),
+        ];
+        let system = body(&request)["system"].clone();
+        let marks: Vec<bool> = system
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|block| block.get("cache_control").is_some())
+            .collect();
+        assert_eq!(marks, vec![false, false, true, false, true, false, true]);
+        assert_eq!(system[0]["text"], "g1");
 
         request.messages.clear();
         let body = body(&request);
@@ -1489,6 +1515,24 @@ mod tests {
             .filter(|block| block.get("cache_control").is_some())
             .count();
         assert_eq!(marked, 4);
+    }
+
+    #[test]
+    fn consecutive_cached_system_parts_coalesce_to_one_mark() {
+        let mut request = request("claude-opus-5-5");
+        request.system = vec![
+            SystemPart::stable("core"),
+            SystemPart::stable("instructions"),
+            SystemPart::stable("memory"),
+            SystemPart::volatile("session"),
+        ];
+        let system = body(&request)["system"].clone();
+        let blocks = system.as_array().unwrap();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0]["text"], "core\n\ninstructions\n\nmemory");
+        assert_eq!(blocks[0]["cache_control"], json!({"type": "ephemeral"}));
+        assert_eq!(blocks[1]["text"], "session");
+        assert!(blocks[1].get("cache_control").is_none());
     }
 
     #[test]

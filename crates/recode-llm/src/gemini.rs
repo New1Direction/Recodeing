@@ -11,8 +11,8 @@ use crate::sse::{SseFrame, SsePayload};
 use async_trait::async_trait;
 use bytes::Bytes;
 use recode_core::{
-    Block, CancellationToken, Completion, EventStream, ImageSource, LlmError, Message, ModelCaps,
-    ModelRequest, Origin, Part, Provider, Role, StopReason, StreamEvent, Usage,
+    Block, CancellationToken, Completion, Effort, EventStream, ImageSource, LlmError, Message,
+    ModelCaps, ModelRequest, Origin, Part, Provider, Role, StopReason, StreamEvent, Usage,
 };
 use reqwest::header::HeaderMap;
 use serde_json::{Value, json};
@@ -156,11 +156,31 @@ fn request_body(request: &ModelRequest) -> Result<Value, LlmError> {
         }
     }
 
+    let model_caps = caps::caps(&request.model);
+    let max_output_tokens = match model_caps.max_output_tokens {
+        Some(ceiling) => request.max_output_tokens.min(ceiling),
+        None => request.max_output_tokens,
+    };
     let mut generation_config = json!({
-        "maxOutputTokens": request.max_output_tokens,
+        "maxOutputTokens": max_output_tokens.max(1),
     });
+    let mut thinking_config = serde_json::Map::new();
     if request.show_thinking {
-        generation_config["thinkingConfig"] = json!({ "includeThoughts": true });
+        thinking_config.insert("includeThoughts".into(), json!(true));
+    }
+    if let Some(effort) = request.effort
+        && let Some(chosen) = caps::clamp_effort(effort, &model_caps.efforts)
+    {
+        let level = match chosen {
+            Effort::None | Effort::Minimal => "MINIMAL",
+            Effort::Low => "LOW",
+            Effort::Medium => "MEDIUM",
+            Effort::High | Effort::Xhigh | Effort::Max => "HIGH",
+        };
+        thinking_config.insert("thinkingLevel".into(), json!(level));
+    }
+    if !thinking_config.is_empty() {
+        generation_config["thinkingConfig"] = Value::Object(thinking_config);
     }
 
     let mut body = json!({
@@ -624,5 +644,36 @@ mod tests {
         assert_eq!(completion.usage.cache_read, Some(5));
         assert_eq!(completion.usage.output, Some(12));
         assert_eq!(completion.usage.reasoning, Some(4));
+    }
+
+    #[test]
+    fn effort_maps_to_thinking_level_when_model_accepts_efforts() {
+        let mut request = ModelRequest::simple(
+            "gemini-4-carbon",
+            Channel::Main,
+            "be crisp",
+            vec![Message::user("hi")],
+        );
+        request.effort = Some(Effort::Minimal);
+        request.show_thinking = true;
+        let body = request_body(&request).unwrap();
+        assert_eq!(
+            body["generationConfig"]["thinkingConfig"],
+            json!({"includeThoughts": true, "thinkingLevel": "LOW"})
+        );
+
+        let mut legacy = ModelRequest::simple(
+            "gemini-2.5-pro",
+            Channel::Main,
+            "be crisp",
+            vec![Message::user("hi")],
+        );
+        legacy.effort = Some(Effort::Low);
+        let legacy_body = request_body(&legacy).unwrap();
+        assert!(
+            legacy_body["generationConfig"]
+                .get("thinkingConfig")
+                .is_none()
+        );
     }
 }

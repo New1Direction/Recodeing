@@ -4,8 +4,7 @@
   "stream": true,
   "cache_control": {"type": "ephemeral"},
   "system": [
-    {"type": "text", "text": "You are Recodeing, a coding agent.", "cache_control": {"type": "ephemeral"}},
-    {"type": "text", "text": "Project guidance:\nRun cargo test before finishing.", "cache_control": {"type": "ephemeral"}},
+    {"type": "text", "text": "You are Recodeing, a coding agent.\n\nProject guidance:\nRun cargo test before finishing.", "cache_control": {"type": "ephemeral"}},
     {"type": "text", "text": "Working directory: /w/app"}
   ],
   "tools": [

@@ -16,6 +16,7 @@ use recode_core::{
 use reqwest::header::CONTENT_TYPE;
 use reqwest::header::HeaderMap;
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 const MAX_RESPONSE: usize = 16 * 1024 * 1024;
@@ -292,6 +293,20 @@ pub(crate) fn request_body(request: &ModelRequest, shape: Shape) -> Result<Value
     }
     if request.tempo == Tempo::Brisk && model_caps.brisk {
         body["service_tier"] = json!("priority");
+    }
+    if shape == Shape::Api {
+        let mut hasher = Sha256::new();
+        hasher.update(request.model.as_bytes());
+        hasher.update([0]);
+        hasher.update(instructions.as_bytes());
+        let digest = hasher.finalize();
+        let mut hex = String::with_capacity(24);
+        for byte in &digest[..12] {
+            use std::fmt::Write as _;
+            let _ = write!(&mut hex, "{byte:02x}");
+        }
+        body["prompt_cache_key"] = json!(format!("recode:{hex}"));
+        body["prompt_cache_retention"] = json!("24h");
     }
     if shape == Shape::ChatGptPlan
         && let Some(fields) = body.as_object_mut()
@@ -1061,9 +1076,16 @@ mod tests {
         for field in PLAN_UNSUPPORTED_FIELDS {
             assert!(body.get(field).is_none(), "{field} was sent");
         }
-        // The API-key shape keeps its output limit.
+        assert!(body.get("prompt_cache_key").is_none());
+        // The API-key shape keeps its output limit and prompt cache fields.
         let api = request_body(&request(), Shape::Api).unwrap();
         assert!(api.get("max_output_tokens").is_some());
+        assert!(
+            api["prompt_cache_key"]
+                .as_str()
+                .is_some_and(|k| k.starts_with("recode:"))
+        );
+        assert_eq!(api["prompt_cache_retention"], "24h");
     }
 
     #[test]

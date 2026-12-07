@@ -56,16 +56,62 @@ fn flush_user_parts(messages: &mut Vec<Value>, parts: &mut Vec<Value>) {
     }));
 }
 
-fn input_messages(request: &ModelRequest) -> Result<Vec<Value>, LlmError> {
-    let mut messages = Vec::new();
+fn is_openrouter_anthropic(base_url: &str, model: &str) -> bool {
+    base_url.to_ascii_lowercase().contains("openrouter.ai")
+        && model.to_ascii_lowercase().starts_with("anthropic/")
+}
+
+fn system_content(request: &ModelRequest, openrouter_anthropic: bool) -> Option<Value> {
+    if openrouter_anthropic && request.system.iter().any(|p| p.cache && !p.text.is_empty()) {
+        let mut coalesced: Vec<(String, bool)> = Vec::new();
+        for part in request.system.iter().filter(|p| !p.text.is_empty()) {
+            if part.cache
+                && let Some((prev_text, true)) = coalesced.last_mut()
+            {
+                prev_text.push_str("\n\n");
+                prev_text.push_str(&part.text);
+            } else {
+                coalesced.push((part.text.clone(), part.cache));
+            }
+        }
+        if coalesced.is_empty() {
+            return None;
+        }
+        let marked = coalesced.iter().filter(|(_, c)| *c).count();
+        let mut to_skip = marked.saturating_sub(3);
+        let blocks: Vec<Value> = coalesced
+            .into_iter()
+            .map(|(text, cache)| {
+                let mut block = json!({ "type": "text", "text": text });
+                if cache {
+                    if to_skip > 0 {
+                        to_skip -= 1;
+                    } else {
+                        block["cache_control"] = json!({ "type": "ephemeral" });
+                    }
+                }
+                block
+            })
+            .collect();
+        return Some(Value::Array(blocks));
+    }
+
     let system = request
         .system
         .iter()
         .map(|part| part.text.as_str())
         .collect::<Vec<_>>()
         .join("\n\n");
-    if !system.is_empty() {
-        messages.push(json!({"role":"system", "content":system}));
+    (!system.is_empty()).then_some(Value::String(system))
+}
+
+fn input_messages(
+    request: &ModelRequest,
+    openrouter_anthropic: bool,
+) -> Result<Vec<Value>, LlmError> {
+    let mut messages = Vec::new();
+    if let Some(content) = system_content(request, openrouter_anthropic) {
+        messages.push(json!({"role":"system", "content": content}));
     }
     for message in &request.messages {
         if message.role == Role::Assistant {
@@ -175,7 +221,7 @@ fn map_reasoning_effort(effort: Effort) -> &'static str {
     }
 }
 
-fn request_body(request: &ModelRequest) -> Result<Value, LlmError> {
+fn request_body(request: &ModelRequest, openrouter_anthropic: bool) -> Result<Value, LlmError> {
     if request.model.trim().is_empty() || request.max_output_tokens == 0 {
         return Err(unsupported("an empty model or zero output-token limit"));
     }
@@ -202,7 +248,7 @@ fn request_body(request: &ModelRequest) -> Result<Value, LlmError> {
         .collect();
     let mut body = json!({
         "model": request.model,
-        "messages": input_messages(request)?,
+        "messages": input_messages(request, openrouter_anthropic)?,
         "max_tokens": request.max_output_tokens,
         "stream": true,
         "stream_options": { "include_usage": true },
@@ -818,7 +864,8 @@ pub(crate) async fn stream(
         )?;
     }
     set_extra_headers(&mut headers, &spec.headers, &[])?;
-    let body = serde_json::to_vec(&request_body(&request)?)
+    let openrouter_anthropic = is_openrouter_anthropic(&spec.base_url, &request.model);
+    let body = serde_json::to_vec(&request_body(&request, openrouter_anthropic)?)
         .map_err(|_| LlmError::Routing("could not encode OpenAI-compatible chat request".into()))?;
     let base = spec.base_url.trim_end_matches('/');
     let url = if base.ends_with("/v1") {
@@ -896,4 +943,42 @@ pub(crate) async fn stream(
         completion: Box::new(completion),
     }));
     Ok(Box::pin(stream::iter(events)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use recode_core::{Channel, SystemPart};
+
+    #[test]
+    fn openrouter_anthropic_preserves_coalesced_cache_control() {
+        let mut req = ModelRequest::simple(
+            "anthropic/claude-sonnet-4-5",
+            Channel::Main,
+            "base",
+            vec![Message::user("hi")],
+        );
+        req.system = vec![
+            SystemPart::stable("static-a"),
+            SystemPart::stable("static-b"),
+            SystemPart::volatile("dynamic"),
+        ];
+        assert!(is_openrouter_anthropic(
+            "https://openrouter.ai/api/v1",
+            &req.model
+        ));
+        let body = request_body(&req, true).unwrap();
+        let content = body["messages"][0]["content"].as_array().unwrap();
+        assert_eq!(content.len(), 2);
+        assert_eq!(content[0]["text"], "static-a\n\nstatic-b");
+        assert_eq!(content[0]["cache_control"], json!({"type": "ephemeral"}));
+        assert_eq!(content[1]["text"], "dynamic");
+        assert!(content[1].get("cache_control").is_none());
+
+        let plain = request_body(&req, false).unwrap();
+        assert_eq!(
+            plain["messages"][0]["content"],
+            "static-a\n\nstatic-b\n\ndynamic"
+        );
+    }
 }

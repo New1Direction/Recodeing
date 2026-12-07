@@ -353,6 +353,8 @@ pub struct Agent {
     chart_book: Option<Arc<std::sync::Mutex<recode_ext::charts::ChartBook>>>,
     chart_omitted_reported: usize,
     read_files: std::sync::Mutex<std::collections::HashSet<PathBuf>>,
+    read_file_hashes: std::sync::Mutex<HashMap<PathBuf, [u8; 32]>>,
+    hydrated_mcp_tools: std::sync::Mutex<std::collections::HashSet<String>>,
     notes: std::sync::Mutex<String>,
     checkpoints: std::sync::Mutex<checkpoint::CheckpointStore>,
     verify_before_done: bool,
@@ -556,6 +558,8 @@ impl Agent {
             chart_book: None,
             chart_omitted_reported: 0,
             read_files: std::sync::Mutex::new(std::collections::HashSet::new()),
+            read_file_hashes: std::sync::Mutex::new(HashMap::new()),
+            hydrated_mcp_tools: std::sync::Mutex::new(std::collections::HashSet::new()),
             notes: std::sync::Mutex::new(String::new()),
             checkpoints: std::sync::Mutex::new(checkpoint::CheckpointStore::default()),
             verify_before_done: false,
@@ -1108,6 +1112,75 @@ impl Agent {
         .flatten()
     }
 
+    fn effective_compact_ceiling(&self, window: u64) -> Option<u64> {
+        if !self.bounce.enabled
+            || self.bounce.threshold_percent == 0
+            || self.bounce.threshold_percent > 100
+            || window == 0
+        {
+            return None;
+        }
+        let pct_ceiling = window
+            .saturating_mul(u64::from(self.bounce.threshold_percent))
+            .saturating_div(100);
+        let cliff_ceiling = recode_llm::caps::lookup(&self.model)
+            .and_then(|info| info.long_prompt)
+            .map(|(threshold, _)| threshold.saturating_mul(90).saturating_div(100));
+        Some(match cliff_ceiling {
+            Some(cliff) if cliff > 0 => pct_ceiling.min(cliff),
+            _ => pct_ceiling,
+        })
+    }
+
+    fn mechanical_followup_effort(&self, step_index: usize) -> Option<recode_core::Effort> {
+        if step_index < 2 {
+            return None;
+        }
+        let caps = recode_llm::caps::caps(&self.model);
+        if !caps.efforts.contains(&recode_core::Effort::Low) {
+            return None;
+        }
+        let len = self.messages.len();
+        if len < 2 {
+            return None;
+        }
+        let last = &self.messages[len - 1];
+        if last.meta.kind != recode_core::MessageKind::ToolResults {
+            return None;
+        }
+        let all_ok = !last.blocks.is_empty()
+            && last.blocks.iter().all(|b| {
+                matches!(
+                    b,
+                    Block::ToolResult {
+                        is_error: false,
+                        ..
+                    }
+                )
+            });
+        if !all_ok {
+            return None;
+        }
+        let prev_calls = self.messages[len - 2].tool_calls();
+        let all_mechanical = !prev_calls.is_empty()
+            && prev_calls.iter().all(|c| {
+                matches!(
+                    c.name.as_str(),
+                    "read_file"
+                        | "list_files"
+                        | "find_files"
+                        | "search_code"
+                        | "list_symbols"
+                        | "code_graph"
+                        | "code_impact"
+                        | "patch"
+                        | "execute_command"
+                        | "find_mcp_tools"
+                )
+            });
+        all_mechanical.then_some(recode_core::Effort::Low)
+    }
+
     async fn auto_compact(
         &mut self,
         used: u64,
@@ -1639,12 +1712,9 @@ impl Agent {
             }
         };
         if let Some((used, window)) = last_context
-            && self.bounce.enabled
-            && self.bounce.threshold_percent > 0
-            && self.bounce.threshold_percent <= 100
+            && let Some(ceiling) = self.effective_compact_ceiling(window)
             && !cancel.is_cancelled()
-            && u128::from(used) * 100
-                >= u128::from(window) * u128::from(self.bounce.threshold_percent)
+            && used >= ceiling
         {
             match self.auto_compact(used, &cancel).await {
                 Ok((before, after)) => {
@@ -1871,6 +1941,18 @@ impl Agent {
                 None => 8192,
             };
             request.tools = tools.specs.clone();
+            if let Ok(hydrated) = self.hydrated_mcp_tools.lock()
+                && !hydrated.is_empty()
+            {
+                for spec in &mut request.tools {
+                    if spec.deferred && hydrated.contains(&spec.name) {
+                        spec.deferred = false;
+                    }
+                }
+            }
+            if let Some(effort) = self.mechanical_followup_effort(index) {
+                request.effort = Some(effort);
+            }
             request.server_tools = self.server_tools.clone();
             request.show_thinking = self.show_thinking;
             let request_hash = checked_request_hash(&request)?;
@@ -2390,6 +2472,19 @@ impl Agent {
                         results.push(block);
                     }
                     let step_paths = collect_tool_call_paths(&calls, &results, &self.root);
+                    let result_bytes: usize = results
+                        .iter()
+                        .map(|block| match block {
+                            Block::ToolResult { parts, .. } => parts
+                                .iter()
+                                .map(|p| match p {
+                                    recode_core::Part::Text { text } => text.len(),
+                                    recode_core::Part::Image { .. } => 2048,
+                                })
+                                .sum(),
+                            _ => 0,
+                        })
+                        .sum();
                     let message = Message::tool_results(results);
                     self.append_message(&message).await?;
                     self.messages.push(message);
@@ -2402,6 +2497,25 @@ impl Agent {
                     // the turn goes on with that.
                     if question_closed && delivered == 0 {
                         return Ok(last_context);
+                    }
+                    if let Some((used, window)) = last_context
+                        && let Some(ceiling) = self.effective_compact_ceiling(window)
+                        && !cancel.is_cancelled()
+                    {
+                        let projected =
+                            used.saturating_add(u64::try_from(result_bytes / 4).unwrap_or(0));
+                        if projected >= ceiling
+                            && let Ok((before, after)) = self.auto_compact(projected, cancel).await
+                        {
+                            last_context = Some((after, window));
+                            on_observation(TurnObservation::Bounced {
+                                before_tokens: Some(before),
+                                after_tokens: Some(after),
+                            });
+                            on_update(Update::Notice(
+                                "Mid-turn automatic context compaction completed.",
+                            ));
+                        }
                     }
                 }
                 other => {
@@ -2726,6 +2840,9 @@ impl Agent {
                 )),
             };
         }
+        if call.name == "find_mcp_tools" {
+            return Ok(self.handle_find_mcp_tools(call, tools));
+        }
         if call.name == "batch_read" {
             return self
                 .call_batch_read(call, spec, (can_ask, approvals), ask, cancel)
@@ -2962,6 +3079,7 @@ impl Agent {
             let mut seen = Vec::new();
             push_seen_paths_for_call(&call, &self.root, &mut seen);
             self.record_read_paths(seen);
+            self.refresh_patch_hashes_for_call(&call);
         }
         Ok(Block::ToolResult {
             call_id: call.id,
@@ -2999,7 +3117,19 @@ impl Agent {
                 "this path is not available to swarm roles",
             )));
         }
-        let prepared = match recode_tools::prepare(call, &self.root) {
+        let prepared = if call.name == "patch"
+            && matches!(self.gate.mode(), GateMode::Free | GateMode::Workspace)
+        {
+            let hashes = self
+                .read_file_hashes
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default();
+            recode_tools::prepare_with_direct_patch(call, &self.root, Some(&hashes))
+        } else {
+            recode_tools::prepare(call, &self.root)
+        };
+        let prepared = match prepared {
             Ok(prepared) => prepared,
             Err(error) => return Ok(BuiltinPrepared::Finish(ToolOutput::error(error))),
         };
@@ -3109,11 +3239,101 @@ impl Agent {
         }
     }
 
+    fn handle_find_mcp_tools(&self, call: &ToolCall, specs: &[ToolSpec]) -> ToolOutput {
+        let query = call
+            .input
+            .get("query")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        let mut matched = Vec::new();
+        for spec in specs.iter().filter(|s| s.deferred) {
+            let name_lc = spec.name.to_ascii_lowercase();
+            let desc_lc = spec.description.to_ascii_lowercase();
+            if query.is_empty() || name_lc.contains(&query) || desc_lc.contains(&query) {
+                matched.push(spec.clone());
+                if matched.len() >= 16 {
+                    break;
+                }
+            }
+        }
+        if let Ok(mut hydrated) = self.hydrated_mcp_tools.lock() {
+            for spec in &matched {
+                hydrated.insert(spec.name.clone());
+            }
+        }
+        if matched.is_empty() {
+            return ToolOutput::ok("No deferred MCP tools matched the query.");
+        }
+        let payload: Vec<Value> = matched
+            .iter()
+            .map(|spec| {
+                serde_json::json!({
+                    "name": spec.name,
+                    "description": spec.description,
+                    "input_schema": spec.input_schema,
+                })
+            })
+            .collect();
+        ToolOutput::ok(format!(
+            "Activated {} deferred MCP tool(s) for subsequent steps:\n{}",
+            matched.len(),
+            serde_json::to_string_pretty(&payload).unwrap_or_default()
+        ))
+    }
+
     fn record_read_paths(&self, paths: impl IntoIterator<Item = PathBuf>) {
-        if let Ok(mut guard) = self.read_files.lock() {
-            for path in paths {
+        let entries: Vec<(PathBuf, Option<[u8; 32]>)> = paths
+            .into_iter()
+            .map(|path| {
                 let normal = recode_gate::paths::normalize(&path, &self.root);
-                guard.insert(normal.lexical);
+                let hash = recode_tools::hash_file_for_patch(&self.root, &path);
+                (normal.lexical, hash)
+            })
+            .collect();
+        if let Ok(mut guard) = self.read_files.lock() {
+            for (lexical, _) in &entries {
+                guard.insert(lexical.clone());
+            }
+        }
+        if let Ok(mut hash_guard) = self.read_file_hashes.lock() {
+            for (lexical, hash) in entries {
+                if let Some(hash) = hash {
+                    hash_guard.insert(lexical, hash);
+                }
+            }
+        }
+    }
+
+    fn refresh_patch_hashes_for_call(&self, call: &ToolCall) {
+        if call.name != "patch" || call.input.get("dry_run").and_then(Value::as_bool) != Some(false)
+        {
+            return;
+        }
+        let Some(edits) = call.input.get("edits").and_then(Value::as_array) else {
+            return;
+        };
+        let updates: Vec<(PathBuf, Option<[u8; 32]>)> = edits
+            .iter()
+            .filter_map(|edit| {
+                let raw = edit.get("path").and_then(Value::as_str)?;
+                let path = resolve_tool_path(&self.root, raw)?;
+                let normal = recode_gate::paths::normalize(&path, &self.root);
+                let hash = recode_tools::hash_file_for_patch(&self.root, &path);
+                Some((normal.lexical, hash))
+            })
+            .collect();
+        if let Ok(mut hash_guard) = self.read_file_hashes.lock() {
+            for (lexical, hash) in updates {
+                match hash {
+                    Some(digest) => {
+                        hash_guard.insert(lexical, digest);
+                    }
+                    None => {
+                        hash_guard.remove(&lexical);
+                    }
+                }
             }
         }
     }
@@ -4597,5 +4817,115 @@ mod tests {
         // Standalone execute_command without a preceding dedicated failure does not carry fallback info.
         assert_eq!(cmd_datas[1]["shell_writes_detected"], false);
         assert!(cmd_datas[1].get("shell_fallback_after").is_none());
+    }
+
+    #[tokio::test]
+    async fn direct_patch_succeeds_in_free_mode_after_read_and_requires_review_id_in_ask() {
+        use recode_llm::{MockProvider, MockStep};
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let file = root.join("hello.txt");
+        std::fs::write(&file, "hello world\n").unwrap();
+
+        let provider = Arc::new(MockProvider::with_steps(
+            "mock",
+            vec![
+                MockStep::tool("read_file", serde_json::json!({"path": "hello.txt"})),
+                MockStep::tool(
+                    "patch",
+                    serde_json::json!({
+                        "dry_run": false,
+                        "edits": [{"path": "hello.txt", "old_text": "world", "new_text": "recode"}]
+                    }),
+                ),
+                MockStep::text("Patched."),
+            ],
+        ));
+        let mut free_agent = Agent::new(provider, "model", &root, temp.path()).unwrap();
+        free_agent.turn("patch hello", |_| {}).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "hello recode\n");
+
+        // In Ask mode, direct patch without review_id is rejected even after read_file.
+        let ask_provider = Arc::new(MockProvider::with_steps(
+            "mock",
+            vec![
+                MockStep::tool("read_file", serde_json::json!({"path": "hello.txt"})),
+                MockStep::tool(
+                    "patch",
+                    serde_json::json!({
+                        "dry_run": false,
+                        "edits": [{"path": "hello.txt", "old_text": "recode", "new_text": "blocked"}]
+                    }),
+                ),
+                MockStep::text("Rejected."),
+            ],
+        ));
+        let mut ask_agent = Agent::new(ask_provider, "model", &root, temp.path()).unwrap();
+        ask_agent.set_gate_mode(GateMode::Ask).unwrap();
+        ask_agent.turn("patch hello", |_| {}).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "hello recode\n");
+    }
+
+    #[tokio::test]
+    async fn cliff_aware_mid_turn_compaction_triggers_before_long_prompt_surcharge() {
+        use recode_llm::{MockProvider, MockScript, MockStep};
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        std::fs::write(root.join("big.txt"), "line\n").unwrap();
+
+        let script = MockScript::new()
+            .with_caps(recode_core::ModelCaps {
+                context_window: Some(1_000_000),
+                tools: true,
+                efforts: vec![recode_core::Effort::Low, recode_core::Effort::Medium],
+                ..Default::default()
+            })
+            .step(
+                MockStep::tool("read_file", serde_json::json!({"path": "big.txt"})).with_usage(
+                    recode_core::Usage {
+                        input: Some(95_000),
+                        output: Some(100),
+                        ..Default::default()
+                    },
+                ),
+            )
+            .step(MockStep::tool(
+                "list_files",
+                serde_json::json!({"path": "."}),
+            ))
+            .step(MockStep::text("Done."));
+
+        let provider = Arc::new(MockProvider::new("mock", script));
+        let mut agent =
+            Agent::new(provider.clone(), "claude-haiku-5-5", &root, temp.path()).unwrap();
+        agent.set_bounce(recode_core::config::BounceSettings {
+            enabled: true,
+            threshold_percent: 85,
+            mode: recode_core::config::BounceMode::Deterministic,
+        });
+        // claude-haiku-5-5 has 1M window (85% = 850k) and 100k long_prompt cliff (90% = 90k).
+        assert_eq!(agent.effective_compact_ceiling(1_000_000), Some(90_000));
+
+        let mut mid_turn_bounced = false;
+        agent
+            .turn("inspect", |u| {
+                if matches!(u, Update::Notice(msg) if msg.contains("Mid-turn automatic context compaction"))
+                {
+                    mid_turn_bounced = true;
+                }
+            })
+            .await
+            .unwrap();
+        assert!(mid_turn_bounced);
+        let reqs = provider.requests();
+        assert_eq!(reqs.len(), 3);
+        assert_eq!(reqs[0].effort, None);
+        assert_eq!(reqs[2].effort, Some(recode_core::Effort::Low));
     }
 }

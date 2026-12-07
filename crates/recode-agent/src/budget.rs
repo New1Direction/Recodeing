@@ -154,6 +154,8 @@ pub struct RunUsage {
     pub cache_write_tokens: Option<u64>,
     /// Reported reasoning tokens may already be included in output tokens.
     pub reasoning_tokens: Option<u64>,
+    /// Measured provider spend in micro-dollars when every counted request cost is known.
+    pub spent_micro_usd: Option<u64>,
 }
 
 impl RunBudget {
@@ -260,6 +262,7 @@ impl RunBudget {
             cache_read_tokens: usage.cache_read_tokens,
             cache_write_tokens: usage.cache_write_tokens,
             reasoning_tokens: usage.reasoning_tokens,
+            spent_micro_usd: usage.spent_micro_usd,
         })
     }
 }
@@ -652,5 +655,24 @@ mod tests {
             "spend_limit"
         );
         assert_eq!(BudgetError::SpendUnknown.code(), "spend_unknown");
+    }
+
+    #[test]
+    fn usage_forwards_measured_spent_micro_usd() {
+        let budget = RunBudget::new(ten_requests()).unwrap();
+        let _ = budget.reserve().unwrap();
+        let usage = Usage {
+            input: Some(1_000_000),
+            output: Some(100_000),
+            cache_read: Some(500_000),
+            cache_write: None,
+            reasoning: None,
+        };
+        let cost =
+            recode_llm::caps::cost_micro_usd("claude-opus-5-5", &usage, recode_core::Tempo::Steady);
+        budget.finish(Some(&usage), cost).unwrap();
+        let reported = budget.usage().unwrap();
+        assert_eq!(reported.spent_micro_usd, cost);
+        assert!(reported.spent_micro_usd.unwrap() > 0);
     }
 }

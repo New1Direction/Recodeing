@@ -363,6 +363,7 @@ pub(crate) struct RoleRequests {
     cache_read: crate::budget::Count,
     cache_write: crate::budget::Count,
     reasoning: crate::budget::Count,
+    cost_micro_usd: crate::budget::Count,
 }
 
 #[derive(serde::Serialize)]
@@ -376,13 +377,14 @@ pub(crate) struct RoleUsage {
 }
 
 impl RoleRequests {
-    fn observe_completion(&mut self, usage: recode_core::Usage) {
+    fn observe_completion(&mut self, usage: recode_core::Usage, cost_micro_usd: Option<u64>) {
         self.completed += 1;
         self.input.observe(usage.input);
         self.output.observe(usage.output);
         self.cache_read.observe(usage.cache_read);
         self.cache_write.observe(usage.cache_write);
         self.reasoning.observe(usage.reasoning);
+        self.cost_micro_usd.observe(cost_micro_usd);
     }
 
     pub(crate) fn usage(&self) -> RoleUsage {
@@ -393,7 +395,7 @@ impl RoleRequests {
             cache_read_tokens: self.cache_read.reported(complete),
             cache_write_tokens: self.cache_write.reported(complete),
             reasoning_tokens: self.reasoning.reported(complete),
-            cost_micro_usd: None,
+            cost_micro_usd: self.cost_micro_usd.reported(complete),
         }
     }
 }
@@ -409,6 +411,8 @@ pub(crate) async fn run_role_measured(
     let mut worker_statuses = Vec::new();
     let mut worker_statuses_omitted = 0usize;
     let mut requests = RoleRequests::default();
+    let role_model = agent.model.clone();
+    let role_price = agent.provider.caps(&role_model).price;
     let cancel = agent.execution.cancel.clone().unwrap_or_default();
     agent
         .turn_asking_observed_with_cancel(
@@ -452,7 +456,15 @@ pub(crate) async fn run_role_measured(
             },
             |observation| match observation {
                 TurnObservation::RequestStarted { .. } => requests.started += 1,
-                TurnObservation::ModelCompleted { usage, .. } => requests.observe_completion(usage),
+                TurnObservation::ModelCompleted { usage, .. } => {
+                    let cost = recode_llm::caps::request_cost_micro_usd(
+                        &role_model,
+                        role_price,
+                        &usage,
+                        recode_core::Tempo::Steady,
+                    );
+                    requests.observe_completion(usage, cost);
+                }
                 _ => {}
             },
             false,

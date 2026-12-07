@@ -20,8 +20,12 @@ pub fn new_id(prefix: &str) -> String {
 pub struct BotModel {
     /// A `recode --provider` value, such as `anthropic` or `claude-agent`.
     pub provider: Option<String>,
-    /// A model id the provider accepts.
+    /// A model id the provider accepts (used for lead planning and as worker fallback).
     pub model: Option<String>,
+    /// Optional separate provider for workers; defaults to `provider`.
+    pub worker_provider: Option<String>,
+    /// Optional cheaper/faster model for workers; defaults to `model`.
+    pub worker_model: Option<String>,
     /// Development fixture: a `recode-mock@v1` script for the lead agent. Shown as a fixture.
     pub lead_mock: Option<String>,
     /// Development fixture: a `recode-mock@v1` script for workers. Shown as a fixture.

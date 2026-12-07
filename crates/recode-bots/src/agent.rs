@@ -62,13 +62,26 @@ pub fn argv(
         Role::Lead => bot.model.lead_mock.as_deref(),
         Role::Worker => bot.model.worker_mock.as_deref(),
     };
+    let (provider, model) = match role {
+        Role::Lead => (bot.model.provider.as_deref(), bot.model.model.as_deref()),
+        Role::Worker => (
+            bot.model
+                .worker_provider
+                .as_deref()
+                .or(bot.model.provider.as_deref()),
+            bot.model
+                .worker_model
+                .as_deref()
+                .or(bot.model.model.as_deref()),
+        ),
+    };
     if let Some(mock) = mock {
         args.extend(["--mock".into(), PathBuf::from(mock).into()]);
     } else {
-        if let Some(provider) = &bot.model.provider {
+        if let Some(provider) = provider {
             args.extend(["--provider".into(), provider.into()]);
         }
-        if let Some(model) = &bot.model.model {
+        if let Some(model) = model {
             args.extend(["--model".into(), model.into()]);
         }
     }
@@ -246,5 +259,85 @@ mod tests {
                 assert_eq!(args.iter().filter(|a| *a == "--gate").count(), 1);
             }
         }
+    }
+
+    #[test]
+    fn worker_role_prefers_worker_model_and_falls_back_to_lead_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let bot_conn = crate::db::open_in_memory().unwrap();
+        let mut bot =
+            crate::store::bots::create(&bot_conn, &crate::testutil::new_bot(dir.path())).unwrap();
+        bot.model = crate::model::BotModel {
+            provider: Some("anthropic".into()),
+            model: Some("claude-opus-5-5".into()),
+            worker_provider: Some("google".into()),
+            worker_model: Some("gemini-3.8-flash".into()),
+            lead_mock: None,
+            worker_mock: None,
+        };
+        let lead_args: Vec<String> = argv(
+            Path::new("recode"),
+            &bot,
+            Role::Lead,
+            Isolation::WorktreeOnly,
+            "p",
+            None,
+            5,
+        )
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+        let worker_args: Vec<String> = argv(
+            Path::new("recode"),
+            &bot,
+            Role::Worker,
+            Isolation::WorktreeOnly,
+            "p",
+            None,
+            5,
+        )
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+        assert!(
+            lead_args
+                .windows(2)
+                .any(|w| w == ["--provider", "anthropic"])
+        );
+        assert!(
+            lead_args
+                .windows(2)
+                .any(|w| w == ["--model", "claude-opus-5-5"])
+        );
+        assert!(
+            worker_args
+                .windows(2)
+                .any(|w| w == ["--provider", "google"])
+        );
+        assert!(
+            worker_args
+                .windows(2)
+                .any(|w| w == ["--model", "gemini-3.8-flash"])
+        );
+
+        bot.model.worker_provider = None;
+        bot.model.worker_model = None;
+        let fallback_args: Vec<String> = argv(
+            Path::new("recode"),
+            &bot,
+            Role::Worker,
+            Isolation::WorktreeOnly,
+            "p",
+            None,
+            5,
+        )
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+        assert!(
+            fallback_args
+                .windows(2)
+                .any(|w| w == ["--model", "claude-opus-5-5"])
+        );
     }
 }

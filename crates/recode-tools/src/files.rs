@@ -8,6 +8,7 @@ use crate::symbols::{SymbolsOptions, list_symbols};
 use base64::Engine as _;
 use recode_core::{CallFacts, Effect, ImageSource, Part, ToolCall, ToolOutput, ToolSpec};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -17,7 +18,7 @@ mod patch;
 pub use patch::{
     PATCH_MAX_DIFF_BYTES, PATCH_MAX_EDITS, PATCH_MAX_FILE_BYTES, PATCH_MAX_INPUT_BYTES,
     PATCH_MAX_REPLACEMENTS, PATCH_PREVIEW_DEFAULT_BYTES, PATCH_PREVIEW_MIN_BYTES,
-    PATCH_REVIEW_FORMAT,
+    PATCH_REVIEW_FORMAT, hash_file_for_patch,
 };
 
 const MAX_BYTES: usize = 256 * 1024;
@@ -85,7 +86,7 @@ pub fn specs() -> Vec<ToolSpec> {
         ),
         ToolSpec::builtin(
             "patch",
-            "Edit, create, or delete one or more UTF-8 project files (up to 8 files, 32 replacements, 8 MiB per file). Read every existing file first. Call with dry_run=true to preview the unified diff and get a single-use review_id, then call with dry_run=false and that review_id to apply (edits may be omitted when reusing review_id).",
+            "Edit, create, or delete one or more UTF-8 project files (up to 8 files, 32 replacements, 8 MiB per file). Read every existing file first. Small non-delete edits (up to 2 files) on already-read files in workspace/free mode may apply directly with dry_run=false and edits; larger, delete, or ask-mode edits call dry_run=true for a single-use review_id, then dry_run=false with that review_id.",
             json!({
                 "type":"object",
                 "properties":{
@@ -359,6 +360,24 @@ impl PreparedCall {
 
 /// Validate an input before producing its facts. `root` must be an absolute, canonical directory.
 pub fn prepare(call: &ToolCall, root: &Path) -> Result<PreparedCall, String> {
+    prepare_inner(call, root, None)
+}
+
+/// Validate an input, optionally allowing single-phase `patch(dry_run=false)` for small
+/// non-delete edits verified against previously read pre-image SHA-256 hashes.
+pub fn prepare_with_direct_patch(
+    call: &ToolCall,
+    root: &Path,
+    read_hashes: Option<&HashMap<PathBuf, [u8; 32]>>,
+) -> Result<PreparedCall, String> {
+    prepare_inner(call, root, read_hashes)
+}
+
+fn prepare_inner(
+    call: &ToolCall,
+    root: &Path,
+    read_hashes: Option<&HashMap<PathBuf, [u8; 32]>>,
+) -> Result<PreparedCall, String> {
     if call.name == "patch" {
         return Ok(PreparedCall {
             name: call.name.clone(),
@@ -376,7 +395,7 @@ pub fn prepare(call: &ToolCall, root: &Path) -> Result<PreparedCall, String> {
             symbols: None,
             graph: None,
             impact: None,
-            patch: Some(patch::prepare(&call.input, root)?),
+            patch: Some(patch::prepare_with_direct(&call.input, root, read_hashes)?),
         });
     }
     let object = call

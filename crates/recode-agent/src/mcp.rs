@@ -14,6 +14,8 @@ use std::sync::Arc;
 
 const MAX_TOOLS: usize = 64;
 const MAX_SPECS_BYTES: usize = 1024 * 1024;
+const INLINE_MCP_TOOLS: usize = 8;
+const INLINE_MCP_BYTES: usize = 4 * 1024;
 
 /// A small schema declaration is not a credential value. Keep this deliberately narrow: fields
 /// such as `default`, `const`, `enum`, and `examples` can contain actual values and must not be
@@ -113,10 +115,29 @@ pub(super) struct Snapshot {
     pub external: HashMap<String, McpTool>,
 }
 
+pub(super) fn find_mcp_tools_spec() -> ToolSpec {
+    ToolSpec::builtin(
+        "find_mcp_tools",
+        "Search deferred MCP tools by keyword in name or description and activate matching tools for the next steps in this turn.",
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Case-insensitive keyword filter (empty string lists available deferred MCP tools)."
+                }
+            },
+            "additionalProperties": false
+        }),
+        Effect::ReadOnly,
+    )
+}
+
 impl Snapshot {
     pub fn capture(mut specs: Vec<ToolSpec>, hub: Option<&Hub>) -> Result<Self, AgentError> {
         let mut external = HashMap::new();
         let mut names: HashSet<String> = specs.iter().map(|spec| spec.name.clone()).collect();
+        let mut deferred_any = false;
         if let Some(hub) = hub {
             let tools = hub.ready_tools().map_err(catalog_error)?;
             if tools.len() > MAX_TOOLS {
@@ -125,8 +146,9 @@ impl Snapshot {
                 )));
             }
             let mut size = 0usize;
+            let mut mcp_count = 0usize;
             for tool in tools {
-                let spec = tool.spec();
+                let mut spec = tool.spec();
                 if spec.deferred {
                     return Err(AgentError::Session(
                         "deferred MCP tools are not supported by this agent; change the server settings before continuing".into(),
@@ -153,9 +175,17 @@ impl Snapshot {
                         "the MCP tool catalog is too large to send to the model".into(),
                     ));
                 }
+                mcp_count += 1;
+                if mcp_count > INLINE_MCP_TOOLS || size > INLINE_MCP_BYTES {
+                    spec.deferred = true;
+                    deferred_any = true;
+                }
                 external.insert(spec.name.clone(), tool);
                 specs.push(spec);
             }
+        }
+        if deferred_any && !names.contains("find_mcp_tools") {
+            specs.push(find_mcp_tools_spec());
         }
         Ok(Self { specs, external })
     }

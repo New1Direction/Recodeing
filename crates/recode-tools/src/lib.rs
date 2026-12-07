@@ -25,7 +25,8 @@ pub use command::{Booth, ExecutionOptions, ReadPolicy, command_environment};
 pub use files::{
     PATCH_MAX_DIFF_BYTES, PATCH_MAX_EDITS, PATCH_MAX_FILE_BYTES, PATCH_MAX_INPUT_BYTES,
     PATCH_MAX_REPLACEMENTS, PATCH_PREVIEW_DEFAULT_BYTES, PATCH_PREVIEW_MIN_BYTES,
-    PATCH_REVIEW_FORMAT, PreparedCall, detect_valid_image, prepare, specs,
+    PATCH_REVIEW_FORMAT, PreparedCall, detect_valid_image, hash_file_for_patch, prepare,
+    prepare_with_direct_patch, specs,
 };
 pub use graph::{CodeGraph, GraphEdge, GraphNode, build_code_graph};
 pub use impact::{ImpactReport, SymbolLocation, analyze_impact};

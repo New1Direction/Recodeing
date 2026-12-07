@@ -10,7 +10,7 @@ use super::{
 use crate::command::ExecutionOptions;
 use recode_core::{Display, ToolOutput};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -208,6 +208,7 @@ pub(super) struct PreparedPatch {
     edits_json: Option<Value>,
     patches_sha256: [u8; 32],
     review_id: Option<String>,
+    direct_pre_hashes: Option<PreImageHashes>,
     diff_offset: usize,
     diff_limit: usize,
     cache_error: Option<&'static str>,
@@ -248,7 +249,23 @@ fn unsafe_path_text(text: &str) -> bool {
     })
 }
 
+/// Compute the bounded UTF-8 pre-image SHA-256 hash of an unlinked project file for single-phase patch verification.
+pub fn hash_file_for_patch(root: &Path, path: &Path) -> Option<[u8; 32]> {
+    let file = open_read_file(root, path).ok()?;
+    let content = read_open_content(file, PATCH_MAX_FILE_BYTES).ok()?;
+    Some(recode_ffi::sha256(content.as_bytes()))
+}
+
+#[cfg(test)]
 pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, String> {
+    prepare_with_direct(input, root, None)
+}
+
+pub(super) fn prepare_with_direct(
+    input: &Value,
+    root: &Path,
+    read_hashes: Option<&HashMap<PathBuf, [u8; 32]>>,
+) -> Result<PreparedPatch, String> {
     const ALLOWED_TOP_LEVEL: &[&str] =
         &["dry_run", "edits", "review_id", "diff_offset", "diff_limit"];
     let object = input.as_object().ok_or("input must be an object")?;
@@ -286,7 +303,9 @@ pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, Strin
         }
         _ => return Err("review_id must be 64 lowercase hexadecimal characters".into()),
     };
-    if !dry_run && review_id.is_none() {
+    let allow_direct_candidate =
+        !dry_run && review_id.is_none() && read_hashes.is_some() && object.contains_key("edits");
+    if !dry_run && review_id.is_none() && !allow_direct_candidate {
         return Err(
             "applying a patch (dry_run=false) requires review_id from a prior patch(dry_run=true) preview"
                 .into(),
@@ -341,6 +360,7 @@ pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, Strin
                         edits_json: None,
                         patches_sha256: [0; 32],
                         review_id,
+                        direct_pre_hashes: None,
                         diff_offset,
                         diff_limit,
                         cache_error: Some(msg),
@@ -351,6 +371,50 @@ pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, Strin
     };
     let entries = edits_val.as_array().ok_or("edits must be an array")?;
     let edits = parse_edits(entries, root)?;
+    let direct_pre_hashes = if !dry_run && review_id.is_none() {
+        let hashes = read_hashes.ok_or_else(|| {
+            "applying a patch (dry_run=false) requires review_id from a prior patch(dry_run=true) preview"
+                .to_owned()
+        })?;
+        if edits.len() > 2
+            || edits
+                .iter()
+                .any(|edit| matches!(edit.kind, EditKind::Delete))
+        {
+            return Err(
+                "direct patch apply (without review_id) only supports up to 2 non-delete file edits; run patch(dry_run=true) first"
+                    .into(),
+            );
+        }
+        let mut expected = BTreeMap::new();
+        for edit in &edits {
+            let label = safe_label(&edit.relative)?;
+            match &edit.kind {
+                EditKind::Create(_) => {
+                    expected.insert(label, None);
+                }
+                EditKind::Update(_) => {
+                    let hash = hashes
+                        .get(&edit.path)
+                        .or_else(|| hashes.get(&edit.relative))
+                        .or_else(|| hashes.get(&root.join(&edit.relative)))
+                        .copied()
+                        .ok_or_else(|| {
+                            "direct patch apply requires prior read_file hash for each updated file; read the file or run patch(dry_run=true) first".to_owned()
+                        })?;
+                    expected.insert(label, Some(hash));
+                }
+                EditKind::Delete => {
+                    return Err(
+                        "delete edits require a preview review_id from patch(dry_run=true)".into(),
+                    );
+                }
+            }
+        }
+        Some(expected)
+    } else {
+        None
+    };
     let patches_sha256 = compute_patches_sha256(&edits)?;
     Ok(PreparedPatch {
         dry_run,
@@ -358,6 +422,7 @@ pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, Strin
         edits_json: Some(edits_val),
         patches_sha256,
         review_id,
+        direct_pre_hashes,
         diff_offset,
         diff_limit,
         cache_error: None,
@@ -880,6 +945,66 @@ impl PreparedPatch {
         }
         let now = Instant::now();
         let ttl = Duration::from_secs(PATCH_REVIEW_TTL_SECS);
+        if self.review_id.is_none()
+            && let Some(expected_pre_hashes) = &self.direct_pre_hashes
+        {
+            if cancelled(options) {
+                return Err(Box::new(known_error(
+                    "patch cancelled before writing",
+                    true,
+                )));
+            }
+            let actual_pre_hashes = disk_pre_image_hashes(root, &self.edits)
+                .map_err(|msg| Box::new(known_error(msg, false)))?;
+            if &actual_pre_hashes != expected_pre_hashes {
+                let msg = match self.candidates(root, options) {
+                    Ok(cands) => stale_review_error_message(&cands),
+                    Err(_) => {
+                        "a patch target changed externally since read_file; re-read the file or run patch(dry_run=true) first"
+                            .into()
+                    }
+                };
+                return Err(Box::new(known_error_code(
+                    msg,
+                    "patch_review_changed",
+                    false,
+                )));
+            }
+            let candidates = self
+                .candidates(root, options)
+                .map_err(|message| Box::new(known_error(message, cancelled(options))))?;
+            for candidate in &candidates {
+                if cancelled(options) {
+                    return Err(Box::new(known_error(
+                        "patch cancelled before writing",
+                        true,
+                    )));
+                }
+                if !unchanged(root, candidate) {
+                    return Err(Box::new(known_error(
+                        "a patch target changed or became unavailable; no files were written",
+                        false,
+                    )));
+                }
+            }
+            let full = full_preview(&candidates, preview_verb).map_err(|_| {
+                Box::new(known_error(
+                    "cannot safely prepare the patch preview; no files were written",
+                    false,
+                ))
+            })?;
+            let (preview_text, truncated) = bound_preview(&full);
+            let (added, removed) = count_diff_changes(&full);
+            let edit_count = count_edit_operations(&self.edits);
+            return Ok(PreparedApply {
+                candidates,
+                preview_text,
+                truncated,
+                added,
+                removed,
+                edit_count,
+            });
+        }
         let expected_id = self.review_id.as_deref().ok_or_else(|| {
             Box::new(known_error_code(
                 "applying a patch requires a review_id from patch(dry_run=true)",
@@ -2766,5 +2891,81 @@ mod tests {
             text.contains("Impact hint: direct dependents: pkg/consumer.py"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn direct_patch_applies_with_matching_hash_and_rejects_external_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let target = root.join("src.rs");
+        fs::write(&target, "fn v() -> i32 { 1 }\n").unwrap();
+
+        let hash = hash_file_for_patch(&root, &target).unwrap();
+        let mut hashes = HashMap::new();
+        hashes.insert(target.clone(), hash);
+
+        let prepared = prepare_with_direct(
+            &json!({
+                "dry_run": false,
+                "edits": [{"path": "src.rs", "old_text": "1", "new_text": "2"}]
+            }),
+            &root,
+            Some(&hashes),
+        )
+        .unwrap();
+        let out = prepared.run(&root, &ExecutionOptions::default());
+        assert!(!out.is_error, "{:?}", out);
+        assert_eq!(
+            fs::read_to_string(&target).unwrap(),
+            "fn v() -> i32 { 2 }\n"
+        );
+
+        // Changing the file externally makes the old hash stale.
+        fs::write(&target, "fn v() -> i32 { 3 }\n").unwrap();
+        let stale = prepare_with_direct(
+            &json!({
+                "dry_run": false,
+                "edits": [{"path": "src.rs", "old_text": "3", "new_text": "4"}]
+            }),
+            &root,
+            Some(&hashes),
+        )
+        .unwrap();
+        let stale_out = stale.run(&root, &ExecutionOptions::default());
+        assert!(stale_out.is_error);
+        assert_eq!(
+            stale_out.data.get("error").and_then(Value::as_str),
+            Some("patch_review_changed")
+        );
+        assert_eq!(
+            fs::read_to_string(&target).unwrap(),
+            "fn v() -> i32 { 3 }\n"
+        );
+
+        // Deletes and missing hashes are rejected without review_id.
+        let del_err = prepare_with_direct(
+            &json!({
+                "dry_run": false,
+                "edits": [{"path": "src.rs", "op": "delete"}]
+            }),
+            &root,
+            Some(&hashes),
+        )
+        .err()
+        .unwrap();
+        assert!(del_err.contains("review_id"), "{del_err}");
+
+        let empty_hashes = HashMap::new();
+        let missing_err = prepare_with_direct(
+            &json!({
+                "dry_run": false,
+                "edits": [{"path": "src.rs", "old_text": "3", "new_text": "4"}]
+            }),
+            &root,
+            Some(&empty_hashes),
+        )
+        .err()
+        .unwrap();
+        assert!(missing_err.contains("read_file"), "{missing_err}");
     }
 }
