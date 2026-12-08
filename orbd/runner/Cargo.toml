@@ -2,6 +2,7 @@
 name = "orbd-runner"
 version = "0.1.0"
 edition = "2024"
+license.workspace = true
 description = "ImOrb remote runner: executes allowlisted build/test jobs for a control host"
 
 [lib]

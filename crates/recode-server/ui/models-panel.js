@@ -368,8 +368,8 @@
   let providers = [];
   let openId = null;
   let signIn = { state: "idle", message: null, url: null };
-  let claudeCli = { state: "idle", message: null };
-  let geminiCli = { state: "idle", message: null };
+  let claudeCli = { state: "idle", errorState: null, errorCode: null, message: null };
+  let geminiCli = { state: "idle", errorState: null, errorCode: null, message: null };
   let pollTimer = null;
   let planModelsError = null;
 
@@ -508,6 +508,75 @@
     return body;
   }
 
+  function cliRecoverySteps(providerId, errorState) {
+    if (providerId === "gemini-agent") {
+      if (errorState === "missing") {
+        return [
+          { label: "1. Install Gemini CLI", cmd: "npm install -g @google/gemini-cli" },
+          { label: "2. Sign in with Google", cmd: "gemini" },
+        ];
+      }
+      if (errorState === "logged_out" || errorState === "api_key_only") {
+        return [{ label: "Run in terminal, then pick Login with Google (/auth)", cmd: "gemini" }];
+      }
+      return [];
+    }
+    if (providerId === "claude-agent") {
+      if (errorState === "missing") {
+        return [
+          { label: "1. Install Claude Code", cmd: "curl -fsSL https://claude.ai/install.sh | bash" },
+          { label: "2. Sign in", cmd: "claude auth login" },
+        ];
+      }
+      if (errorState === "outdated") {
+        return [{ label: "Update Claude Code CLI", cmd: "claude update" }];
+      }
+      if (errorState === "logged_out") {
+        return [{ label: "Sign in via terminal", cmd: "claude auth login" }];
+      }
+    }
+    return [];
+  }
+
+  function cliRecoveryCard(providerId, cliState, onRetry) {
+    const box = make("div", "mp-recovery");
+    box.append(make("p", "mp-hint is-error", cliState.message));
+    const steps = cliRecoverySteps(providerId, cliState.errorState);
+    if (steps.length > 0) {
+      const list = make("div", "mp-cmd-list");
+      for (const step of steps) {
+        const row = make("div", "mp-cmd-row");
+        const meta = make("div", "mp-cmd-meta");
+        meta.append(make("span", "mp-cmd-label", step.label));
+        const code = make("code", "mp-cmd-code", step.cmd);
+        meta.append(code);
+        const copyBtn = make("button", "mp-btn mp-copy-btn", "Copy");
+        copyBtn.type = "button";
+        copyBtn.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard?.writeText(step.cmd);
+            copyBtn.textContent = "Copied!";
+            setTimeout(() => {
+              copyBtn.textContent = "Copy";
+            }, 1400);
+          } catch {
+            copyBtn.textContent = "Select text";
+          }
+        });
+        row.append(meta, copyBtn);
+        list.append(row);
+      }
+      box.append(list);
+    }
+    const footer = make("div", "mp-actions");
+    const retry = make("button", "mp-btn", "Check again");
+    retry.type = "button";
+    retry.addEventListener("click", () => void onRetry());
+    footer.append(retry);
+    box.append(footer);
+    return box;
+  }
+
   function claudeCliBody(provider) {
     const copy = copyFor(provider);
     const body = make("div", "mp-row-body");
@@ -526,13 +595,13 @@
       const disconnect = make("button", "mp-btn is-danger", "Disconnect");
       disconnect.type = "button";
       disconnect.addEventListener("click", () => {
-        claudeCli = { state: "idle", message: null };
+        claudeCli = { state: "idle", errorState: null, errorCode: null, message: null };
         deps.connect({ provider: provider.id, clear: true });
       });
       actions.append(refresh, disconnect);
       body.append(actions);
       if (claudeCli.state === "failed" && claudeCli.message) {
-        body.append(make("p", "mp-hint is-error", claudeCli.message));
+        body.append(cliRecoveryCard(provider.id, claudeCli, connectClaudeCli));
       }
       return body;
     }
@@ -545,14 +614,14 @@
     start.addEventListener("click", () => void connectClaudeCli());
     body.append(start);
     if (claudeCli.state === "failed" && claudeCli.message) {
-      body.append(make("p", "mp-hint is-error", claudeCli.message));
+      body.append(cliRecoveryCard(provider.id, claudeCli, connectClaudeCli));
     }
     body.append(make("p", "mp-hint", copy.hint));
     return body;
   }
 
   async function connectClaudeCli() {
-    claudeCli = { state: "checking", message: null };
+    claudeCli = { state: "checking", errorState: null, errorCode: null, message: null };
     openId = "claude-agent";
     draw();
     try {
@@ -566,17 +635,24 @@
       if (!res.ok || data.state !== "connected") {
         claudeCli = {
           state: "failed",
+          errorState: typeof data.state === "string" ? data.state : "failed",
+          errorCode: typeof data.error === "string" ? data.error : null,
           message: data.message || `Could not connect Claude Code (${res.status}).`,
         };
         draw();
         return;
       }
-      claudeCli = { state: "idle", message: null };
+      claudeCli = { state: "idle", errorState: null, errorCode: null, message: null };
       deps.feedback("Claude plan connected via Claude Code.", "ok");
       await deps.reload();
       await deps.onConnected?.("claude-agent");
     } catch {
-      claudeCli = { state: "failed", message: "Could not reach Recodeing to probe Claude Code." };
+      claudeCli = {
+        state: "failed",
+        errorState: "failed",
+        errorCode: "network_error",
+        message: "Could not reach Recodeing to probe Claude Code.",
+      };
       draw();
     }
   }
@@ -599,13 +675,13 @@
       const disconnect = make("button", "mp-btn is-danger", "Disconnect");
       disconnect.type = "button";
       disconnect.addEventListener("click", () => {
-        geminiCli = { state: "idle", message: null };
+        geminiCli = { state: "idle", errorState: null, errorCode: null, message: null };
         deps.connect({ provider: provider.id, clear: true });
       });
       actions.append(refresh, disconnect);
       body.append(actions);
       if (geminiCli.state === "failed" && geminiCli.message) {
-        body.append(make("p", "mp-hint is-error", geminiCli.message));
+        body.append(cliRecoveryCard(provider.id, geminiCli, connectGeminiCli));
       }
       return body;
     }
@@ -618,14 +694,14 @@
     start.addEventListener("click", () => void connectGeminiCli());
     body.append(start);
     if (geminiCli.state === "failed" && geminiCli.message) {
-      body.append(make("p", "mp-hint is-error", geminiCli.message));
+      body.append(cliRecoveryCard(provider.id, geminiCli, connectGeminiCli));
     }
     body.append(make("p", "mp-hint", copy.hint));
     return body;
   }
 
   async function connectGeminiCli() {
-    geminiCli = { state: "checking", message: null };
+    geminiCli = { state: "checking", errorState: null, errorCode: null, message: null };
     openId = "gemini-agent";
     draw();
     try {
@@ -639,17 +715,24 @@
       if (!res.ok || data.state !== "connected") {
         geminiCli = {
           state: "failed",
+          errorState: typeof data.state === "string" ? data.state : "failed",
+          errorCode: typeof data.error === "string" ? data.error : null,
           message: data.message || `Could not connect Gemini CLI (${res.status}).`,
         };
         draw();
         return;
       }
-      geminiCli = { state: "idle", message: null };
+      geminiCli = { state: "idle", errorState: null, errorCode: null, message: null };
       deps.feedback("Gemini plan connected via Gemini CLI.", "ok");
       await deps.reload();
       await deps.onConnected?.("gemini-agent");
     } catch {
-      geminiCli = { state: "failed", message: "Could not reach Recodeing to probe Gemini CLI." };
+      geminiCli = {
+        state: "failed",
+        errorState: "failed",
+        errorCode: "network_error",
+        message: "Could not reach Recodeing to probe Gemini CLI.",
+      };
       draw();
     }
   }
