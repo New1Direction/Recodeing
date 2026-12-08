@@ -1,6 +1,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
+use ratatui::style::Color;
 use recode_core::{Answer, Display, Part, Question, QuestionKind, ToolCall, ToolOutput, Usage};
 use recode_tui::render::draw;
 use recode_tui::state::{AppState, StatusInfo, UiAction};
@@ -47,8 +48,7 @@ fn initial_render_displays_status_bar_and_prompt() {
     terminal.draw(|f| draw(f, &state)).unwrap();
     let text = buffer_text(&terminal);
     assert!(text.contains("claude-sonnet-5-5"));
-    assert!(text.contains("gate:free"));
-    assert!(text.contains("Idle"));
+    assert!(text.contains("gate free"));
     assert!(text.contains("[saved conversation: tk_01]"));
 }
 
@@ -215,4 +215,154 @@ fn slash_commands_empty_submit_and_ctrl_c_behave_correctly() {
     assert_eq!(state.status.context_used, Some(120));
     assert_eq!(state.submit_text("/quit".into()), UiAction::Quit);
     assert!(state.should_quit);
+}
+
+fn render(state: &AppState, width: u16, height: u16) -> Terminal<TestBackend> {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal.draw(|f| draw(f, state)).unwrap();
+    terminal
+}
+
+fn row(terminal: &Terminal<TestBackend>, y: u16) -> String {
+    let buf = terminal.backend().buffer();
+    (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect()
+}
+
+fn cells_with(terminal: &Terminal<TestBackend>, symbol: &str) -> Vec<(u16, u16)> {
+    let buf = terminal.backend().buffer();
+    let mut found = Vec::new();
+    for y in 0..buf.area.height {
+        for x in 0..buf.area.width {
+            if buf[(x, y)].symbol() == symbol {
+                found.push((x, y));
+            }
+        }
+    }
+    found
+}
+
+fn no_cell_holds_an_escape(terminal: &Terminal<TestBackend>) -> bool {
+    let buf = terminal.backend().buffer();
+    buf.content()
+        .iter()
+        .all(|cell| !cell.symbol().contains('\u{1b}'))
+}
+
+#[test]
+fn the_welcome_card_shows_while_only_notices_exist() {
+    let state = AppState::new(default_status(), vec!["[saved conversation: tk_01]".into()]);
+    let text = buffer_text(&render(&state, 100, 30));
+    assert!(text.contains("RECODEING"), "{text}");
+    assert!(text.contains(env!("CARGO_PKG_VERSION")), "{text}");
+    assert!(
+        text.contains("claude-sonnet-5-5 · Smart · gate free"),
+        "{text}"
+    );
+    assert!(text.contains("saved conversation: tk_01"), "{text}");
+}
+
+#[test]
+fn the_top_line_shows_the_project_and_no_internal_ids() {
+    let mut status = default_status();
+    status.project = Some("~/p".into());
+    let state = AppState::new(status, Vec::new());
+    let top = row(&render(&state, 100, 30), 0);
+    assert!(top.contains("recode"), "{top}");
+    assert!(top.contains("~/p"), "{top}");
+    for internal in ["tk_01", "gate:", "in:0"] {
+        assert!(!top.contains(internal), "{internal} in {top}");
+    }
+}
+
+#[test]
+fn the_context_size_shows_only_when_known() {
+    let unknown = AppState::new(default_status(), Vec::new());
+    assert!(!row(&render(&unknown, 100, 30), 0).contains(" / "));
+
+    let mut status = default_status();
+    status.context_used = Some(9_500);
+    status.context_window = Some(500_000);
+    let known = AppState::new(status, Vec::new());
+    let top = row(&render(&known, 100, 30), 0);
+    assert!(top.contains("9.5K / 500K"), "{top}");
+}
+
+#[test]
+fn the_prompt_label_names_model_mode_gate_and_an_open_network() {
+    let closed = AppState::new(default_status(), Vec::new());
+    let text = buffer_text(&render(&closed, 100, 30));
+    assert!(
+        text.contains("claude-sonnet-5-5 · Smart · gate free"),
+        "{text}"
+    );
+    assert!(!text.contains("net "), "{text}");
+
+    let mut status = default_status();
+    status.network = Some("allow".into());
+    let open = AppState::new(status, Vec::new());
+    let text = buffer_text(&render(&open, 100, 30));
+    assert!(text.contains("net allow"), "{text}");
+}
+
+#[test]
+fn the_screen_is_painted_with_the_theme_background() {
+    let state = AppState::new(default_status(), Vec::new());
+    let terminal = render(&state, 100, 30);
+    let cell = &terminal.backend().buffer()[(98, 10)];
+    assert_eq!(cell.bg, Color::Rgb(0x13, 0x13, 0x17));
+}
+
+#[test]
+fn the_prompt_border_uses_the_theme_dim_colour() {
+    let state = AppState::new(default_status(), Vec::new());
+    let terminal = render(&state, 100, 30);
+    let corners = cells_with(&terminal, "╭");
+    assert_eq!(corners.len(), 1, "one box on screen");
+    let cell = &terminal.backend().buffer()[corners[0]];
+    assert_eq!(cell.fg, Color::Rgb(0x73, 0x6e, 0x84));
+}
+
+#[test]
+fn only_a_running_turn_shows_the_activity_line() {
+    let mut state = AppState::new(default_status(), Vec::new());
+    assert!(!buffer_text(&render(&state, 100, 30)).contains("Working"));
+    state.begin_turn();
+    let text = buffer_text(&render(&state, 100, 30));
+    assert!(text.contains("Working…"), "{text}");
+    assert!(text.contains("Ctrl-C stop"), "{text}");
+}
+
+#[test]
+fn the_hint_line_lists_the_keys() {
+    let state = AppState::new(default_status(), Vec::new());
+    let bottom = row(&render(&state, 100, 30), 29);
+    assert!(bottom.contains("Shift+Tab"), "{bottom}");
+    assert!(bottom.contains("commands"), "{bottom}");
+}
+
+#[test]
+fn a_narrow_terminal_keeps_the_prompt_and_drops_the_hints() {
+    let state = AppState::new(default_status(), Vec::new());
+    let text = buffer_text(&render(&state, 30, 10));
+    assert!(text.contains('❯'), "{text}");
+    assert!(!text.contains("Shift+Tab"), "{text}");
+}
+
+#[test]
+fn a_long_project_path_keeps_the_context_size_on_screen() {
+    let mut status = default_status();
+    status.project = Some(format!("~/{}", "deep/".repeat(40)));
+    status.context_used = Some(9_500);
+    status.context_window = Some(500_000);
+    let state = AppState::new(status, Vec::new());
+    let top = row(&render(&state, 60, 20), 0);
+    assert!(top.contains("9.5K / 500K"), "{top}");
+}
+
+#[test]
+fn control_characters_in_the_model_name_are_not_drawn() {
+    let mut status = default_status();
+    status.model = "evil\u{1b}[31mred".into();
+    let state = AppState::new(status, vec!["notice".into()]);
+    assert!(no_cell_holds_an_escape(&render(&state, 100, 30)));
 }
