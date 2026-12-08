@@ -87,7 +87,7 @@ All 13 `colors` use `#RRGGBB` or `#RGB` hex values. `ascii`, `ui`, and `prompts`
 }
 ```
 
-**Built-in themes shipped with Recodeing:** `prism`, `amber-crt`, `tokyo-night`, `catppuccin-mocha`, `synthwave`, and `paper-light`.
+**Built-in themes shipped with Recodeing:** `prism`, `amber-crt`, `tokyo-night`, `catppuccin-mocha`, `synthwave`, `paper-light`, and `studio-black`.
 
 ---
 

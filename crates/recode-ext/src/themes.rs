@@ -579,7 +579,7 @@ mod tests {
         let dirs = dirs_in(&tmp);
         let set = discover(&dirs, Some(tmp.path()));
         assert!(set.warnings.is_empty());
-        assert_eq!(set.themes.len(), 14);
+        assert_eq!(set.themes.len(), 15);
         assert_eq!(set.resolve(None).id, "prism");
     }
 
@@ -615,7 +615,7 @@ mod tests {
 
         let set = discover(&dirs, Some(tmp.path()));
         assert!(set.warnings.is_empty(), "warnings: {:?}", set.warnings);
-        assert_eq!(set.themes.len(), 15);
+        assert_eq!(set.themes.len(), 16);
         let custom = set.get("neon-user").expect("neon-user");
         assert_eq!(custom.source, ThemeSource::User);
         assert!(custom.theme.ascii.is_some());
@@ -667,7 +667,7 @@ mod tests {
         fs::write(dirs.user_themes().join("huge.json"), " ".repeat(40_000)).unwrap();
 
         let set = discover(&dirs, None);
-        assert_eq!(set.themes.len(), 14);
+        assert_eq!(set.themes.len(), 15);
         assert_eq!(set.warnings.len(), 2);
         assert!(set.warnings.iter().any(|w| w.code == "theme_invalid"));
         assert!(set.warnings.iter().any(|w| w.code == "theme_too_large"));

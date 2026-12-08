@@ -908,6 +908,36 @@ pub fn builtin_themes() -> Vec<ThemePack> {
             },
             prompts: Vec::new(),
         },
+        ThemePack {
+            schema: Some("recode-theme@v1".into()),
+            id: "studio-black".into(),
+            name: "Studio Black".into(),
+            description: "Near-black studio, quiet greys and one indigo accent.".into(),
+            author: Some("Recodeing".into()),
+            mode: ThemeMode::Dark,
+            font: FontPreset::CleanSans,
+            radius: 8,
+            backdrop: None,
+            glass: false,
+            colors: ThemeColors {
+                bg: "#08090a".into(),
+                rail: "#050506".into(),
+                panel: "#0f1011".into(),
+                card: "#161719".into(),
+                border: "#23252a".into(),
+                border_soft: "#1a1b1e".into(),
+                text: "#f7f8f8".into(),
+                muted: "#8a8f98".into(),
+                dim: "#62666d".into(),
+                accent: "#828fff".into(),
+                accent_ink: "#08090a".into(),
+                secondary: "#f2c94c".into(),
+                danger: "#eb5757".into(),
+            },
+            ascii: None,
+            ui: ThemeUiMod::default(),
+            prompts: Vec::new(),
+        },
     ]
 }
 
@@ -916,9 +946,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn studio_black_is_a_near_black_builtin_with_one_accent() {
+        let theme = builtin_themes()
+            .into_iter()
+            .find(|t| t.id == "studio-black")
+            .expect("listed");
+        assert_eq!(theme.name, "Studio Black");
+        assert_eq!(theme.mode, ThemeMode::Dark);
+        assert_eq!(theme.colors.bg, "#08090a");
+        assert_eq!(theme.colors.card, "#161719");
+        assert_eq!(theme.colors.dim, "#62666d");
+        assert_eq!(theme.colors.accent, "#828fff");
+        assert_eq!(theme.ui.tui_status_badge, None);
+        assert!(theme.ascii.is_none());
+    }
+
+    #[test]
     fn builtin_themes_are_all_valid_and_unique() {
         let builtins = builtin_themes();
-        assert_eq!(builtins.len(), 14);
+        assert_eq!(builtins.len(), 15);
         let mut seen = std::collections::HashSet::new();
         for theme in builtins {
             let id = theme.id.clone();
