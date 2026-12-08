@@ -89,24 +89,45 @@ function checkVersions(root, expected = readVersion(root)) {
       });
     }
   }
-  if (!sectionHeading(expected).test(read(root, CHANGELOG))) {
+  const section = sectionBody(read(root, CHANGELOG), sectionHeading(expected));
+  if (section === undefined) {
     problems.push({ file: CHANGELOG, line: 0, message: `no "## [${expected}]" section` });
+  } else if (section.body === "") {
+    const message = `the ${expected} section is empty`;
+    problems.push({ file: CHANGELOG, line: section.line, message });
   }
   return problems;
+}
+
+// The section under the first line matching `heading`: its text up to the next "## [" heading
+// or a `---` line, trimmed, and the heading's line number. Undefined when no line matches.
+function sectionBody(text, heading) {
+  const lines = text.split("\n");
+  const start = lines.findIndex((line) => heading.test(line));
+  if (start === -1) return undefined;
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => line.startsWith("## [") || line.trim() === "---");
+  const body = (end === -1 ? rest : rest.slice(0, end)).join("\n").trim();
+  return { body, line: start + 1 };
 }
 
 // The CHANGELOG with a section for `version`: kept if there is one, else the Unreleased one dated.
 function datedChangelog(text, version, today) {
   if (sectionHeading(version).test(text)) return text;
   const heading = new RegExp(`^${escapeRegex(UNRELEASED)}$`, "m");
-  if (!heading.test(text)) {
+  const unreleased = sectionBody(text, heading);
+  if (unreleased === undefined) {
     throw new Error(`${CHANGELOG}: no "${UNRELEASED}" section to release as ${version}`);
+  }
+  if (unreleased.body === "") {
+    throw new Error(`${CHANGELOG}: the "${UNRELEASED}" section is empty; say what changes in ${version}`);
   }
   return text.replace(heading, `## [${version}] - ${today}`);
 }
 
-// Writes `version` to every place and returns the files it changed. Everything is worked out
-// before the first write, so a refusal changes nothing.
+// Writes `version` to every place and returns the files it changed. Everything is checked and
+// worked out before the first write, so a refusal changes nothing. (The command line then runs
+// cargo for the lockfiles; if that fails, these files are already written.)
 function setVersion(root, version, today) {
   if (!VALID_VERSION.test(version)) {
     throw new Error(`version must be X.Y.Z, such as 1.6.0 (got ${JSON.stringify(version)})`);
@@ -119,7 +140,8 @@ function setVersion(root, version, today) {
   const updated = new Map();
   for (const place of PLACES) {
     const text = updated.get(place.file) ?? read(root, place.file);
-    updated.set(place.file, text.replace(placeRegex(place), `$1${version}$3`));
+    const replaced = text.replace(placeRegex(place), (_, before, _old, after) => before + version + after);
+    updated.set(place.file, replaced);
   }
   updated.set(CHANGELOG, datedChangelog(read(root, CHANGELOG), version, today));
   const changed = [...updated].filter(([file, text]) => text !== read(root, file));
@@ -129,14 +151,10 @@ function setVersion(root, version, today) {
 
 // The body of `version`'s CHANGELOG section: after its heading, before the next one or a `---`.
 function releaseNotes(root, version) {
-  const lines = read(root, CHANGELOG).split("\n");
-  const start = lines.findIndex((line) => sectionHeading(version).test(line));
-  if (start === -1) throw new Error(`${CHANGELOG}: no "## [${version}]" section`);
-  const rest = lines.slice(start + 1);
-  const end = rest.findIndex((line) => line.startsWith("## [") || line.trim() === "---");
-  const notes = (end === -1 ? rest : rest.slice(0, end)).join("\n").trim();
-  if (notes === "") throw new Error(`${CHANGELOG}: the "## [${version}]" section is empty`);
-  return notes;
+  const section = sectionBody(read(root, CHANGELOG), sectionHeading(version));
+  if (section === undefined) throw new Error(`${CHANGELOG}: no "## [${version}]" section`);
+  if (section.body === "") throw new Error(`${CHANGELOG}: the "## [${version}]" section is empty`);
+  return section.body;
 }
 
 function formatProblems(problems) {
@@ -179,6 +197,7 @@ function main(argv) {
     case "set": {
       if (value === undefined) return usage();
       const changed = setVersion(root, value, today());
+      console.log(`wrote ${value} to ${changed.join(", ")}; updating the lockfiles`);
       runCargo(root, ["update", "--workspace", "--offline"]);
       runCargo(root, [
         "update",
@@ -190,7 +209,7 @@ function main(argv) {
       ]);
       const problems = checkVersions(root);
       if (problems.length > 0) throw new Error(formatProblems(problems));
-      console.log(`set ${value} in ${changed.join(", ")}, Cargo.lock and link-check's Cargo.lock`);
+      console.log(`set ${value}, with Cargo.lock and link-check's Cargo.lock`);
       return 0;
     }
     case "notes":

@@ -12,7 +12,7 @@ those six, `SHA256SUMS`, and `recode-provenance.sigstore.json`, the signed build
    the Unreleased section to `## [1.6.0] - <today>`, and updates both `Cargo.lock` files.
 3. Commit (`chore: release v1.6.0`), push to main, and wait for combined-checks.
 4. Tag it: `git tag -a v1.6.0 -m "Recodeing v1.6.0" && git push origin v1.6.0`.
-5. The Release workflow takes about 20 minutes. Until it finishes there is no new release, so
+5. The Release workflow takes about 20 minutes, longer when GitHub is short of Mac runners. Until it finishes there is no new release, so
    `install.sh` keeps installing the previous one. The notes are the CHANGELOG section and the
    install lines; edit them on GitHub to say more.
 6. Copy the four `sha256` lines of `packaging/homebrew/recode.rb` from the release's `SHA256SUMS`,
@@ -29,7 +29,8 @@ Before it publishes anything, a release checks that:
 - the tag is `v` and that version, and the tagged commit is on main;
 - all six builds passed, and each archive matches its `.sha256`.
 
-If any check fails, nothing is published. Re-running the failed jobs carries on from there. A
+If any check fails, nothing is published. Re-running the failed jobs within 7 days carries on
+from there (the built files are kept that long); after that, re-run the whole workflow. A
 draft left by a failed publish step is deleted and made again on the re-run; a published release
 is never replaced.
 
@@ -79,12 +80,12 @@ when the owner adds six Apple secrets to GitHub; the [checklist](#owner-checklis
   it asked before, such as access to the Documents folder.
 - The Mac `recode` in the release is not signed with a Developer ID.
 
-Each Mac job says so in one line: `Mac signing skipped: the Apple signing secrets are not set, so
+The Mac job says so in one line: `Mac signing skipped: the Apple signing secrets are not set, so
 the Mac app is signed ad hoc as before.`
 
 ## The switch
 
-The first step of each Mac job, `Decide Mac signing`, runs `scripts/macos-signing.sh mode`. It
+The first signing step of the Mac job, `Decide Mac signing`, runs `scripts/macos-signing.sh mode`. It
 looks only at which secrets are set, never prints them, and decides:
 
 | Secrets set | What the release does |
@@ -101,7 +102,7 @@ purpose.
 
 ## With all six secrets
 
-On each Mac runner (Apple silicon and Intel builds):
+On the Mac runner, for each of the two Macs (Apple silicon and Intel):
 
 1. **Keychain.** `scripts/macos-ci-keychain.sh create` makes a new keychain in the runner's temp
    folder with a random password, imports the certificate, and writes the notary key to a file
@@ -110,11 +111,11 @@ On each Mac runner (Apple silicon and Intel builds):
    and its hash are masked in the log. The last step of the job deletes the keychain and both key
    files, also when an earlier step failed. The script refuses to run anywhere except a
    GitHub-hosted Mac runner.
-2. **The command.** The upload action only builds `recode` and does not upload it. Then
+2. **The command.** The job builds `recode` for the target. Then
    `scripts/package-macos-cli.sh` signs a copy with the Developer ID, the hardened runtime and a
    secure timestamp (identifier `dev.recodeing.recode`), sends it to Apple's notary service with
    `xcrun notarytool submit --wait`, checks it, and packs it into the usual
-   `recode-<target>.tar.gz` and `.sha256`, which go to the publish job with the other files.
+   `recode-<target>.tar.gz` and `.sha256`, which are checked and published with the other files.
 3. **The app.** `scripts/build-macos-app.sh` signs inside out: first `Contents/MacOS/recode`,
    then the app, which signs the window program (`Contents/MacOS/Recodeing`) with
    `packaging/macos/Recodeing.entitlements`. All with the hardened runtime and a secure
@@ -127,7 +128,7 @@ On each Mac runner (Apple silicon and Intel builds):
    - the signature names `APPLE_TEAM_ID`, a Developer ID Application certificate, the hardened
      runtime and a timestamp.
 
-   Only then does it write the `.sha256`, and both files go to the publish job.
+   Only then does it write the `.sha256`; both files are checked and published with the rest.
 4. **Failures.** Any failed step fails the job, and the steps after it do not run, so nothing
    unsigned or unchecked is uploaded. The release is published only after every build job has
    passed, so a failure leaves no release at all, not one with some files missing. If Apple rejects a submission, the job prints Apple's notary log, which says why. If
@@ -226,11 +227,11 @@ code.
 
 ## What the first signed release shows
 
-- In each Mac job's log: `Mac signing on: ...`, the two notary results, the staple, and the
+- In the Mac job's log: `Mac signing on: ...`, the two notary results, the staple, and the
   Gatekeeper check (`accepted` and `source=Notarized Developer ID`; its `origin=` line, which is
   the certificate's name, is left out of the log).
-- Each Mac job takes longer, by two round trips to Apple's notary service. That is usually a few
-  minutes each; the job gives up after an hour each.
+- The Mac job takes longer, by two round trips to Apple's notary service for each of the two
+  Macs. That is usually a few minutes each; the job gives up after an hour each.
 - The same 12 file names. The Mac archives and their checksums are new bytes, as in any release.
 - On a Mac, after installing: `spctl -a -t exec -vv ~/Applications/Recodeing.app` says `accepted`
   and `source=Notarized Developer ID`. `codesign -dv ~/Applications/Recodeing.app` shows
@@ -284,7 +285,7 @@ code.
   narrow that, the secrets could live in a GitHub Environment that only tags may use, with the
   Mac job naming it (`environment:`). That is not set up here; with it, dry runs would sign ad
   hoc.
-- Provenance is signed in the publish job, over the archives the build jobs handed it. It shows
+- Provenance is signed in the `release` job, over the archives the build jobs handed on. It shows
   which run and commit built them. It does not make the build reproducible: building the same
   commit again gives different bytes (the Mac signatures and the app icon differ every time).
 - Dry runs skip the provenance step, so the first tag after a change to it is that step's first

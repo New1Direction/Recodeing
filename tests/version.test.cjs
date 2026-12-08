@@ -93,6 +93,27 @@ test("check reports a CHANGELOG with no section for the current version", () => 
   assert.equal(problems[0].file, "CHANGELOG.md");
 });
 
+test("check reports a version section with nothing in it", () => {
+  const { root, current } = scratchRepo();
+  editFile(root, "CHANGELOG.md", (text) =>
+    text.replace("### A heading inside the release\n- **Fixed:** the thing.\n", ""),
+  );
+  const problems = version.checkVersions(root);
+  assert.equal(problems.length, 1, JSON.stringify(problems));
+  assert.equal(problems[0].file, "CHANGELOG.md");
+  assert.match(problems[0].message, new RegExp(`${current.replaceAll(".", "\\.")}.*empty`));
+});
+
+test("set refuses an Unreleased section with nothing in it, and writes nothing", () => {
+  const { root } = scratchRepo();
+  editFile(root, "CHANGELOG.md", (text) =>
+    text.replace("- **Next thing:** not released yet.\n", ""),
+  );
+  const before = snapshot(root);
+  assert.throws(() => version.setVersion(root, "9.8.7", "2027-01-02"), /Unreleased.*empty/);
+  assert.deepEqual(snapshot(root), before);
+});
+
 test("set rewrites every place and nothing else, and dates the Unreleased section", () => {
   const { root, current } = scratchRepo();
   const before = snapshot(root);

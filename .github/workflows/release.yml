@@ -8,9 +8,10 @@ name: Release
 #            v<version>, its commit is on main, and CHANGELOG.md has notes for it.
 #   build-*  `recode` for two Macs and two Linux machines, and the Mac app, each with a .sha256,
 #            kept as workflow artifacts. These jobs cannot write to the repository.
-#   publish  checks all 12 files against their .sha256 and writes SHA256SUMS. On a tag, it signs
-#            build provenance for them (Sigstore) and publishes the release with every file at
-#            once, so install.sh never finds a release with files missing.
+#   check-files  checks all 12 files against their .sha256, and writes SHA256SUMS and the notes.
+#   release  on a tag only, and the one job that can write: signs build provenance for those
+#            files (Sigstore) and publishes the release with every file at once, so install.sh
+#            never finds a release with files missing.
 #
 # The Mac app and command are signed with Developer ID and notarized by Apple only when all six
 # Apple secrets are set. Without them they are signed ad hoc. docs/RELEASING.md has the details.
@@ -235,15 +236,13 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish:
+  # Read-only: everything a release needs, checked, without the right to publish it.
+  check-files:
     needs: [plan, build-macos, build-linux]
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     permissions:
-      contents: write # create the release
-      id-token: write # sign the provenance with Sigstore
-      attestations: write # keep the attestation in this repository
-      artifact-metadata: write # record the attested files
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -290,23 +289,44 @@ jobs:
 
           Already installed? Run the same command again.
 
-          `SHA256SUMS` lists every file. To check that a file was built by this repository's release workflow:
+          `SHA256SUMS` lists every archive. To check that a file was built by this repository's release workflow:
 
           ```sh
           gh attestation verify recode-aarch64-apple-darwin.tar.gz --repo @REPO@
           ```
           FOOTER
-          } > "$RUNNER_TEMP/notes.md"
-          cat "$RUNNER_TEMP/notes.md"
+          } > dist/notes.md
+          cat dist/notes.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: dist
+          if-no-files-found: error
+          retention-days: 7
+
+  # Tags only. It runs no code from the repository: it signs and publishes what check-files made.
+  release:
+    needs: [plan, check-files]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # create the release
+      id-token: write # sign the provenance with Sigstore
+      attestations: write # keep the attestation in this repository
+      artifact-metadata: write # record the attested files
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: dist
       - id: attest
-        if: needs.plan.outputs.publish == 'true'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-checksums: dist/SHA256SUMS
       # gh keeps the release a draft until every file is uploaded, then publishes it. A draft
       # left by a failed earlier attempt is deleted first; a published release is never replaced.
       - name: Publish the release
-        if: needs.plan.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           BUNDLE: ${{ steps.attest.outputs.bundle-path }}
@@ -320,6 +340,7 @@ jobs:
               exit 1
               ;;
           esac
+          mv dist/notes.md "$RUNNER_TEMP/notes.md"
           cp "$BUNDLE" dist/recode-provenance.sigstore.json
           gh release create "$GITHUB_REF_NAME" dist/* \
             --repo "$GITHUB_REPOSITORY" \
