@@ -1,8 +1,8 @@
 use crate::common::{Reply, TestServer};
 use recode_core::config::ConnectionKind;
 use recode_core::{
-    Block, CancellationToken, Channel, Effect, Message, ModelRequest, Provider, StopReason,
-    ToolSpec,
+    Block, CancellationToken, Channel, Coded, Effect, LlmError, Message, ModelRequest, Provider,
+    StopReason, ToolSpec,
 };
 use recode_llm::{ConnectionSpec, HttpOptions, OpenAiChatProvider, drain};
 use serde_json::json;
@@ -387,4 +387,141 @@ async fn sse_streams_reasoning_text_tool_calls_and_images() {
         sent["messages"][1]["content"][1]["image_url"]["url"],
         "data:image/png;base64,AAAA"
     );
+}
+
+/// A local server's provider and a request whose text alone is about `tokens` tokens (four
+/// bytes each), with `images` small images after it.
+async fn prompt_check_fixture(
+    replies: Vec<Reply>,
+    tokens: usize,
+    images: usize,
+) -> (TestServer, OpenAiChatProvider, ModelRequest) {
+    use recode_core::ImageSource;
+
+    let server = TestServer::start(replies).await;
+    let provider = OpenAiChatProvider::new(
+        ConnectionSpec::new(
+            "local",
+            ConnectionKind::OpenaiChat,
+            format!("{}/v1", server.url()),
+        ),
+        &HttpOptions::default(),
+    )
+    .unwrap();
+    let mut blocks = vec![Block::text("fix the failing test")];
+    blocks.extend((0..images).map(|_| Block::Image {
+        source: ImageSource::Base64 {
+            media_type: "image/png".into(),
+            data: "AAAA".into(),
+        },
+    }));
+    let request = ModelRequest::simple(
+        "qwen3:8b",
+        Channel::Main,
+        "word ".repeat(tokens * 4 / 5),
+        vec![Message::user_blocks(blocks)],
+    );
+    (server, provider, request)
+}
+
+fn chat_reply(usage: serde_json::Value) -> String {
+    json!({"model":"qwen3:8b", "choices":[{"index":0, "finish_reason":"stop",
+        "message":{"role":"assistant","content":"Done."}}], "usage": usage})
+    .to_string()
+}
+
+fn chat_sse(usage: serde_json::Value) -> Vec<u8> {
+    let usage = json!({"model":"qwen3:8b", "choices":[], "usage": usage});
+    format!(
+        "data: {}\n\ndata: {usage}\n\ndata: [DONE]\n\n",
+        json!({"model":"qwen3:8b", "choices":[{"index":0,
+            "delta":{"role":"assistant","content":"Done."}, "finish_reason":"stop"}]}),
+    )
+    .into_bytes()
+}
+
+#[tokio::test]
+async fn a_server_that_read_only_the_end_of_a_long_request_is_a_context_overflow() {
+    // Ollama with its default 4096-token window keeps the last ~2050 tokens of a longer prompt
+    // and reports only those: the model never saw the system prompt or the task.
+    let usage = json!({"prompt_tokens":2050,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens":5});
+    for reply in [
+        Reply::json(200, &chat_reply(usage.clone())),
+        Reply::sse(&chat_sse(usage.clone()), 64),
+    ] {
+        let (server, provider, request) = prompt_check_fixture(vec![reply], 5_000, 0).await;
+        let error = match provider.stream(request, CancellationToken::new()).await {
+            Ok(events) => drain(events).await.unwrap_err(),
+            Err(error) => error,
+        };
+        let LlmError::ContextOverflow { message } = &error else {
+            panic!("expected a context overflow, got {error:?}");
+        };
+        assert!(message.contains("read only 2050 tokens"), "{message}");
+        assert!(message.contains("OLLAMA_CONTEXT_LENGTH=32768"), "{message}");
+        assert_eq!(error.code(), "context_overflow");
+        assert_eq!(server.hits(), 1, "a cut request is never re-sent");
+    }
+}
+
+#[tokio::test]
+async fn a_server_that_read_the_whole_request_passes_the_check() {
+    for usage in [
+        // Every token counted.
+        json!({"prompt_tokens":4800,"completion_tokens":5}),
+        // Most of the prompt came from the server's cache: still read in full.
+        json!({"prompt_tokens":5100,"prompt_tokens_details":{"cached_tokens":5000},"completion_tokens":5}),
+        // No count, or a zero, is not evidence of a cut.
+        json!({"completion_tokens":5}),
+        json!({"prompt_tokens":0,"completion_tokens":5}),
+    ] {
+        for reply in [
+            Reply::json(200, &chat_reply(usage.clone())),
+            Reply::sse(&chat_sse(usage.clone()), 64),
+        ] {
+            let (_server, provider, request) = prompt_check_fixture(vec![reply], 5_000, 0).await;
+            let events = provider
+                .stream(request, CancellationToken::new())
+                .await
+                .unwrap();
+            let response = drain(events).await;
+            assert!(response.is_ok(), "{usage}: {response:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn short_requests_and_images_are_not_judged() {
+    let usage = json!({"prompt_tokens":300,"completion_tokens":5});
+    // Too short for a rough estimate to mean anything.
+    let (_server, provider, request) =
+        prompt_check_fixture(vec![Reply::json(200, &chat_reply(usage.clone()))], 600, 0).await;
+    let events = provider
+        .stream(request, CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(drain(events).await.is_ok());
+    // A local vision model can spend far fewer tokens on an image than the estimate allows.
+    let (_server, provider, request) =
+        prompt_check_fixture(vec![Reply::json(200, &chat_reply(usage.clone()))], 300, 4).await;
+    let events = provider
+        .stream(request, CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(drain(events).await.is_ok());
+    // An image sent as a `data:` URL is an image too, however long its text.
+    let (_server, provider, mut request) =
+        prompt_check_fixture(vec![Reply::json(200, &chat_reply(usage))], 300, 0).await;
+    request
+        .messages
+        .push(Message::user_blocks(vec![Block::Image {
+            source: recode_core::ImageSource::Url {
+                url: format!("data:image/png;base64,{}", "A".repeat(40_000)),
+            },
+        }]));
+    let events = provider
+        .stream(request, CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(drain(events).await.is_ok());
 }

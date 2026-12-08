@@ -6,6 +6,7 @@ use crate::http::{
 };
 use crate::json::{ToolInput, ToolInputBuffer};
 use crate::sse::{SseFrame, SsePayload};
+use crate::{SUGGESTED_LOCAL_CONTEXT_TOKENS, estimate_text_tokens};
 use bytes::Bytes;
 use futures_util::stream;
 use recode_core::{
@@ -18,6 +19,54 @@ use std::collections::{BTreeMap, HashSet};
 
 const MAX_RESPONSE: usize = 16 * 1024 * 1024;
 const FAMILY: &str = "openai-chat";
+/// Below this estimate a request is too short for a rough token count to show a cut.
+const CUT_CHECK_MIN_TOKENS: u64 = 1_000;
+
+/// Whether `base_url` names a server on this machine: `localhost` or a loopback address.
+fn is_on_this_machine(base_url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(base_url) else {
+        return false;
+    };
+    match url.host() {
+        Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(address)) => address.is_loopback(),
+        Some(url::Host::Ipv6(address)) => address.is_loopback(),
+        None => false,
+    }
+}
+
+/// Fails when the server says it read under two thirds of a request's text. Some local servers
+/// that imitate OpenAI Chat, such as Ollama with its default window of 4,096 tokens, drop the
+/// start of a request that does not fit and answer what is left, with no error: the model never
+/// sees the instructions or the task. `sent` is the text estimate, which can be off by half, or
+/// `None` for a server that is not judged: one that is not on this machine, whose counts may
+/// follow other rules and which reports an overflow as an error.
+fn check_whole_request_read(sent: Option<u64>, usage: &Usage) -> Result<(), LlmError> {
+    let Some(sent) = sent else {
+        return Ok(());
+    };
+    let Some(read) = usage
+        .input
+        .map(|fresh| fresh.saturating_add(usage.cache_read.unwrap_or(0)))
+    else {
+        return Ok(());
+    };
+    // A zero is a server that does not count, not a server that read nothing.
+    if read == 0 || sent < CUT_CHECK_MIN_TOKENS || read.saturating_mul(3) >= sent.saturating_mul(2)
+    {
+        return Ok(());
+    }
+    Err(LlmError::ContextOverflow {
+        message: format!(
+            "the server read only {read} tokens of a request of about {sent}, so the model did not \
+             see part of the conversation, usually the start: the instructions and the task. \
+             Give the server a context window of at least {SUGGESTED_LOCAL_CONTEXT_TOKENS} tokens: \
+             for Ollama, start it with OLLAMA_CONTEXT_LENGTH={SUGGESTED_LOCAL_CONTEXT_TOKENS} or set the \
+             context length in the Ollama app's settings; for LM Studio, raise the model's \
+             context length"
+        ),
+    })
+}
 
 fn unsupported(what: &str) -> LlmError {
     LlmError::Routing(format!(
@@ -462,10 +511,12 @@ struct OpenAiChatDecoder {
     refusal: Option<String>,
     finish_reason: Option<String>,
     usage: Option<Usage>,
+    /// The request's estimated text tokens, for [`check_whole_request_read`].
+    sent_tokens: Option<u64>,
 }
 
 impl OpenAiChatDecoder {
-    fn new(requested_model: impl Into<String>) -> Self {
+    fn new(requested_model: impl Into<String>, sent_tokens: Option<u64>) -> Self {
         Self {
             requested_model: requested_model.into(),
             model: None,
@@ -479,6 +530,7 @@ impl OpenAiChatDecoder {
             refusal: None,
             finish_reason: None,
             usage: None,
+            sent_tokens,
         }
     }
 
@@ -652,6 +704,7 @@ impl OpenAiChatDecoder {
             .clone()
             .unwrap_or_else(|| self.requested_model.clone());
         let usage = self.usage.unwrap_or_default();
+        check_whole_request_read(self.sent_tokens, &usage)?;
         let mut wire = json!({
             "role": "assistant",
             "content": if self.text_for_wire.is_empty() { Value::Null } else { json!(self.text_for_wire) },
@@ -865,6 +918,7 @@ pub(crate) async fn stream(
     }
     set_extra_headers(&mut headers, &spec.headers, &[])?;
     let openrouter_anthropic = is_openrouter_anthropic(&spec.base_url, &request.model);
+    let sent_tokens = is_on_this_machine(&spec.base_url).then(|| estimate_text_tokens(&request));
     let body = serde_json::to_vec(&request_body(&request, openrouter_anthropic)?)
         .map_err(|_| LlmError::Routing("could not encode OpenAI-compatible chat request".into()))?;
     let base = spec.base_url.trim_end_matches('/');
@@ -891,7 +945,7 @@ pub(crate) async fn stream(
     if is_sse {
         return Ok(decode_sse(
             response_body,
-            OpenAiChatDecoder::new(request.model),
+            OpenAiChatDecoder::new(request.model, sent_tokens),
             cancel,
         ));
     }
@@ -900,6 +954,7 @@ pub(crate) async fn stream(
     let value: Value =
         serde_json::from_slice(&raw).map_err(|_| invalid_reply("was not valid JSON"))?;
     let completion = response(value, &request.model)?;
+    check_whole_request_read(sent_tokens, &completion.usage)?;
     let mut events = vec![Ok(StreamEvent::Start {
         model: request.model,
     })];
@@ -949,6 +1004,36 @@ pub(crate) async fn stream(
 mod tests {
     use super::*;
     use recode_core::{Channel, SystemPart};
+
+    #[test]
+    fn only_a_server_on_this_machine_is_judged_for_a_cut_request() {
+        // Hosted services report their own counts (caching, compression) and error on overflow;
+        // the silent cut is a local server's.
+        for url in [
+            "http://localhost:11434/v1",
+            "http://LOCALHOST:11434",
+            "http://127.0.0.1:1234/v1",
+            "http://127.1.2.3:8080/v1",
+            "http://[::1]:8080/v1",
+        ] {
+            assert!(is_on_this_machine(url), "{url}");
+        }
+        for url in [
+            "https://openrouter.ai/api/v1",
+            "https://api.openai.com/v1",
+            "http://192.168.1.5:11434/v1",
+            "http://localhost.example.com/v1",
+            "not a url",
+        ] {
+            assert!(!is_on_this_machine(url), "{url}");
+        }
+        let cut = Usage {
+            input: Some(2_050),
+            ..Usage::default()
+        };
+        assert!(check_whole_request_read(Some(5_000), &cut).is_err());
+        assert!(check_whole_request_read(None, &cut).is_ok());
+    }
 
     #[test]
     fn openrouter_anthropic_preserves_coalesced_cache_control() {

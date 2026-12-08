@@ -132,6 +132,11 @@ pub fn check_tool_calls(completion: &Completion) -> ToolCallCheck {
 /// between a few hundred and five thousand tokens.
 const IMAGE_TOKENS: u64 = 1_500;
 
+/// The smallest context window to give a local model server: room for Recodeing's instructions
+/// and tools (about 5,000 tokens) and a working conversation. Ollama's default can be as small as
+/// 4,096, and a request that does not fit loses its start with no error.
+pub const SUGGESTED_LOCAL_CONTEXT_TOKENS: u64 = 32_768;
+
 /// A rough token count for a request, for use before any reply has reported real usage: the
 /// bytes that will be sent, divided by four.
 ///
@@ -143,6 +148,18 @@ const IMAGE_TOKENS: u64 = 1_500;
 /// This can be off by half in either direction. Use the usage a provider reports as soon as
 /// there is one.
 pub fn estimate_tokens(request: &ModelRequest) -> u64 {
+    let (bytes, images) = counted(request);
+    bytes.div_ceil(4) + images * IMAGE_TOKENS
+}
+
+/// [`estimate_tokens`] without the allowance for images, which a server can count very
+/// differently: what the request's text alone should cost.
+pub(crate) fn estimate_text_tokens(request: &ModelRequest) -> u64 {
+    counted(request).0.div_ceil(4)
+}
+
+/// The bytes [`estimate_tokens`] counts, and the number of images.
+fn counted(request: &ModelRequest) -> (u64, u64) {
     let mut bytes: u64 = 0;
     let mut images: u64 = 0;
     for part in &request.system {
@@ -160,7 +177,7 @@ pub fn estimate_tokens(request: &ModelRequest) -> u64 {
             None => count_blocks(message, &mut bytes, &mut images),
         }
     }
-    bytes.div_ceil(4) + images * IMAGE_TOKENS
+    (bytes, images)
 }
 
 fn json_len(value: &Value) -> u64 {
@@ -172,7 +189,10 @@ fn count_blocks(message: &Message, bytes: &mut u64, images: &mut u64) {
         ImageSource::Base64 { .. } => *images += 1,
         ImageSource::Url { url } => {
             *images += 1;
-            *bytes += url.len() as u64;
+            // A `data:` URL is the image itself, not text the model reads.
+            if !url.starts_with("data:") {
+                *bytes += url.len() as u64;
+            }
         }
     };
     for block in &message.blocks {
