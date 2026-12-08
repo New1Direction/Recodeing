@@ -1,18 +1,17 @@
 //! Ratatui rendering for the status bar, transcript pane, input box, and approval modal.
 
-use crate::chrome::{draw_activity, draw_hints, draw_prompt, draw_top_line, draw_welcome};
+use crate::chrome::{draw_activity, draw_hints, draw_prompt, draw_top_line};
 use crate::palette::Palette;
 use crate::sanitize::{redact_and_sanitize, sanitize_terminal_text};
-use crate::state::{AppState, PaneFocus};
-use crate::transcript::draw_transcript;
+use crate::state::{AppState, ModalPrompt, PaneFocus};
+use crate::transcript::{draw_transcript, wrap_lines};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Padding, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Clear, Padding, Paragraph};
 use recode_core::checklist::{Checklist, ChecklistStatus};
 use recode_core::theme::parse_hex_rgb;
-use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone, Debug)]
 pub(crate) struct ChecklistDisplayRow {
@@ -47,8 +46,15 @@ const ACTIVITY_MIN_HEIGHT: u16 = 10;
 const HINTS_MIN_HEIGHT: u16 = 12;
 const HINTS_MIN_WIDTH: u16 = 40;
 
+/// Below this size the prompt loses its border and label, and the top line carries the gate.
+const COMPACT_BELOW: (u16, u16) = (40, 12);
+
+fn is_compact(area: Rect) -> bool {
+    area.width < COMPACT_BELOW.0 || area.height < COMPACT_BELOW.1
+}
+
 pub(crate) fn compute_layout(area: Rect, state: &AppState) -> LayoutGeometry {
-    let compact = area.height < 12 || area.width < 40;
+    let compact = is_compact(area);
     let input_height = if area.height < 6 {
         1
     } else if compact {
@@ -103,10 +109,9 @@ pub(crate) fn compute_layout(area: Rect, state: &AppState) -> LayoutGeometry {
     let input = rows.next().unwrap_or(right_area);
     let hints = show_hints.then(|| rows.next()).flatten();
 
-    let modal = state
-        .modal
-        .as_ref()
-        .and_then(|modal| modal_rect(area, modal));
+    let modal = state.modal.as_ref().and_then(|modal| {
+        modal_layout(area, modal, &Palette::from_theme(&state.theme)).map(|(rect, _)| rect)
+    });
 
     let mut checklist_inner = None;
     let mut checklist_display_rows = Vec::new();
@@ -194,7 +199,7 @@ pub fn draw(frame: &mut Frame<'_>, state: &AppState) {
         return;
     }
 
-    let compact = area.height < 12 || area.width < 40;
+    let compact = is_compact(area);
     let geom = compute_layout(area, state);
     let p = Palette::from_theme(&state.theme);
 
@@ -202,15 +207,11 @@ pub fn draw(frame: &mut Frame<'_>, state: &AppState) {
         Block::default().style(Style::default().bg(p.bg).fg(p.text)),
         area,
     );
-    draw_top_line(frame, geom.status, state, &p);
+    draw_top_line(frame, geom.status, state, &p, compact);
     if geom.checklist.is_some() {
         draw_checklist_pane(frame, &geom, state);
     }
-    if state.has_conversation() {
-        draw_transcript(frame, geom.transcript, state, &p);
-    } else {
-        draw_welcome(frame, geom.transcript, state, &p);
-    }
+    draw_transcript(frame, geom.transcript, state, &p);
     if let Some(hint_area) = geom.slash_hint {
         let slash_matches = state.matching_slash_commands();
         draw_slash_hint_bar(frame, hint_area, &slash_matches, state);
@@ -444,57 +445,126 @@ const MODAL_MIN_SCREEN: (u16, u16) = (12, 6);
 /// Borders and padding around the popup's text: two rows, four columns.
 const MODAL_FRAME_ROWS: usize = 2;
 const MODAL_FRAME_COLS: u16 = 4;
+const MODAL_KEYS: &str = "Enter confirm │ ↑↓ select │ Esc deny";
 
-/// The popup, centred and only as tall as its question: title, detail, a gap, the options, a gap
-/// and the keys, wrapped to its width. `None` when the screen is too small for one.
-fn modal_rect(area: Rect, modal: &crate::state::ModalPrompt) -> Option<Rect> {
+/// The popup's rows, wrapped to `text_width` and fitted into `max_rows`. When they do not fit,
+/// the detail gives way first, so the title, every option and the keys always show.
+fn modal_lines(
+    modal: &ModalPrompt,
+    p: &Palette,
+    text_width: u16,
+    max_rows: usize,
+) -> Vec<Line<'static>> {
+    let question = &modal.question;
+    let title = wrap_lines(
+        vec![Line::from(Span::styled(
+            redact_and_sanitize(&question.title),
+            Style::default()
+                .fg(p.secondary)
+                .add_modifier(Modifier::BOLD),
+        ))],
+        text_width,
+    );
+    let detail = question
+        .detail
+        .as_deref()
+        .map(|detail| {
+            let rows = redact_and_sanitize(detail)
+                .lines()
+                .map(|line| Line::from(Span::styled(line.to_owned(), Style::default().fg(p.text))))
+                .collect();
+            wrap_lines(rows, text_width)
+        })
+        .unwrap_or_default();
+    let options = wrap_lines(
+        question
+            .options
+            .iter()
+            .enumerate()
+            .map(|(idx, option)| {
+                let selected = idx == modal.selected;
+                let marker = if selected { "> " } else { "  " };
+                let style = if selected {
+                    Style::default()
+                        .fg(p.accent_ink)
+                        .bg(p.accent)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(p.text)
+                };
+                Line::from(Span::styled(
+                    format!("{marker}{}. {}", idx + 1, redact_and_sanitize(option)),
+                    style,
+                ))
+            })
+            .collect(),
+        text_width,
+    );
+    let keys = wrap_lines(
+        vec![Line::from(Span::styled(
+            MODAL_KEYS,
+            Style::default().fg(p.muted),
+        ))],
+        text_width,
+    );
+
+    // Two blank rows: one after the detail, one before the keys.
+    let fixed = title.len() + options.len() + keys.len() + 2;
+    let detail_room = max_rows.saturating_sub(fixed);
+    let mut lines = title;
+    if detail.len() > detail_room {
+        lines.extend(detail.into_iter().take(detail_room.saturating_sub(1)));
+        if detail_room > 0 {
+            lines.push(Line::from(Span::styled("…", Style::default().fg(p.muted))));
+        }
+    } else {
+        lines.extend(detail);
+    }
+    lines.push(Line::default());
+    lines.extend(options);
+    lines.push(Line::default());
+    lines.extend(keys);
+    lines
+}
+
+/// The popup, centred and only as tall as its wrapped rows, with those rows. `None` when the
+/// screen is too small for one.
+fn modal_layout(
+    area: Rect,
+    modal: &ModalPrompt,
+    p: &Palette,
+) -> Option<(Rect, Vec<Line<'static>>)> {
     if area.width < MODAL_MIN_SCREEN.0 || area.height < MODAL_MIN_SCREEN.1 {
         return None;
     }
     let width = area.width.saturating_sub(4).clamp(10, MODAL_MAX_WIDTH);
-    let text_width = usize::from(width.saturating_sub(MODAL_FRAME_COLS)).max(1);
-    let rows = |text: &str| -> usize {
-        text.lines()
-            .map(|line| line.width().div_ceil(text_width).max(1))
-            .sum::<usize>()
-            .max(1)
-    };
-    let question = &modal.question;
-    let content = rows(&question.title)
-        + question.detail.as_deref().map_or(0, rows)
-        + 1
-        + question
-            .options
-            .iter()
-            .map(|option| rows(&format!("> 0. {option}")))
-            .sum::<usize>()
-        + 2;
     let tallest = area
         .height
         .saturating_sub(2)
         .clamp(MODAL_MIN_HEIGHT, MODAL_MAX_HEIGHT);
-    let height = u16::try_from(content + MODAL_FRAME_ROWS)
+    let lines = modal_lines(
+        modal,
+        p,
+        width.saturating_sub(MODAL_FRAME_COLS).max(1),
+        usize::from(tallest).saturating_sub(MODAL_FRAME_ROWS),
+    );
+    let height = u16::try_from(lines.len() + MODAL_FRAME_ROWS)
         .unwrap_or(u16::MAX)
         .clamp(MODAL_MIN_HEIGHT, tallest);
-    Some(Rect {
+    let rect = Rect {
         x: area.x + area.width.saturating_sub(width) / 2,
         y: area.y + area.height.saturating_sub(height) / 2,
         width,
         height,
-    })
+    };
+    Some((rect, lines))
 }
 
-fn draw_modal(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    modal: &crate::state::ModalPrompt,
-    state: &AppState,
-) {
-    let Some(popup) = modal_rect(area, modal) else {
+fn draw_modal(frame: &mut Frame<'_>, area: Rect, modal: &ModalPrompt, state: &AppState) {
+    let p = Palette::from_theme(&state.theme);
+    let Some((popup, lines)) = modal_layout(area, modal, &p) else {
         return;
     };
-
-    let p = Palette::from_theme(&state.theme);
 
     frame.render_widget(Clear, popup);
     let block = Block::default()
@@ -514,45 +584,7 @@ fn draw_modal(
     if inner.width == 0 || inner.height == 0 {
         return;
     }
-
-    let mut lines = Vec::new();
-    lines.push(Line::from(Span::styled(
-        redact_and_sanitize(&modal.question.title),
-        Style::default()
-            .fg(p.secondary)
-            .add_modifier(Modifier::BOLD),
-    )));
-    if let Some(detail) = &modal.question.detail {
-        let max_detail_lines = usize::from(inner.height.saturating_sub(5)).max(1);
-        for dline in redact_and_sanitize(detail).lines().take(max_detail_lines) {
-            lines.push(Line::from(Span::raw(dline.to_owned())));
-        }
-    }
-    lines.push(Line::from(""));
-    for (idx, option) in modal.question.options.iter().enumerate() {
-        let selected = idx == modal.selected;
-        let marker = if selected { "> " } else { "  " };
-        let style = if selected {
-            Style::default()
-                .fg(p.accent_ink)
-                .bg(p.accent)
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(p.text)
-        };
-        lines.push(Line::from(Span::styled(
-            format!("{marker}{}. {}", idx + 1, redact_and_sanitize(option)),
-            style,
-        )));
-    }
-    lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(
-        "Enter confirm │ ↑↓ select │ Esc deny",
-        Style::default().fg(p.muted),
-    )));
-
-    let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
-    frame.render_widget(paragraph, inner);
+    frame.render_widget(Paragraph::new(lines), inner);
 }
 
 fn draw_slash_hint_bar(

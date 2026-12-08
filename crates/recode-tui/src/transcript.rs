@@ -2,6 +2,7 @@
 //! messages, marks for thinking, tools and notices, light markdown for replies, and a scrollbar
 //! when it overflows.
 
+use crate::chrome::welcome_header;
 use crate::markdown::markdown_lines;
 use crate::palette::Palette;
 use crate::sanitize::sanitize_terminal_text;
@@ -23,8 +24,6 @@ const THINKING_TITLE: &str = "◆ Thinking";
 const TOOL_MARK: &str = "● ";
 const OUTPUT_MARK: &str = "  ⎿ ";
 const OUTPUT_CONTINUATION: &str = "    ";
-/// A tool's output shows at most this many lines; the rest is counted.
-const MAX_OUTPUT_LINES: usize = 12;
 
 /// Every row of the conversation, before wrapping.
 pub(crate) fn transcript_lines(state: &AppState, p: &Palette) -> Vec<Line<'static>> {
@@ -129,13 +128,14 @@ fn push_tool(
     lines.push(Line::from(spans));
 }
 
-/// A tool's output under its name, cut to [`MAX_OUTPUT_LINES`] with the rest counted.
+/// A tool's output under its name, every line of it: the transcript scrolls, and the end of a
+/// shell command's output is usually the part that matters.
 fn push_output(lines: &mut Vec<Line<'static>>, text: &str, p: &Palette) {
+    let text = text.trim_end_matches('\n');
     if text.is_empty() {
         return;
     }
-    let total = text.split('\n').count();
-    for (idx, part) in text.split('\n').take(MAX_OUTPUT_LINES).enumerate() {
+    for (idx, part) in text.split('\n').enumerate() {
         let mark = if idx == 0 {
             OUTPUT_MARK
         } else {
@@ -145,15 +145,6 @@ fn push_output(lines: &mut Vec<Line<'static>>, text: &str, p: &Palette) {
             Span::styled(mark, Style::default().fg(p.dim)),
             Span::styled(part.to_owned(), Style::default().fg(p.muted)),
         ]));
-    }
-    if total > MAX_OUTPUT_LINES {
-        lines.push(Line::from(Span::styled(
-            format!(
-                "{OUTPUT_CONTINUATION}… {} more lines",
-                total - MAX_OUTPUT_LINES
-            ),
-            Style::default().fg(p.dim),
-        )));
     }
 }
 
@@ -253,7 +244,13 @@ pub(crate) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &AppStat
     if inner.width == 0 || inner.height == 0 {
         return;
     }
-    let rows = wrap_lines(transcript_lines(state, p), inner.width);
+    let mut lines = if state.has_conversation() {
+        Vec::new()
+    } else {
+        welcome_header(state, p, inner.width, inner.height)
+    };
+    lines.extend(transcript_lines(state, p));
+    let rows = wrap_lines(lines, inner.width);
     let total = rows.len();
     let max_scroll = total.saturating_sub(usize::from(inner.height));
     let scroll = max_scroll.saturating_sub(usize::from(state.scroll_from_bottom));

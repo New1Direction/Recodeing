@@ -3,7 +3,7 @@
 
 use crate::palette::Palette;
 use crate::sanitize::{redact_and_sanitize, sanitize_terminal_text};
-use crate::state::{AppState, EntryKind, PaneFocus, StatusInfo};
+use crate::state::{AppState, PaneFocus, StatusInfo};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -64,14 +64,36 @@ fn session_summary(status: &StatusInfo) -> String {
     )
 }
 
-/// The label on the prompt box's bottom border. An open booth network is always named.
-pub(crate) fn prompt_label(status: &StatusInfo) -> String {
-    let mut label = session_summary(status);
+/// The model name keeps at least this many cells before the label drops it.
+const MIN_MODEL_CELLS: usize = 6;
+
+/// `gate x`, plus `· net y` when the booth network is open: what must stay on screen.
+pub(crate) fn safety_label(status: &StatusInfo) -> String {
+    let mut label = format!("gate {}", sanitize_terminal_text(&status.gate_mode));
     if let Some(network) = &status.network {
         label.push_str(" · net ");
         label.push_str(&sanitize_terminal_text(network));
     }
     label
+}
+
+/// The label on the prompt box's bottom border, within `max` cells. The gate and an open booth
+/// network are never cut while anything else is left to give way: first the model name
+/// shortens, then the model and mode go.
+pub(crate) fn prompt_label(status: &StatusInfo, max: usize) -> String {
+    let safety = safety_label(status);
+    let model = sanitize_terminal_text(&status.model);
+    let mode = mode_label(&status.mode);
+    let full = format!("{model} · {mode} · {safety}");
+    if full.width() <= max {
+        return full;
+    }
+    let after_model = format!(" · {mode} · {safety}");
+    let model_room = max.saturating_sub(after_model.width());
+    if model_room >= MIN_MODEL_CELLS {
+        return format!("{}{after_model}", keep_head(&model, model_room));
+    }
+    keep_head(&safety, max)
 }
 
 /// The end of `text` within `max` cells; a cut is marked with a leading `…`.
@@ -129,17 +151,34 @@ fn right_part(area: Rect, width: usize) -> Rect {
 
 /// `recode`, the theme badge and the project on the left; the context size on the right when
 /// both halves of it are known.
-pub(crate) fn draw_top_line(frame: &mut Frame<'_>, area: Rect, state: &AppState, p: &Palette) {
+/// On a small screen the prompt has no label, so the top line carries the gate and an open
+/// network instead, before the context size.
+pub(crate) fn draw_top_line(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &AppState,
+    p: &Palette,
+    compact: bool,
+) {
     if area.width == 0 || area.height == 0 {
         return;
     }
     let status = &state.status;
-    let right = match (status.context_used, status.context_window) {
-        (Some(used), Some(window)) => {
-            format!("{} / {} ", compact_tokens(used), compact_tokens(window))
+    let mut right = String::new();
+    if compact {
+        right.push_str(&safety_label(status));
+        right.push(' ');
+    }
+    if let (Some(used), Some(window)) = (status.context_used, status.context_window) {
+        if compact {
+            right.push_str("· ");
         }
-        _ => String::new(),
-    };
+        right.push_str(&format!(
+            "{} / {} ",
+            compact_tokens(used),
+            compact_tokens(window)
+        ));
+    }
 
     let wordmark = " recode ";
     let mut used = wordmark.width();
@@ -175,15 +214,16 @@ pub(crate) fn draw_top_line(frame: &mut Frame<'_>, area: Rect, state: &AppState,
     }
 }
 
-/// What the screen shows before the first message: who is answering, under which rules, how
-/// to start, and the startup notices.
-pub(crate) fn welcome_lines(
+/// What the conversation area starts with before the first message: who is answering, under
+/// which rules, and how to start. The notices follow it as ordinary transcript lines, so the
+/// whole card scrolls like the conversation does.
+pub(crate) fn welcome_header(
     state: &AppState,
     p: &Palette,
     width: u16,
     height: u16,
 ) -> Vec<Line<'static>> {
-    let mut lines = Vec::new();
+    let mut lines = vec![Line::default()];
     if height >= ART_MIN_HEIGHT
         && width >= ART_MIN_WIDTH
         && let Some(ascii) = &state.theme.ascii
@@ -235,34 +275,7 @@ pub(crate) fn welcome_lines(
     lines.push(Line::from(Span::styled(tips, Style::default().fg(p.dim))));
     lines.push(Line::default());
 
-    for entry in &state.entries {
-        if let EntryKind::Notice { is_error } = entry.kind {
-            let (mark, color) = if is_error {
-                ("✗ ", p.danger)
-            } else {
-                ("· ", p.muted)
-            };
-            for part in entry.text.split('\n') {
-                lines.push(Line::from(vec![
-                    Span::styled(mark, Style::default().fg(color)),
-                    Span::styled(sanitize_terminal_text(part), Style::default().fg(color)),
-                ]));
-            }
-        }
-    }
     lines
-}
-
-/// The welcome card, drawn where the conversation will be.
-pub(crate) fn draw_welcome(frame: &mut Frame<'_>, area: Rect, state: &AppState, p: &Palette) {
-    let inner = Block::default()
-        .padding(Padding::new(2, 1, 1, 0))
-        .inner(area);
-    if inner.width == 0 || inner.height == 0 {
-        return;
-    }
-    let lines = welcome_lines(state, p, inner.width, inner.height);
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 }
 
 /// While a turn runs: a spinner and the time taken on the left, output tokens and how to stop on
@@ -325,7 +338,7 @@ pub(crate) fn draw_prompt(
     } else {
         // Two corners, two spaces around the label and one rule cell before the corner.
         let room = usize::from(area.width).saturating_sub(5);
-        let label = keep_head(&prompt_label(&state.status), room);
+        let label = prompt_label(&state.status, room);
         let block = Block::bordered()
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(p.dim))

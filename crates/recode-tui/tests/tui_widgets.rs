@@ -499,3 +499,89 @@ fn the_approval_popup_is_only_as_tall_as_its_question() {
         buffer_text(&terminal)
     );
 }
+
+#[test]
+fn a_short_terminal_still_shows_the_gate_and_an_open_network() {
+    let mut status = default_status();
+    status.network = Some("allow".into());
+    let mut state = AppState::new(status, Vec::new());
+    state.submit_text("hi".into());
+    for (width, height) in [(80, 11), (30, 10)] {
+        let text = buffer_text(&render(&state, width, height));
+        assert!(text.contains("gate free"), "{width}x{height}:\n{text}");
+        assert!(text.contains("net allow"), "{width}x{height}:\n{text}");
+    }
+}
+
+#[test]
+fn a_long_model_name_is_cut_before_the_gate_or_the_network() {
+    let mut status = default_status();
+    status.model = "openrouter/anthropic/claude-sonnet-5-5-long-variant".into();
+    status.network = Some("allow".into());
+    let state = AppState::new(status, Vec::new());
+    let text = buffer_text(&render(&state, 45, 30));
+    assert!(text.contains("gate free"), "{text}");
+    assert!(text.contains("net allow"), "{text}");
+}
+
+#[test]
+fn notices_before_the_first_message_scroll_into_view() {
+    let mut state = AppState::new(default_status(), vec!["[saved conversation: tk_01]".into()]);
+    for idx in 0..40 {
+        state.push_notice(&format!("note {idx}"), false);
+    }
+    let text = buffer_text(&render(&state, 80, 24));
+    assert!(text.contains("note 39"), "{text}");
+}
+
+#[test]
+fn shell_output_shows_its_last_line_and_no_trailing_blank_row() {
+    let mut state = AppState::new(default_status(), Vec::new());
+    state.submit_text("x".into());
+    let output: String = (1..=20).map(|idx| format!("line {idx}\n")).collect();
+    state.push_shell_output("seq 20", &output, true);
+    state.push_notice("after", false);
+    let terminal = render(&state, 100, 40);
+    let last = rows_containing(&terminal, "line 20");
+    assert_eq!(last.len(), 1, "{}", buffer_text(&terminal));
+    assert!(
+        row(&terminal, last[0] + 1).contains("· after"),
+        "{}",
+        buffer_text(&terminal)
+    );
+}
+
+fn open_long_question(state: &mut AppState, detail: String) {
+    state.open_modal(Question {
+        kind: QuestionKind::Permission,
+        title: "Run this command?".into(),
+        detail: Some(detail),
+        options: vec!["allow once".into(), "always allow".into(), "deny".into()],
+        allow_other: false,
+    });
+}
+
+#[test]
+fn a_popup_with_long_words_keeps_every_option_and_the_keys() {
+    let mut state = AppState::new(default_status(), Vec::new());
+    let detail = ["a", "b", "c", "d"].map(|ch| ch.repeat(40)).join(" ");
+    open_long_question(&mut state, detail);
+    let text = buffer_text(&render(&state, 100, 30));
+    for needle in ["allow once", "always allow", "3. deny", "Esc deny"] {
+        assert!(text.contains(needle), "{needle} missing:\n{text}");
+    }
+}
+
+#[test]
+fn a_popup_with_a_long_detail_keeps_every_option_and_the_keys() {
+    let mut state = AppState::new(default_status(), Vec::new());
+    let detail = (0..60)
+        .map(|idx| format!("line {idx}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    open_long_question(&mut state, detail);
+    let text = buffer_text(&render(&state, 100, 30));
+    for needle in ["allow once", "always allow", "3. deny", "Esc deny"] {
+        assert!(text.contains(needle), "{needle} missing:\n{text}");
+    }
+}
