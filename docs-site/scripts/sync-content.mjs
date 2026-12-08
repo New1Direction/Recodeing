@@ -25,6 +25,7 @@ const pages = [
   ['MCP_GUIDE.md', 'mcp-guide', 'Connect tools with MCP', 'Review, start, and use a selected MCP server.'],
   ['ACP.md', 'acp', 'ACP agent (Zed & T3 Code)', 'Run Recodeing as an ACP coding agent inside compatible editors.'],
   ['CLAUDE_AGENT.md', 'claude-agent', 'Use a Claude plan', 'Connect Recodeing through an existing Claude Code subscription.'],
+  ['GEMINI_AGENT.md', 'gemini-agent', 'Use a Gemini plan', 'Connect Recodeing through your local Gemini CLI Google sign-in.'],
   ['CHATGPT_PLAN.md', 'chatgpt-plan', 'Use a ChatGPT plan', 'Sign in with a ChatGPT account instead of pasting an OpenAI API key.'],
   ['MATERIALS.md', 'materials', 'Looks and materials', 'Customize presets, glass surfaces, button styles, and hover effects.'],
   ['WALLPAPERS.md', 'wallpapers', 'Live wallpapers', 'Configure or author any of the 24 live dashboard wallpapers.'],
@@ -89,7 +90,15 @@ for (const [file, slug, title, description] of pages) {
   // GitHub renders Mermaid fences itself. Use the matching accessible SVG in
   // the Fumadocs site, where fenced Mermaid otherwise appears as source text.
   if (file === 'OVERVIEW.md') {
-    body = body.replace(/```mermaid\n[\s\S]*?```/, '![A task moves from two read-only investigators to a builder, an optional check, a reviewer, and your decision.](/assets/swarm-flow.svg)');
+    body = body
+      .replace(
+        /```mermaid\nflowchart LR\n[\s\S]*?```/,
+        '![1-click Opus 5.5 + Gemini 4 Neon orchestration, sandbox gate execution, and automatic Second Ear diff audit.](/assets/sota-orchestration.svg)',
+      )
+      .replace(
+        /```mermaid\nflowchart TD\n\s+task\["Your coding task"\][\s\S]*?```/,
+        '![A task moves from two read-only investigators to a builder, an optional check, a reviewer, and your decision.](/assets/swarm-flow.svg)',
+      );
   }
   const frontmatter = `---\ntitle: ${JSON.stringify(title)}\ndescription: ${JSON.stringify(description)}\n---\n\n`;
   const docContent = frontmatter + body;

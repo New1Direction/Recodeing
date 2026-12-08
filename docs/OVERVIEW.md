@@ -1,6 +1,6 @@
 # Recodeing and its swarm
 
-Recodeing **`v1.0.0`** brings a local-first AI coding assistant, **Interactive Multi-Agent Swarms (`/swarm`)**, isolated **CLI Swarm Proposals (`--swarm`)**, persistent **Bots**, **Pressings**, and a sandboxed terminal + Mac desktop app to your machine. You can inspect every diff, check receipt, and worker branch before deciding what lands.
+Recodeing **`v1.4.0`** brings a local-first AI coding assistant, **1-click SOTA Cross-Model Orchestration (Opus 5.5 + Gemini 4 Neon)** with automatic **`Second Ear` diff reviews**, **Interactive Multi-Agent Swarms (`/swarm`)**, isolated **CLI Swarm Proposals (`--swarm`)**, persistent **Bots**, **Pressings**, and a sandboxed terminal + Mac desktop app to your machine. You can inspect every diff, check receipt, and worker branch before deciding what lands.
 
 ![The original project branches into a frozen investigation copy and a builder's work copy; an optional check uses a further copy.](assets/copy-boundaries.svg)
 
@@ -12,7 +12,20 @@ Recodeing offers two complementary ways to organize multi-agent work:
 - **Interactive Swarms (`/swarm` in the Dashboard & Mac app):** A Coordinator dynamically spawns specialist workers onto shared or isolated Git worktrees (`share`/`branch`), coordinates via a public `@mention` board and reactive wakeups, streams tool progress live over SSE into a Flow & Mentions Graph, and lets you diff and merge finished branches in one click.
 - **CLI Swarm Proposals (`--swarm`):** A deterministic pipeline where two read-only investigators inspect code and tests in parallel, a builder edits a separate copy, an optional check runs in an OS sandbox or VM, and a reviewer examines the proposal before you apply it.
 
-Recodeing coordinates work on your machine and lets you bring any supported model provider (Anthropic, OpenAI, Gemini, OpenRouter, local OpenAI-compatible servers, ChatGPT plan, or Claude Code). A model request sends the conversation and relevant project context to the provider you choose. Using Rust, C, and C++ keeps local tooling fast and predictable; it does not by itself make the underlying model smarter. See [`RESULTS_V2.md`](../RESULTS_V2.md) for measured trial data and caveats.
+Recodeing coordinates work on your machine and lets you bring any supported model provider (Anthropic, OpenAI, Gemini, OpenRouter, local OpenAI-compatible servers, ChatGPT plan, Claude plan via Claude Code, or Gemini plan via Gemini CLI). A model request sends the conversation and relevant project context to the provider you choose. Using Rust, C, and C++ keeps local tooling fast and predictable; it does not by itself make the underlying model smarter. See [`RESULTS_V2.md`](../RESULTS_V2.md) for measured trial data and caveats.
+
+## Cross-model SOTA orchestration (`v1.4`)
+
+```mermaid
+flowchart LR
+    pick["Composer / CLI (`--pair opus+neon`)"] --> lead["Lead Model (Opus 5.5 or Gemini 4 Neon)"]
+    lead --> tools["Gate + OS Sandbox Tools & Checks"]
+    tools --> ear{"Second Ear Diff Audit (`Channel::Ear`)"}
+    ear -- "READY" --> receipt["Verified Turn Receipt"]
+    ear -- "CHANGES REQUIRED (once)" --> lead
+```
+
+When you select **Opus 5.5 + Gemini 4 Neon** (or reverse) from the composer, `/pair`, or `--pair`, Recodeing configures Lead, Helper, Escalation, and automatic cross-model `Second Ear` diff review (`RECODE_SECOND_EAR=1` whenever Lead and Helper span different providers). Plans drafted on one model also offer an **`Execute on <partner>`** button right on the approval bar.
 
 ## How the local swarm works
 

@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="660" viewBox="0 0 1600 660" role="img" aria-labelledby="title description">
+  <title id="title">Recodeing Benchmarks and Release Footprint (v1.0 to v1.4)</title>
+  <desc id="description">Summary chart of V2 62-task benchmark results (1,521 Sonnet trials), APFS copy-on-write sandbox staging speed, and v1.0 to v1.4 binary and JavaScript footprint reductions.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#0a1b29"/><stop offset="1" stop-color="#06111d"/></linearGradient>
+    <linearGradient id="panel" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#1b3540"/><stop offset="1" stop-color="#0f232d"/></linearGradient>
+  </defs>
+
+  <rect width="1600" height="660" rx="22" fill="url(#bg)"/>
+  <circle cx="1420" cy="580" r="240" fill="none" stroke="#1d4650" stroke-width="1" opacity=".45"/>
+  <path d="M48 118H1552M48 584H1552" stroke="#28404a"/>
+
+  <text x="50" y="56" fill="#8fe4d9" font-family="Arial,sans-serif" font-size="16" font-weight="700" letter-spacing="3">RECODEING / BENCHMARKS &amp; RUNTIME FOOTPRINT</text>
+  <text x="50" y="96" fill="#f5f1e7" font-family="Arial,sans-serif" font-size="26" font-weight="600">Measured 62-task V2 suite (1,521 Sonnet trials) and v1.0 → v1.4 runtime efficiency.</text>
+
+  <g font-family="Arial,sans-serif">
+    <!-- Card 1: 30-Task Regression Floor -->
+    <rect x="48" y="142" width="730" height="202" rx="16" fill="url(#panel)" stroke="#5c8c91" stroke-width="1.4"/>
+    <text x="74" y="176" fill="#8fe4d9" font-size="14" font-weight="700" letter-spacing="1.8">30-TASK REGRESSION FLOOR (SONNET · TOKENS USED)</text>
+    <text x="74" y="202" fill="#e9b977" font-size="18" font-weight="700">100.0% pass rate with 44% fewer tokens than Claude Code</text>
+
+    <text x="74" y="242" fill="#fffaf0" font-size="15" font-weight="700">Recodeing baseline (100%)</text>
+    <rect x="310" y="226" width="232" height="22" rx="6" fill="#8fe4d9"/>
+    <text x="556" y="242" fill="#aeece3" font-size="15" font-weight="700">52.8k tokens · 22.26s</text>
+
+    <text x="74" y="280" fill="#c4d8d7" font-size="15">claude_code (100%)</text>
+    <rect x="310" y="264" width="418" height="22" rx="6" fill="#4b707a"/>
+    <text x="322" y="280" fill="#e6f0f0" font-size="13" font-weight="700">95.1k tokens · 22.90s</text>
+
+    <text x="74" y="318" fill="#9fb7b7" font-size="15">codex_cli (76.71%*)</text>
+    <rect x="310" y="302" width="320" height="22" rx="6" fill="#354c54"/>
+    <text x="642" y="318" fill="#9fb7b7" font-size="14">*0/24 hook caveat</text>
+
+    <!-- Card 2: 32-Task Hard Suite -->
+    <rect x="818" y="142" width="734" height="202" rx="16" fill="url(#panel)" stroke="#5c8c91" stroke-width="1.4"/>
+    <text x="844" y="176" fill="#8fe4d9" font-size="14" font-weight="700" letter-spacing="1.8">32-TASK HARD SUITE (SONNET · PASS RATE)</text>
+    <text x="844" y="202" fill="#e9b977" font-size="18" font-weight="700">59.87% pass rate · 0 / 1,521 turn-cap hits (--max-requests 60)</text>
+
+    <text x="844" y="248" fill="#fffaf0" font-size="15" font-weight="700">Recodeing p2_dryrun</text>
+    <rect x="1040" y="232" width="245" height="24" rx="6" fill="#8fe4d9"/>
+    <text x="1298" y="249" fill="#aeece3" font-size="15" font-weight="700">59.87% (pass^5 43.75%)</text>
+
+    <text x="844" y="294" fill="#c4d8d7" font-size="15">claude_code</text>
+    <rect x="1040" y="278" width="235" height="24" rx="6" fill="#4b707a"/>
+    <text x="1288" y="295" fill="#c4d8d7" font-size="15">57.59% (pass^5 43.75%)</text>
+
+    <text x="844" y="328" fill="#9fb7b7" font-size="13">p2_dryrun on 30-task regression floor: 97.97%</text>
+
+    <!-- Card 3: VM Sandbox Staging Speed -->
+    <rect x="48" y="366" width="730" height="196" rx="16" fill="url(#panel)" stroke="#5c8c91" stroke-width="1.4"/>
+    <text x="74" y="400" fill="#8fe4d9" font-size="14" font-weight="700" letter-spacing="1.8">SANDBOX STAGING SPEED (57K-FILE NODE REPO)</text>
+    <text x="74" y="426" fill="#e9b977" font-size="18" font-weight="700">2.70× faster workspace staging via APFS clonefile Copy-on-Write</text>
+
+    <text x="74" y="472" fill="#fffaf0" font-size="15" font-weight="700">Recodeing APFS CoW</text>
+    <rect x="310" y="456" width="155" height="24" rx="6" fill="#8fe4d9"/>
+    <text x="478" y="473" fill="#aeece3" font-size="15" font-weight="700">12.32 s · O(1) CoW</text>
+
+    <text x="74" y="516" fill="#c4d8d7" font-size="15">Standard cp -R</text>
+    <rect x="310" y="500" width="418" height="24" rx="6" fill="#4b707a"/>
+    <text x="324" y="517" fill="#e6f0f0" font-size="14" font-weight="700">33.30 s (full byte copy)</text>
+
+    <!-- Card 4: v1.0 -> v1.4 Engineering Footprint -->
+    <rect x="818" y="366" width="734" height="196" rx="16" fill="url(#panel)" stroke="#5c8c91" stroke-width="1.4"/>
+    <text x="844" y="400" fill="#8fe4d9" font-size="14" font-weight="700" letter-spacing="1.8">RELEASE BINARY &amp; DASHBOARD FOOTPRINT (v1.0 → v1.4)</text>
+    <text x="844" y="426" fill="#e9b977" font-size="18" font-weight="700">-45% release binary size · -57% first-load dashboard JS</text>
+
+    <text x="844" y="468" fill="#c4d8d7" font-size="15">v1.0 release binary</text>
+    <rect x="1060" y="452" width="380" height="22" rx="6" fill="#4b707a"/>
+    <text x="1454" y="468" fill="#c4d8d7" font-size="15">67.5 MB</text>
+
+    <text x="844" y="506" fill="#fffaf0" font-size="15" font-weight="700">v1.4 release binary</text>
+    <rect x="1060" y="490" width="208" height="22" rx="6" fill="#8fe4d9"/>
+    <text x="1282" y="506" fill="#aeece3" font-size="15" font-weight="700">37 MB (opt-level="s", thin LTO)</text>
+
+    <text x="844" y="544" fill="#9fb7b7" font-size="13">Includes built-in Browser OS, Swarms, TUI, and claude-agent + gemini-agent bridges</text>
+  </g>
+
+  <text x="50" y="622" fill="#b6cbc9" font-family="Arial,sans-serif" font-size="16">V2 trial numbers are from 2 Dec 2026 before grader alignment PRs #88/#91 and Codex runner fix #85; see RESULTS_V2.md for full 95% CIs and caveats.</text>
+</svg>

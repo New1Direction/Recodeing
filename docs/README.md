@@ -1,6 +1,6 @@
 # Recodeing documentation
 
-**Start with the idea, try it safely, then go as deep as you need.** Recodeing **`v1.0.0`** pairs a local coding agent (terminal, Mac app, browser dashboard, ACP editor agent) with **Interactive Multi-Agent Swarms**, OS-sandboxed command execution, verified turn receipts, Bots, Pressings, and durable workspaces.
+**Start with the idea, try it safely, then go as deep as you need.** Recodeing **`v1.4.0`** pairs a local coding agent (terminal, Mac app, browser dashboard, ACP editor agent) with **1-click Opus 5.5 + Gemini 4 Neon orchestration**, **Interactive Multi-Agent Swarms**, OS-sandboxed command execution, verified turn receipts, Bots, Pressings, and durable workspaces.
 
 ![A task moves from parallel scouts to a builder, an optional check, a reviewer, and your decision.](assets/orb-workflow.svg)
 
@@ -9,7 +9,7 @@
 ### Start Here
 | I want to… | Start here |
 | --- | --- |
-| See what shipped in v1.0 | [v1.0 Release Notes](V1_RELEASE.md) · [Changelog](../CHANGELOG.md) |
+| See what's new in v1.4 & v1.0 | [Changelog (`v1.4.0`)](../CHANGELOG.md) · [v1.0 Release Notes](V1_RELEASE.md) |
 | Try it in five minutes, then say what broke | [Try it](TRY_IT.md) |
 | Build it and run an offline demo | [Getting started](GETTING_STARTED.md) |
 | Understand Recodeing in plain English | [Recodeing, explained](EXPLAINED.md) |
@@ -24,8 +24,9 @@
 | Use durable workspaces and goals | [Workspace guide](IMORB.md) |
 | Connect tools from another program or service | [MCP guide](MCP_GUIDE.md) |
 | Use Recodeing as the agent inside Zed or T3 Code | [ACP agent](ACP.md) |
-| Use a Claude plan instead of an API key | [Use a Claude plan](CLAUDE_AGENT.md) |
-| Use a ChatGPT plan instead of an API key | [Use a ChatGPT plan](CHATGPT_PLAN.md) |
+| Use a Claude plan instead of an API key | [Use a Claude plan (`claude-agent`)](CLAUDE_AGENT.md) |
+| Use a Gemini plan instead of an API key | [Use a Gemini plan (`gemini-agent`)](GEMINI_AGENT.md) |
+| Use a ChatGPT plan instead of an API key | [Use a ChatGPT plan (`chatgpt`)](CHATGPT_PLAN.md) |
 
 ### App & Customization
 | I want to… | Start here |

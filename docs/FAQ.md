@@ -2,7 +2,7 @@
 
 ## What is Recodeing?
 
-Recodeing (`v1.0.0`) is a local-first coding agent with a terminal UI (`recode`), native Mac desktop app (`Recodeing.app`), loopback browser dashboard, Interactive Multi-Agent Swarms (`/swarm`), CLI swarm proposals (`--swarm`), Bots, Pressings, and durable workspaces.
+Recodeing (`v1.4.0`) is a local-first coding agent with a terminal UI (`recode`), native Mac desktop app (`Recodeing.app`), loopback browser dashboard, 1-click **Opus 5.5 + Gemini 4 Neon** orchestration (`--pair`), Interactive Multi-Agent Swarms (`/swarm`), CLI swarm proposals (`--swarm`), **Claude / Gemini / ChatGPT** plan bridges, Bots, Pressings, and durable workspaces.
 
 ## What is the difference between `/swarm` and `--swarm`?
 

@@ -17,6 +17,9 @@
 | `recodeing-hero.png` | Original AI-generated editorial artwork made for the documentation. It is conceptual, not an architecture diagram. |
 | `swarm-flow.svg` | Editable diagram of the swarm's investigation, build, optional check, review, and handoff. |
 | `copy-boundaries.svg` | Editable diagram of the original project, base, work, and optional check copies. |
+| `sota-orchestration.svg` | Diagram of Recodeing v1.4 1-click Opus 5.5 + Gemini 4 Neon orchestration, sandbox gate, and automatic `Second Ear` diff review. |
+| `auth-and-providers.svg` | Diagram of all supported subscription plans (`claude-agent`, `gemini-agent`, `chatgpt`), API keys, and local servers converging into one runtime. |
+| `release-and-benchmarks.svg` | Visual chart of 62-task V2 suite efficiency (`1,521` Sonnet trials), APFS CoW staging speed, and `v1.0 → v1.4` binary/JS footprint. |
 
 The AI-generated artwork illustrates an idea; it is not a screenshot or evidence of capabilities.
 `looks.jpg`, `appearance.jpg` and `pressings.jpg` were taken in the Mac app's engine (WebKit) at

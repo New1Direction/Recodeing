@@ -10,7 +10,7 @@
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue?style=flat-square)](LICENSE-MIT)
 [![V2 Evals](https://img.shields.io/badge/V2%20Evals-1%2C521%20Trials-blueviolet?style=flat-square)](RESULTS_V2.md)
 
-[Install](#install) · [What's in v1.0](#whats-in-v10) · [Quickstart](#quickstart) · [Tour](#a-tour-of-the-app) · [Swarms](#swarms) · [Benchmarks](#benchmarks) · [Docs](#documentation)
+[Install](#install) · [What's New in v1.4](#whats-new-in-v14) · [SOTA Orchestration](#sota-orchestration-opus-55--gemini-4-neon) · [Providers](#providers--subscriptions) · [Quickstart](#quickstart) · [Tour](#a-tour-of-the-app) · [Swarms](#swarms) · [Benchmarks](#benchmarks) · [Docs](#documentation)
 
 <br/>
 
@@ -22,31 +22,62 @@
 
 ---
 
-## What's in v1.0
+## What's New in v1.4
 
-Recodeing **`v1.0.0`** pairs a fast local agent runtime with **Interactive Multi-Agent Swarms**, OS-sandboxed tool execution, verified turn receipts, and a unified Mac desktop app, terminal UI, and local browser dashboard. See [the v1.0 release notes](docs/V1_RELEASE.md) and [CHANGELOG.md](CHANGELOG.md).
+Recodeing **`v1.4.0`** brings together a local-first agent runtime, **1-click cross-model SOTA orchestration (Opus 5.5 + Gemini 4 Neon)**, all three major subscription bridges (**Claude plan**, **Gemini plan**, and **ChatGPT plan**), **Interactive Multi-Agent Swarms**, automatic **`Second Ear` diff audits**, and OS-sandboxed tool execution across Mac, Linux, TUI, and browser. See [CHANGELOG.md](CHANGELOG.md) and [the v1.0 baseline release notes](docs/V1_RELEASE.md).
 
 | Area | What you get |
 | --- | --- |
-| **Models & Auth** | Claude, OpenAI, Gemini, OpenRouter, or any local OpenAI-compatible server (Ollama, LM Studio). Sign in with a ChatGPT plan or use a Claude plan through Claude Code. |
-| **Interactive Swarms** | Run `/swarm <goal>` (or open **Swarms**) to coordinate parallel agents with a live `@mention` board, isolated Git worktrees, SSE tool streaming, visual Captures, Inspector diff/merge, and an animated Flow & Mentions Graph ([Swarm guide](docs/SWARM_GUIDE.md)). |
-| **Sandbox & Receipts** | Commands run in Seatbelt (macOS) or kernel confinement (Linux) by default (`--booth required`). `--gate dev` blocks `.ssh`, `.aws`, and `.env*` reads; `--no-push` blocks `git push`; `--verify-before-done` and per-turn receipts check edits before completion. |
-| **Surfaces Everywhere** | Native Mac app (**Recodeing.app**), terminal UI (**`recode`**), loopback browser dashboard (`recode dashboard`), zero-install [Browser OS](https://new1direction.github.io/Recodeing/app/), ACP editor integration (`recode acp`), VS Code & Neovim launchers, and hot-reloadable Live UI. |
-| **Bots, Pressings & Looks** | Persistent project Bots ([Bots guide](docs/BOTS.md)), versioned agent-published pages in **Pressings** ([Pressings guide](docs/PRESSINGS.md)), inline/code-block copy in chat, 12 Looks, and 24 live wallpapers. |
-| **Memory, Vault & Telemetry** | Local Markdown memory searched by `/recall`, **Trace Vault** redacted `.zip` dataset exports (`/vault`), `recode top` live spend and cache telemetry, and built-in `recode update` / `recode update --check`. |
+| **SOTA Orchestration** | 1-click **Opus 5.5 + Gemini 4 Neon** and **Gemini 4 Neon + Opus 5.5** from the composer (`Smart ▾` popover or Model switcher), `--pair opus+neon\|neon+opus`, Plan → **`Execute on <partner>`** handoffs, and automatic **`Second Ear`** diff reviews ([orchestration flow](#sota-orchestration-opus-55--gemini-4-neon)). |
+| **Models & Subscriptions** | Connect existing subscriptions with zero API keys (**Claude plan `claude-agent`**, **Gemini plan `gemini-agent`**, **ChatGPT plan `chatgpt`**) or API keys / local servers (Anthropic, OpenAI, Gemini, OpenRouter, Ollama, LM Studio). |
+| **Interactive Swarms** | Run `/swarm <goal>` (or open **Swarms**) for cross-provider Coordinator + worker teams with a live `@mention` board, isolated Git worktrees, live `--partial-messages` streaming, **Verify & Merge** checks, visual Captures, and an animated Flow & Mentions Graph ([Swarm guide](docs/SWARM_GUIDE.md)). |
+| **Skills, Sandbox & Receipts** | 7 on-demand portable `.agents/skills/*/SKILL.md` engineering skills, OS Seatbelt / Linux confinement (`--booth required`), `--gate dev`, `--no-push`, `--verify-before-done`, and verified per-turn receipts. |
+| **Surfaces Everywhere** | Native Mac app (**Recodeing.app**), terminal UI (**`recode`**), loopback browser dashboard (`recode dashboard`), zero-install [Browser OS](https://new1direction.github.io/Recodeing/app/), ACP editor integration (`recode acp`), and VS Code & Neovim launchers. |
+| **Memory, Vault & Telemetry** | Local Markdown memory (`/recall`), **Trace Vault** redacted `.zip` dataset exports (`/vault`), `recode top` spend/cache telemetry, Bots, Pressings, 12 Looks, 24 live wallpapers, and SHA-256 verified `recode update`. |
 
 <details>
 <summary><strong>Full feature overview</strong></summary>
 
-- **Any model.** Claude, OpenAI, Gemini, OpenRouter, or a local OpenAI-compatible server. You can also sign in with a ChatGPT plan, or use a Claude plan through Claude Code.
-- **Runs on your machine.** Your history, memory, and published pages live on your own computer. Conversations are never thrown away. Each reply is written to plain Markdown that `/recall` searches and that you can sync between machines. Exportable archives (**Trace Vault**) pack your redacted work into dataset `.zip` files, now or on a schedule you turn on.
-- **A real sandbox (`--booth`) and file permissions (`--gate`).** By default, commands run inside the OS sandbox (Seatbelt on macOS, confinement on Linux), which limits writes and network. If it cannot start, the command does not run and the error names `--booth off`. `--gate dev` refuses reads of `.ssh`, `.aws`, and `.env*`, and `--no-push` blocks `git push`. `--full-auto` turns all three on.
-- **Shows its work.** Edits to Python, JavaScript, and Rust files get a syntax or build check as they land. With `--verify-before-done`, an agent that tries to finish with edits and no passing check is sent back once. Every finished turn gets a receipt saying whether a check ran and passed.
-- **Work side by side & Swarms.** Run tasks in separate git worktrees, split the window into chat plus Swarms, files, a browser, or a terminal, or launch **Interactive Swarms** (`/swarm`) or isolated **CLI Swarm Proposals** (`--swarm`).
-- **Published pages (Pressings) & Bots.** Agents publish pages for you with every version kept (`recode press mcp`), and persistent **Bots** monitor projects and queue verified PRs for review.
-- **Telemetry & zero-analytics updates.** `recode top` tracks live spend and prompt cache hit rates, while `recode update` upgrades both the CLI and `Recodeing.app` via SHA-256 verified archives. Interactive sessions perform at most one cached daily bare `HEAD` check (`RECODE_NO_UPDATE_CHECK=1` to disable) and zero analytics telemetry.
+- **Any model, any subscription.** Connect **Claude plan** (`claude auth login`), **Gemini plan** (`gemini` Google login), or **ChatGPT plan** (OAuth sign-in), or paste API keys into your `0600` lockbox or point at Ollama / LM Studio. CLI plan bridges isolate built-in CLI tools and strip API keys so billing always stays on the plan you selected.
+- **Cross-model SOTA by default.** Pair **Claude Opus 5.5** and **Gemini 4 Neon** (with native `XHIGH` thinking, 1M context, and fallback escalation) using one click in the composer, `/pair` in chat or TUI, or `recode --pair opus+neon` on the CLI. When Lead and Helper differ, **`Second Ear`** automatically audits modified diffs after edits before finishing.
+- **Runs on your machine.** Your history, memory, and published pages live locally. Replies index to plain Markdown for `/recall`, and **Trace Vault** exports scrubbed preference-pair `.zip` archives on demand or on schedule.
+- **A real sandbox (`--booth`) and file permissions (`--gate`).** Commands run inside the OS sandbox (Seatbelt on macOS, confinement on Linux). `--gate dev` blocks `.ssh`, `.aws`, and `.env*` reads, `--no-push` blocks `git push`, and `--full-auto` turns all three on.
+- **Shows its work.** Edits to Python, JavaScript, and Rust files get a syntax or build check as they land. With `--verify-before-done`, an agent that tries to finish with edits and no passing check is sent back once.
+- **Work side by side & Swarms.** Split the window into chat plus Swarms, files, a browser, Bots, Pressings, or a terminal, or launch isolated **CLI Swarm Proposals** (`--swarm`).
+- **Lean footprint & zero analytics.** Release binary trimmed from `67.5 MB` to `37 MB` (`-45%`), lazy wallpaper loading (`-57%` first-load dashboard JS), SHA-256 verified `recode update`, and zero analytics telemetry (`RECODE_NO_UPDATE_CHECK=1` to disable daily release version check).
 
 </details>
+
+---
+
+## SOTA Orchestration (Opus 5.5 + Gemini 4 Neon)
+
+![Diagram showing 1-click Opus 5.5 + Gemini 4 Neon composer selection, Lead and Partner execution through the Recodeing sandbox gate, Plan-to-Execute handoff, and automatic Second Ear diff audit.](docs/assets/sota-orchestration.svg)
+
+Use two frontier models together so one builds, the partner executes helpers/escalation, and edits never ship without an adversarial check:
+
+- **In the composer:** Open the `Smart ▾` Orchestrator menu or the bottom **Model switcher** dropdown (`SOTA Orchestration`) and click **Opus 5.5 + Gemini 4 Neon** or **Gemini 4 Neon + Opus 5.5**. If an account isn't connected yet, Recodeing opens **Models** directly with guided setup.
+- **Plan → Execute cross-handoff:** Draft a plan on Opus 5.5 (or Neon), then click **`Execute on <partner>`** right on the approval bar — keeping the original planner as **`Second Ear`** reviewer.
+- **From CLI or TUI:**
+  ```sh
+  recode --pair opus+neon          # Terminal UI with Lead + Helper + Second Ear wired automatically
+  recode open --pair neon+opus     # Desktop app with Gemini 4 Neon leading and Opus 5.5 backing up
+  ```
+  `--pair` automatically uses your connected **Claude plan (`claude-agent`)** or **Gemini plan (`gemini-agent`)** whenever API keys aren't set. Run `/pair` inside dashboard chat or TUI anytime.
+
+---
+
+## Providers & Subscriptions
+
+![Diagram showing Claude plan, Gemini plan, ChatGPT plan, direct cloud API keys, and local Ollama/LM Studio servers feeding into Recodeing's unified Provider layer, gate, sandbox, and UI surfaces.](docs/assets/auth-and-providers.svg)
+
+| Account Type | Connection | How to Connect | Guide |
+| --- | --- | --- | --- |
+| **Claude plan** | `claude-agent` | Sign in with `claude auth login` → **Models → Connect Claude Code** | [CLAUDE_AGENT.md](docs/CLAUDE_AGENT.md) |
+| **Gemini plan** | `gemini-agent` | Sign in with `gemini` (**Login with Google**) → **Models → Connect Gemini CLI** | [GEMINI_AGENT.md](docs/GEMINI_AGENT.md) |
+| **ChatGPT plan** | `chatgpt` | **Models → Continue with ChatGPT** (official OAuth sign-in) | [CHATGPT_PLAN.md](docs/CHATGPT_PLAN.md) |
+| **Cloud API Keys** | `anthropic`, `gemini`, `openai`, `openrouter` | `recode setup` or **Models** (`0600` local lockbox / env vars) | [TRY_IT.md](docs/TRY_IT.md) |
+| **Local Servers** | `local` | Ollama (`11434`), LM Studio (`1234`), or `RECODE_LOCAL_CHAT_URL` | [TRY_IT.md](docs/TRY_IT.md) |
 
 ---
 
@@ -108,10 +139,10 @@ The Mac app is built with `scripts/build-macos-app.sh`; see [the Mac app](docs/D
 ## Quickstart
 
 ```sh
-recode setup     # connect a provider or detect local models (Ollama / LM Studio)
-recode open      # open the Recodeing desktop app (or `recode open --project .`)
-recode           # or start the terminal UI in the current project
-recode --doctor  # check versions, credentials, and sandbox readiness
+recode setup               # connect API keys, subscription CLIs, or detect Ollama/LM Studio
+recode open                # open the Recodeing desktop app (or `recode open --pair opus+neon`)
+recode --pair opus+neon    # or launch terminal UI with Opus 5.5 + Gemini 4 Neon + Second Ear
+recode --doctor            # check versions, credentials, CLI plans, and sandbox readiness
 ```
 
 Want to look around with no API key first? Run `recode desktop --demo` (or `recode dashboard --demo`), or try the zero-install [Browser OS](https://new1direction.github.io/Recodeing/app/). See [Try it in five minutes](docs/TRY_IT.md).
@@ -122,7 +153,11 @@ The Mac app opens the same demo until you pick a project with **File › Open Pr
 <summary><strong>Power-user CLI recipes</strong></summary>
 
 ```sh
-# A safe daily driver: OS sandbox, dev command list, secrets unreadable, no git push
+# Connect your Gemini plan or Claude plan with zero API keys
+recode --provider gemini-agent --gate dev --booth required
+recode --provider claude-agent --model opus --gate dev --booth required
+
+# Safe daily driver: OS sandbox, dev command list, secrets unreadable, no git push
 recode --provider anthropic --model claude-sonnet-5-5 --gate dev --booth required --no-push
 
 # Faster: a fast model for small steps, and checks before the agent says it is done
@@ -180,7 +215,9 @@ The dashboard runs on `127.0.0.1` only. The Mac app shows the same interface in 
 
 | Command | What it does |
 | --- | --- |
-| `/swarm [goal]` | Open **Swarms** side-by-side or launch a multi-agent Swarm with a goal |
+| `/pair [opus+neon\|neon+opus]` · `/sota` | Activate **Opus 5.5 + Gemini 4 Neon** (or reverse) with Helpers, Escalation & `Second Ear` (`/pair` also works in TUI) |
+| `/catch-up` · `/brief` | Summarize recent commits, modified files, and diffs with the `catch-up` / `pr-brief` skills |
+| `/swarm [goal]` | Open **Swarms** side-by-side or launch a cross-provider multi-agent Swarm |
 | `/split [target\|off\|swap]` | Split the window side-by-side (`swarms`, `files`, `field`, `bots`, `pressings`, etc.) |
 | `/vault [now\|all\|on\|off]` | Open **Trace Vault**, bundle a redacted `.zip` now, or toggle scheduled exports |
 | `/recall [query]` | Search past conversations, with links back to the exact turn |
@@ -254,6 +291,8 @@ Starting a durable goal requires an explicit `--confirm-spend`. See the [workspa
 
 ## Benchmarks
 
+![Visual summary chart of Recodeing's 62-task V2 benchmark efficiency (100% on regression floor with 44% fewer tokens, 59.87% on hard suite), 2.70x APFS CoW staging speed, and v1.0 to v1.4 binary/JS footprint reduction.](docs/assets/release-and-benchmarks.svg)
+
 Evaluated on the frozen **62-task V2 suite** (`30` regression floor + `32` hard long-horizon / 50k-file / rollback / truncated-search tasks, `1,521` interleaved Sonnet trials with paired bootstrap 95% CIs) alongside external CLI baselines. Full methodology, confidence intervals, and caveats live in [`RESULTS_V2.md`](RESULTS_V2.md) and [`RESULTS.md`](RESULTS.md).
 
 | Benchmark / Metric | Recodeing | External CLI Reference | Notes |
@@ -272,7 +311,8 @@ These runs are from 2 December 2026, before the graders were checked against ref
 
 | Category | Guides |
 | --- | --- |
-| **Start Here** | [**v1.0 Release Notes**](docs/V1_RELEASE.md) · [**Changelog**](CHANGELOG.md) · [**Try it in 5 Minutes**](docs/TRY_IT.md) · [**Getting Started**](docs/GETTING_STARTED.md) · [**Explained**](docs/EXPLAINED.md) · [**FAQ**](docs/FAQ.md) |
+| **Start Here** | [**Changelog (v1.4.0)**](CHANGELOG.md) · [**v1.0 Notes**](docs/V1_RELEASE.md) · [**Try it in 5 Minutes**](docs/TRY_IT.md) · [**Getting Started**](docs/GETTING_STARTED.md) · [**Explained**](docs/EXPLAINED.md) · [**FAQ**](docs/FAQ.md) |
+| **Subscriptions & Plans** | [**Use a Claude plan (`claude-agent`)**](docs/CLAUDE_AGENT.md) · [**Use a Gemini plan (`gemini-agent`)**](docs/GEMINI_AGENT.md) · [**Use a ChatGPT plan**](docs/CHATGPT_PLAN.md) |
 | **Multi-Agent & Workflows** | [**Swarm Guide (`/swarm` & `--swarm`)**](docs/SWARM_GUIDE.md) · [**Bots**](docs/BOTS.md) · [**Workspace Goals**](docs/IMORB.md) · [**MCP Guide**](docs/MCP_GUIDE.md) · [**ACP Editors**](docs/ACP.md) |
 | **App & Customization** | [**Dashboard & Mac App**](docs/DASHBOARD.md) · [**Pressings**](docs/PRESSINGS.md) · [**Looks & Materials**](docs/MATERIALS.md) · [**Wallpapers**](docs/WALLPAPERS.md) · [**Themes & Mods**](docs/THEMES_AND_MODS.md) |
 | **Operations & Benchmarks** | [**Safety & Boundaries**](docs/SAFETY.md) · [**Monitor & Worktrees (`recode top`)**](docs/MONITOR.md) · [**Harness Hygiene**](docs/HARNESS.md) · [**Memory & Trace Vault**](docs/MEMORY_AND_VAULT.md) · [**Uphill & Climb**](docs/UPHILL.md) · [**Benchmarks (V2)**](RESULTS_V2.md) |
