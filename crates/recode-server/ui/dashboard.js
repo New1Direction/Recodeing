@@ -141,6 +141,8 @@ const ui = Object.fromEntries(
     "orch-models-apply",
     "pair-opus-neon",
     "pair-neon-opus",
+    "orch-pair-opus-neon",
+    "orch-pair-neon-opus",
     "providers-list",
     "custom-model-form",
     "custom-model-provider",
@@ -725,6 +727,7 @@ let ready = false;
 let authChecked = false;
 let sessionMode = "unknown";
 let activeOrchestrator = "smart";
+let activeFrontierPair = null;
 let activeEffort = "medium";
 globalThis.__recodeSessionPrefs = { mode: activeOrchestrator, effort: activeEffort };
 let pendingEditor = null;
@@ -2420,6 +2423,22 @@ const PROVIDER_NAMES = {
   local: "Local server",
 };
 
+function optionsSupportFrontierPair(options) {
+  const list = Array.isArray(options) ? options : [];
+  const hasOpus = list.some(
+    (m) =>
+      (m.provider === "anthropic" && m.model === "claude-opus-5-5") ||
+      (m.provider === "claude-agent" && (m.model === "opus" || m.model === "claude-opus-5-5")) ||
+      String(m.model || "").includes("opus-5-5"),
+  );
+  const hasNeon = list.some(
+    (m) =>
+      ((m.provider === "gemini" || m.provider === "gemini-agent") && m.model === "gemini-4-neon") ||
+      String(m.model || "").includes("gemini-4-neon"),
+  );
+  return hasOpus && hasNeon;
+}
+
 function syncModelSwitcher(provider, model, options) {
   if (!ui["model-switcher"] || !ui["model-select"]) return;
   if (sessionMode !== "live" || !Array.isArray(options) || options.length === 0) {
@@ -2428,6 +2447,20 @@ function syncModelSwitcher(provider, model, options) {
   }
   availableModels = options;
   ui["model-select"].replaceChildren();
+  if (optionsSupportFrontierPair(options)) {
+    const pairGroup = document.createElement("optgroup");
+    pairGroup.label = "SOTA Orchestration";
+    for (const [val, label] of [
+      ["pair::opus-neon", "Opus 5.5 + Gemini 4 Neon"],
+      ["pair::neon-opus", "Gemini 4 Neon + Opus 5.5"],
+    ]) {
+      const opt = document.createElement("option");
+      opt.value = val;
+      opt.textContent = label;
+      pairGroup.append(opt);
+    }
+    ui["model-select"].append(pairGroup);
+  }
   let matchedIndex = 0;
   const groups = new Map();
   options.forEach((opt, idx) => {
@@ -2448,7 +2481,11 @@ function syncModelSwitcher(provider, model, options) {
     groups.get(opt.provider).append(el);
   });
   // Grouping reorders the options, so select by value, not by position.
-  ui["model-select"].value = String(matchedIndex);
+  if (activeFrontierPair && optionsSupportFrontierPair(options)) {
+    ui["model-select"].value = `pair::${activeFrontierPair}`;
+  } else {
+    ui["model-select"].value = String(matchedIndex);
+  }
   ui["model-switcher"].hidden = false;
 }
 
@@ -4065,6 +4102,14 @@ ui["pair-opus-neon"]?.addEventListener("click", () => {
 ui["pair-neon-opus"]?.addEventListener("click", () => {
   pendingAction = applyFrontierPairing("neon-opus");
 });
+ui["orch-pair-opus-neon"]?.addEventListener("click", () => {
+  closeOrchestratorMenu();
+  pendingAction = applyFrontierPairing("opus-neon", { openModelsOnMissing: true });
+});
+ui["orch-pair-neon-opus"]?.addEventListener("click", () => {
+  closeOrchestratorMenu();
+  pendingAction = applyFrontierPairing("neon-opus", { openModelsOnMissing: true });
+});
 globalThis.RecodeModelsPanel?.init({
   list: ui["providers-list"],
   apiHeaders,
@@ -4154,9 +4199,20 @@ ui["custom-model-form"]?.addEventListener("submit", (event) => {
   pendingAction = manageCustomModel("add", provider, model);
 });
 ui["model-select"]?.addEventListener("change", () => {
-  const idx = Number(ui["model-select"].value);
+  const rawVal = ui["model-select"].value;
+  if (rawVal === "pair::opus-neon" || rawVal === "pair::neon-opus") {
+    const dir = rawVal.slice("pair::".length);
+    pendingAction = applyFrontierPairing(dir, { openModelsOnMissing: true });
+    return;
+  }
+  const idx = Number(rawVal);
   const chosen = availableModels[idx];
   if (chosen) {
+    activeFrontierPair = null;
+    ui["orch-pair-opus-neon"]?.classList.remove("active");
+    ui["orch-pair-opus-neon"]?.setAttribute("aria-checked", "false");
+    ui["orch-pair-neon-opus"]?.classList.remove("active");
+    ui["orch-pair-neon-opus"]?.setAttribute("aria-checked", "false");
     pendingAction = switchModel(chosen.provider, chosen.model);
   }
 });
@@ -4591,8 +4647,13 @@ function renderProvidersModal(data) {
   const neonOpusActive =
     isNeon(data.orchestrator_provider, data.orchestrator_model) &&
     isOpus(data.subagent_provider, data.subagent_model);
+  activeFrontierPair = opusNeonActive ? "opus-neon" : neonOpusActive ? "neon-opus" : null;
   ui["pair-opus-neon"]?.classList.toggle("is-active", opusNeonActive);
   ui["pair-neon-opus"]?.classList.toggle("is-active", neonOpusActive);
+  ui["orch-pair-opus-neon"]?.classList.toggle("active", opusNeonActive);
+  ui["orch-pair-opus-neon"]?.setAttribute("aria-checked", opusNeonActive ? "true" : "false");
+  ui["orch-pair-neon-opus"]?.classList.toggle("active", neonOpusActive);
+  ui["orch-pair-neon-opus"]?.setAttribute("aria-checked", neonOpusActive ? "true" : "false");
 
   globalThis.RecodeModelsPanel?.render(data.providers, {
     chatgptModelsError: data.chatgpt_models_error,
@@ -4819,12 +4880,15 @@ function findFrontierPairingChoices(models) {
   return { opus, neon };
 }
 
-async function applyFrontierPairing(direction) {
+async function applyFrontierPairing(direction, opts = {}) {
   if (!providersState) {
     await loadProviders(false);
   }
   const { opus, neon } = findFrontierPairingChoices(providersState?.models);
   if (!opus || !neon) {
+    if (opts.openModelsOnMissing) {
+      openModelsModal();
+    }
     const missing = [];
     if (!opus) missing.push("Claude (or Claude plan)");
     if (!neon) missing.push("Gemini (or Gemini plan)");
@@ -4838,6 +4902,8 @@ async function applyFrontierPairing(direction) {
 
   const lead = direction === "neon-opus" ? neon : opus;
   const partner = direction === "neon-opus" ? opus : neon;
+  const pairTitle =
+    direction === "neon-opus" ? "Gemini 4 Neon + Opus 5.5" : "Opus 5.5 + Gemini 4 Neon";
 
   try {
     setModelsFeedback(`Activating ${lead.model} + ${partner.model}…`);
@@ -4890,14 +4956,14 @@ async function applyFrontierPairing(direction) {
       syncModelSwitcher(lead.provider, lead.model, merged);
     }
     if (ui.model) {
-      ui.model.textContent = safe(`${lead.provider} / ${lead.model}`);
+      ui.model.textContent = safe(pairTitle);
     }
     if (sessionMode === "live") {
       ended = false;
       finishing = false;
       active = false;
       firstSent = false;
-      setStatus("Ready", `Using ${lead.model} + ${partner.model}`);
+      setStatus("Ready", `Using ${pairTitle}`);
       controls();
     }
     setModelsFeedback(

@@ -1392,6 +1392,8 @@ del.diff-del {
   bottom: 52px;
   z-index: 30;
   width: min(336px, calc(100vw - 44px));
+  max-height: min(76vh, 580px);
+  overflow-y: auto;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -1401,6 +1403,12 @@ del.diff-del {
   gap: 4px;
 }
 
+.orch-menu-divider {
+  height: 1px;
+  background: var(--border-soft);
+  margin: 4px 4px;
+}
+
 .orch-menu-title {
   font-size: 11px;
   font-weight: 600;
@@ -1408,7 +1416,8 @@ del.diff-del {
   padding: 4px 8px 6px;
 }
 
-.orch-choice {
+.orch-choice,
+.orch-pair-choice {
   width: 100%;
   text-align: left;
   border: 1px solid transparent;
@@ -1418,11 +1427,13 @@ del.diff-del {
   padding: 8px 10px;
 }
 
-.orch-choice:hover {
+.orch-choice:hover,
+.orch-pair-choice:hover {
   background: var(--surface-hover);
 }
 
-.orch-choice.active {
+.orch-choice.active,
+.orch-pair-choice.active {
   background: var(--mint-soft);
   border-color: var(--mint-border);
 }
@@ -1439,7 +1450,8 @@ del.diff-del {
   color: var(--text);
 }
 
-.orch-choice.active .orch-choice-head strong {
+.orch-choice.active .orch-choice-head strong,
+.orch-pair-choice.active .orch-choice-head strong {
   color: var(--mint);
 }
 
@@ -1452,7 +1464,8 @@ del.diff-del {
   padding: 1px 7px;
 }
 
-.orch-choice p {
+.orch-choice p,
+.orch-pair-choice p {
   margin: 3px 0 0;
   font-size: 11.5px;
   color: var(--muted);
