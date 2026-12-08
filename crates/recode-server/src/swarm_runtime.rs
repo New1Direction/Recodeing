@@ -2283,6 +2283,23 @@ impl SwarmManager {
             }
         }
 
+        let main_status = Command::new("git")
+            .args(["status", "--porcelain"])
+            .current_dir(&project)
+            .stdout(Stdio::piped())
+            .output()
+            .await
+            .map_err(|e| format!("git status (main workspace): {e}"))?;
+        let main_dirty = !String::from_utf8_lossy(&main_status.stdout)
+            .trim()
+            .is_empty();
+        let merge_in_progress = project.join(".git/MERGE_HEAD").exists();
+        if main_dirty || merge_in_progress {
+            return Err(format!(
+                "Your main workspace has uncommitted changes or an unfinished merge. Commit, stash, or checkpoint them before merging `{branch}`."
+            ));
+        }
+
         let status = Command::new("git")
             .args(["status", "--porcelain"])
             .current_dir(wt_path)
@@ -2324,8 +2341,38 @@ impl SwarmManager {
         let stdout = String::from_utf8_lossy(&merge.stdout).trim().to_string();
         let stderr = String::from_utf8_lossy(&merge.stderr).trim().to_string();
         if !merge.status.success() {
+            let unmerged_out = Command::new("git")
+                .args(["diff", "--name-only", "--diff-filter=U"])
+                .current_dir(&project)
+                .stdout(Stdio::piped())
+                .output()
+                .await
+                .ok();
+            let conflicts: Vec<String> = unmerged_out
+                .map(|o| {
+                    String::from_utf8_lossy(&o.stdout)
+                        .lines()
+                        .map(str::trim)
+                        .filter(|line| !line.is_empty())
+                        .take(12)
+                        .map(|line| redact_string(line).0)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let _ = Command::new("git")
+                .args(["merge", "--abort"])
+                .current_dir(&project)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .await;
+            let detail = if conflicts.is_empty() {
+                bounded_str(&redact_string(&format!("{stdout}\n{stderr}")).0, 1024)
+            } else {
+                format!("Conflicting file(s): {}", conflicts.join(", "))
+            };
             return Err(format!(
-                "Merge conflict or error merging `{branch}`: {stdout}\n{stderr}"
+                "Merge conflict merging `{branch}` — merge aborted cleanly so your main workspace is untouched (worker branch `{branch}` remains available for inspection). {detail}"
             ));
         }
 
@@ -3258,5 +3305,173 @@ mod tests {
         let coord = &switched["swarm"]["members"][0];
         assert_eq!(coord["provider"], "gemini");
         assert_eq!(coord["model"], "gemini-4-neon");
+    }
+
+    fn init_git_repo(project: &Path) {
+        fs::create_dir_all(project).unwrap();
+        assert!(
+            std::process::Command::new("git")
+                .args(["init"])
+                .current_dir(project)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        for args in [
+            ["config", "user.email", "test@recode.dev"].as_slice(),
+            ["config", "user.name", "Recode Test"].as_slice(),
+        ] {
+            assert!(
+                std::process::Command::new("git")
+                    .args(args)
+                    .current_dir(project)
+                    .output()
+                    .unwrap()
+                    .status
+                    .success()
+            );
+        }
+        fs::write(project.join("shared.txt"), "line 1\nline 2\n").unwrap();
+        assert!(
+            std::process::Command::new("git")
+                .args(["add", "-A"])
+                .current_dir(project)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            std::process::Command::new("git")
+                .args(["commit", "-m", "initial"])
+                .current_dir(project)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+
+    #[tokio::test]
+    async fn merge_member_rejects_dirty_main_workspace_without_modifying_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("repo");
+        init_git_repo(&project);
+
+        let mut shared = Arc::try_unwrap(crate::tests::test_state("mock", None))
+            .ok()
+            .unwrap();
+        let dirs = crate::tests::temp_dirs(&tmp.path().join("recode-home"));
+        fs::create_dir_all(&dirs.data).unwrap();
+        shared.dirs_override = Some(dirs.clone());
+        *shared.project_dir.write().unwrap() = project.clone();
+        let state = Arc::new(shared);
+
+        let manager = state.swarm_manager.clone();
+        let rec = manager
+            .create_swarm(&state, None, "Dirty guard test", false, None, None)
+            .unwrap();
+        let (wt_path, branch) = create_worker_worktree(&project, &dirs.data, &rec.id, "builder")
+            .await
+            .unwrap();
+        {
+            let mut guard = manager.swarms.lock().unwrap();
+            let rec_mut = guard.get_mut(&rec.id).unwrap();
+            let mut worker = sample_member("builder");
+            worker.workspace = WorkspaceMode::Share;
+            worker.worktree_path = Some(wt_path.display().to_string());
+            worker.branch = Some(branch.clone());
+            rec_mut.members.push(worker);
+        }
+
+        fs::write(wt_path.join("worker.txt"), "from worker\n").unwrap();
+        fs::write(project.join("uncommitted.txt"), "local work\n").unwrap();
+
+        let err = manager
+            .merge_member(&state, &rec.id, "builder", None)
+            .await
+            .unwrap_err();
+        assert!(err.contains("uncommitted changes"), "{err}");
+        assert!(!project.join("worker.txt").exists());
+        assert_eq!(
+            fs::read_to_string(project.join("uncommitted.txt")).unwrap(),
+            "local work\n"
+        );
+        remove_worker_worktree(&project, &wt_path).await;
+    }
+
+    #[tokio::test]
+    async fn merge_member_aborts_cleanly_on_conflict_and_reports_conflicting_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("repo");
+        init_git_repo(&project);
+
+        let mut shared = Arc::try_unwrap(crate::tests::test_state("mock", None))
+            .ok()
+            .unwrap();
+        let dirs = crate::tests::temp_dirs(&tmp.path().join("recode-home"));
+        fs::create_dir_all(&dirs.data).unwrap();
+        shared.dirs_override = Some(dirs.clone());
+        *shared.project_dir.write().unwrap() = project.clone();
+        let state = Arc::new(shared);
+
+        let manager = state.swarm_manager.clone();
+        let rec = manager
+            .create_swarm(&state, None, "Conflict abort test", false, None, None)
+            .unwrap();
+        let (wt_a, br_a) = create_worker_worktree(&project, &dirs.data, &rec.id, "worker-a")
+            .await
+            .unwrap();
+        let (wt_b, br_b) = create_worker_worktree(&project, &dirs.data, &rec.id, "worker-b")
+            .await
+            .unwrap();
+        {
+            let mut guard = manager.swarms.lock().unwrap();
+            let rec_mut = guard.get_mut(&rec.id).unwrap();
+            for (name, wt, br) in [("worker-a", &wt_a, &br_a), ("worker-b", &wt_b, &br_b)] {
+                let mut worker = sample_member(name);
+                worker.workspace = WorkspaceMode::Share;
+                worker.worktree_path = Some(wt.display().to_string());
+                worker.branch = Some(br.clone());
+                rec_mut.members.push(worker);
+            }
+        }
+
+        fs::write(wt_a.join("shared.txt"), "worker-a line 1\nline 2\n").unwrap();
+        fs::write(wt_b.join("shared.txt"), "worker-b line 1\nline 2\n").unwrap();
+
+        let ok_a = manager
+            .merge_member(&state, &rec.id, "worker-a", None)
+            .await
+            .unwrap();
+        assert_eq!(ok_a["ok"], true);
+        assert_eq!(
+            fs::read_to_string(project.join("shared.txt")).unwrap(),
+            "worker-a line 1\nline 2\n"
+        );
+
+        let err_b = manager
+            .merge_member(&state, &rec.id, "worker-b", None)
+            .await
+            .unwrap_err();
+        assert!(err_b.contains("aborted cleanly"), "{err_b}");
+        assert!(err_b.contains("shared.txt"), "{err_b}");
+        assert!(!project.join(".git/MERGE_HEAD").exists());
+        let status_out = std::process::Command::new("git")
+            .args(["status", "--porcelain"])
+            .current_dir(&project)
+            .output()
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&status_out.stdout)
+                .trim()
+                .is_empty()
+        );
+        assert_eq!(
+            fs::read_to_string(project.join("shared.txt")).unwrap(),
+            "worker-a line 1\nline 2\n"
+        );
+
+        remove_worker_worktree(&project, &wt_a).await;
+        remove_worker_worktree(&project, &wt_b).await;
     }
 }

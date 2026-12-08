@@ -2,6 +2,16 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [1.4.1] - 2026-12-07
+
+### Harness Reliability, Swarm Merge Safety, Guided CLI Onboarding, & Visual Polish
+- **Single-phase direct `patch` & post-write hash sync (`21f642c`):** Aligned `recode-agent`'s system prompt with direct one-call `patch(dry_run: false, edits)` for small non-delete edits on already-read files in `workspace`/`free`/`bypass` mode, and replaced per-call patch hash refreshing with `refresh_post_write_paths` across every successful write tool (`write_file`, `move_file`, `delete_file`, and `review_id`-only `patch`), preventing stale-hash errors on back-to-back edits.
+- **Hardened Swarm worktree merging (`swarm_runtime.rs`):** `merge_member` now refuses dirty main workspaces (uncommitted changes or active `MERGE_HEAD`) before touching files, and cleanly runs `git merge --abort` on conflicts while reporting exact conflicting file paths and preserving the worker branch for inspection.
+- **Guided subscription CLI onboarding & UI polish (`models-panel.js`, `swarms.js`, `dashboard.css`):** Added structured recovery cards with copyable install/sign-in commands and retry buttons when `claude` or `gemini` CLIs are missing, outdated, or logged out; widened Swarm Flow Graph cluster separation (`arena-fx` / `vfx-combat`) and fitted the Composer Orchestrator popover cleanly (`recodeing-browser-os-v24`).
+- **Editor parity, Linear × OpenCode visuals, & launch hygiene (`3b40802`, `c9eee87`, `21f642c`):** Updated VS Code and Neovim integrations to all 8 `v1.4` providers plus `--pair opus+neon|neon+opus`, redesigned all 10 `docs/assets/*.svg` diagrams in the Linear × OpenCode obsidian/zinc system with new `interactive-swarms.svg` + live `v1.4` screenshots, added `THIRD_PARTY_NOTICES.md` + `orbd` license metadata, and enabled GitHub Private Vulnerability Reporting.
+
+---
+
 ## [1.4.0] - 2026-12-07
 
 ### Gemini Plan (`gemini-agent`) Subscription Support & 1-Click Composer Orchestration

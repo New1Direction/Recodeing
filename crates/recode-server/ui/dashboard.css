@@ -1392,7 +1392,7 @@ del.diff-del {
   bottom: 52px;
   z-index: 30;
   width: min(336px, calc(100vw - 44px));
-  max-height: min(76vh, 580px);
+  max-height: min(84vh, 680px);
   overflow-y: auto;
   background: var(--panel);
   border: 1px solid var(--border);
@@ -1400,7 +1400,7 @@ del.diff-del {
   padding: 8px;
   box-shadow: var(--shadow);
   display: grid;
-  gap: 4px;
+  gap: 3px;
 }
 
 .orch-menu-divider {
@@ -1424,7 +1424,7 @@ del.diff-del {
   border-radius: 9px;
   background: transparent;
   color: var(--text);
-  padding: 8px 10px;
+  padding: 6px 10px;
 }
 
 .orch-choice:hover,

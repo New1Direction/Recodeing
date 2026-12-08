@@ -1867,7 +1867,7 @@
     const snap = reconstructGraphAtStep(swarm, s.timelineStep);
     const activeMembers = (swarm.members || []).filter((m) => m.state !== "killed");
 
-    const stationR = Math.min(w, h) * 0.145;
+    const stationR = Math.min(w, h) * 0.172;
     const workStation = { x: w * 0.27, y: h * 0.3 };
     const doneStation = { x: w * 0.73, y: h * 0.3 };
     const coordStation = { x: w * 0.5, y: h * 0.72 };
@@ -1923,12 +1923,13 @@
     const placeCluster = (list, center) => {
       const count = list.length;
       if (count === 0) return;
-      const spreadR = count === 1 ? 0 : Math.min(stationR * 0.45, Math.max(14, stationR - 26));
+      const spreadR = count === 1 ? 0 : Math.min(stationR * 0.56, Math.max(20, stationR - 22));
+      const horizFactor = count >= 3 ? 1.12 : 1;
       list.forEach((m, idx) => {
         const angle = -Math.PI / 2 + (idx * Math.PI * 2) / Math.max(1, count);
         const dist = count === 1 ? 0 : spreadR;
         targets.set(m.name, {
-          x: center.x + Math.cos(angle) * dist,
+          x: center.x + Math.cos(angle) * dist * horizFactor,
           y: center.y + Math.sin(angle) * dist,
           m,
         });

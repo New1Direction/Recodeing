@@ -5,6 +5,8 @@
 | `orb-swarm-hero.png` | AI-generated conceptual artwork of a team around a shared workspace. |
 | `orb-workspace.png` | AI-generated conceptual artwork for the plain-English explainer. |
 | `live-dashboard.png` | Screenshot of the workspace dashboard with `Space Grotesk` typography, crystal orb controls, and a completed agent turn. |
+| `swarms-graph.png` | Screenshot of the `v1.4` Interactive Swarms Flow & Mentions Graph over the offline demo swarm (`recode dashboard --demo`), showing cluster rings and the timeline scrubber. |
+| `sota-composer.png` | Screenshot of the `v1.4` composer Orchestrator popover over the offline demo (`recode dashboard --demo`), showing Agent modes and 1-click `Opus 5.5 + Gemini 4 Neon` presets. |
 | `files-ide.png` | Screenshot of the multi-tab Files & Editor IDE with folder tree, syntax highlighting, `⌘F` Find & Replace, and `⌘L` Ask Chat. |
 | `history-threads.png` | Screenshot of the frameless History & Parallel Worktree Threads view. |
 | `rules-tools.png` | Screenshot of the frameless Rules & Tools view (`AGENTS.md`, skills, `.recode/toolbox`, routing, and hooks). |

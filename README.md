@@ -4,7 +4,7 @@
 
 **A coding agent that works with any model, runs on your machine and shows its work.**
 
-[![Release v1.4.0](https://img.shields.io/badge/Release-v1.4.0-10b981?style=flat-square)](https://github.com/New1Direction/Recodeing/releases/tag/v1.4.0)
+[![Release v1.4.1](https://img.shields.io/badge/Release-v1.4.1-10b981?style=flat-square)](https://github.com/New1Direction/Recodeing/releases/tag/v1.4.1)
 [![Rust 1.92+](https://img.shields.io/badge/Rust-1.92%2B-orange?style=flat-square&logo=rust)](Cargo.toml)
 [![Unsafe Forbidden](https://img.shields.io/badge/unsafe-denied-brightgreen?style=flat-square)](Cargo.toml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue?style=flat-square)](LICENSE-MIT)
@@ -24,7 +24,7 @@
 
 ## What's New in v1.4
 
-Recodeing **`v1.4.0`** brings together a local-first agent runtime, **1-click cross-model SOTA orchestration (Opus 5.5 + Gemini 4 Neon)**, all three major subscription bridges (**Claude plan**, **Gemini plan**, and **ChatGPT plan**), **Interactive Multi-Agent Swarms**, automatic **`Second Ear` diff audits**, and OS-sandboxed tool execution across Mac, Linux, TUI, and browser. See [CHANGELOG.md](CHANGELOG.md) and [the v1.0 baseline release notes](docs/V1_RELEASE.md).
+Recodeing **`v1.4.1`** brings together a local-first agent runtime, **1-click cross-model SOTA orchestration (Opus 5.5 + Gemini 4 Neon)**, all three major subscription bridges (**Claude plan**, **Gemini plan**, and **ChatGPT plan**), **Interactive Multi-Agent Swarms**, automatic **`Second Ear` diff audits**, and OS-sandboxed tool execution across Mac, Linux, TUI, and browser. See [CHANGELOG.md](CHANGELOG.md) and [the v1.0 baseline release notes](docs/V1_RELEASE.md).
 
 | Area | What you get |
 | --- | --- |
@@ -107,7 +107,7 @@ Put a setting before `sh`, for example `curl -fsSL … | RECODE_NO_APP=1 sh`.
 
 | Setting | What it does |
 | --- | --- |
-| `RECODE_VERSION=v1.4.0` | Install that release instead of the latest. |
+| `RECODE_VERSION=v1.4.1` | Install that release instead of the latest. |
 | `RECODE_INSTALL_DIR=~/bin` | Put `recode` in another folder. |
 | `RECODE_NO_MODIFY_PATH=1` | Leave your shell's startup files alone. |
 | `RECODE_NO_APP=1` | On a Mac, install only the command. |
@@ -185,6 +185,18 @@ recode top
 The dashboard runs on `127.0.0.1` only. The Mac app shows the same interface in its own window, including **Swarms**, **Bots**, **Pressings**, **Files**, **History**, **Browser**, **RL Studio**, and **Climb**.
 
 <table>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/assets/swarms-graph.png" alt="Interactive Multi-Agent Swarms Flow and Mentions Graph with live timeline scrubber, cluster rings, and member states.">
+<br>
+<b>Interactive Swarms.</b> Multi-provider teams with a live <code>@mention</code> board, isolated worktrees, Captures, Inspector diffs, and <b>Verify &amp; Merge</b>. <a href="docs/SWARM_GUIDE.md">Swarm guide</a>
+</td>
+<td width="50%" valign="top">
+<img src="docs/assets/sota-composer.png" alt="Composer Orchestrator popover showing Agent modes alongside 1-click Opus 5.5 + Gemini 4 Neon and Gemini 4 Neon + Opus 5.5 presets.">
+<br>
+<b>1-click SOTA pairing.</b> Switch between <b>Opus 5.5 + Gemini 4 Neon</b> or <b>Gemini 4 Neon + Opus 5.5</b> right from the composer with automatic <code>Second Ear</code> reviews.
+</td>
+</tr>
 <tr>
 <td width="50%" valign="top">
 <img src="docs/assets/files-ide.png" alt="The Files view: a folder tree, a Python file with syntax highlighting, and a status bar.">
@@ -313,7 +325,7 @@ These runs are from 2 December 2026, before the graders were checked against ref
 
 | Category | Guides |
 | --- | --- |
-| **Start Here** | [**Changelog (v1.4.0)**](CHANGELOG.md) · [**v1.0 Notes**](docs/V1_RELEASE.md) · [**Try it in 5 Minutes**](docs/TRY_IT.md) · [**Getting Started**](docs/GETTING_STARTED.md) · [**Explained**](docs/EXPLAINED.md) · [**FAQ**](docs/FAQ.md) |
+| **Start Here** | [**Changelog (v1.4.1)**](CHANGELOG.md) · [**v1.0 Notes**](docs/V1_RELEASE.md) · [**Try it in 5 Minutes**](docs/TRY_IT.md) · [**Getting Started**](docs/GETTING_STARTED.md) · [**Explained**](docs/EXPLAINED.md) · [**FAQ**](docs/FAQ.md) |
 | **Subscriptions & Plans** | [**Use a Claude plan (`claude-agent`)**](docs/CLAUDE_AGENT.md) · [**Use a Gemini plan (`gemini-agent`)**](docs/GEMINI_AGENT.md) · [**Use a ChatGPT plan**](docs/CHATGPT_PLAN.md) |
 | **Multi-Agent & Workflows** | [**Swarm Guide (`/swarm` & `--swarm`)**](docs/SWARM_GUIDE.md) · [**Bots**](docs/BOTS.md) · [**Workspace Goals**](docs/IMORB.md) · [**MCP Guide**](docs/MCP_GUIDE.md) · [**ACP Editors**](docs/ACP.md) |
 | **App & Customization** | [**Dashboard & Mac App**](docs/DASHBOARD.md) · [**Pressings**](docs/PRESSINGS.md) · [**Looks & Materials**](docs/MATERIALS.md) · [**Wallpapers**](docs/WALLPAPERS.md) · [**Themes & Mods**](docs/THEMES_AND_MODS.md) |
