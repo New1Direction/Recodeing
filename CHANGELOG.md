@@ -2,6 +2,12 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [Unreleased]
+
+- **A finished command's line shows its result:** in the terminal UI, `execute_command` now shows how the command ended (`exit 0`, `timed out`, or `exit code unknown`) and the last line it printed, such as `exit 0 · test result: ok. 3 passed`, instead of the sandbox note that came first in its output.
+
+---
+
 ## [1.5.0] - 2026-12-08
 
 ### A new terminal look, the Studio Black theme, and booth settings that reach the booth

@@ -81,6 +81,7 @@ Example MCP client config (`~/.config/recode/settings.json` or Claude/Cursor):
 
 - **Background:** the terminal UI paints the theme's background over the whole screen, so contrast does not depend on the terminal's colours; a translucent terminal background no longer shows through.
 - **Reply formatting:** replies show headings, bold, inline code, bullets and fenced code. Tables, links, italics and nested formatting show as plain text.
+- **Tool lines:** each tool call shows one line of its result. A finished command shows how it ended (`exit 0`, `timed out`, or `exit code unknown` when no exit code was observed) and the last line it printed; a failed tool is marked `✗`. The full output goes to the model, not the screen.
 - **Context size:** the top line shows the context used and the window only when the provider reported both; otherwise it shows nothing rather than a guess.
 - **Unix socket attach:** `recode --mcp`, `--mcp-socket`, and `recode mcp serve --attach` use Unix domain sockets (`0700` parent dir, `0600` socket file) and require macOS/Linux; non-Unix builds report an explicit error. Headless `recode mcp serve` works everywhere via stdio JSON-RPC.
 - **Screen-grid bounds:** `tui_find` and `tui_cell` match exact single-line substrings rendered inside `width` (`20..400`) × `height` (`6..200`); split-screen layout activates when terminal width is `>= 60` columns and height `>= 8` rows.

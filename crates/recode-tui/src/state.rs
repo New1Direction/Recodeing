@@ -1311,10 +1311,14 @@ impl AppState {
         };
         let summary = redact_and_sanitize(output.text().trim());
         let first_line = summary.lines().next().unwrap_or("").to_owned();
-        let summary_line = if first_line.is_empty() {
-            format!("{duration_ms}ms")
-        } else {
-            first_line
+        let summary_line = match &output.display {
+            Some(Display::Command {
+                exit_code,
+                timed_out,
+                ..
+            }) => command_summary(&summary, *exit_code, *timed_out),
+            _ if first_line.is_empty() => format!("{duration_ms}ms"),
+            _ => first_line,
         };
 
         if let Some(&idx) = self.active_tools.get(&call.id)
@@ -1488,6 +1492,29 @@ fn tool_detail(call: &ToolCall) -> Option<String> {
         return Some(redact_and_sanitize(&format!("{from} -> {to}")));
     }
     None
+}
+
+/// A finished command in one line: how it ended, then the last line it printed. The exit code
+/// comes from the tool, never from the text; one that was not observed is said to be unknown.
+fn command_summary(text: &str, exit_code: Option<i32>, timed_out: bool) -> String {
+    let status = match (exit_code, timed_out) {
+        (_, true) => "timed out".to_owned(),
+        (Some(code), false) => format!("exit {code}"),
+        (None, false) => "exit code unknown".to_owned(),
+    };
+    match last_stdout_line(text) {
+        Some(line) => format!("{status} · {line}"),
+        None => status,
+    }
+}
+
+/// The last non-empty line between the command output's `--- stdout ---` and `--- stderr ---`.
+fn last_stdout_line(text: &str) -> Option<&str> {
+    let (_, after) = text.split_once("--- stdout ---")?;
+    let stdout = after
+        .split_once("--- stderr ---")
+        .map_or(after, |(out, _)| out);
+    stdout.lines().map(str::trim).rfind(|line| !line.is_empty())
 }
 
 #[cfg(test)]
