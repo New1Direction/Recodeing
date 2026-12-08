@@ -3,7 +3,17 @@
 const vscode = require("vscode");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
-const PROVIDERS = new Set(["anthropic", "openai", "local", "openrouter"]);
+const PROVIDERS = new Set([
+  "anthropic",
+  "claude-agent",
+  "chatgpt",
+  "openai",
+  "gemini",
+  "gemini-agent",
+  "openrouter",
+  "local",
+]);
+const PAIRS = new Set(["", "opus+neon", "neon+opus"]);
 const activeSelectionDashboards = new Set();
 
 async function workspaceFolder() {
@@ -35,17 +45,19 @@ function settings(mode) {
   const executable = config.get("executable", "recode");
   const provider = config.get("provider", "anthropic");
   const model = config.get("model", "");
+  const pair = config.get("pair", "");
   if (
     !settingString(executable) ||
     !executable.trim() ||
-    (mode !== "demo" && (!PROVIDERS.has(provider) || !settingString(model)))
+    (mode !== "demo" &&
+      (!PAIRS.has(pair) || (!pair && !PROVIDERS.has(provider)) || !settingString(model)))
   ) {
     vscode.window.showErrorMessage(
-      "Check the Recodeing executable, provider, and model settings.",
+      "Check the Recodeing executable, provider, model, and pair settings.",
     );
     return null;
   }
-  return { executable, provider, model };
+  return { executable, provider, model, pair };
 }
 
 async function launch(mode) {
@@ -53,7 +65,7 @@ async function launch(mode) {
   if (!folder && mode !== "demo") return;
   const configured = settings(mode);
   if (!configured) return;
-  const { executable, provider, model } = configured;
+  const { executable, provider, model, pair } = configured;
   const args =
     mode === "demo"
       ? ["dashboard", "--demo"]
@@ -61,8 +73,12 @@ async function launch(mode) {
         ? ["dashboard"]
         : ["--gate", "ask", "--booth", "required"];
   if (mode !== "demo") {
-    args.push("--provider", provider);
-    if (model.trim()) args.push("--model", model);
+    if (pair) {
+      args.push("--pair", pair);
+    } else {
+      args.push("--provider", provider);
+      if (model.trim()) args.push("--model", model);
+    }
   }
   const terminal = vscode.window.createTerminal({
     name:
@@ -158,12 +174,16 @@ function startSelectionDashboard(configured, selection) {
       "dashboard",
       "--project",
       selection.folder.uri.fsPath,
-      "--provider",
-      configured.provider,
+      ...(configured.pair
+        ? ["--pair", configured.pair]
+        : [
+            "--provider",
+            configured.provider,
+            ...(configured.model.trim() ? ["--model", configured.model] : []),
+          ]),
       "--editor-context-stdin",
       "--exit-after-session",
     ];
-    if (configured.model.trim()) args.push("--model", configured.model);
     let child;
     try {
       child = spawn(configured.executable, args, {

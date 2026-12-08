@@ -440,12 +440,39 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let server = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
-            let mut req_buf = vec![0_u8; 4096];
-            let n = socket.read(&mut req_buf).await.unwrap();
-            let req_str = String::from_utf8_lossy(&req_buf[..n]).to_string();
-            assert!(req_str.contains("POST /api/swarms/active/action HTTP/1.1"));
-            assert!(req_str.contains("Authorization: Bearer secret-tok"));
-            assert!(req_str.contains(&format!("Origin: http://127.0.0.1:{port}")));
+            let mut req_buf = Vec::new();
+            let mut chunk = [0_u8; 4096];
+            let header_end = loop {
+                let n = socket.read(&mut chunk).await.unwrap();
+                assert!(n > 0, "unexpected EOF before HTTP headers completed");
+                req_buf.extend_from_slice(&chunk[..n]);
+                if let Some(pos) = req_buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break pos + 4;
+                }
+            };
+            let header_str = String::from_utf8_lossy(&req_buf[..header_end]).to_string();
+            let content_length = header_str
+                .lines()
+                .find_map(|line| {
+                    let (name, val) = line.split_once(':')?;
+                    if name.trim().eq_ignore_ascii_case("content-length") {
+                        val.trim().parse::<usize>().ok()
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(0);
+            while req_buf.len() < header_end + content_length {
+                let n = socket.read(&mut chunk).await.unwrap();
+                assert!(n > 0, "unexpected EOF before HTTP body completed");
+                req_buf.extend_from_slice(&chunk[..n]);
+            }
+            let body_bytes = &req_buf[header_end..header_end + content_length];
+            let parsed_body: serde_json::Value = serde_json::from_slice(body_bytes).unwrap();
+            assert!(header_str.contains("POST /api/swarms/active/action HTTP/1.1"));
+            assert!(header_str.contains("Authorization: Bearer secret-tok"));
+            assert!(header_str.contains(&format!("Origin: http://127.0.0.1:{port}")));
+            assert_eq!(parsed_body["action"], "status");
 
             let body = r#"{"ok":true,"swarm":{"id":"sw-1","title":"Demo"}}"#;
             let resp = format!(
@@ -454,6 +481,7 @@ mod tests {
                 body
             );
             socket.write_all(resp.as_bytes()).await.unwrap();
+            let _ = socket.shutdown().await;
         });
 
         let res = loopback_post_json(

@@ -64,9 +64,13 @@
           "type": "string",
           "enum": [
             "anthropic",
+            "claude-agent",
+            "chatgpt",
             "openai",
-            "local",
-            "openrouter"
+            "gemini",
+            "gemini-agent",
+            "openrouter",
+            "local"
           ],
           "default": "anthropic",
           "scope": "machine",
@@ -77,6 +81,17 @@
           "default": "",
           "scope": "machine",
           "description": "Model ID for new sessions. Leave blank to use RECODE_MODEL."
+        },
+        "recode.pair": {
+          "type": "string",
+          "enum": [
+            "",
+            "opus+neon",
+            "neon+opus"
+          ],
+          "default": "",
+          "scope": "machine",
+          "description": "Optional cross-provider SOTA pairing (--pair). When set, overrides provider/model for automatic Opus 5.5 + Gemini 4 Neon orchestration."
         }
       }
     }

@@ -289,3 +289,48 @@ test("multi-root workspace uses the chosen project and honors cancellation", asy
   await commands["recode.openDashboard"]();
   assert.equal(terminals.length, 1);
 });
+
+test("supports all v1.4 subscription/cloud providers and --pair presets", async () => {
+  for (const provider of ["claude-agent", "gemini-agent", "chatgpt", "gemini"]) {
+    settings = { provider };
+    await commands["recode.openDashboard"]();
+  }
+  assert.equal(terminals.length, 4);
+  assert.deepEqual(terminals[0].shellArgs, ["dashboard", "--provider", "claude-agent"]);
+  assert.deepEqual(terminals[1].shellArgs, ["dashboard", "--provider", "gemini-agent"]);
+
+  settings = { pair: "opus+neon", provider: "openai", model: "ignored" };
+  await commands["recode.openTerminal"]();
+  assert.deepEqual(terminals[4].shellArgs, [
+    "--gate",
+    "ask",
+    "--booth",
+    "required",
+    "--pair",
+    "opus+neon",
+  ]);
+
+  folder = { uri: { scheme: "file", fsPath: "/tmp/my project" } };
+  activeEditor = {
+    document: {
+      uri: { scheme: "file", fsPath: "/tmp/my project/src/main.rs" },
+      isDirty: false,
+      getText() {
+        return "fn main() {}\n";
+      },
+    },
+    selection: {
+      isEmpty: false,
+      start: { line: 0, character: 0 },
+      end: { line: 1, character: 0 },
+    },
+  };
+  await commands["recode.askAboutSelection"]();
+  assert.ok(spawned[0].args.includes("--pair"));
+  assert.ok(spawned[0].args.includes("opus+neon"));
+  assert.ok(!spawned[0].args.includes("--provider"));
+
+  settings = { pair: "bad+pair" };
+  await commands["recode.openDashboard"]();
+  assert.equal(errors.length, 1);
+});
