@@ -657,6 +657,9 @@ mod tests {
                 running: false,
                 show_thinking: false,
                 spinner_tick: 0,
+                project: None,
+                booth: None,
+                network: None,
             },
             Vec::new(),
         )

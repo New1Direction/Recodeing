@@ -20,6 +20,9 @@ fn default_status() -> StatusInfo {
         running: false,
         show_thinking: true,
         spinner_tick: 0,
+        project: None,
+        booth: None,
+        network: None,
     }
 }
 

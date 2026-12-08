@@ -335,6 +335,19 @@ impl Permissions {
         })
     }
 
+    /// The booth network as the terminal UI names it: `allow` or `loopback`, and `None` when the
+    /// booth is off or the network is denied, so the screen only mentions a network that is open.
+    pub(crate) fn shown_network(&self) -> Option<&'static str> {
+        if matches!(self.booth, BoothArg::Off) {
+            return None;
+        }
+        match self.network {
+            BoothNetwork::Deny => None,
+            BoothNetwork::Loopback => Some("loopback"),
+            BoothNetwork::Allow => Some("allow"),
+        }
+    }
+
     /// A `loopback` network this machine's booth cannot enforce stops the run before anything
     /// runs. Otherwise `--booth required` would refuse every command, and `--booth auto` would
     /// run every command with no sandbox at all, because of a setting meant to restrict it.
@@ -628,6 +641,29 @@ mod tests {
             off.network_check(&linux).is_ok(),
             "no booth, nothing to enforce"
         );
+    }
+
+    #[test]
+    fn the_screen_names_the_booth_network_only_when_it_is_open() {
+        assert_eq!(nothing_chosen().shown_network(), None);
+
+        let allow = nothing_chosen()
+            .with_network_flag(Some(BoothNetworkArg::Allow))
+            .unwrap();
+        assert_eq!(allow.shown_network(), Some("allow"));
+
+        let loopback = nothing_chosen()
+            .with_network_flag(Some(BoothNetworkArg::Loopback))
+            .unwrap();
+        assert_eq!(loopback.shown_network(), Some("loopback"));
+
+        // Settings may open the network while the booth is off; nothing is confined, so say nothing.
+        let user = UserChoice {
+            network: Some(BoothNetwork::Allow),
+            ..UserChoice::default()
+        };
+        let off = resolve(false, None, Some(BoothArg::Off), user).unwrap();
+        assert_eq!(off.shown_network(), None);
     }
 
     #[test]

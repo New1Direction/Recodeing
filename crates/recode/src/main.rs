@@ -3368,6 +3368,8 @@ async fn run_cli() -> Result<()> {
                     model: tui_model,
                     provider: tui_provider,
                     gate_mode: gate_label.into(),
+                    booth: Some(perms.booth.label().to_owned()),
+                    network: perms.shown_network().map(str::to_owned),
                     show_thinking: tui_show_thinking,
                     initial_context,
                     startup_notices,

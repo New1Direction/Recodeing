@@ -16,6 +16,10 @@ pub struct TuiConfig {
     pub model: String,
     pub provider: String,
     pub gate_mode: String,
+    /// The command booth's mode (`off`, `auto` or `required`), shown on screen.
+    pub booth: Option<String>,
+    /// What commands in the booth may reach when that is more than nothing (`allow`, `loopback`).
+    pub network: Option<String>,
     pub show_thinking: bool,
     pub initial_context: Option<String>,
     pub startup_notices: Vec<String>,

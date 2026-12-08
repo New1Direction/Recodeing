@@ -9,7 +9,8 @@ use recode_core::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 const MAX_DIFF_LINES: usize = 200;
 
@@ -70,6 +71,22 @@ pub struct StatusInfo {
     pub running: bool,
     pub show_thinking: bool,
     pub spinner_tick: usize,
+    /// The project folder as shown on screen, home written as `~`. `None` when not known.
+    pub project: Option<String>,
+    /// The command booth's mode (`off`, `auto` or `required`). `None` when not known.
+    pub booth: Option<String>,
+    /// What commands in the booth may reach, only when that is more than nothing:
+    /// `allow` or `loopback`. `None` when the booth is off, the network is denied, or not known.
+    pub network: Option<String>,
+}
+
+/// A path as shown on screen: the home folder becomes `~`, anything else is left as it is.
+pub(crate) fn display_path(path: &Path, home: Option<&Path>) -> String {
+    match home.and_then(|home| path.strip_prefix(home).ok()) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
 }
 
 pub const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -155,6 +172,7 @@ pub struct AppState {
     input_history: Vec<String>,
     history_cursor: Option<usize>,
     history_draft: String,
+    turn_started: Option<Instant>,
 }
 
 impl AppState {
@@ -195,6 +213,7 @@ impl AppState {
             input_history: Vec::new(),
             history_cursor: None,
             history_draft: String::new(),
+            turn_started: None,
         };
         for notice in startup_notices {
             state.push_notice(&notice, false);
@@ -1368,8 +1387,27 @@ impl AppState {
         });
     }
 
+    /// Mark a turn as running and start its clock.
+    pub fn begin_turn(&mut self) {
+        self.status.running = true;
+        self.turn_started = Some(Instant::now());
+    }
+
+    /// How long the running turn has taken so far; `None` when no turn is running.
+    pub fn turn_elapsed(&self) -> Option<Duration> {
+        self.turn_started.map(|started| started.elapsed())
+    }
+
+    /// Whether anything besides notices is in the transcript yet.
+    pub fn has_conversation(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| !matches!(entry.kind, EntryKind::Notice { .. }))
+    }
+
     pub fn finish_turn(&mut self) -> Option<UiAction> {
         self.status.running = false;
+        self.turn_started = None;
         self.active_thinking_idx = None;
         self.active_text_idx = None;
         self.pending_submit
@@ -1470,7 +1508,44 @@ mod tests {
             running: false,
             show_thinking: false,
             spinner_tick: 0,
+            project: None,
+            booth: None,
+            network: None,
         }
+    }
+
+    #[test]
+    fn startup_notices_are_not_a_conversation() {
+        let state = AppState::new(test_status(), vec!["[saved conversation: tk_01]".into()]);
+        assert!(!state.has_conversation());
+    }
+
+    #[test]
+    fn a_submitted_prompt_starts_the_conversation() {
+        let mut state = AppState::new(test_status(), vec!["[notice]".into()]);
+        let _ = state.submit_text("hello".into());
+        assert!(state.has_conversation());
+    }
+
+    #[test]
+    fn begin_turn_starts_the_clock_and_finish_turn_stops_it() {
+        let mut state = AppState::new(test_status(), Vec::new());
+        state.begin_turn();
+        assert!(state.status.running);
+        assert!(state.turn_elapsed().is_some());
+        let _ = state.finish_turn();
+        assert!(state.turn_elapsed().is_none());
+    }
+
+    #[test]
+    fn display_path_shortens_only_the_home_folder() {
+        use std::path::Path;
+        let home = Some(Path::new("/Users/a"));
+        assert_eq!(display_path(Path::new("/Users/a/x"), home), "~/x");
+        assert_eq!(display_path(Path::new("/Users/a"), home), "~");
+        assert_eq!(display_path(Path::new("/Users/ab"), home), "/Users/ab");
+        assert_eq!(display_path(Path::new("/opt/x"), home), "/opt/x");
+        assert_eq!(display_path(Path::new("/opt/x"), None), "/opt/x");
     }
 
     #[test]

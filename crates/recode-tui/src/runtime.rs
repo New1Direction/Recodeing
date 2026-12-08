@@ -8,7 +8,7 @@ use crate::headless::{
 };
 use crate::render::draw;
 use crate::sanitize::redact_and_sanitize;
-use crate::state::{AppState, SandboxCommand, StatusInfo, UiAction};
+use crate::state::{AppState, SandboxCommand, StatusInfo, UiAction, display_path};
 use crossterm::cursor::{Hide, Show};
 use crossterm::event::{Event, EventStream};
 use crossterm::execute;
@@ -317,6 +317,8 @@ fn drain_and_draw_agent_msgs(
 pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiError> {
     let mut guard = TerminalGuard::enter()?;
     let take_id = agent.current_take_id().as_str().to_owned();
+    let workspace_root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let home = std::env::var_os("HOME").map(PathBuf::from);
     let mut state = AppState::with_themes(
         StatusInfo {
             model: config.model.clone(),
@@ -331,13 +333,15 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
             running: false,
             show_thinking: config.show_thinking,
             spinner_tick: 0,
+            project: Some(display_path(&workspace_root, home.as_deref())),
+            booth: config.booth.clone(),
+            network: config.network.clone(),
         },
         config.startup_notices.clone(),
         config.theme.clone(),
         config.available_themes.clone(),
     );
 
-    let workspace_root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     state.set_workspace_files(collect_workspace_files(&workspace_root, 200));
 
     if let Some(ref cl_path) = config.checklist_path {
@@ -476,7 +480,7 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
                 .await?;
             }
             UiAction::Handoff(goal) => {
-                state.status.running = true;
+                state.begin_turn();
                 guard.terminal.draw(|frame| draw(frame, &state))?;
                 let cancel = CancellationToken::new();
                 let outcome = {
@@ -546,7 +550,7 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
                 } else {
                     prompt
                 };
-                state.status.running = true;
+                state.begin_turn();
                 guard.terminal.draw(|frame| draw(frame, &state))?;
 
                 let cancel = CancellationToken::new();
