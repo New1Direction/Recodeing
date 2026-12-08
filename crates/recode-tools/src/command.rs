@@ -37,6 +37,9 @@ pub struct ExecutionOptions {
     /// What a confined command may reach over the network. The default turns it off; the booth
     /// being off leaves the network as it is.
     pub network: BoothNetwork,
+    /// Folders a confined command may write besides the project and the temp folder
+    /// (`booth.writable`). Each must exist, or the booth refuses the command.
+    pub writable_roots: Vec<PathBuf>,
     /// Optional per-file read policy, applied before search opens a file.
     pub read_allowed: Option<Arc<ReadPolicy>>,
     pub vm: Option<Arc<crate::VmConfig>>,
@@ -122,6 +125,7 @@ pub(crate) fn run_command(
             };
             let policy = recode_ffi::JailPolicy {
                 root,
+                writable: &options.writable_roots,
                 protected: &options.protected_paths,
                 network: options.network,
             };
@@ -248,6 +252,7 @@ pub(crate) fn run_command(
     if confinement == "requested"
         && let Some(hint) = booth_write_hint(
             root,
+            &options.writable_roots,
             &options.protected_paths,
             &result.stdout,
             &result.stderr,
@@ -309,6 +314,7 @@ const REFUSED_WRITE: [&str; 3] = [
 /// write, so the next attempt puts build output and scratch files there instead of guessing.
 fn booth_write_hint(
     root: &Path,
+    writable: &[PathBuf],
     protected: &[PathBuf],
     stdout: &str,
     stderr: &str,
@@ -326,9 +332,13 @@ fn booth_write_hint(
     } else {
         " (except its protected paths)"
     };
+    let more: String = writable
+        .iter()
+        .map(|folder| format!(", {}", folder.display()))
+        .collect();
     Some(format!(
-        "\n--- booth ---\nThe booth lets this command write only under {}{except} and the temp \
-         folder {}. Put build output and scratch files there, such as CARGO_TARGET_DIR={}.\n",
+        "\n--- booth ---\nThe booth lets this command write only under {}{except}{more} and the \
+         temp folder {}. Put build output and scratch files there, such as CARGO_TARGET_DIR={}.\n",
         root.display(),
         temp.display(),
         temp.join("cargo-target").display()

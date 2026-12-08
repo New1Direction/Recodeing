@@ -195,7 +195,7 @@ async fn open(args: AcpArgs, cwd: PathBuf) -> Result<OpenedSession, OpenError> {
         .map(PathBuf::from)
         .unwrap_or_else(|| root.clone());
     let mut agent = Agent::new(provider, model, &root, &home).map_err(agent_error)?;
-    configure(&mut agent, &args, &loaded, &perms, &root)?;
+    configure(&mut agent, &args, &loaded, &perms, &root, &home)?;
     let session_id = attach(&mut agent, &args, dirs).await?;
     Ok(OpenedSession {
         agent,
@@ -216,8 +216,12 @@ fn configure(
     loaded: &SessionSettings,
     perms: &Permissions,
     root: &Path,
+    home: &Path,
 ) -> Result<(), OpenError> {
     let settings = loaded.settings();
+    let writable_roots = perms
+        .booth_writable(&settings.booth.writable, home)
+        .map_err(|error| failed("booth_writable_invalid", format!("{error:#}")))?;
     agent.set_show_thinking(
         args.thinking || (loaded.is_set(&["ui", "show_thinking"]) && settings.ui.show_thinking),
     );
@@ -280,6 +284,7 @@ fn configure(
         launcher: Some(launcher),
         protected_paths: default_protected_paths(root, settings.booth.protect_git_dir),
         network: perms.network,
+        writable_roots,
         read_allowed: None,
         vm: None,
         cancel: None,

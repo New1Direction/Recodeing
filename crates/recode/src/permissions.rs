@@ -9,6 +9,10 @@
 //! acts on (a project's file can only make it stricter), then `deny`. `--booth-network` with the
 //! booth off is refused: commands outside the booth already have the whole network.
 //!
+//! `booth.writable` names more folders confined commands may write. Each entry is an absolute
+//! path or starts with `~/`, and names a folder that exists; anything else stops the run before a
+//! command runs in a booth other than the one written down.
+//!
 //! The default is never weakened quietly. A run that cannot ask refuses what needs approval, and
 //! ends with a coded error that names the flag to pass. A booth that cannot start refuses the
 //! command and says which flag runs commands without it.
@@ -21,6 +25,7 @@ use recode_core::ToolOutput;
 use recode_core::config::{BoothMode, BoothNetwork, GateMode, Settings};
 use recode_ext::settings::LoadedSettings;
 use std::cell::Cell;
+use std::path::{Path, PathBuf};
 
 /// The code a refused action and the run that ends because of it carry.
 pub(crate) const APPROVAL_UNAVAILABLE: &str = "approval_unavailable";
@@ -133,6 +138,30 @@ pub(crate) fn resolve(
     })
 }
 
+/// One `booth.writable` entry as an absolute folder that exists.
+fn writable_folder(entry: &str, home: &Path) -> Result<PathBuf> {
+    let path = match entry.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None if entry == "~" => home.to_path_buf(),
+        None => PathBuf::from(entry),
+    };
+    if !path.is_absolute() {
+        bail!(
+            "booth.writable has `{entry}`, which is neither an absolute path nor one under ~/ \
+             (booth_writable_invalid). Nothing ran. Fix the entry in your settings file."
+        );
+    }
+    if !path.is_dir() {
+        bail!(
+            "booth.writable has `{entry}`, and {} is not a folder that exists \
+             (booth_writable_invalid). Nothing ran. Create the folder or remove the entry from \
+             your settings file.",
+            path.display()
+        );
+    }
+    Ok(path)
+}
+
 fn network_label(network: BoothNetwork) -> &'static str {
     match network {
         BoothNetwork::Deny => "deny",
@@ -213,6 +242,18 @@ impl Permissions {
             network_from: Source::Flag,
             ..self
         })
+    }
+
+    /// The folders `booth.writable` adds for confined commands, checked. None with the booth off,
+    /// where commands may already write anywhere you can.
+    pub(crate) fn booth_writable(&self, entries: &[String], home: &Path) -> Result<Vec<PathBuf>> {
+        if matches!(self.booth, BoothArg::Off) {
+            return Ok(Vec::new());
+        }
+        entries
+            .iter()
+            .map(|entry| writable_folder(entry, home))
+            .collect()
     }
 
     /// The one-line summary printed at the start of a run without the terminal UI. The network
@@ -477,6 +518,39 @@ mod tests {
             .with_network_flag(Some(BoothNetworkArg::Allow))
             .unwrap();
         assert_eq!(full_auto.network, BoothNetwork::Allow);
+    }
+
+    #[test]
+    fn booth_writable_entries_are_absolute_folders_that_exist() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir(home.path().join("cache")).unwrap();
+        let p = nothing_chosen();
+        let absolute = home.path().join("cache").display().to_string();
+
+        let folders = p
+            .booth_writable(&["~/cache".into(), absolute], home.path())
+            .unwrap();
+        assert_eq!(
+            folders,
+            [home.path().join("cache"), home.path().join("cache")]
+        );
+
+        for bad in ["relative/cache", "~/missing", "~someone/cache"] {
+            let error = p
+                .booth_writable(&[bad.into()], home.path())
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("booth_writable_invalid"), "{bad}: {error}");
+            assert!(error.contains(bad), "{bad}: {error}");
+        }
+
+        let off = resolve(false, None, Some(BoothArg::Off), UserChoice::default()).unwrap();
+        assert!(
+            off.booth_writable(&["relative/cache".into()], home.path())
+                .unwrap()
+                .is_empty(),
+            "with the booth off the setting is not used, so it is not checked"
+        );
     }
 
     #[test]

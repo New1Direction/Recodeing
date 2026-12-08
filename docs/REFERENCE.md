@@ -127,11 +127,19 @@ from, such as `network allow (flag)`. A project's settings file can only make it
 booth already have your whole network. Worktree tasks use the same network; a swarm's check always
 runs with it off. `recode acp` reads `booth.network` from your settings and has no flag.
 
-**Booth network limits:** `loopback` works only on macOS. A Linux booth cannot enforce it, so
+`booth.writable` in your settings lists more folders commands in the booth may write, besides the
+project and the temp folders, such as `["~/.cargo/registry"]`. Each entry is an absolute path or
+starts with `~/`, and the folder must exist; otherwise the run stops before anything runs, with
+the code `booth_writable_invalid`. When a write is refused, the `--- booth ---` line names these
+folders too. Worktree tasks and `recode acp` use the same folders. With the booth off the setting
+is not used or checked. A project's settings file can set it only once you trust that file.
+
+**Booth network and folder limits:** `loopback` works only on macOS. A Linux booth cannot enforce it, so
 `--booth required` refuses every command and `--booth auto` runs them unconfined, with a notice.
 Under `loopback`, names do not resolve through DNS (`localhost` still resolves from `/etc/hosts`),
 and a command cannot run an IP server of its own. Model requests are made by `recode` itself,
-outside the booth, and do not depend on this setting.
+outside the booth, and do not depend on this setting. `booth.writable` folders are read when the
+run starts; a folder created later is not added until the next run.
 
 In regular agent turns, the proposed command and its result appear on stderr, tool failures include
 their reason, and file edits show a bounded diff. Whole-file writes show a short summary. Result

@@ -2201,6 +2201,7 @@ async fn run_cli() -> Result<()> {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| cwd.clone());
+    let booth_writable = perms.booth_writable(&settings.booth.writable, &home)?;
     let model = resolve_model(
         effective_model_arg,
         effective_provider_arg,
@@ -2626,6 +2627,7 @@ async fn run_cli() -> Result<()> {
         let (wt_out_head, wt_out_tail, wt_log_dir) =
             resolve_output_options(&settings.tools, args.max_output_bytes);
         let wt_network = perms.network;
+        let wt_writable = booth_writable.clone();
         let wt_booth = match effective_booth {
             BoothArg::Off => Booth::Off,
             BoothArg::Auto => Booth::Auto,
@@ -2676,6 +2678,7 @@ async fn run_cli() -> Result<()> {
                 let budget_clone = wt_budget.clone();
                 let booth_hint_clone = wt_booth_hint.clone();
                 let log_dir_clone = wt_log_dir.clone();
+                let writable_clone = wt_writable.clone();
                 async move {
                     let wt_provider = make_provider_with_settings(
                         wt_provider_arg,
@@ -2696,6 +2699,7 @@ async fn run_cli() -> Result<()> {
                             settings_clone.booth.protect_git_dir,
                         ),
                         network: wt_network,
+                        writable_roots: writable_clone,
                         read_allowed: None,
                         vm: None,
                         cancel: None,
@@ -3123,6 +3127,7 @@ async fn run_cli() -> Result<()> {
         launcher: Some(std::env::current_exe()?),
         protected_paths: default_protected_paths(&cwd, settings.booth.protect_git_dir),
         network: perms.network,
+        writable_roots: booth_writable,
         read_allowed: None,
         vm: None,
         cancel: None,

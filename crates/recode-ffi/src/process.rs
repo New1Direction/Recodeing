@@ -638,6 +638,7 @@ pub fn wrap_jail_with_protected(
 ) -> Result<Vec<OsString>, NativeError> {
     let policy = JailPolicy {
         root,
+        writable: &[],
         protected,
         network: BoothNetwork::Deny,
     };
@@ -649,6 +650,8 @@ pub fn wrap_jail_with_protected(
 pub struct JailPolicy<'a> {
     /// The folder the command may write under: the project root.
     pub root: &'a Path,
+    /// More folders the command may write under. Each must exist.
+    pub writable: &'a [PathBuf],
     /// Paths inside the root that stay read-only.
     pub protected: &'a [PathBuf],
     /// What the command may reach over the network.
@@ -676,7 +679,15 @@ pub fn wrap_jail_with_policy(
     }
     let exe = c_string(exe.as_os_str(), "launcher")?;
     let root = c_string(policy.root.as_os_str(), "project root")?;
-    let roots = [root.as_ptr(), ptr::null()];
+    let extra_roots = policy
+        .writable
+        .iter()
+        .map(|path| c_string(path.as_os_str(), "writable folder"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let roots: Vec<*const c_char> = std::iter::once(root.as_ptr())
+        .chain(extra_roots.iter().map(|path| path.as_ptr()))
+        .chain(std::iter::once(ptr::null()))
+        .collect();
     let protected_strings = policy
         .protected
         .iter()

@@ -251,3 +251,72 @@ fn booth_network_with_the_booth_off_is_refused_before_anything_runs() {
     );
     assert!(!marker.exists(), "nothing ran");
 }
+
+/// A folder outside every place the booth always allows (the project and the temp folders).
+fn outside_the_booth() -> tempfile::TempDir {
+    tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap()
+}
+
+#[test]
+fn booth_writable_lets_commands_write_that_folder_and_no_other() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    let outside = outside_the_booth();
+    let extra = outside.path().join("extra");
+    let other = outside.path().join("other");
+    fs::create_dir(&extra).unwrap();
+    fs::create_dir(&other).unwrap();
+    fx.user_settings(&serde_json::json!({"booth": {"writable": [extra]}}));
+
+    let output = fx.run_command(
+        &format!(
+            "touch '{}'; touch '{}'; touch in-project",
+            extra.join("written").display(),
+            other.join("written").display()
+        ),
+        &["--booth", "required"],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(extra.join("written").exists(), "{}", stdout(&output));
+    assert!(
+        !other.join("written").exists(),
+        "the booth kept the other folder"
+    );
+    assert!(fx.project().join("in-project").exists());
+    assert!(
+        stdout(&output).contains(&format!(", {} and the temp folder", extra.display())),
+        "the refusal names the extra folder: {}",
+        stdout(&output)
+    );
+}
+
+#[test]
+fn a_booth_writable_folder_that_does_not_exist_stops_the_run_before_anything_runs() {
+    let fx = Fixture::new();
+    let outside = outside_the_booth();
+    let missing = outside.path().join("missing");
+    fx.user_settings(&serde_json::json!({"booth": {"writable": [missing]}}));
+    let marker = fx.project().join("ran");
+
+    let output = fx.run_command(
+        &format!("touch '{}'", marker.display()),
+        &["--booth", "required"],
+    );
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("booth_writable_invalid"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(!marker.exists(), "nothing ran");
+
+    // With the booth off the setting means nothing, so it does not stop the run.
+    let off = fx.run_command(
+        &format!("touch '{}'", marker.display()),
+        &["--booth", "off"],
+    );
+    assert!(off.status.success(), "{}", stderr(&off));
+    assert!(marker.exists());
+}
