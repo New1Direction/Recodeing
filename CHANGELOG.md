@@ -2,6 +2,16 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [1.3.0] - 2026-12-07
+
+### Cross-Model Second Ear, Plan → Execute, `--pair` CLI, & Portable Skills
+- **Runtime Cross-Model `Second Ear` Diff Review (`010e3cb`):** Automatically audits modified files on `Channel::Ear` using the partner model (`pr-brief` verdict contract) at the end of edits — looping blocking `CHANGES REQUIRED` findings back once to the lead model and auto-wiring cross-provider Dashboard sessions (`RECODE_SECOND_EAR=1`).
+- **Cross-Model Plan → Execute Handoff (`010e3cb`):** Plan approval bar in Dashboard now adds **`Execute on <partner>`** (switching lead execution to the partner model while keeping the planner as `Second Ear` reviewer), alongside `/pair` (`/sota`) and `/catch-up` commands (`recodeing-browser-os-v20`).
+- **CLI/TUI Parity & Dual-Model Setup (`010e3cb`):** Added `recode --pair opus+neon|neon+opus`, `--second-ear`, `recode open --pair ...`, option 5 (`SOTA Dual-Model Setup: Claude + Google Gemini`) in `recode setup`, and TUI `/pair` + `/brief`.
+- **Portable Engineering Skills (`010e3cb`):** Added 7 zero-bloat on-demand skills under `.agents/skills/*/SKILL.md` (`first-principles`, `api-design`, `simplify`, `swarm`, `decisions`, `catch-up`, `pr-brief`).
+
+---
+
 ## [1.2.0] - 2026-12-07
 
 ### Cross-Provider SOTA: Claude Opus 5.5 + Gemini 4 Neon

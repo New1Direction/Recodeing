@@ -17,4 +17,4 @@ bun add -g recodeing
 recode --help
 ```
 
-Set `RECODE_VERSION=v1.2.0` (defaults to the package release tag) to pin a specific release.
+Set `RECODE_VERSION=v1.3.0` (defaults to the package release tag) to pin a specific release.
