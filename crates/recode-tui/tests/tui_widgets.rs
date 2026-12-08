@@ -672,3 +672,27 @@ fn a_timed_out_command_says_so() {
     let text = buffer_text(&render(&state, 110, 30));
     assert!(text.contains("⎿ timed out · still going"), "{text}");
 }
+
+#[test]
+fn a_long_reply_wraps_between_words_not_inside_them() {
+    let mut state = AppState::new(default_status(), Vec::new());
+    state.submit_text("go".into());
+    let words: Vec<String> = (1..=12).map(|idx| format!("word{idx:02}")).collect();
+    state.on_text_delta(&words.join(" "));
+    // 33 columns leave 30 for the conversation: four words and a space fill 34, so a
+    // break by characters would split the fifth word.
+    let text = buffer_text(&render(&state, 33, 20));
+    for word in &words {
+        assert!(text.contains(word.as_str()), "{word} was split:\n{text}");
+    }
+}
+
+#[test]
+fn a_word_longer_than_the_row_still_breaks_and_loses_nothing() {
+    let mut state = AppState::new(default_status(), Vec::new());
+    state.submit_text("go".into());
+    state.on_text_delta(&format!("{} END_TAIL", "x".repeat(80)));
+    let text = buffer_text(&render(&state, 33, 20));
+    assert_eq!(text.matches('x').count(), 80, "{text}");
+    assert!(text.contains("END_TAIL"), "{text}");
+}

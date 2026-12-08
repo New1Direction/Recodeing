@@ -191,47 +191,132 @@ fn push_notice(lines: &mut Vec<Line<'static>>, text: &str, is_error: bool, p: &P
     }
 }
 
-/// Wrap each line to `width` cells. A line's own style carries onto every row it makes, and a
-/// row with a background is padded to the full width so a shaded block stays a block.
+/// One grapheme of a line: which span it came from, where in that span's text, and how wide.
+struct Cell {
+    span: usize,
+    start: usize,
+    end: usize,
+    width: usize,
+    space: bool,
+}
+
+/// Wrap each line to `width` cells, breaking between words. A word longer than half the row
+/// breaks where the row ends instead, so nothing is pushed far to the next row. A line's own
+/// style carries onto every row it makes, and a row with a background is padded to the full
+/// width so a shaded block stays a block.
 pub(crate) fn wrap_lines(lines: Vec<Line<'static>>, width: u16) -> Vec<Line<'static>> {
     let max_w = usize::from(width.max(1));
     let mut out = Vec::new();
     for line in lines {
         let line_style = line.style;
         let shaded = line_style.bg.is_some();
-        let mut rows: Vec<(Vec<Span<'static>>, usize)> = Vec::new();
-        let mut current: Vec<Span<'static>> = Vec::new();
-        let mut current_w = 0usize;
-        for span in line.spans {
-            let style = if shaded {
-                line_style.patch(span.style)
-            } else {
-                span.style
-            };
-            let mut segment = String::new();
-            for grapheme in span.content.graphemes(true) {
-                let gw = grapheme.width();
-                if current_w > 0 && current_w + gw > max_w {
-                    if !segment.is_empty() {
-                        current.push(Span::styled(std::mem::take(&mut segment), style));
-                    }
-                    rows.push((std::mem::take(&mut current), current_w));
-                    current_w = 0;
-                }
-                segment.push_str(grapheme);
-                current_w += gw;
-            }
-            if !segment.is_empty() {
-                current.push(Span::styled(segment, style));
-            }
-        }
-        rows.push((current, current_w));
-        for (mut spans, used) in rows {
+        let spans: Vec<(String, Style)> = line
+            .spans
+            .into_iter()
+            .map(|span| {
+                let style = if shaded {
+                    line_style.patch(span.style)
+                } else {
+                    span.style
+                };
+                (span.content.into_owned(), style)
+            })
+            .collect();
+        for (row, used) in break_rows(line_cells(&spans), max_w) {
+            let mut row_spans = spans_of(&row, &spans);
             if shaded && used < max_w {
-                spans.push(Span::styled(" ".repeat(max_w - used), line_style));
+                row_spans.push(Span::styled(" ".repeat(max_w - used), line_style));
             }
-            out.push(Line::from(spans).style(line_style));
+            out.push(Line::from(row_spans).style(line_style));
         }
+    }
+    out
+}
+
+fn line_cells(spans: &[(String, Style)]) -> Vec<Cell> {
+    let mut cells = Vec::new();
+    for (span, (text, _)) in spans.iter().enumerate() {
+        for (start, grapheme) in text.grapheme_indices(true) {
+            cells.push(Cell {
+                span,
+                start,
+                end: start + grapheme.len(),
+                width: grapheme.width(),
+                space: grapheme == " ",
+            });
+        }
+    }
+    cells
+}
+
+fn cells_width(cells: &[Cell]) -> usize {
+    cells.iter().map(|cell| cell.width).sum()
+}
+
+/// Split one line's cells into rows of at most `max_w` cells.
+fn break_rows(cells: Vec<Cell>, max_w: usize) -> Vec<(Vec<Cell>, usize)> {
+    let mut rows = Vec::new();
+    let mut row: Vec<Cell> = Vec::new();
+    let mut used = 0usize;
+    let mut last_space: Option<usize> = None;
+    for cell in cells {
+        if used > 0 && used + cell.width > max_w {
+            if cell.space {
+                rows.push((std::mem::take(&mut row), used));
+                used = 0;
+                last_space = None;
+                continue;
+            }
+            let tail_w = last_space.map(|at| cells_width(&row[at + 1..]));
+            match (last_space, tail_w) {
+                (Some(at), Some(tail_w)) if at > 0 && tail_w <= max_w / 2 => {
+                    let tail = row.split_off(at + 1);
+                    row.pop();
+                    let head_w = cells_width(&row);
+                    rows.push((std::mem::replace(&mut row, tail), head_w));
+                    used = tail_w;
+                }
+                _ => {
+                    rows.push((std::mem::take(&mut row), used));
+                    used = 0;
+                }
+            }
+            last_space = None;
+            if used > 0 && used + cell.width > max_w {
+                rows.push((std::mem::take(&mut row), used));
+                used = 0;
+            }
+        }
+        if cell.space {
+            last_space = Some(row.len());
+        }
+        used += cell.width;
+        row.push(cell);
+    }
+    rows.push((row, used));
+    rows
+}
+
+/// The spans of one row: runs of cells from the same span, cut from that span's text.
+fn spans_of(row: &[Cell], spans: &[(String, Style)]) -> Vec<Span<'static>> {
+    let mut out = Vec::new();
+    let mut run: Option<(usize, usize, usize)> = None;
+    for cell in row {
+        run = match run {
+            Some((span, start, end)) if span == cell.span && end == cell.start => {
+                Some((span, start, cell.end))
+            }
+            Some((span, start, end)) => {
+                let (text, style) = &spans[span];
+                out.push(Span::styled(text[start..end].to_owned(), *style));
+                Some((cell.span, cell.start, cell.end))
+            }
+            None => Some((cell.span, cell.start, cell.end)),
+        };
+    }
+    if let Some((span, start, end)) = run {
+        let (text, style) = &spans[span];
+        out.push(Span::styled(text[start..end].to_owned(), *style));
     }
     out
 }

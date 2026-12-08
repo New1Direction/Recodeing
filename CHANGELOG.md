@@ -4,6 +4,7 @@ All notable changes to **Recodeing** are documented in this file.
 
 ## [Unreleased]
 
+- **Text wraps between words:** replies, your messages and the approval popup in the terminal UI break lines at spaces instead of in the middle of a word. A word longer than half the row still breaks where the row ends.
 - **A finished command's line shows its result:** in the terminal UI, `execute_command` now shows how the command ended (`exit 0`, `timed out`, or `exit code unknown`) and the last line it printed, such as `exit 0 · test result: ok. 3 passed`, instead of the sandbox note that came first in its output.
 
 ---
