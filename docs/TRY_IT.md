@@ -1,6 +1,6 @@
 # Try it in five minutes
 
-Recodeing is a coding agent that works with any model, runs on your machine and shows its work.
+Recodeing is a coding agent you can leave running, with any model, including one on your own machine.
 This guide gets you from nothing to one real task, then asks what went wrong. It runs on macOS
 and Linux; there is no Windows build.
 
@@ -56,13 +56,37 @@ usual environment variable instead (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMI
 | An OpenAI key | `recode --provider openai --model MODEL` |
 | A Gemini key | `recode --provider gemini` (the model defaults to `gemini-4-hydrogen`) |
 | An OpenRouter key | `recode --provider openrouter --model PROVIDER/MODEL` |
-| A local server | `recode --provider local --model MODEL_ID` |
+| A local server | `recode --provider local --model MODEL_ID` ([below](#a-local-model)) |
 | A Claude plan | `recode --provider claude-agent --model sonnet` ([setup](CLAUDE_AGENT.md)) |
 | A Google / Gemini plan | `recode --provider gemini-agent` ([setup](GEMINI_AGENT.md)) |
 | A ChatGPT plan | Sign in from the dashboard's Models panel ([setup](CHATGPT_PLAN.md)) |
 
 The local provider uses `http://localhost:11434/v1` unless you set `RECODE_LOCAL_CHAT_URL` to
 another port on this machine. Model calls are billed by your provider, or count against your plan.
+
+### A local model
+
+No key and no plan: run the model on this machine with [Ollama](https://ollama.com).
+
+```sh
+OLLAMA_CONTEXT_LENGTH=32768 ollama serve   # leave it running
+ollama pull qwen3:8b                       # then, in a second terminal
+recode setup --check                       # lists the models Ollama has
+recode --provider local --model qwen3:8b
+```
+
+Give the model a context window of at least 32,768 tokens. Recodeing's instructions and tools
+come to about 5,000 tokens before your task, and Ollama's default window can be as small as
+4,096. A server whose window is too small keeps only the end of each request, and says nothing.
+The model then answers without the instructions or your task. Recodeing compares what the server
+reports it read with what it sent, and stops with `context_overflow` when most of the request
+was dropped. With the Ollama app, set the context length in its settings instead of the
+variable. In LM Studio, raise the model's context length before loading it.
+
+A small model is slower and makes more mistakes than a hosted one. On a 16 GB M4 Mac,
+`qwen3:8b` fixed a one-line off-by-one with `--full-auto` in about eight minutes, after three
+edits that did not apply. A model that has no price in Recodeing's table has no known cost, so
+a [spend ceiling](REFERENCE.md#spend-ceiling) stops it after the first request.
 
 ## 4. Give it one real task
 

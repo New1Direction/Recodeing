@@ -4,6 +4,17 @@ All notable changes to **Recodeing** are documented in this file.
 
 ## [Unreleased]
 
+### Local models that work, or say why not
+- **A cut request stops the run:** Ollama keeps only the end of a request longer than its context window (4,096 tokens by default on many machines) and answers what is left, with no error. Recodeing's instructions and tools alone are about 4,500 tokens, so a local model never saw the task: it called a Pressings tool and ended without touching a file. Now, when a server on this machine reports reading under two thirds of what Recodeing sent, the run stops with `context_overflow` and says how to raise the window (`OLLAMA_CONTEXT_LENGTH=32768`, or the setting in the Ollama app or LM Studio). Hosted services, requests under about 1,000 tokens, images, and servers that report no count are not judged.
+- **`recode setup --check` names local models:** it lists the models Ollama and LM Studio have, prints a command ready to paste for the first one that can chat (skipping embedding models, and naming LM Studio's port when that is the server), and says when the server's context window needs raising.
+- **`patch` takes an absolute path inside the project,** as `read_file`, `write_file`, `move_file` and `delete_file` already did. A model that read a file by its absolute path no longer has its first edit refused. Paths outside the project are still refused.
+- **Tested end to end:** on a 16 GB M4 Mac, `qwen3:8b` through Ollama with a 32,768-token window fixed a one-line bug with `--full-auto` in about eight minutes. [Try it in five minutes](docs/TRY_IT.md#a-local-model) has the steps.
+
+### A clearer front page
+- **One sentence:** the README and the site now lead with "A coding agent you can leave running" and a table of what `--full-auto` keeps it inside, with each limit's gaps: the OS sandbox, no network, credential files refused, no `git push`, and a spend ceiling.
+- **No broken install line:** the README no longer offers `npx recodeing`; the npm package has not been published.
+- **Benchmarks marked rough at the top:** the "1,521 trials" badge is gone, and the note that these runs predate the grader fixes now comes before the chart instead of after the table.
+
 ### Releases are published whole, with signed provenance
 - **No more release without its files:** the release used to be created first and filled over about 20 minutes as each build finished, so `install.sh`, `recode update` and the update check found a newest release with nothing in it, and a failed build left it that way. Builds now hand their files to one last job, which checks all 12 against their checksums and publishes the release with every file at once.
 - **Signed build provenance:** each release has `SHA256SUMS` and a provenance attestation signed through GitHub (Sigstore), so `gh attestation verify <file> --repo New1Direction/Recodeing` shows the commit and workflow run that built a file. The release notes come from this file.

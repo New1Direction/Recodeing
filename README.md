@@ -2,15 +2,16 @@
 
 # Recodeing
 
-**A coding agent that works with any model, runs on your machine and shows its work.**
+**A coding agent you can leave running.**
+
+Give it a task and walk away. Its commands run in your operating system's sandbox with the network off, it can't push to your remote, and a spend ceiling you set stops it once it has spent that much. It works with Claude, GPT, Gemini and OpenRouter keys, your Claude, Gemini or ChatGPT plan, or a local model through Ollama or LM Studio.
 
 [![Release v1.5.1](https://img.shields.io/badge/Release-v1.5.1-10b981?style=flat-square)](https://github.com/New1Direction/Recodeing/releases/tag/v1.5.1)
 [![Rust 1.92+](https://img.shields.io/badge/Rust-1.92%2B-orange?style=flat-square&logo=rust)](Cargo.toml)
 [![Unsafe Forbidden](https://img.shields.io/badge/unsafe-denied-brightgreen?style=flat-square)](Cargo.toml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue?style=flat-square)](LICENSE-MIT)
-[![V2 Evals](https://img.shields.io/badge/V2%20Evals-1%2C521%20Trials-blueviolet?style=flat-square)](RESULTS_V2.md)
 
-[Install](#install) · [What's New in v1.5](#whats-new-in-v15) · [SOTA Orchestration](#sota-orchestration-opus-55--gemini-4-neon) · [Providers](#providers--subscriptions) · [Quickstart](#quickstart) · [Tour](#a-tour-of-the-app) · [Swarms](#swarms) · [Benchmarks](#benchmarks) · [Docs](#documentation)
+[Leave it running](#leave-it-running) · [Install](#install) · [Quickstart](#quickstart) · [Models](#models-and-plans) · [Tour](#a-tour-of-the-app) · [Swarms](#swarms) · [Benchmarks](#benchmarks) · [Docs](#documentation)
 
 <br/>
 
@@ -22,62 +23,24 @@
 
 ---
 
-## What's New in v1.5
+## Leave it running
 
-Recodeing **`v1.5.1`** brings together a local-first agent runtime, **1-click cross-model SOTA orchestration (Opus 5.5 + Gemini 4 Neon)**, all three major subscription bridges (**Claude plan**, **Gemini plan**, and **ChatGPT plan**), **Interactive Multi-Agent Swarms**, automatic **`Second Ear` diff audits**, and OS-sandboxed tool execution across Mac, Linux, TUI, and browser. New in `v1.5`: a redesigned terminal UI with the near-black **Studio Black** theme, and booth network access (`--booth-network deny|loopback|allow`) and extra writable folders (`booth.writable`) that now reach the sandbox. See [CHANGELOG.md](CHANGELOG.md) and [the v1.0 baseline release notes](docs/V1_RELEASE.md).
+```sh
+cd your-project
+recode --full-auto -p "make the failing tests pass"
+```
 
-| Area | What you get |
+`--full-auto` lets the agent edit files and run commands without asking, inside these limits:
+
+| Limit | What it means |
 | --- | --- |
-| **SOTA Orchestration** | 1-click **Opus 5.5 + Gemini 4 Neon** and **Gemini 4 Neon + Opus 5.5** from the composer (`Smart ▾` popover or Model switcher), `--pair opus+neon\|neon+opus`, Plan → **`Execute on <partner>`** handoffs, and automatic **`Second Ear`** diff reviews ([orchestration flow](#sota-orchestration-opus-55--gemini-4-neon)). |
-| **Models & Subscriptions** | Connect existing subscriptions with zero API keys (**Claude plan `claude-agent`**, **Gemini plan `gemini-agent`**, **ChatGPT plan `chatgpt`**) or API keys / local servers (Anthropic, OpenAI, Gemini, OpenRouter, Ollama, LM Studio). |
-| **Interactive Swarms** | Run `/swarm <goal>` (or open **Swarms**) for cross-provider Coordinator + worker teams with a live `@mention` board, isolated Git worktrees, live `--partial-messages` streaming, **Verify & Merge** checks, visual Captures, and an animated Flow & Mentions Graph ([Swarm guide](docs/SWARM_GUIDE.md)). |
-| **Skills, Sandbox & Receipts** | 7 on-demand portable `.agents/skills/*/SKILL.md` engineering skills, OS Seatbelt / Linux confinement (`--booth required`, with network off unless you pass `--booth-network`), `--gate dev`, `--no-push`, `--verify-before-done`, and verified per-turn receipts. |
-| **Surfaces Everywhere** | Native Mac app (**Recodeing.app**), terminal UI (**`recode`**, redesigned in v1.5), loopback browser dashboard (`recode dashboard`), zero-install [Browser OS](https://new1direction.github.io/Recodeing/app/), ACP editor integration (`recode acp`), and VS Code & Neovim launchers. |
-| **Memory, Vault & Telemetry** | Local Markdown memory (`/recall`), **Trace Vault** redacted `.zip` dataset exports (`/vault`), `recode top` spend/cache telemetry, Bots, Pressings, 12 Looks, 24 live wallpapers, and SHA-256 verified `recode update`. |
+| **Commands run in the OS sandbox** | Seatbelt on macOS, confinement on Linux. A command can write only in the project, the temp folder and folders you list in `booth.writable`. If the sandbox can't be applied, the command does not run. |
+| **No network** | Commands get no network unless you pass `--booth-network loopback` (macOS) or `--booth-network allow`, or set `booth.network`. |
+| **Credential files refused** | Recodeing's file tools refuse `.ssh`, `.aws`, `.env*` and other known credential files, and so do commands that name them. A script can still read them: the sandbox limits writes and network, not reads. |
+| **No push** | `git push` is blocked, so nothing leaves your machine until you have looked at it. |
+| **A spend ceiling** | Set `limits.max_cost_micro_usd` and no request is sent once the run has cost that much; the last request can take it over. The rule that decides is model-checked with Kani ([the claims and their evidence](docs/KERNEL.md)). |
 
-<details>
-<summary><strong>Full feature overview</strong></summary>
-
-- **Any model, any subscription.** Connect **Claude plan** (`claude auth login`), **Gemini plan** (`gemini` Google login), or **ChatGPT plan** (OAuth sign-in), or paste API keys into your `0600` lockbox or point at Ollama / LM Studio. CLI plan bridges isolate built-in CLI tools and strip API keys so billing always stays on the plan you selected.
-- **Cross-model SOTA by default.** Pair **Claude Opus 5.5** and **Gemini 4 Neon** (with native `XHIGH` thinking, 1M context, and fallback escalation) using one click in the composer, `/pair` in chat or TUI, or `recode --pair opus+neon` on the CLI. When Lead and Helper differ, **`Second Ear`** automatically audits modified diffs after edits before finishing.
-- **Runs on your machine.** Your history, memory, and published pages live locally. Replies index to plain Markdown for `/recall`, and **Trace Vault** exports scrubbed preference-pair `.zip` archives on demand or on schedule.
-- **A real sandbox (`--booth`) and file permissions (`--gate`).** Commands run inside the OS sandbox (Seatbelt on macOS, confinement on Linux). `--gate dev` blocks `.ssh`, `.aws`, and `.env*` reads, `--no-push` blocks `git push`, and `--full-auto` turns all three on.
-- **Shows its work.** Edits to Python, JavaScript, and Rust files get a syntax or build check as they land. With `--verify-before-done`, an agent that tries to finish with edits and no passing check is sent back once.
-- **Work side by side & Swarms.** Split the window into chat plus Swarms, files, a browser, Bots, Pressings, or a terminal, or launch isolated **CLI Swarm Proposals** (`--swarm`).
-- **Lean footprint & zero analytics.** Release binary trimmed from `67.5 MB` to `37 MB` (`-45%`), lazy wallpaper loading (`-57%` first-load dashboard JS), SHA-256 verified `recode update`, and zero analytics telemetry (`RECODE_NO_UPDATE_CHECK=1` to disable daily release version check).
-
-</details>
-
----
-
-## SOTA Orchestration (Opus 5.5 + Gemini 4 Neon)
-
-![Diagram showing 1-click Opus 5.5 + Gemini 4 Neon composer selection, Lead and Partner execution through the Recodeing sandbox gate, Plan-to-Execute handoff, and automatic Second Ear diff audit.](docs/assets/sota-orchestration.svg)
-
-Use two frontier models together so one builds, the partner executes helpers/escalation, and edits never ship without an adversarial check:
-
-- **In the composer:** Open the `Smart ▾` Orchestrator menu or the bottom **Model switcher** dropdown (`SOTA Orchestration`) and click **Opus 5.5 + Gemini 4 Neon** or **Gemini 4 Neon + Opus 5.5**. If an account isn't connected yet, Recodeing opens **Models** directly with guided setup.
-- **Plan → Execute cross-handoff:** Draft a plan on Opus 5.5 (or Neon), then click **`Execute on <partner>`** right on the approval bar — keeping the original planner as **`Second Ear`** reviewer.
-- **From CLI or TUI:**
-  ```sh
-  recode --pair opus+neon          # Terminal UI with Lead + Helper + Second Ear wired automatically
-  recode open --pair neon+opus     # Desktop app with Gemini 4 Neon leading and Opus 5.5 backing up
-  ```
-  `--pair` automatically uses your connected **Claude plan (`claude-agent`)** or **Gemini plan (`gemini-agent`)** whenever API keys aren't set. Run `/pair` inside dashboard chat or TUI anytime.
-
----
-
-## Providers & Subscriptions
-
-![Diagram showing Claude plan, Gemini plan, ChatGPT plan, direct cloud API keys, and local Ollama/LM Studio servers feeding into Recodeing's unified Provider layer, gate, sandbox, and UI surfaces.](docs/assets/auth-and-providers.svg)
-
-| Account Type | Connection | How to Connect | Guide |
-| --- | --- | --- | --- |
-| **Claude plan** | `claude-agent` | Sign in with `claude auth login` → **Models → Connect Claude Code** | [CLAUDE_AGENT.md](docs/CLAUDE_AGENT.md) |
-| **Gemini plan** | `gemini-agent` | Sign in with `gemini` (**Login with Google**) → **Models → Connect Gemini CLI** | [GEMINI_AGENT.md](docs/GEMINI_AGENT.md) |
-| **ChatGPT plan** | `chatgpt` | **Models → Continue with ChatGPT** (official OAuth sign-in) | [CHATGPT_PLAN.md](docs/CHATGPT_PLAN.md) |
-| **Cloud API Keys** | `anthropic`, `gemini`, `openai`, `openrouter` | `recode setup` or **Models** (`0600` local lockbox / env vars) | [TRY_IT.md](docs/TRY_IT.md) |
-| **Local Servers** | `local` | Ollama (`11434`), LM Studio (`1234`), or `RECODE_LOCAL_CHAT_URL` | [TRY_IT.md](docs/TRY_IT.md) |
+Without `--full-auto`, Recodeing asks before each edit and command, and commands still run in the sandbox. The sandbox does not limit reads, and MCP servers run outside it; see [Safety and limits](#safety-and-limits).
 
 ---
 
@@ -89,7 +52,7 @@ One command, for macOS and Linux:
 curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh
 ```
 
-This installs `recode` into `~/.local/bin` (adding it to `PATH` in your shell startup file) and, on macOS, puts `Recodeing.app` in `~/Applications`. Every download is verified against its release SHA-256 checksum before installation. Releases also carry signed build provenance: `gh attestation verify <file> --repo New1Direction/Recodeing` shows the commit and workflow run that built a file ([more](docs/RELEASING.md#checking-a-download)).
+This installs `recode` into `~/.local/bin` (adding it to `PATH` in your shell startup file) and, on macOS, puts `Recodeing.app` in `~/Applications`. Every download is verified against its release SHA-256 checksum before installation. Releases since v1.5.2 also carry signed build provenance: `gh attestation verify <file> --repo New1Direction/Recodeing` shows the commit and workflow run that built a file ([more](docs/RELEASING.md#checking-a-download)).
 
 Already installed? Upgrade both `recode` and `Recodeing.app` in place:
 
@@ -99,7 +62,7 @@ recode update --check  # check without installing
 ```
 
 <details>
-<summary><strong>More install options: Homebrew, npx/bunx, environment settings, and source build</strong></summary>
+<summary><strong>More install options: installer settings, Homebrew, and building from source</strong></summary>
 
 ### Installer settings
 
@@ -112,11 +75,12 @@ Put a setting before `sh`, for example `curl -fsSL … | RECODE_NO_APP=1 sh`.
 | `RECODE_NO_MODIFY_PATH=1` | Leave your shell's startup files alone. |
 | `RECODE_NO_APP=1` | On a Mac, install only the command. |
 
-### Launcher & Homebrew
+### Homebrew
+
+From a checkout of this repository:
 
 ```sh
-npx recodeing --help                                 # Node wrapper (or `bunx recodeing --help`)
-brew install --formula packaging/homebrew/recode.rb  # From a local checkout
+brew install --formula packaging/homebrew/recode.rb
 ```
 
 ### Build from Source
@@ -139,11 +103,21 @@ The Mac app is built with `scripts/build-macos-app.sh`; see [the Mac app](docs/D
 ## Quickstart
 
 ```sh
-recode setup               # connect API keys, subscription CLIs, or detect Ollama/LM Studio
-recode open                # open the Recodeing desktop app (or `recode open --pair opus+neon`)
-recode --pair opus+neon    # or launch terminal UI with Opus 5.5 + Gemini 4 Neon + Second Ear
-recode --doctor            # check versions, credentials, CLI plans, and sandbox readiness
+recode setup     # save an API key, or find Ollama and LM Studio and the models they have
+recode           # the terminal UI, in your project folder
+recode open      # the desktop app
+recode --doctor  # check versions, credentials, plans and the sandbox
 ```
+
+No account? Run a model on your own machine with [Ollama](https://ollama.com):
+
+```sh
+OLLAMA_CONTEXT_LENGTH=32768 ollama serve   # leave it running: the default window is too small
+ollama pull qwen3:8b                       # then, in a second terminal
+recode --provider local --model qwen3:8b
+```
+
+With the Ollama app, set its context length to 32k in its settings instead of running `ollama serve`. A small local model is slower than a hosted one and makes more mistakes. On a 16 GB M4 Mac, `qwen3:8b` fixed a one-line bug with `--full-auto` in about eight minutes. If the window is too small, Recodeing stops and says so rather than letting the model answer a request it only partly read.
 
 Want to look around with no API key first? Run `recode desktop --demo` (or `recode dashboard --demo`), or try the zero-install [Browser OS](https://new1direction.github.io/Recodeing/app/). See [Try it in five minutes](docs/TRY_IT.md).
 
@@ -180,6 +154,65 @@ recode top
 
 ---
 
+## Models and plans
+
+![Diagram showing Claude plan, Gemini plan, ChatGPT plan, direct cloud API keys, and local Ollama/LM Studio servers feeding into Recodeing's unified Provider layer, gate, sandbox, and UI surfaces.](docs/assets/auth-and-providers.svg)
+
+| Account Type | Connection | How to Connect | Guide |
+| --- | --- | --- | --- |
+| **Claude plan** | `claude-agent` | Sign in with `claude auth login` → **Models → Connect Claude Code** | [CLAUDE_AGENT.md](docs/CLAUDE_AGENT.md) |
+| **Gemini plan** | `gemini-agent` | Sign in with `gemini` (**Login with Google**) → **Models → Connect Gemini CLI** | [GEMINI_AGENT.md](docs/GEMINI_AGENT.md) |
+| **ChatGPT plan** | `chatgpt` | **Models → Continue with ChatGPT** (official OAuth sign-in) | [CHATGPT_PLAN.md](docs/CHATGPT_PLAN.md) |
+| **Cloud API Keys** | `anthropic`, `gemini`, `openai`, `openrouter` | `recode setup` or **Models** (`0600` local lockbox / env vars) | [TRY_IT.md](docs/TRY_IT.md) |
+| **Local Servers** | `local` | Ollama (`11434`), LM Studio (`1234`), or `RECODE_LOCAL_CHAT_URL`; give the model a context window of at least 32,768 tokens | [TRY_IT.md](docs/TRY_IT.md#a-local-model) |
+
+---
+
+## Two models at once (Opus 5.5 + Gemini 4 Neon)
+
+![Diagram showing Opus 5.5 + Gemini 4 Neon picked in the composer, Lead and Partner working through the Recodeing sandbox and gate, the Plan-to-Execute handoff, and the Second Ear diff review.](docs/assets/sota-orchestration.svg)
+
+Pair two models so one leads, the other helps and takes over when needed, and every edit gets a review from the model that didn't write it:
+
+- **In the app:** open the `Smart ▾` menu or the **Model switcher** and pick **Opus 5.5 + Gemini 4 Neon** or **Gemini 4 Neon + Opus 5.5**. If an account isn't connected yet, Recodeing opens **Models** with guided setup.
+- **Plan, then hand off:** draft a plan on one model, then click **`Execute on <partner>`** on the approval bar. The planner stays on as the **`Second Ear`** reviewer.
+- **From the terminal:**
+  ```sh
+  recode --pair opus+neon          # terminal UI with Lead, Helper and Second Ear wired up
+  recode open --pair neon+opus     # desktop app with Gemini 4 Neon leading and Opus 5.5 backing up
+  ```
+  `--pair` uses your connected **Claude plan (`claude-agent`)** or **Gemini plan (`gemini-agent`)** when no API keys are set. Run `/pair` in the app or the terminal UI at any time.
+
+---
+
+## What's new in v1.5
+
+Recodeing **`v1.5.1`** is the latest release. New in v1.5: a redesigned terminal UI with the near-black **Studio Black** theme, network access for sandboxed commands when you ask for it (`--booth-network deny|loopback|allow`), and extra writable folders (`booth.writable`). See [CHANGELOG.md](CHANGELOG.md) for every release and [the v1.0 notes](docs/V1_RELEASE.md) for the baseline.
+
+| Area | What you get |
+| --- | --- |
+| **Two models at once** | **Opus 5.5 + Gemini 4 Neon** or the reverse from the composer or `--pair`, Plan → **`Execute on <partner>`** handoffs, and **`Second Ear`** diff reviews ([how](#two-models-at-once-opus-55--gemini-4-neon)). |
+| **Models and plans** | Your Claude, Gemini or ChatGPT plan with no API key (`claude-agent`, `gemini-agent`, `chatgpt`), API keys for Anthropic, OpenAI, Gemini and OpenRouter, or a local server (Ollama, LM Studio). |
+| **Swarms** | `/swarm <goal>` (or **Swarms** in the app) runs a coordinator and workers across providers, each in its own git worktree, with a live `@mention` board, **Verify & Merge** checks and a graph of who did what ([guide](docs/SWARM_GUIDE.md)). |
+| **Sandbox and checks** | Seatbelt on macOS, confinement on Linux (`--booth required`, network off unless you pass `--booth-network`), `--gate dev`, `--no-push`, `--verify-before-done`, receipts for each turn, and 7 portable `.agents/skills/*/SKILL.md` skills. |
+| **Where it runs** | The Mac app (**Recodeing.app**), the terminal UI (**`recode`**), a dashboard on `127.0.0.1` (`recode dashboard`), the [browser version](https://new1direction.github.io/Recodeing/app/) with nothing to install, editors through ACP (`recode acp`), and VS Code and Neovim launchers. |
+| **Memory and history** | Local Markdown memory (`/recall`), **Trace Vault** exports with secrets scrubbed (`/vault`), spend and cache figures in `recode top`, Bots, Pressings, 12 Looks, 24 live wallpapers, and `recode update` checked against SHA-256 sums. |
+
+<details>
+<summary><strong>Full feature overview</strong></summary>
+
+- **Any model, any plan.** Connect your **Claude plan** (`claude auth login`), **Gemini plan** (`gemini` Google login) or **ChatGPT plan** (OAuth sign-in), paste API keys into your `0600` lockbox, or point at Ollama or LM Studio. Plan bridges isolate the CLI's built-in tools and strip API keys, so billing stays on the plan you picked.
+- **Two models at once.** Pair **Claude Opus 5.5** and **Gemini 4 Neon** (`XHIGH` thinking, 1M context, fallback escalation) with one click in the composer, `/pair` in chat or the terminal UI, or `recode --pair opus+neon`. When Lead and Helper differ, **`Second Ear`** reviews the changed diffs before the turn finishes.
+- **Runs on your machine.** History, memory and published pages stay local. Replies are indexed as plain Markdown for `/recall`, and **Trace Vault** exports scrubbed preference-pair `.zip` archives when you ask or on a schedule.
+- **A real sandbox (`--booth`) and file permissions (`--gate`).** Commands run inside the OS sandbox (Seatbelt on macOS, confinement on Linux). `--gate dev` refuses reads of `.ssh`, `.aws` and `.env*`, `--no-push` blocks `git push`, and `--full-auto` turns all three on.
+- **Shows its work.** Edits to Python, JavaScript and Rust files get a syntax or build check as they land. With `--verify-before-done`, an agent that tries to finish with edits and no passing check is sent back once.
+- **Side by side, and Swarms.** Split the window into chat plus Swarms, files, a browser, Bots, Pressings or a terminal, or start isolated **CLI Swarm Proposals** (`--swarm`).
+- **Small and private.** The release binary went from `67.5 MB` to `37 MB`, wallpapers load lazily (`-57%` first-load dashboard JS), `recode update` checks SHA-256 sums, and there is no analytics telemetry (`RECODE_NO_UPDATE_CHECK=1` turns off the daily release check).
+
+</details>
+
+---
+
 ## A tour of the app
 
 <div align="center">
@@ -202,7 +235,7 @@ The dashboard runs on `127.0.0.1` only. The Mac app shows the same interface in 
 <td width="50%" valign="top">
 <img src="docs/assets/sota-composer.png" alt="Composer Orchestrator popover showing Agent modes alongside 1-click Opus 5.5 + Gemini 4 Neon and Gemini 4 Neon + Opus 5.5 presets.">
 <br>
-<b>1-click SOTA pairing.</b> Switch between <b>Opus 5.5 + Gemini 4 Neon</b> or <b>Gemini 4 Neon + Opus 5.5</b> right from the composer with automatic <code>Second Ear</code> reviews.
+<b>Two models at once.</b> Switch between <b>Opus 5.5 + Gemini 4 Neon</b> or <b>Gemini 4 Neon + Opus 5.5</b> from the composer, with <code>Second Ear</code> reviews.
 </td>
 </tr>
 <tr>
@@ -313,6 +346,9 @@ Starting a durable goal requires an explicit `--confirm-spend`. See the [workspa
 
 ## Benchmarks
 
+> [!NOTE]
+> **These numbers are rough.** The runs are from 2 December 2026, before the graders were checked against reference solutions ([#88](https://github.com/New1Direction/Recodeing/pull/88), [#91](https://github.com/New1Direction/Recodeing/pull/91)) and before the Codex runner fix ([#85](https://github.com/New1Direction/Recodeing/pull/85)). Six tasks were graded too loosely. They stay rough until a rerun; see [`RESULTS_V2.md`](RESULTS_V2.md).
+
 ![Visual summary chart of Recodeing's 62-task V2 benchmark efficiency (100% on regression floor with 44% fewer tokens, 59.87% on hard suite), 2.70x APFS CoW staging speed, and v1.0 to v1.4 binary/JS footprint reduction.](docs/assets/release-and-benchmarks.svg)
 
 Evaluated on the frozen **62-task V2 suite** (`30` regression floor + `32` hard long-horizon / 50k-file / rollback / truncated-search tasks, `1,521` interleaved Sonnet trials with paired bootstrap 95% CIs) alongside external CLI baselines. Full methodology, confidence intervals, and caveats live in [`RESULTS_V2.md`](RESULTS_V2.md) and [`RESULTS.md`](RESULTS.md).
@@ -322,8 +358,6 @@ Evaluated on the frozen **62-task V2 suite** (`30` regression floor + `32` hard 
 | **30-Task Regression Floor (`sonnet`)** | **100.0%** (`baseline`, `52.8k` tok, `22.26s`) · **97.97%** (`p2_dryrun`) | `claude_code` **100.0%** (`95.1k` tok, `22.90s`) · `codex_cli` `76.71%*` | `recode baseline` used **44% fewer tokens** than `claude_code` |
 | **32-Task Hard Suite (`sonnet`)** | **59.87%** (`p2_dryrun`, `pass^5` **43.75%**) | `claude_code` **57.59%** (`pass^5` **43.75%**) | 0/1,521 turn-cap hits across `--max-requests 60` |
 | **VM Sandbox Staging (`node`, 57k files)** | **12.32 s** (APFS `clonefile` CoW) | `33.30 s` (`cp -R`) | **2.70× faster**, O(1) copy-on-write storage |
-
-These runs are from 2 December 2026, before the graders were checked against reference solutions ([#88](https://github.com/New1Direction/Recodeing/pull/88), [#91](https://github.com/New1Direction/Recodeing/pull/91)) and before the Codex runner fix ([#85](https://github.com/New1Direction/Recodeing/pull/85)). Treat them as rough until a rerun; see [`RESULTS_V2.md`](RESULTS_V2.md).
 
 <sub>\*See [`RESULTS_V2.md`](RESULTS_V2.md) for runner caveats (`codex_cli` `0/24` mid-task mutation hook, `codex_cli` `0/25` rollback hook, and `baseline` vs `head` trade-offs prior to recent search/checkpoint fixes).</sub>
 

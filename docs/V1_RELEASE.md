@@ -45,7 +45,7 @@ recode update
 recode update --check
 ```
 
-You can also run via npx/bunx (`npx recodeing` / `bunx recodeing`), Homebrew ([`packaging/homebrew/recode.rb`](../packaging/homebrew/recode.rb)), or build from source with Rust 1.92+:
+You can also install with Homebrew ([`packaging/homebrew/recode.rb`](../packaging/homebrew/recode.rb)) or build from source with Rust 1.92+:
 
 ```sh
 git clone https://github.com/New1Direction/Recodeing.git
