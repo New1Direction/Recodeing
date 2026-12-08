@@ -298,8 +298,9 @@ test('F14: interactive PTY TUI renders tool call and diff status and completes t
 
     await pty.waitFor('TOOL_DIFF_TURN_COMPLETE', { fromIndex: afterInputIdx, timeoutMs: 10_000 });
     const turnOutput = stripAnsi(pty.read().slice(afterInputIdx));
-    assert.match(turnOutput, /\[tool patch \(ok\)\]/);
-    assert.doesNotMatch(turnOutput, /\(error\)/);
+    // The tool line is `● patch …`; a failed tool would be `✗ patch …`.
+    assert.match(turnOutput, /● patch/);
+    assert.doesNotMatch(turnOutput, /✗/);
     assert.match(turnOutput, /diff src\/hello\.txt \(\+1\/-1\)/);
     assert.match(turnOutput, /\+new_value_after/);
     assert.match(sandbox.readFile('src/hello.txt'), /new_value_after/);

@@ -585,3 +585,25 @@ fn a_popup_with_a_long_detail_keeps_every_option_and_the_keys() {
         assert!(text.contains(needle), "{needle} missing:\n{text}");
     }
 }
+
+#[test]
+fn a_failed_tool_reads_as_failed_without_colour() {
+    let mut state = AppState::new(default_status(), Vec::new());
+    state.submit_text("go".into());
+    let call = ToolCall {
+        id: "c1".into(),
+        name: "patch".into(),
+        input: json!({"path": "src/a.rs"}),
+    };
+    state.on_tool_started(&call);
+    let output = ToolOutput {
+        parts: vec![Part::text("stale review id")],
+        is_error: true,
+        display: None,
+        data: serde_json::Value::Null,
+    };
+    state.on_tool_finished(&call, &output, 3);
+    let text = buffer_text(&render(&state, 100, 30));
+    assert!(text.contains("✗ patch"), "{text}");
+    assert!(!text.contains("● patch"), "{text}");
+}

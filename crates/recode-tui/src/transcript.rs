@@ -22,6 +22,8 @@ const USER_MARK: &str = " ❯ ";
 const USER_CONTINUATION: &str = "   ";
 const THINKING_TITLE: &str = "◆ Thinking";
 const TOOL_MARK: &str = "● ";
+/// A failed tool says so in its mark, not only in its colour.
+const TOOL_FAILED_MARK: &str = "✗ ";
 const OUTPUT_MARK: &str = "  ⎿ ";
 const OUTPUT_CONTINUATION: &str = "    ";
 
@@ -107,13 +109,13 @@ fn push_tool(
     detail: Option<&str>,
     p: &Palette,
 ) {
-    let color = match status {
-        ToolStatus::Running => p.secondary,
-        ToolStatus::Done => p.accent,
-        ToolStatus::Error => p.danger,
+    let (mark, color) = match status {
+        ToolStatus::Running => (TOOL_MARK, p.secondary),
+        ToolStatus::Done => (TOOL_MARK, p.accent),
+        ToolStatus::Error => (TOOL_FAILED_MARK, p.danger),
     };
     let mut spans = vec![
-        Span::styled(TOOL_MARK, Style::default().fg(color)),
+        Span::styled(mark, Style::default().fg(color)),
         Span::styled(
             sanitize_terminal_text(name),
             Style::default().fg(p.text).add_modifier(Modifier::BOLD),
