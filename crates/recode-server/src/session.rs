@@ -316,10 +316,18 @@ impl LiveSessionManager {
             cmd.env("RECODE_SUBAGENT_PROVIDER", sub_p)
                 .env("RECODE_SUBAGENT_MODEL", sub_m)
                 .env("RECODE_FAST_MODEL", sub_m);
+            let same_model = guard.provider.as_deref() == Some(sub_p.as_str())
+                && guard.model.as_deref() == Some(sub_m.as_str());
+            if !same_model && std::env::var("RECODE_SECOND_EAR").as_deref() != Ok("0") {
+                cmd.env("RECODE_SECOND_EAR", "1");
+            } else {
+                cmd.env_remove("RECODE_SECOND_EAR");
+            }
         } else {
             cmd.env_remove("RECODE_SUBAGENT_PROVIDER")
                 .env_remove("RECODE_SUBAGENT_MODEL")
-                .env_remove("RECODE_FAST_MODEL");
+                .env_remove("RECODE_FAST_MODEL")
+                .env_remove("RECODE_SECOND_EAR");
         }
         if let Some(orch_env) = &guard.orch_env {
             match &orch_env.verify_command {

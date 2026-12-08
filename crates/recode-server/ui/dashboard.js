@@ -7879,6 +7879,26 @@ async function executeSlashCommand(parsed) {
       await performThreadHandoff(args);
       return;
     }
+    case "pair": {
+      if (!providersState) await loadProviders(false);
+      const norm = args.trim().toLowerCase().replace(/\s+/g, "");
+      if (norm === "opus+neon" || norm === "opus-neon") {
+        await applyFrontierPairing("opus-neon");
+        return;
+      }
+      if (norm === "neon+opus" || norm === "neon-opus") {
+        await applyFrontierPairing("neon-opus");
+        return;
+      }
+      openModelsModal();
+      return;
+    }
+    case "catch-up": {
+      await submitPromptText(
+        "Catch me up from live observable repo state (`git status -sb`, recent commits, modified files, test/CI status). Group outcomes by theme into: Where we are, What changed, What's verified, What's blocked or uncertain, and Next move.",
+      );
+      return;
+    }
     case "oracle": {
       await runOracleConsultation(args);
       return;
@@ -12904,6 +12924,37 @@ for (const zone of [ui.composer, ui.timeline]) {
   });
 }
 
+function resolvePlanExecutionPartner() {
+  const leadProvider = providersState?.orchestrator_provider || "";
+  const leadModel =
+    providersState?.orchestrator_model ||
+    (ui["model"]?.textContent && ui["model"].textContent !== "—" ? ui["model"].textContent : "");
+  const subP = providersState?.subagent_provider;
+  const subM = providersState?.subagent_model;
+  if (subP && subM && (subP !== leadProvider || subM !== leadModel)) {
+    return {
+      leadProvider,
+      leadModel,
+      partnerProvider: subP,
+      partnerModel: subM,
+    };
+  }
+  const { opus, neon } = findFrontierPairingChoices(providersState?.models);
+  if (opus && neon) {
+    const isCurrentlyOpus =
+      leadProvider === opus.provider &&
+      (leadModel === opus.model || String(leadModel).includes("opus"));
+    const chosen = isCurrentlyOpus ? neon : opus;
+    return {
+      leadProvider: leadProvider || (isCurrentlyOpus ? opus.provider : neon.provider),
+      leadModel: leadModel || (isCurrentlyOpus ? opus.model : neon.model),
+      partnerProvider: chosen.provider,
+      partnerModel: chosen.model,
+    };
+  }
+  return null;
+}
+
 function maybeAppendPlanApproveBar() {
   if (activeOrchestrator !== "plan") return;
   const assistants = ui.timeline?.querySelectorAll(".entry.assistant");
@@ -12928,6 +12979,62 @@ function maybeAppendPlanApproveBar() {
     await submitPromptText("Approved. Execute the plan carefully and verify changes.");
   });
 
+  const partnerInfo = resolvePlanExecutionPartner();
+  if (partnerInfo) {
+    const execPartner = document.createElement("button");
+    execPartner.type = "button";
+    execPartner.className = "button secondary btn-xs";
+    execPartner.textContent = `Execute on ${partnerInfo.partnerModel}`;
+    execPartner.title = partnerInfo.leadModel
+      ? `Execute on ${partnerInfo.partnerModel} with ${partnerInfo.leadModel} auditing diffs via Second Ear`
+      : `Execute on ${partnerInfo.partnerModel}`;
+    execPartner.addEventListener("click", async () => {
+      bar.remove();
+      const swapBody = {
+        provider: partnerInfo.partnerProvider,
+        model: partnerInfo.partnerModel,
+      };
+      if (partnerInfo.leadProvider && partnerInfo.leadModel) {
+        swapBody.subagent_provider = partnerInfo.leadProvider;
+        swapBody.subagent_model = partnerInfo.leadModel;
+      }
+      try {
+        const res = await fetch("/api/orchestrator/models", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: apiHeaders(true),
+          body: JSON.stringify(swapBody),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          renderProvidersModal(data);
+          const merged = mergeAvailableModels(availableModels, data.available_models);
+          if (merged.length > 0) {
+            syncModelSwitcher(
+              partnerInfo.partnerProvider,
+              partnerInfo.partnerModel,
+              merged,
+            );
+          }
+          if (ui.model) {
+            ui.model.textContent = safe(
+              `${partnerInfo.partnerProvider} / ${partnerInfo.partnerModel}`,
+            );
+          }
+        }
+      } catch {
+        // Proceed cleanly on active model if routing swap failed.
+      }
+      await switchOrchestrator("smart");
+      await submitPromptText(
+        "Approved. Execute the plan above carefully, run targeted verification checks, and report concrete evidence.",
+      );
+    });
+    actions.append(execSmart, execPartner);
+  } else {
+    actions.append(execSmart);
+  }
+
   const execDeep = document.createElement("button");
   execDeep.type = "button";
   execDeep.className = "button secondary btn-xs";
@@ -12949,7 +13056,7 @@ function maybeAppendPlanApproveBar() {
     }
   });
 
-  actions.append(execSmart, execDeep, revise);
+  actions.append(execDeep, revise);
   bar.append(lbl, actions);
   main.append(bar);
 }

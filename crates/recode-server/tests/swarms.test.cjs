@@ -26,6 +26,15 @@ test("commands.js exposes /swarm and /split swarms", () => {
 
   const split = cmds.commands.find((c) => c.name === "split");
   assert.ok(split.usage.includes("swarms"));
+
+  const pair = cmds.parseInput("/sota opus+neon");
+  assert.equal(pair.kind, "command");
+  assert.equal(pair.name, "pair");
+  assert.equal(pair.args, "opus+neon");
+
+  const catchUp = cmds.parseInput("/catchup");
+  assert.equal(catchUp.kind, "command");
+  assert.equal(catchUp.name, "catch-up");
 });
 
 test("swarms.js never uses raw innerHTML", () => {

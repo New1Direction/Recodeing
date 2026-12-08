@@ -1516,3 +1516,41 @@ pub(crate) async fn save_attachment(
         }),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::discover_skills_in;
+    use std::path::Path;
+
+    #[test]
+    fn bundled_engineering_skills_parse_cleanly() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap();
+        let mut skills = Vec::new();
+        discover_skills_in(root, ".agents/skills", "agents", &mut skills);
+        let expected = [
+            "first-principles",
+            "api-design",
+            "simplify",
+            "swarm",
+            "decisions",
+            "catch-up",
+            "pr-brief",
+        ];
+        for name in expected {
+            assert!(
+                skills.iter().any(|s| s.name == name),
+                "missing bundled skill {name}"
+            );
+            let raw =
+                std::fs::read_to_string(root.join(".agents/skills").join(name).join("SKILL.md"))
+                    .expect("skill SKILL.md readable");
+            let parsed = recode_ext::riffs::parse_selected(&raw)
+                .unwrap_or_else(|e| panic!("skill {name} failed parse_selected: {e}"));
+            assert_eq!(parsed.name, name);
+        }
+    }
+}

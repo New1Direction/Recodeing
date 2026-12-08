@@ -115,6 +115,8 @@ const TUI_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/status", "Show session mode, model & tokens"),
     ("/cost", "Show session token usage"),
     ("/mode", "Switch smart, deep, plan, or rush"),
+    ("/pair", "Show SOTA pairing (opus+neon | neon+opus)"),
+    ("/brief", "Run PR brief review of current diff"),
     ("/thinking", "Toggle thinking display"),
     ("/diff", "Show git status & diff summary"),
     ("/shortcuts", "Show keyboard shortcuts"),
@@ -795,10 +797,43 @@ impl AppState {
         }
         if trimmed == "/help" {
             self.push_notice(
-                "Commands: /help, /clear, /status, /cost, /mode [name], /thinking, /diff, /shortcuts, /theme [name], /checklist, /sandbox [start|run|stop], /sb <cmd>, /handoff [goal], /update, /rewind, !<cmd>, /quit | Keys: Enter send, Shift+Tab mode, Up/Down history, Tab complete, Ctrl-L clear, Ctrl-C cancel",
+                "Commands: /help, /clear, /status, /cost, /mode [name], /pair, /brief, /thinking, /diff, /shortcuts, /theme [name], /checklist, /sandbox [start|run|stop], /sb <cmd>, /handoff [goal], /update, /rewind, !<cmd>, /quit | Keys: Enter send, Shift+Tab mode, Up/Down history, Tab complete, Ctrl-L clear, Ctrl-C cancel",
                 false,
             );
             return UiAction::None;
+        }
+        if trimmed == "/pair" || trimmed.starts_with("/pair ") {
+            let arg = trimmed.strip_prefix("/pair").unwrap_or("").trim();
+            let note = if arg.is_empty() {
+                format!(
+                    "Active model: {} (mode={}). Launch cross-provider SOTA pairing with `recode --pair opus+neon` (Opus 5.5 + Gemini 4 Neon) or `recode --pair neon+opus`.",
+                    self.status.model, self.status.mode
+                )
+            } else {
+                format!(
+                    "SOTA pairing preset `{}` applies at launch: restart with `recode --pair {}` (or run `/pair` inside the Dashboard).",
+                    sanitize_terminal_text(arg),
+                    sanitize_terminal_text(arg)
+                )
+            };
+            self.push_notice(&note, false);
+            return UiAction::None;
+        }
+        if trimmed == "/brief" || trimmed.starts_with("/brief ") {
+            let focus = trimmed.strip_prefix("/brief").unwrap_or("").trim();
+            let scope_note = if focus.is_empty() {
+                "the current working-tree diff".to_string()
+            } else {
+                focus.to_owned()
+            };
+            let prompt = format!(
+                "Return a concise one-screen PR brief (`pr-brief` contract) for {scope_note}:\n1. `Verdict: READY | CHANGES REQUIRED | INSUFFICIENT EVIDENCE`\n2. `Scope`, `Confidence`, and `Risk` (with concrete reasons)\n3. `Findings:` prioritizing blocking bugs, security risks, or broken contracts with `file:line` references\n4. `Merge recommendation`"
+            );
+            self.entries.push(TranscriptEntry {
+                kind: EntryKind::User,
+                text: redact_and_sanitize(trimmed),
+            });
+            return UiAction::SubmitPrompt(prompt);
         }
         if trimmed == "/update" {
             self.push_notice(
@@ -1579,6 +1614,18 @@ mod tests {
         );
         assert!(
             matches!(state.submit_text("/graph auth".into()), UiAction::SubmitPrompt(p) if p.contains("code_graph"))
+        );
+        assert_eq!(state.submit_text("/pair".into()), UiAction::None);
+        assert!(
+            state
+                .entries
+                .last()
+                .unwrap()
+                .text
+                .contains("recode --pair opus+neon")
+        );
+        assert!(
+            matches!(state.submit_text("/brief src/lib.rs".into()), UiAction::SubmitPrompt(p) if p.contains("Verdict: READY"))
         );
         assert_eq!(state.submit_text("/update".into()), UiAction::None);
         assert!(

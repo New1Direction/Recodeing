@@ -68,6 +68,63 @@ enum CompactModeArg {
     Llm,
 }
 
+#[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum)]
+enum PairPresetArg {
+    #[value(name = "opus+neon")]
+    OpusNeon,
+    #[value(name = "neon+opus")]
+    NeonOpus,
+}
+
+impl PairPresetArg {
+    fn slug(self) -> &'static str {
+        match self {
+            Self::OpusNeon => "opus+neon",
+            Self::NeonOpus => "neon+opus",
+        }
+    }
+}
+
+fn resolve_pair_preset(
+    pair: PairPresetArg,
+    has_anthropic_key: bool,
+    claude_plan_enabled: bool,
+) -> ((ProviderArg, String), (ProviderArg, String)) {
+    let claude = if !has_anthropic_key && claude_plan_enabled {
+        (ProviderArg::ClaudeAgent, "opus".to_string())
+    } else {
+        (ProviderArg::Anthropic, "claude-opus-5-5".to_string())
+    };
+    let neon = (ProviderArg::Gemini, "gemini-4-neon".to_string());
+    match pair {
+        PairPresetArg::OpusNeon => (claude, neon),
+        PairPresetArg::NeonOpus => (neon, claude),
+    }
+}
+
+fn provider_arg_name(provider: ProviderArg) -> &'static str {
+    match provider {
+        ProviderArg::Anthropic => "anthropic",
+        ProviderArg::ClaudeAgent => "claude-agent",
+        ProviderArg::Chatgpt => "chatgpt",
+        ProviderArg::Openai => "openai",
+        ProviderArg::Gemini => "gemini",
+        ProviderArg::Openrouter => "openrouter",
+        ProviderArg::Local => "local",
+    }
+}
+
+fn resolve_pair_from_env(pair: PairPresetArg) -> ((ProviderArg, String), (ProviderArg, String)) {
+    let has_anthropic_key = resolve_credential("ANTHROPIC_API_KEY").is_some()
+        || resolve_credential("ANTHROPIC_AUTH_TOKEN").is_some();
+    let claude_plan_enabled = Dirs::from_env().ok().is_some_and(|dirs| {
+        recode_llm::claude_agent::StateStore::new(dirs.claude_agent_state_file())
+            .load()
+            .is_ok_and(|s| s.enabled)
+    });
+    resolve_pair_preset(pair, has_anthropic_key, claude_plan_enabled)
+}
+
 #[derive(Parser)]
 #[command(
     version,
@@ -108,6 +165,12 @@ struct Args {
     /// AI provider, selected explicitly.
     #[arg(long, value_enum, default_value = "anthropic")]
     provider: ProviderArg,
+    /// Cross-provider SOTA model pairing (`opus+neon` or `neon+opus`): sets lead, helper, escalation, `--verify-before-done`, and `--second-ear`.
+    #[arg(long, value_enum, conflicts_with = "mock")]
+    pair: Option<PairPresetArg>,
+    /// Enable automatic cross-model Second Ear (`pr-brief`) diff review on the partner model after file edits.
+    #[arg(long, env = "RECODE_SECOND_EAR")]
+    second_ear: bool,
     /// Use a local recode-mock@v1 script instead of an AI provider.
     #[arg(long, value_name = "FILE")]
     mock: Option<PathBuf>,
@@ -348,6 +411,9 @@ enum Command {
         /// Model ID, or set RECODE_MODEL.
         #[arg(long, conflicts_with_all = ["mock", "demo"])]
         model: Option<String>,
+        /// Cross-provider SOTA model pairing (`opus+neon` or `neon+opus`).
+        #[arg(long, value_enum, conflicts_with_all = ["mock", "demo"])]
+        pair: Option<PairPresetArg>,
         /// Use a local mock script instead of a provider.
         #[arg(long, conflicts_with = "demo")]
         mock: Option<PathBuf>,
@@ -376,6 +442,9 @@ enum Command {
         /// Model ID, or set RECODE_MODEL.
         #[arg(long, conflicts_with_all = ["mock", "demo"])]
         model: Option<String>,
+        /// Cross-provider SOTA model pairing (`opus+neon` or `neon+opus`).
+        #[arg(long, value_enum, conflicts_with_all = ["mock", "demo"])]
+        pair: Option<PairPresetArg>,
         /// Use a local mock script instead of a provider.
         #[arg(long, conflicts_with = "demo")]
         mock: Option<PathBuf>,
@@ -1038,6 +1107,7 @@ async fn run_cli() -> Result<()> {
                     project,
                     provider,
                     model,
+                    pair,
                     mut mock,
                     demo,
                     editor_context_stdin,
@@ -1050,6 +1120,7 @@ async fn run_cli() -> Result<()> {
                         project,
                         provider,
                         model,
+                        pair,
                         mock,
                         demo,
                         editor_context_stdin,
@@ -1059,6 +1130,7 @@ async fn run_cli() -> Result<()> {
                         project,
                         provider,
                         model,
+                        pair,
                         mock,
                         demo,
                         editor_context_stdin,
@@ -1071,6 +1143,7 @@ async fn run_cli() -> Result<()> {
                         project,
                         provider,
                         model,
+                        pair,
                         mock,
                         demo,
                         port,
@@ -1080,6 +1153,7 @@ async fn run_cli() -> Result<()> {
                         project,
                         provider,
                         model,
+                        pair,
                         mock,
                         demo,
                         false,
@@ -1094,6 +1168,7 @@ async fn run_cli() -> Result<()> {
                     let home = std::env::var_os("HOME").map(PathBuf::from);
                     let has_session_overrides = provider.is_some()
                         || model.is_some()
+                        || pair.is_some()
                         || mock.is_some()
                         || demo
                         || port != 0
@@ -1189,19 +1264,33 @@ async fn run_cli() -> Result<()> {
                 {
                     eprintln!("[{}]", terminal_safe(&notice));
                 }
-                let (provider, model) = resolve_dashboard_provider_and_model(
-                    provider,
-                    model,
-                    env_model,
-                    user_settings_ui
-                        .as_ref()
-                        .and_then(|ui| ui.default_provider.as_deref()),
-                    user_settings_ui
-                        .as_ref()
-                        .and_then(|ui| ui.default_model.as_deref()),
-                    demo,
-                    mock.is_some(),
-                )?;
+                let (pair_dash_lead, pair_dash_partner) = match pair {
+                    Some(p) if !demo && mock.is_none() => {
+                        let (lead, partner) = resolve_pair_from_env(p);
+                        (Some(lead), Some(partner))
+                    }
+                    _ => (None, None),
+                };
+                let (provider, model) = if let Some((pair_prov, pair_model)) = pair_dash_lead {
+                    (
+                        provider.unwrap_or(pair_prov),
+                        Some(model.unwrap_or(pair_model)),
+                    )
+                } else {
+                    resolve_dashboard_provider_and_model(
+                        provider,
+                        model,
+                        env_model,
+                        user_settings_ui
+                            .as_ref()
+                            .and_then(|ui| ui.default_provider.as_deref()),
+                        user_settings_ui
+                            .as_ref()
+                            .and_then(|ui| ui.default_model.as_deref()),
+                        demo,
+                        mock.is_some(),
+                    )?
+                };
                 let demo_dir = if demo {
                     let temp = recode_tools::private_tempdir("recode-demo-", None)
                         .context("cannot create demo workspace")?;
@@ -1336,15 +1425,33 @@ async fn run_cli() -> Result<()> {
                     let font = loaded_dash_settings
                         .as_ref()
                         .and_then(|l| l.ui.font.clone());
-                    let sub_p = loaded_dash_settings
+                    let sub_p = pair_dash_partner
                         .as_ref()
-                        .and_then(|l| l.ui.subagent_provider.clone());
-                    let sub_m = loaded_dash_settings
+                        .map(|(p, _)| provider_arg_name(*p).to_string())
+                        .or_else(|| {
+                            loaded_dash_settings
+                                .as_ref()
+                                .and_then(|l| l.ui.subagent_provider.clone())
+                        });
+                    let sub_m = pair_dash_partner
                         .as_ref()
-                        .and_then(|l| l.ui.subagent_model.clone());
+                        .map(|(_, m)| m.clone())
+                        .or_else(|| {
+                            loaded_dash_settings
+                                .as_ref()
+                                .and_then(|l| l.ui.subagent_model.clone())
+                        });
                     (db, theme, font, sub_p, sub_m)
                 } else {
-                    (None, None, None, None, None)
+                    (
+                        None,
+                        None,
+                        None,
+                        pair_dash_partner
+                            .as_ref()
+                            .map(|(p, _)| provider_arg_name(*p).to_string()),
+                        pair_dash_partner.as_ref().map(|(_, m)| m.clone()),
+                    )
                 };
                 let gate_mode = if demo { "free" } else { "ask" };
                 let intro = recode_server::SessionIntro {
@@ -2011,11 +2118,30 @@ async fn run_cli() -> Result<()> {
     let mcp_notice = perms.mcp_check(selects_mcp)?;
     let effective_gate = perms.gate;
     let effective_booth = perms.booth;
-    let provider = make_provider_with_settings(args.provider, args.mock.as_deref(), settings)?;
+    let (effective_provider_arg, effective_model_arg, pair_partner_opt, pair_slug_opt) =
+        if let Some(pair) = args.pair
+            && args.mock.is_none()
+        {
+            let ((lead_prov, lead_model), partner) = resolve_pair_from_env(pair);
+            (
+                lead_prov,
+                Some(args.model.clone().unwrap_or(lead_model)),
+                Some(partner),
+                Some(pair.slug()),
+            )
+        } else {
+            (args.provider, args.model.clone(), None, None)
+        };
+    let provider =
+        make_provider_with_settings(effective_provider_arg, args.mock.as_deref(), settings)?;
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| cwd.clone());
-    let model = resolve_model(args.model, args.provider, args.mock.is_some())?;
+    let model = resolve_model(
+        effective_model_arg,
+        effective_provider_arg,
+        args.mock.is_some(),
+    )?;
     let gate_mode = match effective_gate {
         GateArg::Free => GateMode::Free,
         GateArg::Workspace | GateArg::Dev => GateMode::Workspace,
@@ -2441,7 +2567,7 @@ async fn run_cli() -> Result<()> {
             BoothArg::Required => Booth::Required,
         };
         let wt_booth_hint = perms.booth_unavailable_hint();
-        let wt_provider_arg = args.provider;
+        let wt_provider_arg = effective_provider_arg;
         let wt_mock = args.mock.clone();
         let wt_settings = settings.clone();
         let wt_model = model.clone();
@@ -2621,7 +2747,7 @@ async fn run_cli() -> Result<()> {
         || applied_settings.as_ref().is_some_and(|applied| {
             applied.is_set(&["ui", "show_thinking"]) && applied.settings.ui.show_thinking
         });
-    let mut agent = Agent::new(provider, model, &cwd, &home)?;
+    let mut agent = Agent::new(provider, model.clone(), &cwd, &home)?;
     if let Some(fast_model) = args
         .fast_model
         .as_deref()
@@ -2629,20 +2755,35 @@ async fn run_cli() -> Result<()> {
         .filter(|s| !s.is_empty())
     {
         if args.mock.is_some() && args.fast_provider.is_none() {
-            match make_provider_with_settings(args.provider, args.mock.as_deref(), settings) {
+            match make_provider_with_settings(
+                effective_provider_arg,
+                args.mock.as_deref(),
+                settings,
+            ) {
                 Ok(fast_provider) => agent.set_delegate_backend(fast_provider, fast_model),
                 Err(err) => startup_notices.push(format!(
                     "[fast model skipped; using main model instead: {err}]"
                 )),
             }
         } else {
-            let fast_prov = args.fast_provider.unwrap_or(args.provider);
+            let fast_prov = args.fast_provider.unwrap_or(effective_provider_arg);
             match make_provider_with_settings(fast_prov, None, settings) {
                 Ok(fast_provider) => agent.set_delegate_backend(fast_provider, fast_model),
                 Err(err) => startup_notices.push(format!(
                     "[fast model skipped; using main model instead: {err}]"
                 )),
             }
+        }
+    } else if args.mock.is_none()
+        && let Some((partner_prov, partner_model)) = pair_partner_opt.as_ref()
+    {
+        match make_provider_with_settings(*partner_prov, None, settings) {
+            Ok(partner_backend) => agent.set_delegate_backend(partner_backend, partner_model),
+            Err(err) => startup_notices.push(format!(
+                "[pair helper skipped ({}/{}): {err}]",
+                provider_arg_name(*partner_prov),
+                partner_model
+            )),
         }
     } else if args.mock.is_none()
         && let Some(sub_prov_raw) = non_empty_env("RECODE_SUBAGENT_PROVIDER")
@@ -2655,6 +2796,47 @@ async fn run_cli() -> Result<()> {
             Ok(sub_provider) => agent.set_delegate_backend(sub_provider, sub_model),
             Err(err) => startup_notices.push(format!(
                 "[sub-agent model skipped; using main model instead: {err}]"
+            )),
+        }
+    }
+    if let Some((partner_prov, partner_model)) = pair_partner_opt.as_ref() {
+        agent.set_verify_before_done(true);
+        if let Ok(ear_backend) = make_provider_with_settings(*partner_prov, None, settings) {
+            agent.set_second_ear_backend(ear_backend, partner_model.clone());
+            let pair_msg = format!(
+                "[SOTA pairing ({}) active: {}/{} lead + {}/{} helpers & Second Ear diff review]",
+                pair_slug_opt.unwrap_or("pair"),
+                provider_arg_name(effective_provider_arg),
+                model,
+                provider_arg_name(*partner_prov),
+                partner_model
+            );
+            eprintln!("{pair_msg}");
+            startup_notices.push(pair_msg);
+        }
+    } else if args.second_ear
+        && args.mock.is_none()
+        && let Some(ear_prov_raw) = non_empty_env("RECODE_SECOND_EAR_PROVIDER")
+            .or_else(|| non_empty_env("RECODE_SUBAGENT_PROVIDER"))
+            .or_else(|| settings.ui.subagent_provider.clone())
+        && let Some(ear_model) = non_empty_env("RECODE_SECOND_EAR_MODEL")
+            .or_else(|| non_empty_env("RECODE_SUBAGENT_MODEL"))
+            .or_else(|| settings.ui.subagent_model.clone())
+        && let Some(ear_arg) = parse_provider_arg(&ear_prov_raw)
+        && (provider_arg_name(ear_arg) != provider_arg_name(effective_provider_arg)
+            || ear_model != model)
+    {
+        match make_provider_with_settings(ear_arg, None, settings) {
+            Ok(ear_backend) => {
+                agent.set_second_ear_backend(ear_backend, ear_model.clone());
+                startup_notices.push(format!(
+                    "[Second Ear diff review active: {}/{}]",
+                    provider_arg_name(ear_arg),
+                    ear_model
+                ));
+            }
+            Err(err) => startup_notices.push(format!(
+                "[Second Ear diff review skipped ({ear_prov_raw}/{ear_model}): {err}]"
             )),
         }
     }
@@ -2685,6 +2867,12 @@ async fn run_cli() -> Result<()> {
                     None
                 }
             }
+        } else if args.mock.is_none()
+            && let Some((partner_prov, partner_model)) = pair_partner_opt.as_ref()
+        {
+            make_provider_with_settings(*partner_prov, None, settings)
+                .ok()
+                .map(|p| (p, partner_model.clone()))
         } else {
             None
         };
@@ -3043,15 +3231,7 @@ async fn run_cli() -> Result<()> {
                     combined_prompt.push(blocks_text(blocks));
                 }
                 let single_prompt = combined_prompt.join("\n\n");
-                let provider_label = match args.provider {
-                    ProviderArg::Anthropic => "anthropic",
-                    ProviderArg::ClaudeAgent => "claude-agent",
-                    ProviderArg::Chatgpt => "chatgpt",
-                    ProviderArg::Openai => "openai",
-                    ProviderArg::Gemini => "gemini",
-                    ProviderArg::Openrouter => "openrouter",
-                    ProviderArg::Local => "local",
-                };
+                let provider_label = provider_arg_name(effective_provider_arg);
                 run_json_summary(
                     &mut agent,
                     &single_prompt,
@@ -3748,6 +3928,32 @@ fn format_setup_report(
     lines.join("\n")
 }
 
+async fn prompt_and_store_secret(dirs: &Dirs, key_name: &str) -> Result<bool> {
+    let prompt = format!("Paste {key_name} (hidden, press Enter to skip): ");
+    let secret = match hidden_input::read_hidden_line(&prompt, key_name).await? {
+        hidden_input::HiddenLine::Entered(line) => line,
+        hidden_input::HiddenLine::Interrupted => {
+            println!();
+            std::process::exit(130);
+        }
+    };
+    if !secret.ends_with('\n') {
+        println!();
+    }
+    let trimmed = secret.trim();
+    if trimmed.is_empty() {
+        println!("Skipped {key_name} (empty input).");
+        return Ok(false);
+    }
+    recode_ext::secrets::set(dirs, key_name, Some(trimmed)).map_err(anyhow::Error::msg)?;
+    println!(
+        "Saved {key_name} ({} characters) to {}.",
+        trimmed.chars().count(),
+        dirs.secrets_file().display()
+    );
+    Ok(true)
+}
+
 async fn run_setup(check: bool) -> Result<()> {
     let dirs = Dirs::from_env().ok();
     let (ollama, lmstudio) = tokio::join!(
@@ -3766,18 +3972,29 @@ async fn run_setup(check: bool) -> Result<()> {
     };
     println!();
     println!(
-        "Save an API key to your 0600 lockbox ({}):",
+        "Save API key(s) to your 0600 lockbox ({}):",
         dirs.secrets_file().display()
     );
     println!("  1) Anthropic (ANTHROPIC_API_KEY)");
     println!("  2) OpenAI (OPENAI_API_KEY)");
     println!("  3) Google Gemini (GEMINI_API_KEY)");
     println!("  4) OpenRouter (OPENROUTER_API_KEY)");
-    print!("Select 1-4 to save a key (or press Enter to finish): ");
+    println!("  5) SOTA Dual-Model Setup: Claude + Google Gemini (Opus 5.5 + Gemini 4 Neon)");
+    print!("Select 1-5 to save keys (or press Enter to finish): ");
     io::stdout().flush()?;
 
     let mut choice = String::new();
     io::stdin().lock().read_line(&mut choice)?;
+    if choice.trim() == "5" {
+        let saved_claude = prompt_and_store_secret(&dirs, "ANTHROPIC_API_KEY").await?;
+        let saved_gemini = prompt_and_store_secret(&dirs, "GEMINI_API_KEY").await?;
+        if saved_claude || saved_gemini {
+            println!(
+                "Next: run `recode --pair opus+neon` (terminal) or `recode open --pair opus+neon` (desktop app)."
+            );
+        }
+        return Ok(());
+    }
     let key_name = match choice.trim() {
         "1" => "ANTHROPIC_API_KEY",
         "2" => "OPENAI_API_KEY",
@@ -3786,29 +4003,9 @@ async fn run_setup(check: bool) -> Result<()> {
         _ => return Ok(()),
     };
 
-    let prompt = format!("Paste {key_name} (it will not show): ");
-    let secret = match hidden_input::read_hidden_line(&prompt, key_name).await? {
-        hidden_input::HiddenLine::Entered(line) => line,
-        hidden_input::HiddenLine::Interrupted => {
-            println!();
-            std::process::exit(130);
-        }
-    };
-    if !secret.ends_with('\n') {
-        // End of input before Enter: nothing moved the cursor to a new line.
-        println!();
-    }
-    let trimmed = secret.trim();
-    if trimmed.is_empty() {
-        println!("Skipped (empty input).");
+    if !prompt_and_store_secret(&dirs, key_name).await? {
         return Ok(());
     }
-    recode_ext::secrets::set(&dirs, key_name, Some(trimmed)).map_err(anyhow::Error::msg)?;
-    println!(
-        "Saved {key_name} ({} characters) to {}.",
-        trimmed.chars().count(),
-        dirs.secrets_file().display()
-    );
     let next_hint = match key_name {
         "ANTHROPIC_API_KEY" => "Next: run `recode` (terminal) or `recode open` (desktop app).",
         "OPENAI_API_KEY" => "Next: run `recode --provider openai` in your project.",
@@ -5173,6 +5370,41 @@ mod choice_tests {
         assert!(report.contains("Google Gemini"));
         assert!(report.contains("Ollama          running on 127.0.0.1:11434 (2 models)"));
         assert!(report.contains("LM Studio       not detected on 127.0.0.1:1234"));
+    }
+
+    #[test]
+    fn cli_accepts_pair_presets_and_second_ear_flag() {
+        let opus_neon = Args::try_parse_from(["recode", "--pair", "opus+neon"])
+            .expect("recode --pair opus+neon should parse cleanly");
+        assert_eq!(opus_neon.pair, Some(PairPresetArg::OpusNeon));
+
+        let neon_opus = Args::try_parse_from(["recode", "--pair", "neon+opus", "--second-ear"])
+            .expect("recode --pair neon+opus --second-ear should parse cleanly");
+        assert_eq!(neon_opus.pair, Some(PairPresetArg::NeonOpus));
+        assert!(neon_opus.second_ear);
+
+        let open_pair = Args::try_parse_from(["recode", "open", "--pair", "opus+neon"])
+            .expect("recode open --pair opus+neon should parse cleanly");
+        assert!(matches!(
+            open_pair.command,
+            Some(Command::Desktop {
+                pair: Some(PairPresetArg::OpusNeon),
+                ..
+            })
+        ));
+
+        let ((l_p, l_m), (r_p, r_m)) = resolve_pair_preset(PairPresetArg::OpusNeon, true, true);
+        assert_eq!(provider_arg_name(l_p), "anthropic");
+        assert_eq!(l_m, "claude-opus-5-5");
+        assert_eq!(provider_arg_name(r_p), "gemini");
+        assert_eq!(r_m, "gemini-4-neon");
+
+        let ((pl_p, pl_m), (pr_p, pr_m)) =
+            resolve_pair_preset(PairPresetArg::NeonOpus, false, true);
+        assert_eq!(provider_arg_name(pl_p), "gemini");
+        assert_eq!(pl_m, "gemini-4-neon");
+        assert_eq!(provider_arg_name(pr_p), "claude-agent");
+        assert_eq!(pr_m, "opus");
     }
 
     #[test]

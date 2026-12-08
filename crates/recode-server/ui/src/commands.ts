@@ -115,6 +115,14 @@ const RAW_COMMANDS: readonly SlashCommandDef[] = [
     argHint: "",
   },
   {
+    name: "pair",
+    aliases: ["sota"],
+    usage: "/pair [opus+neon|neon+opus]",
+    description: "Activate or inspect SOTA cross-provider pairing (Opus 5.5 + Gemini 4 Neon)",
+    category: "agents",
+    argHint: "opus+neon | neon+opus",
+  },
+  {
     name: "theme",
     aliases: ["style"],
     usage: "/theme [name]",
@@ -185,6 +193,14 @@ const RAW_COMMANDS: readonly SlashCommandDef[] = [
     description: "Distill current thread context into a fresh clean thread",
     category: "session",
     argHint: "[next goal]",
+  },
+  {
+    name: "catch-up",
+    aliases: ["catchup"],
+    usage: "/catch-up",
+    description: "Recover verified project state (git, tests, swarms) and next move",
+    category: "session",
+    argHint: "",
   },
   {
     name: "vault",
