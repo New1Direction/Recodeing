@@ -12,14 +12,32 @@
 | `looks.jpg` | Four screenshots of the offline demo (`recode dashboard --demo`), one per look: Event Horizon, Koi Pond, Northern Lights and Night Surf. |
 | `appearance.jpg` | Screenshot of the Appearance menu over the offline demo, with the Night Surf look in use. |
 | `pressings.jpg` | Screenshot of the Pressings gallery in a scripted dashboard (`--mock`) with the built-in Midnight Rain look, showing three sample pages as cards with their previews. |
-| `everyday-journey.svg` | Diagram of the proposed everyday experience for beginners and developers; not all steps are implemented. |
-| `orb-workflow.svg` | Editable diagram of the local swarm's parallel scouts, builder, optional check, reviewer, and handoff. |
+| `everyday-journey.svg` | Diagram of the everyday `v1.4` flow from connecting a plan or key to SOTA pairing, chat or `/swarm`, gate/Second Ear checks, and merge or rewind. |
+| `interactive-swarms.svg` | Diagram of `v1.4` Interactive Multi-Agent Swarms (`/swarm`): cross-provider Coordinator, `@mention` board, reactive wakeups, isolated git worktrees, and Inspector **Verify & Merge**. |
+| `orb-workflow.svg` | Editable diagram of the CLI `--swarm` proposal flow (parallel scouts, builder, optional check, reviewer, and handoff). |
 | `recodeing-hero.png` | Original AI-generated editorial artwork made for the documentation. It is conceptual, not an architecture diagram. |
-| `swarm-flow.svg` | Editable diagram of the swarm's investigation, build, optional check, review, and handoff. |
-| `copy-boundaries.svg` | Editable diagram of the original project, base, work, and optional check copies. |
+| `swarm-flow.svg` | Editable diagram of the CLI `--swarm` pipeline stages (investigation, build, optional check, review, and handoff). |
+| `copy-boundaries.svg` | Editable diagram of the original project, frozen base, builder work copy, and optional check copy. |
+| `durable-swarm.svg` | Editable diagram of durable workspace goals (`recode imorb`), budget confirmation, parallel scouts, builder, and reviewer. |
+| `mcp-flow.svg` | Editable diagram of external stdio/HTTP MCP servers and `127.0.0.1` loopback subscription bridges passing through Recodeing's permission gate. |
 | `sota-orchestration.svg` | Diagram of Recodeing v1.4 1-click Opus 5.5 + Gemini 4 Neon orchestration, sandbox gate, and automatic `Second Ear` diff review. |
 | `auth-and-providers.svg` | Diagram of all supported subscription plans (`claude-agent`, `gemini-agent`, `chatgpt`), API keys, and local servers converging into one runtime. |
 | `release-and-benchmarks.svg` | Visual chart of 62-task V2 suite efficiency (`1,521` Sonnet trials), APFS CoW staging speed, and `v1.0 → v1.4` binary/JS footprint. |
+
+## SVG Design System (Linear × OpenCode)
+
+All architecture diagrams and charts in this directory share a unified dark monochrome palette tuned for GitHub Dark (`#0d1117`) and `docs-site`:
+
+| Token | Hex | Usage |
+| --- | --- | --- |
+| Canvas | `#09090b` | Outer card canvas (`rx="16"`, `1px` `#27272a` frame) with `24px` subtle dot grid |
+| Surface | `#111114` | Standard diagram cards (`1px` `#27272a` stroke, `rx="12"`) |
+| Elevated | `#16161b` | Terminal / highlighted cards (`1px` `#3f3f46` stroke, `#fafafa` CTA badge) |
+| Primary Ink | `#fafafa` / `#a1a1aa` / `#71717a` | Headings, body copy, and monospace micro-eyebrows / footnotes |
+| Active Signal | `#10b981` / `#34d399` | Primary flow lines, active adapters, and verified status pills (`#0b1f19` fill) |
+| Audit / Loop Signal | `#818cf8` / `#a5b4fc` | Dashed feedback loops, `Second Ear` audits, and optional check branches (`#15152a` fill) |
+
+Connector geometry rule: when 2+ source cards feed one target box, merge them on a shared vertical bus with a single junction dot and enter the target with **one single horizontal arrow** (never parallel colliding arrowheads).
 
 The AI-generated artwork illustrates an idea; it is not a screenshot or evidence of capabilities.
 `looks.jpg`, `appearance.jpg` and `pressings.jpg` were taken in the Mac app's engine (WebKit) at

@@ -1,0 +1,154 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="640" viewBox="0 0 1600 640" role="img" aria-labelledby="title description">
+  <title id="title">Recodeing v1.4 Interactive Multi-Agent Swarms (/swarm)</title>
+  <desc id="description">Launch /swarm to run a cross-provider Coordinator with parallel specialists in isolated Git worktrees sharing a public @mention board with reactive wakeups, live streaming, visual captures, a flow graph, and an Inspector Verify and Merge gate.</desc>
+  <defs>
+    <radialGradient id="topGlow" cx="0.82" cy="0.06" r="0.65">
+      <stop offset="0%" stop-color="#18181b" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#09090b" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dotGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="0.85" fill="#27272a" opacity="0.45"/>
+    </pattern>
+    <marker id="arrowEmerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M0 1L9 5L0 9Z" fill="#10b981"/>
+    </marker>
+    <marker id="arrowIndigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M0 1L9 5L0 9Z" fill="#818cf8"/>
+    </marker>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; }
+      .mono { font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace; }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="0.5" y="0.5" width="1599" height="639" rx="16" fill="#09090b" stroke="#27272a"/>
+  <rect x="1" y="1" width="1598" height="638" rx="16" fill="url(#dotGrid)"/>
+  <rect x="1" y="1" width="1598" height="638" rx="16" fill="url(#topGlow)"/>
+
+  <!-- Header -->
+  <text x="48" y="48" class="mono" fill="#71717a" font-size="11.5" font-weight="600" letter-spacing="1.6">RECODEING // INTERACTIVE SWARMS (/SWARM)</text>
+  <rect x="1352" y="29" width="200" height="26" rx="6" fill="#141418" stroke="#27272a"/>
+  <circle cx="1368" cy="42" r="3.5" fill="#10b981"/>
+  <text x="1380" y="46" class="mono" fill="#a1a1aa" font-size="11" font-weight="600">MULTI-PROVIDER TEAM</text>
+  <text x="48" y="88" class="sans" fill="#fafafa" font-size="25" font-weight="600" letter-spacing="-0.4">Cross-provider teams, public @mention board, isolated worktrees, and Verify &amp; Merge.</text>
+  <line x1="48" y1="112" x2="1552" y2="112" stroke="#1f1f23" stroke-width="1"/>
+
+  <!-- Column eyebrows -->
+  <text x="48" y="144" class="mono" fill="#71717a" font-size="11" font-weight="600" letter-spacing="1.4">01 / COORDINATOR</text>
+  <text x="364" y="144" class="mono" fill="#71717a" font-size="11" font-weight="600" letter-spacing="1.4">02 / SHARED BOARD &amp; WAKEUPS</text>
+  <text x="744" y="144" class="mono" fill="#71717a" font-size="11" font-weight="600" letter-spacing="1.4">03 / PARALLEL WORKERS · WORKTREES</text>
+  <text x="1204" y="144" class="mono" fill="#71717a" font-size="11" font-weight="600" letter-spacing="1.4">04 / INSPECT &amp; LAND</text>
+
+  <!-- Connectors -->
+  <g fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Coordinator -> Board -->
+    <path d="M316 320H358" stroke="#10b981" marker-end="url(#arrowEmerald)"/>
+    <!-- Board -> 3 workers fan-out bus at x=718 -->
+    <path d="M696 320H718" stroke="#10b981"/>
+    <path d="M718 212V432" stroke="#10b981"/>
+    <path d="M718 212H738" stroke="#10b981" marker-end="url(#arrowEmerald)"/>
+    <path d="M718 322H738" stroke="#10b981" marker-end="url(#arrowEmerald)"/>
+    <path d="M718 432H738" stroke="#10b981" marker-end="url(#arrowEmerald)"/>
+    <!-- 3 workers -> Inspector fan-in bus at x=1178 (ONE arrowhead into Col 4) -->
+    <path d="M1156 212H1178M1156 322H1178M1156 432H1178" stroke="#3f3f46"/>
+    <path d="M1178 212V432" stroke="#3f3f46"/>
+    <path d="M1178 320H1198" stroke="#10b981" marker-end="url(#arrowEmerald)"/>
+    <!-- Dashed [DONE] reactive wakeup loop back to Board -->
+    <path d="M950 480V514H530V486" stroke="#818cf8" stroke-dasharray="5 4" marker-end="url(#arrowIndigo)"/>
+  </g>
+  <circle cx="718" cy="320" r="3.5" fill="#10b981"/>
+  <circle cx="1178" cy="320" r="3.5" fill="#10b981"/>
+  <circle cx="950" cy="514" r="3" fill="#818cf8"/>
+  <circle cx="530" cy="514" r="3" fill="#818cf8"/>
+
+  <!-- 01 / Coordinator -->
+  <rect x="48" y="164" width="268" height="316" rx="12" fill="#111114" stroke="#27272a"/>
+  <rect x="60" y="164" width="244" height="2" rx="1" fill="#10b981"/>
+  <text x="70" y="196" class="mono" fill="#34d399" font-size="11" font-weight="600" letter-spacing="1.2">LEAD AGENT</text>
+  <text x="70" y="226" class="sans" fill="#fafafa" font-size="20" font-weight="600">Coordinator</text>
+  <text x="70" y="254" class="sans" fill="#a1a1aa" font-size="13.5">Opus 5.5 or Gemini 4 Neon</text>
+  <line x1="70" y1="274" x2="294" y2="274" stroke="#1f1f23"/>
+  <text x="70" y="302" class="sans" fill="#d4d4d8" font-size="13.5">· Sets title &amp; task groups</text>
+  <text x="70" y="328" class="sans" fill="#d4d4d8" font-size="13.5">· Assigns briefs + models</text>
+  <text x="70" y="354" class="sans" fill="#d4d4d8" font-size="13.5">· Captures visual checks</text>
+  <text x="70" y="380" class="sans" fill="#d4d4d8" font-size="13.5">· Hotswaps worker models</text>
+  <rect x="70" y="420" width="224" height="36" rx="8" fill="#18181b" stroke="#27272a"/>
+  <text x="182" y="442" text-anchor="middle" class="mono" fill="#e4e4e7" font-size="12">/swarm "Ship OAuth + UI"</text>
+
+  <!-- 02 / Public Board & Reactive Wakeups -->
+  <rect x="364" y="164" width="332" height="316" rx="12" fill="#111114" stroke="#27272a"/>
+  <rect x="376" y="164" width="308" height="2" rx="1" fill="#818cf8"/>
+  <text x="386" y="196" class="mono" fill="#a5b4fc" font-size="11" font-weight="600" letter-spacing="1.2">ZERO-POLLING ROUTER</text>
+  <text x="386" y="226" class="sans" fill="#fafafa" font-size="20" font-weight="600">@mention Board</text>
+  <text x="386" y="254" class="sans" fill="#a1a1aa" font-size="13.5">Chronological feed + auto-wakeups</text>
+  <line x1="386" y1="274" x2="674" y2="274" stroke="#1f1f23"/>
+
+  <rect x="386" y="292" width="288" height="44" rx="8" fill="#16161b" stroke="#27272a"/>
+  <text x="402" y="311" class="mono" fill="#34d399" font-size="11.5" font-weight="600">@worker-api</text>
+  <text x="494" y="311" class="sans" fill="#d4d4d8" font-size="12.5">expose OAuth callback</text>
+  <text x="402" y="328" class="mono" fill="#71717a" font-size="11">wakes member immediately (30 max hops)</text>
+
+  <rect x="386" y="346" width="288" height="44" rx="8" fill="#16161b" stroke="#27272a"/>
+  <text x="402" y="365" class="mono" fill="#a5b4fc" font-size="11.5" font-weight="600">@worker-ui</text>
+  <text x="494" y="365" class="sans" fill="#d4d4d8" font-size="12.5">bind login + capture PNG</text>
+  <text x="402" y="382" class="mono" fill="#71717a" font-size="11">live --partial-messages tool activity</text>
+
+  <rect x="386" y="408" width="288" height="48" rx="8" fill="#15152a" stroke="#2e2c5c"/>
+  <text x="530" y="429" text-anchor="middle" class="mono" fill="#a5b4fc" font-size="11.5" font-weight="600">Overview · Board · Members · Graph</text>
+  <text x="530" y="446" text-anchor="middle" class="mono" fill="#71717a" font-size="11">Persisted under &lt;data_dir&gt;/swarms/</text>
+
+  <!-- 03 / Parallel Specialist Workers (3 stacked cards) -->
+  <!-- Worker 1 -->
+  <rect x="744" y="164" width="412" height="96" rx="12" fill="#111114" stroke="#27272a"/>
+  <text x="766" y="195" class="sans" fill="#f4f4f5" font-size="17" font-weight="600">worker-api</text>
+  <rect x="888" y="177" width="122" height="23" rx="6" fill="#18181b" stroke="#27272a"/>
+  <text x="949" y="193" text-anchor="middle" class="mono" fill="#d4d4d8" font-size="11">claude-agent</text>
+  <rect x="1018" y="177" width="118" height="23" rx="6" fill="#0b1f19" stroke="#14533f"/>
+  <text x="1077" y="193" text-anchor="middle" class="mono" fill="#34d399" font-size="11">share worktree</text>
+  <text x="766" y="220" class="sans" fill="#a1a1aa" font-size="13.5">Edits auth routes &amp; unit tests in own working copy</text>
+  <text x="766" y="242" class="mono" fill="#71717a" font-size="11.5">Isolated git index · zero merge conflicts mid-turn</text>
+
+  <!-- Worker 2 -->
+  <rect x="744" y="274" width="412" height="96" rx="12" fill="#111114" stroke="#27272a"/>
+  <text x="766" y="305" class="sans" fill="#f4f4f5" font-size="17" font-weight="600">worker-ui</text>
+  <rect x="888" y="287" width="122" height="23" rx="6" fill="#18181b" stroke="#27272a"/>
+  <text x="949" y="303" text-anchor="middle" class="mono" fill="#d4d4d8" font-size="11">gemini-agent</text>
+  <rect x="1018" y="287" width="118" height="23" rx="6" fill="#0b1f19" stroke="#14533f"/>
+  <text x="1077" y="303" text-anchor="middle" class="mono" fill="#34d399" font-size="11">share worktree</text>
+  <text x="766" y="330" class="sans" fill="#a1a1aa" font-size="13.5">Builds views + attaches UI screenshots to Captures</text>
+  <text x="766" y="352" class="mono" fill="#71717a" font-size="11.5">Separate worktree branch · runs parallel to api</text>
+
+  <!-- Worker 3 -->
+  <rect x="744" y="384" width="412" height="96" rx="12" fill="#111114" stroke="#27272a"/>
+  <text x="766" y="415" class="sans" fill="#f4f4f5" font-size="17" font-weight="600">worker-qa</text>
+  <rect x="914" y="397" width="96" height="23" rx="6" fill="#18181b" stroke="#27272a"/>
+  <text x="962" y="413" text-anchor="middle" class="mono" fill="#d4d4d8" font-size="11">chatgpt</text>
+  <rect x="1018" y="397" width="118" height="23" rx="6" fill="#15152a" stroke="#2e2c5c"/>
+  <text x="1077" y="413" text-anchor="middle" class="mono" fill="#a5b4fc" font-size="11">inherit · audit</text>
+  <text x="766" y="440" class="sans" fill="#a1a1aa" font-size="13.5">Verifies diffs, checks &amp; [DONE] receipts</text>
+  <text x="766" y="462" class="mono" fill="#71717a" font-size="11.5">OS Sandbox (--booth) + bounded transcript ledger</text>
+
+  <!-- Loop pill -->
+  <rect x="618" y="498" width="244" height="28" rx="7" fill="#15152a" stroke="#2e2c5c"/>
+  <text x="740" y="516" text-anchor="middle" class="mono" fill="#a5b4fc" font-size="11.5">[DONE] &amp; captures wake Coordinator</text>
+
+  <!-- 04 / Inspect & Land -->
+  <rect x="1204" y="164" width="348" height="316" rx="12" fill="#16161b" stroke="#3f3f46"/>
+  <rect x="1216" y="164" width="324" height="2" rx="1" fill="#fafafa"/>
+  <circle cx="1230" cy="192" r="4" fill="#10b981"/>
+  <text x="1242" y="196" class="mono" fill="#34d399" font-size="11" font-weight="600" letter-spacing="1.2">INSPECTOR DRAWER</text>
+  <text x="1226" y="226" class="sans" fill="#fafafa" font-size="21" font-weight="600">Review &amp; Merge</text>
+  <line x1="1226" y1="244" x2="1530" y2="244" stroke="#27272a"/>
+  <text x="1226" y="274" class="sans" fill="#d4d4d8" font-size="14">· Flow &amp; Mentions Graph playback</text>
+  <text x="1226" y="302" class="sans" fill="#d4d4d8" font-size="14">· Redacted worktree Git Diff</text>
+  <text x="1226" y="330" class="sans" fill="#d4d4d8" font-size="14">· Captures visual evidence strip</text>
+  <text x="1226" y="358" class="sans" fill="#d4d4d8" font-size="14">· Full turn transcripts per agent</text>
+  <text x="1226" y="388" class="mono" fill="#a1a1aa" font-size="12">Main repo stays clean until merge</text>
+  <rect x="1226" y="420" width="304" height="38" rx="8" fill="#fafafa"/>
+  <text x="1378" y="444" text-anchor="middle" class="mono" fill="#09090b" font-size="12.5" font-weight="700">VERIFY CHECKS &amp; MERGE BRANCH</text>
+
+  <!-- Footer -->
+  <line x1="48" y1="552" x2="1552" y2="552" stroke="#1f1f23" stroke-width="1"/>
+  <text x="48" y="590" class="mono" fill="#71717a" font-size="12">Bounds (swarm_runtime.rs): max 16 members · 500 board posts · 60 turns/member · 48 captures · offline Load Live Demo Swarm mode included.</text>
+</svg>

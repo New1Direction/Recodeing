@@ -1,48 +1,79 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="470" viewBox="0 0 1600 470" role="img" aria-labelledby="title desc">
-  <title id="title">The proposed everyday journey</title>
-  <desc id="desc">A person describes a task, chooses a project and access, follows observed work, reviews available evidence, and decides what to do next. This is a product direction and not a claim that every step is implemented today.</desc>
+  <title id="title">The Recodeing v1.4 everyday workflow</title>
+  <desc id="desc">Connect a subscription or API key, pick a model or Opus 5.5 + Gemini 4 Neon pair, work cleanly in chat or /swarm with sandboxed tools and Second Ear audits, then ship or rewind with Git checkpoints.</desc>
   <defs>
-    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#171622"/><stop offset="1" stop-color="#0e1119"/></linearGradient>
-    <linearGradient id="card" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#2c2937"/><stop offset="1" stop-color="#1a1b25"/></linearGradient>
-    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#c9f095"/></marker>
+    <radialGradient id="topGlow" cx="0.82" cy="0.06" r="0.65">
+      <stop offset="0%" stop-color="#18181b" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#09090b" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dotGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="0.85" fill="#27272a" opacity="0.45"/>
+    </pattern>
+    <marker id="arrowEmerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M0 1L9 5L0 9Z" fill="#10b981"/>
+    </marker>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; }
+      .mono { font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace; }
+    </style>
   </defs>
-  <rect width="1600" height="470" rx="24" fill="url(#background)"/>
-  <circle cx="1455" cy="20" r="165" fill="none" stroke="#4d4662" opacity=".5"/>
-  <circle cx="1455" cy="20" r="210" fill="none" stroke="#4d4662" opacity=".25"/>
-  <g font-family="Arial, sans-serif">
-    <text x="55" y="58" fill="#d1f3a3" font-size="17" font-weight="700" letter-spacing="3">RECODEING / PRODUCT DIRECTION</text>
-    <text x="55" y="106" fill="#f8f5fb" font-size="31" font-weight="700">A clear path from an idea to a useful result.</text>
-    <path d="M55 132H1545" stroke="#3a3545"/>
-    <g stroke="#c9f095" stroke-width="2" fill="none" stroke-linecap="round">
-      <path d="M320 245H350" marker-end="url(#arrow)"/>
-      <path d="M620 245H650" marker-end="url(#arrow)"/>
-      <path d="M920 245H950" marker-end="url(#arrow)"/>
-      <path d="M1220 245H1250" marker-end="url(#arrow)"/>
-    </g>
-    <g fill="url(#card)" stroke="#524d60">
-      <rect x="55" y="177" width="265" height="139" rx="17"/>
-      <rect x="355" y="177" width="265" height="139" rx="17"/>
-      <rect x="655" y="177" width="265" height="139" rx="17"/>
-      <rect x="955" y="177" width="265" height="139" rx="17"/>
-      <rect x="1255" y="177" width="290" height="139" rx="17"/>
-    </g>
-    <g font-size="14" font-weight="700" letter-spacing="2" fill="#c5b5ee">
-      <text x="76" y="209">01 / DESCRIBE</text><text x="376" y="209">02 / PREPARE</text>
-      <text x="676" y="209">03 / FOLLOW</text><text x="976" y="209">04 / REVIEW</text>
-      <text x="1276" y="209">05 / DECIDE</text>
-    </g>
-    <g font-size="24" font-weight="700" fill="#f6f3fa">
-      <text x="76" y="251">Say what you need</text><text x="376" y="251">Choose the project</text>
-      <text x="676" y="251">Follow the work</text><text x="976" y="251">See the evidence</text>
-      <text x="1276" y="251">Choose what is next</text>
-    </g>
-    <g font-size="16" fill="#bdb9c9">
-      <text x="76" y="284">Use your own words</text><text x="376" y="284">Review access and sharing</text>
-      <text x="676" y="284">Status and details</text><text x="976" y="284">Changes, checks, unknowns</text>
-      <text x="1276" y="284">Review, continue or stop</text>
-    </g>
-    <path d="M55 358H1545" stroke="#3a3545"/>
-    <circle cx="64" cy="398" r="5" fill="#c9f095"/>
-    <text x="82" y="404" fill="#c6c2ce" font-size="17">For beginners and developers. This is the intended journey; not every step is implemented yet.</text>
+
+  <!-- Canvas -->
+  <rect x="0.5" y="0.5" width="1599" height="469" rx="16" fill="#09090b" stroke="#27272a"/>
+  <rect x="1" y="1" width="1598" height="468" rx="16" fill="url(#dotGrid)"/>
+  <rect x="1" y="1" width="1598" height="468" rx="16" fill="url(#topGlow)"/>
+
+  <!-- Header -->
+  <text x="48" y="48" class="mono" fill="#71717a" font-size="11.5" font-weight="600" letter-spacing="1.6">RECODEING // EVERYDAY WORKFLOW</text>
+  <rect x="1426" y="29" width="126" height="26" rx="6" fill="#141418" stroke="#27272a"/>
+  <circle cx="1442" cy="42" r="3.5" fill="#10b981"/>
+  <text x="1454" y="46" class="mono" fill="#a1a1aa" font-size="11" font-weight="600">v1.4 FLOW</text>
+  <text x="48" y="88" class="sans" fill="#fafafa" font-size="25" font-weight="600" letter-spacing="-0.4">A crisp path from idea to verified diff — Mac app, TUI, or Browser OS.</text>
+  <line x1="48" y1="112" x2="1552" y2="112" stroke="#1f1f23" stroke-width="1"/>
+
+  <!-- Connectors -->
+  <g fill="none" stroke="#10b981" stroke-width="1.5" stroke-linecap="round">
+    <path d="M320 246H348" marker-end="url(#arrowEmerald)"/>
+    <path d="M626 246H654" marker-end="url(#arrowEmerald)"/>
+    <path d="M932 246H960" marker-end="url(#arrowEmerald)"/>
+    <path d="M1238 246H1266" marker-end="url(#arrowEmerald)"/>
   </g>
+
+  <!-- 5 cards -->
+  <rect x="48" y="168" width="272" height="156" rx="12" fill="#111114" stroke="#27272a"/>
+  <text x="70" y="200" class="mono" fill="#71717a" font-size="11" font-weight="600" letter-spacing="1.3">01 / CONNECT</text>
+  <text x="70" y="236" class="sans" fill="#fafafa" font-size="21" font-weight="600">Plan or API key</text>
+  <text x="70" y="266" class="sans" fill="#a1a1aa" font-size="13.5">Claude, Gemini, ChatGPT plans</text>
+  <text x="70" y="294" class="mono" fill="#71717a" font-size="11.5">or 0600 lockbox / Ollama</text>
+
+  <rect x="354" y="168" width="272" height="156" rx="12" fill="#111114" stroke="#27272a"/>
+  <text x="376" y="200" class="mono" fill="#a5b4fc" font-size="11" font-weight="600" letter-spacing="1.3">02 / PAIR OR PICK</text>
+  <text x="376" y="236" class="sans" fill="#fafafa" font-size="21" font-weight="600">1-click SOTA pair</text>
+  <text x="376" y="266" class="sans" fill="#a1a1aa" font-size="13.5">Opus 5.5 + Gemini 4 Neon</text>
+  <text x="376" y="294" class="mono" fill="#71717a" font-size="11.5">Smart ▾ or recode --pair</text>
+
+  <rect x="660" y="168" width="272" height="156" rx="12" fill="#111114" stroke="#27272a"/>
+  <text x="682" y="200" class="mono" fill="#71717a" font-size="11" font-weight="600" letter-spacing="1.3">03 / BUILD</text>
+  <text x="682" y="236" class="sans" fill="#fafafa" font-size="21" font-weight="600">Chat or /swarm</text>
+  <text x="682" y="266" class="sans" fill="#a1a1aa" font-size="13.5">Isolated git worktrees &amp; IDE</text>
+  <text x="682" y="294" class="mono" fill="#71717a" font-size="11.5">Live --partial-messages stream</text>
+
+  <rect x="966" y="168" width="272" height="156" rx="12" fill="#111114" stroke="#27272a"/>
+  <text x="988" y="200" class="mono" fill="#34d399" font-size="11" font-weight="600" letter-spacing="1.3">04 / VERIFY</text>
+  <text x="988" y="236" class="sans" fill="#fafafa" font-size="21" font-weight="600">Gate &amp; Second Ear</text>
+  <text x="988" y="266" class="sans" fill="#a1a1aa" font-size="13.5">OS Sandbox + syntax/build</text>
+  <text x="988" y="294" class="mono" fill="#71717a" font-size="11.5">Cross-provider diff review</text>
+
+  <rect x="1272" y="168" width="280" height="156" rx="12" fill="#16161b" stroke="#3f3f46"/>
+  <rect x="1284" y="168" width="256" height="2" rx="1" fill="#10b981"/>
+  <circle cx="1296" cy="196" r="4" fill="#10b981"/>
+  <text x="1308" y="200" class="mono" fill="#34d399" font-size="11" font-weight="600" letter-spacing="1.3">05 / DECIDE</text>
+  <text x="1294" y="236" class="sans" fill="#fafafa" font-size="21" font-weight="600">Merge or rewind</text>
+  <text x="1294" y="266" class="sans" fill="#d4d4d8" font-size="13.5">Inspect receipt &amp; git diff</text>
+  <text x="1294" y="294" class="mono" fill="#34d399" font-size="11.5">/checkpoint · /rewind · /recall</text>
+
+  <!-- Footer -->
+  <line x1="48" y1="382" x2="1552" y2="382" stroke="#1f1f23" stroke-width="1"/>
+  <circle cx="54" cy="422" r="4" fill="#10b981"/>
+  <text x="70" y="426" class="mono" fill="#a1a1aa" font-size="12.5">Local-first runtime across Recodeing.app (Mac), CLI/TUI, Browser OS, and ACP editors — zero analytics telemetry.</text>
 </svg>

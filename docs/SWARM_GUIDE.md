@@ -7,6 +7,8 @@ Recodeing (`v1.4.0`) supports two swarm workflows:
 
 ## Part 1: Interactive Swarms UI (`/swarm`)
 
+![Diagram of Recodeing v1.4 Interactive Multi-Agent Swarms (/swarm): Coordinator, public @mention board with reactive wakeups, parallel specialist workers in isolated git worktrees, and the Inspector Verify and Merge gate.](assets/interactive-swarms.svg)
+
 ### Launching a Swarm
 
 - Click **Swarms** in the left navigation rail (or **Shift-click** to open Swarms split side-by-side next to chat), or type `/swarm <goal>` in chat.

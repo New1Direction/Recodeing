@@ -1,43 +1,92 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="560" viewBox="0 0 1600 560" role="img" aria-labelledby="title description">
   <title id="title">A durable swarm goal</title>
-  <desc id="description">A person reviews a task and budget. In Recodeing, two scouts investigate in parallel and share reports with a builder. The builder's diff goes to a reviewer, then the person inspects the findings and proof.</desc>
-  <defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#c9f13c"/></marker></defs>
-  <rect width="1600" height="560" fill="#101114"/>
-  <text x="48" y="60" fill="#c9f13c" font-family="Arial,sans-serif" font-size="18" font-weight="700" letter-spacing="3">RECODEING / DURABLE GOALS</text>
-  <text x="48" y="101" fill="#f3f0e6" font-family="Arial,sans-serif" font-size="25">One reviewed goal. Four roles. Evidence you can inspect.</text>
-  <rect x="270" y="140" width="1035" height="292" rx="12" fill="none" stroke="#646a70" stroke-dasharray="7 8"/>
-  <text x="292" y="170" fill="#aeb3b2" font-family="Arial,sans-serif" font-size="15" font-weight="700" letter-spacing="2">RECODEING / DURABLE WORKSPACES</text>
-  <g fill="none" stroke="#c9f13c" stroke-width="3">
-    <path d="M226 287H257V238H303" marker-end="url(#arrow)"/>
-    <path d="M257 287V348H303" marker-end="url(#arrow)"/>
-    <path d="M527 238H558V287H603" marker-end="url(#arrow)"/>
-    <path d="M527 348H558V287"/>
-    <path d="M808 287H882" marker-end="url(#arrow)"/>
-    <path d="M1098 287H1350" marker-end="url(#arrow)"/>
+  <desc id="description">A user reviews a task and spend budget (--confirm-spend). Inside Recodeing durable workspaces, two scouts investigate in parallel and pass reports to a builder, then a reviewer reports findings before the user inspects the diff and proof.</desc>
+  <defs>
+    <radialGradient id="topGlow" cx="0.82" cy="0.06" r="0.65">
+      <stop offset="0%" stop-color="#18181b" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#09090b" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dotGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="0.85" fill="#27272a" opacity="0.45"/>
+    </pattern>
+    <marker id="arrowEmerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M0 1L9 5L0 9Z" fill="#10b981"/>
+    </marker>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; }
+      .mono { font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace; }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="0.5" y="0.5" width="1599" height="559" rx="16" fill="#09090b" stroke="#27272a"/>
+  <rect x="1" y="1" width="1598" height="558" rx="16" fill="url(#dotGrid)"/>
+  <rect x="1" y="1" width="1598" height="558" rx="16" fill="url(#topGlow)"/>
+
+  <!-- Header -->
+  <text x="48" y="48" class="mono" fill="#71717a" font-size="11.5" font-weight="600" letter-spacing="1.6">RECODEING // DURABLE GOALS (IMORB)</text>
+  <rect x="1376" y="29" width="176" height="26" rx="6" fill="#141418" stroke="#27272a"/>
+  <text x="1464" y="46" text-anchor="middle" class="mono" fill="#a1a1aa" font-size="11" font-weight="600">--CONFIRM-SPEND GATE</text>
+  <text x="48" y="88" class="sans" fill="#fafafa" font-size="25" font-weight="600" letter-spacing="-0.4">One budgeted goal. Four roles. Evidence you can inspect.</text>
+  <line x1="48" y1="112" x2="1552" y2="112" stroke="#1f1f23" stroke-width="1"/>
+
+  <!-- Durable Workspace boundary -->
+  <rect x="276" y="138" width="1016" height="314" rx="14" fill="#0c0c0f" stroke="#27272a" stroke-dasharray="6 5"/>
+  <text x="300" y="166" class="mono" fill="#71717a" font-size="11" font-weight="600" letter-spacing="1.5">RECODEING // DURABLE WORKSPACES</text>
+
+  <!-- Connectors -->
+  <g fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M234 294H262" stroke="#10b981"/>
+    <path d="M262 238V354" stroke="#10b981"/>
+    <path d="M262 238H300" stroke="#10b981" marker-end="url(#arrowEmerald)"/>
+    <path d="M262 354H300" stroke="#10b981" marker-end="url(#arrowEmerald)"/>
+
+    <path d="M532 238H562M532 354H562" stroke="#3f3f46"/>
+    <path d="M562 238V354" stroke="#3f3f46"/>
+    <path d="M562 294H594" stroke="#10b981" marker-end="url(#arrowEmerald)"/>
+
+    <path d="M810 294H870" stroke="#10b981" marker-end="url(#arrowEmerald)"/>
+    <path d="M1092 294H1330" stroke="#10b981" marker-end="url(#arrowEmerald)"/>
   </g>
-  <g font-family="Arial,sans-serif">
-    <rect x="48" y="224" width="178" height="126" fill="#183ce3"/>
-    <text x="68" y="255" fill="#dce3ff" font-size="15" font-weight="700" letter-spacing="2">01 / YOUR PLAN</text>
-    <text x="68" y="292" fill="#fff" font-size="25" font-weight="700">Task + budget</text>
-    <text x="68" y="322" fill="#dce3ff" font-size="17">Review, then start</text>
-    <rect x="303" y="193" width="224" height="90" fill="#1b1d21" stroke="#888b8d"/>
-    <text x="322" y="226" fill="#c9f13c" font-size="15" font-weight="700" letter-spacing="2">READ ONLY</text>
-    <text x="322" y="258" fill="#f3f0e6" font-size="24" font-weight="700">Code scout</text>
-    <rect x="303" y="303" width="224" height="90" fill="#1b1d21" stroke="#888b8d"/>
-    <text x="322" y="336" fill="#c9f13c" font-size="15" font-weight="700" letter-spacing="2">READ ONLY</text>
-    <text x="322" y="368" fill="#f3f0e6" font-size="24" font-weight="700">Test scout</text>
-    <rect x="603" y="224" width="205" height="126" fill="#1b1d21" stroke="#888b8d"/>
-    <text x="623" y="255" fill="#c9f13c" font-size="15" font-weight="700" letter-spacing="2">02 / BUILD</text>
-    <text x="623" y="292" fill="#f3f0e6" font-size="28" font-weight="700">Builder</text>
-    <text x="623" y="322" fill="#b6b7b2" font-size="17">Proposes a diff</text>
-    <rect x="882" y="224" width="216" height="126" fill="#1b1d21" stroke="#888b8d"/>
-    <text x="902" y="255" fill="#c9f13c" font-size="15" font-weight="700" letter-spacing="2">03 / REVIEW</text>
-    <text x="902" y="292" fill="#f3f0e6" font-size="28" font-weight="700">Reviewer</text>
-    <text x="902" y="322" fill="#b6b7b2" font-size="17">Reports findings</text>
-    <rect x="1350" y="224" width="202" height="126" fill="#eeeade"/>
-    <text x="1370" y="255" fill="#3a3d40" font-size="15" font-weight="700" letter-spacing="2">04 / HANDOFF</text>
-    <text x="1370" y="292" fill="#101114" font-size="27" font-weight="700">You decide</text>
-    <text x="1370" y="322" fill="#43464a" font-size="17">Inspect diff + proof</text>
-  </g>
-  <text x="48" y="497" fill="#b6b7b2" font-family="Arial,sans-serif" font-size="18">Scouts run in parallel. Reports are untrusted claims. A review is not a blocking approval gate.</text>
+  <circle cx="262" cy="294" r="3.5" fill="#10b981"/>
+  <circle cx="562" cy="294" r="3.5" fill="#10b981"/>
+
+  <!-- 01 / YOUR PLAN -->
+  <rect x="48" y="226" width="186" height="136" rx="12" fill="#111114" stroke="#27272a"/>
+  <text x="68" y="258" class="mono" fill="#71717a" font-size="11" font-weight="600" letter-spacing="1.3">01 / YOUR PLAN</text>
+  <text x="68" y="294" class="sans" fill="#fafafa" font-size="21" font-weight="600">Task + budget</text>
+  <text x="68" y="324" class="sans" fill="#a1a1aa" font-size="13.5">Review, then start</text>
+
+  <!-- Scouts -->
+  <rect x="306" y="190" width="226" height="96" rx="12" fill="#111114" stroke="#27272a"/>
+  <text x="328" y="222" class="mono" fill="#34d399" font-size="11" font-weight="600" letter-spacing="1.3">READ ONLY</text>
+  <text x="328" y="256" class="sans" fill="#f4f4f5" font-size="20" font-weight="600">Code scout</text>
+
+  <rect x="306" y="306" width="226" height="96" rx="12" fill="#111114" stroke="#27272a"/>
+  <text x="328" y="338" class="mono" fill="#34d399" font-size="11" font-weight="600" letter-spacing="1.3">READ ONLY</text>
+  <text x="328" y="372" class="sans" fill="#f4f4f5" font-size="20" font-weight="600">Test scout</text>
+
+  <!-- 02 / BUILD -->
+  <rect x="600" y="226" width="210" height="136" rx="12" fill="#111114" stroke="#27272a"/>
+  <text x="622" y="258" class="mono" fill="#71717a" font-size="11" font-weight="600" letter-spacing="1.3">02 / BUILD</text>
+  <text x="622" y="294" class="sans" fill="#fafafa" font-size="21" font-weight="600">Builder</text>
+  <text x="622" y="324" class="sans" fill="#a1a1aa" font-size="13.5">Proposes a diff</text>
+
+  <!-- 03 / REVIEW -->
+  <rect x="876" y="226" width="216" height="136" rx="12" fill="#111114" stroke="#27272a"/>
+  <text x="898" y="258" class="mono" fill="#a5b4fc" font-size="11" font-weight="600" letter-spacing="1.3">03 / REVIEW</text>
+  <text x="898" y="294" class="sans" fill="#fafafa" font-size="21" font-weight="600">Reviewer</text>
+  <text x="898" y="324" class="sans" fill="#a1a1aa" font-size="13.5">Reports findings</text>
+
+  <!-- 04 / HANDOFF -->
+  <rect x="1336" y="226" width="216" height="136" rx="12" fill="#16161b" stroke="#3f3f46"/>
+  <rect x="1348" y="226" width="192" height="2" rx="1" fill="#10b981"/>
+  <circle cx="1360" cy="254" r="4" fill="#10b981"/>
+  <text x="1372" y="258" class="mono" fill="#34d399" font-size="11" font-weight="600" letter-spacing="1.3">04 / HANDOFF</text>
+  <text x="1358" y="294" class="sans" fill="#fafafa" font-size="21" font-weight="600">You decide</text>
+  <text x="1358" y="324" class="sans" fill="#d4d4d8" font-size="13.5">Inspect diff &amp; proof</text>
+
+  <!-- Footer -->
+  <line x1="48" y1="486" x2="1552" y2="486" stroke="#1f1f23" stroke-width="1"/>
+  <text x="48" y="524" class="mono" fill="#71717a" font-size="12">Scouts run in parallel. Reports are treated as untrusted claims; a model review advises rather than gating correctness.</text>
 </svg>

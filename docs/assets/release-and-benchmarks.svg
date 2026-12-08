@@ -1,79 +1,97 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="660" viewBox="0 0 1600 660" role="img" aria-labelledby="title description">
   <title id="title">Recodeing Benchmarks and Release Footprint (v1.0 to v1.4)</title>
-  <desc id="description">Summary chart of V2 62-task benchmark results (1,521 Sonnet trials), APFS copy-on-write sandbox staging speed, and v1.0 to v1.4 binary and JavaScript footprint reductions.</desc>
+  <desc id="description">Summary chart of the 62-task V2 suite (1,521 Sonnet trials), APFS copy-on-write sandbox staging speed, and v1.0 to v1.4 release binary and JavaScript footprint reductions.</desc>
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#0a1b29"/><stop offset="1" stop-color="#06111d"/></linearGradient>
-    <linearGradient id="panel" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#1b3540"/><stop offset="1" stop-color="#0f232d"/></linearGradient>
+    <radialGradient id="topGlow" cx="0.2" cy="0.06" r="0.65">
+      <stop offset="0%" stop-color="#18181b" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#09090b" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dotGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="0.85" fill="#27272a" opacity="0.45"/>
+    </pattern>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; }
+      .mono { font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace; }
+    </style>
   </defs>
 
-  <rect width="1600" height="660" rx="22" fill="url(#bg)"/>
-  <circle cx="1420" cy="580" r="240" fill="none" stroke="#1d4650" stroke-width="1" opacity=".45"/>
-  <path d="M48 118H1552M48 584H1552" stroke="#28404a"/>
+  <!-- Canvas -->
+  <rect x="0.5" y="0.5" width="1599" height="659" rx="16" fill="#09090b" stroke="#27272a"/>
+  <rect x="1" y="1" width="1598" height="658" rx="16" fill="url(#dotGrid)"/>
+  <rect x="1" y="1" width="1598" height="658" rx="16" fill="url(#topGlow)"/>
 
-  <text x="50" y="56" fill="#8fe4d9" font-family="Arial,sans-serif" font-size="16" font-weight="700" letter-spacing="3">RECODEING / BENCHMARKS &amp; RUNTIME FOOTPRINT</text>
-  <text x="50" y="96" fill="#f5f1e7" font-family="Arial,sans-serif" font-size="26" font-weight="600">Measured 62-task V2 suite (1,521 Sonnet trials) and v1.0 → v1.4 runtime efficiency.</text>
+  <!-- Header -->
+  <text x="48" y="48" class="mono" fill="#71717a" font-size="11.5" font-weight="600" letter-spacing="1.6">RECODEING // BENCHMARKS &amp; RUNTIME FOOTPRINT</text>
+  <rect x="1370" y="29" width="182" height="26" rx="6" fill="#141418" stroke="#27272a"/>
+  <circle cx="1386" cy="42" r="3.5" fill="#10b981"/>
+  <text x="1398" y="46" class="mono" fill="#a1a1aa" font-size="11" font-weight="600">V2 SUITE · 1,521 TRIALS</text>
+  <text x="48" y="88" class="sans" fill="#fafafa" font-size="25" font-weight="600" letter-spacing="-0.4">Measured 62-task V2 suite (Sonnet) and v1.0 → v1.4 runtime efficiency.</text>
+  <line x1="48" y1="112" x2="1552" y2="112" stroke="#1f1f23" stroke-width="1"/>
 
-  <g font-family="Arial,sans-serif">
-    <!-- Card 1: 30-Task Regression Floor -->
-    <rect x="48" y="142" width="730" height="202" rx="16" fill="url(#panel)" stroke="#5c8c91" stroke-width="1.4"/>
-    <text x="74" y="176" fill="#8fe4d9" font-size="14" font-weight="700" letter-spacing="1.8">30-TASK REGRESSION FLOOR (SONNET · TOKENS USED)</text>
-    <text x="74" y="202" fill="#e9b977" font-size="18" font-weight="700">100.0% pass rate with 44% fewer tokens than Claude Code</text>
+  <!-- Card 1: 30-Task Regression Floor -->
+  <rect x="48" y="138" width="734" height="210" rx="12" fill="#111114" stroke="#27272a"/>
+  <text x="74" y="170" class="mono" fill="#71717a" font-size="11" font-weight="600" letter-spacing="1.3">01 / 30-TASK REGRESSION FLOOR (SONNET · TOKENS USED)</text>
+  <text x="74" y="200" class="sans" fill="#fafafa" font-size="18" font-weight="600">100.0% pass rate with 44% fewer tokens than Claude Code</text>
 
-    <text x="74" y="242" fill="#fffaf0" font-size="15" font-weight="700">Recodeing baseline (100%)</text>
-    <rect x="310" y="226" width="232" height="22" rx="6" fill="#8fe4d9"/>
-    <text x="556" y="242" fill="#aeece3" font-size="15" font-weight="700">52.8k tokens · 22.26s</text>
+  <text x="74" y="242" class="sans" fill="#f4f4f5" font-size="14" font-weight="600">Recodeing baseline (100%)</text>
+  <rect x="296" y="227" width="166" height="20" rx="5" fill="#10b981"/>
+  <text x="476" y="242" class="mono" fill="#34d399" font-size="13" font-weight="600">52.8k tokens · 22.26s</text>
 
-    <text x="74" y="280" fill="#c4d8d7" font-size="15">claude_code (100%)</text>
-    <rect x="310" y="264" width="418" height="22" rx="6" fill="#4b707a"/>
-    <text x="322" y="280" fill="#e6f0f0" font-size="13" font-weight="700">95.1k tokens · 22.90s</text>
+  <text x="74" y="280" class="sans" fill="#a1a1aa" font-size="14">claude_code (100%)</text>
+  <rect x="296" y="265" width="300" height="20" rx="5" fill="#3f3f46"/>
+  <text x="610" y="280" class="mono" fill="#d4d4d8" font-size="13">95.1k tokens · 22.90s</text>
 
-    <text x="74" y="318" fill="#9fb7b7" font-size="15">codex_cli (76.71%*)</text>
-    <rect x="310" y="302" width="320" height="22" rx="6" fill="#354c54"/>
-    <text x="642" y="318" fill="#9fb7b7" font-size="14">*0/24 hook caveat</text>
+  <text x="74" y="318" class="sans" fill="#71717a" font-size="14">codex_cli (76.71%*)</text>
+  <rect x="296" y="303" width="230" height="20" rx="5" fill="#27272a"/>
+  <text x="540" y="318" class="mono" fill="#71717a" font-size="12.5">*0/24 hook caveat (RESULTS_V2)</text>
 
-    <!-- Card 2: 32-Task Hard Suite -->
-    <rect x="818" y="142" width="734" height="202" rx="16" fill="url(#panel)" stroke="#5c8c91" stroke-width="1.4"/>
-    <text x="844" y="176" fill="#8fe4d9" font-size="14" font-weight="700" letter-spacing="1.8">32-TASK HARD SUITE (SONNET · PASS RATE)</text>
-    <text x="844" y="202" fill="#e9b977" font-size="18" font-weight="700">59.87% pass rate · 0 / 1,521 turn-cap hits (--max-requests 60)</text>
+  <!-- Card 2: 32-Task Hard Suite -->
+  <rect x="818" y="138" width="734" height="210" rx="12" fill="#111114" stroke="#27272a"/>
+  <text x="844" y="170" class="mono" fill="#71717a" font-size="11" font-weight="600" letter-spacing="1.3">02 / 32-TASK HARD SUITE (SONNET · PASS RATE)</text>
+  <text x="844" y="200" class="sans" fill="#fafafa" font-size="18" font-weight="600">59.87% pass rate · 0 / 1,521 turn-cap hits (--max-requests 60)</text>
 
-    <text x="844" y="248" fill="#fffaf0" font-size="15" font-weight="700">Recodeing p2_dryrun</text>
-    <rect x="1040" y="232" width="245" height="24" rx="6" fill="#8fe4d9"/>
-    <text x="1298" y="249" fill="#aeece3" font-size="15" font-weight="700">59.87% (pass^5 43.75%)</text>
+  <text x="844" y="244" class="sans" fill="#f4f4f5" font-size="14" font-weight="600">Recodeing p2_dryrun</text>
+  <rect x="1036" y="229" width="240" height="20" rx="5" fill="#10b981"/>
+  <text x="1290" y="244" class="mono" fill="#34d399" font-size="13" font-weight="600">59.87% (pass^5 43.75%)</text>
 
-    <text x="844" y="294" fill="#c4d8d7" font-size="15">claude_code</text>
-    <rect x="1040" y="278" width="235" height="24" rx="6" fill="#4b707a"/>
-    <text x="1288" y="295" fill="#c4d8d7" font-size="15">57.59% (pass^5 43.75%)</text>
+  <text x="844" y="284" class="sans" fill="#a1a1aa" font-size="14">claude_code</text>
+  <rect x="1036" y="269" width="231" height="20" rx="5" fill="#3f3f46"/>
+  <text x="1281" y="284" class="mono" fill="#d4d4d8" font-size="13">57.59% (pass^5 43.75%)</text>
 
-    <text x="844" y="328" fill="#9fb7b7" font-size="13">p2_dryrun on 30-task regression floor: 97.97%</text>
+  <text x="844" y="324" class="mono" fill="#71717a" font-size="12">p2_dryrun on 30-task regression floor: 97.97% · 1,521 interleaved trials</text>
 
-    <!-- Card 3: VM Sandbox Staging Speed -->
-    <rect x="48" y="366" width="730" height="196" rx="16" fill="url(#panel)" stroke="#5c8c91" stroke-width="1.4"/>
-    <text x="74" y="400" fill="#8fe4d9" font-size="14" font-weight="700" letter-spacing="1.8">SANDBOX STAGING SPEED (57K-FILE NODE REPO)</text>
-    <text x="74" y="426" fill="#e9b977" font-size="18" font-weight="700">2.70× faster workspace staging via APFS clonefile Copy-on-Write</text>
+  <!-- Card 3: VM Sandbox Staging Speed -->
+  <rect x="48" y="368" width="734" height="204" rx="12" fill="#111114" stroke="#27272a"/>
+  <text x="74" y="400" class="mono" fill="#71717a" font-size="11" font-weight="600" letter-spacing="1.3">03 / SANDBOX STAGING SPEED (57K-FILE NODE REPO)</text>
+  <text x="74" y="430" class="sans" fill="#fafafa" font-size="18" font-weight="600">2.70× faster workspace staging via APFS clonefile Copy-on-Write</text>
 
-    <text x="74" y="472" fill="#fffaf0" font-size="15" font-weight="700">Recodeing APFS CoW</text>
-    <rect x="310" y="456" width="155" height="24" rx="6" fill="#8fe4d9"/>
-    <text x="478" y="473" fill="#aeece3" font-size="15" font-weight="700">12.32 s · O(1) CoW</text>
+  <text x="74" y="476" class="sans" fill="#f4f4f5" font-size="14" font-weight="600">Recodeing APFS CoW</text>
+  <rect x="296" y="461" width="104" height="20" rx="5" fill="#10b981"/>
+  <text x="414" y="476" class="mono" fill="#34d399" font-size="13" font-weight="600">12.32 s · O(1) CoW</text>
 
-    <text x="74" y="516" fill="#c4d8d7" font-size="15">Standard cp -R</text>
-    <rect x="310" y="500" width="418" height="24" rx="6" fill="#4b707a"/>
-    <text x="324" y="517" fill="#e6f0f0" font-size="14" font-weight="700">33.30 s (full byte copy)</text>
+  <text x="74" y="516" class="sans" fill="#a1a1aa" font-size="14">Standard cp -R</text>
+  <rect x="296" y="501" width="280" height="20" rx="5" fill="#3f3f46"/>
+  <text x="590" y="516" class="mono" fill="#d4d4d8" font-size="13">33.30 s (byte copy)</text>
 
-    <!-- Card 4: v1.0 -> v1.4 Engineering Footprint -->
-    <rect x="818" y="366" width="734" height="196" rx="16" fill="url(#panel)" stroke="#5c8c91" stroke-width="1.4"/>
-    <text x="844" y="400" fill="#8fe4d9" font-size="14" font-weight="700" letter-spacing="1.8">RELEASE BINARY &amp; DASHBOARD FOOTPRINT (v1.0 → v1.4)</text>
-    <text x="844" y="426" fill="#e9b977" font-size="18" font-weight="700">-45% release binary size · -57% first-load dashboard JS</text>
+  <text x="74" y="550" class="mono" fill="#71717a" font-size="12">Zero duplicated disk blocks for isolated swarm worktree snapshots</text>
 
-    <text x="844" y="468" fill="#c4d8d7" font-size="15">v1.0 release binary</text>
-    <rect x="1060" y="452" width="380" height="22" rx="6" fill="#4b707a"/>
-    <text x="1454" y="468" fill="#c4d8d7" font-size="15">67.5 MB</text>
+  <!-- Card 4: Release Binary & Dashboard Footprint -->
+  <rect x="818" y="368" width="734" height="204" rx="12" fill="#16161b" stroke="#3f3f46"/>
+  <rect x="830" y="368" width="710" height="2" rx="1" fill="#818cf8"/>
+  <text x="844" y="400" class="mono" fill="#a5b4fc" font-size="11" font-weight="600" letter-spacing="1.3">04 / RELEASE BINARY &amp; DASHBOARD FOOTPRINT (v1.0 → v1.4)</text>
+  <text x="844" y="430" class="sans" fill="#fafafa" font-size="18" font-weight="600">−45% release binary size · −57% first-load dashboard JS</text>
 
-    <text x="844" y="506" fill="#fffaf0" font-size="15" font-weight="700">v1.4 release binary</text>
-    <rect x="1060" y="490" width="208" height="22" rx="6" fill="#8fe4d9"/>
-    <text x="1282" y="506" fill="#aeece3" font-size="15" font-weight="700">37 MB (opt-level="s", thin LTO)</text>
+  <text x="844" y="476" class="sans" fill="#a1a1aa" font-size="14">v1.0 release binary</text>
+  <rect x="1036" y="461" width="310" height="20" rx="5" fill="#3f3f46"/>
+  <text x="1360" y="476" class="mono" fill="#d4d4d8" font-size="13">67.5 MB</text>
 
-    <text x="844" y="544" fill="#9fb7b7" font-size="13">Includes built-in Browser OS, Swarms, TUI, and claude-agent + gemini-agent bridges</text>
-  </g>
+  <text x="844" y="516" class="sans" fill="#f4f4f5" font-size="14" font-weight="600">v1.4 release binary</text>
+  <rect x="1036" y="501" width="170" height="20" rx="5" fill="#818cf8"/>
+  <text x="1220" y="516" class="mono" fill="#a5b4fc" font-size="13" font-weight="600">37 MB (opt-level="s", thin LTO)</text>
 
-  <text x="50" y="622" fill="#b6cbc9" font-family="Arial,sans-serif" font-size="16">V2 trial numbers are from 2 Dec 2026 before grader alignment PRs #88/#91 and Codex runner fix #85; see RESULTS_V2.md for full 95% CIs and caveats.</text>
+  <text x="844" y="550" class="mono" fill="#71717a" font-size="12">Bundles Browser OS, Swarms, TUI, claude-agent + gemini-agent</text>
+
+  <!-- Footer -->
+  <line x1="48" y1="596" x2="1552" y2="596" stroke="#1f1f23" stroke-width="1"/>
+  <text x="48" y="630" class="mono" fill="#71717a" font-size="12">V2 trial numbers are from 2 Dec 2026 before grader alignment PRs #88/#91 and Codex runner fix #85; see RESULTS_V2.md for 95% CIs and caveats.</text>
 </svg>

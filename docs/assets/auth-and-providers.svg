@@ -1,88 +1,133 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="620" viewBox="0 0 1600 620" role="img" aria-labelledby="title description">
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="640" viewBox="0 0 1600 640" role="img" aria-labelledby="title description">
   <title id="title">Recodeing Universal Models and Subscriptions</title>
-  <desc id="description">Connect existing subscriptions (Claude plan via local claude CLI, Gemini plan via local gemini CLI, or ChatGPT plan via OAuth sign-in), direct API keys (Anthropic, OpenAI, Gemini, OpenRouter), or local Ollama and LM Studio servers into one unified Provider trait, sandbox gate, and user surface layer.</desc>
+  <desc id="description">Connect existing subscriptions (Claude plan via claude-agent, Gemini plan via gemini-agent, or ChatGPT plan via OAuth), direct API keys (Anthropic, Gemini, OpenAI, OpenRouter), or local Ollama and LM Studio servers into one unified recode-llm engine across every Recodeing surface.</desc>
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#0a1b29"/><stop offset="1" stop-color="#06111d"/></linearGradient>
-    <linearGradient id="panel" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#203e49"/><stop offset="1" stop-color="#102631"/></linearGradient>
-    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#8fe4d9"/></marker>
+    <radialGradient id="topGlow" cx="0.82" cy="0.06" r="0.65">
+      <stop offset="0%" stop-color="#18181b" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#09090b" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dotGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="0.85" fill="#27272a" opacity="0.45"/>
+    </pattern>
+    <marker id="arrowEmerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M0 1L9 5L0 9Z" fill="#10b981"/>
+    </marker>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; }
+      .mono { font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace; }
+    </style>
   </defs>
 
-  <rect width="1600" height="620" rx="22" fill="url(#bg)"/>
-  <circle cx="240" cy="560" r="220" fill="none" stroke="#1d4650" stroke-width="1" opacity=".45"/>
-  <path d="M48 118H1552M48 534H1552" stroke="#28404a"/>
+  <!-- Canvas -->
+  <rect x="0.5" y="0.5" width="1599" height="639" rx="16" fill="#09090b" stroke="#27272a"/>
+  <rect x="1" y="1" width="1598" height="638" rx="16" fill="url(#dotGrid)"/>
+  <rect x="1" y="1" width="1598" height="638" rx="16" fill="url(#topGlow)"/>
 
-  <text x="50" y="56" fill="#8fe4d9" font-family="Arial,sans-serif" font-size="16" font-weight="700" letter-spacing="3">RECODEING / MODELS &amp; SUBSCRIPTIONS</text>
-  <text x="50" y="96" fill="#f5f1e7" font-family="Arial,sans-serif" font-size="26" font-weight="600">Bring your Claude, Gemini, or ChatGPT subscription, an API key, or a local model.</text>
+  <!-- Header -->
+  <text x="48" y="48" class="mono" fill="#71717a" font-size="11.5" font-weight="600" letter-spacing="1.6">RECODEING // MODELS &amp; SUBSCRIPTIONS</text>
+  <rect x="1420" y="29" width="132" height="26" rx="6" fill="#141418" stroke="#27272a"/>
+  <circle cx="1436" cy="42" r="3.5" fill="#10b981"/>
+  <text x="1448" y="46" class="mono" fill="#a1a1aa" font-size="11" font-weight="600">v1.4 · 8 ADAPTERS</text>
+  <text x="48" y="88" class="sans" fill="#fafafa" font-size="25" font-weight="600" letter-spacing="-0.4">Bring your Claude, Gemini, or ChatGPT subscription, an API key, or a local server.</text>
+  <line x1="48" y1="112" x2="1552" y2="112" stroke="#1f1f23" stroke-width="1"/>
 
-  <!-- Connectors -->
-  <g fill="none" stroke="#8fe4d9" stroke-width="2.5" stroke-linecap="round">
-    <path d="M450 202H530V310H600" marker-end="url(#arrow)"/>
-    <path d="M450 315H600" marker-end="url(#arrow)"/>
-    <path d="M450 428H530V320H600"/>
-    <path d="M890 250H945V310H995" marker-end="url(#arrow)"/>
-    <path d="M890 400H945V320H995"/>
-    <path d="M1230 320H1290" marker-end="url(#arrow)"/>
+  <!-- Column headers -->
+  <text x="48" y="144" class="mono" fill="#71717a" font-size="11" font-weight="600" letter-spacing="1.4">01 / SUBSCRIPTION PLANS · NO API KEY NEEDED</text>
+  <text x="538" y="144" class="mono" fill="#71717a" font-size="11" font-weight="600" letter-spacing="1.4">02 / API KEYS &amp; LOCAL SERVERS</text>
+  <text x="978" y="144" class="mono" fill="#71717a" font-size="11" font-weight="600" letter-spacing="1.4">03 / CORE RUNTIME</text>
+  <text x="1294" y="144" class="mono" fill="#71717a" font-size="11" font-weight="600" letter-spacing="1.4">04 / INTERFACES</text>
+
+  <!-- Orthogonal Fan-In Bus Connectors (Zero colliding arrowheads) -->
+  <g fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Subscriptions fan-in bus at x=498, routed cleanly below Col 2 to unified junction (934, 322) -->
+    <path d="M470 212H498M470 324H498M470 436H498" stroke="#3f3f46"/>
+    <path d="M498 212V506H934V322" stroke="#3f3f46"/>
+    <!-- API Keys & Local fan-in bus at x=912 joining unified junction (934, 322) -->
+    <path d="M890 238H912M890 410H912" stroke="#3f3f46"/>
+    <path d="M912 238V410" stroke="#3f3f46"/>
+    <path d="M912 322H934" stroke="#3f3f46"/>
+    <!-- Single merged arrow into recode-llm -->
+    <path d="M934 322H972" stroke="#10b981" marker-end="url(#arrowEmerald)"/>
+    <!-- Single arrow from recode-llm into Every Surface -->
+    <path d="M1240 322H1288" stroke="#10b981" marker-end="url(#arrowEmerald)"/>
   </g>
-  <circle cx="530" cy="315" r="5" fill="#e9b977"/>
-  <circle cx="945" cy="315" r="5" fill="#e9b977"/>
+  <circle cx="498" cy="324" r="3" fill="#52525b"/>
+  <circle cx="912" cy="322" r="3" fill="#52525b"/>
+  <circle cx="934" cy="322" r="4" fill="#10b981"/>
 
-  <g font-family="Arial,sans-serif">
-    <!-- Column 1: Subscriptions -->
-    <text x="50" y="144" fill="#aeece3" font-size="14" font-weight="700" letter-spacing="2">SUBSCRIPTION PLANS (NO API KEY NEEDED)</text>
+  <!-- Column 1: Subscriptions -->
+  <!-- Card 1A: Claude plan -->
+  <rect x="48" y="164" width="422" height="96" rx="12" fill="#111114" stroke="#27272a"/>
+  <text x="70" y="195" class="sans" fill="#f4f4f5" font-size="18" font-weight="600">Claude plan</text>
+  <rect x="330" y="176" width="120" height="24" rx="6" fill="#18181b" stroke="#27272a"/>
+  <text x="390" y="192" text-anchor="middle" class="mono" fill="#a1a1aa" font-size="11.5">claude-agent</text>
+  <text x="70" y="219" class="sans" fill="#a1a1aa" font-size="13.5">Local claude auth login · SDK MCP bridge</text>
+  <text x="70" y="242" class="mono" fill="#34d399" font-size="12">Zero token scraping · ignores ANTHROPIC_API_KEY</text>
 
-    <rect x="48" y="158" width="402" height="88" rx="14" fill="#214851" stroke="#68b8b1" stroke-width="1.5"/>
-    <text x="68" y="188" fill="#fffaf0" font-size="20" font-weight="700">Claude plan (claude-agent)</text>
-    <text x="68" y="213" fill="#c4d8d7" font-size="14">Local `claude auth login` · SDK MCP bridge</text>
-    <text x="68" y="233" fill="#8fe4d9" font-size="13" font-weight="700">Zero token scraping · never reads ANTHROPIC_API_KEY</text>
+  <!-- Card 1B: Gemini plan (Highlighted new) -->
+  <rect x="48" y="276" width="422" height="96" rx="12" fill="#141418" stroke="#164e3f"/>
+  <rect x="48" y="294" width="3" height="60" rx="1.5" fill="#10b981"/>
+  <text x="70" y="307" class="sans" fill="#fafafa" font-size="18" font-weight="600">Gemini plan</text>
+  <rect x="276" y="288" width="44" height="24" rx="6" fill="#0b1f19" stroke="#14533f"/>
+  <text x="298" y="304" text-anchor="middle" class="mono" fill="#34d399" font-size="10.5" font-weight="600">NEW</text>
+  <rect x="328" y="288" width="122" height="24" rx="6" fill="#18181b" stroke="#27272a"/>
+  <text x="389" y="304" text-anchor="middle" class="mono" fill="#d4d4d8" font-size="11.5">gemini-agent</text>
+  <text x="70" y="331" class="sans" fill="#a1a1aa" font-size="13.5">Local gemini Google login · 127.0.0.1 HTTP MCP</text>
+  <text x="70" y="354" class="mono" fill="#34d399" font-size="12">tools.core=[] isolated · strips GEMINI_API_KEY</text>
 
-    <rect x="48" y="271" width="402" height="88" rx="14" fill="#214851" stroke="#e9b977" stroke-width="1.5"/>
-    <text x="68" y="301" fill="#fffaf0" font-size="20" font-weight="700">Gemini plan (gemini-agent)  [NEW]</text>
-    <text x="68" y="326" fill="#c4d8d7" font-size="14">Local `gemini` Google login · 127.0.0.1 HTTP MCP</text>
-    <text x="68" y="346" fill="#f1c98d" font-size="13" font-weight="700">tools.core=[] isolated · strips GEMINI_API_KEY</text>
+  <!-- Card 1C: ChatGPT plan -->
+  <rect x="48" y="388" width="422" height="96" rx="12" fill="#111114" stroke="#27272a"/>
+  <text x="70" y="419" class="sans" fill="#f4f4f5" font-size="18" font-weight="600">ChatGPT plan</text>
+  <rect x="366" y="400" width="84" height="24" rx="6" fill="#18181b" stroke="#27272a"/>
+  <text x="408" y="416" text-anchor="middle" class="mono" fill="#a1a1aa" font-size="11.5">chatgpt</text>
+  <text x="70" y="443" class="sans" fill="#a1a1aa" font-size="13.5">Official ChatGPT browser OAuth sign-in flow</text>
+  <text x="70" y="466" class="mono" fill="#a1a1aa" font-size="12">0600 local auth file · separate from OpenAI API</text>
 
-    <rect x="48" y="384" width="402" height="88" rx="14" fill="#214851" stroke="#68b8b1" stroke-width="1.5"/>
-    <text x="68" y="414" fill="#fffaf0" font-size="20" font-weight="700">ChatGPT plan (chatgpt)</text>
-    <text x="68" y="439" fill="#c4d8d7" font-size="14">Official ChatGPT browser OAuth sign-in flow</text>
-    <text x="68" y="459" fill="#8fe4d9" font-size="13" font-weight="700">Owner-only 0600 auth file · separate from OpenAI API</text>
+  <!-- Column 2: Direct APIs & Local -->
+  <rect x="538" y="164" width="352" height="152" rx="12" fill="#111114" stroke="#27272a"/>
+  <text x="560" y="193" class="mono" fill="#71717a" font-size="10.5" font-weight="600" letter-spacing="1.2">0600 LOCKBOX SECRETS</text>
+  <text x="560" y="220" class="sans" fill="#f4f4f5" font-size="18" font-weight="600">Cloud API Providers</text>
+  <text x="560" y="250" class="sans" fill="#a1a1aa" font-size="13.5">· Anthropic (Opus 5.5 · Sonnet 5.5)</text>
+  <text x="560" y="274" class="sans" fill="#a1a1aa" font-size="13.5">· Gemini (4 Neon · 4 Hydrogen)</text>
+  <text x="560" y="298" class="sans" fill="#a1a1aa" font-size="13.5">· OpenAI &amp; OpenRouter</text>
 
-    <!-- Column 2: Direct APIs & Local -->
-    <text x="604" y="144" fill="#aeece3" font-size="14" font-weight="700" letter-spacing="2">DIRECT API KEYS &amp; LOCAL MODELS</text>
+  <rect x="538" y="332" width="352" height="152" rx="12" fill="#111114" stroke="#27272a"/>
+  <text x="560" y="361" class="mono" fill="#71717a" font-size="10.5" font-weight="600" letter-spacing="1.2">OFFLINE / LOOPBACK</text>
+  <text x="560" y="388" class="sans" fill="#f4f4f5" font-size="18" font-weight="600">Local Model Servers</text>
+  <text x="560" y="418" class="sans" fill="#a1a1aa" font-size="13.5">· Ollama (:11434) · LM Studio (:1234) · vLLM</text>
+  <text x="560" y="442" class="sans" fill="#a1a1aa" font-size="13.5">· Any OpenAI-compatible loopback URL</text>
+  <text x="560" y="468" class="mono" fill="#71717a" font-size="11.5">RECODE_LOCAL_CHAT_URL supported</text>
 
-    <rect x="604" y="176" width="286" height="148" rx="16" fill="url(#panel)" stroke="#5c8c91" stroke-width="1.5"/>
-    <text x="626" y="208" fill="#8fe4d9" font-size="14" font-weight="700" letter-spacing="1.5">0600 LOCKBOX SECRETS</text>
-    <text x="626" y="240" fill="#fffaf0" font-size="22" font-weight="700">Cloud Providers</text>
-    <text x="626" y="270" fill="#c4d8d7" font-size="15">· Anthropic (Opus / Sonnet 5.5)</text>
-    <text x="626" y="294" fill="#c4d8d7" font-size="15">· Gemini (4 Neon / Hydrogen)</text>
-    <text x="626" y="318" fill="#c4d8d7" font-size="15">· OpenAI &amp; OpenRouter</text>
+  <!-- Column 3: Unified Runtime -->
+  <rect x="978" y="164" width="262" height="320" rx="12" fill="#111114" stroke="#27272a"/>
+  <rect x="990" y="164" width="238" height="2" rx="1" fill="#818cf8"/>
+  <text x="1002" y="196" class="mono" fill="#a5b4fc" font-size="10.5" font-weight="600" letter-spacing="1.2">UNIFIED TRAIT</text>
+  <text x="1002" y="226" class="sans" fill="#fafafa" font-size="21" font-weight="600">recode-llm</text>
+  <line x1="1002" y1="244" x2="1216" y2="244" stroke="#1f1f23"/>
+  <text x="1002" y="274" class="sans" fill="#d4d4d8" font-size="14">· Cross-model routing</text>
+  <text x="1002" y="302" class="sans" fill="#d4d4d8" font-size="14">· Prompt caching &amp; SSE</text>
+  <text x="1002" y="330" class="sans" fill="#d4d4d8" font-size="14">· Gate + OS Sandbox</text>
+  <text x="1002" y="358" class="sans" fill="#d4d4d8" font-size="14">· Second Ear audit</text>
+  <text x="1002" y="386" class="sans" fill="#d4d4d8" font-size="14">· Git checkpoints</text>
+  <rect x="1002" y="424" width="214" height="34" rx="8" fill="#15152a" stroke="#2e2c5c"/>
+  <text x="1109" y="445" text-anchor="middle" class="mono" fill="#a5b4fc" font-size="12" font-weight="500">Single history ledger</text>
 
-    <rect x="604" y="346" width="286" height="126" rx="16" fill="url(#panel)" stroke="#5c8c91" stroke-width="1.5"/>
-    <text x="626" y="378" fill="#8fe4d9" font-size="14" font-weight="700" letter-spacing="1.5">OFFLINE / LOOPBACK</text>
-    <text x="626" y="410" fill="#fffaf0" font-size="22" font-weight="700">Local Servers</text>
-    <text x="626" y="438" fill="#c4d8d7" font-size="15">Ollama · LM Studio · vLLM</text>
-    <text x="626" y="460" fill="#8fe4d9" font-size="13">Any OpenAI-compatible URL</text>
+  <!-- Column 4: Same Engine / Every Surface -->
+  <rect x="1294" y="164" width="258" height="320" rx="12" fill="#16161b" stroke="#3f3f46"/>
+  <rect x="1306" y="164" width="234" height="2" rx="1" fill="#10b981"/>
+  <circle cx="1322" cy="192" r="4" fill="#10b981"/>
+  <text x="1334" y="196" class="mono" fill="#34d399" font-size="10.5" font-weight="600" letter-spacing="1.2">EVERY SURFACE</text>
+  <text x="1318" y="226" class="sans" fill="#fafafa" font-size="21" font-weight="600">Same Engine</text>
+  <line x1="1318" y1="244" x2="1528" y2="244" stroke="#27272a"/>
+  <text x="1318" y="274" class="sans" fill="#d4d4d8" font-size="14">· Recodeing.app (Mac)</text>
+  <text x="1318" y="302" class="sans" fill="#d4d4d8" font-size="14">· Terminal UI &amp; CLI</text>
+  <text x="1318" y="330" class="sans" fill="#d4d4d8" font-size="14">· Browser Dashboard</text>
+  <text x="1318" y="358" class="sans" fill="#d4d4d8" font-size="14">· Interactive Swarms</text>
+  <text x="1318" y="386" class="sans" fill="#d4d4d8" font-size="14">· ACP (Zed / editors)</text>
+  <rect x="1318" y="424" width="210" height="34" rx="8" fill="#fafafa"/>
+  <text x="1423" y="445" text-anchor="middle" class="mono" fill="#09090b" font-size="12" font-weight="700">1-CLICK SWITCH ANYTIME</text>
 
-    <!-- Column 3: Unified Runtime -->
-    <rect x="1000" y="180" width="230" height="270" rx="18" fill="url(#panel)" stroke="#68b8b1" stroke-width="1.5"/>
-    <text x="1022" y="216" fill="#8fe4d9" font-size="14" font-weight="700" letter-spacing="2">UNIFIED TRAIT</text>
-    <text x="1022" y="252" fill="#fffaf0" font-size="24" font-weight="700">recode-llm</text>
-    <text x="1022" y="288" fill="#c4d8d7" font-size="15">· Cross-model routing</text>
-    <text x="1022" y="314" fill="#c4d8d7" font-size="15">· Prompt caching &amp; SSE</text>
-    <text x="1022" y="340" fill="#c4d8d7" font-size="15">· Gate + OS Sandbox</text>
-    <text x="1022" y="366" fill="#c4d8d7" font-size="15">· Second Ear audit</text>
-    <text x="1022" y="392" fill="#c4d8d7" font-size="15">· Git checkpoints</text>
-    <text x="1022" y="426" fill="#e9b977" font-size="14" font-weight="700">Single source of history</text>
-
-    <!-- Column 4: Surfaces -->
-    <rect x="1295" y="180" width="257" height="270" rx="18" fill="#eee8dc"/>
-    <text x="1318" y="216" fill="#506266" font-size="14" font-weight="700" letter-spacing="2">EVERY SURFACE</text>
-    <text x="1318" y="252" fill="#10212a" font-size="24" font-weight="700">Same Engine</text>
-    <text x="1318" y="288" fill="#465b60" font-size="15">· Recodeing.app (Mac)</text>
-    <text x="1318" y="314" fill="#465b60" font-size="15">· Terminal UI &amp; CLI</text>
-    <text x="1318" y="340" fill="#465b60" font-size="15">· Browser Dashboard</text>
-    <text x="1318" y="366" fill="#465b60" font-size="15">· Interactive Swarms</text>
-    <text x="1318" y="392" fill="#465b60" font-size="15">· ACP (Zed / editors)</text>
-    <text x="1318" y="426" fill="#1b5e54" font-size="14" font-weight="700">1-click switch anytime</text>
-  </g>
-
-  <text x="50" y="582" fill="#b6cbc9" font-family="Arial,sans-serif" font-size="17">Credentials stay on your machine (0600 lockbox or official local CLI sessions); CLI plan adapters never cross-fallback to paid API keys.</text>
+  <!-- Footer -->
+  <line x1="48" y1="544" x2="1552" y2="544" stroke="#1f1f23" stroke-width="1"/>
+  <text x="48" y="582" class="mono" fill="#71717a" font-size="12.5">Credentials remain local (0600 lockbox or official CLI sessions); CLI subscription adapters never cross-fallback to paid API keys.</text>
 </svg>

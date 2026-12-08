@@ -236,10 +236,12 @@ Recodeing offers two swarm modes described in [the Swarm guide](docs/SWARM_GUIDE
 1. **Interactive Multi-Agent Swarms (`/swarm` or the Swarms rail tab):** Launch a live Coordinator + specialist worker team with a public `@mention` board, reactive wakeups, isolated `share`/`branch` git worktrees, live tool streaming, visual **Captures**, an **Inspector** diff/merge drawer, and a live **Flow & Mentions Graph** with timeline playback (or **Load Live Demo Swarm** to try it offline).
 2. **CLI Swarm Proposals (`--swarm`):** Send two read-only scouts over a filtered copy of the project (code + tests/risks), have a builder edit a separate copy, run an optional sandboxed check, and let a reviewer inspect the proposal before you plan and apply.
 
-![A task branches to two read-only scouts, then passes to a builder, an optional check, a reviewer, and the person's decision.](docs/assets/orb-workflow.svg)
+![Diagram of Recodeing v1.4 Interactive Multi-Agent Swarms (/swarm): Coordinator, public @mention board with reactive wakeups, parallel specialist workers in isolated git worktrees, and the Inspector Verify and Merge gate.](docs/assets/interactive-swarms.svg)
 
 <details>
-<summary><strong>More CLI workflows: scripted runs, durable goals, JSON, MCP</strong></summary>
+<summary><strong>CLI --swarm proposal pipeline diagram &amp; scripted recipes</strong></summary>
+
+![A task branches to two read-only scouts, then passes to a builder, an optional check, a reviewer, and the person's decision.](docs/assets/orb-workflow.svg)
 
 ### Scripted offline examples (no model calls)
 
