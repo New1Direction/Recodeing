@@ -122,8 +122,8 @@ Commands in the booth have no network unless you choose otherwise. `--booth-netw
 `booth.network` in your settings, then `deny` decide what they may reach: `deny` nothing,
 `loopback` services on this machine only, `allow` the whole network, including name lookups and
 TLS certificate checks. When it is not `deny`, the line a run without the terminal UI starts with
-on stderr names it and where it came from, such as `network allow (flag)`; the terminal UI does not
-show it. A project's settings file can only make it stricter.
+on stderr names it and where it came from, such as `network allow (flag)`; the terminal UI shows
+it on the welcome screen and in the prompt's label. A project's settings file can only make it stricter.
 `--booth-network` with the booth off is refused before anything runs, because commands outside the
 booth already have your whole network. Worktree tasks use the same network; a swarm's check and a
 bot's verify command always run with it off and with no extra folders. `recode acp` reads `booth.network` from your settings and has no flag.

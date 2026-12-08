@@ -40,7 +40,7 @@ pub(crate) fn mode_label(mode: &str) -> &'static str {
 /// A token count in a few characters: `950`, `9.5K`, `500K`, `1M`, `1.2M`.
 pub(crate) fn compact_tokens(n: u64) -> String {
     fn tenths(tenths: u64, suffix: &str) -> String {
-        if tenths % 10 == 0 {
+        if tenths.is_multiple_of(10) {
             format!("{}{suffix}", tenths / 10)
         } else {
             format!("{}.{}{suffix}", tenths / 10, tenths % 10)

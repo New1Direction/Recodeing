@@ -79,6 +79,10 @@ Example MCP client config (`~/.config/recode/settings.json` or Claude/Cursor):
 
 ## Limits
 
+- **Background:** the terminal UI paints the theme's background over the whole screen, so contrast does not depend on the terminal's colours; a translucent terminal background no longer shows through.
+- **Reply formatting:** replies show headings, bold, inline code, bullets and fenced code. Tables, links, italics and nested formatting show as plain text.
+- **Context size:** the top line shows the context used and the window only when the provider reported both; otherwise it shows nothing rather than a guess.
+- **Tool output:** a tool's output shows at most 12 lines inline, with the number of lines left out.
 - **Unix socket attach:** `recode --mcp`, `--mcp-socket`, and `recode mcp serve --attach` use Unix domain sockets (`0700` parent dir, `0600` socket file) and require macOS/Linux; non-Unix builds report an explicit error. Headless `recode mcp serve` works everywhere via stdio JSON-RPC.
 - **Screen-grid bounds:** `tui_find` and `tui_cell` match exact single-line substrings rendered inside `width` (`20..400`) × `height` (`6..200`); split-screen layout activates when terminal width is `>= 60` columns and height `>= 8` rows.
 - **Checklist file bounds:** Markdown checklists are bounded to `2 MiB` and store single-line sanitized/redacted `  > evidence` quotes directly below items; recognized secrets in evidence are redacted via `recode_tape::redact::redact_string` before hitting disk, though unknown custom secret formats may not be matched.

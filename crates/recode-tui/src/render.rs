@@ -9,9 +9,10 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Clear, Padding, Paragraph, Wrap};
 use recode_core::checklist::{Checklist, ChecklistStatus};
 use recode_core::theme::parse_hex_rgb;
+use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone, Debug)]
 pub(crate) struct ChecklistDisplayRow {
@@ -102,18 +103,10 @@ pub(crate) fn compute_layout(area: Rect, state: &AppState) -> LayoutGeometry {
     let input = rows.next().unwrap_or(right_area);
     let hints = show_hints.then(|| rows.next()).flatten();
 
-    let modal = if state.modal.is_some() && area.width >= 12 && area.height >= 6 {
-        let width = area.width.saturating_sub(4).clamp(10, 76);
-        let height = area.height.saturating_sub(2).clamp(6, 20);
-        Some(Rect {
-            x: area.x + area.width.saturating_sub(width) / 2,
-            y: area.y + area.height.saturating_sub(height) / 2,
-            width,
-            height,
-        })
-    } else {
-        None
-    };
+    let modal = state
+        .modal
+        .as_ref()
+        .and_then(|modal| modal_rect(area, modal));
 
     let mut checklist_inner = None;
     let mut checklist_display_rows = Vec::new();
@@ -342,7 +335,7 @@ fn draw_checklist_pane(frame: &mut Frame<'_>, geom: &LayoutGeometry, state: &App
     let border_fg = if state.focus == PaneFocus::Checklist {
         accent
     } else {
-        theme_color(&c.border, Color::Gray)
+        theme_color(&c.dim, Color::DarkGray)
     };
     let clean_title = truncate_chars(
         &sanitize_terminal_text(&cl.title),
@@ -443,35 +436,79 @@ fn draw_checklist_pane(frame: &mut Frame<'_>, geom: &LayoutGeometry, state: &App
     }
 }
 
+/// The popup's widest and tallest size, and the screen it needs.
+const MODAL_MAX_WIDTH: u16 = 76;
+const MODAL_MAX_HEIGHT: u16 = 20;
+const MODAL_MIN_HEIGHT: u16 = 6;
+const MODAL_MIN_SCREEN: (u16, u16) = (12, 6);
+/// Borders and padding around the popup's text: two rows, four columns.
+const MODAL_FRAME_ROWS: usize = 2;
+const MODAL_FRAME_COLS: u16 = 4;
+
+/// The popup, centred and only as tall as its question: title, detail, a gap, the options, a gap
+/// and the keys, wrapped to its width. `None` when the screen is too small for one.
+fn modal_rect(area: Rect, modal: &crate::state::ModalPrompt) -> Option<Rect> {
+    if area.width < MODAL_MIN_SCREEN.0 || area.height < MODAL_MIN_SCREEN.1 {
+        return None;
+    }
+    let width = area.width.saturating_sub(4).clamp(10, MODAL_MAX_WIDTH);
+    let text_width = usize::from(width.saturating_sub(MODAL_FRAME_COLS)).max(1);
+    let rows = |text: &str| -> usize {
+        text.lines()
+            .map(|line| line.width().div_ceil(text_width).max(1))
+            .sum::<usize>()
+            .max(1)
+    };
+    let question = &modal.question;
+    let content = rows(&question.title)
+        + question.detail.as_deref().map_or(0, rows)
+        + 1
+        + question
+            .options
+            .iter()
+            .map(|option| rows(&format!("> 0. {option}")))
+            .sum::<usize>()
+        + 2;
+    let tallest = area
+        .height
+        .saturating_sub(2)
+        .clamp(MODAL_MIN_HEIGHT, MODAL_MAX_HEIGHT);
+    let height = u16::try_from(content + MODAL_FRAME_ROWS)
+        .unwrap_or(u16::MAX)
+        .clamp(MODAL_MIN_HEIGHT, tallest);
+    Some(Rect {
+        x: area.x + area.width.saturating_sub(width) / 2,
+        y: area.y + area.height.saturating_sub(height) / 2,
+        width,
+        height,
+    })
+}
+
 fn draw_modal(
     frame: &mut Frame<'_>,
     area: Rect,
     modal: &crate::state::ModalPrompt,
     state: &AppState,
 ) {
-    if area.width < 12 || area.height < 6 {
+    let Some(popup) = modal_rect(area, modal) else {
         return;
-    }
-    let width = area.width.saturating_sub(4).clamp(10, 76);
-    let height = area.height.saturating_sub(2).clamp(6, 20);
-    let popup = Rect {
-        x: area.x + area.width.saturating_sub(width) / 2,
-        y: area.y + area.height.saturating_sub(height) / 2,
-        width,
-        height,
     };
 
-    let c = &state.theme.colors;
-    let accent = theme_color(&c.accent, Color::Yellow);
-    let accent_ink = theme_color(&c.accent_ink, Color::Black);
-    let secondary = theme_color(&c.secondary, Color::Yellow);
+    let p = Palette::from_theme(&state.theme);
 
     frame.render_widget(Clear, popup);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title("Action Required")
-        .style(Style::default().fg(secondary));
+        .border_style(Style::default().fg(p.dim))
+        .padding(Padding::horizontal(1))
+        .title(Span::styled(
+            " Action required ",
+            Style::default()
+                .fg(p.secondary)
+                .add_modifier(Modifier::BOLD),
+        ))
+        .style(Style::default().bg(p.panel).fg(p.text));
     let inner = block.inner(popup);
     frame.render_widget(block, popup);
     if inner.width == 0 || inner.height == 0 {
@@ -482,7 +519,7 @@ fn draw_modal(
     lines.push(Line::from(Span::styled(
         redact_and_sanitize(&modal.question.title),
         Style::default()
-            .fg(Color::Yellow)
+            .fg(p.secondary)
             .add_modifier(Modifier::BOLD),
     )));
     if let Some(detail) = &modal.question.detail {
@@ -497,11 +534,11 @@ fn draw_modal(
         let marker = if selected { "> " } else { "  " };
         let style = if selected {
             Style::default()
-                .fg(accent_ink)
-                .bg(accent)
+                .fg(p.accent_ink)
+                .bg(p.accent)
                 .add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(theme_color(&c.text, Color::White))
+            Style::default().fg(p.text)
         };
         lines.push(Line::from(Span::styled(
             format!("{marker}{}. {}", idx + 1, redact_and_sanitize(option)),
@@ -510,8 +547,8 @@ fn draw_modal(
     }
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        "Enter: confirm | Up/Down: select | Esc: deny",
-        Style::default().fg(Color::DarkGray),
+        "Enter confirm │ ↑↓ select │ Esc deny",
+        Style::default().fg(p.muted),
     )));
 
     let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });

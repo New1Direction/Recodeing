@@ -455,3 +455,47 @@ fn control_characters_in_a_reply_are_not_drawn() {
     state.on_text_delta("a\u{1b}[2Jb");
     assert!(no_cell_holds_an_escape(&render(&state, 100, 30)));
 }
+
+#[test]
+fn the_approval_modal_uses_theme_colours() {
+    let mut state = AppState::new(default_status(), Vec::new());
+    state.open_modal(Question {
+        kind: QuestionKind::Permission,
+        title: "Allow write_file on approved.txt?".into(),
+        detail: None,
+        options: vec!["allow once".into(), "deny".into()],
+        allow_other: false,
+    });
+    let terminal = render(&state, 100, 30);
+    let y = rows_containing(&terminal, "Allow write_file")[0];
+    let x = row(&terminal, y)
+        .chars()
+        .position(|ch| ch == 'A')
+        .expect("title") as u16;
+    let cell = &terminal.backend().buffer()[(x, y)];
+    assert_eq!(cell.fg, Color::Rgb(0xc4, 0xb5, 0xfd), "prism secondary");
+    assert_ne!(
+        cell.bg,
+        Color::Reset,
+        "the popup is filled, not cleared to the terminal"
+    );
+}
+
+#[test]
+fn the_approval_popup_is_only_as_tall_as_its_question() {
+    let mut state = AppState::new(default_status(), Vec::new());
+    state.open_modal(Question {
+        kind: QuestionKind::Permission,
+        title: "Allow execute_command?".into(),
+        detail: Some("cargo test".into()),
+        options: vec!["allow once".into(), "deny".into()],
+        allow_other: false,
+    });
+    let terminal = render(&state, 100, 30);
+    let footer = rows_containing(&terminal, "Esc deny")[0];
+    assert!(
+        row(&terminal, footer + 1).contains('╰'),
+        "the border closes right under the keys:\n{}",
+        buffer_text(&terminal)
+    );
+}
