@@ -66,6 +66,14 @@ jobs:
               - 'install.sh'
               - 'packaging/homebrew/recode.rb'
               - 'scripts/*.sh'
+              - 'scripts/version.cjs'
+              - 'tests/version.test.cjs'
+              - 'Cargo.toml'
+              - 'CHANGELOG.md'
+              - 'README.md'
+              - 'docs/README.md'
+              - 'packages/recodeing/**'
+              - '.github/ISSUE_TEMPLATE/first-run.yml'
               - '.github/workflows/ci.yml'
 
   fast-checks:
@@ -254,6 +262,11 @@ jobs:
         run: |
           sh -n install.sh
           ruby -c packaging/homebrew/recode.rb
+      # Every place that writes the version says the same as Cargo.toml (docs/RELEASING.md).
+      - name: The version agrees everywhere
+        run: |
+          node scripts/version.cjs check
+          node --test tests/version.test.cjs
 
   documentation:
     needs: changes

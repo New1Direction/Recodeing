@@ -1,12 +1,71 @@
 # Releasing, and signing the Mac app
 
-A tag like `v0.9.1` that matches the version in `Cargo.toml` starts the Release workflow
-(`.github/workflows/release.yml`). It builds 12 files and attaches them to a GitHub release:
-`recode` for two Macs and two Linux machines, the Mac app for both Macs, and a `.sha256` for
-each. `install.sh` downloads them and checks each one against its `.sha256`.
+A tag like `v1.6.0` releases Recodeing (`.github/workflows/release.yml`). A release has 14 files:
+`recode` for two Macs and two Linux machines, the Mac app for both Macs, a `.sha256` for each of
+those six, `SHA256SUMS`, and `recode-provenance.sigstore.json`, the signed build provenance.
+`install.sh` and the npm package download them and check each one against its `.sha256`.
 
-This page is mostly about one part of that: signing the Mac app and the Mac `recode` with an
-Apple Developer ID and having Apple notarize them. That part is built but **off**. It turns on
+## Cutting a release
+
+1. As you work, write each change under `## [Unreleased]` at the top of `CHANGELOG.md`.
+2. Run `node scripts/version.cjs set 1.6.0`. It writes the version everywhere it appears, renames
+   the Unreleased section to `## [1.6.0] - <today>`, and updates both `Cargo.lock` files.
+3. Commit (`chore: release v1.6.0`), push to main, and wait for combined-checks.
+4. Tag it: `git tag -a v1.6.0 -m "Recodeing v1.6.0" && git push origin v1.6.0`.
+5. The Release workflow takes about 20 minutes. Until it finishes there is no new release, so
+   `install.sh` keeps installing the previous one. The notes are the CHANGELOG section and the
+   install lines; edit them on GitHub to say more.
+6. Copy the four `sha256` lines of `packaging/homebrew/recode.rb` from the release's `SHA256SUMS`,
+   and push.
+
+`node scripts/version.cjs` with no arguments lists its commands: `print`, `check`, `set` and
+`notes`. CI runs `check` on every push, so a version left behind in one file fails there, with
+the file and line, long before a tag.
+
+Before it publishes anything, a release checks that:
+
+- every place that writes the version agrees with `Cargo.toml`, and `CHANGELOG.md` has a
+  section for it with something in it;
+- the tag is `v` and that version, and the tagged commit is on main;
+- all six builds passed, and each archive matches its `.sha256`.
+
+If any check fails, nothing is published. Re-running the failed jobs carries on from there. A
+draft left by a failed publish step is deleted and made again on the re-run; a published release
+is never replaced.
+
+## Dry runs
+
+Every run that is not a tag is a dry run. It builds both Macs and both Linux machines, signs and
+notarizes when the Apple secrets are set, checks all 12 files, and writes `SHA256SUMS` and the
+notes. It signs no provenance and creates no release. Dry runs start:
+
+- on a push to main that changes a release file: the workflow, `packaging/macos/`, the Mac
+  scripts, or `scripts/version.cjs`;
+- on a pull request that changes one;
+- by hand: Actions > Release > Run workflow, or `gh workflow run release.yml --ref main`.
+
+The built files stay on the run's page for 7 days.
+
+## Checking a download
+
+`SHA256SUMS` catches a damaged download. It does not show where a file came from: anyone able to
+replace a file in the release could replace its checksum too. The provenance does. GitHub signs
+it with a short-lived Sigstore certificate issued to this repository's release workflow, and it
+names the commit and the run that built each archive:
+
+```sh
+gh attestation verify recode-aarch64-apple-darwin.tar.gz --repo New1Direction/Recodeing \
+  --signer-workflow New1Direction/Recodeing/.github/workflows/release.yml
+```
+
+The same attestation is attached to the release as `recode-provenance.sigstore.json`, for
+checking with `--bundle` where GitHub's API cannot be reached. Releases after v1.5.1 have
+provenance; earlier ones do not.
+
+## Signing the Mac app
+
+The rest of this page is about one part of a release: signing the Mac app and the Mac `recode`
+with an Apple Developer ID and having Apple notarize them. That part is built but **off**. It turns on
 when the owner adds six Apple secrets to GitHub; the [checklist](#owner-checklist) says how.
 
 ## Without the Apple secrets (today)
@@ -55,7 +114,7 @@ On each Mac runner (Apple silicon and Intel builds):
    `scripts/package-macos-cli.sh` signs a copy with the Developer ID, the hardened runtime and a
    secure timestamp (identifier `dev.recodeing.recode`), sends it to Apple's notary service with
    `xcrun notarytool submit --wait`, checks it, and packs it into the usual
-   `recode-<target>.tar.gz` and `.sha256`. On a tag, the next step uploads those.
+   `recode-<target>.tar.gz` and `.sha256`, which go to the publish job with the other files.
 3. **The app.** `scripts/build-macos-app.sh` signs inside out: first `Contents/MacOS/recode`,
    then the app, which signs the window program (`Contents/MacOS/Recodeing`) with
    `packaging/macos/Recodeing.entitlements`. All with the hardened runtime and a secure
@@ -68,20 +127,18 @@ On each Mac runner (Apple silicon and Intel builds):
    - the signature names `APPLE_TEAM_ID`, a Developer ID Application certificate, the hardened
      runtime and a timestamp.
 
-   Only then does it write the `.sha256`, and the upload step sends both files.
+   Only then does it write the `.sha256`, and both files go to the publish job.
 4. **Failures.** Any failed step fails the job, and the steps after it do not run, so nothing
-   unsigned or unchecked is uploaded. The command is uploaded before the app is built, so a failure
-   in the app's steps can leave a release with the signed command and no app until the job is
-   re-run. If Apple rejects a submission, the job prints Apple's notary log, which says why. If
+   unsigned or unchecked is uploaded. The release is published only after every build job has
+   passed, so a failure leaves no release at all, not one with some files missing. If Apple rejects a submission, the job prints Apple's notary log, which says why. If
    Apple has not answered after an hour, the job fails.
 
 Notarization uses an App Store Connect API key, not an Apple ID password: the key is not anyone's
 login, needs no two-factor code, has only Developer access, and can be revoked on its own.
 
-**Dry runs.** A pull request from a branch of this repository that changes a release file runs the
-same Mac jobs without uploading. With the secrets set, that includes signing and notarizing, so a
-pull request is a way to test the secrets before a real tag. Pull requests from forks get no
-secrets, so they always sign ad hoc.
+**Dry runs** ([above](#dry-runs)) run the same Mac jobs without publishing. With the secrets set,
+that includes signing and notarizing, so a dry run started by hand is a way to test the secrets
+before a real tag. Pull requests from forks get no secrets, so they always sign ad hoc.
 
 ## Entitlements
 
@@ -158,8 +215,8 @@ code.
 
    Then move the `.p12` and `.p8` files out of Downloads into a password manager. The `.p8`
    cannot be downloaded again; a lost one means making a new key and updating two secrets.
-6. **Try it without releasing**: open a pull request that changes one of the release files (a
-   comment in `scripts/package-macos-cli.sh` will do). Both Mac jobs should say
+6. **Try it without releasing**: start a dry run by hand (Actions > Release > Run workflow, or
+   `gh workflow run release.yml --ref main`). The Mac job should say
    `Mac signing on`, `Notary result for recode: Accepted`,
    `Notary result for Recodeing.app: Accepted`, and end with
    `Checked ...: Developer ID, hardened runtime, timestamp, notarized.`
@@ -221,8 +278,18 @@ code.
   says nothing about what Recodeing does.
 - Anyone can read the developer name in a signed download with `codesign -dv`. The job log masks
   it, but the signature cannot.
-- Repository secrets reach pull requests from branches of this repository, and such a pull request
-  can change the signing scripts. So anyone with write access can read the certificate and the
-  notary key. To narrow that, the secrets could live in a GitHub Environment that only tags may
-  use, with the Mac job naming it (`environment:`). That is not set up here; with it, pull request
-  dry runs would sign ad hoc.
+- Repository secrets reach every run of the Release workflow: tags, pushes to main, runs started
+  by hand, and pull requests from branches of this repository, any of which can change the
+  signing scripts. So anyone with write access can read the certificate and the notary key. To
+  narrow that, the secrets could live in a GitHub Environment that only tags may use, with the
+  Mac job naming it (`environment:`). That is not set up here; with it, dry runs would sign ad
+  hoc.
+- Provenance is signed in the publish job, over the archives the build jobs handed it. It shows
+  which run and commit built them. It does not make the build reproducible: building the same
+  commit again gives different bytes (the Mac signatures and the app icon differ every time).
+- Dry runs skip the provenance step, so the first tag after a change to it is that step's first
+  real run. If it fails, nothing is published until a re-run passes.
+- The Linux builds use the `rust:1-alpine` image by name, not by digest, and the Mac job uses the
+  runner's Xcode; both can change from one release to the next. The workflow's actions are pinned
+  to exact commits.
+- `install.sh` checks checksums, not provenance; checking provenance needs `gh`.

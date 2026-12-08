@@ -89,7 +89,7 @@ One command, for macOS and Linux:
 curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh
 ```
 
-This installs `recode` into `~/.local/bin` (adding it to `PATH` in your shell startup file) and, on macOS, puts `Recodeing.app` in `~/Applications`. Every download is verified against its release SHA-256 checksum before installation.
+This installs `recode` into `~/.local/bin` (adding it to `PATH` in your shell startup file) and, on macOS, puts `Recodeing.app` in `~/Applications`. Every download is verified against its release SHA-256 checksum before installation. Releases also carry signed build provenance: `gh attestation verify <file> --repo New1Direction/Recodeing` shows the commit and workflow run that built a file ([more](docs/RELEASING.md#checking-a-download)).
 
 Already installed? Upgrade both `recode` and `Recodeing.app` in place:
 

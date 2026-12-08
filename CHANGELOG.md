@@ -2,6 +2,16 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [Unreleased]
+
+### Releases are published whole, with signed provenance
+- **No more release without its files:** the release used to be created first and filled over about 20 minutes as each build finished, so `install.sh`, `recode update` and the update check found a newest release with nothing in it, and a failed build left it that way. Builds now hand their files to one last job, which checks all 12 against their checksums and publishes the release with every file at once.
+- **Signed build provenance:** each release has `SHA256SUMS` and a provenance attestation signed through GitHub (Sigstore), so `gh attestation verify <file> --repo New1Direction/Recodeing` shows the commit and workflow run that built a file. The release notes come from this file.
+- **Dry runs without pull requests:** the release build also runs, without publishing, on a push to main that changes a release file, and by hand (`gh workflow run release.yml`).
+- **One version tool:** `node scripts/version.cjs set X.Y.Z` writes the version everywhere and dates this section; `check` (run by CI on every push) names any file and line that disagrees. A release also checks that its tag matches and is on main. The release workflow's actions are pinned to exact commits, and its build jobs can no longer write to the repository.
+
+---
+
 ## [1.5.1] - 2026-12-08
 
 ### Terminal UI polish: words wrap whole, commands show their result
