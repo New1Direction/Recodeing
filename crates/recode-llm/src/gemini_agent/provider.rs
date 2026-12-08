@@ -13,8 +13,8 @@ use async_trait::async_trait;
 use futures_util::stream;
 use recode_core::{
     Block, CancellationToken, Channel, Completion, EventStream, LlmError, Message, MessageId,
-    MessageMeta, ModelCaps, ModelRequest, Origin, Provider, Role, StopReason, StreamEvent, ToolSpec,
-    Usage,
+    MessageMeta, ModelCaps, ModelRequest, Origin, Provider, Role, StopReason, StreamEvent,
+    ToolSpec, Usage,
 };
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
@@ -176,10 +176,7 @@ impl Provider for GeminiAgentProvider {
                         let checkpoint = request.messages.len() != 1
                             || request.messages[0].role != Role::User
                             || has_tool_results(&request.messages[0]);
-                        (
-                            None,
-                            messages_to_prompt_text(&request.messages, checkpoint),
-                        )
+                        (None, messages_to_prompt_text(&request.messages, checkpoint))
                     }
                 };
                 GeminiProcess::spawn(SpawnOptions {
@@ -461,7 +458,8 @@ impl TurnPump {
                     index: idx,
                     delta: chunk,
                 }));
-                self.queue.push_back(Ok(StreamEvent::BlockEnd { index: idx }));
+                self.queue
+                    .push_back(Ok(StreamEvent::BlockEnd { index: idx }));
             }
             "tool_use" | "tool_result" => {
                 // MCP tool invocations are gated directly through McpBridge -> BridgeToolCall;
@@ -499,7 +497,8 @@ impl TurnPump {
                 index: idx,
                 delta: arguments.to_string(),
             }));
-            self.queue.push_back(Ok(StreamEvent::BlockEnd { index: idx }));
+            self.queue
+                .push_back(Ok(StreamEvent::BlockEnd { index: idx }));
         }
 
         let completion = self.build_completion(StopReason::ToolUse, &calls);
@@ -581,8 +580,7 @@ impl TurnPump {
                 connection: CONNECTION.to_string(),
                 hint: detail,
             }
-        } else if lower.contains("429") || lower.contains("rate limit") || lower.contains("quota")
-        {
+        } else if lower.contains("429") || lower.contains("rate limit") || lower.contains("quota") {
             LlmError::RateLimited {
                 connection: CONNECTION.to_string(),
                 retry_after_ms: None,

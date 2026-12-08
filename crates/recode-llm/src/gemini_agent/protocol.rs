@@ -139,7 +139,9 @@ pub fn original_tool_name<'a>(wire_name: &str, tools: &'a [ToolSpec]) -> Option<
             if tool.deferred {
                 return false;
             }
-            tool.name == wire_name || tool.name == stripped || short_tool_name(&tool.name) == stripped
+            tool.name == wire_name
+                || tool.name == stripped
+                || short_tool_name(&tool.name) == stripped
         })
         .map(|tool| tool.name.as_str())
 }
@@ -375,7 +377,11 @@ mod tests {
         assert!(!auto_args.iter().any(|a| a == "--model"));
 
         let neon_args = build_spawn_args(Some("gemini-4-neon"), Some("sess-123"));
-        assert!(neon_args.windows(2).any(|w| w == ["--model", "gemini-4-neon"]));
+        assert!(
+            neon_args
+                .windows(2)
+                .any(|w| w == ["--model", "gemini-4-neon"])
+        );
         assert!(neon_args.windows(2).any(|w| w == ["--resume", "sess-123"]));
     }
 }

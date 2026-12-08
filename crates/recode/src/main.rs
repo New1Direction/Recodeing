@@ -3821,9 +3821,7 @@ fn print_local_readiness(args: &Args) {
                 match recode_llm::gemini_agent::resolve_executable(None) {
                     Ok(path) => {
                         let acct = recode_llm::gemini_agent::probe::resolve_gemini_dir(None)
-                            .map(|dir| {
-                                recode_llm::gemini_agent::probe::read_account_metadata(&dir)
-                            })
+                            .map(|dir| recode_llm::gemini_agent::probe::read_account_metadata(&dir))
                             .unwrap_or_default();
                         if let Some(display) = acct.display_account() {
                             println!("Gemini CLI: found at {} ({display}).", path.display());
@@ -3878,9 +3876,7 @@ fn print_local_readiness(args: &Args) {
                 )
             }
             ProviderArg::GeminiAgent => {
-                println!(
-                    "Model: repository default gemini-4-neon; availability was not verified."
-                )
+                println!("Model: repository default gemini-4-neon; availability was not verified.")
             }
             ProviderArg::Local
             | ProviderArg::Openrouter
@@ -4061,7 +4057,9 @@ async fn run_setup(check: bool) -> Result<()> {
     println!("  3) Google Gemini (GEMINI_API_KEY)");
     println!("  4) OpenRouter (OPENROUTER_API_KEY)");
     println!("  5) SOTA Dual-Model Setup: Claude + Google Gemini (Opus 5.5 + Gemini 4 Neon)");
-    println!("  (Subscriptions: connect Claude plan (`claude auth login`), Gemini plan (`gemini`), or ChatGPT plan in `recode open` -> Models)");
+    println!(
+        "  (Subscriptions: connect Claude plan (`claude auth login`), Gemini plan (`gemini`), or ChatGPT plan in `recode open` -> Models)"
+    );
     print!("Select 1-5 to save keys (or press Enter to finish): ");
     io::stdout().flush()?;
 
@@ -5495,8 +5493,14 @@ mod choice_tests {
         assert_eq!(sub_l_m, "opus");
         assert_eq!(provider_arg_name(sub_r_p), "gemini-agent");
         assert_eq!(sub_r_m, "gemini-4-neon");
-        assert_eq!(parse_provider_arg("gemini-agent"), Some(ProviderArg::GeminiAgent));
-        assert_eq!(parse_provider_arg("gemini-plan"), Some(ProviderArg::GeminiAgent));
+        assert_eq!(
+            parse_provider_arg("gemini-agent"),
+            Some(ProviderArg::GeminiAgent)
+        );
+        assert_eq!(
+            parse_provider_arg("gemini-plan"),
+            Some(ProviderArg::GeminiAgent)
+        );
     }
 
     #[test]

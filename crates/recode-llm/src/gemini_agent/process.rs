@@ -1,11 +1,9 @@
 //! Live `gemini` child process manager with ephemeral isolated settings, `GEMINI_SYSTEM_MD`,
 //! stdout JSONL event reader, stderr tail capture, and localhost [`McpBridge`].
 
-use super::mcp_bridge::{BridgeNotification, McpBridge};
-use super::protocol::{
-    apply_isolation_env, build_settings_json, build_spawn_args, mcp_tools_list,
-};
 use super::GeminiAgentError;
+use super::mcp_bridge::{BridgeNotification, McpBridge};
+use super::protocol::{apply_isolation_env, build_settings_json, build_spawn_args, mcp_tools_list};
 use recode_core::{LlmError, ToolSpec};
 use serde_json::Value;
 use std::fs::{self, OpenOptions};
@@ -40,11 +38,8 @@ struct SessionTempDir(PathBuf);
 impl SessionTempDir {
     fn new() -> Result<Self, LlmError> {
         let id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "recode-gemini-agent-{}-{}",
-            std::process::id(),
-            id
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("recode-gemini-agent-{}-{}", std::process::id(), id));
         fs::create_dir_all(&dir).map_err(|err| LlmError::Stream {
             message: format!("cannot create temporary gemini session dir: {err}"),
         })?;
@@ -138,8 +133,7 @@ impl GeminiProcess {
         } else {
             let (notify_tx, mut notify_rx) = mpsc::unbounded_channel::<BridgeNotification>();
             let bridge = McpBridge::start(tools, notify_tx).await?;
-            let settings =
-                build_settings_json(Some(&bridge.url()), Some(bridge.bearer_token()));
+            let settings = build_settings_json(Some(&bridge.url()), Some(bridge.bearer_token()));
             let relay_tx = event_tx.clone();
             let task = tokio::spawn(async move {
                 while let Some(note) = notify_rx.recv().await {
@@ -180,7 +174,12 @@ impl GeminiProcess {
 
         let mut cmd = Command::new(executable);
         cmd.args(build_spawn_args(model, resume_session_id));
-        apply_isolation_env(&mut cmd, system_md_path.as_deref(), &settings_path, gemini_home);
+        apply_isolation_env(
+            &mut cmd,
+            system_md_path.as_deref(),
+            &settings_path,
+            gemini_home,
+        );
         if let Some(dir) = cwd {
             cmd.current_dir(dir);
         }
@@ -266,8 +265,9 @@ impl GeminiProcess {
                         break;
                     }
                     Err(err) => {
-                        let _ = reader_tx
-                            .send(ProcessEvent::StdoutError(format!("gemini stdout error: {err}")));
+                        let _ = reader_tx.send(ProcessEvent::StdoutError(format!(
+                            "gemini stdout error: {err}"
+                        )));
                         break;
                     }
                 }

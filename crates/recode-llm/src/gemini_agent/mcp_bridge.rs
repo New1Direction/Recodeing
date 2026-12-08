@@ -70,11 +70,12 @@ impl McpBridge {
         tools: &[ToolSpec],
         notify_tx: mpsc::UnboundedSender<BridgeNotification>,
     ) -> Result<Self, LlmError> {
-        let listener = TcpListener::bind(("127.0.0.1", 0))
-            .await
-            .map_err(|err| LlmError::Stream {
-                message: format!("cannot bind localhost MCP bridge: {err}"),
-            })?;
+        let listener =
+            TcpListener::bind(("127.0.0.1", 0))
+                .await
+                .map_err(|err| LlmError::Stream {
+                    message: format!("cannot bind localhost MCP bridge: {err}"),
+                })?;
         let port = listener
             .local_addr()
             .map_err(|err| LlmError::Stream {
@@ -285,8 +286,7 @@ async fn handle_connection(
                 .cloned()
                 .unwrap_or_else(|| json!({}));
 
-            let mcp_result =
-                await_tool_execution(state, notify_tx, tool_name, arguments).await;
+            let mcp_result = await_tool_execution(state, notify_tx, tool_name, arguments).await;
             (
                 vec![("Mcp-Session-Id", session_id)],
                 json!({

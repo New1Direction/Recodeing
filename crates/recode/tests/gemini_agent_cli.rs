@@ -32,13 +32,7 @@ async fn text_turn_runs_through_fake_gemini_and_prints_reply() {
     let output = command(dir.path(), &project)
         .env("RECODE_GEMINI_PATH", fake.path())
         .env("GEMINI_CLI_HOME", fake.gemini_home())
-        .args([
-            "--provider",
-            "gemini-agent",
-            "--no-save",
-            "-x",
-            "Say hello",
-        ])
+        .args(["--provider", "gemini-agent", "--no-save", "-x", "Say hello"])
         .output()
         .await
         .unwrap();
@@ -53,10 +47,12 @@ async fn text_turn_runs_through_fake_gemini_and_prints_reply() {
 
     let runs = fake.recorded_runs();
     assert_eq!(runs.len(), 1);
-    assert!(runs[0]
-        .args
-        .windows(2)
-        .any(|w| w == ["--model", "gemini-4-neon"]));
+    assert!(
+        runs[0]
+            .args
+            .windows(2)
+            .any(|w| w == ["--model", "gemini-4-neon"])
+    );
     assert_eq!(
         runs[0]
             .system_settings
@@ -111,13 +107,7 @@ async fn missing_gemini_binary_fails_without_using_gemini_api_key() {
     let output = command(dir.path(), &project)
         .env("RECODE_GEMINI_PATH", "/nonexistent/gemini")
         .env("GEMINI_API_KEY", "AIza-must-not-be-used")
-        .args([
-            "--provider",
-            "gemini-agent",
-            "--no-save",
-            "-x",
-            "Say hello",
-        ])
+        .args(["--provider", "gemini-agent", "--no-save", "-x", "Say hello"])
         .output()
         .await
         .unwrap();

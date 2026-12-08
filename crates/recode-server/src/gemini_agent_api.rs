@@ -258,10 +258,8 @@ mod tests {
             state.dirs_override = Some(temp_dirs(&home.path().join("recode-home")));
             state.config.project = project.clone();
             state.project_dir = std::sync::RwLock::new(project);
-            state.gemini_agent = Arc::new(GeminiAgentManager::with_test_paths(
-                executable,
-                gemini_home,
-            ));
+            state.gemini_agent =
+                Arc::new(GeminiAgentManager::with_test_paths(executable, gemini_home));
             let (base, token, server) = spawn_test_server(state).await;
             let client = reqwest::Client::builder().no_proxy().build().unwrap();
             Self {
@@ -305,11 +303,7 @@ mod tests {
     #[tokio::test]
     async fn connect_ready_lists_models_and_disconnect_clears_state() {
         let fake = FakeGemini::new(FakeScenario::default());
-        let bench = Bench::start(
-            fake.path().to_path_buf(),
-            fake.gemini_home().to_path_buf(),
-        )
-        .await;
+        let bench = Bench::start(fake.path().to_path_buf(), fake.gemini_home().to_path_buf()).await;
 
         let (code, status) = bench.get("/api/providers/gemini-agent/status").await;
         assert_eq!(code, StatusCode::OK);
@@ -386,11 +380,7 @@ mod tests {
             auth_type: None,
             ..FakeScenario::default()
         });
-        let bench = Bench::start(
-            fake.path().to_path_buf(),
-            fake.gemini_home().to_path_buf(),
-        )
-        .await;
+        let bench = Bench::start(fake.path().to_path_buf(), fake.gemini_home().to_path_buf()).await;
         let (code, body) = bench
             .post("/api/providers/gemini-agent/connect", "{}")
             .await;

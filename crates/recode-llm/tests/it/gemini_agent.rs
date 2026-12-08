@@ -9,9 +9,7 @@ use recode_core::{
 use recode_llm::drain_with;
 use recode_llm::gemini_agent::probe::validate_probe;
 use recode_llm::gemini_agent::testkit::{FakeGemini, FakeScenario};
-use recode_llm::gemini_agent::{
-    GeminiAgentConfig, GeminiAgentError, GeminiAgentProvider, probe,
-};
+use recode_llm::gemini_agent::{GeminiAgentConfig, GeminiAgentError, GeminiAgentProvider, probe};
 use serde_json::json;
 
 fn config_for(fake: &FakeGemini) -> GeminiAgentConfig {
