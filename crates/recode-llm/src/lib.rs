@@ -13,6 +13,7 @@
 //! | [`chatgpt`] | "Continue with ChatGPT": sign-in, token refresh and the `chatgpt` connection |
 //! | [`claude_agent`] | "Claude plan": local `claude` CLI harness over `stream-json` |
 //! | [`gemini`] | Google Gemini adapter (`streamGenerateContent?alt=sse`) |
+//! | [`gemini_agent`] | "Gemini plan": local `gemini` CLI harness over `stream-json` |
 //! | [`mock`] | [`MockProvider`]: a scripted provider for the whole product's tests |
 //! | [`caps`] | The table of known models: limits, efforts, prices |
 //! | [`http`] | The shared client, the send-once rule, stream decoding |
@@ -34,6 +35,7 @@ pub mod chatgpt;
 pub mod claude_agent;
 pub mod conn;
 pub mod gemini;
+pub mod gemini_agent;
 pub mod http;
 pub mod json;
 pub mod mock;
@@ -49,6 +51,7 @@ pub use chatgpt::{ChatGptAuth, ChatGptError, ChatGptProvider};
 pub use claude_agent::{ClaudeAgentConfig, ClaudeAgentError, ClaudeAgentProvider};
 pub use conn::{ConnectionSpec, Secret};
 pub use gemini::GeminiProvider;
+pub use gemini_agent::{GeminiAgentConfig, GeminiAgentError, GeminiAgentProvider};
 pub use http::{HttpOptions, RetryPolicy};
 pub use mock::{MockError, MockProvider, MockRule, MockScript, MockStep, MockToolCall};
 pub use openai_chat::OpenAiChatProvider;
@@ -215,6 +218,7 @@ mod tests {
         shareable::<OpenAiResponsesProvider>();
         shareable::<OpenAiChatProvider>();
         shareable::<GeminiProvider>();
+        shareable::<GeminiAgentProvider>();
         shareable::<ConnectionSpec>();
     }
 

@@ -18,8 +18,8 @@ use recode_ext::settings::{self, LoadedSettings};
 use recode_llm::chatgpt::Endpoints as ChatGptEndpoints;
 use recode_llm::{
     AnthropicOptions, AnthropicProvider, ChatGptAuth, ChatGptProvider, ClaudeAgentConfig,
-    ClaudeAgentProvider, ConnectionSpec, GeminiProvider, HttpOptions, MockProvider,
-    OpenAiChatProvider, OpenAiResponsesProvider, ThinkingConfig,
+    ClaudeAgentProvider, ConnectionSpec, GeminiAgentConfig, GeminiAgentProvider, GeminiProvider,
+    HttpOptions, MockProvider, OpenAiChatProvider, OpenAiResponsesProvider, ThinkingConfig,
 };
 use recode_store::{ReelEntry, ReelPage, ReelQuery, Store};
 use recode_tools::{Booth, ExecutionOptions};
@@ -89,13 +89,20 @@ fn resolve_pair_preset(
     pair: PairPresetArg,
     has_anthropic_key: bool,
     claude_plan_enabled: bool,
+    has_gemini_key: bool,
+    gemini_plan_enabled: bool,
 ) -> ((ProviderArg, String), (ProviderArg, String)) {
     let claude = if !has_anthropic_key && claude_plan_enabled {
         (ProviderArg::ClaudeAgent, "opus".to_string())
     } else {
         (ProviderArg::Anthropic, "claude-opus-5-5".to_string())
     };
-    let neon = (ProviderArg::Gemini, "gemini-4-neon".to_string());
+    let gemini_prov = if !has_gemini_key && gemini_plan_enabled {
+        ProviderArg::GeminiAgent
+    } else {
+        ProviderArg::Gemini
+    };
+    let neon = (gemini_prov, "gemini-4-neon".to_string());
     match pair {
         PairPresetArg::OpusNeon => (claude, neon),
         PairPresetArg::NeonOpus => (neon, claude),
@@ -109,6 +116,7 @@ fn provider_arg_name(provider: ProviderArg) -> &'static str {
         ProviderArg::Chatgpt => "chatgpt",
         ProviderArg::Openai => "openai",
         ProviderArg::Gemini => "gemini",
+        ProviderArg::GeminiAgent => "gemini-agent",
         ProviderArg::Openrouter => "openrouter",
         ProviderArg::Local => "local",
     }
@@ -122,7 +130,20 @@ fn resolve_pair_from_env(pair: PairPresetArg) -> ((ProviderArg, String), (Provid
             .load()
             .is_ok_and(|s| s.enabled)
     });
-    resolve_pair_preset(pair, has_anthropic_key, claude_plan_enabled)
+    let has_gemini_key = resolve_credential("GEMINI_API_KEY").is_some()
+        || resolve_credential("GOOGLE_API_KEY").is_some();
+    let gemini_plan_enabled = Dirs::from_env().ok().is_some_and(|dirs| {
+        recode_llm::gemini_agent::StateStore::new(dirs.gemini_agent_state_file())
+            .load()
+            .is_ok_and(|s| s.enabled)
+    });
+    resolve_pair_preset(
+        pair,
+        has_anthropic_key,
+        claude_plan_enabled,
+        has_gemini_key,
+        gemini_plan_enabled,
+    )
 }
 
 #[derive(Parser)]
@@ -655,6 +676,9 @@ enum ProviderArg {
     Chatgpt,
     Openai,
     Gemini,
+    /// A Google / Gemini plan via the local `gemini` CLI harness. Never an API key.
+    #[value(name = "gemini-agent")]
+    GeminiAgent,
     Local,
     Openrouter,
 }
@@ -666,6 +690,7 @@ fn parse_provider_arg(raw: &str) -> Option<ProviderArg> {
         "chatgpt" => Some(ProviderArg::Chatgpt),
         "openai" => Some(ProviderArg::Openai),
         "gemini" | "google" => Some(ProviderArg::Gemini),
+        "gemini-agent" | "gemini_agent" | "gemini-plan" => Some(ProviderArg::GeminiAgent),
         "openrouter" => Some(ProviderArg::Openrouter),
         "local" => Some(ProviderArg::Local),
         _ => None,
@@ -721,6 +746,22 @@ fn claude_agent_provider(cwd: Option<PathBuf>) -> Result<ClaudeAgentProvider> {
         executable: None,
         cwd,
         ..ClaudeAgentConfig::default()
+    }))
+}
+
+/// The `gemini-agent` connection: runs the user's local `gemini` CLI without ever reading or
+/// using `GEMINI_API_KEY` or `GOOGLE_API_KEY`.
+fn gemini_agent_provider(cwd: Option<PathBuf>) -> Result<GeminiAgentProvider> {
+    recode_llm::gemini_agent::resolve_executable(None).map_err(|_| {
+        anyhow::anyhow!(
+            "Gemini CLI (`gemini`) was not found on PATH. Install with `npm install -g @google/gemini-cli` and run `gemini` to sign in with Google, or set {}. `--provider gemini-agent` never uses GEMINI_API_KEY",
+            recode_llm::gemini_agent::EXECUTABLE_ENV
+        )
+    })?;
+    Ok(GeminiAgentProvider::new(GeminiAgentConfig {
+        executable: None,
+        cwd,
+        ..GeminiAgentConfig::default()
     }))
 }
 
@@ -846,10 +887,12 @@ fn resolve_model(model: Option<String>, provider: ProviderArg, mock: bool) -> Re
             | ProviderArg::Openrouter
             | ProviderArg::Chatgpt
             | ProviderArg::ClaudeAgent
+            | ProviderArg::GeminiAgent
                 if mock =>
             {
                 "mock".into()
             }
+            ProviderArg::GeminiAgent => "gemini-4-neon".into(),
             ProviderArg::ClaudeAgent => bail!(
                 "pass --model (for example `opus`, `sonnet`, or `haiku`) or set RECODE_MODEL when using --provider claude-agent"
             ),
@@ -965,6 +1008,10 @@ fn make_provider_with_settings(
         ))
     } else if matches!(provider, ProviderArg::ClaudeAgent) {
         Ok(Arc::new(claude_agent_provider(
+            std::env::current_dir().ok(),
+        )?))
+    } else if matches!(provider, ProviderArg::GeminiAgent) {
+        Ok(Arc::new(gemini_agent_provider(
             std::env::current_dir().ok(),
         )?))
     } else if matches!(provider, ProviderArg::Chatgpt) {
@@ -1320,15 +1367,7 @@ async fn run_cli() -> Result<()> {
                 } else {
                     None
                 };
-                let provider_name = match provider {
-                    ProviderArg::Anthropic => "anthropic",
-                    ProviderArg::ClaudeAgent => "claude-agent",
-                    ProviderArg::Chatgpt => "chatgpt",
-                    ProviderArg::Openai => "openai",
-                    ProviderArg::Gemini => "gemini",
-                    ProviderArg::Local => "local",
-                    ProviderArg::Openrouter => "openrouter",
-                };
+                let provider_name = provider_arg_name(provider);
                 let mode = if demo {
                     "demo"
                 } else if mock.is_some() {
@@ -1393,16 +1432,27 @@ async fn run_cli() -> Result<()> {
                             push_model(&entry.provider, &entry.model);
                         }
                     }
-                    if let Ok(dirs) = Dirs::from_env()
-                        && let Ok(state) = recode_llm::claude_agent::StateStore::new(
+                    if let Ok(dirs) = Dirs::from_env() {
+                        if let Ok(state) = recode_llm::claude_agent::StateStore::new(
                             dirs.claude_agent_state_file(),
                         )
                         .load()
-                        && state.enabled
-                    {
-                        for m in &state.models {
-                            if m.value != "default" {
-                                push_model("claude-agent", &m.value);
+                            && state.enabled
+                        {
+                            for m in &state.models {
+                                if m.value != "default" {
+                                    push_model("claude-agent", &m.value);
+                                }
+                            }
+                        }
+                        if let Ok(state) = recode_llm::gemini_agent::StateStore::new(
+                            dirs.gemini_agent_state_file(),
+                        )
+                        .load()
+                            && state.enabled
+                        {
+                            for m in &state.models {
+                                push_model("gemini-agent", &m.value);
                             }
                         }
                     }
@@ -3766,6 +3816,32 @@ fn print_local_readiness(args: &Args) {
                     println!("Gemini credential: missing; set GEMINI_API_KEY or GOOGLE_API_KEY.");
                 }
             }
+            ProviderArg::GeminiAgent => {
+                println!("Provider: Gemini plan (local Gemini CLI harness)");
+                match recode_llm::gemini_agent::resolve_executable(None) {
+                    Ok(path) => {
+                        let acct = recode_llm::gemini_agent::probe::resolve_gemini_dir(None)
+                            .map(|dir| {
+                                recode_llm::gemini_agent::probe::read_account_metadata(&dir)
+                            })
+                            .unwrap_or_default();
+                        if let Some(display) = acct.display_account() {
+                            println!("Gemini CLI: found at {} ({display}).", path.display());
+                        } else if acct.is_logged_in() {
+                            println!("Gemini CLI: found at {} (signed in).", path.display());
+                        } else {
+                            println!(
+                                "Gemini CLI: found at {}, but no Google sign-in was detected; run `gemini` to sign in.",
+                                path.display()
+                            );
+                        }
+                    }
+                    Err(_) => println!(
+                        "Gemini CLI: not found; install `@google/gemini-cli` and run `gemini`, or set {}.",
+                        recode_llm::gemini_agent::EXECUTABLE_ENV
+                    ),
+                }
+            }
             ProviderArg::Local => {
                 println!("Provider: local OpenAI-compatible chat");
                 if local_chat_base_url().is_ok() {
@@ -3799,6 +3875,11 @@ fn print_local_readiness(args: &Args) {
             ProviderArg::Gemini => {
                 println!(
                     "Model: repository default gemini-4-hydrogen; availability was not verified."
+                )
+            }
+            ProviderArg::GeminiAgent => {
+                println!(
+                    "Model: repository default gemini-4-neon; availability was not verified."
                 )
             }
             ProviderArg::Local
@@ -3980,6 +4061,7 @@ async fn run_setup(check: bool) -> Result<()> {
     println!("  3) Google Gemini (GEMINI_API_KEY)");
     println!("  4) OpenRouter (OPENROUTER_API_KEY)");
     println!("  5) SOTA Dual-Model Setup: Claude + Google Gemini (Opus 5.5 + Gemini 4 Neon)");
+    println!("  (Subscriptions: connect Claude plan (`claude auth login`), Gemini plan (`gemini`), or ChatGPT plan in `recode open` -> Models)");
     print!("Select 1-5 to save keys (or press Enter to finish): ");
     io::stdout().flush()?;
 
@@ -5393,18 +5475,28 @@ mod choice_tests {
             })
         ));
 
-        let ((l_p, l_m), (r_p, r_m)) = resolve_pair_preset(PairPresetArg::OpusNeon, true, true);
+        let ((l_p, l_m), (r_p, r_m)) =
+            resolve_pair_preset(PairPresetArg::OpusNeon, true, true, true, true);
         assert_eq!(provider_arg_name(l_p), "anthropic");
         assert_eq!(l_m, "claude-opus-5-5");
         assert_eq!(provider_arg_name(r_p), "gemini");
         assert_eq!(r_m, "gemini-4-neon");
 
         let ((pl_p, pl_m), (pr_p, pr_m)) =
-            resolve_pair_preset(PairPresetArg::NeonOpus, false, true);
+            resolve_pair_preset(PairPresetArg::NeonOpus, false, true, false, false);
         assert_eq!(provider_arg_name(pl_p), "gemini");
         assert_eq!(pl_m, "gemini-4-neon");
         assert_eq!(provider_arg_name(pr_p), "claude-agent");
         assert_eq!(pr_m, "opus");
+
+        let ((sub_l_p, sub_l_m), (sub_r_p, sub_r_m)) =
+            resolve_pair_preset(PairPresetArg::OpusNeon, false, true, false, true);
+        assert_eq!(provider_arg_name(sub_l_p), "claude-agent");
+        assert_eq!(sub_l_m, "opus");
+        assert_eq!(provider_arg_name(sub_r_p), "gemini-agent");
+        assert_eq!(sub_r_m, "gemini-4-neon");
+        assert_eq!(parse_provider_arg("gemini-agent"), Some(ProviderArg::GeminiAgent));
+        assert_eq!(parse_provider_arg("gemini-plan"), Some(ProviderArg::GeminiAgent));
     }
 
     #[test]

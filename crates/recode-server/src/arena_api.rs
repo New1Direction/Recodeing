@@ -60,6 +60,8 @@ fn valid_provider(raw: &str) -> Option<&'static str> {
         "chatgpt" => Some("chatgpt"),
         "openai" => Some("openai"),
         "openrouter" => Some("openrouter"),
+        "gemini" => Some("gemini"),
+        "gemini-agent" => Some("gemini-agent"),
         "local" => Some("local"),
         _ => None,
     }

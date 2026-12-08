@@ -58,6 +58,7 @@ usual environment variable instead (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMI
 | An OpenRouter key | `recode --provider openrouter --model PROVIDER/MODEL` |
 | A local server | `recode --provider local --model MODEL_ID` |
 | A Claude plan | `recode --provider claude-agent --model sonnet` ([setup](CLAUDE_AGENT.md)) |
+| A Google / Gemini plan | `recode --provider gemini-agent` ([setup](GEMINI_AGENT.md)) |
 | A ChatGPT plan | Sign in from the dashboard's Models panel ([setup](CHATGPT_PLAN.md)) |
 
 The local provider uses `http://localhost:11434/v1` unless you set `RECODE_LOCAL_CHAT_URL` to

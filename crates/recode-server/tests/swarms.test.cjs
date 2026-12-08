@@ -118,6 +118,14 @@ test("cross-provider model encoding and Opus 5.5 + Gemini 4 Neon detection", () 
   assert.equal(apiPair.opus.provider, "anthropic");
   assert.equal(apiPair.opus.model, "claude-opus-5-5");
 
+  const planPair = swarms.detectFrontierPair([
+    { provider: "claude-agent", model: "opus", label: "Claude Opus" },
+    { provider: "gemini-agent", model: "gemini-4-neon", label: "Gemini 4 Neon" },
+  ]);
+  assert.equal(planPair.opus.provider, "claude-agent");
+  assert.equal(planPair.neon.provider, "gemini-agent");
+  assert.equal(planPair.neon.model, "gemini-4-neon");
+
   assert.equal(
     swarms.detectFrontierPair([{ provider: "anthropic", model: "claude-opus-5-5" }]),
     null,

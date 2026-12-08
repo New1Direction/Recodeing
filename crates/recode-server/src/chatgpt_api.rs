@@ -1171,6 +1171,7 @@ mod tests {
                 "openai",
                 "openrouter",
                 "gemini",
+                "gemini-agent",
                 "local"
             ]
         );
@@ -1187,6 +1188,7 @@ mod tests {
                 "OpenAI API",
                 "OpenRouter",
                 "Gemini",
+                "Gemini plan",
                 "Local server"
             ]
         );
@@ -1203,6 +1205,7 @@ mod tests {
                 "api_key",
                 "api_key",
                 "api_key",
+                "gemini_cli",
                 "endpoint"
             ]
         );
@@ -1228,7 +1231,13 @@ mod tests {
             );
             assert!(matches!(
                 provider["auth_mode"].as_str().unwrap(),
-                "api_key" | "claude_agent" | "chatgpt" | "endpoint" | "default" | "none"
+                "api_key"
+                    | "claude_agent"
+                    | "gemini_agent"
+                    | "chatgpt"
+                    | "endpoint"
+                    | "default"
+                    | "none"
             ));
         }
         let catalog: Vec<&str> = body["models"]

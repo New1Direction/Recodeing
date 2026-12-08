@@ -348,7 +348,12 @@
       mark: "Ge",
       idle: "API key",
       placeholder: "AIza…",
-      hint: "Paste a key from aistudio.google.com.",
+      hint: "Paste a key from aistudio.google.com. To use your Google account via Gemini CLI without a key, connect Gemini plan below instead.",
+    },
+    "gemini-agent": {
+      mark: "Gp",
+      idle: "Google account via Gemini CLI",
+      hint: "Uses your local Gemini CLI Google sign-in (`gemini`) through the Gemini CLI harness. No API key needed.",
     },
     local: {
       mark: "Lo",
@@ -364,6 +369,7 @@
   let openId = null;
   let signIn = { state: "idle", message: null, url: null };
   let claudeCli = { state: "idle", message: null };
+  let geminiCli = { state: "idle", message: null };
   let pollTimer = null;
   let planModelsError = null;
 
@@ -375,6 +381,7 @@
     if (!provider.connected) return copy.idle;
     if (provider.method === "sign_in") return provider.account || "Signed in";
     if (provider.method === "claude_cli") return provider.account || "Claude Code connected";
+    if (provider.method === "gemini_cli") return provider.account || "Gemini CLI connected";
     if (provider.method === "endpoint") return provider.base_url || copy.idle;
     return provider.masked ? `Key ${provider.masked}` : "Key saved";
   }
@@ -384,6 +391,9 @@
       return make("span", "acct-state is-wait", "Waiting…");
     }
     if (provider.method === "claude_cli" && claudeCli.state === "checking") {
+      return make("span", "acct-state is-wait", "Checking…");
+    }
+    if (provider.method === "gemini_cli" && geminiCli.state === "checking") {
       return make("span", "acct-state is-wait", "Checking…");
     }
     if (provider.connected) return make("span", "acct-state is-on", "Connected");
@@ -571,6 +581,79 @@
     }
   }
 
+  function geminiCliBody(provider) {
+    const copy = copyFor(provider);
+    const body = make("div", "mp-row-body");
+    if (provider.connected && geminiCli.state !== "checking") {
+      body.append(
+        make(
+          "p",
+          "mp-hint",
+          "Requests run locally through your Gemini CLI Google login (`gemini`) with Recodeing's tools and permissions.",
+        ),
+      );
+      const actions = make("div", "mp-actions");
+      const refresh = make("button", "mp-btn", "Refresh check");
+      refresh.type = "button";
+      refresh.addEventListener("click", () => void connectGeminiCli());
+      const disconnect = make("button", "mp-btn is-danger", "Disconnect");
+      disconnect.type = "button";
+      disconnect.addEventListener("click", () => {
+        geminiCli = { state: "idle", message: null };
+        deps.connect({ provider: provider.id, clear: true });
+      });
+      actions.append(refresh, disconnect);
+      body.append(actions);
+      if (geminiCli.state === "failed" && geminiCli.message) {
+        body.append(make("p", "mp-hint is-error", geminiCli.message));
+      }
+      return body;
+    }
+    if (geminiCli.state === "checking") {
+      body.append(make("p", "mp-hint", "Checking local `gemini` CLI sign-in…"));
+      return body;
+    }
+    const start = make("button", "mp-btn is-primary is-wide", "Connect Gemini CLI");
+    start.type = "button";
+    start.addEventListener("click", () => void connectGeminiCli());
+    body.append(start);
+    if (geminiCli.state === "failed" && geminiCli.message) {
+      body.append(make("p", "mp-hint is-error", geminiCli.message));
+    }
+    body.append(make("p", "mp-hint", copy.hint));
+    return body;
+  }
+
+  async function connectGeminiCli() {
+    geminiCli = { state: "checking", message: null };
+    openId = "gemini-agent";
+    draw();
+    try {
+      const res = await fetch("/api/providers/gemini-agent/connect", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: deps.apiHeaders(true),
+        body: "{}",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.state !== "connected") {
+        geminiCli = {
+          state: "failed",
+          message: data.message || `Could not connect Gemini CLI (${res.status}).`,
+        };
+        draw();
+        return;
+      }
+      geminiCli = { state: "idle", message: null };
+      deps.feedback("Gemini plan connected via Gemini CLI.", "ok");
+      await deps.reload();
+      await deps.onConnected?.("gemini-agent");
+    } catch {
+      geminiCli = { state: "failed", message: "Could not reach Recodeing to probe Gemini CLI." };
+      draw();
+    }
+  }
+
   function accountRow(provider) {
     const row = make("details", provider.connected ? "mp-row acct is-on" : "mp-row acct");
     row.name = "models-acc";
@@ -584,6 +667,7 @@
     row.append(summary);
     if (provider.method === "sign_in") row.append(signInBody(provider));
     else if (provider.method === "claude_cli") row.append(claudeCliBody(provider));
+    else if (provider.method === "gemini_cli") row.append(geminiCliBody(provider));
     else if (provider.method === "endpoint") row.append(endpointBody(provider));
     else row.append(keyBody(provider));
     row.addEventListener("toggle", () => {

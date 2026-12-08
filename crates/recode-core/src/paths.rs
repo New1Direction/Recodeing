@@ -85,6 +85,12 @@ impl Dirs {
         self.data.join("claude-agent.json")
     }
 
+    /// Non-secret Gemini plan (`gemini-agent`) connection state and cached model metadata.
+    /// Credentials never leave Gemini CLI itself.
+    pub fn gemini_agent_state_file(&self) -> PathBuf {
+        self.data.join("gemini-agent.json")
+    }
+
     /// Everything belonging to one take.
     pub fn take_dir(&self, take: &TakeId) -> PathBuf {
         self.data.join("takes").join(take.as_str())
@@ -380,6 +386,10 @@ mod tests {
         assert_eq!(
             dirs.claude_agent_state_file(),
             PathBuf::from("/tmp/r/data/claude-agent.json")
+        );
+        assert_eq!(
+            dirs.gemini_agent_state_file(),
+            PathBuf::from("/tmp/r/data/gemini-agent.json")
         );
     }
 

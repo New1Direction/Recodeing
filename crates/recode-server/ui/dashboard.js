@@ -2416,6 +2416,7 @@ const PROVIDER_NAMES = {
   openai: "OpenAI API",
   openrouter: "OpenRouter",
   gemini: "Gemini",
+  "gemini-agent": "Gemini plan",
   local: "Local server",
 };
 
@@ -4581,7 +4582,9 @@ function renderProvidersModal(data) {
       (prov === "claude-agent" && (mod === "opus" || mod === "claude-opus-5-5")) ||
       String(mod).includes("opus-5-5"));
   const isNeon = (prov, mod) =>
-    Boolean(mod) && (prov === "gemini" || String(mod).includes("gemini-4-neon")) && mod === "gemini-4-neon";
+    Boolean(mod) &&
+    (prov === "gemini" || prov === "gemini-agent" || String(mod).includes("gemini-4-neon")) &&
+    mod === "gemini-4-neon";
   const opusNeonActive =
     isOpus(data.orchestrator_provider, data.orchestrator_model) &&
     isNeon(data.subagent_provider, data.subagent_model);
@@ -4678,7 +4681,9 @@ async function connectProvider(payload) {
           ? "Signed out of ChatGPT."
           : payload.provider === "claude-agent"
             ? "Disconnected Claude plan."
-            : `Removed ${providerDisplayName(payload.provider)}.`
+            : payload.provider === "gemini-agent"
+              ? "Disconnected Gemini plan."
+              : `Removed ${providerDisplayName(payload.provider)}.`
         : `${providerDisplayName(payload.provider)} is connected. Its models are in the lists above.`,
       "ok",
     );
@@ -4736,7 +4741,7 @@ async function applyOrchestratorModels() {
   const subRaw = ui["orch-sub-select"]?.value || "";
   const [provider, model] = leadRaw.includes("::") ? leadRaw.split("::") : ["", ""];
   const [subagent_provider, subagent_model] = subRaw.includes("::") ? subRaw.split("::") : ["", ""];
-  const validProviders = new Set(["anthropic", "claude-agent", "chatgpt", "openai", "openrouter", "gemini", "local"]);
+  const validProviders = new Set(["anthropic", "claude-agent", "chatgpt", "openai", "openrouter", "gemini", "gemini-agent", "local"]);
   const body = {};
   if (validProviders.has(provider) && model) {
     body.provider = provider;
@@ -4808,6 +4813,7 @@ function findFrontierPairingChoices(models) {
     null;
   const neon =
     list.find((m) => m.connected && m.provider === "gemini" && m.model === "gemini-4-neon") ||
+    list.find((m) => m.connected && m.provider === "gemini-agent" && m.model === "gemini-4-neon") ||
     list.find((m) => (m.connected || m.custom) && m.model === "gemini-4-neon") ||
     null;
   return { opus, neon };
@@ -4821,7 +4827,7 @@ async function applyFrontierPairing(direction) {
   if (!opus || !neon) {
     const missing = [];
     if (!opus) missing.push("Claude (or Claude plan)");
-    if (!neon) missing.push("Gemini");
+    if (!neon) missing.push("Gemini (or Gemini plan)");
     setModelsFeedback(
       `Connect ${missing.join(" and ")} below to activate Opus 5.5 + Gemini 4 Neon.`,
       "error",
@@ -4916,9 +4922,11 @@ async function activateConnectedProviderIfInterrupted(providerId) {
   }
   const preferredOrder = providerId === "claude-agent"
     ? ["opus", "sonnet", "haiku"]
-    : providerId === "chatgpt"
-      ? ["gpt-6.1-sol"]
-      : [];
+    : providerId === "gemini-agent"
+      ? ["gemini-4-neon", "gemini-4-hydrogen", "gemini-2.5-pro", "auto"]
+      : providerId === "chatgpt"
+        ? ["gpt-6.1-sol"]
+        : [];
   let chosen = null;
   for (const id of preferredOrder) {
     chosen = candidates.find((m) => m.model === id) || null;

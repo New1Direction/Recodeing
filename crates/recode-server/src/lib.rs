@@ -16,6 +16,7 @@ mod claude_agent_api;
 mod cli_api;
 mod field_api;
 mod files_api;
+mod gemini_agent_api;
 pub mod live_ui;
 mod live_ui_css;
 mod materials_api;
@@ -303,6 +304,7 @@ pub(crate) struct Shared {
     pub(crate) dirs_override: Option<recode_core::paths::Dirs>,
     pub(crate) chatgpt: Arc<chatgpt_api::ChatGptManager>,
     pub(crate) claude_agent: Arc<claude_agent_api::ClaudeAgentManager>,
+    pub(crate) gemini_agent: Arc<gemini_agent_api::GeminiAgentManager>,
     pub(crate) trace_vault: Arc<trace_vault_api::TraceVaultManager>,
     pub(crate) agent_run_semaphore: Arc<tokio::sync::Semaphore>,
     pub(crate) http_client: reqwest::Client,
@@ -428,6 +430,7 @@ impl Dashboard {
             dirs_override: None,
             chatgpt: Arc::new(chatgpt_api::ChatGptManager::default()),
             claude_agent: Arc::new(claude_agent_api::ClaudeAgentManager::default()),
+            gemini_agent: Arc::new(gemini_agent_api::GeminiAgentManager::default()),
             trace_vault: Arc::new(trace_vault_api::TraceVaultManager::default()),
             agent_run_semaphore: default_agent_run_semaphore(),
             http_client: default_http_client(),
@@ -686,6 +689,14 @@ fn router(state: Arc<Shared>) -> Router {
         .route(
             "/api/providers/claude-agent/connect",
             post(claude_agent_api::connect),
+        )
+        .route(
+            "/api/providers/gemini-agent/status",
+            get(gemini_agent_api::status),
+        )
+        .route(
+            "/api/providers/gemini-agent/connect",
+            post(gemini_agent_api::connect),
         )
         .route(
             "/api/models/custom",
@@ -1589,6 +1600,7 @@ mod tests {
             dirs_override: None,
             chatgpt: Arc::new(chatgpt_api::ChatGptManager::default()),
             claude_agent: Arc::new(claude_agent_api::ClaudeAgentManager::default()),
+            gemini_agent: Arc::new(gemini_agent_api::GeminiAgentManager::default()),
             trace_vault: Arc::new(trace_vault_api::TraceVaultManager::default()),
             agent_run_semaphore: default_agent_run_semaphore(),
             http_client: default_http_client(),

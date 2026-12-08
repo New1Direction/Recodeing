@@ -26,6 +26,7 @@
     anthropic: "Claude",
     "claude-agent": "Claude plan",
     gemini: "Gemini",
+    "gemini-agent": "Gemini plan",
     openai: "OpenAI",
     chatgpt: "ChatGPT",
     openrouter: "OpenRouter",
@@ -69,6 +70,7 @@
       null;
     const neon =
       list.find((m) => m.provider === "gemini" && m.model === "gemini-4-neon") ||
+      list.find((m) => m.provider === "gemini-agent" && m.model === "gemini-4-neon") ||
       list.find((m) => String(m.model || "").includes("gemini-4-neon")) ||
       null;
     return opus && neon ? { opus, neon } : null;

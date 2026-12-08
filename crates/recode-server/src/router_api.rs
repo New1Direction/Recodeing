@@ -87,6 +87,7 @@ fn valid_provider_id(raw: &str) -> Option<&'static str> {
         "openai" => Some("openai"),
         "openrouter" => Some("openrouter"),
         "gemini" | "google" => Some("gemini"),
+        "gemini-agent" | "gemini-plan" => Some("gemini-agent"),
         "local" => Some("local"),
         _ => None,
     }
@@ -697,5 +698,6 @@ mod tests {
         assert_eq!(valid_provider_id("google"), Some("gemini"));
         assert_eq!(valid_provider_id("anthropic"), Some("anthropic"));
         assert_eq!(valid_provider_id("claude-agent"), Some("claude-agent"));
+        assert_eq!(valid_provider_id("gemini-agent"), Some("gemini-agent"));
     }
 }

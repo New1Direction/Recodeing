@@ -92,6 +92,9 @@ pub(crate) async fn get_workspaces(
                     || recode_llm::claude_agent::StateStore::new(dirs.claude_agent_state_file())
                         .load()
                         .is_ok_and(|state| state.enabled)
+                    || recode_llm::gemini_agent::StateStore::new(dirs.gemini_agent_state_file())
+                        .load()
+                        .is_ok_and(|state| state.enabled)
             });
 
         (

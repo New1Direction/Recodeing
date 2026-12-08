@@ -96,6 +96,7 @@ pub(crate) fn valid_provider(raw: &str) -> Option<&'static str> {
         "openai" => Some("openai"),
         "openrouter" => Some("openrouter"),
         "gemini" => Some("gemini"),
+        "gemini-agent" | "gemini_agent" | "gemini-plan" => Some("gemini-agent"),
         "local" => Some("local"),
         _ => None,
     }
@@ -193,6 +194,12 @@ fn build_roster_sync(project: &std::path::Path, dirs: Option<&Dirs>) -> RosterSn
             .ok()
             .filter(|s| s.enabled)
     });
+    let gemini_agent_state = dirs.and_then(|d| {
+        recode_llm::gemini_agent::StateStore::new(d.gemini_agent_state_file())
+            .load()
+            .ok()
+            .filter(|s| s.enabled)
+    });
 
     let conn_url = |name: &str| -> Option<String> {
         loaded
@@ -255,6 +262,22 @@ fn build_roster_sync(project: &std::path::Path, dirs: Option<&Dirs>) -> RosterSn
         with_key("openai", "OpenAI API", openai),
         with_key("openrouter", "OpenRouter", openrouter),
         with_key("gemini", "Gemini", gemini),
+        ProviderStatusView {
+            id: "gemini-agent",
+            name: "Gemini plan",
+            method: "gemini_cli",
+            connected: gemini_agent_state.is_some(),
+            auth_mode: if gemini_agent_state.is_some() {
+                "gemini_agent"
+            } else {
+                "none"
+            },
+            masked: None,
+            account: gemini_agent_state
+                .as_ref()
+                .and_then(|s| s.account.display_account()),
+            base_url: None,
+        },
         ProviderStatusView {
             id: "local",
             name: "Local server",
@@ -360,6 +383,33 @@ fn build_roster_sync(project: &std::path::Path, dirs: Option<&Dirs>) -> RosterSn
                         connected: true,
                     });
                 }
+            }
+        }
+    }
+
+    if let Some(state) = &gemini_agent_state {
+        let entries = if state.models.is_empty() {
+            recode_llm::gemini_agent::default_gemini_plan_models()
+        } else {
+            state.models.clone()
+        };
+        for entry in entries {
+            if !models
+                .iter()
+                .any(|m| m.provider == "gemini-agent" && m.model == entry.value)
+            {
+                let label = if entry.display_name.trim().is_empty() {
+                    entry.value.clone()
+                } else {
+                    entry.display_name.clone()
+                };
+                models.push(RosterModelView {
+                    provider: "gemini-agent".to_string(),
+                    model: entry.value,
+                    label,
+                    custom: false,
+                    connected: true,
+                });
             }
         }
     }
@@ -627,6 +677,33 @@ pub(crate) async fn connect_provider(
             return providers_response(&state, None).await;
         }
         return match state.claude_agent.disconnect(&state) {
+            Ok(()) => providers_response(&state, None).await,
+            Err(message) => json_response(
+                &state,
+                StatusCode::BAD_REQUEST,
+                json!({
+                    "error": "connect_failed",
+                    "message": message,
+                }),
+            ),
+        };
+    }
+
+    if provider == "gemini-agent" {
+        if token.is_some() || base_url.is_some() {
+            return json_response(
+                &state,
+                StatusCode::BAD_REQUEST,
+                json!({
+                    "error": "bad_request",
+                    "message": "Gemini plan uses your local Gemini CLI login. It takes no key and no address.",
+                }),
+            );
+        }
+        if !clear {
+            return providers_response(&state, None).await;
+        }
+        return match state.gemini_agent.disconnect(&state) {
             Ok(()) => providers_response(&state, None).await,
             Err(message) => json_response(
                 &state,

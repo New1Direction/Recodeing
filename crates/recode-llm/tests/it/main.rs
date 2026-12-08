@@ -10,6 +10,7 @@ mod anthropic_request;
 mod anthropic_stream;
 mod chatgpt;
 mod claude_agent;
+mod gemini_agent;
 mod http_retry;
 mod net_properties;
 mod openai_chat;
