@@ -2,6 +2,17 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [1.5.0] - 2026-12-08
+
+### A new terminal look, the Studio Black theme, and booth settings that reach the booth
+- **Terminal UI restyle (`fe5e47e`..`785631a`):** the full-screen UI paints its theme's background, shows the project and context size on a thin top line, and opens on a welcome card naming the model, mode, gate, booth and network. The prompt sits in a bordered box with the model, mode and gate on its bottom edge and the keys under it. The conversation has no box: your messages are shaded blocks, replies get light markdown (headings, bullets, code), tools and notices get marks, and a scrollbar shows when it overflows. The approval popup uses theme colours and is only as tall as its question; long questions give way in the detail, never in the options. On a small terminal the gate and an open booth network move to the top line, so they are always on screen.
+- **Studio Black theme (`studio-black`):** a near-black built-in theme with quiet greys and one indigo accent. Pick it with `/theme studio-black` or `"theme": "studio-black"` in settings.
+- **`--booth-network` and `booth.network` reach the booth (`28be585`, `74dcb0b`):** `deny`, `loopback` and `allow` now apply to commands in the booth; before, the booth's network was always off. `loopback` on a host that cannot enforce it (Linux) stops the run before it starts instead of running with different access.
+- **`booth.writable` reaches the booth (`2c1f38f`):** the folders it lists can be written from the booth. Each entry must be absolute or start with `~/` and must exist; otherwise the run stops with `booth_writable_invalid`. A project's own settings file still cannot widen it until you trust that file.
+- **Limits:** the terminal UI re-wraps the whole conversation on each frame; very long sessions may draw more slowly. Wrapped lines do not keep their indent. The Mac app's dashboard command palette lists the first 14 themes, so Studio Black is chosen there through the theme picker.
+
+---
+
 ## [1.4.1] - 2026-12-07
 
 ### Harness Reliability, Swarm Merge Safety, Guided CLI Onboarding, & Visual Polish
