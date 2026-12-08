@@ -199,6 +199,11 @@ struct Args {
     /// Without this flag, `booth.mode` in your own settings file decides, then the default.
     #[arg(long, value_enum)]
     booth: Option<BoothArg>,
+    /// What commands inside the booth may reach: deny (no network; the default), loopback (this
+    /// machine only; macOS only, a Linux booth refuses it) or allow (the whole network). Without
+    /// this flag, `booth.network` in your settings decides. Refused with `--booth off`.
+    #[arg(long, value_enum, value_name = "NETWORK")]
+    booth_network: Option<BoothNetworkArg>,
     /// Permissions: ask (the default), workspace, dev (workspace + safe dev command allowlist +
     /// secret-read deny), or free. Without this flag, `gate.mode` in your own settings file
     /// decides, then the default.
@@ -578,6 +583,14 @@ enum BoothArg {
     Off,
     Auto,
     Required,
+}
+
+/// `--booth-network`: what a command inside the booth may reach.
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum BoothNetworkArg {
+    Deny,
+    Loopback,
+    Allow,
 }
 
 fn default_protected_paths(root: &Path, protect_git_dir: bool) -> Vec<PathBuf> {
@@ -2164,7 +2177,8 @@ async fn run_cli() -> Result<()> {
         args.gate,
         args.booth,
         permissions::UserChoice::from_settings(loaded_settings.as_ref(), settings),
-    )?;
+    )?
+    .with_network_flag(args.booth_network)?;
     let mcp_notice = perms.mcp_check(selects_mcp)?;
     let effective_gate = perms.gate;
     let effective_booth = perms.booth;
@@ -2611,6 +2625,7 @@ async fn run_cli() -> Result<()> {
         );
         let (wt_out_head, wt_out_tail, wt_log_dir) =
             resolve_output_options(&settings.tools, args.max_output_bytes);
+        let wt_network = perms.network;
         let wt_booth = match effective_booth {
             BoothArg::Off => Booth::Off,
             BoothArg::Auto => Booth::Auto,
@@ -2680,6 +2695,7 @@ async fn run_cli() -> Result<()> {
                             &wt_path,
                             settings_clone.booth.protect_git_dir,
                         ),
+                        network: wt_network,
                         read_allowed: None,
                         vm: None,
                         cancel: None,
@@ -3106,6 +3122,7 @@ async fn run_cli() -> Result<()> {
         booth,
         launcher: Some(std::env::current_exe()?),
         protected_paths: default_protected_paths(&cwd, settings.booth.protect_git_dir),
+        network: perms.network,
         read_allowed: None,
         vm: None,
         cancel: None,

@@ -279,6 +279,7 @@ fn configure(
         },
         launcher: Some(launcher),
         protected_paths: default_protected_paths(root, settings.booth.protect_git_dir),
+        network: perms.network,
         read_allowed: None,
         vm: None,
         cancel: None,

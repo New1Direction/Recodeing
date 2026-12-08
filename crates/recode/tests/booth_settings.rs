@@ -1,0 +1,253 @@
+//! The booth settings a run chooses reach the sandbox: `--booth-network` and `booth.network`.
+//!
+//! These run the real booth, with this build of `recode` as its launcher, and skip on a host
+//! that cannot confine commands. No test leaves this machine: the DNS lookups go to a small
+//! resolver the test runs on 127.0.0.1.
+
+use std::fs;
+use std::net::UdpSocket;
+use std::path::Path;
+use std::process::{Command, Output};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// What the lookup command prints when the resolver answered it.
+const ANSWERED: &str = "LOOKUP-ANSWERED";
+
+/// Whether this host's booth confines writes and can turn the network off.
+fn booth_works_here() -> bool {
+    let works = recode_ffi::probe_jail().is_ok_and(|caps| caps.fs_confine && caps.net_deny);
+    if !works {
+        eprintln!("skipped: this host cannot confine commands");
+    }
+    works
+}
+
+/// A DNS resolver on 127.0.0.1 that answers every query with 127.0.0.1, and counts them.
+struct LocalResolver {
+    port: u16,
+    queries: Arc<AtomicUsize>,
+}
+
+impl LocalResolver {
+    fn start() -> Self {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = socket.local_addr().unwrap().port();
+        let queries = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&queries);
+        std::thread::spawn(move || {
+            let mut buf = [0_u8; 512];
+            while let Ok((len, peer)) = socket.recv_from(&mut buf) {
+                if len < 12 {
+                    continue;
+                }
+                counted.fetch_add(1, Ordering::SeqCst);
+                // Same id, "response, recursion available, no error", one question, one answer.
+                let mut reply = vec![buf[0], buf[1], 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0];
+                reply.extend_from_slice(&buf[12..len]);
+                // The answer points at the question's name: A, IN, 60 s, 127.0.0.1.
+                reply.extend_from_slice(&[0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 127, 0, 0, 1]);
+                let _ = socket.send_to(&reply, peer);
+            }
+        });
+        Self { port, queries }
+    }
+
+    fn queries(&self) -> usize {
+        self.queries.load(Ordering::SeqCst)
+    }
+
+    /// A shell command that looks up `example.test` with this resolver over bash's UDP device
+    /// and prints [`ANSWERED`] only when the answer (127.0.0.1) came back.
+    fn lookup_command(&self) -> String {
+        let query = r"\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x07example\x04test\x00\x00\x01\x00\x01";
+        format!(
+            "answer=$( (exec 3<>/dev/udp/127.0.0.1/{port} && printf '{query}' >&3 && \
+             dd bs=512 count=1 <&3 2>/dev/null) | od -An -tx1 | tr -d ' \\n'); \
+             case $answer in 12348180*7f000001) echo {ANSWERED} ;; \
+             *) echo \"LOOKUP-UNANSWERED $answer\" ;; esac",
+            port = self.port
+        )
+    }
+}
+
+/// A project folder and a `recode` home inside one temp folder.
+struct Fixture {
+    temp: tempfile::TempDir,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir(temp.path().join("project")).unwrap();
+        Self { temp }
+    }
+
+    fn home(&self) -> &Path {
+        self.temp.path()
+    }
+
+    fn project(&self) -> std::path::PathBuf {
+        self.temp.path().join("project")
+    }
+
+    /// Write the person's own settings file.
+    fn user_settings(&self, json: &serde_json::Value) {
+        let config = self.home().join("recode-home/config");
+        fs::create_dir_all(&config).unwrap();
+        fs::write(config.join("settings.json"), json.to_string()).unwrap();
+    }
+
+    /// Run `recode` with a mock model that runs `command` once, with these extra flags.
+    fn run_command(&self, command: &str, flags: &[&str]) -> Output {
+        let script = self.home().join("script.json");
+        let mock = serde_json::json!({
+            "format": "recode-mock@v1",
+            "steps": [
+                {"tool_calls": [{"name": "execute_command", "input": {"command": command}}]},
+                {"text": "Finished."}
+            ]
+        });
+        fs::write(&script, mock.to_string()).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_recode"))
+            .args(["--gate", "free"])
+            .args(flags)
+            .args([
+                "--mock",
+                script.to_str().unwrap(),
+                "--stream-json",
+                "-p",
+                "run it",
+            ])
+            .current_dir(self.project())
+            .env_clear()
+            .env("HOME", self.home())
+            .env("RECODE_HOME", self.home().join("recode-home"))
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+            .unwrap()
+    }
+}
+
+/// What the command printed: the text of the tool results in the stream, not the stream itself,
+/// which also echoes the command.
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|event| event["type"] == "user")
+        .filter_map(|event| event["message"]["content"].as_array().cloned())
+        .flatten()
+        .filter(|block| block["type"] == "tool_result")
+        .filter_map(|block| block["content"].as_str().map(str::to_string))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn the_default_booth_network_blocks_a_dns_lookup() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    let resolver = LocalResolver::start();
+    let output = fx.run_command(&resolver.lookup_command(), &["--booth", "required"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(!stdout(&output).contains(ANSWERED), "{}", stdout(&output));
+    assert_eq!(resolver.queries(), 0, "no query left the booth");
+}
+
+#[test]
+fn booth_network_allow_permits_a_dns_lookup() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    let resolver = LocalResolver::start();
+    let output = fx.run_command(
+        &resolver.lookup_command(),
+        &["--booth", "required", "--booth-network", "allow"],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains(ANSWERED), "{}", stdout(&output));
+    assert_eq!(resolver.queries(), 1);
+    assert!(
+        stderr(&output).contains("command booth: required (flag), network allow (flag)"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn booth_network_from_the_persons_settings_reaches_the_booth_and_the_flag_wins() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    fx.user_settings(&serde_json::json!({"booth": {"network": "allow"}}));
+    let resolver = LocalResolver::start();
+
+    let from_settings = fx.run_command(&resolver.lookup_command(), &["--booth", "required"]);
+    assert!(from_settings.status.success(), "{}", stderr(&from_settings));
+    assert!(
+        stdout(&from_settings).contains(ANSWERED),
+        "{}",
+        stdout(&from_settings)
+    );
+    assert!(
+        stderr(&from_settings).contains("network allow (your settings)"),
+        "{}",
+        stderr(&from_settings)
+    );
+    assert_eq!(resolver.queries(), 1);
+
+    let flag_deny = fx.run_command(
+        &resolver.lookup_command(),
+        &["--booth", "required", "--booth-network", "deny"],
+    );
+    assert!(flag_deny.status.success(), "{}", stderr(&flag_deny));
+    assert!(
+        !stdout(&flag_deny).contains(ANSWERED),
+        "{}",
+        stdout(&flag_deny)
+    );
+    assert_eq!(resolver.queries(), 1, "the flag kept the second lookup in");
+}
+
+/// Loopback lets a command reach this machine. Only macOS can enforce it; a Linux booth refuses.
+#[cfg(target_os = "macos")]
+#[test]
+fn booth_network_loopback_permits_a_lookup_on_this_machine() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    let resolver = LocalResolver::start();
+    let output = fx.run_command(
+        &resolver.lookup_command(),
+        &["--booth", "required", "--booth-network", "loopback"],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains(ANSWERED), "{}", stdout(&output));
+}
+
+#[test]
+fn booth_network_with_the_booth_off_is_refused_before_anything_runs() {
+    let fx = Fixture::new();
+    let marker = fx.project().join("ran");
+    let output = fx.run_command(
+        &format!("touch '{}'", marker.display()),
+        &["--booth", "off", "--booth-network", "deny"],
+    );
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("--booth-network sets what commands inside the booth may reach"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(!marker.exists(), "nothing ran");
+}

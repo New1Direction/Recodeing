@@ -47,7 +47,8 @@ refuses the command if it cannot be applied (`booth_unavailable`). It never fall
 unconfined command. When the booth is on only by default, the refusal says that nothing ran
 outside the sandbox and names `--booth off`, and a run on a machine that cannot confine commands
 says so at the start. The sandbox restricts writes and network, not reads, and temporary
-locations remain writable. `--booth auto` can run a command without confinement when the sandbox
+locations remain writable. The network is off inside it unless you pass `--booth-network` or set
+`booth.network` in your own settings (see the [reference](REFERENCE.md)). `--booth auto` can run a command without confinement when the sandbox
 is unavailable and reports that fallback. It is not equivalent to `required`. `--booth off` runs
 commands with your ordinary permissions. The CLI refuses to combine a booth you required (by flag,
 `--full-auto` or your settings file) with either MCP selection flag, because the booth cannot

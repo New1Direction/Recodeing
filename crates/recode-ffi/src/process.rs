@@ -5,6 +5,8 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::ptr::{self, NonNull};
 
+use recode_core::config::BoothNetwork;
+
 const OK: i32 = 0;
 const SYSTEM_ERROR: i32 = -3;
 const EV_STDOUT: i32 = 1;
@@ -625,21 +627,58 @@ pub fn wrap_jail(exe: &Path, root: &Path, argv: &[OsString]) -> Result<Vec<OsStr
     wrap_jail_with_protected(exe, root, &[], argv)
 }
 
-/// Prepare a jail that also keeps the supplied paths read-only. Unsupported combinations are
-/// refused by the native layer; in particular, some Linux temporary paths cannot be protected.
+/// Prepare a jail that also keeps the supplied paths read-only, with the network off.
+/// Unsupported combinations are refused by the native layer; in particular, some Linux temporary
+/// paths cannot be protected.
 pub fn wrap_jail_with_protected(
     exe: &Path,
     root: &Path,
     protected: &[PathBuf],
     argv: &[OsString],
 ) -> Result<Vec<OsString>, NativeError> {
+    let policy = JailPolicy {
+        root,
+        protected,
+        network: BoothNetwork::Deny,
+    };
+    wrap_jail_with_policy(exe, &policy, argv)
+}
+
+/// What a workspace-write jail lets a command do, besides writing its temp folder.
+#[derive(Clone, Copy, Debug)]
+pub struct JailPolicy<'a> {
+    /// The folder the command may write under: the project root.
+    pub root: &'a Path,
+    /// Paths inside the root that stay read-only.
+    pub protected: &'a [PathBuf],
+    /// What the command may reach over the network.
+    pub network: BoothNetwork,
+}
+
+/// The native `RCN_NET_*` value for a network setting.
+fn native_network(network: BoothNetwork) -> i32 {
+    match network {
+        BoothNetwork::Deny => 0,
+        BoothNetwork::Loopback => 1,
+        BoothNetwork::Allow => 2,
+    }
+}
+
+/// Prepare a workspace-write jail as `policy` says. A request this machine cannot enforce, such
+/// as a loopback-only network on Linux, is refused with native status -4 (unsupported).
+pub fn wrap_jail_with_policy(
+    exe: &Path,
+    policy: &JailPolicy<'_>,
+    argv: &[OsString],
+) -> Result<Vec<OsString>, NativeError> {
     if argv.is_empty() {
         return Err(NativeError::Invalid("arguments"));
     }
     let exe = c_string(exe.as_os_str(), "launcher")?;
-    let root = c_string(root.as_os_str(), "project root")?;
+    let root = c_string(policy.root.as_os_str(), "project root")?;
     let roots = [root.as_ptr(), ptr::null()];
-    let protected_strings = protected
+    let protected_strings = policy
+        .protected
         .iter()
         .map(|path| c_string(path.as_os_str(), "protected path"))
         .collect::<Result<Vec<_>, _>>()?;
@@ -649,7 +688,7 @@ pub fn wrap_jail_with_protected(
     let opts = JailOpts {
         struct_size: std::mem::size_of::<JailOpts>() as u32,
         mode: 2,
-        network: 0,
+        network: native_network(policy.network),
         writable_roots: roots.as_ptr(),
         protected_paths: if protected_strings.is_empty() {
             ptr::null()

@@ -1,3 +1,4 @@
+use recode_core::config::BoothNetwork;
 use recode_core::{Display, ToolOutput};
 use recode_ffi::{NativeError, ProcessOptions};
 use serde_json::json;
@@ -33,6 +34,9 @@ pub struct ExecutionOptions {
     pub launcher: Option<PathBuf>,
     /// Paths that must remain read-only when the jail is active.
     pub protected_paths: Vec<PathBuf>,
+    /// What a confined command may reach over the network. The default turns it off; the booth
+    /// being off leaves the network as it is.
+    pub network: BoothNetwork,
     /// Optional per-file read policy, applied before search opens a file.
     pub read_allowed: Option<Arc<ReadPolicy>>,
     pub vm: Option<Arc<crate::VmConfig>>,
@@ -116,7 +120,12 @@ pub(crate) fn run_command(
                     options,
                 );
             };
-            match recode_ffi::wrap_jail_with_protected(exe, root, &options.protected_paths, &argv) {
+            let policy = recode_ffi::JailPolicy {
+                root,
+                protected: &options.protected_paths,
+                network: options.network,
+            };
+            match recode_ffi::wrap_jail_with_policy(exe, &policy, &argv) {
                 Ok(wrapped) => {
                     argv = wrapped;
                     "requested"

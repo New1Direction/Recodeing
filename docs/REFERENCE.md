@@ -118,6 +118,21 @@ build output there, such as `CARGO_TARGET_DIR=<temp>/cargo-target`. The line is 
 words alone, so a command that prints them for another reason gets it too. Review changes before
 using them.
 
+Commands in the booth have no network unless you choose otherwise. `--booth-network`, then
+`booth.network` in your settings, then `deny` decide what they may reach: `deny` nothing,
+`loopback` services on this machine only, `allow` the whole network, including name lookups and
+TLS certificate checks. When it is not `deny`, the first line on stderr names it and where it came
+from, such as `network allow (flag)`. A project's settings file can only make it stricter.
+`--booth-network` with the booth off is refused before anything runs, because commands outside the
+booth already have your whole network. Worktree tasks use the same network; a swarm's check always
+runs with it off. `recode acp` reads `booth.network` from your settings and has no flag.
+
+**Booth network limits:** `loopback` works only on macOS. A Linux booth cannot enforce it, so
+`--booth required` refuses every command and `--booth auto` runs them unconfined, with a notice.
+Under `loopback`, names do not resolve through DNS (`localhost` still resolves from `/etc/hosts`),
+and a command cannot run an IP server of its own. Model requests are made by `recode` itself,
+outside the booth, and do not depend on this setting.
+
 In regular agent turns, the proposed command and its result appear on stderr, tool failures include
 their reason, and file edits show a bounded diff. Whole-file writes show a short summary. Result
 previews are redacted and capped at 8 KiB; the model's answer remains on stdout. Inspect the file

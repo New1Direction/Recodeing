@@ -5,16 +5,20 @@
 //! built-in default, `ask` and `required`. Someone who has not chosen is asked before changes and
 //! commands, and commands run inside the booth.
 //!
+//! The booth's network comes from `--booth-network`, then `booth.network` in the settings the run
+//! acts on (a project's file can only make it stricter), then `deny`. `--booth-network` with the
+//! booth off is refused: commands outside the booth already have the whole network.
+//!
 //! The default is never weakened quietly. A run that cannot ask refuses what needs approval, and
 //! ends with a coded error that names the flag to pass. A booth that cannot start refuses the
 //! command and says which flag runs commands without it.
 //!
 //! Limits: a project's `gate.rules` still apply, and an `allow` rule there skips the question.
 
-use crate::{BoothArg, GateArg};
+use crate::{BoothArg, BoothNetworkArg, GateArg};
 use anyhow::{Result, bail};
 use recode_core::ToolOutput;
-use recode_core::config::{BoothMode, GateMode, Settings};
+use recode_core::config::{BoothMode, BoothNetwork, GateMode, Settings};
 use recode_ext::settings::LoadedSettings;
 use std::cell::Cell;
 
@@ -51,6 +55,9 @@ pub(crate) struct Permissions {
     pub(crate) gate_from: Source,
     pub(crate) booth: BoothArg,
     pub(crate) booth_from: Source,
+    /// What a command inside the booth may reach over the network.
+    pub(crate) network: BoothNetwork,
+    pub(crate) network_from: Source,
 }
 
 /// What the user's own settings file chose. `None` means nobody chose, so the default applies.
@@ -58,6 +65,7 @@ pub(crate) struct Permissions {
 pub(crate) struct UserChoice {
     pub(crate) gate: Option<GateMode>,
     pub(crate) booth: Option<BoothMode>,
+    pub(crate) network: Option<BoothNetwork>,
 }
 
 impl UserChoice {
@@ -74,6 +82,11 @@ impl UserChoice {
             booth: loaded
                 .chosen_by_user(&["booth", "mode"])
                 .then_some(trusted.booth.mode),
+            // A project's file may only make the network stricter, so whatever is not the
+            // default came from a choice the run must honour.
+            network: (loaded.chosen_by_user(&["booth", "network"])
+                || trusted.booth.network != BoothNetwork::Deny)
+                .then_some(trusted.booth.network),
         }
     }
 }
@@ -86,12 +99,18 @@ pub(crate) fn resolve(
     booth: Option<BoothArg>,
     user: UserChoice,
 ) -> Result<Permissions> {
+    let (network, network_from) = match user.network {
+        Some(network) => (network, Source::Settings),
+        None => (BoothNetwork::Deny, Source::Default),
+    };
     if full_auto {
         return Ok(Permissions {
             gate: GateArg::Free,
             gate_from: Source::FullAuto,
             booth: BoothArg::Required,
             booth_from: Source::FullAuto,
+            network,
+            network_from,
         });
     }
     let (gate, gate_from) = match (gate, user.gate) {
@@ -109,7 +128,27 @@ pub(crate) fn resolve(
         gate_from,
         booth,
         booth_from,
+        network,
+        network_from,
     })
+}
+
+fn network_label(network: BoothNetwork) -> &'static str {
+    match network {
+        BoothNetwork::Deny => "deny",
+        BoothNetwork::Loopback => "loopback",
+        BoothNetwork::Allow => "allow",
+    }
+}
+
+impl From<BoothNetworkArg> for BoothNetwork {
+    fn from(arg: BoothNetworkArg) -> Self {
+        match arg {
+            BoothNetworkArg::Deny => BoothNetwork::Deny,
+            BoothNetworkArg::Loopback => BoothNetwork::Loopback,
+            BoothNetworkArg::Allow => BoothNetwork::Allow,
+        }
+    }
 }
 
 fn gate_from_settings(mode: GateMode) -> Result<GateArg> {
@@ -155,10 +194,41 @@ impl BoothArg {
 }
 
 impl Permissions {
-    /// The one-line summary printed at the start of a run without the terminal UI.
+    /// Apply `--booth-network`. It is refused with the booth off, where it would change nothing:
+    /// commands outside the booth already have the whole network.
+    pub(crate) fn with_network_flag(self, flag: Option<BoothNetworkArg>) -> Result<Self> {
+        let Some(flag) = flag else {
+            return Ok(self);
+        };
+        if matches!(self.booth, BoothArg::Off) {
+            bail!(
+                "--booth-network sets what commands inside the booth may reach, and the booth is \
+                 off ({}), so commands already have your whole network. Nothing ran. Drop \
+                 --booth-network, or pass --booth required.",
+                self.booth_from.label()
+            );
+        }
+        Ok(Self {
+            network: flag.into(),
+            network_from: Source::Flag,
+            ..self
+        })
+    }
+
+    /// The one-line summary printed at the start of a run without the terminal UI. The network
+    /// is named only when the booth is on and lets commands reach more than nothing.
     pub(crate) fn summary(&self) -> String {
+        let network = if matches!(self.booth, BoothArg::Off) || self.network == BoothNetwork::Deny {
+            String::new()
+        } else {
+            format!(
+                ", network {} ({})",
+                network_label(self.network),
+                self.network_from.label()
+            )
+        };
         format!(
-            "permission mode: {} ({}); command booth: {} ({})",
+            "permission mode: {} ({}); command booth: {} ({}){network}",
             self.gate.label(),
             self.gate_from.label(),
             self.booth.label(),
@@ -361,6 +431,7 @@ mod tests {
         let user = UserChoice {
             gate: Some(GateMode::Ask),
             booth: Some(BoothMode::Required),
+            network: None,
         };
         let p = resolve(false, Some(GateArg::Free), Some(BoothArg::Off), user).unwrap();
         assert!(matches!(p.gate, GateArg::Free));
@@ -376,10 +447,60 @@ mod tests {
     }
 
     #[test]
+    fn the_booth_network_is_off_unless_a_flag_or_the_settings_say_otherwise() {
+        let p = nothing_chosen();
+        assert_eq!(p.network, BoothNetwork::Deny);
+        assert_eq!(p.network_from, Source::Default);
+
+        let user = UserChoice {
+            network: Some(BoothNetwork::Allow),
+            ..UserChoice::default()
+        };
+        let from_settings = resolve(false, None, None, user).unwrap();
+        assert_eq!(from_settings.network, BoothNetwork::Allow);
+        assert!(
+            from_settings
+                .summary()
+                .ends_with("command booth: required (default), network allow (your settings)"),
+            "{}",
+            from_settings.summary()
+        );
+
+        let flag = from_settings
+            .with_network_flag(Some(BoothNetworkArg::Loopback))
+            .unwrap();
+        assert_eq!(flag.network, BoothNetwork::Loopback);
+        assert_eq!(flag.network_from, Source::Flag);
+
+        let full_auto = resolve(true, None, None, user)
+            .unwrap()
+            .with_network_flag(Some(BoothNetworkArg::Allow))
+            .unwrap();
+        assert_eq!(full_auto.network, BoothNetwork::Allow);
+    }
+
+    #[test]
+    fn booth_network_with_the_booth_off_is_refused() {
+        let off = resolve(false, None, Some(BoothArg::Off), UserChoice::default()).unwrap();
+        let error = off
+            .with_network_flag(Some(BoothNetworkArg::Deny))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("the booth is off (flag)"), "{error}");
+        assert!(off.with_network_flag(None).is_ok());
+        assert!(
+            !off.summary().contains("network"),
+            "an unconfined run names no booth network: {}",
+            off.summary()
+        );
+    }
+
+    #[test]
     fn the_users_own_settings_are_honoured() {
         let user = UserChoice {
             gate: Some(GateMode::Free),
             booth: Some(BoothMode::Off),
+            network: None,
         };
         let p = resolve(false, None, None, user).unwrap();
         assert!(matches!(p.gate, GateArg::Free));
@@ -400,6 +521,7 @@ mod tests {
         let user = UserChoice {
             gate: Some(GateMode::Bypass),
             booth: None,
+            network: None,
         };
         let error = resolve(false, None, None, user).unwrap_err().to_string();
         assert!(error.contains("gate_mode_unsupported"), "{error}");
@@ -503,6 +625,7 @@ mod tests {
             UserChoice {
                 gate: None,
                 booth: Some(BoothMode::Required),
+                network: None,
             },
         )
         .unwrap();
