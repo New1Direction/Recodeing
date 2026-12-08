@@ -24,7 +24,7 @@
 
 ## What's New in v1.5
 
-Recodeing **`v1.5.1`** brings together a local-first agent runtime, **1-click cross-model SOTA orchestration (Opus 5.5 + Gemini 4 Neon)**, all three major subscription bridges (**Claude plan**, **Gemini plan**, and **ChatGPT plan**), **Interactive Multi-Agent Swarms**, automatic **`Second Ear` diff audits**, and OS-sandboxed tool execution across Mac, Linux, TUI, and browser. New in `v1.5.1`: a redesigned terminal UI with the near-black **Studio Black** theme, and booth network access (`--booth-network deny|loopback|allow`) and extra writable folders (`booth.writable`) that now reach the sandbox. See [CHANGELOG.md](CHANGELOG.md) and [the v1.0 baseline release notes](docs/V1_RELEASE.md).
+Recodeing **`v1.5.1`** brings together a local-first agent runtime, **1-click cross-model SOTA orchestration (Opus 5.5 + Gemini 4 Neon)**, all three major subscription bridges (**Claude plan**, **Gemini plan**, and **ChatGPT plan**), **Interactive Multi-Agent Swarms**, automatic **`Second Ear` diff audits**, and OS-sandboxed tool execution across Mac, Linux, TUI, and browser. New in `v1.5`: a redesigned terminal UI with the near-black **Studio Black** theme, and booth network access (`--booth-network deny|loopback|allow`) and extra writable folders (`booth.writable`) that now reach the sandbox. See [CHANGELOG.md](CHANGELOG.md) and [the v1.0 baseline release notes](docs/V1_RELEASE.md).
 
 | Area | What you get |
 | --- | --- |
