@@ -2821,7 +2821,7 @@ mod tests {
             .unwrap();
         assert_eq!(prov.status(), StatusCode::OK);
         let pjson: Value = prov.json().await.unwrap();
-        assert_eq!(pjson["providers"].as_array().unwrap().len(), 7);
+        assert_eq!(pjson["providers"].as_array().unwrap().len(), 8);
         assert!(pjson["models"].as_array().unwrap().len() >= 10);
 
         let new_resp = client
