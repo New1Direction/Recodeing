@@ -2,6 +2,14 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [1.4.0] - 2026-12-07
+
+### Gemini Plan (`gemini-agent`) Subscription Support & 1-Click Composer Orchestration
+- **Gemini plan (`gemini-agent`) via local Gemini CLI (`b3bce9f`..`1e359a0`):** Users can now connect their Google account via local `@google/gemini-cli` (`gemini` → Login with Google) right alongside **Claude plan (`claude-agent`)** and **ChatGPT plan (`chatgpt`)** — with an ephemeral authenticated localhost Streamable HTTP MCP bridge (`McpBridge`), `tools.core = []` isolation, `GEMINI_API_KEY`/`GOOGLE_API_KEY` stripping, zero OAuth token scraping, `--resume` session continuity, and full CLI (`--provider gemini-agent`, `--pair opus+neon`), Dashboard, and Swarms parity.
+- **1-Click SOTA Orchestration from the Composer (`b99641b`):** Added **Opus 5.5 + Gemini 4 Neon** and **Gemini 4 Neon + Opus 5.5** quick-switch buttons directly inside the composer's Orchestrator popover and a `SOTA Orchestration` optgroup at the top of the model switcher dropdown (`recodeing-browser-os-v22`), automatically opening Models with missing-account guidance when an account still needs connecting.
+
+---
+
 ## [1.3.0] - 2026-12-07
 
 ### Cross-Model Second Ear, Plan → Execute, `--pair` CLI, & Portable Skills
