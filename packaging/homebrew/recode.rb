@@ -7,20 +7,20 @@ class Recode < Formula
   on_macos do
     if Hardware::CPU.arm?
       url "https://github.com/New1Direction/Recodeing/releases/download/v#{version}/recode-aarch64-apple-darwin.tar.gz"
-      sha256 "bfc104b56027f38ee58ce3a6a42e4ccb7ce6e8c6e9b7427618b7f66cc6c373b0"
+      sha256 "78cc29db2b833ac51f79d8826f8c92b94bc864f2de9bbbde131e6c35b4a7a9ea"
     else
       url "https://github.com/New1Direction/Recodeing/releases/download/v#{version}/recode-x86_64-apple-darwin.tar.gz"
-      sha256 "513725430a85394462215a34b4ea9380630039dd8126abd83fbf088cbcdc7734"
+      sha256 "2cdb7596d6826f2c08b26d36ba732fb6877cb61a384ac9fe52b6981c2a16afa2"
     end
   end
 
   on_linux do
     if Hardware::CPU.arm?
       url "https://github.com/New1Direction/Recodeing/releases/download/v#{version}/recode-aarch64-unknown-linux-musl.tar.gz"
-      sha256 "c700004a9b8c73f675385b97596f25cc4de82aeaa75dd85cb4288df9e4ac9d0e"
+      sha256 "09b967fe707c0978dd4c7bd3f1e811477e637c8918fda89aa128511926aafdbe"
     else
       url "https://github.com/New1Direction/Recodeing/releases/download/v#{version}/recode-x86_64-unknown-linux-musl.tar.gz"
-      sha256 "3f4a79e4e1f392ab1a6965149569b79834df6c031ec4a621fbb0cc79429b39cf"
+      sha256 "39e26b886fd1c6a14f993ffdae6538ded1bfe6a9344cedd9aab74bc36ced63a9"
     end
   end
 
