@@ -335,6 +335,34 @@ impl Permissions {
         })
     }
 
+    /// A `loopback` network this machine's booth cannot enforce stops the run before anything
+    /// runs. Otherwise `--booth required` would refuse every command, and `--booth auto` would
+    /// run every command with no sandbox at all, because of a setting meant to restrict it.
+    pub(crate) fn network_check(&self, probe: &BoothProbe) -> Result<()> {
+        if matches!(self.booth, BoothArg::Off)
+            || self.network != BoothNetwork::Loopback
+            || probe.can_loopback
+        {
+            return Ok(());
+        }
+        bail!(
+            "the booth network is loopback ({}), and the booth on this machine cannot limit the \
+             network to loopback ({}). Nothing ran. Choose --booth-network deny or allow, or \
+             change booth.network in your settings file.",
+            self.network_from.label(),
+            probe.detail
+        )
+    }
+
+    /// [`Permissions::network_check`] for this machine. The host is probed only for a loopback
+    /// network in the booth.
+    pub(crate) fn host_network_check(&self) -> Result<()> {
+        if matches!(self.booth, BoothArg::Off) || self.network != BoothNetwork::Loopback {
+            return Ok(());
+        }
+        self.network_check(&BoothProbe::host())
+    }
+
     /// [`Permissions::booth_notice`] for this machine. The host is probed only when the booth
     /// is on by default.
     pub(crate) fn host_booth_notice(&self) -> Option<String> {
@@ -375,6 +403,8 @@ impl Permissions {
 /// What the host's sandbox can do, from the native probe.
 pub(crate) struct BoothProbe {
     pub(crate) can_confine: bool,
+    /// Whether the booth can limit the network to this machine (`loopback`).
+    pub(crate) can_loopback: bool,
     pub(crate) detail: String,
 }
 
@@ -385,10 +415,12 @@ impl BoothProbe {
             // The booth confines writes and turns the network off; it needs both.
             Ok(caps) => Self {
                 can_confine: caps.fs_confine && caps.net_deny,
+                can_loopback: caps.fs_confine && caps.net_loopback,
                 detail: format!("{}: {}", caps.mechanism, caps.detail),
             },
             Err(error) => Self {
                 can_confine: false,
+                can_loopback: false,
                 detail: error.to_string(),
             },
         }
@@ -554,6 +586,51 @@ mod tests {
     }
 
     #[test]
+    fn a_loopback_network_the_booth_cannot_enforce_stops_the_run() {
+        let linux = BoothProbe {
+            can_confine: true,
+            can_loopback: false,
+            detail: "landlock+seccomp".into(),
+        };
+        let mac = BoothProbe {
+            can_confine: true,
+            can_loopback: true,
+            detail: "seatbelt".into(),
+        };
+        for booth in [BoothArg::Required, BoothArg::Auto] {
+            let p = resolve(false, None, Some(booth), UserChoice::default())
+                .unwrap()
+                .with_network_flag(Some(BoothNetworkArg::Loopback))
+                .unwrap();
+            let error = p.network_check(&linux).unwrap_err().to_string();
+            assert!(
+                error.contains("cannot limit the network to loopback"),
+                "{error}"
+            );
+            assert!(!error.contains("--booth off"), "{error}");
+            assert!(p.network_check(&mac).is_ok());
+        }
+        let allow = nothing_chosen()
+            .with_network_flag(Some(BoothNetworkArg::Allow))
+            .unwrap();
+        assert!(allow.network_check(&linux).is_ok());
+        let off = resolve(
+            false,
+            None,
+            Some(BoothArg::Off),
+            UserChoice {
+                network: Some(BoothNetwork::Loopback),
+                ..UserChoice::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            off.network_check(&linux).is_ok(),
+            "no booth, nothing to enforce"
+        );
+    }
+
+    #[test]
     fn booth_network_with_the_booth_off_is_refused() {
         let off = resolve(false, None, Some(BoothArg::Off), UserChoice::default()).unwrap();
         let error = off
@@ -665,6 +742,7 @@ mod tests {
         let p = nothing_chosen();
         let broken = BoothProbe {
             can_confine: false,
+            can_loopback: false,
             detail: "none: Landlock unavailable (Function not implemented), seccomp no".into(),
         };
         let notice = p.booth_notice(&broken).unwrap();
@@ -672,6 +750,7 @@ mod tests {
         assert!(notice.contains("--booth off"), "{notice}");
         let working = BoothProbe {
             can_confine: true,
+            can_loopback: true,
             detail: "seatbelt".into(),
         };
         assert!(p.booth_notice(&working).is_none());

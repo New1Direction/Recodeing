@@ -200,7 +200,7 @@ struct Args {
     #[arg(long, value_enum)]
     booth: Option<BoothArg>,
     /// What commands inside the booth may reach: deny (no network; the default), loopback (this
-    /// machine only; macOS only, a Linux booth refuses it) or allow (the whole network). Without
+    /// machine only; macOS only, elsewhere the run stops) or allow (the whole network). Without
     /// this flag, `booth.network` in your settings decides. Refused with `--booth off`.
     #[arg(long, value_enum, value_name = "NETWORK")]
     booth_network: Option<BoothNetworkArg>,
@@ -2179,6 +2179,7 @@ async fn run_cli() -> Result<()> {
         permissions::UserChoice::from_settings(loaded_settings.as_ref(), settings),
     )?
     .with_network_flag(args.booth_network)?;
+    perms.host_network_check()?;
     let mcp_notice = perms.mcp_check(selects_mcp)?;
     let effective_gate = perms.gate;
     let effective_booth = perms.booth;

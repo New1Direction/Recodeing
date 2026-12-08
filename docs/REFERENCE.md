@@ -121,11 +121,12 @@ using them.
 Commands in the booth have no network unless you choose otherwise. `--booth-network`, then
 `booth.network` in your settings, then `deny` decide what they may reach: `deny` nothing,
 `loopback` services on this machine only, `allow` the whole network, including name lookups and
-TLS certificate checks. When it is not `deny`, the first line on stderr names it and where it came
-from, such as `network allow (flag)`. A project's settings file can only make it stricter.
+TLS certificate checks. When it is not `deny`, the line a run without the terminal UI starts with
+on stderr names it and where it came from, such as `network allow (flag)`; the terminal UI does not
+show it. A project's settings file can only make it stricter.
 `--booth-network` with the booth off is refused before anything runs, because commands outside the
-booth already have your whole network. Worktree tasks use the same network; a swarm's check always
-runs with it off. `recode acp` reads `booth.network` from your settings and has no flag.
+booth already have your whole network. Worktree tasks use the same network; a swarm's check and a
+bot's verify command always run with it off and with no extra folders. `recode acp` reads `booth.network` from your settings and has no flag.
 
 `booth.writable` in your settings lists more folders commands in the booth may write, besides the
 project and the temp folders, such as `["~/.cargo/registry"]`. Each entry is an absolute path or
@@ -134,8 +135,9 @@ the code `booth_writable_invalid`. When a write is refused, the `--- booth ---` 
 folders too. Worktree tasks and `recode acp` use the same folders. With the booth off the setting
 is not used or checked. A project's settings file can set it only once you trust that file.
 
-**Booth network and folder limits:** `loopback` works only on macOS. A Linux booth cannot enforce it, so
-`--booth required` refuses every command and `--booth auto` runs them unconfined, with a notice.
+**Booth network and folder limits:** `loopback` works only on macOS. Where the booth cannot enforce
+it, as on Linux, a run that asks for it stops before anything runs (with the booth off it is not
+checked).
 Under `loopback`, names do not resolve through DNS (`localhost` still resolves from `/etc/hosts`),
 and a command cannot run an IP server of its own. Model requests are made by `recode` itself,
 outside the booth, and do not depend on this setting. `booth.writable` folders are read when the

@@ -185,6 +185,9 @@ async fn open(args: AcpArgs, cwd: PathBuf) -> Result<OpenedSession, OpenError> {
         UserChoice::from_settings(loaded.loaded.as_ref(), &settings),
     )
     .map_err(|error| failed("gate_mode_unsupported", format!("{error:#}")))?;
+    perms
+        .host_network_check()
+        .map_err(|error| failed("booth_network_unsupported", format!("{error:#}")))?;
     eprintln!("[acp: {}]", perms.summary());
     if let Some(notice) = perms.host_booth_notice() {
         eprintln!("[acp: {}]", super::terminal_safe(&notice));
