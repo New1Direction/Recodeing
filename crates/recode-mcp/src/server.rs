@@ -234,7 +234,7 @@ mod tests {
 
         let meta = ServerMeta {
             name: "recode-test".into(),
-            version: "1.5.0".into(),
+            version: "1.5.1".into(),
             instructions: Some("test router".into()),
         };
         let server_task = tokio::spawn(serve_streams(
