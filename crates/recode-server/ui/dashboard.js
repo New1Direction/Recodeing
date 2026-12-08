@@ -1355,7 +1355,7 @@ function resetStreaming() {
 function setStatus(label, description = "One local agent session") {
   // The wallpaper doubles as ambient status: it follows every status change.
   wallpaper?.setStatus(label);
-  globalThis.RecodeChan?.status(label);
+  try { globalThis.RecodeChan?.status(label); } catch (error) { console.warn("Companion status failed", error); }
   if (label === "Ready" && ui.state.textContent === "Working") wallpaper?.turnFinished();
   ui.state.textContent = label;
   ui["summary-state"].textContent = label;
@@ -3218,7 +3218,7 @@ function renderStoredOrLiveMessage(event) {
 
 function onEvent(event) {
   if (!event || typeof event !== "object") return;
-  globalThis.RecodeChan?.observe(event);
+  try { globalThis.RecodeChan?.observe(event); } catch (error) { console.warn("Companion event failed", error); }
   renderReceipt(receiptTracker.observe(event));
   observeOrchestrationEvent(event);
   if (event.type === "dashboard") {

@@ -276,7 +276,7 @@ private final class ChanPanel: NSObject, WKNavigationDelegate, NSWindowDelegate 
         configuration.websiteDataStore = .nonPersistent()
         view = WKWebView(frame: .zero, configuration: configuration)
         panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 244, height: 308),
+            contentRect: NSRect(x: 0, y: 0, width: 244, height: 334),
             styleMask: [.titled, .closable, .utilityWindow, .nonactivatingPanel],
             backing: .buffered, defer: false)
         super.init()

@@ -50,3 +50,8 @@ test("IDs and raw message contents never appear in the desktop snapshot",()=>{
   observe(s,event("tool_started",{tool_use_id:"private-id",name:"unknown-tool",input:{secret:"secret"}}),1);
   assert.deepEqual(snapshot(s,1),{pose:"running",used:null,window:null,cost:null});
 });
+test("opening mid-approval preserves waiting until the agent resumes",()=>{
+  const s=fresh(0);status(s,"Needs attention",1);assert.equal(snapshot(s,1).pose,"waiting");
+  observe(s,event("ask_closed",{id:"previously unseen"}),2);assert.equal(snapshot(s,2).pose,"thinking");
+  status(s,"Needs attention",3);status(s,"Working",4);assert.equal(snapshot(s,4).pose,"thinking");
+});

@@ -55,7 +55,7 @@ const api=(function chanFactory() {
           break;
         }
         case "ask": s.question=identifier(e.id);s.phase="waiting";s.releaseAt=0;break;
-        case "ask_closed": if(s.question!==null&&s.question===e.id){s.question=null;s.phase="thinking";}break;
+        case "ask_closed": if((s.question!==null&&s.question===e.id)||(s.question===null&&s.phase==="waiting")){s.question=null;s.phase="thinking";}break;
         case "meter": s.used=number(e.context_used);s.window=number(e.context_window);s.cost=money(e.total_cost_usd);break;
         case "turn_failed": settle(s,"error",now);break;
         case "turn_finished": settle(s,e.stop_reason==="end_turn"?"done":"stopped",now);break;
@@ -101,6 +101,8 @@ const api=(function chanFactory() {
     if(label==="Turn failed"){if(s.phase!=="error")settle(s,"error",now);return;}
     if(label==="Stopped"){if(s.phase!=="stopped")settle(s,"stopped",now);return;}
     if(label==="Ready"){idle(s,now);return;}
+    if(label==="Needs attention"&&!s.question){s.phase="waiting";s.releaseAt=0;return;}
+    if(label==="Working"&&s.phase==="waiting"&&!s.question){s.phase="thinking";return;}
     if(label==="Working"&&["idle","offline","done","error","stopped"].includes(s.phase))begin(s,now);
   }
   function snapshot(s,now) {
@@ -115,7 +117,7 @@ const api=(function chanFactory() {
   }
   // Validate the read-only desktop projection independently of the transport.
   function clean(v) {
-    return {pose:Object.hasOwn(LABELS,v?.pose)&&v.pose!=="pet"?v.pose:"offline",
+    return {pose:typeof v?.pose==="string"&&Object.hasOwn(LABELS,v.pose)&&v.pose!=="pet"?v.pose:"offline",
       used:number(v?.used),window:number(v?.window),cost:money(v?.cost)};
   }
   function mount(host, {desktop=false,onClose,onFloat}={}) {
