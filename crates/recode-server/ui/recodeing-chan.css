@@ -1,0 +1,63 @@
+/* Loaded only when the companion is opened. No remote assets. */
+.recode-chan { color:#ebe8ef; font:12px/1.3 system-ui,sans-serif; box-sizing:border-box; user-select:none; }
+.recode-chan *, .recode-chan *::before, .recode-chan *::after { box-sizing:border-box; }
+.chan-inline { position:fixed; right:20px; bottom:118px; z-index:90; width:228px; max-width:calc(100vw - 24px); padding:12px; background:#171923f2; border:1px solid #666071; border-radius:18px; box-shadow:0 12px 40px #08091255,inset 0 1px #ffffff12; }
+.chan-desktop { width:100%; min-height:100vh; padding:12px; background:#171923; }
+.chan-desktop-page { margin:0; background:#171923; }
+.chan-top,.chan-buttons,.chan-meters { display:flex; align-items:center; }
+.chan-top { justify-content:space-between; gap:4px; }
+.chan-brand { font-weight:750; font-size:9px; letter-spacing:.10em; white-space:nowrap; }
+.chan-brand i { display:inline-block; width:6px; height:6px; margin-right:5px; border-radius:50%; background:#a1f2ce; box-shadow:0 0 8px #a1f2ce; }
+.chan-dim { color:#afa7ba; }
+.chan-buttons { gap:3px; }
+.recode-chan button { cursor:pointer; font:inherit; color:inherit; }
+.chan-buttons button { width:25px; height:25px; padding:0; border:0; background:transparent; border-radius:6px; font-size:17px; }
+.chan-buttons button:hover { background:#ffffff13; }
+.recode-chan button:focus-visible { outline:2px solid #a1f2ce; outline-offset:3px; }
+.recode-chan [hidden] { display:none!important; }
+.chan-stage { position:relative; margin-top:5px; overflow:hidden; border-radius:12px; background:radial-gradient(ellipse at 50% 55%,#353344 0%,#1e202d 65%,#191b25 100%); }
+.chan-bubble { position:relative; z-index:1; margin:9px auto 0; width:max-content; max-width:95%; min-height:23px; padding:5px 10px; background:#10131c; border:1px solid #454352; border-radius:16px; font-size:11px; letter-spacing:.01em; }
+.chan-pet { display:block; background:none; border:0; width:100%; padding:0 3px; touch-action:manipulation; }
+.chan-pet svg { display:block; width:100%; height:auto; overflow:visible; }
+.chan-body { transform-origin:120px 210px; animation:chan-breathe 3.4s ease-in-out infinite; }
+.chan-head { transform-origin:120px 139px; }
+.chan-open-eyes { transform-origin:120px 110px; animation:chan-blink 6s linear infinite; }
+.chan-closed-eyes,.chan-sad-eyes,.chan-frown,.chan-prop,.chan-effect { opacity:0; }
+.chan-stage:is([data-pose="coding"],[data-pose="running"],[data-pose="responding"]) .chan-laptop { opacity:1; }
+.chan-stage:is([data-pose="reading"],[data-pose="searching"]) .chan-book { opacity:1; }
+.chan-stage[data-pose="waiting"] .chan-cup { opacity:1; }
+.chan-stage[data-pose="waiting"] .chan-steam { animation:chan-steam 2s ease-in-out infinite; }
+.chan-stage:is([data-pose="coding"],[data-pose="running"]) .chan-arm-left { transform-origin:83px 151px; animation:chan-type .38s ease-in-out infinite alternate; }
+.chan-stage:is([data-pose="coding"],[data-pose="running"]) .chan-arm-right { transform-origin:157px 151px; animation:chan-type .38s ease-in-out .19s infinite alternate-reverse; }
+.chan-stage:is([data-pose="reading"],[data-pose="searching"],[data-pose="thinking"]) .chan-head { animation:chan-tilt 2.4s ease-in-out infinite; }
+.chan-stage:is([data-pose="thinking"],[data-pose="searching"]) .chan-thought { opacity:1; animation:chan-float 1.7s ease-in-out infinite; }
+.chan-stage:is([data-pose="pet"],[data-pose="done"],[data-pose="sleep"]) .chan-open-eyes,
+.chan-stage:is([data-pose="error"],[data-pose="stopped"]) .chan-open-eyes { visibility:hidden; }
+.chan-stage:is([data-pose="pet"],[data-pose="done"],[data-pose="sleep"]) .chan-closed-eyes { opacity:1; }
+.chan-stage[data-pose="pet"] .chan-hearts,.chan-stage[data-pose="done"] .chan-sparkles,.chan-stage[data-pose="sleep"] .chan-zzz { opacity:1; animation:chan-float 1.6s ease-in-out infinite; }
+.chan-stage:is([data-pose="error"],[data-pose="stopped"]) :is(.chan-sad-eyes,.chan-frown,.chan-error) { opacity:1; }
+.chan-stage:is([data-pose="error"],[data-pose="stopped"]) .chan-mouth { opacity:0; }
+.chan-stage[data-pose="done"] .chan-body { animation:chan-hop .68s ease-in-out 2; }
+.chan-stage[data-pose="pet"] .chan-head { animation:chan-pat .46s ease-in-out 3; }
+.chan-stage[data-pose="sleep"] .chan-body { animation-duration:5.2s; }
+.chan-stage[data-pose="offline"] svg { opacity:.65; }
+.chan-stage[data-pose="offline"] svg * { animation-play-state:paused; }
+.chan-meters { position:relative; justify-content:space-between; padding:10px 3px 8px; gap:8px; }
+.chan-meters>div:not(.chan-track) { display:grid; gap:3px; }
+.chan-meters span { color:#aba5b5; font-size:9px; letter-spacing:.08em; }
+.chan-meters b { font-size:12px; font-variant-numeric:tabular-nums; }
+.chan-track { position:absolute; bottom:0; left:3px; right:3px; height:3px; }
+.chan-progress { display:block; width:100%; height:3px; appearance:none; border:0; border-radius:4px; color:#a1f2ce; background:#343744; }
+.chan-progress::-webkit-progress-bar { background:#343744; border-radius:4px; }
+.chan-progress::-webkit-progress-value { background:#a1f2ce; border-radius:4px; }
+.chan-progress::-moz-progress-bar { background:#a1f2ce; border-radius:4px; }
+@keyframes chan-breathe { 50% { transform:translateY(-3px) scale(1.012,.993); } }
+@keyframes chan-blink { 0%,43%,47%,100% { transform:scaleY(1); } 45% { transform:scaleY(.08); } }
+@keyframes chan-type { to { transform:rotate(-8deg) translateY(-3px); } }
+@keyframes chan-tilt { 50% { transform:rotate(-3deg); } }
+@keyframes chan-float { 50% { transform:translateY(-5px); opacity:.7; } }
+@keyframes chan-steam { 50% { transform:translateY(-4px); opacity:.3; } }
+@keyframes chan-hop { 40% { transform:translateY(-8px); } 75% { transform:scale(1.03,.97); } }
+@keyframes chan-pat { 50% { transform:translateY(3px) scale(1.025,.97); } }
+@media (max-width:650px) { .chan-inline { right:12px; bottom:100px; width:190px; } }
+@media (prefers-reduced-motion:reduce) { .recode-chan *, .recode-chan *::before,.recode-chan *::after { animation:none!important; transition:none!important; } }

@@ -117,6 +117,9 @@ static SPACE_GROTESK_FONT_ASSET: CachedAsset = ui_asset!("space-grotesk.woff2");
 static RECEIPT_JS_ASSET: CachedAsset = ui_asset!("receipt.js");
 static CHAT_ACTIVITY_JS_ASSET: CachedAsset = ui_asset!("chat-activity.js");
 static CHAT_IMAGES_JS_ASSET: CachedAsset = ui_asset!("chat-images.js");
+static CHAN_JS_ASSET: CachedAsset = ui_asset!("recodeing-chan.js");
+static CHAN_CSS_ASSET: CachedAsset = ui_asset!("recodeing-chan.css");
+static CHAN_HTML_ASSET: CachedAsset = ui_asset!("recodeing-chan.html");
 
 struct CachedAsset {
     /// The file's path under `ui/`, which live UI reads from its folder instead of `raw`.
@@ -605,6 +608,9 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/receipt.js", get(receipt_js))
         .route("/chat-activity.js", get(chat_activity_js))
         .route("/chat-images.js", get(chat_images_js))
+        .route("/recodeing-chan.js", get(chan_js))
+        .route("/recodeing-chan.css", get(chan_css))
+        .route("/recodeing-chan.html", get(chan_html))
         .route("/favicon.ico", get(favicon))
         .route("/session", get(upgrade))
         .route("/api/auth", get(get_auth).post(post_auth))
@@ -1325,6 +1331,20 @@ async fn chat_images_js(State(state): State<Arc<Shared>>, headers: HeaderMap) ->
         "text/javascript; charset=utf-8",
         &CHAT_IMAGES_JS_ASSET,
     )
+}
+async fn chan_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(
+        &headers,
+        &state,
+        "text/javascript; charset=utf-8",
+        &CHAN_JS_ASSET,
+    )
+}
+async fn chan_css(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, "text/css; charset=utf-8", &CHAN_CSS_ASSET)
+}
+async fn chan_html(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, "text/html; charset=utf-8", &CHAN_HTML_ASSET)
 }
 async fn favicon(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !host_matches(&headers, &state) {

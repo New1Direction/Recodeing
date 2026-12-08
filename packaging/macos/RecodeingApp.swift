@@ -11,6 +11,7 @@
 // never written to the log or passed on a command line.
 
 import Cocoa
+import CoreFoundation
 import WebKit
 
 private let logURL = FileManager.default.homeDirectoryForCurrentUser
@@ -258,6 +259,85 @@ private let shellScript = """
     })();
     """
 
+// Optional desktop companion: a dedicated renderer, not a second agent session.
+// It receives only the dashboard's validated enum and numeric meter snapshot.
+private final class ChanPanel: NSObject, WKNavigationDelegate, NSWindowDelegate {
+    private let panel: NSPanel
+    private let view: WKWebView
+    private let page: URL
+    private var snapshot: [String: Any] = [:]
+    private var loaded = false
+    private let onClose: () -> Void
+
+    init(page: URL, onClose: @escaping () -> Void) {
+        self.page = page
+        self.onClose = onClose
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        view = WKWebView(frame: .zero, configuration: configuration)
+        panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 244, height: 308),
+            styleMask: [.titled, .closable, .utilityWindow, .nonactivatingPanel],
+            backing: .buffered, defer: false)
+        super.init()
+        panel.title = "Recodeing-chan"
+        panel.isReleasedWhenClosed = false
+        panel.isFloatingPanel = true
+        panel.level = .floating
+        panel.hidesOnDeactivate = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.appearance = NSAppearance(named: .darkAqua)
+        panel.contentView = view
+        panel.delegate = self
+        view.navigationDelegate = self
+        if !panel.setFrameUsingName("RecodeingChanWindow"),
+            let frame = NSScreen.main?.visibleFrame {
+            panel.setFrameOrigin(NSPoint(x: frame.maxX - 265, y: frame.minY + 35))
+        }
+        panel.setFrameAutosaveName("RecodeingChanWindow")
+        view.load(URLRequest(url: page))
+        panel.orderFrontRegardless()
+    }
+
+    func update(_ payload: [String: Any]) {
+        let poses: Set<String> = ["offline", "idle", "sleep", "thinking", "reading",
+            "searching", "coding", "running", "waiting", "responding", "done", "error", "stopped"]
+        guard let pose = payload["pose"] as? String, poses.contains(pose) else { return }
+        var value: [String: Any] = ["pose": pose]
+        for key in ["used", "window", "cost"] {
+            if let n = payload[key] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+                n.doubleValue.isFinite, n.doubleValue >= 0,
+                key == "cost" || (n.doubleValue <= 9_007_199_254_740_991 &&
+                    n.doubleValue.rounded(.towardZero) == n.doubleValue) {
+                value[key] = n
+            } else {
+                value[key] = NSNull()
+            }
+        }
+        snapshot = value
+        render()
+    }
+
+    private func render() {
+        guard loaded, let data = try? JSONSerialization.data(withJSONObject: snapshot),
+            let json = String(data: data, encoding: .utf8) else { return }
+        view.evaluateJavaScript("globalThis.RecodeChanDesktop?.update(" + json + ")")
+    }
+
+    func close() { panel.close() }
+    func windowWillClose(_ notification: Notification) { onClose() }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        loaded = true
+        render()
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(navigationAction.request.url == page ? .allow : .cancel)
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate,
     WKDownloadDelegate, WKScriptMessageHandler, NSWindowDelegate
 {
@@ -274,6 +354,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     private var pendingLaunchProject: URL?
     private var minimizeAfterFullScreen = false
     private var log: FileHandle?
+    private var chanPanel: ChanPanel?
 
     // MARK: Start
 
@@ -513,6 +594,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         recordRecentProject(directory)
         rebuildRecentMenu()
 
+        chanPanel?.close()
         isRestarting = true
         serverGeneration += 1
         if let old = server {
@@ -710,6 +792,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     }
 
     private func stopServer() {
+        chanPanel?.close()
         guard let process = server, process.isRunning else { return }
         process.terminate()
     }
@@ -732,7 +815,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         if let payload = message.body as? [String: Any],
             let action = payload["action"] as? String
         {
-            handlePageAction(action, payload: payload)
+            if ["chanOpen", "chanUpdate", "chanClose"].contains(action) {
+                // Do not expose the companion bridge to about:, blob:, data:, or subframes.
+                guard message.webView === webView, let origin, let url = message.frameInfo.request.url,
+                    url.scheme == "http", url.path == "/" || url.path.isEmpty,
+                    let root = URL(string: origin), url.host == root.host, url.port == root.port
+                else { return }
+                handleChanAction(action, payload: payload)
+            } else {
+                handlePageAction(action, payload: payload)
+            }
             return
         }
         guard let what = message.body as? String else { return }
@@ -753,6 +845,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         {
             window.performDrag(with: event)
         }
+    }
+
+    private func handleChanAction(_ action: String, payload: [String: Any]) {
+        if action == "chanClose" { chanPanel?.close(); return }
+        guard let value = payload["snapshot"] as? [String: Any] else { return }
+        if action == "chanOpen", chanPanel == nil, let origin,
+            let page = URL(string: origin + "/recodeing-chan.html") {
+            chanPanel = ChanPanel(page: page) { [weak self] in
+                guard let self else { return }
+                self.chanPanel = nil
+                self.webView.evaluateJavaScript("globalThis.RecodeChan?.desktopClosed()")
+            }
+        }
+        chanPanel?.update(value)
     }
 
     private func handlePageAction(_ action: String, payload: [String: Any]) {
@@ -816,6 +922,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     // MARK: Page
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        chanPanel?.close()
         status.isHidden = true
         webView.isHidden = false
         window.makeFirstResponder(webView)

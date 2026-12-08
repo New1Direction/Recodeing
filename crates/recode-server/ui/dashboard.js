@@ -1355,6 +1355,7 @@ function resetStreaming() {
 function setStatus(label, description = "One local agent session") {
   // The wallpaper doubles as ambient status: it follows every status change.
   wallpaper?.setStatus(label);
+  globalThis.RecodeChan?.status(label);
   if (label === "Ready" && ui.state.textContent === "Working") wallpaper?.turnFinished();
   ui.state.textContent = label;
   ui["summary-state"].textContent = label;
@@ -3217,6 +3218,7 @@ function renderStoredOrLiveMessage(event) {
 
 function onEvent(event) {
   if (!event || typeof event !== "object") return;
+  globalThis.RecodeChan?.observe(event);
   renderReceipt(receiptTracker.observe(event));
   observeOrchestrationEvent(event);
   if (event.type === "dashboard") {
@@ -5309,6 +5311,40 @@ const themeControl = {
     return true;
   },
 };
+
+// Recodeing-chan is opt-in: no character assets or timer until the first click.
+let chanLoading = false;
+document.getElementById("chan-trigger")?.addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  if (chanLoading) return;
+  if (globalThis.RecodeChan) { globalThis.RecodeChan.open(ui.state.textContent); return; }
+  chanLoading = true;
+  button.disabled = true;
+  const style = document.createElement("link");
+  style.rel = "stylesheet";
+  style.href = new URL("./recodeing-chan.css", location.href).href;
+  const script = document.createElement("script");
+  script.src = new URL("./recodeing-chan.js", location.href).href;
+  function load(element) {
+    return new Promise((resolve, reject) => {
+      element.addEventListener("load", resolve, { once: true });
+      element.addEventListener("error", reject, { once: true });
+      document.head.append(element);
+    });
+  }
+  try {
+    await load(style);
+    await load(script);
+    globalThis.RecodeChan?.open(ui.state.textContent);
+  } catch {
+    style.remove();
+    script.remove();
+    button.title = "Companion could not load; click to retry";
+  } finally {
+    chanLoading = false;
+    button.disabled = false;
+  }
+});
 
 ui["theme-trigger"]?.addEventListener("click", (event) => {
   event.stopPropagation();
