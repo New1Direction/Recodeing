@@ -14,9 +14,9 @@
 
 <br/>
 
-[![The Recodeing Mac app cycling through live wallpapers and looks, plus the Bots, Pressings, and Files & Editor tabs.](docs/assets/demo.gif)](https://github.com/New1Direction/Recodeing/releases/download/v0.9.3/recodeing-demo.mp4)
+<img src="docs/assets/terminal-ui.png" alt="Recodeing's terminal UI in the Studio Black theme: the request to fix an off-by-one, the model's reasoning, a file read, a one-line patch shown as a diff, cargo test passing inside the sandbox, and the reply, above the prompt with the model, mode and gate on its border." width="100%">
 
-<sub>The Mac app showing 12 looks, 24 live wallpapers, Bots, Pressings, and Files & Editor. Click to watch the 25-second film.</sub>
+<sub>The terminal UI (<code>recode</code>) fixing an off-by-one, with <code>cargo test</code> run inside the sandbox. Theme: Studio Black.</sub>
 
 </div>
 
@@ -181,6 +181,14 @@ recode top
 ---
 
 ## A tour of the app
+
+<div align="center">
+
+[![The Recodeing Mac app cycling through live wallpapers and looks, plus the Bots, Pressings, and Files & Editor tabs.](docs/assets/demo.gif)](https://github.com/New1Direction/Recodeing/releases/download/v0.9.3/recodeing-demo.mp4)
+
+<sub>The Mac app showing 12 looks, 24 live wallpapers, Bots, Pressings, and Files & Editor. Click to watch the 25-second film.</sub>
+
+</div>
 
 The dashboard runs on `127.0.0.1` only. The Mac app shows the same interface in its own window, including **Swarms**, **Bots**, **Pressings**, **Files**, **History**, **Browser**, **RL Studio**, and **Climb**.
 

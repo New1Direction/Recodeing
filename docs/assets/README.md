@@ -2,6 +2,7 @@
 
 | File | Purpose |
 | --- | --- |
+| `terminal-ui.png` | Screenshot of the terminal UI (`recode`) in the Studio Black theme, recorded with VHS from the real binary (main after `v1.5.0`). The model is scripted (`--mock`) on a small Rust project; the file read, the patch and `cargo test` inside the booth ran for real. |
 | `orb-swarm-hero.png` | AI-generated conceptual artwork of a team around a shared workspace. |
 | `orb-workspace.png` | AI-generated conceptual artwork for the plain-English explainer. |
 | `live-dashboard.png` | Screenshot of the workspace dashboard with `Space Grotesk` typography, crystal orb controls, and a completed agent turn. |
