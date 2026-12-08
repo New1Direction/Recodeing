@@ -596,9 +596,15 @@ fn parse_edits(entries: &[Value], root: &Path) -> Result<Vec<Edit>, String> {
             EditKind::Update(replacements)
         };
         let requested = Path::new(path);
-        if requested.is_absolute() {
-            return Err("patch paths must be project-relative".into());
-        }
+        // An absolute path inside the project names the same file, as in the other file tools.
+        // `normalized_file_path` and `check_path` still refuse `..` and links out of it.
+        let requested = if requested.is_absolute() {
+            requested
+                .strip_prefix(root)
+                .map_err(|_| "patch paths must be inside the project")?
+        } else {
+            requested
+        };
         let relative = normalized_file_path(requested)?;
         let path = root.join(&relative);
         check_path(root, &path).map_err(|_| "a patch path cannot be used safely")?;
@@ -2586,6 +2592,41 @@ fn stale_review_error_message(candidates: &[Candidate]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn prepare_error(input: &Value, root: &Path) -> String {
+        match prepare(input, root) {
+            Ok(_) => panic!("expected {input} to be refused"),
+            Err(error) => error,
+        }
+    }
+
+    #[test]
+    fn an_absolute_path_inside_the_project_is_the_same_edit_as_its_relative_path() {
+        // read_file, write_file, move_file and delete_file take either; a model that read a file
+        // by its absolute path edits it the same way.
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::create_dir(root.join("src")).unwrap();
+        fs::write(root.join("src/a.rs"), "before").unwrap();
+        let edit =
+            |path: &str| json!({"edits":[{"path": path, "old_text":"before", "new_text":"after"}]});
+
+        let absolute = root.join("src/a.rs");
+        let by_absolute = prepare(&edit(absolute.to_str().unwrap()), &root).unwrap();
+        let by_relative = prepare(&edit("src/a.rs"), &root).unwrap();
+        assert_eq!(by_absolute.paths(), vec![absolute.clone()]);
+        assert_eq!(by_absolute.paths(), by_relative.paths());
+
+        let escape = format!("{}/../outside.rs", root.display());
+        for outside in ["/etc/hosts", escape.as_str()] {
+            let error = prepare_error(&edit(outside), &root);
+            assert!(!error.is_empty(), "{outside} must be refused");
+        }
+        assert_eq!(
+            prepare_error(&edit("/etc/hosts"), &root),
+            "patch paths must be inside the project"
+        );
+    }
 
     #[test]
     fn a_region_reads_the_same_as_the_numbered_lines_counted_from_the_top() {

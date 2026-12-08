@@ -10,7 +10,8 @@ Rules every tool keeps:
   may not express every constraint; a bad input produces an error rather than a panic.
 - File, command and external calls report what they will touch (`CallFacts`) before the gate rules
   on them. Questions and previously selected skill snapshots do not open new files or grant permissions.
-- Path rules vary by tool. For example, multi-file edits require project-relative paths.
+- File tools take a path relative to the project, or an absolute path inside it. Paths that leave
+  the project, through `..` or a link, are refused.
 - Results are text the model reads, plus a `Display` for the screen and small `data` for the tape.
 - Text that came from outside (file contents, command output, web pages) is returned as is and is
   never interpreted as instructions. Tool descriptions say so where it applies.
