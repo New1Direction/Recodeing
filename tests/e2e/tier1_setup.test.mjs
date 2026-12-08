@@ -41,7 +41,7 @@ async function startSetup(sandbox) {
 
 /** Picks Gemini in the setup menu and waits for the key prompt. */
 async function openGeminiKeyPrompt(pty) {
-  const menu = await pty.waitFor('Select 1-4', { timeoutMs: 15_000 });
+  const menu = await pty.waitFor('Select 1-5', { timeoutMs: 15_000 });
   pty.write('3');
   pty.sendKeys('Enter');
   return pty.waitFor(/Paste GEMINI_API_KEY[^:\n]*: /, { fromIndex: menu.index });
