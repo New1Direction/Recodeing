@@ -366,3 +366,92 @@ fn control_characters_in_the_model_name_are_not_drawn() {
     let state = AppState::new(status, vec!["notice".into()]);
     assert!(no_cell_holds_an_escape(&render(&state, 100, 30)));
 }
+
+/// The default theme's (prism) shaded-block colour.
+const PRISM_CARD: Color = Color::Rgb(0x1d, 0x1d, 0x26);
+
+fn rows_containing(terminal: &Terminal<TestBackend>, needle: &str) -> Vec<u16> {
+    let height = terminal.backend().buffer().area.height;
+    (0..height)
+        .filter(|y| row(terminal, *y).contains(needle))
+        .collect()
+}
+
+#[test]
+fn a_user_message_is_a_shaded_block_with_the_prompt_mark() {
+    let mut state = AppState::new(default_status(), Vec::new());
+    state.submit_text("hello".into());
+    let terminal = render(&state, 100, 30);
+    let rows = rows_containing(&terminal, "❯ hello");
+    assert_eq!(rows.len(), 1, "{}", buffer_text(&terminal));
+    let buf = terminal.backend().buffer();
+    assert_eq!(buf[(2, rows[0])].bg, PRISM_CARD);
+    assert_eq!(buf[(98, rows[0])].bg, PRISM_CARD);
+}
+
+#[test]
+fn a_long_user_message_is_shaded_on_every_wrapped_row() {
+    let mut state = AppState::new(default_status(), Vec::new());
+    state.submit_text("word ".repeat(40).trim().to_owned());
+    let terminal = render(&state, 60, 30);
+    let rows = rows_containing(&terminal, "word");
+    assert!(rows.len() > 1, "{}", buffer_text(&terminal));
+    let buf = terminal.backend().buffer();
+    for y in rows {
+        assert_eq!(buf[(2, y)].bg, PRISM_CARD, "row {y}");
+        assert_eq!(buf[(56, y)].bg, PRISM_CARD, "row {y}");
+    }
+}
+
+#[test]
+fn notices_and_tools_use_marks_not_bracket_labels() {
+    let mut state = AppState::new(default_status(), Vec::new());
+    state.submit_text("go".into());
+    let call = ToolCall {
+        id: "c1".into(),
+        name: "read_file".into(),
+        input: json!({"path": "src/a.rs"}),
+    };
+    state.on_tool_started(&call);
+    let output = ToolOutput {
+        parts: vec![Part::text("12 lines")],
+        is_error: false,
+        display: None,
+        data: serde_json::Value::Null,
+    };
+    state.on_tool_finished(&call, &output, 3);
+    state.push_notice("checkpoint saved", false);
+    let text = buffer_text(&render(&state, 100, 30));
+    assert!(!text.contains("[notice]"), "{text}");
+    assert!(!text.contains("[tool"), "{text}");
+    assert!(text.contains("● read_file"), "{text}");
+    assert!(text.contains("· checkpoint saved"), "{text}");
+}
+
+#[test]
+fn a_reply_is_drawn_with_light_markdown() {
+    let mut state = AppState::new(default_status(), Vec::new());
+    state.submit_text("plan?".into());
+    state.on_text_delta("## Plan\nThe **first** step");
+    let text = buffer_text(&render(&state, 100, 30));
+    assert!(text.contains("Plan"), "{text}");
+    assert!(!text.contains("## Plan"), "{text}");
+    assert!(text.contains("The first step"), "{text}");
+}
+
+#[test]
+fn the_transcript_has_no_box() {
+    let mut state = AppState::new(default_status(), Vec::new());
+    state.submit_text("hello".into());
+    state.on_text_delta("hi there");
+    let terminal = render(&state, 100, 30);
+    assert!(!buffer_text(&terminal).contains("Transcript"));
+    assert_eq!(cells_with(&terminal, "╭").len(), 1);
+}
+
+#[test]
+fn control_characters_in_a_reply_are_not_drawn() {
+    let mut state = AppState::new(default_status(), Vec::new());
+    state.on_text_delta("a\u{1b}[2Jb");
+    assert!(no_cell_holds_an_escape(&render(&state, 100, 30)));
+}

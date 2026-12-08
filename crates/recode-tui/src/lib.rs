@@ -3,12 +3,14 @@
 pub mod bridge;
 mod chrome;
 pub mod headless;
+mod markdown;
 pub mod monitor;
 mod palette;
 pub mod render;
 pub mod runtime;
 pub mod sanitize;
 pub mod state;
+mod transcript;
 
 pub use runtime::{TuiError, run};
 

@@ -3,7 +3,8 @@
 use crate::chrome::{draw_activity, draw_hints, draw_prompt, draw_top_line, draw_welcome};
 use crate::palette::Palette;
 use crate::sanitize::{redact_and_sanitize, sanitize_terminal_text};
-use crate::state::{AppState, EntryKind, PaneFocus, ToolStatus};
+use crate::state::{AppState, PaneFocus};
+use crate::transcript::draw_transcript;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -11,8 +12,6 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
 use recode_core::checklist::{Checklist, ChecklistStatus};
 use recode_core::theme::parse_hex_rgb;
-use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone, Debug)]
 pub(crate) struct ChecklistDisplayRow {
@@ -215,7 +214,7 @@ pub fn draw(frame: &mut Frame<'_>, state: &AppState) {
         draw_checklist_pane(frame, &geom, state);
     }
     if state.has_conversation() {
-        draw_transcript(frame, geom.transcript, state, compact);
+        draw_transcript(frame, geom.transcript, state, &p);
     } else {
         draw_welcome(frame, geom.transcript, state, &p);
     }
@@ -442,186 +441,6 @@ fn draw_checklist_pane(frame: &mut Frame<'_>, geom: &LayoutGeometry, state: &App
             },
         );
     }
-}
-
-fn build_transcript_lines(state: &AppState) -> Vec<Line<'static>> {
-    let c = &state.theme.colors;
-    let accent = theme_color(&c.accent, Color::Cyan);
-    let secondary = theme_color(&c.secondary, Color::Magenta);
-    let muted = theme_color(&c.muted, Color::DarkGray);
-    let danger = theme_color(&c.danger, Color::Red);
-    let text_fg = theme_color(&c.text, Color::Reset);
-
-    let mut lines = Vec::new();
-    for entry in &state.entries {
-        match &entry.kind {
-            EntryKind::User => {
-                let mut iter = entry.text.lines();
-                if let Some(first) = iter.next() {
-                    lines.push(Line::from(vec![
-                        Span::styled(
-                            "You: ",
-                            Style::default().fg(accent).add_modifier(Modifier::BOLD),
-                        ),
-                        Span::styled(first.to_owned(), Style::default().fg(text_fg)),
-                    ]));
-                }
-                for cont in iter {
-                    lines.push(Line::from(Span::styled(
-                        format!("     {cont}"),
-                        Style::default().fg(text_fg),
-                    )));
-                }
-            }
-            EntryKind::Thinking => {
-                if !state.status.show_thinking {
-                    continue;
-                }
-                for (i, part) in entry.text.split('\n').enumerate() {
-                    let prefix = if i == 0 { "[thinking] " } else { "           " };
-                    lines.push(Line::from(Span::styled(
-                        format!("{prefix}{part}"),
-                        Style::default().fg(muted).add_modifier(Modifier::ITALIC),
-                    )));
-                }
-            }
-            EntryKind::Assistant => {
-                for part in entry.text.split('\n') {
-                    lines.push(Line::from(Span::styled(
-                        part.to_owned(),
-                        Style::default().fg(text_fg),
-                    )));
-                }
-            }
-            EntryKind::ToolCall {
-                name,
-                status,
-                detail,
-                diff,
-            } => {
-                let (label, color) = match status {
-                    ToolStatus::Running => ("running", secondary),
-                    ToolStatus::Done => ("ok", accent),
-                    ToolStatus::Error => ("error", danger),
-                };
-                let mut spans = vec![Span::styled(
-                    format!("[tool {name} ({label})]"),
-                    Style::default().fg(color).add_modifier(Modifier::BOLD),
-                )];
-                if let Some(d) = detail {
-                    spans.push(Span::raw(format!(" {d}")));
-                }
-                lines.push(Line::from(spans));
-                if !entry.text.is_empty() {
-                    lines.push(Line::from(Span::styled(
-                        format!("  {}", entry.text),
-                        Style::default().fg(muted),
-                    )));
-                }
-                if let Some(diff_view) = diff {
-                    lines.push(Line::from(Span::styled(
-                        format!(
-                            "  diff {} (+{}/-{})",
-                            diff_view.path, diff_view.added, diff_view.removed
-                        ),
-                        Style::default().fg(secondary),
-                    )));
-                    for dline in &diff_view.lines {
-                        let style = if dline.starts_with('+') && !dline.starts_with("+++") {
-                            Style::default().fg(accent)
-                        } else if dline.starts_with('-') && !dline.starts_with("---") {
-                            Style::default().fg(danger)
-                        } else if dline.starts_with("@@") {
-                            Style::default().fg(secondary)
-                        } else {
-                            Style::default().fg(muted)
-                        };
-                        lines.push(Line::from(Span::styled(format!("  {dline}"), style)));
-                    }
-                }
-            }
-            EntryKind::Notice { is_error } => {
-                let color = if *is_error { danger } else { secondary };
-                for part in entry.text.split('\n') {
-                    lines.push(Line::from(Span::styled(
-                        format!("[notice] {part}"),
-                        Style::default().fg(color),
-                    )));
-                }
-            }
-        }
-    }
-    lines
-}
-
-fn wrap_lines(lines: Vec<Line<'static>>, width: u16) -> Vec<Line<'static>> {
-    let max_w = usize::from(width.max(1));
-    let mut out = Vec::new();
-    for line in lines {
-        if line.spans.is_empty() {
-            out.push(Line::default());
-            continue;
-        }
-        let mut cur_spans: Vec<Span<'static>> = Vec::new();
-        let mut cur_w = 0usize;
-
-        for span in line.spans {
-            let style = span.style;
-            let mut seg = String::new();
-            for grapheme in span.content.graphemes(true) {
-                let gw = grapheme.width();
-                if cur_w > 0 && cur_w + gw > max_w {
-                    if !seg.is_empty() {
-                        cur_spans.push(Span::styled(std::mem::take(&mut seg), style));
-                    }
-                    out.push(Line::from(std::mem::take(&mut cur_spans)));
-                    cur_w = 0;
-                }
-                seg.push_str(grapheme);
-                cur_w += gw;
-            }
-            if !seg.is_empty() {
-                cur_spans.push(Span::styled(seg, style));
-            }
-        }
-        out.push(Line::from(cur_spans));
-    }
-    if out.is_empty() {
-        out.push(Line::default());
-    }
-    out
-}
-
-fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &AppState, compact: bool) {
-    if area.width == 0 || area.height == 0 {
-        return;
-    }
-    let border_fg = theme_color(&state.theme.colors.border, Color::Gray);
-    let inner = if compact {
-        area
-    } else {
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(border_fg))
-            .title("Transcript");
-        let inner = block.inner(area);
-        frame.render_widget(block, area);
-        inner
-    };
-    if inner.width == 0 || inner.height == 0 {
-        return;
-    }
-    let lines = build_transcript_lines(state);
-
-    let wrapped = wrap_lines(lines, inner.width);
-    let total_lines = wrapped.len();
-    let paragraph = Paragraph::new(wrapped);
-    let max_scroll = total_lines.saturating_sub(usize::from(inner.height));
-    let scroll_y = max_scroll
-        .saturating_sub(usize::from(state.scroll_from_bottom))
-        .min(usize::from(u16::MAX)) as u16;
-    frame.render_widget(paragraph.scroll((scroll_y, 0)), inner);
 }
 
 fn draw_modal(
