@@ -10,7 +10,7 @@
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue?style=flat-square)](LICENSE-MIT)
 [![V2 Evals](https://img.shields.io/badge/V2%20Evals-1%2C521%20Trials-blueviolet?style=flat-square)](RESULTS_V2.md)
 
-[Install](#install) · [What's New in v1.4](#whats-new-in-v14) · [SOTA Orchestration](#sota-orchestration-opus-55--gemini-4-neon) · [Providers](#providers--subscriptions) · [Quickstart](#quickstart) · [Tour](#a-tour-of-the-app) · [Swarms](#swarms) · [Benchmarks](#benchmarks) · [Docs](#documentation)
+[Install](#install) · [What's New in v1.5](#whats-new-in-v15) · [SOTA Orchestration](#sota-orchestration-opus-55--gemini-4-neon) · [Providers](#providers--subscriptions) · [Quickstart](#quickstart) · [Tour](#a-tour-of-the-app) · [Swarms](#swarms) · [Benchmarks](#benchmarks) · [Docs](#documentation)
 
 <br/>
 
@@ -22,17 +22,17 @@
 
 ---
 
-## What's New in v1.4
+## What's New in v1.5
 
-Recodeing **`v1.5.0`** brings together a local-first agent runtime, **1-click cross-model SOTA orchestration (Opus 5.5 + Gemini 4 Neon)**, all three major subscription bridges (**Claude plan**, **Gemini plan**, and **ChatGPT plan**), **Interactive Multi-Agent Swarms**, automatic **`Second Ear` diff audits**, and OS-sandboxed tool execution across Mac, Linux, TUI, and browser. See [CHANGELOG.md](CHANGELOG.md) and [the v1.0 baseline release notes](docs/V1_RELEASE.md).
+Recodeing **`v1.5.0`** brings together a local-first agent runtime, **1-click cross-model SOTA orchestration (Opus 5.5 + Gemini 4 Neon)**, all three major subscription bridges (**Claude plan**, **Gemini plan**, and **ChatGPT plan**), **Interactive Multi-Agent Swarms**, automatic **`Second Ear` diff audits**, and OS-sandboxed tool execution across Mac, Linux, TUI, and browser. New in `v1.5.0`: a redesigned terminal UI with the near-black **Studio Black** theme, and booth network access (`--booth-network deny|loopback|allow`) and extra writable folders (`booth.writable`) that now reach the sandbox. See [CHANGELOG.md](CHANGELOG.md) and [the v1.0 baseline release notes](docs/V1_RELEASE.md).
 
 | Area | What you get |
 | --- | --- |
 | **SOTA Orchestration** | 1-click **Opus 5.5 + Gemini 4 Neon** and **Gemini 4 Neon + Opus 5.5** from the composer (`Smart ▾` popover or Model switcher), `--pair opus+neon\|neon+opus`, Plan → **`Execute on <partner>`** handoffs, and automatic **`Second Ear`** diff reviews ([orchestration flow](#sota-orchestration-opus-55--gemini-4-neon)). |
 | **Models & Subscriptions** | Connect existing subscriptions with zero API keys (**Claude plan `claude-agent`**, **Gemini plan `gemini-agent`**, **ChatGPT plan `chatgpt`**) or API keys / local servers (Anthropic, OpenAI, Gemini, OpenRouter, Ollama, LM Studio). |
 | **Interactive Swarms** | Run `/swarm <goal>` (or open **Swarms**) for cross-provider Coordinator + worker teams with a live `@mention` board, isolated Git worktrees, live `--partial-messages` streaming, **Verify & Merge** checks, visual Captures, and an animated Flow & Mentions Graph ([Swarm guide](docs/SWARM_GUIDE.md)). |
-| **Skills, Sandbox & Receipts** | 7 on-demand portable `.agents/skills/*/SKILL.md` engineering skills, OS Seatbelt / Linux confinement (`--booth required`), `--gate dev`, `--no-push`, `--verify-before-done`, and verified per-turn receipts. |
-| **Surfaces Everywhere** | Native Mac app (**Recodeing.app**), terminal UI (**`recode`**), loopback browser dashboard (`recode dashboard`), zero-install [Browser OS](https://new1direction.github.io/Recodeing/app/), ACP editor integration (`recode acp`), and VS Code & Neovim launchers. |
+| **Skills, Sandbox & Receipts** | 7 on-demand portable `.agents/skills/*/SKILL.md` engineering skills, OS Seatbelt / Linux confinement (`--booth required`, with network off unless you pass `--booth-network`), `--gate dev`, `--no-push`, `--verify-before-done`, and verified per-turn receipts. |
+| **Surfaces Everywhere** | Native Mac app (**Recodeing.app**), terminal UI (**`recode`**, redesigned in v1.5), loopback browser dashboard (`recode dashboard`), zero-install [Browser OS](https://new1direction.github.io/Recodeing/app/), ACP editor integration (`recode acp`), and VS Code & Neovim launchers. |
 | **Memory, Vault & Telemetry** | Local Markdown memory (`/recall`), **Trace Vault** redacted `.zip` dataset exports (`/vault`), `recode top` spend/cache telemetry, Bots, Pressings, 12 Looks, 24 live wallpapers, and SHA-256 verified `recode update`. |
 
 <details>
@@ -339,7 +339,7 @@ You can also browse the [hosted Fumadocs site](https://new1direction.github.io/R
 ## Safety and limits
 
 - **Permissions matter.** The command line starts in `ask` mode with commands in the sandbox: it asks before changes and commands, and a one-shot run that cannot ask refuses them and ends with an error naming the flag to pass. Pass `--gate workspace` to work inside the project without asking, `--gate free --booth off` to act without questions or the sandbox, as before v0.9.0, or `--full-auto` for sandboxed autonomy. `gate.mode` and `booth.mode` in your own settings file set your default. The dashboard starts at `Guarded · Ask`.
-- **What the sandbox covers.** The booth limits writes and network, not reads, and the project and temp folders stay writable. `--gate dev` and `--full-auto` also refuse reads of known credential folders (`.ssh`, `.aws`, `.env*`, and others). MCP servers are not confined.
+- **What the sandbox covers.** The booth limits writes and network, not reads. The project and temp folders stay writable, plus any folders you list in `booth.writable`. Commands have no network unless you pass `--booth-network loopback` (macOS only) or `allow`; see [the reference](docs/REFERENCE.md). `--gate dev` and `--full-auto` also refuse reads of known credential folders (`.ssh`, `.aws`, `.env*`, and others). MCP servers are not confined.
 - **Redaction is a second line, not a guarantee.** Known API keys, tokens, emails, IPs, and home paths are scrubbed before anything is stored, searched, written to memory, or exported. A secret in a format it doesn't know can get through.
 - **Checks don't replace review.** Receipts and `--verify-before-done` run real syntax, build, and test checks. Read the diff or inspect worker branches before you merge or ship.
 - **Pressings are local.** Links open only on this Mac for now. The gallery runs pages in a sandboxed frame; see [Pressings limits](docs/PRESSINGS.md#limits).
