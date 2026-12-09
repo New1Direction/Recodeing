@@ -2,7 +2,7 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
-## [Unreleased]
+## [1.5.5] - 2026-12-09
 
 ### Unplugged mode
 - **`recode --unplugged` leaves the decisions to the model and keeps every limit.** The model gets a prompt of about 250 words that describes the runtime and sets no rules, `execute_command` as its only built-in tool, and one meter line after each step: step, context size, tokens with the cached share, cost against the spend ceiling, and elapsed time. Effort is no longer lowered after routine steps, a turn may make up to 400 requests, and the context is bounced only as a last resort at 95% of the window. The booth, the gate, the spend ceiling, redaction and the append-only take are unchanged. The idea comes from Microsoft's Freehand, which has no sandbox. See [UNPLUGGED.md](docs/UNPLUGGED.md).
