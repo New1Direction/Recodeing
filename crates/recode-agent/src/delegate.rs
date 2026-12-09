@@ -574,7 +574,10 @@ impl Agent {
             cancel: cancel.cloned(),
             ..Default::default()
         });
-        let first = Box::pin(swarm::run_role(&mut helper, None, prompt)).await?;
+        let (first, _) = Box::pin(swarm::run_helper_turn(&mut helper, prompt)).await?;
+        if first.text.trim().is_empty() {
+            return Ok(Err(citations::Unverified::empty()));
+        }
         let bad = citations::check_report(&first.text, &files).await?;
         if bad.is_empty() {
             return Ok(Ok(first));
@@ -586,12 +589,17 @@ impl Agent {
             }));
         }
         // Sent back once, in the same conversation; the corrected report replaces the first.
-        let again = Box::pin(swarm::run_role(
+        let (again, _) = Box::pin(swarm::run_helper_turn(
             &mut helper,
-            None,
             citations::correction(&bad),
         ))
         .await?;
+        if again.text.trim().is_empty() {
+            return Ok(Err(citations::Unverified {
+                reason: citations::Reason::EmptyCorrection,
+                bad,
+            }));
+        }
         let still = citations::check_report(&again.text, &files).await?;
         if !still.is_empty() {
             return Ok(Err(citations::Unverified {
@@ -716,14 +724,17 @@ impl Agent {
                     });
                     h
                 };
-                let (rep, reqs) =
-                    Box::pin(swarm::run_role_measured(&mut helper, None, prompt)).await?;
+                let (rep, reqs) = Box::pin(swarm::run_helper_turn(&mut helper, prompt)).await?;
                 if !use_escalation {
                     cached_helper = Some(helper);
                 }
                 (rep, reqs, model_used)
             };
             total_requests.merge(&reqs);
+            // An empty summary fails the call; checking or retrying it would not change that.
+            if report.text.trim().is_empty() {
+                return Ok((report, total_requests, None, worker_runtime));
+            }
 
             let Some(verify_cfg) = &self.delegate_verification else {
                 return Ok((report, total_requests, None, worker_runtime));
@@ -826,6 +837,10 @@ impl Agent {
                 )));
             }
         };
+        if report.text.trim().is_empty() {
+            cleanup(temp).await?;
+            return empty_summaries(&[]);
+        }
         if cancel.is_some_and(CancellationToken::is_cancelled) {
             cleanup(temp).await?;
             return Err(AgentError::Stop(
@@ -1015,6 +1030,19 @@ impl Agent {
             return Err(AgentError::Stop(
                 "the turn was interrupted after editable helpers ran; no helper was retried".into(),
             ));
+        }
+        let empty: Vec<String> = outcomes
+            .iter()
+            .filter(|(_, result)| {
+                result
+                    .as_ref()
+                    .is_ok_and(|(report, ..)| report.text.trim().is_empty())
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        if !empty.is_empty() {
+            cleanup(temp).await?;
+            return empty_summaries(&empty);
         }
         let ids: Vec<_> = outcomes.iter().map(|(id, _)| id.clone()).collect();
         let compared = tokio::task::spawn_blocking(move || {
@@ -1285,7 +1313,15 @@ impl Agent {
         };
         output.data = json!({"parallel":true, "helpers":statuses, "failed":failed});
         if every_one_failed {
-            output.data["code"] = json!(citations::BAD_CITATIONS);
+            // One code for the call: the helpers' own when they share it.
+            let first = statuses.first().map(|status| status["code"].clone());
+            let shared = statuses
+                .iter()
+                .all(|status| Some(&status["code"]) == first.as_ref());
+            output.data["code"] = match first {
+                Some(code) if shared => code,
+                _ => json!("helpers_failed"),
+            };
         }
         crate::require_clean(&output.data)?;
         Ok(output)
@@ -1315,13 +1351,34 @@ fn batch_row(
             let error = citations::failure(&format!("{} helper", kind.name()), &unverified);
             Ok((
                 json!({"id":id, "kind":kind.name(), "status":"failed",
-                    "code":citations::BAD_CITATIONS, "error":clean_text(&error)?,
+                    "code":unverified.code(), "error":clean_text(&error)?,
                     "citations":citations::as_json(&unverified.bad)}),
                 json!({"id":id, "kind":kind.name(), "status":"failed",
-                    "code":citations::BAD_CITATIONS}),
+                    "code":unverified.code()}),
             ))
         }
     }
+}
+
+/// The failed call when editable helpers sent empty summaries: `ids` names them in a batch, and
+/// is empty for a single helper. No proposal is returned, since a batch's proposals are compared
+/// with each other; the parent's turn goes on.
+fn empty_summaries(ids: &[String]) -> Result<ToolOutput, AgentError> {
+    let text = if ids.is_empty() {
+        "the editable helper sent an empty report, so no proposal was returned".to_string()
+    } else {
+        let named = ids
+            .iter()
+            .map(|id| format!("`{id}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "editable helpers {named} sent an empty report, so no proposal of the batch was returned"
+        )
+    };
+    let data = json!({"code": citations::EMPTY_REPORT, "helpers": ids});
+    crate::require_clean(&data)?;
+    Ok(ToolOutput::error(clean_text(&text)?).with_data(data))
 }
 
 /// An external CLI helper's report, checked like a native helper's. It keeps no conversation,
@@ -1336,6 +1393,9 @@ async fn run_cli_helper(
     let first = crate::cli_worker::run_cli_worker(cli_cfg, copy, prompt, true, cancel)
         .await
         .map_err(AgentError::Stop)?;
+    if first.trim().is_empty() {
+        return Ok(Err(citations::Unverified::empty()));
+    }
     let bad = citations::check_report(&first, files).await?;
     let text = if bad.is_empty() {
         first

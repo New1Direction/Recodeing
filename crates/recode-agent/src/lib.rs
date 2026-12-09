@@ -4655,6 +4655,9 @@ impl Agent {
                 )));
             }
         };
+        if final_text.trim().is_empty() {
+            return citations::failed_call("search helper", &citations::Unverified::empty());
+        }
         let files = citations::Files {
             root: self.root.clone(),
             scope: scope_dir,
@@ -4698,12 +4701,7 @@ impl Agent {
             SEARCH_SUBAGENT_MAX_OUTPUT_BYTES,
             Some("[conclusion truncated at 8 KiB]"),
         )?;
-        let text = if out.text.is_empty() {
-            "No conclusion returned by search_subagent.".to_string()
-        } else {
-            out.text
-        };
-        Ok(ToolOutput::ok(text).with_data(serde_json::json!({
+        Ok(ToolOutput::ok(out.text).with_data(serde_json::json!({
             "steps_budget": max_steps,
             "truncated": out.omitted_bytes > 0,
             "stopped_at_step_limit": hit_limit,

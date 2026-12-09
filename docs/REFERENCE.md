@@ -1571,6 +1571,12 @@ answer in hand returns it this way too, with `stopped_at_step_limit` set in the 
 Read-only helpers (alone, in a batch, or an external CLI) and editable helpers' summaries are cut
 at 16 KiB, and the call's data says how many bytes were left out.
 
+An empty report, first or corrected, fails that helper's call with code `empty_report`, for every
+kind of helper, and the parent's turn goes on. In a read-only batch it marks that helper's row
+`failed` and the others are returned. In an editable batch the whole call fails, naming the
+helpers with an empty summary, since the batch's proposals are compared with each other. An
+editable helper with an empty summary is not checked or retried.
+
 **Limits:** Redaction knows common key shapes, not every secret. The limit counts bytes after
 redaction. Cut text is dropped, not kept anywhere.
 
@@ -1590,10 +1596,9 @@ The call fails with code `bad_citations` and the list, and the parent's turn goe
 | --- | --- |
 | The corrected report still has bad citations | the helper's report still cites lines that do not exist |
 | The first report used every request | it had no requests left to correct them |
-| The search helper or a CLI helper sends an empty corrected report | sent an empty report |
+| The corrected report is empty (code `empty_report`) | sent an empty report |
 
-An empty corrected report from a native read-only helper stops the turn, as an empty first report
-always has. In a batch (`delegate_investigations`), a helper whose report fails this check gets a
+In a batch (`delegate_investigations`), a helper whose report fails this check gets a
 `failed` row with code `bad_citations` and the list, and the other helpers' reports are returned.
 The batch call is an error, with code `bad_citations`, only when every helper's report failed. An external CLI helper keeps no conversation, so it is
 run once more with its task, its first report and the list.

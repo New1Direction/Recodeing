@@ -36,6 +36,9 @@ use std::sync::Arc;
 /// The code a call that failed this check carries.
 pub(crate) const BAD_CITATIONS: &str = "bad_citations";
 
+/// The code a call carries when the helper's report, first or corrected, was empty.
+pub(crate) const EMPTY_REPORT: &str = "empty_report";
+
 /// The most bad citations a message lists; the rest are counted.
 const MAX_LISTED: usize = 20;
 
@@ -80,6 +83,8 @@ pub(crate) struct BadCitation {
 /// Why a helper's report was not returned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Reason {
+    /// The helper's first report was empty.
+    EmptyReport,
     /// The corrected report still has bad citations.
     StillBad,
     /// The corrected report was empty.
@@ -88,11 +93,29 @@ pub(crate) enum Reason {
     NoRequestsLeft,
 }
 
-/// A report that was not returned, and its bad citations.
+/// A report that was not returned, and its bad citations, if any.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Unverified {
     pub(crate) reason: Reason,
     pub(crate) bad: Vec<BadCitation>,
+}
+
+impl Unverified {
+    /// A first report that was empty.
+    pub(crate) fn empty() -> Self {
+        Self {
+            reason: Reason::EmptyReport,
+            bad: Vec::new(),
+        }
+    }
+
+    /// The code the failed call carries.
+    pub(crate) fn code(&self) -> &'static str {
+        match self.reason {
+            Reason::EmptyReport | Reason::EmptyCorrection => EMPTY_REPORT,
+            Reason::StillBad | Reason::NoRequestsLeft => BAD_CITATIONS,
+        }
+    }
 }
 
 /// One `path:start` or `path:start-end` found in a report.
@@ -380,7 +403,7 @@ pub(crate) fn as_json(bad: &[BadCitation]) -> Value {
 
 /// The failed call when `helper`'s report was not returned.
 pub(crate) fn failed_call(helper: &str, unverified: &Unverified) -> Result<ToolOutput, AgentError> {
-    let data = json!({"code": BAD_CITATIONS, "citations": as_json(&unverified.bad)});
+    let data = json!({"code": unverified.code(), "citations": as_json(&unverified.bad)});
     crate::require_clean(&data)?;
     Ok(ToolOutput::error(crate::clean_text(&failure(helper, unverified))?).with_data(data))
 }
@@ -404,6 +427,9 @@ pub(crate) fn rerun_prompt(task: &str, report: &str, bad: &[BadCitation]) -> Str
 /// The error when `helper`'s report was not returned.
 pub(crate) fn failure(helper: &str, unverified: &Unverified) -> String {
     let opening = match unverified.reason {
+        Reason::EmptyReport => {
+            format!("the {helper} sent an empty report, so no report was returned")
+        }
         Reason::StillBad => format!(
             "the {helper}'s report still cites lines that do not exist after one correction, so it was not returned"
         ),
@@ -414,6 +440,9 @@ pub(crate) fn failure(helper: &str, unverified: &Unverified) -> String {
             "the {helper}'s report cites lines that do not exist and it had no requests left to correct them, so it was not returned"
         ),
     };
+    if unverified.bad.is_empty() {
+        return opening;
+    }
     format!("{opening}:\n{}", listed(&unverified.bad))
 }
 

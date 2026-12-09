@@ -411,7 +411,31 @@ impl RoleRequests {
     }
 }
 
+/// Run a swarm role's turn. An empty final report is an error: a swarm cannot go on without it.
 pub(crate) async fn run_role_measured(
+    agent: &mut Agent,
+    take: Option<TakeId>,
+    prompt: String,
+) -> Result<(RoleReport, RoleRequests), AgentError> {
+    let (report, requests) = run_turn_measured(agent, take, prompt).await?;
+    if report.text.trim().is_empty() {
+        return Err(AgentError::Session(
+            "the role returned an empty final report".into(),
+        ));
+    }
+    Ok((report, requests))
+}
+
+/// Run a helper's turn. Its report comes back even when empty: the helper tools fail that call
+/// on their own, without stopping the parent's turn.
+pub(crate) async fn run_helper_turn(
+    agent: &mut Agent,
+    prompt: String,
+) -> Result<(RoleReport, RoleRequests), AgentError> {
+    run_turn_measured(agent, None, prompt).await
+}
+
+async fn run_turn_measured(
     agent: &mut Agent,
     take: Option<TakeId>,
     prompt: String,
@@ -488,11 +512,6 @@ pub(crate) async fn run_role_measured(
         .last()
         .map(|message| message.text())
         .unwrap_or_default();
-    if text.trim().is_empty() {
-        return Err(AgentError::Session(
-            "the role returned an empty final report".into(),
-        ));
-    }
     Ok((
         RoleReport {
             text,

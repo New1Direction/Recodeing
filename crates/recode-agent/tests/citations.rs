@@ -371,7 +371,10 @@ async fn an_empty_corrected_report_fails_the_search_call() {
     let results = lead_turn(&mut agent, "Find target_entry").await;
 
     assert_eq!(helper.request_count(), 2);
-    let text = failed_with_bad_citations(&results);
+    assert_eq!(results.len(), 1);
+    assert!(results[0].is_error);
+    assert_eq!(results[0].data["code"], "empty_report");
+    let text = results[0].text();
     assert!(text.contains("sent an empty report"), "{text}");
     assert!(text.contains("`src/engine.rs:9`"), "{text}");
 }
@@ -472,33 +475,6 @@ async fn an_address_and_port_is_not_sent_back_as_a_citation() {
 
     assert_eq!(helper.request_count(), 1);
     assert!(!results[0].is_error, "{}", results[0].text());
-}
-
-/// An empty report already stops a read-only helper's call and the turn; a corrected one does too.
-#[tokio::test]
-async fn an_empty_corrected_report_stops_the_read_only_helper_like_an_empty_first_report() {
-    let (_temp, root, home) = project();
-    let lead = helper_lead();
-    let helper = Arc::new(MockProvider::with_steps(
-        "mock",
-        vec![
-            MockStep::text("The status is in status.txt:5."),
-            MockStep::text(""),
-        ],
-    ));
-    let mut agent = Agent::new(lead.clone(), "lead-model", &root, &home).unwrap();
-    agent.set_budget(budget(8));
-    agent.enable_readonly_delegation(dirs(&home));
-    agent.set_delegate_backend(helper.clone(), "helper-model");
-
-    let error = agent
-        .turn("Look into the status", |_| {})
-        .await
-        .unwrap_err();
-
-    assert_eq!(helper.request_count(), 2);
-    assert!(error.to_string().contains("did not finish"), "{error}");
-    assert_eq!(lead.request_count(), 1);
 }
 
 #[tokio::test]
