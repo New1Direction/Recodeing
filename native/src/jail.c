@@ -3,7 +3,7 @@
  *
  *   rcn_jail_wrap  turns a request into the launcher command line
  *                      self_exe __jail --mode ro|rw --net deny|loopback|allow
- *                               [--rw ROOT]... [--ro PROTECTED]... -- argv...
+ *                               [--rw ROOT]... [--ro PROTECTED]... [--hide UNREADABLE]... -- argv...
  *   rcn_jail_main  runs in that re-executed, single-threaded process: it reads the options back,
  *                  confines itself through the per-OS back end, then execs the command.
  *
@@ -68,6 +68,7 @@ void rcn_strlist_free(rcn_strlist *list) {
 static void plan_free(rcn_jail_plan *plan) {
   rcn_strlist_free(&plan->roots);
   rcn_strlist_free(&plan->guarded);
+  rcn_strlist_free(&plan->hidden);
 }
 
 /* ---- paths ------------------------------------------------------------------------------- */
@@ -243,6 +244,7 @@ static rcn_status encode(const char *self_exe, const rcn_jail_plan *plan, const 
             add_pair(out, "--net", choice_word(NETWORKS, COUNT(NETWORKS), plan->network)) != 0;
   for (size_t i = 0; !bad && i < plan->roots.len; i++) bad = add_pair(out, "--rw", plan->roots.items[i]) != 0;
   for (size_t i = 0; !bad && i < plan->guarded.len; i++) bad = add_pair(out, "--ro", plan->guarded.items[i]) != 0;
+  for (size_t i = 0; !bad && i < plan->hidden.len; i++) bad = add_pair(out, "--hide", plan->hidden.items[i]) != 0;
   bad = bad || rcn_strlist_add(out, "--") != 0;
   for (size_t i = 0; !bad && argv[i] != NULL; i++) bad = rcn_strlist_add(out, argv[i]) != 0;
   return bad ? RCN_E_NOMEM : RCN_OK;
@@ -268,6 +270,9 @@ static rcn_status plan_from_opts(const rcn_jail_opts *opts, rcn_jail_plan *plan)
   for (const char *const *p = known.protected_paths; status == RCN_OK && p != NULL && *p != NULL; p++) {
     status = plan_add(&plan->guarded, *p, 0);
   }
+  for (const char *const *p = known.unreadable_paths; status == RCN_OK && p != NULL && *p != NULL; p++) {
+    status = plan_add(&plan->hidden, *p, 0);
+  }
   return status;
 }
 
@@ -279,6 +284,7 @@ static rcn_status check_enforceable(const rcn_jail_plan *plan) {
   if (!caps.fs_confine) return RCN_E_UNSUPPORTED;
   if (plan->network == RCN_NET_DENY && !caps.net_deny) return RCN_E_UNSUPPORTED;
   if (plan->network == RCN_NET_LOOPBACK && !caps.net_loopback) return RCN_E_UNSUPPORTED;
+  if (plan->hidden.len > 0 && !caps.hide_reads) return RCN_E_UNSUPPORTED;
   return rcn_jail_os_check(plan);
 }
 
@@ -328,6 +334,8 @@ static int launcher_option(rcn_jail_plan *plan, const char *name, const char *va
     status = plan_add(&plan->roots, value, 1);
   } else if (strcmp(name, "--ro") == 0) {
     status = plan_add(&plan->guarded, value, 0);
+  } else if (strcmp(name, "--hide") == 0) {
+    status = plan_add(&plan->hidden, value, 0);
   } else {
     snprintf(why, cap, "unknown option %s", name);
     return -1;
@@ -419,6 +427,7 @@ void rcn_jail_os_probe(rcn_jail_caps *caps) {
   caps->fs_confine = 0;
   caps->net_deny = 0;
   caps->net_loopback = 0;
+  caps->hide_reads = 0;
   snprintf(caps->mechanism, sizeof caps->mechanism, "none");
   snprintf(caps->detail, sizeof caps->detail, "no sandbox mechanism is implemented for this operating system");
 }

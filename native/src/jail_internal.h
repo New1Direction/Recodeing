@@ -28,6 +28,7 @@ typedef struct rcn_jail_plan {
   int32_t network;     /* RCN_NET_* */
   rcn_strlist roots;   /* writable roots; a back end ignores them under RCN_JAIL_READ_ONLY */
   rcn_strlist guarded; /* protected paths; the tail of one may not exist yet */
+  rcn_strlist hidden;  /* unreadable paths; the tail of one may not exist yet */
 } rcn_jail_plan;
 
 /* 1 when `path` is `dir` itself or lies beneath it. Both are resolved absolute paths. */

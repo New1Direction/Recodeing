@@ -303,6 +303,7 @@ static struct {
   int32_t network;
   const char *const *roots;
   const char *const *guards;
+  const char *const *hidden;
 } g_jail;
 
 #define CMD(...) ((const char *const[]){__VA_ARGS__, NULL})
@@ -449,7 +450,8 @@ static int in_jail_silently(const char *cwd, const char *const *cmd) {
                         .mode = g_jail.mode,
                         .network = g_jail.network,
                         .writable_roots = g_jail.roots,
-                        .protected_paths = g_jail.guards};
+                        .protected_paths = g_jail.guards,
+                        .unreadable_paths = g_jail.hidden};
   char **argv = NULL;
   rcn_status status = rcn_jail_wrap(g_self, &opts, cmd, &argv);
   if (status != RCN_OK) {
@@ -478,6 +480,7 @@ static void use_jail(int32_t mode, int32_t network, const char *const *roots, co
   g_jail.network = network;
   g_jail.roots = roots;
   g_jail.guards = guards;
+  g_jail.hidden = NULL;
 }
 
 static int exists(const char *path) {
@@ -592,16 +595,17 @@ static void test_probe(void) {
   CHECK(memchr(caps.mechanism, '\0', sizeof caps.mechanism) != NULL);
   CHECK(memchr(caps.detail, '\0', sizeof caps.detail) != NULL);
   CHECK(caps.detail[0] != '\0' && strchr(caps.detail, '\n') == NULL);
-  CHECK_EQ_INT(caps.reserved, 0);
   CHECK(caps.fs_confine == 0 || caps.fs_confine == 1);
 #if defined(__APPLE__)
   CHECK_EQ_STR(caps.mechanism, caps.fs_confine ? "seatbelt" : "none");
   CHECK_EQ_INT(caps.net_deny, caps.fs_confine);
   CHECK_EQ_INT(caps.net_loopback, caps.fs_confine);
+  CHECK_EQ_INT(caps.hide_reads, caps.fs_confine);
 #elif defined(__linux__)
   CHECK((strstr(caps.mechanism, "landlock") != NULL) == (caps.fs_confine == 1));
   CHECK((strstr(caps.mechanism, "seccomp") != NULL) == (caps.net_deny == 1));
   CHECK_EQ_INT(caps.net_loopback, 0);
+  CHECK_EQ_INT(caps.hide_reads, 0);
 #endif
   fprintf(stderr, "     probe: %s: %s\n", caps.mechanism, caps.detail);
 }
@@ -959,6 +963,63 @@ static void test_protected_paths(void) {
   CHECK_EQ_INT(in_jail(HELPER("write", at("root/.git/description"))), WORKED);
   CHECK_EQ_INT(in_jail(HELPER("write", at("root/free.txt"))), WORKED);
   CHECK_EQ_INT(in_jail(HELPER("read", at("root/.git/hooks/pre-commit"))), WORKED);
+}
+
+/* Unreadable paths: credential stores a command may not read. Each one is also guarded like a
+ * protected path, so a command that may write around it cannot move it somewhere readable. */
+static void test_unreadable_paths(void) {
+  char vault[PATH_MAX], secret[PATH_MAX], absent[PATH_MAX];
+  CHECK_EQ_INT(mkdir(at("root/vault"), 0755), 0);
+  put_file(at("root/vault/key.txt"), "key\n");
+  put_file(at("outside/secret.txt"), "secret\n");
+  /* The first one is spelled through a symlink: it must hide the real directory. */
+  const char *const *hidden =
+      CMD(pin(vault, "link/vault"), pin(secret, "outside/secret.txt"), pin(absent, "root/absent-store"));
+  rcn_jail_opts opts = {.struct_size = sizeof opts,
+                        .mode = RCN_JAIL_WORKSPACE_WRITE,
+                        .network = g_net,
+                        .writable_roots = roots_plain(),
+                        .unreadable_paths = hidden};
+#ifdef __linux__
+  /* Landlock grants reads by place and cannot take one back, so the request must be refused. */
+  CHECK_EQ_INT(wrap_status(&opts), RCN_E_UNSUPPORTED);
+#else
+  CHECK_EQ_INT(wrap_status(&opts), RCN_OK);
+  use_jail(RCN_JAIL_WORKSPACE_WRITE, g_net, roots_plain(), NULL);
+  g_jail.hidden = hidden;
+
+  /* Not readable by any name: directly, through the symlinked root, or as the directory. */
+  CHECK_EQ_INT(in_jail(HELPER("read", at("root/vault/key.txt"))), REFUSED);
+  CHECK_EQ_INT(in_jail(HELPER("read", at("link/vault/key.txt"))), REFUSED);
+  CHECK_EQ_INT(in_jail(HELPER("read", at("outside/secret.txt"))), REFUSED);
+  CHECK(in_jail(CMD("/bin/ls", at("root/vault"))) != 0);
+  CHECK(in_jail(CMD("/bin/cat", at("root/vault/key.txt"))) != 0);
+  CHECK(strstr(g_out.text, "Operation not permitted") != NULL && strstr(g_out.text, "key\n") == NULL);
+
+  /* Not movable or linkable to a readable place, even inside a writable root. */
+  CHECK_EQ_INT(in_jail(HELPER("rename", at("root/vault"), at("root/open"))), REFUSED);
+  CHECK_EQ_INT(in_jail(HELPER("rename", at("root/vault/key.txt"), at("root/key.txt"))), REFUSED);
+  CHECK_EQ_INT(in_jail(HELPER("link", at("root/vault/key.txt"), at("root/alias.txt"))), REFUSED);
+  CHECK_EQ_INT(in_jail(HELPER("write", at("root/vault/key.txt"))), REFUSED);
+  CHECK(file_is(at("root/vault/key.txt"), "key\n"));
+  CHECK(!exists(at("root/open")) && !exists(at("root/key.txt")) && !exists(at("root/alias.txt")));
+
+  /* One that does not exist cannot be made, even in a writable root, so nothing can be planted
+   * there for a later read. */
+  CHECK_EQ_INT(in_jail(HELPER("write", at("root/absent-store"))), REFUSED);
+  CHECK_EQ_INT(in_jail(HELPER("mkdir", at("root/absent-store"))), REFUSED);
+  CHECK_EQ_INT(in_jail(HELPER("rename", at("root/evil.txt"), at("root/absent-store"))), REFUSED);
+  CHECK(!exists(at("root/absent-store")));
+
+  /* Everything else reads as before. */
+  CHECK_EQ_INT(in_jail(HELPER("read", at("root/file.txt"))), WORKED);
+  CHECK_EQ_INT(in_jail(HELPER("read", at("outside/victim.txt"))), WORKED);
+  CHECK_EQ_INT(in_jail(HELPER("read", "/etc/hosts")), WORKED);
+  CHECK_EQ_INT(in_jail(HELPER("write", at("root/free.txt"))), WORKED);
+#endif
+  CHECK_EQ_INT(unlink(at("root/vault/key.txt")), 0);
+  CHECK_EQ_INT(rmdir(at("root/vault")), 0);
+  CHECK_EQ_INT(unlink(at("outside/secret.txt")), 0);
 }
 
 /* A root whose name is full of profile syntax is still just a root. */
@@ -1683,6 +1744,7 @@ int main(int argc, char **argv) {
     RUN(test_read_only_mode);
     RUN(test_protected_paths);
     RUN(test_guards_resist_tricks);
+    RUN(test_unreadable_paths);
     RUN(test_odd_path);
     RUN(test_wrap_edge_inputs);
     RUN(test_many_paths);

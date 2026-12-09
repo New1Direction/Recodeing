@@ -296,11 +296,14 @@ void rcn_jail_os_probe(rcn_jail_caps *caps) {
   caps->fs_confine = landlock;
   caps->net_deny = seccomp;
   caps->net_loopback = 0;
+  /* Landlock grants reads by place, beneath a directory, and has no way to take one back. */
+  caps->hide_reads = 0;
   snprintf(caps->mechanism, sizeof caps->mechanism, "%s",
            landlock && seccomp ? "landlock+seccomp" : landlock ? "landlock" : seccomp ? "seccomp" : "none");
   if (landlock) {
     snprintf(caps->detail, sizeof caps->detail,
-             "Landlock ABI %ld%s, seccomp %s; no loopback-only network, no protected paths inside writable areas", abi,
+             "Landlock ABI %ld%s, seccomp %s; no loopback-only network, no protected paths inside writable areas, "
+             "no unreadable paths", abi,
              abi < 3 ? " (truncate not confined before ABI 3)" : "", seccomp ? "yes" : "no");
   } else {
     snprintf(caps->detail, sizeof caps->detail, "Landlock unavailable (%s), seccomp %s", strerror(landlock_errno),
@@ -310,6 +313,7 @@ void rcn_jail_os_probe(rcn_jail_caps *caps) {
 
 rcn_status rcn_jail_os_check(const rcn_jail_plan *plan) {
   /* An early answer for the caller. The launcher checks again, with the command's TMPDIR. */
+  if (plan->hidden.len > 0) return RCN_E_UNSUPPORTED;
   rcn_strlist temps = {0};
   rcn_status status = RCN_OK;
   if (collect_temp_dirs(&temps, 0) != 0) {
@@ -324,6 +328,10 @@ rcn_status rcn_jail_os_check(const rcn_jail_plan *plan) {
 int rcn_jail_os_apply(const rcn_jail_plan *plan, char *why, size_t why_cap) {
   if (plan->network == RCN_NET_LOOPBACK) {
     snprintf(why, why_cap, "a loopback-only network cannot be enforced on Linux");
+    return -1;
+  }
+  if (plan->hidden.len > 0) {
+    snprintf(why, why_cap, "Landlock cannot keep a path unreadable");
     return -1;
   }
   rcn_strlist temps = {0};

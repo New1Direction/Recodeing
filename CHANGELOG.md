@@ -2,6 +2,13 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [Unreleased]
+
+### Credential stores unreadable to commands
+- **The macOS sandbox now hides your credential stores:** with `gate.deny_secret_reads` (on with `--full-auto` and `--gate dev`), a command in the booth can no longer read, change or move `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.config/gcloud`, `~/.docker/config.json`, `~/.config/gh`, `~/.config/glab-cli`, `~/.git-credentials`, `~/.netrc`, `~/.pypirc`, `~/.cargo/credentials` and `credentials.toml`, `~/.gem/credentials`, `~/.dockercfg`, and Recodeing's saved keys (`secrets.json`, `chatgpt-auth.json`). Before, only Recodeing's file tools and commands that named those files were refused, so a short script could read a key and put it in the conversation. Commands still read `~/.gitconfig`, `~/.npmrc` and a project's `.env` and key files, which git, npm and test suites need; cargo, git, npm and docker were checked inside the booth with these stores hidden. Linux's sandbox cannot hide a path, so there nothing changes, and `recode --doctor` says so.
+- **The refusal says why:** a command refused a read of one of those stores is told it holds credentials, instead of being told where it may write.
+- **Recodeing's own settings and data folders are guarded in every run:** the agent built its gate without them, so the `product_settings` guard covered only a project's `.recode/settings.json`, not your settings file or the data folder with your saved keys.
+
 ## [1.5.2] - 2026-12-08
 
 ### Local models that work, or say why not

@@ -16,9 +16,9 @@ pub use engine::{
 #[cfg(unix)]
 pub use process::{
     DirectoryEntry, DirectoryEntryKind, JailCapabilities, JailPolicy, NativeError, ProcessOptions,
-    ProcessResult, clone_or_copy_file, file_has_acls, file_has_visible_xattrs, jail_main,
-    list_directory, list_directory_prefix, mount_overlayfs, open_child_directory, open_directory,
-    open_regular_beneath, probe_jail, reflink_file, register_staged_mount, run, run_cancellable,
-    sha256, unmount_overlayfs, unregister_staged_mount, wrap_jail, wrap_jail_with_policy,
-    wrap_jail_with_protected,
+    ProcessResult, can_hide_reads, clone_or_copy_file, file_has_acls, file_has_visible_xattrs,
+    jail_main, list_directory, list_directory_prefix, mount_overlayfs, open_child_directory,
+    open_directory, open_regular_beneath, probe_jail, reflink_file, register_staged_mount, run,
+    run_cancellable, sha256, unmount_overlayfs, unregister_staged_mount, wrap_jail,
+    wrap_jail_with_policy, wrap_jail_with_protected,
 };

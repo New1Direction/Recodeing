@@ -119,6 +119,59 @@ fn jail_wrapper_rejects_a_protected_path_with_an_embedded_nul() {
     ));
 }
 #[test]
+fn jail_wrapper_hides_paths_only_where_the_host_can() {
+    use recode_core::config::BoothNetwork;
+    use recode_ffi::{JailPolicy, NativeError, wrap_jail_with_policy};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    let dir = tempfile::tempdir().unwrap();
+    let secret = dir.path().join("secret");
+    let args = vec![
+        OsString::from("/bin/sh"),
+        OsString::from("-c"),
+        OsString::from("true"),
+    ];
+    let policy = |unreadable: &[PathBuf]| -> Result<Vec<OsString>, NativeError> {
+        let policy = JailPolicy {
+            root: dir.path(),
+            writable: &[],
+            protected: &[],
+            unreadable,
+            network: BoothNetwork::Deny,
+        };
+        wrap_jail_with_policy(Path::new("/bin/sh"), &policy, &args)
+    };
+
+    let nul = PathBuf::from(OsString::from_vec(b"bad\0path".to_vec()));
+    assert!(matches!(
+        policy(&[nul]),
+        Err(NativeError::Invalid("unreadable path"))
+    ));
+
+    let caps = recode_ffi::probe_jail().unwrap();
+    assert_eq!(recode_ffi::can_hide_reads(), caps.hide_reads);
+    if !caps.fs_confine {
+        return;
+    }
+    let wrapped = policy(std::slice::from_ref(&secret));
+    if cfg!(target_os = "macos") {
+        let wrapped = wrapped.unwrap();
+        let at = wrapped.iter().position(|arg| arg == "--hide").unwrap();
+        assert_eq!(
+            wrapped[at + 1],
+            fs::canonicalize(dir.path()).unwrap().join("secret")
+        );
+    } else {
+        // Landlock cannot keep a path unreadable, so the request is refused, never ignored.
+        assert!(
+            matches!(wrapped, Err(NativeError::Native { status: -4, .. })),
+            "{wrapped:?}"
+        );
+    }
+}
+
+#[test]
 fn sandbox_probe_returns_host_capabilities() {
     let caps = recode_ffi::probe_jail().unwrap();
     assert!(!caps.mechanism.is_empty());

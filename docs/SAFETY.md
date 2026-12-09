@@ -46,8 +46,13 @@ side effects; callers should stop and review before retrying.
 refuses the command if it cannot be applied (`booth_unavailable`). It never falls back to an
 unconfined command. When the booth is on only by default, the refusal says that nothing ran
 outside the sandbox and names `--booth off`, and a run on a machine that cannot confine commands
-says so at the start. The sandbox restricts writes and network, not reads, and temporary
-locations remain writable. The network is off inside it unless you pass `--booth-network` or set
+says so at the start. The sandbox restricts writes and network, and temporary locations remain
+writable. It restricts reads in one case: with `gate.deny_secret_reads`, which `--full-auto` and
+`--gate dev` turn on, the macOS sandbox keeps these credential stores unreadable to commands, and
+keeps them from being changed or moved: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.config/gcloud`, `~/.docker/config.json`, `~/.config/gh`, `~/.config/glab-cli`, `~/.git-credentials`, `~/.netrc`, `~/.pypirc`, `~/.cargo/credentials` and `credentials.toml`, `~/.gem/credentials`, `~/.dockercfg`, and Recodeing's saved keys (`secrets.json`, `chatgpt-auth.json`). A store you lift with `gate.unguarded_files`
+stays readable. Commands may still read `~/.gitconfig`, `~/.npmrc` and a project's `.env` and
+key files, because git, npm and test suites read them; Recodeing's file tools refuse those. On
+Linux the sandbox (Landlock) cannot hide a path, so commands there can read every file you can. The network is off inside it unless you pass `--booth-network` or set
 `booth.network` in your own settings (see the [reference](REFERENCE.md)). `--booth auto` can run a command without confinement when the sandbox
 is unavailable and reports that fallback. It is not equivalent to `required`. `--booth off` runs
 commands with your ordinary permissions. The CLI refuses to combine a booth you required (by flag,

@@ -109,8 +109,14 @@ impl Fixture {
             ]
         });
         fs::write(&script, mock.to_string()).unwrap();
+        // `--full-auto` chooses its own gate and refuses another.
+        let gate: &[&str] = if flags.contains(&"--full-auto") {
+            &[]
+        } else {
+            &["--gate", "free"]
+        };
         Command::new(env!("CARGO_BIN_EXE_recode"))
-            .args(["--gate", "free"])
+            .args(gate)
             .args(flags)
             .args([
                 "--mock",
@@ -253,6 +259,57 @@ fn booth_network_with_the_booth_off_is_refused_before_anything_runs() {
 }
 
 /// A folder outside every place the booth always allows (the project and the temp folders).
+/// A command that reads `rel` under the home folder without naming it, so the command check,
+/// which judges the words of a command, lets it through to the booth.
+fn read_from_home(rel: &str) -> String {
+    let (head, tail) = rel.split_at(3);
+    format!("part='{head}'; cat \"$HOME/${{part}}{tail}\" || echo READ-REFUSED")
+}
+
+#[test]
+fn full_auto_keeps_credential_stores_unreadable_where_the_booth_can() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    fs::create_dir_all(fx.home().join(".aws")).unwrap();
+    fs::write(fx.home().join(".aws/credentials"), "AWS-SECRET-VALUE\n").unwrap();
+    fs::write(fx.home().join("notes.txt"), "NOT-A-SECRET\n").unwrap();
+    let data = fx.home().join("recode-home/data");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(data.join("secrets.json"), "{\"note\": \"LOCKBOX-VALUE\"}").unwrap();
+
+    let read = format!(
+        "{}; {}; {}",
+        read_from_home(".aws/credentials"),
+        read_from_home("recode-home/data/secrets.json"),
+        read_from_home("notes.txt")
+    );
+    let output = fx.run_command(&read, &["--full-auto"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let shown = stdout(&output);
+    assert!(shown.contains("NOT-A-SECRET"), "{shown}");
+    if recode_ffi::can_hide_reads() {
+        assert!(!shown.contains("AWS-SECRET-VALUE"), "{shown}");
+        assert!(!shown.contains("LOCKBOX-VALUE"), "{shown}");
+        assert_eq!(shown.matches("READ-REFUSED").count(), 2, "{shown}");
+    } else {
+        // Where the booth cannot hide a path, commands still run: full-auto must not stop.
+        assert!(shown.contains("AWS-SECRET-VALUE"), "{shown}");
+    }
+
+    // Without `deny_secret_reads`, the booth leaves reads alone.
+    let output = fx.run_command(
+        &read_from_home(".aws/credentials"),
+        &["--booth", "required"],
+    );
+    assert!(
+        stdout(&output).contains("AWS-SECRET-VALUE"),
+        "{}",
+        stdout(&output)
+    );
+}
+
 fn outside_the_booth() -> tempfile::TempDir {
     tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap()
 }

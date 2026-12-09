@@ -40,6 +40,7 @@ use crate::error::GateError;
 use crate::paths::NormalPath;
 use globset::{Glob, GlobBuilder, GlobMatcher, GlobSet, GlobSetBuilder};
 use recode_core::config::GateSettings;
+use recode_core::names::{CHATGPT_AUTH_FILE, SECRETS_FILE};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -254,7 +255,38 @@ pub struct GuardedSet {
     extra_set: GlobSet,
     unguarded_sources: Vec<String>,
     unguarded_set: GlobSet,
+    /// Where the credential stores of [`COMMAND_UNREADABLE_IN_HOME`] and
+    /// [`COMMAND_UNREADABLE_IN_DATA`] would be, for the categories that are on.
+    command_unreadable: Vec<PathBuf>,
 }
+
+/// Credential stores in the home folder that a confined command may not read when
+/// `gate.deny_secret_reads` is set, with the category that guards each. Only stores that no build
+/// or test reads are listed: git, npm and test suites read `~/.gitconfig`, `~/.npmrc`, and the
+/// `.env` and key files of a project, so commands may still read those. The file tools and the
+/// command check refuse them all the same.
+const COMMAND_UNREADABLE_IN_HOME: &[(&str, &str)] = &[
+    ("ssh", ".ssh"),
+    ("gnupg", ".gnupg"),
+    ("cloud_credentials", ".aws"),
+    ("cloud_credentials", ".azure"),
+    ("cloud_credentials", ".kube"),
+    ("cloud_credentials", ".config/gcloud"),
+    ("cloud_credentials", ".docker/config.json"),
+    ("git_hosting", ".config/gh"),
+    ("git_hosting", ".config/glab-cli"),
+    ("git_hosting", ".git-credentials"),
+    ("net_credentials", ".netrc"),
+    ("net_credentials", ".pypirc"),
+    ("net_credentials", ".cargo/credentials"),
+    ("net_credentials", ".cargo/credentials.toml"),
+    ("net_credentials", ".gem/credentials"),
+    ("net_credentials", ".dockercfg"),
+];
+
+/// Files in the product's data directory that hold credentials: saved API keys and the ChatGPT
+/// plan sign-in. Guarded as `product_settings`.
+const COMMAND_UNREADABLE_IN_DATA: &[&str] = &[SECRETS_FILE, CHATGPT_AUTH_FILE];
 
 /// Built-in guarded categories that store credentials, private keys, or secrets and are
 /// blocked from reads as well as writes when `gate.deny_secret_reads` is enabled.
@@ -343,6 +375,19 @@ impl GuardedSet {
                 pattern: "gate.unguarded_files".to_string(),
                 reason: error.to_string(),
             })?;
+        let on = |category: &str| !disabled.contains(&category);
+        let in_home = COMMAND_UNREADABLE_IN_HOME
+            .iter()
+            .filter(|(category, _)| on(category))
+            .flat_map(|(_, rel)| dirs.home.iter().map(move |home| home.join(rel)));
+        let in_data = COMMAND_UNREADABLE_IN_DATA
+            .iter()
+            .filter(|_| on("product_settings"))
+            .flat_map(|name| dirs.data.iter().map(move |data| data.join(name)));
+        let command_unreadable = in_home
+            .chain(in_data)
+            .filter(|path| !unguarded_set.is_match(path))
+            .collect();
 
         Ok(GuardedSet {
             categories,
@@ -351,7 +396,25 @@ impl GuardedSet {
             extra_set,
             unguarded_sources,
             unguarded_set,
+            command_unreadable,
         })
+    }
+
+    /// The credential stores a confined command may not read when `gate.deny_secret_reads` is
+    /// set, as real paths: those of [`COMMAND_UNREADABLE_IN_HOME`] and
+    /// [`COMMAND_UNREADABLE_IN_DATA`] that exist now, leaving out what `gate.unguarded_files`
+    /// lifts. A missing path holds no secret, and a dangling link is left out because no rule
+    /// written now could cover where it will point.
+    pub fn command_unreadable(&self) -> Vec<PathBuf> {
+        let mut paths: Vec<PathBuf> = Vec::new();
+        for candidate in &self.command_unreadable {
+            if let Ok(real) = std::fs::canonicalize(candidate)
+                && !paths.contains(&real)
+            {
+                paths.push(real);
+            }
+        }
+        paths
     }
 
     /// The first reason `path` may not be written, if there is one. Both forms of the path are
@@ -800,6 +863,73 @@ mod tests {
         assert!(folded.check(&at("/w/app/.Env.Example")).is_none());
         let exact = set(&GateSettings::default());
         assert!(exact.check(&at("/w/app/.ENV")).is_none());
+    }
+
+    #[test]
+    fn commands_may_not_read_credential_stores_that_exist_and_whose_category_is_on() {
+        use std::fs;
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let data = temp.path().join("data");
+        for dir in [".ssh", ".aws", ".config/gh", ".kube"] {
+            fs::create_dir_all(home.join(dir)).unwrap();
+        }
+        fs::create_dir_all(&data).unwrap();
+        for file in [
+            ".ssh/id_ed25519",
+            ".aws/credentials",
+            ".gitconfig",
+            ".npmrc",
+        ] {
+            fs::write(home.join(file), "x").unwrap();
+        }
+        fs::write(data.join(recode_core::names::SECRETS_FILE), "{}").unwrap();
+        fs::write(data.join("recode.db"), "").unwrap();
+        // A dangling link holds no secret, and the booth could not pin it.
+        std::os::unix::fs::symlink(temp.path().join("nowhere"), home.join(".netrc")).unwrap();
+        let dirs = GuardDirs {
+            home: vec![home.clone()],
+            data: vec![data.clone()],
+            ..GuardDirs::default()
+        };
+        let real = |path: PathBuf| fs::canonicalize(path).unwrap();
+
+        let all = GuardedSet::new(&GateSettings::default(), &dirs, false).unwrap();
+        let hidden = all.command_unreadable();
+        for store in [".ssh", ".aws", ".config/gh", ".kube"] {
+            assert!(
+                hidden.contains(&real(home.join(store))),
+                "{store}: {hidden:?}"
+            );
+        }
+        assert!(hidden.contains(&real(data.join(recode_core::names::SECRETS_FILE))));
+        // Read by git, npm and builds, or not a credential store: commands still read these.
+        for kept in [
+            home.join(".gitconfig"),
+            home.join(".npmrc"),
+            home.join(".netrc"),
+            data.join("recode.db"),
+            home.join(".azure"),
+        ] {
+            assert!(
+                !hidden
+                    .iter()
+                    .any(|path| path.ends_with(kept.file_name().unwrap())),
+                "{kept:?}"
+            );
+        }
+
+        let settings = GateSettings {
+            unguarded_files: vec!["ssh".into()],
+            ..GateSettings::default()
+        };
+        let without_ssh = GuardedSet::new(&settings, &dirs, false).unwrap();
+        let hidden = without_ssh.command_unreadable();
+        assert!(
+            !hidden.contains(&real(home.join(".ssh"))),
+            "switched off: {hidden:?}"
+        );
+        assert!(hidden.contains(&real(home.join(".aws"))));
     }
 
     #[test]

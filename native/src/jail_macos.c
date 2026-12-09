@@ -227,21 +227,28 @@ static int collect_temp_dirs(rcn_strlist *temps) {
 
 /* Returns SB_OK, SB_NOMEM, or SB_TOO_BIG when the plan does not fit in one profile. */
 static int build_profile(seatbelt *sb, const rcn_jail_plan *plan, const rcn_strlist *temps) {
-  /* A protected path costs two filters at the least. Saying no here spares a hostile list the
-   * work of having its parents collected first. */
-  if (plan->guarded.len > SB_MAX_PATH_FILTERS / 2) return SB_TOO_BIG;
+  /* A protected path costs two filters at the least, an unreadable one three. Saying no here
+   * spares a hostile list the work of having its parents collected first. */
+  if (plan->guarded.len + plan->hidden.len > SB_MAX_PATH_FILTERS / 3) return SB_TOO_BIG;
   rcn_strlist areas = {0};   /* everywhere the command may write */
-  rcn_strlist parents = {0}; /* every directory above a protected path */
+  rcn_strlist pinned = {0};  /* protected and unreadable paths: neither may change or move */
+  rcn_strlist parents = {0}; /* every directory above one of them */
   int bad = (plan->mode == RCN_JAIL_WORKSPACE_WRITE && add_all(&areas, &plan->roots) != 0) ||
-            add_all(&areas, temps) != 0;
-  for (size_t i = 0; !bad && i < plan->guarded.len; i++) bad = add_parents(&parents, plan->guarded.items[i]) != 0;
+            add_all(&areas, temps) != 0 || add_all(&pinned, &plan->guarded) != 0 ||
+            add_all(&pinned, &plan->hidden) != 0;
+  for (size_t i = 0; !bad && i < pinned.len; i++) bad = add_parents(&parents, pinned.items[i]) != 0;
   if (!bad) {
     sb_emit(sb, PROFILE_BASE);
     sb_emit_rule(sb, "(allow file-write*", "subpath", &areas);
     emit_network(sb, plan->network, &areas);
-    emit_guards(sb, &plan->guarded, &parents); /* last: later rules win */
+    /* Last, because later rules win: over the writable areas, and over "(allow file-read*)". An
+     * unreadable path is pinned as well, or a command that may write around it could move it
+     * to a readable name. */
+    emit_guards(sb, &pinned, &parents);
+    sb_emit_rule(sb, "(deny file-read*", "subpath", &plan->hidden);
   }
   rcn_strlist_free(&areas);
+  rcn_strlist_free(&pinned);
   rcn_strlist_free(&parents);
   if (bad || sb->failed) return SB_NOMEM;
   return sb->too_big ? SB_TOO_BIG : SB_OK;
@@ -292,7 +299,9 @@ static int enter_sandbox(const seatbelt *sb, char *why, size_t why_cap) {
 }
 
 void rcn_jail_os_probe(rcn_jail_caps *caps) {
-  const char *detail = "Seatbelt: writes confined to roots and temp; network off, or outbound to this machine only";
+  const char *detail =
+      "Seatbelt: writes confined to roots and temp; network off, or outbound to this machine only; "
+      "credential stores can be kept unreadable";
   int usable = 0;
   if (sandbox_init_with_parameters == NULL) {
     detail = "Seatbelt: this macOS has no sandbox_init_with_parameters, so no profile can be applied";
@@ -304,6 +313,7 @@ void rcn_jail_os_probe(rcn_jail_caps *caps) {
   caps->fs_confine = usable;
   caps->net_deny = usable;
   caps->net_loopback = usable;
+  caps->hide_reads = usable;
   snprintf(caps->mechanism, sizeof caps->mechanism, "%s", usable ? "seatbelt" : "none");
   snprintf(caps->detail, sizeof caps->detail, "%s", detail);
 }
@@ -335,7 +345,7 @@ int rcn_jail_os_apply(const rcn_jail_plan *plan, char *why, size_t why_cap) {
   if (built == SB_NOMEM) {
     snprintf(why, why_cap, "out of memory while building the Seatbelt profile");
   } else if (built == SB_TOO_BIG) {
-    snprintf(why, why_cap, "the roots and protected paths are too many or too long for one Seatbelt profile");
+    snprintf(why, why_cap, "the roots, protected and unreadable paths are too many or too long for one Seatbelt profile");
   } else {
     rc = enter_sandbox(&sb, why, why_cap);
   }

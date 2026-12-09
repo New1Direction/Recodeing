@@ -69,6 +69,7 @@ struct JailOpts {
     network: i32,
     writable_roots: *const *const c_char,
     protected_paths: *const *const c_char,
+    unreadable_paths: *const *const c_char,
 }
 
 #[repr(C)]
@@ -76,7 +77,7 @@ struct NativeJailCaps {
     fs_confine: i32,
     net_deny: i32,
     net_loopback: i32,
-    reserved: i32,
+    hide_reads: i32,
     mechanism: [c_char; 64],
     detail: [c_char; 192],
 }
@@ -245,6 +246,8 @@ pub struct JailCapabilities {
     pub fs_confine: bool,
     pub net_deny: bool,
     pub net_loopback: bool,
+    /// Reads of chosen paths can be refused ([`JailPolicy::unreadable`]).
+    pub hide_reads: bool,
     pub mechanism: String,
     pub detail: String,
 }
@@ -255,7 +258,7 @@ pub fn probe_jail() -> Result<JailCapabilities, NativeError> {
         fs_confine: 0,
         net_deny: 0,
         net_loopback: 0,
-        reserved: 0,
+        hide_reads: 0,
         mechanism: [0; 64],
         detail: [0; 192],
     };
@@ -273,9 +276,17 @@ pub fn probe_jail() -> Result<JailCapabilities, NativeError> {
         fs_confine: caps.fs_confine == 1,
         net_deny: caps.net_deny == 1,
         net_loopback: caps.net_loopback == 1,
+        hide_reads: caps.hide_reads == 1,
         mechanism: text(&caps.mechanism),
         detail: text(&caps.detail),
     })
+}
+
+/// Whether this host's booth can keep chosen paths unreadable ([`JailPolicy::unreadable`]):
+/// Seatbelt can, Landlock cannot. Probed once.
+pub fn can_hide_reads() -> bool {
+    static HIDES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *HIDES.get_or_init(|| probe_jail().is_ok_and(|caps| caps.hide_reads))
 }
 
 /// Check the extended-attribute names visible on an open regular file.
@@ -640,6 +651,7 @@ pub fn wrap_jail_with_protected(
         root,
         writable: &[],
         protected,
+        unreadable: &[],
         network: BoothNetwork::Deny,
     };
     wrap_jail_with_policy(exe, &policy, argv)
@@ -654,6 +666,9 @@ pub struct JailPolicy<'a> {
     pub writable: &'a [PathBuf],
     /// Paths inside the root that stay read-only.
     pub protected: &'a [PathBuf],
+    /// Paths the command may not read, such as credential stores; each is also kept from being
+    /// changed or moved. Only where [`can_hide_reads`]: elsewhere a non-empty list is refused.
+    pub unreadable: &'a [PathBuf],
     /// What the command may reach over the network.
     pub network: BoothNetwork,
 }
@@ -694,6 +709,12 @@ pub fn wrap_jail_with_policy(
         .map(|path| c_string(path.as_os_str(), "protected path"))
         .collect::<Result<Vec<_>, _>>()?;
     let protected_ptrs = pointers(&protected_strings);
+    let unreadable_strings = policy
+        .unreadable
+        .iter()
+        .map(|path| c_string(path.as_os_str(), "unreadable path"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let unreadable_ptrs = pointers(&unreadable_strings);
     let args = c_strings(argv, "argument")?;
     let args_ptrs = pointers(&args);
     let opts = JailOpts {
@@ -705,6 +726,11 @@ pub fn wrap_jail_with_policy(
             ptr::null()
         } else {
             protected_ptrs.as_ptr()
+        },
+        unreadable_paths: if unreadable_strings.is_empty() {
+            ptr::null()
+        } else {
+            unreadable_ptrs.as_ptr()
         },
     };
     let mut raw = ptr::null_mut();

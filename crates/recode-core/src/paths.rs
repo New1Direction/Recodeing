@@ -11,7 +11,7 @@
 
 use crate::error::CoreError;
 use crate::ids::TakeId;
-use crate::names::{PROJECT_DIR, SETTINGS_FILE, USER_DIR};
+use crate::names::{CHATGPT_AUTH_FILE, PROJECT_DIR, SECRETS_FILE, SETTINGS_FILE, USER_DIR};
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
@@ -70,13 +70,13 @@ impl Dirs {
 
     /// Named secrets (the lockbox). Mode `0600`.
     pub fn secrets_file(&self) -> PathBuf {
-        self.data.join("secrets.json")
+        self.data.join(SECRETS_FILE)
     }
 
     /// The ChatGPT plan sign-in: host id, issued client id and tokens. Mode `0600`. It sits next
     /// to the lockbox, outside every project.
     pub fn chatgpt_auth_file(&self) -> PathBuf {
-        self.data.join("chatgpt-auth.json")
+        self.data.join(CHATGPT_AUTH_FILE)
     }
 
     /// Non-secret Claude plan (`claude-agent`) connection state and cached model metadata.

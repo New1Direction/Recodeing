@@ -240,13 +240,17 @@ typedef struct rcn_jail_opts {
   const char *const *writable_roots;  /* NULL-terminated absolute paths; may be NULL */
   const char *const *protected_paths; /* NULL-terminated absolute paths inside a writable root that
                                          stay read-only (for example <root>/.git/hooks); may be NULL */
+  const char *const *unreadable_paths; /* NULL-terminated absolute paths the command may not read,
+                                          such as credential stores; each is also kept from being
+                                          changed, moved or created. A path may not exist yet. Only
+                                          when rcn_jail_caps.hide_reads is 1; may be NULL */
 } rcn_jail_opts;
 
 typedef struct rcn_jail_caps {
   int32_t fs_confine;    /* 1 = writes can be confined */
   int32_t net_deny;      /* 1 = network can be turned off */
   int32_t net_loopback;  /* 1 = network can be limited to this machine */
-  int32_t reserved;
+  int32_t hide_reads;    /* 1 = reads of chosen paths can be refused (unreadable_paths) */
   char mechanism[64];    /* "seatbelt", "landlock+seccomp", "seccomp", "none", ... */
   char detail[192];      /* one line for `recode doctor`, for example "Landlock ABI 5, seccomp yes" */
 } rcn_jail_caps;

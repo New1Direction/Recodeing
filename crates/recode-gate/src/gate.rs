@@ -644,6 +644,15 @@ impl Gate {
         Arc::clone(&self.inner.guarded)
     }
 
+    /// The paths a confined command may not read: the credential stores of
+    /// [`GuardedSet::command_unreadable`] when `deny_secret_reads` is set, and none otherwise.
+    pub fn command_unreadable(&self) -> Vec<std::path::PathBuf> {
+        if !self.inner.deny_secret_reads {
+            return Vec::new();
+        }
+        self.inner.guarded.command_unreadable()
+    }
+
     /// The approvals remembered so far. The handle is shared with the gate.
     pub fn approvals(&self) -> &Approvals {
         &self.inner.approvals

@@ -2701,6 +2701,8 @@ async fn run_cli() -> Result<()> {
                         ),
                         network: wt_network,
                         writable_roots: writable_clone,
+                        // The agent sets these for each command from the gate (`deny_secret_reads`).
+                        unreadable_paths: Vec::new(),
                         read_allowed: None,
                         vm: None,
                         cancel: None,
@@ -3129,6 +3131,8 @@ async fn run_cli() -> Result<()> {
         protected_paths: default_protected_paths(&cwd, settings.booth.protect_git_dir),
         network: perms.network,
         writable_roots: booth_writable,
+        // The agent sets these for each command from the gate (`deny_secret_reads`).
+        unreadable_paths: Vec::new(),
         read_allowed: None,
         vm: None,
         cancel: None,

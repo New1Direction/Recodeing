@@ -16,6 +16,10 @@ pub const USER_DIR: &str = "recode";
 pub const PROJECT_DIR: &str = ".recode";
 /// Settings file name (JSON with comments allowed).
 pub const SETTINGS_FILE: &str = "settings.json";
+/// The lockbox of named secrets, in the data directory.
+pub const SECRETS_FILE: &str = "secrets.json";
+/// The ChatGPT plan sign-in, in the data directory.
+pub const CHATGPT_AUTH_FILE: &str = "chatgpt-auth.json";
 /// Guidance file the agent reads in every directory from the working directory up to `$HOME`.
 pub const CHART_FILE: &str = "AGENTS.md";
 /// Guidance files read when `AGENTS.md` is absent, in this order.

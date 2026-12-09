@@ -485,6 +485,21 @@ pub(crate) fn guard_forms(path: &Path, cwd: &Path) -> Vec<PathBuf> {
     }
 }
 
+/// The gate's environment: the project and the home folder, and the product's own settings and
+/// data folders when they resolve, so that `product_settings` guards them and confined commands
+/// are kept from reading the saved keys.
+fn gate_env(root: &Path, home: &Path) -> GateEnv {
+    let env = GateEnv::new(vec![root.to_path_buf()], home);
+    match Dirs::from_env() {
+        Ok(dirs) => GateEnv {
+            config_dir: Some(dirs.config),
+            data_dir: Some(dirs.data),
+            ..env
+        },
+        Err(_) => env,
+    }
+}
+
 pub(crate) fn guard_data_forms(dirs: &Dirs, cwd: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for path in [&dirs.data, &dirs.config, &dirs.cache] {
@@ -519,8 +534,7 @@ impl Agent {
             mode: GateMode::Free,
             ..GateSettings::default()
         };
-        let env = GateEnv::new(vec![root.clone()], home);
-        let gate = Gate::new(&settings, env)?;
+        let gate = Gate::new(&settings, gate_env(&root, home))?;
         let guarded = gate.guarded();
         Ok(Self {
             provider,
@@ -849,7 +863,7 @@ impl Agent {
     /// Apply full permission gate settings (mode, secret-read deny, dev allowlist, git-push
     /// block, rules, guarded files, hooks) before starting a turn.
     pub fn set_gate_settings(&mut self, settings: GateSettings) -> Result<(), AgentError> {
-        self.gate = Gate::new(&settings, GateEnv::new(vec![self.root.clone()], &self.home))?;
+        self.gate = Gate::new(&settings, gate_env(&self.root, &self.home))?;
         self.guarded = self.gate.guarded();
         Ok(())
     }
@@ -3287,6 +3301,8 @@ impl Agent {
                 if let Some(cancel) = cancel {
                     options.cancel = Some(cancel.clone());
                 }
+                // Asked for at each command, so a credential store made during the take counts.
+                options.unreadable_paths = self.gate.command_unreadable();
                 let guard = self.guarded.clone();
                 options.read_allowed = Some(Arc::new(move |path| {
                     guard
