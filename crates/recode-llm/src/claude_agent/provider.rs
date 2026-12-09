@@ -132,8 +132,7 @@ impl Provider for ClaudeAgentProvider {
         let system_text = join_system_parts(&request.system);
         let is_main = request.channel == Channel::Main;
         let is_replace = request.system_is_whole
-            || (matches!(request.channel, Channel::Aside | Channel::Bounce)
-                && request.tools.is_empty());
+            || (matches!(request.channel, Channel::Bounce) && request.tools.is_empty());
         let system_mode = if is_replace {
             SystemPromptMode::Replace(system_text.clone())
         } else {

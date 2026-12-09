@@ -135,7 +135,7 @@ A pedal may send these requests while it is handling a tap or at any other time.
 | --- | --- | --- |
 | `host.notify` | `{"text"}` | `null`. Shows a notice. |
 | `host.ask` | `{"title","detail"?,"options":[...],"allow_other"?}` | `{"kind":"chose","value"}`, `{"kind":"dismissed"}` or `{"kind":"unavailable"}` (nobody is watching, as in one-shot mode). |
-| `host.complete` | `{"system"?,"prompt","max_output_tokens"?}` | `{"text"}`. One short model request on the `aside` channel, no tools. |
+| `host.complete` | `{"system"?,"prompt","max_output_tokens"?}` | `{"text"}`. One short model request, no tools. |
 | `host.send` | `{"take","text","delivery":"punch_in"\|"line_up"}` | `null`. Sends a message to a take as if the person had typed it. |
 
 ## Timing

@@ -52,7 +52,7 @@ auto-discovery, auto-memory, auto-compaction, hooks, and fallback behaviors turn
   (`mcp__recode__*`), so every tool call still crosses Recodeing's gate and sandbox.
 - Recodeing's history remains authoritative. Switching between models or resuming a conversation
   sends a `<conversation-checkpoint>` catch-up message to a fresh `claude` process.
-- Side requests (`Aside` and `Bounce`) run in throwaway processes so they do not disturb the main
+- Bounce requests (summaries) run in throwaway processes so they do not disturb the main
   session.
 
 ## What is kept on disk

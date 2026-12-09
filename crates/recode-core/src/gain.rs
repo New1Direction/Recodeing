@@ -123,36 +123,32 @@ impl fmt::Display for Effort {
     }
 }
 
-/// A named use of a model. Routing maps each channel to a model.
+/// A named use of a model, stored with each model request in the journal. Routing maps the
+/// channels in [`Channel::ROUTED`] to a model of their own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Channel {
     /// The take's own model, at the take's gain. Overdubs use it too.
     Main,
-    /// Writes the summary when a take is bounced or spliced.
+    /// Writes the summary when a take is bounced or spliced. A label only: the summary is
+    /// written by the take's own model or the chosen helper model, never routed on its own.
     Bounce,
     /// Second Ear: a stronger model asked for a plan, a review or a second opinion.
     Ear,
-    /// Needle: a fast model for code search.
+    /// Needle: a fast model for the helpers that search and read code.
     Needle,
-    /// Scope: a vision model for images, PDFs and screenshots.
-    Scope,
-    /// Sleeve: an image-generation model.
-    Sleeve,
-    /// Short side jobs: take titles, yes/no classification.
-    Aside,
 }
 
 impl Channel {
-    pub const ALL: [Channel; 7] = [
+    pub const ALL: [Channel; 4] = [
         Channel::Main,
         Channel::Bounce,
         Channel::Ear,
         Channel::Needle,
-        Channel::Scope,
-        Channel::Sleeve,
-        Channel::Aside,
     ];
+
+    /// The channels `routing.channels` in settings may give a model of their own.
+    pub const ROUTED: [Channel; 2] = [Channel::Ear, Channel::Needle];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -160,9 +156,6 @@ impl Channel {
             Channel::Bounce => "bounce",
             Channel::Ear => "ear",
             Channel::Needle => "needle",
-            Channel::Scope => "scope",
-            Channel::Sleeve => "sleeve",
-            Channel::Aside => "aside",
         }
     }
 

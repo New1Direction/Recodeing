@@ -146,7 +146,7 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 | Checks, `amp review` | **Soundcheck** | Review rules in Markdown, run against a diff. | planned |
 | Permissions (rule engine) | **Gate** | File and command tools use the gate; CLI modes support interactive approvals. The CLI reads `gate.mode` and `booth.mode` from your own settings file and gate rules and hooks from both settings files. | partial |
 | Secret redaction | **Bleep** | Recognized credential shapes are redacted before sending or storage; the policy cannot recognize every secret. | partial |
-| Model routing | **Routing** | Which model each **channel** (`main`, `bounce`, `ear`, `needle`, `scope`, `sleeve`) is sent to. | planned |
+| Model routing | **Routing** | Which model each **channel** (`main`, `ear`, `needle`) is sent to. `bounce` labels summaries in the journal and has no route of its own. | planned |
 | Settings (`amp.*`) | **Settings** | `~/.config/recode/settings.json` and `.recode/settings.json`. | planned |
 | Keymap, leader key | **Keymap** | Rebind any key, with chords. | planned |
 | Managed settings, SSO, SCIM | none | Enterprise administration. | not planned |
@@ -193,4 +193,4 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 `orb`, `portal`, `puck`, `pilot`, `recall`, `receipt`, `seal`, `rewind`, `anchor`, `genome`, `campaign`,
 `arena` already mean something in korg, korgex, the workspace runtime or another repo, or are Amp's own words.
 `patch` was rejected for port forwarding because in a coding tool it already means a diff.
-`aside` names only the side-request channel. The agent browser was called Aside until another company shipped an AI browser by that name; it is now Field.
+The agent browser was called Aside until another company shipped an AI browser by that name; it is now Field. The `aside` side-request channel, which nothing used, was removed.

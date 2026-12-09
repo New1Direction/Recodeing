@@ -66,8 +66,8 @@ pub enum ProjectSettingsTrust {
 /// - `ui.subagent_provider`, `ui.subagent_model`, `ui.verify_max_retries`, `ui.decider_url`:
 ///   another provider or model, more retries, and where the dashboard sends a prompt to route it;
 /// - `ui.custom_models`, `ui.keymap`: models offered in the dashboard, and what a key press does;
-/// - `gain`, `routing.channels`, `anthropic.thinking`: which models are used and how much they
-///   think;
+/// - `gain`, `routing.channels`, `routing.needle`, `anthropic.thinking`: which models are used
+///   and how much they think;
 /// - `players`, `riff_dirs`, `rack_dirs`, `pedals`: agent instructions, skill folders, tool
 ///   programs and pedal programs.
 pub const TRUSTED_PROJECT_SETTINGS: &[&[&str]] = &[
@@ -87,6 +87,7 @@ pub const TRUSTED_PROJECT_SETTINGS: &[&[&str]] = &[
     &["ui", "keymap"],
     &["gain"],
     &["routing", "channels"],
+    &["routing", "needle"],
     &["anthropic", "thinking"],
     &["players"],
     &["riff_dirs"],

@@ -572,11 +572,7 @@ impl Agent {
                 worker_statuses_omitted: 0,
             });
         }
-        let (helper_provider, helper_model) = match &self.delegate_backend {
-            Some((provider, model)) => (provider.clone(), model.as_str()),
-            None => (self.provider.clone(), self.model.as_str()),
-        };
-        let mut helper = Agent::new(helper_provider, helper_model, copy, &self.home)?;
+        let mut helper = self.helper_agent(self.helper_model(), copy)?;
         helper.profile = kind.profile();
         helper.set_budget(budget);
         helper.set_execution_options(recode_tools::ExecutionOptions {
@@ -675,20 +671,18 @@ impl Agent {
                     cli_cfg.kind.id().to_string(),
                 )
             } else {
-                let (helper_provider, helper_model) =
-                    if use_escalation && let Some((esc_p, esc_m)) = escalation {
-                        (esc_p.clone(), esc_m.as_str())
-                    } else if let Some((sub_p, sub_m)) = &self.delegate_backend {
-                        (sub_p.clone(), sub_m.as_str())
-                    } else {
-                        (self.provider.clone(), self.model.as_str())
-                    };
+                let helper_model = match escalation {
+                    Some((esc_p, esc_m)) if use_escalation => {
+                        crate::needle::HelperModel::plain(esc_p, esc_m)
+                    }
+                    _ => self.helper_model(),
+                };
+                let model_used = helper_model.model.clone();
                 worker_runtime = "native";
                 let mut helper = if !use_escalation && let Some(existing) = cached_helper.take() {
                     existing
                 } else {
-                    let mut h =
-                        Agent::new(helper_provider, helper_model, snapshot.work(), &self.home)?;
+                    let mut h = self.helper_agent(helper_model, snapshot.work())?;
                     h.profile = AgentProfile::Builder;
                     h.swarm_write_scope = Some(crate::SwarmWriteScope {
                         source: snapshot.source().to_path_buf(),
@@ -707,7 +701,7 @@ impl Agent {
                 if !use_escalation {
                     cached_helper = Some(helper);
                 }
-                (rep, reqs, helper_model.to_string())
+                (rep, reqs, model_used)
             };
             total_requests.merge(&reqs);
 

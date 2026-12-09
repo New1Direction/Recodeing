@@ -25,6 +25,8 @@ mod history;
 pub mod imorb;
 mod mcp;
 mod mentions;
+mod needle;
+pub use needle::Needle;
 mod pressings;
 mod recall;
 mod session;
@@ -340,6 +342,12 @@ pub struct Agent {
     edit_delegate_dirs: Option<Dirs>,
     parallel_edit_delegation: bool,
     delegate_backend: Option<(Arc<dyn Provider>, String)>,
+    /// The model helpers use when `delegate_backend` is not set. See [`Needle`].
+    needle: Option<Needle>,
+    /// The effort every request asks for, when this agent runs as a helper on the Needle model.
+    request_effort: Option<recode_core::Effort>,
+    /// The most output tokens a request may ask for, from the same route.
+    request_output_cap: Option<u32>,
     second_ear_backend: Option<(Arc<dyn Provider>, String)>,
     delegate_verification: Option<DelegateVerificationConfig>,
     external_cli_worker: Option<cli_worker::ExternalCliWorkerConfig>,
@@ -592,6 +600,9 @@ impl Agent {
             edit_delegate_dirs: None,
             parallel_edit_delegation: false,
             delegate_backend: None,
+            needle: None,
+            request_effort: None,
+            request_output_cap: None,
             second_ear_backend: None,
             delegate_verification: None,
             external_cli_worker: None,
@@ -819,6 +830,39 @@ impl Agent {
     /// orchestrator on its own model.
     pub fn set_delegate_backend(&mut self, provider: Arc<dyn Provider>, model: impl Into<String>) {
         self.delegate_backend = Some((provider, model.into()));
+    }
+
+    /// The model helpers use when no helper model was set with
+    /// [`Agent::set_delegate_backend`]. Automatic compaction does not use it.
+    pub fn set_needle(&mut self, needle: Needle) {
+        self.needle = Some(needle);
+    }
+
+    /// The model a helper runs on: the chosen helper model, else Needle, else this agent's own.
+    pub(crate) fn helper_model(&self) -> needle::HelperModel {
+        needle::helper_model(
+            self.delegate_backend.as_ref(),
+            self.needle.as_ref(),
+            (&self.provider, &self.model),
+        )
+    }
+
+    /// `output`, lowered to this agent's output cap when it has one.
+    fn capped_output(&self, output: u32) -> u32 {
+        self.request_output_cap
+            .map_or(output, |cap| output.min(cap))
+    }
+
+    /// Build a helper agent on `helper`, asking with its effort and output cap.
+    pub(crate) fn helper_agent(
+        &self,
+        helper: needle::HelperModel,
+        root: &Path,
+    ) -> Result<Agent, AgentError> {
+        let mut agent = Agent::new(helper.provider, helper.model, root, &self.home)?;
+        agent.request_effort = helper.effort;
+        agent.request_output_cap = helper.max_output_tokens;
+        Ok(agent)
     }
 
     /// Route automatic end-of-turn adversarial diff review (`Second Ear`, `pr-brief` contract)
@@ -2037,10 +2081,10 @@ impl Agent {
                     }
                 }
             }
-            request.max_output_tokens = match &self.budget {
+            request.max_output_tokens = self.capped_output(match &self.budget {
                 Some(budget) => budget.output_per_request()?,
                 None => 8192,
-            };
+            });
             request.tools = tools.specs.clone();
             if let Ok(hydrated) = self.hydrated_mcp_tools.lock()
                 && !hydrated.is_empty()
@@ -2051,6 +2095,7 @@ impl Agent {
                     }
                 }
             }
+            request.effort = self.request_effort;
             if let Some(effort) = self.mechanical_followup_effort(index) {
                 request.effort = Some(effort);
             }
@@ -2068,7 +2113,7 @@ impl Agent {
                         request.tempo,
                     );
                     let permit = budget.admit(estimate)?;
-                    request.max_output_tokens = permit.output();
+                    request.max_output_tokens = self.capped_output(permit.output());
                     Some(permit)
                 }
                 None => None,
@@ -4544,11 +4589,7 @@ impl Agent {
             }
         }
 
-        let (sub_provider, sub_model) = match &self.delegate_backend {
-            Some((provider, model)) => (provider.clone(), model.as_str()),
-            None => (self.provider.clone(), self.model.as_str()),
-        };
-        let mut sub = Agent::new(sub_provider, sub_model, &self.root, &self.home)?;
+        let mut sub = self.helper_agent(self.helper_model(), &self.root)?;
         sub.profile = AgentProfile::SearchSubagent;
         sub.normal_turn_request_limit = max_steps;
         sub.guarded = self.guarded.clone();

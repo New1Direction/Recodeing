@@ -460,6 +460,54 @@ fn a_wrong_value_is_fatal_and_names_the_key_and_file() {
     );
 }
 
+fn channel_error(fixture: &Fixture, name: &str) -> (String, Option<PathBuf>, String) {
+    fixture.user(&format!(
+        r#"{{ "routing": {{ "channels": {{ "{name}": {{ "model": "anthropic/claude-haiku-5-5" }} }} }} }}"#
+    ));
+    let error = fixture.load(None).unwrap_err();
+    assert_eq!(error.code(), "invalid_settings");
+    let SettingsError::Invalid { key, file, message } = error else {
+        panic!("expected Invalid, got {error:?}");
+    };
+    (key, file, message)
+}
+
+#[test]
+fn a_removed_channel_in_settings_is_fatal_and_names_the_key_and_file() {
+    let fixture = Fixture::new();
+    for name in ["bounce", "scope", "sleeve", "aside"] {
+        let (key, file, message) = channel_error(&fixture, name);
+        assert_eq!(key, format!("routing.channels.{name}"));
+        assert_eq!(file.as_deref(), Some(fixture.user_file().as_path()));
+        assert!(message.contains("was removed"), "{message}");
+        assert!(message.contains("ear and needle"), "{message}");
+    }
+}
+
+#[test]
+fn an_unknown_or_main_channel_in_settings_is_fatal() {
+    let fixture = Fixture::new();
+    let (key, _, message) = channel_error(&fixture, "nedle");
+    assert_eq!(key, "routing.channels.nedle");
+    assert!(message.contains("there is no `nedle` channel"), "{message}");
+    let (key, _, message) = channel_error(&fixture, "main");
+    assert_eq!(key, "routing.channels.main");
+    assert!(message.contains("follows the take's gain"), "{message}");
+}
+
+#[test]
+fn the_ear_and_needle_channels_and_the_needle_switch_load() {
+    let fixture = Fixture::new();
+    fixture.user(
+        r#"{ "routing": { "needle": true, "channels": { "ear": { "model": "anthropic/claude-fable-5-2" }, "needle": { "model": "anthropic/claude-haiku-5-5", "effort": "low" } } } }"#,
+    );
+    let loaded = fixture.load(None).unwrap();
+    let routing = &loaded.merged_untrusted().routing;
+    assert!(routing.needle);
+    assert_eq!(routing.channels.len(), 2);
+    assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+}
+
 #[test]
 fn wrong_values_are_located_inside_maps_and_lists() {
     let fixture = Fixture::new();

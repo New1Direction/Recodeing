@@ -39,6 +39,7 @@ mod live_input;
 mod mcp;
 mod mcp_serve;
 mod monitor;
+mod needle;
 mod patch_review;
 mod permissions;
 mod press;
@@ -233,6 +234,10 @@ struct Args {
     /// AI provider for `--fast-model` (defaults to `--provider`).
     #[arg(long, value_enum, value_name = "PROVIDER", requires = "fast_model")]
     fast_provider: Option<ProviderArg>,
+    /// Send helpers to the connection's built-in fast Needle model when no helper model is chosen
+    /// and settings name no `routing.channels.needle` (as `routing.needle` in settings does).
+    #[arg(long)]
+    needle: bool,
     /// Trigger automatic context compaction once usage reaches this percentage (30..=95).
     #[arg(long, value_name = "PCT", value_parser = clap::value_parser!(u8).range(30..=95))]
     compact_at: Option<u8>,
@@ -2378,6 +2383,7 @@ async fn run_cli() -> Result<()> {
         let wt_compact_at = args.compact_at;
         let wt_fast_model = args.fast_model.clone();
         let wt_fast_provider = args.fast_provider;
+        let wt_needle = args.needle;
         let wt_max_requests = args.max_requests;
         let wt_launcher = std::env::current_exe().ok();
         // One spend ceiling for all the tasks together, so it does not multiply by their number.
@@ -2421,6 +2427,7 @@ async fn run_cli() -> Result<()> {
                         &settings_clone,
                     )
                     .map_err(|e| e.to_string())?;
+                    let wt_main = Arc::clone(&wt_provider);
                     let mut agent = Agent::new(wt_provider, model_clone, &wt_path, &home_clone)
                         .map_err(|e| e.to_string())?;
                     agent
@@ -2457,6 +2464,7 @@ async fn run_cli() -> Result<()> {
                             mode: settings_clone.bounce.mode,
                         });
                     }
+                    let mut helper_chosen = false;
                     if let Some(fm) = fast_model_clone
                         .as_deref()
                         .map(str::trim)
@@ -2477,6 +2485,31 @@ async fn run_cli() -> Result<()> {
                         };
                         if let Ok(p) = fm_prov {
                             agent.set_delegate_backend(p, fm);
+                            helper_chosen = true;
+                        }
+                    }
+                    if !helper_chosen {
+                        let session = wt_provider_arg.choice();
+                        let is_mock = mock_path.is_some();
+                        let notice = needle::give_needle(
+                            &mut agent,
+                            &settings_clone,
+                            wt_needle,
+                            session,
+                            &wt_main,
+                            |choice| {
+                                if is_mock {
+                                    return Ok(Arc::clone(&wt_main));
+                                }
+                                make_provider_with_settings(
+                                    ProviderArg::from(choice),
+                                    None,
+                                    &settings_clone,
+                                )
+                            },
+                        );
+                        if let Some(notice) = notice {
+                            eprintln!("{notice}");
                         }
                     }
                     if let Some(max_req) = wt_max_requests {
@@ -2554,7 +2587,9 @@ async fn run_cli() -> Result<()> {
         || applied_settings.as_ref().is_some_and(|applied| {
             applied.is_set(&["ui", "show_thinking"]) && applied.settings.ui.show_thinking
         });
+    let main_provider = Arc::clone(&provider);
     let mut agent = Agent::new(provider, model.clone(), &cwd, &home)?;
+    let mut helper_chosen = false;
     if let Some(fast_model) = args
         .fast_model
         .as_deref()
@@ -2567,7 +2602,10 @@ async fn run_cli() -> Result<()> {
                 args.mock.as_deref(),
                 settings,
             ) {
-                Ok(fast_provider) => agent.set_delegate_backend(fast_provider, fast_model),
+                Ok(fast_provider) => {
+                    agent.set_delegate_backend(fast_provider, fast_model);
+                    helper_chosen = true;
+                }
                 Err(err) => startup_notices.push(format!(
                     "[fast model skipped; using main model instead: {err}]"
                 )),
@@ -2575,7 +2613,10 @@ async fn run_cli() -> Result<()> {
         } else {
             let fast_prov = args.fast_provider.unwrap_or(effective_provider_arg);
             match make_provider_with_settings(fast_prov, None, settings) {
-                Ok(fast_provider) => agent.set_delegate_backend(fast_provider, fast_model),
+                Ok(fast_provider) => {
+                    agent.set_delegate_backend(fast_provider, fast_model);
+                    helper_chosen = true;
+                }
                 Err(err) => startup_notices.push(format!(
                     "[fast model skipped; using main model instead: {err}]"
                 )),
@@ -2585,7 +2626,10 @@ async fn run_cli() -> Result<()> {
         && let Some((partner_prov, partner_model)) = pair_partner_opt.as_ref()
     {
         match make_provider_with_settings(*partner_prov, None, settings) {
-            Ok(partner_backend) => agent.set_delegate_backend(partner_backend, partner_model),
+            Ok(partner_backend) => {
+                agent.set_delegate_backend(partner_backend, partner_model);
+                helper_chosen = true;
+            }
             Err(err) => startup_notices.push(format!(
                 "[pair helper skipped ({}/{}): {err}]",
                 provider_arg_name(*partner_prov),
@@ -2600,10 +2644,35 @@ async fn run_cli() -> Result<()> {
         && let Some(sub_arg) = parse_provider_arg(&sub_prov_raw)
     {
         match make_provider_with_settings(sub_arg, None, settings) {
-            Ok(sub_provider) => agent.set_delegate_backend(sub_provider, sub_model),
+            Ok(sub_provider) => {
+                agent.set_delegate_backend(sub_provider, sub_model);
+                helper_chosen = true;
+            }
             Err(err) => startup_notices.push(format!(
                 "[sub-agent model skipped; using main model instead: {err}]"
             )),
+        }
+    }
+    if !helper_chosen {
+        let session = effective_provider_arg.choice();
+        let is_mock = args.mock.is_some();
+        let notice = needle::give_needle(
+            &mut agent,
+            settings,
+            args.needle,
+            session,
+            &main_provider,
+            |choice| {
+                // A scripted session never reaches a real provider.
+                if is_mock {
+                    return Ok(Arc::clone(&main_provider));
+                }
+                make_provider_with_settings(ProviderArg::from(choice), None, settings)
+            },
+        );
+        if let Some(notice) = notice {
+            eprintln!("{notice}");
+            startup_notices.push(notice);
         }
     }
     if let Some((partner_prov, partner_model)) = pair_partner_opt.as_ref() {

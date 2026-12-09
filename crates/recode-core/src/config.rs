@@ -100,8 +100,12 @@ pub struct RoutingSettings {
     /// Named provider connections. Built-in names (`anthropic`, `openai`, `google`, `openrouter`,
     /// `local`) exist without being listed and can be overridden here.
     pub connections: BTreeMap<String, Connection>,
-    /// Overrides per channel name (`bounce`, `ear`, `needle`, `scope`, `sleeve`, `aside`).
+    /// A model per channel name: `ear` or `needle` (see `Channel::ROUTED`). Any other name is
+    /// refused when settings load.
     pub channels: BTreeMap<String, Route>,
+    /// Send helpers to the built-in Needle model of the session's connection when
+    /// `channels.needle` names none. Off by default: helpers use the session's own model.
+    pub needle: bool,
 }
 
 /// The wire format a connection speaks.

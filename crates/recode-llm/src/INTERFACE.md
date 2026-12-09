@@ -26,20 +26,20 @@ println!("{}", router.describe());                         // what was decided, 
 | `router.with_http_options(HttpOptions)` | Replace timeouts and retry policy (tests use short ones) |
 | `router.with_provider(Arc<dyn Provider>)` | Register a ready-made provider under `provider.connection()`. This is how a test hands in a `MockProvider` built in code; route to it with `gain.modes.<gain>.model = "<name>/<anything>"` |
 | `router.for_gain(Gain) -> Result<Resolved, LlmError>` | `gain.modes.<gain>` if set, else the default connection's built-in row |
-| `router.for_channel(Channel, &Resolved) -> Result<Resolved, LlmError>` | `routing.channels.<name>` if set, else the built-in row of the main route's connection, else the main route's own model. `Channel::Main` returns the main route. `sleeve` is an error unless an image model is known or configured |
+| `router.for_channel(Channel, &Resolved) -> Result<Resolved, LlmError>` | `routing.channels.<name>` if set, else the built-in row of the main route's connection, else the main route's own model. `Channel::Main` and `Channel::Bounce` return the main route: only `ear` and `needle` are routed |
 | `router.for_model(&ModelRef, Option<Effort>) -> Result<Resolved, LlmError>` | A model named directly (players) |
 | `router.provider(name) -> Result<Arc<dyn Provider>, LlmError>` | The provider for one connection, built on first use and shared |
 | `router.describe() -> RouteReport` | Every connection, gain and channel with its reason or its error. `Display` prints a table; it also serializes to JSON. It never contains a key |
 | `router.mock(name) -> Option<MockProvider>` | The scripted provider behind a `mock` connection from settings |
 | `router.connection(name)`, `connection_names()`, `default_connection()` | Read-only views |
-| `Router::is_image_model(&ModelRef) -> bool` | Whether a route names a known image-generation model |
+| `routing::builtin_needle(Choice) -> Option<(&str, Effort)>` | The built-in Needle model and effort for a session on that connection kind; `None` for the plan connections, `openrouter` and `local` |
 
 `Resolved { provider: Arc<dyn Provider>, model: ModelRef, effort: Option<Effort>,
 max_output_tokens: Option<u32>, reason: String }`. Put `model.model` in `ModelRequest::model`.
 
 Errors from resolution: `LlmError::NoCredentials` (the hint names the variable to set),
 `LlmError::Routing` (no such connection; a connection whose definition is broken; no model for a
-gain, with the variables that would provide one; no image model for `sleeve`). There is no
+gain, with the variables that would provide one). There is no
 fallback at request time and none at resolve time: a route that names a connection without a key
 is an error even when another connection has one.
 
@@ -372,7 +372,6 @@ of a single event, longer than 64 MiB ends the stream with `LlmError::Stream`.
 
 - The Gemini adapter. Routes to that connection resolve, but requests fail with
   `routing is not configured: adapter not built`.
-- Image generation. The router resolves `sleeve` to an image model id; no adapter can call one.
 - OAuth token refresh for Anthropic, and reading the `ant` CLI's profile files. An Anthropic
   token is taken from the environment once. (The ChatGPT plan sign-in does refresh; see above.)
 - `count_tokens`, the models list, cache pre-warm, compaction, context editing, mid-conversation

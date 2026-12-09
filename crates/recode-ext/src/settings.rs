@@ -46,10 +46,10 @@
 use crate::fsutil::{self, ReadError};
 use crate::jsonc::{self, JsoncError};
 use crate::warning::Warning;
-use recode_core::Coded;
 use recode_core::CoreError;
 use recode_core::config::{Settings, merge_json};
 use recode_core::paths::{Dirs, project_settings_file};
+use recode_core::{Channel, Coded};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -485,6 +485,43 @@ fn read_layer(
 }
 
 /// The highest-precedence layer that holds `path`.
+/// Channel names `routing.channels` once took, whose routes were removed.
+const REMOVED_CHANNELS: [&str; 4] = ["bounce", "scope", "sleeve", "aside"];
+
+/// The first name under `routing.channels` that is not a routed channel, as an error naming the
+/// key and the file that set it. A name that routes nothing is refused rather than ignored.
+fn channel_error(settings: &Settings, read: &[ReadLayer]) -> Option<SettingsError> {
+    let routed: Vec<&str> = Channel::ROUTED
+        .iter()
+        .map(|channel| channel.as_str())
+        .collect();
+    let name = settings
+        .routing
+        .channels
+        .keys()
+        .find(|name| !routed.contains(&name.as_str()))?;
+    let channels = routed.join(" and ");
+    let message = if REMOVED_CHANNELS.contains(&name.as_str()) {
+        format!("the `{name}` channel was removed; delete this entry (the channels are {channels})")
+    } else if name == "main" {
+        format!(
+            "the main channel follows the take's gain, so set it under `gain` (the channels here are {channels})"
+        )
+    } else {
+        format!("there is no `{name}` channel; the channels are {channels}")
+    };
+    let path = [
+        Seg::Key("routing".to_string()),
+        Seg::Key("channels".to_string()),
+        Seg::Key(name.clone()),
+    ];
+    Some(SettingsError::Invalid {
+        key: format!("routing.channels.{name}"),
+        file: layer_holding(read, &path).and_then(|holder| holder.layer.path.clone()),
+        message,
+    })
+}
+
 fn layer_holding<'l>(layers: &'l [ReadLayer], path: &[Seg]) -> Option<&'l ReadLayer> {
     layers
         .iter()
@@ -660,6 +697,9 @@ pub fn load(
         Ok(settings) => settings,
         Err(error) => return Err(invalid(&merged, &read, error)),
     };
+    if let Some(error) = channel_error(&settings, &read) {
+        return Err(error);
+    }
 
     // A known key survives the trip through the typed tree; an unknown one is dropped by it.
     if let Ok(known) = serde_json::to_value(&settings) {

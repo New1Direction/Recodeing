@@ -1177,7 +1177,7 @@ What an untrusted project file can do, key by key (`recode capabilities` lists t
 | Keys | Untrusted project file |
 | --- | --- |
 | `routing.connections`, `ui.verify_command`, `ui.external_cli_worker`, `ui.escalation_provider`, `ui.escalation_model`, `gate.mode`, `booth.mode` | Never applied, trusted or not. |
-| `gate.hooks`, `gate.unguarded_files`, `booth.writable`, `booth.env_allow`, `tools.enable`, `web.search_key_env`, `web.search_url`, `tape.hmac_key_env`, `ui.subagent_provider`, `ui.subagent_model`, `ui.verify_max_retries`, `ui.decider_url`, `ui.custom_models`, `ui.keymap`, `gain`, `routing.channels`, `anthropic.thinking`, `players`, `riff_dirs`, `rack_dirs`, `pedals` | Wait for trust; your value is used. |
+| `gate.hooks`, `gate.unguarded_files`, `booth.writable`, `booth.env_allow`, `tools.enable`, `web.search_key_env`, `web.search_url`, `tape.hmac_key_env`, `ui.subagent_provider`, `ui.subagent_model`, `ui.verify_max_retries`, `ui.decider_url`, `ui.custom_models`, `ui.keymap`, `gain`, `routing.channels`, `routing.needle`, `anthropic.thinking`, `players`, `riff_dirs`, `rack_dirs`, `pedals` | Wait for trust; your value is used. |
 | `gate.rules` | `reject` rules apply ahead of yours (the project's message is dropped) and `ask` rules after yours. `allow` and `delegate` rules wait for trust. |
 | `gate.deny_secret_reads`, `gate.block_git_push`, `booth.report_shell_changes`, `booth.protect_git_dir`, `web.allow_private_addresses`, `tape.enabled`, `tape.redact`, `ui.verify_in_sandbox`, `gate.dev_allowlist`, `web.search` (`none`) | Applied only when it is the safer value, or the same as yours. |
 | `booth.network` (`deny`, `loopback`, `allow`) | Applied only when it comes no later in that order than yours. |
@@ -1463,7 +1463,8 @@ recode --provider openai --model YOUR_OPENAI_MODEL --delegate-readonly --gate wo
 The parent model may call `delegate_investigation` for one `code`, `tests`, or `review` task, or
 `delegate_investigations` for one to three independent tasks in parallel. Batch tasks have unique
 IDs; their bounded reports and tool-error counts return in request order as
-`recode-helper-batch@v1` JSON. Each helper has its own context and uses the same provider and model.
+`recode-helper-batch@v1` JSON. Each helper has its own context and uses the helper model (see
+[Which model helpers use](#which-model-helpers-use)).
 They receive their task and filtered files, not the parent conversation or a Git diff automatically;
 a review task needs its relevant context in the task.
 
@@ -1526,6 +1527,37 @@ fails or is interrupted, the parent turn stops after the other admitted helpers 
 retried and successful reports are not returned to the parent. The error reports each helper's
 completion, failure, or unknown outcome. A request budget can admit some helpers and refuse others;
 calls already made can still incur charges. A helper's own transcript is not saved as a separate take.
+
+### Which model helpers use
+
+The search helper (`search_subagent`), read-only helpers and editable helpers run on the first of
+these that is set:
+
+1. The helper model you chose: `--fast-model` (with `--fast-provider`), the pair partner, or
+   `ui.subagent_provider` and `ui.subagent_model` in settings (`RECODE_SUBAGENT_PROVIDER` and
+   `RECODE_SUBAGENT_MODEL` in the environment).
+2. The Needle model named in settings, used as it is, with its `effort` and `max_output_tokens`:
+
+   ```json
+   { "routing": { "channels": { "needle": { "model": "anthropic/claude-haiku-5-5", "effort": "low" } } } }
+   ```
+
+3. With `--needle`, or `"routing": { "needle": true }` in settings, the built-in Needle model of
+   your connection at low effort: `claude-haiku-5-5` on `anthropic`, `gpt-6-luna` on `openai`,
+   `gemini-3.5-flash-lite` on `gemini`.
+4. The conversation's own model.
+
+`routing.channels` takes two names, `ear` and `needle`. Any other name stops Recodeing when
+settings load, naming the key and the file that set it. The `bounce`, `scope`, `sleeve` and
+`aside` channels were removed.
+
+**Limits:** Only `anthropic`, `openai` and `gemini` have a built-in Needle model; on another
+connection `--needle` prints a notice and helpers use the conversation's model. So does a Needle
+model whose connection cannot be set up, such as one with no key, or one defined only under
+`routing.connections`. Automatic compaction uses the chosen helper model or the conversation's
+model, never Needle. An editable helper still moves to its escalation model when a failed check
+calls for it. Helper requests count toward `--max-requests` and the spend ceiling whichever model
+answers them.
 
 ### Editable helper proposals
 

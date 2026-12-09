@@ -28,7 +28,7 @@
 //!    setting is an error that names the variables to set.
 //! 3. A channel with no explicit setting uses the built-in table of the *main route's*
 //!    connection. If that connection has no table, the channel uses the main route's own model.
-//!    `sleeve` is the exception: it resolves only to a real image model, otherwise it is an error.
+//!    Only `ear` and `needle` are routed; `bounce` labels summaries and uses the take's own model.
 //!
 //! A built-in table applies to a built-in name for as long as the connection keeps its built-in
 //! wire format, even when settings change its base URL (a gateway in front of the same API).
@@ -47,8 +47,8 @@
 //!   A `chatgpt` entry in settings is an ordinary connection and never gets the plan's token.
 
 use crate::anthropic::{self, AnthropicOptions, AnthropicProvider, ThinkingConfig};
-use crate::caps::{self, ModelKind};
 use crate::conn::{ConnectionSpec, name_list};
+use crate::connect::Choice;
 use crate::gemini::GeminiProvider;
 use crate::http::HttpOptions;
 use crate::mock::MockProvider;
@@ -93,13 +93,8 @@ struct Table {
     warm: Row,
     hot: Row,
     overdrive: Row,
-    bounce: Row,
     ear: Row,
     needle: Row,
-    scope: Row,
-    aside: Row,
-    /// An image-generation model, where the provider has one.
-    sleeve: Option<&'static str>,
 }
 
 impl Table {
@@ -119,21 +114,10 @@ static ANTHROPIC_TABLE: Table = Table {
     warm: row("claude-opus-5-5", Effort::High),
     hot: row("claude-opus-5-5", Effort::Xhigh),
     overdrive: row("claude-fable-5-2", Effort::High),
-    // A bounce summary is all the model keeps of the take, so it gets the middle model rather
-    // than the cheapest one. (Re-reading the take on a second model misses the prompt cache;
-    // that trade is accepted for a summary that is right.)
-    bounce: row("claude-sonnet-5-5", Effort::Medium),
     // Second Ear is asked for a second opinion: the strongest model.
     ear: row("claude-fable-5-2", Effort::High),
     // Needle is many small searches: the fast, cheap model, thinking little.
     needle: row("claude-haiku-5-5", Effort::Low),
-    // All four read images at full resolution. Misreading a dense screenshot or PDF costs more
-    // than the tokens saved by the cheapest model.
-    scope: row("claude-sonnet-5-5", Effort::Medium),
-    // Titles and yes/no questions.
-    aside: row("claude-haiku-5-5", Effort::Low),
-    // Anthropic has no image-generation model.
-    sleeve: None,
 };
 
 static OPENAI_TABLE: Table = Table {
@@ -145,15 +129,8 @@ static OPENAI_TABLE: Table = Table {
     hot: row("gpt-6-astra", Effort::High),
     // The flagship with everything it has.
     overdrive: row("gpt-6-astra", Effort::Max),
-    // Half the price of Sol with the same window; a summary does not need more.
-    bounce: row("gpt-6.1-terra", Effort::Medium),
     ear: row("gpt-6-astra", Effort::High),
     needle: row("gpt-6-luna", Effort::Low),
-    // Takes image input; mid-priced.
-    scope: row("gpt-6.1-terra", Effort::Medium),
-    aside: row("gpt-6-luna", Effort::Low),
-    // First of the current image models in the provider's list.
-    sleeve: Some("gpt-image-2.6-sunburst"),
 };
 
 static GOOGLE_TABLE: Table = Table {
@@ -163,15 +140,28 @@ static GOOGLE_TABLE: Table = Table {
     warm: row("gemini-4-neon", Effort::Medium),
     hot: row("gemini-4-neon", Effort::High),
     overdrive: row("gemini-4-neon", Effort::Xhigh),
-    // Google's own pick for a fast general agent.
-    bounce: row("gemini-3.8-flash", Effort::Medium),
     ear: row("gemini-4-neon", Effort::High),
     needle: row("gemini-3.5-flash-lite", Effort::Low),
-    scope: row("gemini-3.8-flash", Effort::Medium),
-    aside: row("gemini-3.5-flash-lite", Effort::Low),
-    // Google's default recommendation for image generation.
-    sleeve: Some("gemini-nano-banana-2.1"),
 };
+
+/// The built-in Needle model and effort for a session that connects with `choice`: the fast model
+/// of that connection's built-in table. Only the API connections (`anthropic`, `openai`,
+/// `gemini`) have one. The plan connections, `openrouter` and `local` have none, because which
+/// models they offer is not ours to guess.
+pub fn builtin_needle(choice: Choice) -> Option<(&'static str, Effort)> {
+    let name = match choice {
+        Choice::Anthropic => "anthropic",
+        Choice::Openai => "openai",
+        Choice::Gemini => "google",
+        Choice::ClaudeAgent
+        | Choice::Chatgpt
+        | Choice::GeminiAgent
+        | Choice::Openrouter
+        | Choice::Local => return None,
+    };
+    let table = builtin(name)?.table?;
+    Some((table.needle.model, table.needle.effort))
+}
 
 struct Builtin {
     name: &'static str,
@@ -527,6 +517,7 @@ impl Router {
             match Channel::ALL
                 .into_iter()
                 .find(|channel| channel.as_str() == name)
+                .filter(|channel| *channel == Channel::Main || Channel::ROUTED.contains(channel))
             {
                 Some(Channel::Main) => notes.push(
                     "routing.channels.main is ignored: the main channel follows the take's gain"
@@ -536,7 +527,7 @@ impl Router {
                     channel_routes.insert(channel.as_str(), route.clone());
                 }
                 None => notes.push(format!(
-                    "routing.channels.{name} is ignored: the channels are bounce, ear, needle, scope, sleeve and aside"
+                    "routing.channels.{name} is ignored: the channels are ear and needle"
                 )),
             }
         }
@@ -848,10 +839,10 @@ impl Router {
 
     /// The model for a channel in a take whose main route is `main`: `routing.channels.<name>`
     /// if set, else the built-in row of the main route's connection, else (for a connection with
-    /// no built-in table) the main route's own model. `Channel::Main` is `main` itself. `sleeve`
-    /// resolves only to an image model.
+    /// no built-in table) the main route's own model. `Channel::Main` is `main` itself, and so is
+    /// `Channel::Bounce`, which has no route of its own.
     pub fn for_channel(&self, channel: Channel, main: &Resolved) -> Result<Resolved, LlmError> {
-        if channel == Channel::Main {
+        if matches!(channel, Channel::Main | Channel::Bounce) {
             return Ok(main.clone());
         }
         if let Some(route) = self.channel_routes.get(channel.as_str()) {
@@ -859,29 +850,13 @@ impl Router {
         }
         let connection = &main.model.connection;
         let table = self.entries.get(connection).and_then(|entry| entry.table);
-        if channel == Channel::Sleeve {
-            return match table.and_then(|table| table.sleeve) {
-                Some(model) => self.resolved(
-                    ModelRef::new(connection.clone(), model),
-                    None,
-                    None,
-                    format!("built-in image model for `{connection}`"),
-                ),
-                None => Err(LlmError::Routing(format!(
-                    "connection `{connection}` has no image-generation model, so the sleeve channel is not routed. Name one under routing.channels.sleeve in settings (for example `google/gemini-nano-banana-2.1`)"
-                ))),
-            };
-        }
         match table {
             Some(table) => {
                 let row = match channel {
-                    Channel::Bounce => &table.bounce,
                     Channel::Ear => &table.ear,
                     Channel::Needle => &table.needle,
-                    Channel::Scope => &table.scope,
-                    Channel::Aside => &table.aside,
                     // Both returned above.
-                    Channel::Main | Channel::Sleeve => return Ok(main.clone()),
+                    Channel::Main | Channel::Bounce => return Ok(main.clone()),
                 };
                 self.resolved(
                     ModelRef::new(connection.clone(), row.model),
@@ -906,11 +881,6 @@ impl Router {
         effort: Option<Effort>,
     ) -> Result<Resolved, LlmError> {
         self.resolved(model.clone(), effort, None, "named directly".to_string())
-    }
-
-    /// Whether a route's model is known to be an image-generation model rather than a chat model.
-    pub fn is_image_model(model: &ModelRef) -> bool {
-        caps::lookup(&model.model).is_some_and(|info| info.kind == ModelKind::Image)
     }
 
     /// Everything the router decided, with the reason for each row.
@@ -955,8 +925,8 @@ impl Router {
             .map(|gain| row(gain.as_str(), self.for_gain(gain)))
             .collect();
         let main = self.for_gain(self.default_gain);
-        let channels = Channel::ALL
-            .into_iter()
+        let channels = std::iter::once(Channel::Main)
+            .chain(Channel::ROUTED)
             .map(|channel| {
                 let result = match &main {
                     Ok(main) => self.for_channel(channel, main),
@@ -979,6 +949,7 @@ impl Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::caps::{self, ModelKind};
     use crate::mock::{MockScript, MockStep};
     use recode_core::Coded;
     use serde_json::json;
@@ -1120,11 +1091,8 @@ mod tests {
                 &table.warm,
                 &table.hot,
                 &table.overdrive,
-                &table.bounce,
                 &table.ear,
                 &table.needle,
-                &table.scope,
-                &table.aside,
             ];
             for row in rows {
                 let info = caps::lookup(row.model)
@@ -1137,10 +1105,6 @@ mod tests {
                     row.model,
                     row.effort
                 );
-            }
-            assert!(caps::lookup(table.scope.model).unwrap().vision);
-            if let Some(sleeve) = table.sleeve {
-                assert_eq!(caps::lookup(sleeve).unwrap().kind, ModelKind::Image);
             }
         }
     }
@@ -1238,13 +1202,7 @@ mod tests {
             "http://localhost:11434/v1"
         );
         // Channels on a connection with no built-in table use the take's own model.
-        for channel in [
-            Channel::Bounce,
-            Channel::Ear,
-            Channel::Needle,
-            Channel::Scope,
-            Channel::Aside,
-        ] {
+        for channel in [Channel::Ear, Channel::Needle] {
             let resolved = router.for_channel(channel, &warm).unwrap();
             assert_eq!(route(&resolved), route(&warm), "{channel}");
             assert!(
@@ -1253,11 +1211,6 @@ mod tests {
                 resolved.reason
             );
         }
-        let sleeve = router.for_channel(Channel::Sleeve, &warm).unwrap_err();
-        assert!(
-            sleeve.to_string().contains("routing.channels.sleeve"),
-            "{sleeve}"
-        );
     }
 
     #[test]
@@ -1268,19 +1221,8 @@ mod tests {
         );
         let main = router.for_gain(Gain::Warm).unwrap();
         let expected = [
-            (
-                Channel::Bounce,
-                "anthropic/claude-sonnet-5-5",
-                Effort::Medium,
-            ),
             (Channel::Ear, "anthropic/claude-fable-5-2", Effort::High),
             (Channel::Needle, "anthropic/claude-haiku-5-5", Effort::Low),
-            (
-                Channel::Scope,
-                "anthropic/claude-sonnet-5-5",
-                Effort::Medium,
-            ),
-            (Channel::Aside, "anthropic/claude-haiku-5-5", Effort::Low),
         ];
         for (channel, model, effort) in expected {
             let resolved = router.for_channel(channel, &main).unwrap();
@@ -1290,18 +1232,14 @@ mod tests {
                 "{channel}"
             );
         }
-        // Main is the take's own route.
-        assert_eq!(
-            route(&router.for_channel(Channel::Main, &main).unwrap()),
-            route(&main)
-        );
-        // Anthropic has no image model, and nothing is borrowed from google.
-        let error = router.for_channel(Channel::Sleeve, &main).unwrap_err();
-        assert!(matches!(error, LlmError::Routing(_)));
-        assert!(
-            error.to_string().contains("no image-generation model"),
-            "{error}"
-        );
+        // Main is the take's own route, and so is bounce, which has none of its own.
+        for channel in [Channel::Main, Channel::Bounce] {
+            assert_eq!(
+                route(&router.for_channel(channel, &main).unwrap()),
+                route(&main),
+                "{channel}"
+            );
+        }
 
         // A take whose main route is on google gets google's channel models.
         let google_main = router
@@ -1314,10 +1252,6 @@ mod tests {
             route(&router.for_channel(Channel::Needle, &google_main).unwrap()),
             ("google/gemini-3.5-flash-lite".into(), Some(Effort::Low))
         );
-        let sleeve = router.for_channel(Channel::Sleeve, &google_main).unwrap();
-        assert_eq!(sleeve.model.to_string(), "google/gemini-nano-banana-2.1");
-        assert!(Router::is_image_model(&sleeve.model));
-        assert!(!Router::is_image_model(&google_main.model));
     }
 
     #[test]
@@ -1325,7 +1259,7 @@ mod tests {
         let router = router(
             json!({"routing": {"channels": {
                 "needle": {"model": "google/gemini-3.8-flash", "effort": "low"},
-                "sleeve": {"model": "google/gemini-nano-banana-2.1"},
+                "bounce": {"model": "google/gemini-3.8-flash"},
                 "main": {"model": "google/gemini-4-argon"},
                 "trumpet": {"model": "google/gemini-4-argon"}
             }}}),
@@ -1338,15 +1272,8 @@ mod tests {
             ("google/gemini-3.8-flash".into(), Some(Effort::Low))
         );
         assert_eq!(needle.reason, "routing.channels.needle in settings");
-        assert_eq!(
-            router
-                .for_channel(Channel::Sleeve, &main)
-                .unwrap()
-                .model
-                .to_string(),
-            "google/gemini-nano-banana-2.1"
-        );
-        // `main` cannot be rerouted here, and unknown names are reported, not obeyed.
+        // `main` and `bounce` cannot be rerouted here, and unknown names are reported, not obeyed.
+        // (Settings that name them are refused when they load; this router was built without.)
         assert_eq!(
             route(&router.for_channel(Channel::Main, &main).unwrap()),
             route(&main)
@@ -1362,6 +1289,41 @@ mod tests {
                 .iter()
                 .any(|note| note.contains("routing.channels.trumpet"))
         );
+        assert!(
+            notes
+                .iter()
+                .any(|note| note.contains("routing.channels.bounce is ignored"))
+        );
+        assert_eq!(
+            route(&router.for_channel(Channel::Bounce, &main).unwrap()),
+            route(&main)
+        );
+    }
+
+    #[test]
+    fn the_built_in_needle_row_follows_how_the_session_connects() {
+        use crate::connect::Choice;
+        assert_eq!(
+            builtin_needle(Choice::Anthropic),
+            Some(("claude-haiku-5-5", Effort::Low))
+        );
+        assert_eq!(
+            builtin_needle(Choice::Openai),
+            Some(("gpt-6-luna", Effort::Low))
+        );
+        assert_eq!(
+            builtin_needle(Choice::Gemini),
+            Some(("gemini-3.5-flash-lite", Effort::Low))
+        );
+        for choice in [
+            Choice::ClaudeAgent,
+            Choice::Chatgpt,
+            Choice::GeminiAgent,
+            Choice::Openrouter,
+            Choice::Local,
+        ] {
+            assert_eq!(builtin_needle(choice), None, "{}", choice.as_str());
+        }
     }
 
     #[test]
@@ -1627,24 +1589,15 @@ mod tests {
             channels,
             vec![
                 ("main", Some("anthropic/claude-opus-5-5")),
-                ("bounce", Some("anthropic/claude-sonnet-5-5")),
                 ("ear", Some("anthropic/claude-opus-5-5")),
                 ("needle", Some("anthropic/claude-haiku-5-5")),
-                ("scope", Some("anthropic/claude-sonnet-5-5")),
-                ("sleeve", None),
-                ("aside", Some("anthropic/claude-haiku-5-5")),
             ]
         );
         // Main is the default gain (hot) here.
         assert_eq!(report.channels[0].effort, Some(Effort::Xhigh));
         assert_eq!(
-            report.channels[2].reason,
+            report.channels[1].reason,
             "routing.channels.ear in settings"
-        );
-        assert!(
-            report.channels[5]
-                .reason
-                .contains("no image-generation model")
         );
 
         let text = report.to_string();
@@ -1653,8 +1606,8 @@ mod tests {
         assert!(text.contains(&hot_line), "{text}");
         let clean_line = format!("  {:<10} NOT ROUTED: no credentials", "clean");
         assert!(text.contains(&clean_line), "{text}");
-        let sleeve_line = format!("  {:<10} NOT ROUTED", "sleeve");
-        assert!(text.contains(&sleeve_line), "{text}");
+        let needle_line = format!("  {:<10} anthropic/claude-haiku-5-5 @ low", "needle");
+        assert!(text.contains(&needle_line), "{text}");
         // The key itself appears nowhere.
         assert!(!text.contains("secret-value"));
         let json = serde_json::to_string(&report).unwrap();

@@ -1,9 +1,9 @@
 use recode_agent::budget::{RunBudget, RunLimits};
 use recode_agent::cli_worker::{ExternalCliKind, ExternalCliWorkerConfig};
-use recode_agent::{Agent, DelegateVerificationConfig, Update};
+use recode_agent::{Agent, DelegateVerificationConfig, Needle, Update};
 use recode_core::config::GateMode;
 use recode_core::paths::Dirs;
-use recode_core::{Answer, CancellationToken, Effect};
+use recode_core::{Answer, CancellationToken, Effect, Effort};
 use recode_llm::{MockProvider, MockStep};
 use serde_json::json;
 use std::fs;
@@ -814,4 +814,161 @@ async fn external_cli_worker_executes_in_isolated_snapshot_and_produces_reviewab
         fs::read_to_string(root.join("hello.txt")).unwrap(),
         "before\n"
     );
+}
+
+fn needle(provider: Arc<MockProvider>) -> Needle {
+    Needle {
+        provider,
+        model: "needle-model".into(),
+        effort: Some(Effort::Low),
+        max_output_tokens: Some(700),
+    }
+}
+
+#[tokio::test]
+async fn the_read_only_helper_uses_the_needle_model_when_no_helper_model_is_chosen() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let home = temp.path().join("home");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&home).unwrap();
+    let lead = Arc::new(MockProvider::with_steps(
+        "anthropic",
+        vec![
+            MockStep::tool(
+                "delegate_investigation",
+                json!({"kind":"code","task":"Summarize project"}),
+            ),
+            MockStep::text("Lead done."),
+        ],
+    ));
+    let needle_provider = Arc::new(MockProvider::with_steps(
+        "anthropic",
+        vec![MockStep::text("Report from the needle model.")],
+    ));
+    let mut agent = Agent::new(lead.clone(), "claude-opus-5-5", &root, &home).unwrap();
+    agent.set_budget(budget(8));
+    agent.enable_readonly_delegation(dirs(&home, &root));
+    agent.set_needle(needle(needle_provider.clone()));
+
+    agent.turn("Look around", |_| {}).await.unwrap();
+
+    assert_eq!(lead.request_count(), 2);
+    assert_eq!(needle_provider.request_count(), 1);
+    let asked = &needle_provider.requests()[0];
+    assert_eq!(asked.model, "needle-model");
+    assert_eq!(asked.effort, Some(Effort::Low));
+    assert_eq!(asked.max_output_tokens, 700, "the route's output cap");
+}
+
+#[tokio::test]
+async fn a_chosen_helper_model_is_used_before_the_needle_model() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let home = temp.path().join("home");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&home).unwrap();
+    let lead = Arc::new(MockProvider::with_steps(
+        "anthropic",
+        vec![
+            MockStep::tool(
+                "delegate_investigation",
+                json!({"kind":"code","task":"Summarize project"}),
+            ),
+            MockStep::text("Lead done."),
+        ],
+    ));
+    let chosen = Arc::new(MockProvider::with_steps(
+        "openai",
+        vec![MockStep::text("Report from the chosen model.")],
+    ));
+    let needle_provider = Arc::new(MockProvider::with_steps("anthropic", vec![]));
+    let mut agent = Agent::new(lead.clone(), "claude-opus-5-5", &root, &home).unwrap();
+    agent.set_budget(budget(8));
+    agent.enable_readonly_delegation(dirs(&home, &root));
+    agent.set_delegate_backend(chosen.clone(), "gpt-6-luna");
+    agent.set_needle(needle(needle_provider.clone()));
+
+    agent.turn("Look around", |_| {}).await.unwrap();
+
+    assert_eq!(chosen.request_count(), 1);
+    assert_eq!(chosen.requests()[0].model, "gpt-6-luna");
+    assert_eq!(
+        chosen.requests()[0].effort,
+        None,
+        "no Needle effort on another model"
+    );
+    assert_eq!(needle_provider.request_count(), 0);
+}
+
+#[tokio::test]
+async fn the_editing_helper_uses_the_needle_model_when_no_helper_model_is_chosen() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let home = temp.path().join("home");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&home).unwrap();
+    fs::write(root.join("status.txt"), "initial\n").unwrap();
+    let lead = Arc::new(MockProvider::with_steps(
+        "anthropic",
+        vec![
+            MockStep::tool("delegate_edit", json!({"task":"Set status.txt to fixed"})),
+            MockStep::text("Lead reviewed the proposal."),
+        ],
+    ));
+    let needle_provider = Arc::new(MockProvider::with_steps(
+        "anthropic",
+        vec![
+            MockStep::tool(
+                "write_file",
+                json!({"path":"status.txt","content":"fixed\n"}),
+            ),
+            MockStep::text("Set it."),
+        ],
+    ));
+    let mut agent = Agent::new(lead.clone(), "claude-opus-5-5", &root, &home).unwrap();
+    agent.set_budget(budget(8));
+    agent.enable_edit_delegation(dirs(&home, &root));
+    agent.set_needle(needle(needle_provider.clone()));
+
+    agent.turn("Fix status.txt", |_| {}).await.unwrap();
+
+    assert_eq!(needle_provider.request_count(), 2);
+    for asked in needle_provider.requests() {
+        assert_eq!(asked.model, "needle-model");
+        assert_eq!(asked.effort, Some(Effort::Low));
+    }
+}
+
+#[tokio::test]
+async fn the_search_helper_uses_the_needle_model_when_no_helper_model_is_chosen() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let home = temp.path().join("home");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir(&home).unwrap();
+    fs::write(root.join("src/engine.rs"), "fn target_entry() {}\n").unwrap();
+    let lead = Arc::new(MockProvider::with_steps(
+        "anthropic",
+        vec![
+            MockStep::tool(
+                "search_subagent",
+                json!({"question": "Where is target_entry defined?", "path": "src", "max_steps": 2}),
+            ),
+            MockStep::text("Found it."),
+        ],
+    ));
+    let needle_provider = Arc::new(MockProvider::with_steps(
+        "anthropic",
+        vec![MockStep::text("`target_entry` is in src/engine.rs:1.")],
+    ));
+    let mut agent = Agent::new(lead.clone(), "claude-opus-5-5", &root, &home).unwrap();
+    agent.set_needle(needle(needle_provider.clone()));
+
+    agent.turn("Find target_entry", |_| {}).await.unwrap();
+
+    assert_eq!(needle_provider.request_count(), 1);
+    let asked = &needle_provider.requests()[0];
+    assert_eq!(asked.model, "needle-model");
+    assert_eq!(asked.effort, Some(Effort::Low));
 }
