@@ -652,6 +652,9 @@ pub struct Limits {
     pub max_identical_failures: u32,
     /// Spend ceiling for one take, in micro-dollars. `None` means no ceiling.
     pub max_cost_micro_usd: Option<u64>,
+    /// Milliseconds the dashboard's Oracle and Librarian wait for a model's whole answer before
+    /// abandoning it and answering from their local scan.
+    pub dashboard_ask_timeout_ms: u64,
 }
 
 impl Default for Limits {
@@ -663,6 +666,7 @@ impl Default for Limits {
             idle_timeout_ms: 300_000,
             max_identical_failures: 3,
             max_cost_micro_usd: None,
+            dashboard_ask_timeout_ms: 15_000,
         }
     }
 }

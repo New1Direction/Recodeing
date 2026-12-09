@@ -522,6 +522,27 @@ fn channel_error(settings: &Settings, read: &[ReadLayer]) -> Option<SettingsErro
     })
 }
 
+/// Settings that must be at least 1, by path, with their values.
+fn must_be_positive(settings: &Settings) -> Vec<(Vec<String>, u64)> {
+    vec![(
+        vec!["limits".into(), "dashboard_ask_timeout_ms".into()],
+        settings.limits.dashboard_ask_timeout_ms,
+    )]
+}
+
+/// The first setting that must be at least 1 and is 0.
+fn zero_error(settings: &Settings, read: &[ReadLayer]) -> Option<SettingsError> {
+    let (path, _) = must_be_positive(settings)
+        .into_iter()
+        .find(|(_, value)| *value == 0)?;
+    let segments: Vec<Seg> = path.iter().cloned().map(Seg::Key).collect();
+    Some(SettingsError::Invalid {
+        key: path.join("."),
+        file: layer_holding(read, &segments).and_then(|holder| holder.layer.path.clone()),
+        message: "must be at least 1".to_string(),
+    })
+}
+
 fn layer_holding<'l>(layers: &'l [ReadLayer], path: &[Seg]) -> Option<&'l ReadLayer> {
     layers
         .iter()
@@ -698,6 +719,9 @@ pub fn load(
         Err(error) => return Err(invalid(&merged, &read, error)),
     };
     if let Some(error) = channel_error(&settings, &read) {
+        return Err(error);
+    }
+    if let Some(error) = zero_error(&settings, &read) {
         return Err(error);
     }
 

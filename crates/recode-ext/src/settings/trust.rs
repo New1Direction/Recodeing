@@ -183,6 +183,7 @@ const STRICTER_ONLY: &[(&[&str], Stricter)] = &[
     (&["limits", "idle_timeout_ms"], Stricter::AtMost),
     (&["limits", "max_identical_failures"], Stricter::AtMost),
     (&["limits", "max_cost_micro_usd"], Stricter::AtMost),
+    (&["limits", "dashboard_ask_timeout_ms"], Stricter::AtMost),
 ];
 
 /// Lists a project may add to without trust. Its entries join yours.

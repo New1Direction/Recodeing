@@ -1781,7 +1781,11 @@ asking, without counting requests still in flight, and caps each answer at 600 o
 session adds these requests' cost and tokens to its own at the start of its next turn, not between
 the requests of a turn already running, so its meter shows them from its next request on. Without an open conversation, or with a
 ceiling and a model that has no price, the Oracle and the Librarian answer from their local scan
-alone and say why no model answered.
+alone and say why no model answered. They do the same when the model has not finished its answer
+after `limits.dashboard_ask_timeout_ms` (15000, so 15 s, by default; it must be at least 1, and a
+project may only lower it). The request is abandoned, not sent again, and since the provider may
+have done the work, its cost is unknown: under a ceiling, the conversation's next request is
+refused with `spend_unknown`.
 
 When a request's cost cannot be known, the ceiling cannot be checked, so the next request is
 refused with `spend_unknown`. A cost is unknown when the model has no price (declare one, as

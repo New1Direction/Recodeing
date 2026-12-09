@@ -1280,3 +1280,32 @@ fn settings_without_a_project_file_are_returned_unchanged() {
     assert_eq!(&safe, loaded.merged_untrusted());
     assert!(ignored.is_empty());
 }
+
+/// The key, file and message of the error loading `user` as the person's settings file.
+fn invalid_user_settings(fixture: &Fixture, user: &str) -> (String, Option<PathBuf>, String) {
+    fixture.user(user);
+    let error = fixture.load(None).unwrap_err();
+    assert_eq!(error.code(), "invalid_settings");
+    let SettingsError::Invalid { key, file, message } = error else {
+        panic!("expected Invalid, got {error:?}");
+    };
+    (key, file, message)
+}
+
+#[test]
+fn a_zero_dashboard_answer_limit_is_refused_and_a_shorter_one_loads() {
+    let fixture = Fixture::new();
+    let (key, file, message) = invalid_user_settings(
+        &fixture,
+        r#"{ "limits": { "dashboard_ask_timeout_ms": 0 } }"#,
+    );
+    assert_eq!(key, "limits.dashboard_ask_timeout_ms");
+    assert_eq!(file.as_deref(), Some(fixture.user_file().as_path()));
+    assert!(message.contains("at least 1"), "{message}");
+    fixture.user(r#"{ "limits": { "dashboard_ask_timeout_ms": 5000 } }"#);
+    let loaded = fixture.load(None).unwrap();
+    assert_eq!(
+        loaded.merged_untrusted().limits.dashboard_ask_timeout_ms,
+        5000
+    );
+}

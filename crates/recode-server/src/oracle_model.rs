@@ -15,6 +15,9 @@
 //! - The session counts these requests at the start of its next turn, not between the requests
 //!   of a turn already running.
 //! - With a ceiling set, a model with no price is not asked: its cost could not be counted.
+//! - A model that has not finished answering after `limits.dashboard_ask_timeout_ms` (15 s by
+//!   default) is abandoned, not asked again. Its request may have been billed, so its cost is
+//!   unknown, and under a ceiling that stops the conversation's next request.
 //! - The overdub take holds the call, its usage and its cost, not the prompt or the answer.
 //! - The session's meter shows these tokens from its next request on. A dashboard session's
 //!   meter shows no dollar figure, as before.
@@ -72,6 +75,11 @@ pub(crate) enum AskError {
     Empty,
     #[error("the request stopped before it finished")]
     Stopped,
+    #[error(
+        "the model did not answer within {} s (limits.dashboard_ask_timeout_ms), so its answer was abandoned; what it cost is unknown",
+        *ms as f64 / 1000.0
+    )]
+    TimedOut { ms: u64 },
     #[error("the request could not be written down: {0}")]
     Encode(String),
 }
@@ -89,6 +97,7 @@ impl Coded for AskError {
             Self::Model(error) => error.code(),
             Self::Empty => "empty_reply",
             Self::Stopped => "stopped",
+            Self::TimedOut { .. } => "timeout",
             Self::Encode(_) => "internal",
         }
     }
@@ -156,12 +165,29 @@ async fn ask_and_count(state: &Arc<Shared>, ask: Ask) -> Result<Answer, AskError
     })
     .await?;
     let model = target.model.clone();
-    let outcome = send(provider.as_ref(), request).await;
+    let wait_ms = settings.limits.dashboard_ask_timeout_ms;
+    let wait = std::time::Duration::from_millis(wait_ms);
+    let connection = provider.connection().to_string();
+    let (outcome, timed_out) =
+        match tokio::time::timeout(wait, send(provider.as_ref(), request)).await {
+            Ok(outcome) => (outcome, false),
+            // Abandoned, never sent again: the provider may have done the work.
+            Err(_) => (
+                Err(LlmError::Timeout {
+                    connection,
+                    idle_ms: wait_ms,
+                }),
+                true,
+            ),
+        };
     let outcome = on_open_store(store, move |store| {
         close_call(store, &run, call, &outcome).map(|()| outcome)
     })
     .await?;
-    let (completion, _) = outcome?;
+    let (completion, _) = outcome.map_err(|error| match error {
+        _ if timed_out => AskError::TimedOut { ms: wait_ms },
+        other => AskError::Model(other),
+    })?;
     let text = completion.message.text();
     if text.trim().is_empty() {
         return Err(AskError::Empty);
@@ -378,8 +404,8 @@ mod tests {
         "You are Recodeing's read-only Librarian. Summarize the indexed code matches concisely.";
 
     /// A chat-completions server on loopback. Every request gets [`ANSWER`], 11 tokens in and 4
-    /// out; every request body is kept.
-    async fn fake_model() -> (String, Arc<Mutex<Vec<Value>>>) {
+    /// out, after `delay`; every request body is kept.
+    async fn fake_model_after(delay: std::time::Duration) -> (String, Arc<Mutex<Vec<Value>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let bodies = Arc::new(Mutex::new(Vec::new()));
@@ -410,6 +436,7 @@ mod tests {
                 kept.lock()
                     .unwrap()
                     .push(serde_json::from_slice(&body).unwrap());
+                tokio::time::sleep(delay).await;
                 let stream = format!(
                     "data: {{\"model\":\"m\",\"choices\":[{{\"index\":0,\"delta\":{{\"role\":\"assistant\",\"content\":\"{ANSWER}\"}},\"finish_reason\":\"stop\"}}]}}\n\n\
                      data: {{\"model\":\"m\",\"choices\":[],\"usage\":{{\"prompt_tokens\":11,\"completion_tokens\":4}}}}\n\n\
@@ -438,12 +465,22 @@ mod tests {
     /// A live dashboard whose session uses the `local` connection, model `m`, priced at one
     /// micro-dollar a token. `open` says whether a conversation is open.
     async fn dashboard(ceiling: Option<u64>, open: bool) -> Dashboard {
+        dashboard_with(ceiling, open, json!({}), std::time::Duration::ZERO).await
+    }
+
+    /// [`dashboard`] with more `limits` settings, and a model that answers after `delay`.
+    async fn dashboard_with(
+        ceiling: Option<u64>,
+        open: bool,
+        limits: Value,
+        delay: std::time::Duration,
+    ) -> Dashboard {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         let project = root.join("project");
         std::fs::create_dir_all(project.join("src")).unwrap();
         std::fs::write(project.join("src/parse.rs"), "pub fn parse_line() {}\n").unwrap();
-        let (model_url, bodies) = fake_model().await;
+        let (model_url, bodies) = fake_model_after(delay).await;
         let dirs = temp_dirs(&root.join("recode-home"));
         std::fs::create_dir_all(&dirs.config).unwrap();
         let mut settings = json!({ "routing": { "connections": { "local": {
@@ -451,8 +488,9 @@ mod tests {
             "base_url": model_url,
             "price": { "input": 1_000_000, "output": 1_000_000 }
         } } } });
+        settings["limits"] = limits;
         if let Some(limit) = ceiling {
-            settings["limits"] = json!({ "max_cost_micro_usd": limit });
+            settings["limits"]["max_cost_micro_usd"] = json!(limit);
         }
         std::fs::write(dirs.settings_file(), settings.to_string()).unwrap();
         let db = root.join("recode.db");
@@ -600,6 +638,44 @@ mod tests {
             "the refusal is shown, not dropped: {refused}"
         );
         assert_eq!(dashboard.asked().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_model_that_does_not_answer_in_time_is_abandoned_and_its_cost_left_unknown() {
+        let dashboard = dashboard_with(
+            None,
+            true,
+            json!({ "dashboard_ask_timeout_ms": 300 }),
+            std::time::Duration::from_secs(30),
+        )
+        .await;
+        let started = std::time::Instant::now();
+
+        let reply = dashboard
+            .post("/api/agents/oracle", json!({ "question": "parser?" }))
+            .await;
+
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        assert_eq!(reply["engine"], "local", "{reply}");
+        assert_eq!(reply["model_error"]["code"], "timeout", "{reply}");
+        assert!(
+            reply["summary"].as_str().unwrap().contains("0.3 s"),
+            "the limit is named: {reply}"
+        );
+        assert_eq!(dashboard.asked().len(), 1, "sent once, never again");
+        let counted = dashboard.store().overdub_totals(&dashboard.take).unwrap();
+        assert_eq!(
+            counted.unpriced_calls, 1,
+            "it may have been billed: unknown"
+        );
+    }
+
+    #[test]
+    fn the_default_answer_limit_is_fifteen_seconds() {
+        assert_eq!(
+            recode_core::config::Limits::default().dashboard_ask_timeout_ms,
+            15_000
+        );
     }
 
     #[test]
