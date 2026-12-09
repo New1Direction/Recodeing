@@ -2,7 +2,7 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
-## [Unreleased]
+## [1.5.3] - 2026-12-09
 
 ### Credential stores unreadable to commands
 - **The macOS sandbox now hides your credential stores:** with `gate.deny_secret_reads` (on with `--full-auto` and `--gate dev`), a command in the booth can no longer read, change or move `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.config/gcloud`, `~/.docker/config.json`, `~/.config/gh`, `~/.config/glab-cli`, `~/.git-credentials`, `~/.netrc`, `~/.pypirc`, `~/.cargo/credentials` and `credentials.toml`, `~/.gem/credentials`, `~/.dockercfg`, and Recodeing's saved keys and sign-ins (`secrets.json`, `chatgpt-auth.json`, `mcp-logins`). Where a link inside a store leads elsewhere, as with a dotfiles manager, that place is hidden too, and so is a copy of the saved keys left by an unfinished save. Before, only Recodeing's file tools and commands that named those files were refused, so a short script could read a key and put it in the conversation. Commands still read `~/.gitconfig`, `~/.npmrc` and a project's `.env` and key files, which git, npm and test suites need; cargo, git, npm and docker were checked inside the booth with these stores hidden. Linux's sandbox cannot hide a path, so there nothing changes, and `recode --doctor` says so. A commit signed with a key in `~/.ssh` or `~/.gnupg` now fails inside the booth; lift the store with `gate.unguarded_files` if you need it. With `--booth-network allow`, commands can still reach the keychain and your ssh agent; [SAFETY.md](https://github.com/New1Direction/Recodeing/blob/main/docs/SAFETY.md#permissions-are-separate-from-isolation) lists what is not covered.
