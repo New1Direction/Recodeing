@@ -49,10 +49,16 @@ outside the sandbox and names `--booth off`, and a run on a machine that cannot 
 says so at the start. The sandbox restricts writes and network, and temporary locations remain
 writable. It restricts reads in one case: with `gate.deny_secret_reads`, which `--full-auto` and
 `--gate dev` turn on, the macOS sandbox keeps these credential stores unreadable to commands, and
-keeps them from being changed or moved: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.config/gcloud`, `~/.docker/config.json`, `~/.config/gh`, `~/.config/glab-cli`, `~/.git-credentials`, `~/.netrc`, `~/.pypirc`, `~/.cargo/credentials` and `credentials.toml`, `~/.gem/credentials`, `~/.dockercfg`, and Recodeing's saved keys (`secrets.json`, `chatgpt-auth.json`). A store you lift with `gate.unguarded_files`
+keeps them from being changed or moved: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.config/gcloud`, `~/.docker/config.json`, `~/.config/gh`, `~/.config/glab-cli`, `~/.git-credentials`, `~/.netrc`, `~/.pypirc`, `~/.cargo/credentials` and `credentials.toml`, `~/.gem/credentials`, `~/.dockercfg`, and Recodeing's saved keys and sign-ins (`secrets.json`, `chatgpt-auth.json`, `mcp-logins`). Where a link inside one of those stores leads elsewhere (a key file a dotfiles manager keeps in another folder), that place is hidden too, and so is a copy of the saved keys that an unfinished save left behind. A store you lift with `gate.unguarded_files`
 stays readable. Commands may still read `~/.gitconfig`, `~/.npmrc` and a project's `.env` and
 key files, because git, npm and test suites read them; Recodeing's file tools refuse those. On
-Linux the sandbox (Landlock) cannot hide a path, so commands there can read every file you can. The network is off inside it unless you pass `--booth-network` or set
+Linux the sandbox (Landlock) cannot hide a path, so commands there can read every file you can.
+A command can no longer use a key in `~/.ssh` or `~/.gnupg` either, so a commit signed with one
+fails inside the booth. With `--booth-network allow`, a command can reach the macOS keychain and
+your ssh agent, so a credential kept there (the `gh` token by default, or what git's
+`osxkeychain` helper stores) is within its reach. Hard links made before the run, backups and
+synced copies of a store are not covered, and of the links in a store only those directly inside
+it that lead elsewhere in your home folder are followed (32 at most, among its first 256 entries). The network is off inside it unless you pass `--booth-network` or set
 `booth.network` in your own settings (see the [reference](REFERENCE.md)). `--booth auto` can run a command without confinement when the sandbox
 is unavailable and reports that fallback. It is not equivalent to `required`. `--booth off` runs
 commands with your ordinary permissions. The CLI refuses to combine a booth you required (by flag,

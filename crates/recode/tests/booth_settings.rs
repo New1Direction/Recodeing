@@ -258,7 +258,6 @@ fn booth_network_with_the_booth_off_is_refused_before_anything_runs() {
     assert!(!marker.exists(), "nothing ran");
 }
 
-/// A folder outside every place the booth always allows (the project and the temp folders).
 /// A command that reads `rel` under the home folder without naming it, so the command check,
 /// which judges the words of a command, lets it through to the booth.
 fn read_from_home(rel: &str) -> String {
@@ -310,6 +309,7 @@ fn full_auto_keeps_credential_stores_unreadable_where_the_booth_can() {
     );
 }
 
+/// A folder outside every place the booth always allows (the project and the temp folders).
 fn outside_the_booth() -> tempfile::TempDir {
     tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap()
 }

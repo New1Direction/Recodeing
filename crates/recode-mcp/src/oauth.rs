@@ -49,7 +49,7 @@ use tokio::net::TcpListener;
 pub const LOGIN_VERSION: &str = "recode-mcp-login@v1";
 
 /// The directory under the data directory that holds the token files.
-pub const TOKENS_DIR: &str = "mcp-logins";
+pub const TOKENS_DIR: &str = recode_core::names::MCP_LOGINS_DIR;
 
 /// How a login should be carried out.
 #[derive(Clone, Debug)]

@@ -29,7 +29,10 @@
 //! one without any `/` matches that name anywhere, and anything else is taken relative to each
 //! project root.
 //!
-//! Limits: only writes are guarded, not reads. A path is checked as written and with symlinks
+//! Limits: this list guards writes. Reads are refused only with `gate.deny_secret_reads`: the
+//! file tools check every secret category, and a confined command is kept from the credential
+//! stores in [`COMMAND_UNREADABLE_IN_HOME`] and [`COMMAND_UNREADABLE_IN_DATA`] where the booth can
+//! hide a path (macOS). A path is checked as written and with symlinks
 //! followed, so a link into `~/.ssh` and a link named `~/.zshrc` are both caught, but a hard link
 //! is not. Writes made by a program once it is running are invisible here. Only the guarded path
 //! itself is protected: deleting or moving a directory above it is a matter for the command
@@ -40,7 +43,7 @@ use crate::error::GateError;
 use crate::paths::NormalPath;
 use globset::{Glob, GlobBuilder, GlobMatcher, GlobSet, GlobSetBuilder};
 use recode_core::config::GateSettings;
-use recode_core::names::{CHATGPT_AUTH_FILE, SECRETS_FILE};
+use recode_core::names::{CHATGPT_AUTH_FILE, MCP_LOGINS_DIR, SECRETS_FILE};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -258,6 +261,95 @@ pub struct GuardedSet {
     /// Where the credential stores of [`COMMAND_UNREADABLE_IN_HOME`] and
     /// [`COMMAND_UNREADABLE_IN_DATA`] would be, for the categories that are on.
     command_unreadable: Vec<PathBuf>,
+    /// Project roots that lie inside Recodeing's own settings or data folder, and everything in
+    /// them, once [`GuardedSet::letting_project_copies_change_their_files`] was called: see
+    /// [`projects_in_product_dirs`]. Empty otherwise.
+    projects_in_product_dirs: GlobSet,
+    /// Data directories to look in for copies of saved keys that a save left behind. Empty when
+    /// `product_settings` is off.
+    key_dirs: Vec<PathBuf>,
+    /// The home directory, project roots and Recodeing's own folders, which a link target found
+    /// in a store must not hold: hiding it would hide them.
+    never_hidden: Vec<PathBuf>,
+    /// The home directory, as given and resolved: where a store's links may lead to be followed.
+    homes: Vec<PathBuf>,
+}
+
+/// The real paths that links directly inside `store` lead to, when that is elsewhere in the home
+/// folder: where a dotfiles manager keeps the store's files (`~/.aws/credentials` linked to
+/// `~/dotfiles/aws/credentials`). Links deeper down belong to tools (gcloud keeps a Python
+/// environment in its folder that links to the system's Python), and links out of the home folder
+/// lead to programs; hiding those would break commands. Looks at [`MAX_STORE_ENTRIES`] entries and
+/// keeps [`MAX_STORE_LINKS`] targets at most.
+fn links_leading_out(store: &Path, homes: &[PathBuf]) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(store) else {
+        return Vec::new();
+    };
+    let mut found: Vec<PathBuf> = Vec::new();
+    for entry in entries.flatten().take(MAX_STORE_ENTRIES) {
+        if found.len() >= MAX_STORE_LINKS {
+            break;
+        }
+        if !entry.file_type().is_ok_and(|kind| kind.is_symlink()) {
+            continue;
+        }
+        if let Ok(target) = std::fs::canonicalize(entry.path())
+            && !target.starts_with(store)
+            && homes.iter().any(|home| target.starts_with(home))
+            && !found.contains(&target)
+        {
+            found.push(target);
+        }
+    }
+    found
+}
+
+/// Whether a built-in pattern is anchored to Recodeing's own settings or data folder.
+fn anchored_to_product_dir(source: &str) -> bool {
+    source
+        .strip_prefix("{data}")
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// The folders in the data directory where Recodeing keeps working copies of a project: bots'
+/// task worktrees and swarms' role worktrees.
+const WORKING_COPY_DIRS: &[&str] = &["bots", "swarms"];
+
+/// Globs for the project roots that lie strictly inside one of the [`WORKING_COPY_DIRS`] of
+/// Recodeing's data folder, and for everything in them. Such a root is a bot's or a swarm's
+/// working copy: its files are the project's, not Recodeing's records, so the patterns anchored to
+/// the data folder do not guard them. The rest of the data folder stays guarded, the settings
+/// folder is never lifted, and whatever another pattern guards inside the copy, such as its
+/// `.recode/settings.json`, stays guarded. A project started anywhere else in those folders lifts
+/// nothing.
+fn projects_in_product_dirs(
+    dirs: &GuardDirs,
+    case_insensitive: bool,
+) -> Result<GlobSet, GateError> {
+    let mut builder = GlobSetBuilder::new();
+    let copy_dirs: Vec<PathBuf> = dirs
+        .data
+        .iter()
+        .flat_map(|data| WORKING_COPY_DIRS.iter().map(move |name| data.join(name)))
+        .collect();
+    for root in &dirs.roots {
+        if !copy_dirs
+            .iter()
+            .any(|dir| root.starts_with(dir) && root != dir)
+        {
+            continue;
+        }
+        let base = globset::escape(&root.to_string_lossy());
+        let base = base.trim_end_matches('/');
+        for glob in [base.to_string(), format!("{base}/**")] {
+            let (_, compiled) = compile_glob(&glob, &glob, case_insensitive)?;
+            builder.add(compiled);
+        }
+    }
+    builder.build().map_err(|error| GateError::BadGlob {
+        pattern: "project roots".to_string(),
+        reason: error.to_string(),
+    })
 }
 
 /// Credential stores in the home folder that a confined command may not read when
@@ -284,9 +376,14 @@ const COMMAND_UNREADABLE_IN_HOME: &[(&str, &str)] = &[
     ("net_credentials", ".dockercfg"),
 ];
 
-/// Files in the product's data directory that hold credentials: saved API keys and the ChatGPT
-/// plan sign-in. Guarded as `product_settings`.
-const COMMAND_UNREADABLE_IN_DATA: &[&str] = &[SECRETS_FILE, CHATGPT_AUTH_FILE];
+/// What in the product's data directory holds credentials: saved API keys, the ChatGPT plan
+/// sign-in and MCP sign-in tokens. Guarded as `product_settings`.
+const COMMAND_UNREADABLE_IN_DATA: &[&str] = &[SECRETS_FILE, CHATGPT_AUTH_FILE, MCP_LOGINS_DIR];
+
+/// Most entries looked at inside one store, so a large store does not slow every command.
+const MAX_STORE_ENTRIES: usize = 256;
+/// Most link targets taken from one store, to stay well inside the sandbox profile's size limit.
+const MAX_STORE_LINKS: usize = 32;
 
 /// Built-in guarded categories that store credentials, private keys, or secrets and are
 /// blocked from reads as well as writes when `gate.deny_secret_reads` is enabled.
@@ -301,6 +398,19 @@ const SECRET_READ_CATEGORIES: &[&str] = &[
 ];
 
 impl GuardedSet {
+    /// For the gate of an agent at work in the project: a project that lives in Recodeing's
+    /// settings or data folder, such as a bot's or a swarm's working copy, may change its own
+    /// files. Helpers that copy or read a project for others do not call this, and keep
+    /// refusing such a project.
+    pub fn letting_project_copies_change_their_files(
+        mut self,
+        dirs: &GuardDirs,
+        case_insensitive: bool,
+    ) -> Result<GuardedSet, GateError> {
+        self.projects_in_product_dirs = projects_in_product_dirs(dirs, case_insensitive)?;
+        Ok(self)
+    }
+
     /// Compile the built-in list together with the person's additions and removals.
     pub fn new(
         settings: &GateSettings,
@@ -388,6 +498,26 @@ impl GuardedSet {
             .chain(in_data)
             .filter(|path| !unguarded_set.is_match(path))
             .collect();
+        let key_dirs = if on("product_settings") {
+            dirs.data.clone()
+        } else {
+            Vec::new()
+        };
+        let both_forms = |dir: &PathBuf| {
+            [
+                dir.clone(),
+                std::fs::canonicalize(dir).unwrap_or_else(|_| dir.clone()),
+            ]
+        };
+        let never_hidden = dirs
+            .home
+            .iter()
+            .chain(&dirs.roots)
+            .chain(&dirs.config)
+            .chain(&dirs.data)
+            .flat_map(both_forms)
+            .collect();
+        let homes = dirs.home.iter().flat_map(both_forms).collect();
 
         Ok(GuardedSet {
             categories,
@@ -397,6 +527,10 @@ impl GuardedSet {
             unguarded_sources,
             unguarded_set,
             command_unreadable,
+            projects_in_product_dirs: GlobSet::empty(),
+            key_dirs,
+            never_hidden,
+            homes,
         })
     }
 
@@ -405,16 +539,54 @@ impl GuardedSet {
     /// [`COMMAND_UNREADABLE_IN_DATA`] that exist now, leaving out what `gate.unguarded_files`
     /// lifts. A missing path holds no secret, and a dangling link is left out because no rule
     /// written now could cover where it will point.
+    ///
+    /// Also hidden: copies of the saved keys that an unfinished save left in the data directory,
+    /// and where links inside a store lead when that is outside it (a key file a dotfiles manager
+    /// keeps elsewhere), because the sandbox matches the path a link resolves to.
     pub fn command_unreadable(&self) -> Vec<PathBuf> {
         let mut paths: Vec<PathBuf> = Vec::new();
-        for candidate in &self.command_unreadable {
-            if let Ok(real) = std::fs::canonicalize(candidate)
-                && !paths.contains(&real)
-            {
-                paths.push(real);
+        let mut add = |path: PathBuf| {
+            if !paths.contains(&path) {
+                paths.push(path);
             }
+        };
+        let candidates = self.command_unreadable.iter().cloned();
+        for candidate in candidates.chain(self.leftover_key_copies()) {
+            let Ok(real) = std::fs::canonicalize(&candidate) else {
+                continue;
+            };
+            if real.is_dir() {
+                links_leading_out(&real, &self.homes)
+                    .into_iter()
+                    .filter(|target| {
+                        !self
+                            .never_hidden
+                            .iter()
+                            .any(|kept| kept.starts_with(target))
+                    })
+                    .for_each(&mut add);
+            }
+            add(real);
         }
         paths
+    }
+
+    /// Copies of the saved keys that a save left behind when it did not finish: `secrets.json.tmp`
+    /// and `.chatgpt-auth.json.<process>.tmp`.
+    fn leftover_key_copies(&self) -> Vec<PathBuf> {
+        let secrets_copy = format!("{SECRETS_FILE}.tmp");
+        let auth_copy = format!(".{CHATGPT_AUTH_FILE}.");
+        let is_copy = |name: &str| {
+            name == secrets_copy || (name.starts_with(&auth_copy) && name.ends_with(".tmp"))
+        };
+        self.key_dirs
+            .iter()
+            .filter_map(|dir| std::fs::read_dir(dir).ok())
+            .flat_map(|entries| entries.flatten())
+            .filter(|entry| entry.file_name().to_str().is_some_and(is_copy))
+            .map(|entry| entry.path())
+            .filter(|path| !self.unguarded_set.is_match(path))
+            .collect()
     }
 
     /// The first reason `path` may not be written, if there is one. Both forms of the path are
@@ -490,11 +662,12 @@ impl GuardedSet {
             if category.except_set.is_match(path) {
                 continue;
             }
+            let in_project_copy = self.projects_in_product_dirs.is_match(path);
             if category.patterns_set.is_match(path)
-                && let Some(pattern) = category
-                    .patterns
-                    .iter()
-                    .find(|pattern| pattern.matcher.is_match(path))
+                && let Some(pattern) = category.patterns.iter().find(|pattern| {
+                    pattern.matcher.is_match(path)
+                        && !(in_project_copy && anchored_to_product_dir(&pattern.source))
+                })
             {
                 return Some((
                     category.id.to_string(),
@@ -614,6 +787,91 @@ mod tests {
 
     fn set(settings: &GateSettings) -> GuardedSet {
         GuardedSet::new(settings, &dirs(), false).unwrap()
+    }
+
+    #[test]
+    fn a_project_inside_the_data_folder_may_change_its_own_files_and_nothing_else_there() {
+        // A bot's or a swarm's working copy lives in Recodeing's data folder.
+        let worktree = "/home/ada/.local/share/recode/bots/b1/tasks/t1/worktree";
+        let inside = GuardDirs {
+            roots: vec![PathBuf::from(worktree)],
+            ..dirs()
+        };
+        let plain = GuardedSet::new(&GateSettings::default(), &inside, false).unwrap();
+        let in_copy = at(&format!("{worktree}/src/main.rs"));
+        assert!(plain.check(&in_copy).is_some(), "helpers keep refusing it");
+        let guarded = plain
+            .letting_project_copies_change_their_files(&inside, false)
+            .unwrap();
+        assert!(guarded.check(&in_copy).is_none());
+        assert!(guarded.check(&at(worktree)).is_none());
+        // The rest of the data folder, and the working copy's own settings, stay guarded.
+        for path in [
+            "/home/ada/.local/share/recode/secrets.json".to_string(),
+            "/home/ada/.local/share/recode/bots/b1/bot.json".to_string(),
+            "/home/ada/.local/share/recode/bots/b1/tasks/t1/worktree-other/x".to_string(),
+            format!("{worktree}/.recode/settings.json"),
+            format!("{worktree}/.env"),
+        ] {
+            assert!(guarded.check(&at(&path)).is_some(), "{path}");
+        }
+        // Only Recodeing's own working copies are lifted: a project started anywhere else in
+        // those folders, such as among the pedals (programs that run) or the sign-in tokens,
+        // stays guarded.
+        for (root, inside) in [
+            (
+                "/home/ada/.config/recode/pedals/p",
+                "/home/ada/.config/recode/pedals/p/run.sh",
+            ),
+            (
+                "/home/ada/.local/share/recode/mcp-logins",
+                "/home/ada/.local/share/recode/mcp-logins/s.json",
+            ),
+            (
+                "/home/ada/.local/share/recode/pressings",
+                "/home/ada/.local/share/recode/pressings/x",
+            ),
+            (
+                "/home/ada/.local/share/recode/bots",
+                "/home/ada/.local/share/recode/bots/b1/bot.json",
+            ),
+        ] {
+            let elsewhere = GuardDirs {
+                roots: vec![PathBuf::from(root)],
+                ..dirs()
+            };
+            let guarded = GuardedSet::new(&GateSettings::default(), &elsewhere, false)
+                .unwrap()
+                .letting_project_copies_change_their_files(&elsewhere, false)
+                .unwrap();
+            assert!(guarded.check(&at(inside)).is_some(), "{inside}");
+        }
+        let swarm_copy = "/home/ada/.local/share/recode/swarms/s1/wt-builder";
+        let in_swarm = GuardDirs {
+            roots: vec![PathBuf::from(swarm_copy)],
+            ..dirs()
+        };
+        let guarded = GuardedSet::new(&GateSettings::default(), &in_swarm, false)
+            .unwrap()
+            .letting_project_copies_change_their_files(&in_swarm, false)
+            .unwrap();
+        assert!(
+            guarded
+                .check(&at(&format!("{swarm_copy}/lib.rs")))
+                .is_none()
+        );
+
+        // A project that holds the data folder does not lift its guard.
+        let around = GuardDirs {
+            roots: vec![PathBuf::from("/home/ada")],
+            ..dirs()
+        };
+        let guarded = GuardedSet::new(&GateSettings::default(), &around, false)
+            .unwrap()
+            .letting_project_copies_change_their_files(&around, false)
+            .unwrap();
+        let secrets = at("/home/ada/.local/share/recode/secrets.json");
+        assert!(guarded.check(&secrets).is_some());
     }
 
     fn at(path: &str) -> NormalPath {
@@ -930,6 +1188,101 @@ mod tests {
             "switched off: {hidden:?}"
         );
         assert!(hidden.contains(&real(home.join(".aws"))));
+    }
+
+    #[test]
+    fn commands_may_not_read_mcp_logins_leftover_key_copies_or_what_a_store_links_to() {
+        use recode_core::names::{CHATGPT_AUTH_FILE, MCP_LOGINS_DIR, SECRETS_FILE};
+        use std::fs;
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let data = temp.path().join("data");
+        for dir in [".aws", ".ssh", "dotfiles/keys"] {
+            fs::create_dir_all(home.join(dir)).unwrap();
+        }
+        fs::create_dir_all(data.join(MCP_LOGINS_DIR)).unwrap();
+        fs::create_dir_all(data.join("takes")).unwrap();
+        fs::write(data.join(MCP_LOGINS_DIR).join("server.json"), "{}").unwrap();
+        // Left behind by a save that did not finish.
+        let leftovers = [
+            format!("{SECRETS_FILE}.tmp"),
+            format!(".{CHATGPT_AUTH_FILE}.4242.tmp"),
+        ];
+        for name in &leftovers {
+            fs::write(data.join(name), "{}").unwrap();
+        }
+        fs::write(data.join("recode.db.tmp"), "").unwrap();
+        // A dotfiles manager links the files of a store to where it keeps them.
+        fs::write(home.join("dotfiles/aws-credentials"), "x").unwrap();
+        std::os::unix::fs::symlink(
+            home.join("dotfiles/aws-credentials"),
+            home.join(".aws/credentials"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(home.join("dotfiles/keys"), home.join(".ssh/keys")).unwrap();
+        // Links deeper inside a store belong to tools (gcloud keeps a Python environment in its
+        // folder that links to the system's Python), and a link out of the home folder leads to
+        // programs, not to a dotfiles folder: hiding either would break commands.
+        fs::create_dir_all(home.join(".aws/virtenv/bin")).unwrap();
+        fs::write(home.join("dotfiles/python3"), "").unwrap();
+        std::os::unix::fs::symlink(
+            home.join("dotfiles/python3"),
+            home.join(".aws/virtenv/bin/python3"),
+        )
+        .unwrap();
+        fs::write(temp.path().join("tool"), "").unwrap();
+        std::os::unix::fs::symlink(temp.path().join("tool"), home.join(".ssh/tool")).unwrap();
+        // A link to the home folder, or to a folder that holds it, would hide everything.
+        std::os::unix::fs::symlink(&home, home.join(".ssh/home")).unwrap();
+        std::os::unix::fs::symlink(temp.path(), home.join(".aws/up")).unwrap();
+        // Nor may it hide Recodeing's own data folder, here a second one in the home folder.
+        let home_data = home.join(".local/share/recode");
+        fs::create_dir_all(&home_data).unwrap();
+        std::os::unix::fs::symlink(home.join(".local"), home.join(".ssh/local")).unwrap();
+        // A link inside a store to elsewhere inside it adds nothing.
+        fs::write(home.join(".ssh/id_ed25519"), "x").unwrap();
+        std::os::unix::fs::symlink(home.join(".ssh/id_ed25519"), home.join(".ssh/id")).unwrap();
+        let dirs = GuardDirs {
+            home: vec![home.clone()],
+            data: vec![data.clone(), home_data],
+            ..GuardDirs::default()
+        };
+        let real = |path: PathBuf| fs::canonicalize(path).unwrap();
+
+        let hidden = GuardedSet::new(&GateSettings::default(), &dirs, false)
+            .unwrap()
+            .command_unreadable();
+        let mut expected = vec![
+            real(data.join(MCP_LOGINS_DIR)),
+            real(home.join("dotfiles/aws-credentials")),
+            real(home.join("dotfiles/keys")),
+        ];
+        expected.extend(leftovers.iter().map(|name| real(data.join(name))));
+        for path in &expected {
+            assert!(hidden.contains(path), "{path:?}: {hidden:?}");
+        }
+        for kept in [data.join("takes"), data.join("recode.db.tmp")] {
+            assert!(
+                !hidden.contains(&real(kept.clone())),
+                "{kept:?}: {hidden:?}"
+            );
+        }
+        assert!(
+            !hidden.contains(&real(home.join(".ssh/id_ed25519"))),
+            "{hidden:?}"
+        );
+        for kept in [
+            home.clone(),
+            temp.path().to_path_buf(),
+            home.join("dotfiles/python3"),
+            temp.path().join("tool"),
+            home.join(".local"),
+        ] {
+            assert!(
+                !hidden.contains(&real(kept.clone())),
+                "{kept:?}: {hidden:?}"
+            );
+        }
     }
 
     #[test]

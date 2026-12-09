@@ -20,6 +20,8 @@ pub const SETTINGS_FILE: &str = "settings.json";
 pub const SECRETS_FILE: &str = "secrets.json";
 /// The ChatGPT plan sign-in, in the data directory.
 pub const CHATGPT_AUTH_FILE: &str = "chatgpt-auth.json";
+/// The folder of MCP sign-in tokens, in the data directory.
+pub const MCP_LOGINS_DIR: &str = "mcp-logins";
 /// Guidance file the agent reads in every directory from the working directory up to `$HOME`.
 pub const CHART_FILE: &str = "AGENTS.md";
 /// Guidance files read when `AGENTS.md` is absent, in this order.

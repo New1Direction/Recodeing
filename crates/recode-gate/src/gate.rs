@@ -574,11 +574,10 @@ impl GateBuilder {
                 dev_allowlist: self.settings.dev_allowlist,
                 block_git_push: self.settings.block_git_push,
                 block_giant_dumps: self.settings.block_giant_dumps,
-                guarded: Arc::new(GuardedSet::new(
-                    &self.settings,
-                    &guard_dirs,
-                    case_insensitive,
-                )?),
+                guarded: Arc::new(
+                    GuardedSet::new(&self.settings, &guard_dirs, case_insensitive)?
+                        .letting_project_copies_change_their_files(&guard_dirs, case_insensitive)?,
+                ),
                 rules: RuleSet::new(&self.settings.rules)?,
                 hooks: HookSet::new(&self.settings.hooks)?,
                 world,

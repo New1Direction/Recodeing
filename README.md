@@ -36,7 +36,7 @@ recode --full-auto -p "make the failing tests pass"
 | --- | --- |
 | **Commands run in the OS sandbox** | Seatbelt on macOS, confinement on Linux. A command can write only in the project, the temp folder and folders you list in `booth.writable`. If the sandbox can't be applied, the command does not run. |
 | **No network** | Commands get no network unless you pass `--booth-network loopback` (macOS) or `--booth-network allow`, or set `booth.network`. |
-| **Credential stores unreadable** | On macOS, commands can't read `~/.ssh`, `~/.aws`, `~/.config/gh`, Recodeing's saved keys and the other credential stores in your home folder. The file tools also refuse a project's `.env*` and key files, but a script can still read those, and on Linux the sandbox can't hide a file at all. |
+| **Credential stores unreadable** | On macOS, commands can't read `~/.ssh`, `~/.aws`, `~/.config/gh`, Recodeing's saved keys and the other credential stores in your home folder. The file tools also refuse a project's `.env*` and key files, but a script can still read those. On Linux the sandbox can't hide a file at all, and with `--booth-network allow` a command can reach the keychain and your ssh agent ([details](docs/SAFETY.md#permissions-are-separate-from-isolation)). |
 | **No push** | `git push` is blocked, so nothing leaves your machine until you have looked at it. |
 | **A spend ceiling** | Set `limits.max_cost_micro_usd` and no request is sent once the run has cost that much; the last request can take it over. The rule that decides is model-checked with Kani ([the claims and their evidence](docs/KERNEL.md)). |
 
