@@ -23,6 +23,7 @@ async fn dashboard_starts_with_default_model_when_no_flags_given() {
         .env_clear()
         .env("HOME", project.path())
         .env("RECODE_HOME", project.path().join("state"))
+        .env("RECODE_PRESS_AUTOSTART", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -53,6 +54,15 @@ async fn dashboard_starts_with_default_model_when_no_flags_given() {
     let link = link.expect("expected dashboard listener URL on stdout");
     assert_eq!(link.host_str(), Some("127.0.0.1"));
     assert!(link.port().is_some());
+    // The Pressings server outlives the dashboard by design, so one started for this temporary
+    // home would keep running after the test. The dashboard starts it before printing the link.
+    assert!(
+        !project
+            .path()
+            .join("state/data/pressings/server.json")
+            .exists(),
+        "the test started a Pressings server that outlives it"
+    );
 }
 
 #[test]

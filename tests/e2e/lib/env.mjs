@@ -220,6 +220,10 @@ export function createSandbox({
   env.XDG_CACHE_HOME = xdgCacheDir;
   env.TMPDIR = tmpDir;
   env.ORBD_ORB = orbDir;
+  // A real dashboard starts the Pressings server, which outlives it by design; one started for
+  // this temporary home would keep running after the test. A test that needs it passes
+  // { RECODE_PRESS_AUTOSTART: null } in extraEnv.
+  env.RECODE_PRESS_AUTOSTART = '0';
 
   for (const [key, value] of Object.entries(extraEnv)) {
     if (value === undefined || value === null) {
