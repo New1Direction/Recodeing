@@ -2,6 +2,13 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [Unreleased]
+
+### Unplugged mode
+- **`recode --unplugged` leaves the decisions to the model and keeps every limit.** The model gets a prompt of about 250 words that describes the runtime and sets no rules, `execute_command` as its only built-in tool, and one meter line after each step: step, context size, tokens with the cached share, cost against the spend ceiling, and elapsed time. Effort is no longer lowered after routine steps, a turn may make up to 400 requests, and the context is bounced only as a last resort at 95% of the window. The booth, the gate, the spend ceiling, redaction and the append-only take are unchanged. The idea comes from Microsoft's Freehand, which has no sandbox. See [UNPLUGGED.md](docs/UNPLUGGED.md).
+- **Comp: the model edits its own context.** Before each request the context is written to an owner-only `recode-context@v1` file in the temp folder. If the model changed it, the edit is checked and becomes the context the next request sends. Your messages and project guidance are pinned; calls stay with their results; nothing can be added; text that looks like a credential is refused, with the reason on the next meter line. Stored messages are never edited: an adopted edit is stored like a bounce, as a marker and copies behind a bounce point, in one transaction (`Store::reframe_context`). If the provider refuses a request built from an edit as invalid, the context from before the edit comes back once, with the refusal quoted.
+- Not measured yet: no benchmark compares unplugged mode with the default. See the Limits in UNPLUGGED.md.
+
 ## [1.5.4] - 2026-12-09
 
 ### Requests in flight count toward the spend ceiling

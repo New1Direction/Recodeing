@@ -225,6 +225,11 @@ struct Args {
     /// UltraSpeed mode: static cache-safe prompts, parallel/targeted tool hints, earlier compaction, and build-cache env propagation.
     #[arg(long)]
     ultraspeed: bool,
+    /// Unplugged mode: a short prompt that describes and does not instruct, `execute_command` as
+    /// the only built-in tool, a meter line after each step and a context file the model may
+    /// edit. The gate, booth, spend ceiling and redaction still apply. See docs/UNPLUGGED.md.
+    #[arg(long)]
+    unplugged: bool,
     /// Require a passing targeted verification check after file edits before ending a turn.
     #[arg(long)]
     verify_before_done: bool,
@@ -3008,6 +3013,9 @@ async fn run_cli() -> Result<()> {
     if args.verify_before_done {
         agent.set_verify_before_done(true);
     }
+    if args.unplugged {
+        agent.set_unplugged(true);
+    }
     if applied_settings.as_ref().is_some_and(|applied| {
         applied.is_set(&["web", "search"])
             && applied.settings.web.search == WebSearchBackend::Provider
@@ -3231,11 +3239,12 @@ async fn run_cli() -> Result<()> {
     let run_can_ask = can_ask || args.live_input;
     if !use_tui {
         eprintln!(
-            "Recodeing: {}{}{}{}.",
+            "Recodeing: {}{}{}{}{}.",
             perms.summary(),
             if args.full_auto { "; full-auto" } else { "" },
             if args.no_push { "; no-push" } else { "" },
             if args.ultraspeed { "; ultraspeed" } else { "" },
+            if args.unplugged { "; unplugged" } else { "" },
         );
     }
     for notice in [

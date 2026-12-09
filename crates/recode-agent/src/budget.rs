@@ -248,6 +248,12 @@ impl RunBudget {
         Ok(state.check_spend()?)
     }
 
+    /// The spend ceiling in micro-dollars, when one is set.
+    pub fn spend_ceiling(&self) -> Result<Option<u64>, BudgetError> {
+        let state = self.state.lock().map_err(|_| BudgetError::Unavailable)?;
+        Ok(state.limits().spend_ceiling())
+    }
+
     /// The most output tokens one request may ask for, before what is left of the run's output
     /// limit is taken into account.
     pub(crate) fn output_per_request(&self) -> Result<u32, BudgetError> {

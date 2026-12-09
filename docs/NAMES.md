@@ -41,6 +41,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | Read Thread | **Playback** | With separate opt-in, the agent reads bounded text pages from a visible take in the same project. | partial |
 | Find Thread | **Find takes** | An opted-in agent searches indexed text from visible takes in the current project and receives bounded previews. | partial |
 | Manual context compaction | **Reviewed bounce** | Review and apply a person's summary or optional single- or multi-request model draft, with offline source inspection, while preserving history and guidance. | partial |
+| (no Amp equivalent) | **Comp** | In unplugged mode the model edits its own context through a checked file; edits are stored as copies behind a bounce point. | partial |
 | Automatic compaction at 90% | **Bounce** | When context is nearly full, the take is mixed down to a summary and carries on. | planned |
 | Handoff | **Splice** | Start a fresh take with a bounded snapshot from a named take; no summary is generated and the original provider history is not resumed. | partial |
 | Fork (removed from Amp) | **Alt take** | Branch a take from any message. | planned |
@@ -58,6 +59,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | The Dial: `low` `medium` `high` `ultra` | **Gain**: `clean` `warm` `hot` `overdrive` | How much model you put on the task. Fixed once a take starts. | planned |
 | Speed: Standard, Fast, Plaid | **Tempo**: `steady` `brisk` | Pay more for faster output where the provider offers it. | planned |
 | Claude Code mode | none | Runs another vendor's agent inside the product. | not planned |
+| (no Amp equivalent) | **Unplugged** (`--unplugged`) | A short descriptive prompt, one shell tool, a meter after each step and comp, inside the same booth, gate and budget. Command line only. | partial |
 | Steer | **Punch-in** | In live JSON sessions, a message sent mid-turn lands after the current model reply and its tool results. | partial |
 | Queue | **Line-up** | In live JSON sessions, a message waits until the turn ends. | partial |
 | Interrupt (`Esc Esc`) | **Cut** | Ctrl-C requests cancellation during normal turns and swarm runs; evaluation, standalone batches and resuming an interrupted turn are not yet wired. | partial |
