@@ -1309,3 +1309,31 @@ fn a_zero_dashboard_answer_limit_is_refused_and_a_shorter_one_loads() {
         5000
     );
 }
+
+#[test]
+fn a_zero_output_cap_on_any_route_is_refused() {
+    let fixture = Fixture::new();
+    for (user, expected) in [
+        (
+            r#"{ "routing": { "channels": { "needle": { "model": "anthropic/claude-haiku-5-5", "max_output_tokens": 0 } } } }"#,
+            "routing.channels.needle.max_output_tokens",
+        ),
+        (
+            r#"{ "routing": { "channels": { "ear": { "model": "anthropic/claude-fable-5-2", "max_output_tokens": 0 } } } }"#,
+            "routing.channels.ear.max_output_tokens",
+        ),
+        (
+            r#"{ "gain": { "modes": { "hot": { "model": "anthropic/claude-opus-5-5", "max_output_tokens": 0 } } } }"#,
+            "gain.modes.hot.max_output_tokens",
+        ),
+    ] {
+        let (key, file, message) = invalid_user_settings(&fixture, user);
+        assert_eq!(key, expected);
+        assert_eq!(file.as_deref(), Some(fixture.user_file().as_path()));
+        assert!(message.contains("at least 1"), "{message}");
+    }
+    fixture.user(
+        r#"{ "routing": { "channels": { "needle": { "model": "anthropic/claude-haiku-5-5", "max_output_tokens": 1 } } } }"#,
+    );
+    assert!(fixture.load(None).is_ok());
+}

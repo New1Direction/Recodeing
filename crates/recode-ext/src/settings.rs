@@ -522,12 +522,32 @@ fn channel_error(settings: &Settings, read: &[ReadLayer]) -> Option<SettingsErro
     })
 }
 
-/// Settings that must be at least 1, by path, with their values.
+/// Settings that must be at least 1, by path, with their values: the dashboard's answer limit and
+/// every route's output cap that is set.
 fn must_be_positive(settings: &Settings) -> Vec<(Vec<String>, u64)> {
-    vec![(
+    let routes = settings
+        .gain
+        .modes
+        .iter()
+        .map(|(name, route)| ("gain", "modes", name, route))
+        .chain(
+            settings
+                .routing
+                .channels
+                .iter()
+                .map(|(name, route)| ("routing", "channels", name, route)),
+        );
+    let caps = routes.filter_map(|(section, table, name, route)| {
+        let cap = route.max_output_tokens?;
+        let path = [section, table, name.as_str(), "max_output_tokens"];
+        Some((path.map(str::to_string).to_vec(), u64::from(cap)))
+    });
+    std::iter::once((
         vec!["limits".into(), "dashboard_ask_timeout_ms".into()],
         settings.limits.dashboard_ask_timeout_ms,
-    )]
+    ))
+    .chain(caps)
+    .collect()
 }
 
 /// The first setting that must be at least 1 and is 0.

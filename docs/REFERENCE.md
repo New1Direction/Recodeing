@@ -1549,7 +1549,8 @@ these that is set:
 
 `routing.channels` takes two names, `ear` and `needle`. Any other name stops Recodeing when
 settings load, naming the key and the file that set it. The `bounce`, `scope`, `sleeve` and
-`aside` channels were removed.
+`aside` channels were removed. A `max_output_tokens` of 0, on a channel or on a `gain.modes`
+entry, stops Recodeing the same way: it must be at least 1.
 
 **Limits:** Only `anthropic`, `openai` and `gemini` have a built-in Needle model; on another
 connection `--needle` prints a notice and helpers use the conversation's model. So does a Needle
