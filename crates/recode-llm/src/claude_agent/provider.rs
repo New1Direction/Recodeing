@@ -804,6 +804,18 @@ impl TurnPump {
 
         if subtype != "success" || is_error || http_error {
             let err = self.map_result_error(msg, api_status);
+            // Claude Code reports a failed request after whatever it streamed. Once the reply had
+            // begun the provider may have done work it bills for, so the failure is a broken
+            // stream of unknown cost, whatever caused it.
+            let err = if self.started {
+                LlmError::Stream {
+                    message: format!(
+                        "Claude Code reported an error part-way through the reply: {err}"
+                    ),
+                }
+            } else {
+                err
+            };
             self.queue.push_back(Err(err));
             return;
         }

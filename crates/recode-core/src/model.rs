@@ -416,11 +416,38 @@ impl Coded for LlmError {
 }
 
 impl LlmError {
+    /// Whether the request failed before the provider did any work it bills for: nothing was
+    /// sent (no credentials, no route, no such model), or the provider refused the request with a
+    /// rate limit, an overload, a credential or plan refusal, or a client error, before any reply
+    /// began. A provider error reported after the reply began arrives as [`LlmError::Stream`].
+    /// Server errors, network errors, timeouts, broken or unfinished streams and cancellations
+    /// may come after the provider started work, so they are not. Neither is a context overflow:
+    /// one is also reported after a local server has answered a request it cut short.
+    pub fn provably_unbilled(&self) -> bool {
+        match self {
+            LlmError::NoCredentials { .. }
+            | LlmError::Auth { .. }
+            | LlmError::RateLimited { .. }
+            | LlmError::Overloaded { .. }
+            | LlmError::InvalidRequest { .. }
+            | LlmError::UnknownModel { .. }
+            | LlmError::Routing(_)
+            | LlmError::Plan { .. } => true,
+            LlmError::ContextOverflow { .. }
+            | LlmError::Server { .. }
+            | LlmError::Network { .. }
+            | LlmError::Timeout { .. }
+            | LlmError::Stream { .. }
+            | LlmError::Incomplete
+            | LlmError::Cancelled => false,
+        }
+    }
+
     /// What the failed request cost: zero exactly when the failure provably happened before the
-    /// provider did any work ([`Coded::retryable`]), otherwise unknown, because it may have been
-    /// billed.
+    /// provider did any work ([`LlmError::provably_unbilled`]), otherwise unknown, because it may
+    /// have been billed.
     pub fn failure_cost_micro_usd(&self) -> Option<u64> {
-        self.retryable().then_some(0)
+        self.provably_unbilled().then_some(0)
     }
 }
 
@@ -439,6 +466,74 @@ mod tests {
         let json = serde_json::to_string(&model).unwrap();
         assert_eq!(json, "\"openrouter/anthropic/claude-opus-5-5\"");
         assert_eq!(serde_json::from_str::<ModelRef>(&json).unwrap(), model);
+    }
+
+    #[test]
+    fn only_failures_before_any_billed_work_cost_zero() {
+        let unbilled = [
+            LlmError::NoCredentials {
+                connection: "c".into(),
+                hint: String::new(),
+            },
+            LlmError::Auth {
+                connection: "c".into(),
+                status: 401,
+            },
+            LlmError::RateLimited {
+                connection: "c".into(),
+                retry_after_ms: None,
+            },
+            LlmError::Overloaded {
+                connection: "c".into(),
+                status: 529,
+            },
+            LlmError::InvalidRequest {
+                status: 400,
+                message: String::new(),
+            },
+            LlmError::UnknownModel {
+                connection: "c".into(),
+                model: "m".into(),
+            },
+            LlmError::Routing(String::new()),
+        ];
+        for error in &unbilled {
+            assert_eq!(error.failure_cost_micro_usd(), Some(0), "{error:?}");
+        }
+        let ambiguous = [
+            LlmError::ContextOverflow {
+                message: String::new(),
+            },
+            LlmError::Server {
+                status: 500,
+                message: String::new(),
+            },
+            LlmError::Network {
+                connection: "c".into(),
+                message: String::new(),
+            },
+            LlmError::Timeout {
+                connection: "c".into(),
+                idle_ms: 1,
+            },
+            LlmError::Stream {
+                message: String::new(),
+            },
+            LlmError::Incomplete,
+            LlmError::Cancelled,
+        ];
+        for error in &ambiguous {
+            assert_eq!(error.failure_cost_micro_usd(), None, "{error:?}");
+        }
+        // Retrying is a separate rule: a rejected request is not retried just because it was
+        // not billed.
+        assert!(
+            !LlmError::InvalidRequest {
+                status: 400,
+                message: String::new()
+            }
+            .retryable()
+        );
     }
 
     #[test]

@@ -301,3 +301,39 @@ async fn missing_binary_returns_no_credentials() {
         .expect("missing executable must error");
     assert!(matches!(err, LlmError::NoCredentials { .. }));
 }
+
+#[tokio::test]
+async fn an_error_after_the_reply_began_is_a_stream_error_of_unknown_cost() {
+    use recode_core::Coded;
+
+    // Claude Code reports a failed request in its final `result`, after whatever it streamed. A
+    // reply that had begun may have been billed, so its failure is never one that costs nothing.
+    for mode in [
+        "invalid_after_text",
+        "overloaded_after_text",
+        "plan_limit_after_text",
+    ] {
+        let fake = FakeClaude::new(FakeScenario {
+            error_mode: Some(mode.into()),
+            ..FakeScenario::default()
+        });
+        let provider = ClaudeAgentProvider::new(config_for(&fake));
+        let req = ModelRequest::simple("sonnet", Channel::Main, "sys", vec![Message::user("hi")]);
+        let stream = provider
+            .stream(req, CancellationToken::new())
+            .await
+            .unwrap();
+        let mut streamed = String::new();
+        let err = drain_with(stream, |event| {
+            if let StreamEvent::Text { delta, .. } = event {
+                streamed.push_str(delta);
+            }
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(streamed, "PARTIAL-REPLY", "{mode}: the reply began first");
+        assert!(matches!(err, LlmError::Stream { .. }), "{mode}: {err:?}");
+        assert_eq!(err.failure_cost_micro_usd(), None, "{mode}: {err:?}");
+        assert!(!err.retryable(), "{mode}: {err:?}");
+    }
+}

@@ -7,17 +7,29 @@
 //! are never refunded: even a failed or interrupted request may have reached the provider.
 //!
 //! The spend ceiling (`limits.max_cost_micro_usd`) is checked against the measured cost of the
-//! take's earlier requests, priced from the model's list price. When any of those costs is unknown
-//! (no price, a failed request that may have been billed), the ceiling cannot be checked and the
-//! next request is refused. Requests already in flight are not counted, so one request, or
-//! several helpers at once, can take the total past the ceiling. Summaries written for compaction
-//! and handoff are checked and counted too ([`RunBudget::check_spend`]), outside the request and
-//! output limits. It is not a guarantee about a provider's actual billing.
+//! take's earlier requests, priced from the model's list price, plus an estimate held for each
+//! request still in flight ([`estimate_request_cost`]). When any of those costs is unknown (no
+//! price, a failed request that may have been billed), the ceiling cannot be checked and the next
+//! request is refused. A request in flight counts as if it will cost its estimate, so helpers
+//! sent at once are admitted only while the spend and the estimates of those already in flight
+//! are below the ceiling. A single request is admitted as before, on the measured spend alone.
+//! An estimate is a guess, not a bound: a request can cost more than its estimate, the last
+//! request admitted can take the total past the ceiling, and a request to a model with no price
+//! is admitted with no estimate. Summaries written for compaction and handoff are checked and
+//! counted too ([`RunBudget::check_spend`]), outside the request and output limits. It is not a
+//! guarantee about a provider's actual billing.
+//!
+//! A request is admitted as an [`InFlight`] permit, which can be settled once only. Dropped
+//! unsettled, because the turn returned early, failed or was cancelled, it settles itself: as
+//! costing nothing while it was never sent, and at an unknown cost once it may have been.
 
-use recode_core::{Coded, Usage};
-use recode_kernel::budget::{Budget, Limits, NothingInFlight, Refusal, Reply, Report, Reservation};
+use recode_core::model::Price;
+use recode_core::{Coded, ModelRequest, Tempo, Usage};
+use recode_kernel::budget::{
+    Budget, FinishRefusal, Limits, NothingInFlight, Refusal, Reply, Report, Reservation,
+};
 use serde::Serialize;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// Limits shared by every agent in a run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +74,8 @@ pub enum BudgetError {
     SpendUnknown,
     #[error("a model request finished that the run's meter never admitted")]
     NothingInFlight,
+    #[error("a model request finished with a cost estimate the run's meter does not hold")]
+    EstimateNotHeld,
 }
 
 impl Coded for BudgetError {
@@ -75,6 +89,7 @@ impl Coded for BudgetError {
             Self::SpendExhausted { .. } => "spend_limit",
             Self::SpendUnknown => "spend_unknown",
             Self::NothingInFlight => "nothing_in_flight",
+            Self::EstimateNotHeld => "estimate_not_held",
         }
     }
 }
@@ -87,6 +102,16 @@ impl From<Refusal> for BudgetError {
             Refusal::SpendReached { ceiling } => Self::SpendExhausted { limit: ceiling },
             Refusal::SpendUnknown => Self::SpendUnknown,
             Refusal::Reservation => Self::CostExhausted,
+            Refusal::EstimateOverflow => Self::Unavailable,
+        }
+    }
+}
+
+impl From<FinishRefusal> for BudgetError {
+    fn from(refusal: FinishRefusal) -> Self {
+        match refusal {
+            FinishRefusal::NothingInFlight => Self::NothingInFlight,
+            FinishRefusal::EstimateNotHeld => Self::EstimateNotHeld,
         }
     }
 }
@@ -167,6 +192,8 @@ pub struct RunUsage {
     pub reasoning_tokens: Option<u64>,
     /// Measured provider spend in micro-dollars when every counted request cost is known.
     pub spent_micro_usd: Option<u64>,
+    /// Estimates held against the spend ceiling for requests in flight: guesses, not charges.
+    pub in_flight_estimate_micro_usd: u64,
 }
 
 impl RunBudget {
@@ -221,7 +248,46 @@ impl RunBudget {
         Ok(state.check_spend()?)
     }
 
+    /// The most output tokens one request may ask for, before what is left of the run's output
+    /// limit is taken into account.
+    pub(crate) fn output_per_request(&self) -> Result<u32, BudgetError> {
+        let state = self.state.lock().map_err(|_| BudgetError::Unavailable)?;
+        Ok(state.limits().output_per_request())
+    }
+
+    /// Atomically admit a request, its output cap and `estimate`, a guess at its cost held against
+    /// the spend ceiling until it finishes, before it can reach a provider. The permit settles it:
+    /// see [`InFlight`].
+    pub(crate) fn admit(self: &Arc<Self>, estimate: Option<u64>) -> Result<InFlight, BudgetError> {
+        let output = {
+            let mut state = self.state.lock().map_err(|_| BudgetError::Unavailable)?;
+            let (next, output) = state.admit_estimated(estimate)?;
+            *state = next;
+            output
+        };
+        Ok(InFlight {
+            budget: Arc::clone(self),
+            output,
+            estimate,
+            sent: false,
+            settled: false,
+        })
+    }
+
+    /// Count one finished request admitted with `estimate`, releasing the estimate.
+    fn settle(
+        &self,
+        usage: Option<&Usage>,
+        cost_micro_usd: Option<u64>,
+        estimate: Option<u64>,
+    ) -> Result<(), BudgetError> {
+        let mut state = self.state.lock().map_err(|_| BudgetError::Unavailable)?;
+        *state = state.finish_estimated(reply(usage, cost_micro_usd), estimate)?;
+        Ok(())
+    }
+
     /// Atomically reserve a request and its output cap before it can reach a provider.
+    #[cfg(test)]
     pub(crate) fn reserve(&self) -> Result<u32, BudgetError> {
         let mut state = self.state.lock().map_err(|_| BudgetError::Unavailable)?;
         let (next, output) = state.admit()?;
@@ -233,24 +299,14 @@ impl RunBudget {
     /// unknown. A failure costs zero only when the provider provably did no work
     /// ([`recode_core::LlmError::failure_cost_micro_usd`]); otherwise it may have been billed.
     /// Refused, counting nothing, when no request is in flight.
+    #[cfg(test)]
     pub(crate) fn finish(
         &self,
         usage: Option<&Usage>,
         cost_micro_usd: Option<u64>,
     ) -> Result<(), BudgetError> {
-        let reply = match usage {
-            Some(usage) => Reply::Completed(Report {
-                input: usage.input,
-                output: usage.output,
-                cache_read: usage.cache_read,
-                cache_write: usage.cache_write,
-                reasoning: usage.reasoning,
-                cost_micro_usd,
-            }),
-            None => Reply::Failed { cost_micro_usd },
-        };
         let mut state = self.state.lock().map_err(|_| BudgetError::Unavailable)?;
-        *state = state.finish(reply)?;
+        *state = state.finish(reply(usage, cost_micro_usd))?;
         Ok(())
     }
 
@@ -274,8 +330,105 @@ impl RunBudget {
             cache_write_tokens: usage.cache_write_tokens,
             reasoning_tokens: usage.reasoning_tokens,
             spent_micro_usd: usage.spent_micro_usd,
+            in_flight_estimate_micro_usd: usage.in_flight_estimate_micro_usd,
         })
     }
+}
+
+/// The kernel's reply for a response (`usage` is `Some`) or a failure, and what it cost.
+fn reply(usage: Option<&Usage>, cost_micro_usd: Option<u64>) -> Reply {
+    match usage {
+        Some(usage) => Reply::Completed(Report {
+            input: usage.input,
+            output: usage.output,
+            cache_read: usage.cache_read,
+            cache_write: usage.cache_write,
+            reasoning: usage.reasoning,
+            cost_micro_usd,
+        }),
+        None => Reply::Failed { cost_micro_usd },
+    }
+}
+
+/// One admitted model request, from admission until its reply or failure is counted. It cannot be
+/// copied and is settled once: [`InFlight::settle`] consumes it, so a request cannot be counted
+/// twice or count against another request's estimate. Dropped unsettled (an early return, a
+/// panic, or a cancelled turn), it counts as a failed request: costing nothing while it was never
+/// marked sent, and at an unknown cost once it was, because the provider may have done the work.
+#[must_use = "an admitted request that is dropped counts as a failed request"]
+pub(crate) struct InFlight {
+    budget: Arc<RunBudget>,
+    output: u32,
+    estimate: Option<u64>,
+    sent: bool,
+    settled: bool,
+}
+
+impl InFlight {
+    /// The most output tokens this request may ask for.
+    pub(crate) fn output(&self) -> u32 {
+        self.output
+    }
+
+    /// Call just before the request is handed to the provider. From here on a request that is
+    /// dropped unsettled may have been billed.
+    pub(crate) fn mark_sent(&mut self) {
+        self.sent = true;
+    }
+
+    /// Count the reply (`usage` is `Some`) or the failure, and what it cost: `None` when unknown.
+    /// A failure costs zero only when the provider provably did no work
+    /// ([`recode_core::LlmError::failure_cost_micro_usd`]).
+    pub(crate) fn settle(
+        mut self,
+        usage: Option<&Usage>,
+        cost_micro_usd: Option<u64>,
+    ) -> Result<(), BudgetError> {
+        self.settled = true;
+        self.budget.settle(usage, cost_micro_usd, self.estimate)
+    }
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        if self.settled {
+            return;
+        }
+        let cost_micro_usd = if self.sent { None } else { Some(0) };
+        // Nothing to report to from a drop; a poisoned lock already makes every later step fail.
+        let _ = self.budget.settle(None, cost_micro_usd, self.estimate);
+    }
+}
+
+/// A guess at what `request` to `model` will cost, in micro-dollars, held against the spend
+/// ceiling while it is in flight: its input as [`recode_llm::estimate_tokens`] counts it, doubled
+/// because that count can be off by half, priced as fresh input or as a cache write, whichever
+/// costs more, plus `output` output tokens. `None` when the model has no price. A guess, not a
+/// bound: a reply can cost more.
+pub(crate) fn estimate_request_cost(
+    model: &str,
+    provider_price: Option<Price>,
+    request: &ModelRequest,
+    output: u32,
+    tempo: Tempo,
+) -> Option<u64> {
+    let input = recode_llm::estimate_tokens(request).checked_mul(2)?;
+    let output = Some(u64::from(output));
+    let fresh = Usage {
+        input: Some(input),
+        output,
+        ..Usage::default()
+    };
+    let written = Usage {
+        input: Some(0),
+        output,
+        cache_write: Some(input),
+        ..Usage::default()
+    };
+    let price = |usage: &Usage| {
+        recode_llm::caps::request_cost_micro_usd(model, provider_price, usage, tempo)
+    };
+    Some(price(&fresh)?.max(price(&written)?))
 }
 
 #[cfg(test)]
@@ -685,5 +838,131 @@ mod tests {
         let reported = budget.usage().unwrap();
         assert_eq!(reported.spent_micro_usd, cost);
         assert!(reported.spent_micro_usd.unwrap() > 0);
+    }
+
+    fn ceiling(limit: u64) -> Arc<RunBudget> {
+        Arc::new(
+            RunBudget::new(ten_requests())
+                .unwrap()
+                .with_spend_limit(Some(limit))
+                .unwrap(),
+        )
+    }
+
+    #[test]
+    fn helpers_in_flight_together_are_admitted_only_while_their_estimates_fit() {
+        let budget = ceiling(1_000);
+        let workers: Vec<_> = (0..8)
+            .map(|_| {
+                let budget = budget.clone();
+                std::thread::spawn(move || budget.admit(Some(300)).ok())
+            })
+            .collect();
+        let permits: Vec<InFlight> = workers
+            .into_iter()
+            .filter_map(|worker| worker.join().unwrap())
+            .collect();
+        assert_eq!(
+            permits.len(),
+            4,
+            "the fourth starts at 900 held; the fifth would at 1,200"
+        );
+        assert_eq!(budget.usage().unwrap().in_flight_estimate_micro_usd, 1_200);
+        for permit in permits {
+            permit.settle(Some(&reported()), Some(100)).unwrap();
+        }
+        let usage = budget.usage().unwrap();
+        assert_eq!(usage.in_flight_estimate_micro_usd, 0);
+        assert_eq!(usage.spent_micro_usd, Some(400));
+        assert_eq!(usage.in_flight_requests, 0);
+    }
+
+    #[test]
+    fn a_permit_dropped_before_sending_costs_nothing_and_after_sending_costs_unknown() {
+        let budget = ceiling(1_000);
+        drop(budget.admit(Some(300)).unwrap());
+        let usage = budget.usage().unwrap();
+        assert_eq!(usage.in_flight_requests, 0);
+        assert_eq!(usage.in_flight_estimate_micro_usd, 0);
+        assert_eq!(usage.spent_micro_usd, Some(0));
+        assert!(budget.admit(Some(300)).is_ok_and(|permit| {
+            drop(permit);
+            true
+        }));
+
+        let mut sent = budget.admit(Some(300)).unwrap();
+        sent.mark_sent();
+        drop(sent);
+        let usage = budget.usage().unwrap();
+        assert_eq!(usage.in_flight_requests, 0);
+        assert_eq!(usage.spent_micro_usd, None, "it may have been billed");
+        assert!(matches!(
+            budget.admit(Some(1)),
+            Err(BudgetError::SpendUnknown)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_turn_settles_its_request() {
+        let budget = ceiling(1_000);
+        let turn = {
+            let budget = budget.clone();
+            async move {
+                let mut permit = budget.admit(Some(300)).unwrap();
+                permit.mark_sent();
+                std::future::pending::<()>().await;
+                permit.settle(None, Some(0)).unwrap();
+            }
+        };
+        let cancelled = tokio::time::timeout(std::time::Duration::from_millis(10), turn).await;
+        assert!(cancelled.is_err());
+        let usage = budget.usage().unwrap();
+        assert_eq!(usage.in_flight_requests, 0);
+        assert_eq!(usage.in_flight_estimate_micro_usd, 0);
+        assert_eq!(usage.spent_micro_usd, None);
+    }
+
+    #[test]
+    fn a_settled_permit_is_counted_once() {
+        let budget = ceiling(1_000);
+        let permit = budget.admit(Some(300)).unwrap();
+        permit.settle(Some(&reported()), Some(400)).unwrap();
+        let usage = budget.usage().unwrap();
+        assert_eq!(usage.completed_requests, 1);
+        assert_eq!(
+            usage.failed_requests, 0,
+            "the drop after settling counts nothing"
+        );
+        assert_eq!(
+            usage.spent_micro_usd,
+            Some(400),
+            "measured, above the estimate"
+        );
+    }
+
+    #[test]
+    fn a_request_to_a_model_with_no_price_has_no_estimate() {
+        let request = ModelRequest::simple(
+            "no-such-model",
+            recode_core::Channel::Main,
+            "x".repeat(4_000),
+            Vec::new(),
+        );
+        assert_eq!(
+            estimate_request_cost("no-such-model", None, &request, 100, Tempo::Steady),
+            None
+        );
+        // Micro-dollars per million tokens: $1 input, $10 output, $2 cache writes.
+        let price = Price {
+            input: 1_000_000,
+            output: 10_000_000,
+            cache_read: 100_000,
+            cache_write: 2_000_000,
+        };
+        let estimate =
+            estimate_request_cost("no-such-model", Some(price), &request, 100, Tempo::Steady)
+                .unwrap();
+        // About 1,000 input tokens, doubled, at the cache-write rate: 4,000; 100 output: 1,000.
+        assert!((4_000..=5_100).contains(&estimate), "{estimate}");
     }
 }

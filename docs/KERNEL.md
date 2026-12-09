@@ -35,8 +35,9 @@ make the totals look complete. No caller did this.
 
 | Claim | Evidence | How to check |
 | --- | --- | --- |
-| No step can take a budget past any limit: requests, requested output, reservation, and no more finished than admitted | Model-checked: Kani's `every_step_keeps_the_limits` covers every budget within its limits and every step, for all values of every field | the `kernel-proofs` CI job (`cargo kani -p recode-kernel`) |
+| No step can take a budget past any limit: requests, requested output, reservation, no more finished than admitted, and no estimate held once nothing is in flight | Model-checked: Kani's `every_step_keeps_the_limits` covers every budget within its limits and every step, for all values of every field | the `kernel-proofs` CI job (`cargo kani -p recode-kernel`) |
 | A request is admitted only while the measured spend is known and below the spend ceiling | Model-checked, same proof | same |
+| A request is admitted only while the measured spend plus the estimates held for requests in flight is below the spend ceiling, and a finish never gives back more estimate than is held | Model-checked, same proof: `every_step_keeps_the_limits` asserts both for every estimated admission and finish, and passed the `kernel-proofs` job (1 harness, 0 failures). Also tested: `estimated_requests_are_admitted_only_while_the_estimates_in_flight_fit` (Hegel) | the `kernel-proofs` CI job (`cargo kani -p recode-kernel`); `cargo test -p recode-kernel` |
 | No step can panic or overflow | Model-checked: Kani checks every arithmetic operation in the steps it runs | same |
 | Spend is never forgotten: its sum only grows, and once unknown it stays unknown | Model-checked, same proof | same |
 | A refused step changes nothing | By construction in the kernel (a refusal returns no state); tested for the runtime's lock in `recode-agent`'s `a_refused_step_changes_nothing` (Hegel) | `cargo test -p recode-agent --lib budget` |
@@ -81,7 +82,14 @@ budget's step throughput", made before the kernel).
   reach. A property that holds only for reachable budgets would need a stronger invariant.
 - Kani runs in CI only, on Linux, and its proof covers one harness. A failing proof fails the run,
   but `main` has no branch protection, so nothing stops a merge while it is red.
-- The spend ceiling compares list-price estimates, not a provider's bill. Requests in flight are
-  not counted until they finish. See [the spend ceiling](REFERENCE.md#spend-ceiling).
+- The spend ceiling compares list-price estimates, not a provider's bill. A request in flight
+  counts at an estimate the runtime gives when it admits the request, and its measured cost
+  replaces the estimate when it finishes. The estimate is a guess: a request can cost more, and a
+  request is admitted on the spend and the estimates already held, not its own, so the last one
+  admitted can pass the ceiling. See [the spend ceiling](REFERENCE.md#spend-ceiling).
+- `finish_estimated` carries no request identity either: the runtime must give back the estimate
+  its own request was admitted with. The kernel refuses one larger than what is held, and refuses
+  to finish the last request in flight while any estimate would be left held; it cannot tell two
+  requests' estimates apart. `recode-agent`'s `InFlight` permit gives back its own, once.
 - The kernel holds only the budget so far. The gate, resume rule, bots task states and retry
   predicate are still in their crates; the audit proposes them as later slices.

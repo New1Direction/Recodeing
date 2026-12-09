@@ -210,6 +210,7 @@ impl Provider for GeminiAgentProvider {
             queue: VecDeque::new(),
             done: false,
             started: is_resumed_process,
+            reply_began: false,
             session_id: carried_session_id,
             current_model: if is_resumed_process {
                 Some(request.model)
@@ -299,6 +300,10 @@ struct TurnPump {
     queue: VecDeque<Result<StreamEvent, LlmError>>,
     done: bool,
     started: bool,
+    /// Whether this turn's reply has begun: text, a tool call, or a tool the CLI ran. `started`
+    /// is not that: it is set by the CLI's `init`, before any model request, and is already set
+    /// on a resumed process.
+    reply_began: bool,
     session_id: Option<String>,
     current_model: Option<String>,
     block_counter: u32,
@@ -413,6 +418,7 @@ impl TurnPump {
     }
 
     fn next_block_index(&mut self) -> u32 {
+        self.reply_began = true;
         let idx = self.block_counter;
         self.block_counter = self.block_counter.saturating_add(1);
         idx
@@ -465,10 +471,11 @@ impl TurnPump {
                 // MCP tool invocations are gated directly through McpBridge -> BridgeToolCall;
                 // stdout `tool_use`/`tool_result` are recorded on `raw_wire` for fidelity.
                 self.ensure_started();
+                self.reply_began = true;
                 self.raw_wire.push(msg);
             }
             "error" => {
-                let err = map_error_event(&msg);
+                let err = self.failure(map_error_event(&msg));
                 self.queue.push_back(Err(err));
             }
             "result" => {
@@ -538,7 +545,8 @@ impl TurnPump {
             .and_then(Value::as_str)
             .unwrap_or("success");
         if status != "success" {
-            self.queue.push_back(Err(map_error_event(msg)));
+            let err = self.failure(map_error_event(msg));
+            self.queue.push_back(Err(err));
             return;
         }
 
@@ -588,7 +596,20 @@ impl TurnPump {
         } else {
             LlmError::Stream { message: detail }
         };
+        let err = self.failure(err);
         self.queue.push_back(Err(err));
+    }
+
+    /// `err`, or, once this turn's reply has begun, a broken stream: the provider may have done
+    /// work it bills for, so the failure is not one that cost nothing, whatever the CLI reported.
+    /// A turn that ended with nothing reported stays [`LlmError::Incomplete`].
+    fn failure(&self, err: LlmError) -> LlmError {
+        if !self.reply_began || matches!(err, LlmError::Incomplete) {
+            return err;
+        }
+        LlmError::Stream {
+            message: format!("the Gemini CLI reported an error part-way through the reply: {err}"),
+        }
     }
 
     fn build_completion(

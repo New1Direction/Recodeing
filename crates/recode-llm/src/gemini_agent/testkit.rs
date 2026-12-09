@@ -48,7 +48,9 @@ pub struct FakeScenario {
     pub reply_text: String,
     /// Optional tool calls for the first turn before replying: `(tool_name, arguments_json)`.
     pub tool_calls: Vec<(String, Value)>,
-    /// Optional error simulation: `"rate_limit"`, `"auth"`, `"server_500"`.
+    /// Optional error simulation: `"rate_limit"`, `"auth"`, `"server_500"`, and, after a partial
+    /// reply has streamed, `"quota_after_text"` (a 429 error event) and `"eof_quota_after_text"`
+    /// (the process exits with a 429 on stderr).
     pub error_mode: Option<String>,
 }
 
@@ -103,6 +105,7 @@ impl FakeGemini {
 import json
 import os
 import sys
+import time
 import urllib.request
 
 CONFIG_PATH = {config_path:?}
@@ -188,6 +191,28 @@ if err_mode == "auth":
         "message": "Authentication required: run `gemini` to Login with Google",
         "timestamp": "2026-12-07T18:00:01Z"
     }})
+    sys.exit(1)
+
+if err_mode in ("quota_after_text", "eof_quota_after_text"):
+    emit({{
+        "type": "message",
+        "role": "assistant",
+        "content": "PARTIAL-REPLY",
+        "delta": True,
+        "timestamp": "2026-12-07T18:00:01Z"
+    }})
+    if err_mode == "quota_after_text":
+        emit({{
+            "type": "error",
+            "code": 429,
+            "message": "API error: 429 - Resource exhausted",
+            "timestamp": "2026-12-07T18:00:02Z"
+        }})
+    else:
+        sys.stderr.write("API error: 429 - Resource exhausted\n")
+        sys.stderr.flush()
+        # Let the provider read stderr before stdout ends.
+        time.sleep(0.3)
     sys.exit(1)
 
 if err_mode == "server_500":

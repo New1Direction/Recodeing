@@ -1710,15 +1710,23 @@ When a request's cost cannot be known, the ceiling cannot be checked, so the nex
 refused with `spend_unknown`. A cost is unknown when the model has no price (declare one, as
 above), the provider did not
 report the token counts, the fast tier was used, another model answered, or the request failed
-after it may have been billed: it was cancelled, timed out, or its reply stream broke. A request
-the provider refused before doing any work (rate limited or overloaded) costs nothing. An unknown
+after it may have been billed: it was cancelled after it was sent, timed out, failed with a server
+error, or its reply stream broke. A request that never reached the provider, or that the provider
+refused before any reply began (rate limited, overloaded, credentials or plan refused, or the
+request rejected as invalid), costs nothing. A context overflow is not counted as free, because a
+server on this machine reports one after answering a request it cut short. An unknown
 cost stays in the take, so a take with one stops under a ceiling every time it is resumed. Takes
 saved before 0.8.1 have no recorded costs and stop the same way. Remove the ceiling to go on with
 such a take.
 
-**Limits.** The ceiling is checked between requests, not during them. A request in flight is not
-counted until it finishes, so one request, or several helpers or tasks running at once, can take
-the total past the ceiling. List prices can be out of date and leave out taxes, fees and
+**Limits.** The ceiling is checked between requests, not during them. A request in flight counts
+as if it will cost an estimate: its input, as Recodeing counts it, doubled, priced at the dearer
+of the input and cache-write rates, plus its full output cap. A new request goes only while the
+measured spend plus the estimates of the requests already in flight is below the ceiling, so
+helpers or tasks sent at once wait for room instead of all starting on the same room. A single
+request is still checked on the measured spend alone, and any request can cost more than its
+estimate, so the last request sent can take the total past the ceiling. A request to a model with
+no price has no estimate. List prices can be out of date and leave out taxes, fees and
 discounts, so the total is not your provider's bill; set a provider-side spending limit where you
 need a hard cap. Helper agents' requests and summaries count toward the ceiling while the run
 lasts, but only the main agent's requests are saved with the take, so a resumed take does not count
