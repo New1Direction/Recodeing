@@ -281,3 +281,43 @@ async fn maps_rate_limit_and_auth_errors() {
     .unwrap_err();
     assert!(matches!(err, LlmError::NoCredentials { .. }));
 }
+
+#[tokio::test]
+async fn an_error_after_the_reply_began_is_not_free() {
+    use recode_core::Coded;
+
+    // A 429 after part of the reply streamed, from an error event or the process's stderr: the
+    // reply may have been billed, so the failure's cost is unknown, not zero.
+    for mode in ["quota_after_text", "eof_quota_after_text"] {
+        let fake = FakeGemini::new(FakeScenario {
+            error_mode: Some(mode.into()),
+            ..FakeScenario::default()
+        });
+        let provider = GeminiAgentProvider::new(config_for(&fake));
+        let req = ModelRequest::simple(
+            "gemini-4-neon",
+            Channel::Main,
+            "",
+            vec![Message::user("hi")],
+        );
+        let stream = provider
+            .stream(req, CancellationToken::new())
+            .await
+            .unwrap();
+        let mut streamed = String::new();
+        let err = drain_with(stream, |event| {
+            if let StreamEvent::Text { delta, .. } = event {
+                streamed.push_str(delta);
+            }
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(streamed, "PARTIAL-REPLY", "{mode}: the reply began first");
+        assert!(
+            matches!(err, LlmError::Stream { .. } | LlmError::Incomplete),
+            "{mode}: {err:?}"
+        );
+        assert_eq!(err.failure_cost_micro_usd(), None, "{mode}: {err:?}");
+        assert!(!err.retryable(), "{mode}: {err:?}");
+    }
+}

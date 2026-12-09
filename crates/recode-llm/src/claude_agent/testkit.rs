@@ -57,7 +57,9 @@ pub struct FakeScenario {
     pub tool_calls: Vec<(String, String, Value)>,
     /// Optional unoffered tool call emitted before the real response (to verify ignoring it).
     pub unoffered_tool: Option<(String, String, Value)>,
-    /// Optional error simulation: `"rate_limit"`, `"auth"`, `"server_500"`.
+    /// Optional error simulation: `"rate_limit"`, `"auth"`, `"server_500"`, and, after a partial
+    /// reply has streamed, `"invalid_after_text"` (HTTP 400), `"overloaded_after_text"` (529) and
+    /// `"plan_limit_after_text"` (a plan limit, 429).
     pub error_mode: Option<String>,
 }
 
@@ -243,6 +245,18 @@ def main():
             if err_mode == "auth":
                 emit({{"type": "assistant", "parent_tool_use_id": None, "error": "authentication_failed", "message": {{"id": "msg_err", "model": cfg["reported_model"], "content": []}}}})
                 emit({{"type": "result", "subtype": "success", "is_error": True, "api_error_status": 401, "result": "Please run /login"}})
+                continue
+            if err_mode in ("invalid_after_text", "overloaded_after_text", "plan_limit_after_text"):
+                emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "message_start", "message": {{"id": "msg_p", "model": cfg["reported_model"], "usage": {{"input_tokens": 12, "output_tokens": 1}}}}}}}})
+                emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "content_block_start", "index": 0, "content_block": {{"type": "text", "text": ""}}}}}})
+                emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "content_block_delta", "index": 0, "delta": {{"type": "text_delta", "text": "PARTIAL-REPLY"}}}}}})
+                if err_mode == "invalid_after_text":
+                    emit({{"type": "result", "subtype": "success", "is_error": True, "api_error_status": 400, "result": "prompt is too long"}})
+                elif err_mode == "overloaded_after_text":
+                    emit({{"type": "result", "subtype": "success", "is_error": True, "api_error_status": 529, "result": "Overloaded"}})
+                else:
+                    emit({{"type": "assistant", "parent_tool_use_id": None, "error": "rate_limit", "message": {{"id": "msg_err", "model": cfg["reported_model"], "content": []}}}})
+                    emit({{"type": "result", "subtype": "success", "is_error": True, "api_error_status": 429, "result": "You've hit your limit"}})
                 continue
             if err_mode == "server_500":
                 emit({{"type": "result", "subtype": "success", "is_error": True, "api_error_status": 500, "result": "Internal server error"}})
