@@ -44,9 +44,10 @@ The filtered copies normally disappear after use, but may remain after interrupt
 With the same opt-in, pass one to three `tasks`, each with a unique ASCII `id`, `kind`, and `task`.
 All inputs and the remaining per-turn helper allowance are checked before any copy or model call.
 One permission decision covers the batch. Each helper has a separate context and reads the same
-filtered local copy; its model requests run concurrently and share the parent's budget. Successful
-results are returned in input order as `recode-helper-batch@v1` JSON, with per-helper truncation and
-tool-error counts. Reports are untrusted data. If a helper fails or is interrupted, the parent waits
+filtered local copy; its model requests run concurrently and share the parent's budget. Results are
+returned in input order as `recode-helper-batch@v2` JSON: each row is `ok`, with its report,
+truncation and tool-error count, or `failed`, with a code and error, such as a report whose
+citations were still wrong after one correction. Reports are untrusted data. If a helper fails or is interrupted, the parent waits
 for the other admitted helpers to settle, reports their statuses, and stops without retrying; it
 does not return partial reports to the model. The provider may still charge for any admitted call.
 

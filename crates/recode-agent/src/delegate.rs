@@ -23,7 +23,7 @@ use tokio::sync::mpsc;
 const MAX_HELPERS_PER_TURN: usize = 3;
 const MAX_TASK_BYTES: usize = 4096;
 const MAX_REPORT_BYTES: usize = 16 * 1024;
-const BATCH_FORMAT: &str = "recode-helper-batch@v1";
+const BATCH_FORMAT: &str = "recode-helper-batch@v2";
 pub(crate) const EDIT_FORMAT: &str = "recode-edit-proposal@v5";
 pub(crate) const EDIT_BATCH_FORMAT: &str = "recode-edit-batch@v5";
 pub(crate) const MAX_EDIT_DIFF_BYTES: usize = 32 * 1024;
@@ -1258,54 +1258,69 @@ impl Agent {
                 "parallel helpers did not all finish ({statuses}); no helper was retried"
             )));
         }
-        let unchecked: Vec<(String, Value)> = outcomes
-            .iter()
-            .filter_map(|(id, kind, result)| match result {
-                Ok(Err(unverified)) => Some((
-                    format!(
-                        "helper `{id}`: {}",
-                        citations::failure(&format!("{} helper", kind.name()), unverified)
-                    ),
-                    json!({"id": id, "citations": citations::as_json(&unverified.bad)}),
-                )),
-                _ => None,
-            })
-            .collect();
-        if !unchecked.is_empty() {
-            // The call fails as a whole and no report is returned; the parent turn goes on.
-            let text = unchecked
-                .iter()
-                .map(|(line, _)| line.as_str())
-                .collect::<Vec<_>>()
-                .join("\n\n");
-            let data = json!({"code": citations::BAD_CITATIONS,
-                "helpers": unchecked.into_iter().map(|(_, row)| row).collect::<Vec<_>>()});
-            crate::require_clean(&data)?;
-            return Ok(ToolOutput::error(clean_text(&text)?).with_data(data));
-        }
+        // Each helper's report is returned or marked failed on its own; a failed check never
+        // takes the other reports with it, and the parent turn goes on.
         let mut rows = Vec::with_capacity(outcomes.len());
         let mut statuses = Vec::with_capacity(outcomes.len());
         for (id, kind, result) in outcomes {
-            let report = result
-                .map_err(|_| AgentError::Session("a helper result became unavailable".into()))?
+            let checked = result
                 .map_err(|_| AgentError::Session("a helper result became unavailable".into()))?;
-            let out = crate::helper_output::bounded(&report.text, MAX_REPORT_BYTES, None)?;
-            let (bounded, omitted_bytes) = (out.text, out.omitted_bytes);
-            rows.push(json!({"id":id, "kind":kind.name(), "report":bounded,
-                "tool_errors":report.tool_errors, "report_truncated":omitted_bytes > 0,
-                "omitted_bytes":omitted_bytes}));
-            statuses.push(
-                json!({"id":id, "kind":kind.name(), "tool_errors":report.tool_errors,
-                "report_truncated":omitted_bytes > 0}),
-            );
+            let (row, status) = batch_row(&id, kind, checked)?;
+            rows.push(row);
+            statuses.push(status);
         }
+        let failed = statuses
+            .iter()
+            .filter(|status| status["status"] == "failed")
+            .count();
         let batch = json!({"format":BATCH_FORMAT, "reports_untrusted":true,
-            "snapshot":snapshot_data(&prepared.stats), "results":rows});
+            "snapshot":snapshot_data(&prepared.stats), "results":rows, "failed":failed});
         crate::require_clean(&batch)?;
-        let mut output = ToolOutput::ok(serde_json::to_string(&batch)?);
-        output.data = json!({"parallel":true, "helpers":statuses});
+        let text = serde_json::to_string(&batch)?;
+        let every_one_failed = failed == statuses.len();
+        let mut output = if every_one_failed {
+            ToolOutput::error(text)
+        } else {
+            ToolOutput::ok(text)
+        };
+        output.data = json!({"parallel":true, "helpers":statuses, "failed":failed});
+        if every_one_failed {
+            output.data["code"] = json!(citations::BAD_CITATIONS);
+        }
         crate::require_clean(&output.data)?;
         Ok(output)
+    }
+}
+
+/// One helper's row in a batch, and its status for the call's data: its bounded report, or why
+/// its report was not returned.
+fn batch_row(
+    id: &str,
+    kind: Kind,
+    checked: Result<swarm::RoleReport, citations::Unverified>,
+) -> Result<(Value, Value), AgentError> {
+    match checked {
+        Ok(report) => {
+            let out = crate::helper_output::bounded(&report.text, MAX_REPORT_BYTES, None)?;
+            let truncated = out.omitted_bytes > 0;
+            Ok((
+                json!({"id":id, "kind":kind.name(), "status":"ok", "report":out.text,
+                    "tool_errors":report.tool_errors, "report_truncated":truncated,
+                    "omitted_bytes":out.omitted_bytes}),
+                json!({"id":id, "kind":kind.name(), "status":"ok",
+                    "tool_errors":report.tool_errors, "report_truncated":truncated}),
+            ))
+        }
+        Err(unverified) => {
+            let error = citations::failure(&format!("{} helper", kind.name()), &unverified);
+            Ok((
+                json!({"id":id, "kind":kind.name(), "status":"failed",
+                    "code":citations::BAD_CITATIONS, "error":clean_text(&error)?,
+                    "citations":citations::as_json(&unverified.bad)}),
+                json!({"id":id, "kind":kind.name(), "status":"failed",
+                    "code":citations::BAD_CITATIONS}),
+            ))
+        }
     }
 }
 

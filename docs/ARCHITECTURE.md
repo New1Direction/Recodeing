@@ -136,7 +136,7 @@ paths also scan file contents for recognized credentials before writing their co
 | `recode-swarm-handoff@v1` | `crates/recode-agent/src/swarm/handoff.rs` | JSON view of a reviewed local plan, file hashes, check status, and bounded diff; not authenticated |
 | `recode-swarm-context@v3` | `crates/recode-agent/src/swarm/handoff.rs` | Optional bounded comparison of unchanged copied files with the target project; reports unbound contents and does not bind the result; unauthenticated and non-atomic |
 | `recode-swarm-inspection@v1` | `crates/recode/src/main.rs` | JSON view of local phase and application journals, summary availability, and a redacted preview; not authenticated |
-| `recode-helper-batch@v1` | `crates/recode-agent/src/delegate.rs` | Ordered reports from a bounded batch of read-only helpers sharing a filtered local snapshot |
+| `recode-helper-batch@v2` | `crates/recode-agent/src/delegate.rs` | Ordered results from a bounded batch of read-only helpers sharing a filtered local snapshot: each row `ok` with its report, or `failed` with a code |
 | `recode-edit-proposal@v5` | `crates/recode-agent/src/delegate.rs` | Bounded untrusted helper diff, usage and separate content and permission-bit source comparisons; no automatic source application or authentication |
 | `recode-edit-batch@v5` | `crates/recode-agent/src/delegate.rs` | Separate v5 proposals and bounded final-content comparisons for exact-path overlaps; no automatic merge, authentication, or application |
 | Native ABI v1 | `native/include/recode_native.h` | Rust to C |

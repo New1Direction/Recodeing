@@ -1462,8 +1462,10 @@ recode --provider openai --model YOUR_OPENAI_MODEL --delegate-readonly --gate wo
 
 The parent model may call `delegate_investigation` for one `code`, `tests`, or `review` task, or
 `delegate_investigations` for one to three independent tasks in parallel. Batch tasks have unique
-IDs; their bounded reports and tool-error counts return in request order as
-`recode-helper-batch@v1` JSON. Each helper has its own context and uses the helper model (see
+IDs; their results return in request order as `recode-helper-batch@v2` JSON. Each row has a
+`status`: `ok` with the bounded report and tool-error count, or `failed` with a `code`, an `error`
+and, for `bad_citations`, the citations. One failed report does not hold back the others; the call
+is an error only when every helper failed. (`@v1` had no `status`, and every row had a report.) Each helper has its own context and uses the helper model (see
 [Which model helpers use](#which-model-helpers-use)).
 They receive their task and filtered files, not the parent conversation or a Git diff automatically;
 a review task needs its relevant context in the task.
@@ -1591,8 +1593,9 @@ The call fails with code `bad_citations` and the list, and the parent's turn goe
 | The search helper or a CLI helper sends an empty corrected report | sent an empty report |
 
 An empty corrected report from a native read-only helper stops the turn, as an empty first report
-always has. In a batch (`delegate_investigations`), a helper whose report fails this check fails
-the whole call, and no report is returned. An external CLI helper keeps no conversation, so it is
+always has. In a batch (`delegate_investigations`), a helper whose report fails this check gets a
+`failed` row with code `bad_citations` and the list, and the other helpers' reports are returned.
+The batch call is an error, with code `bad_citations`, only when every helper's report failed. An external CLI helper keeps no conversation, so it is
 run once more with its task, its first report and the list.
 
 **Limits:** The check proves a cited line exists, not that it says what the report claims. It

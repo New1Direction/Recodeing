@@ -230,9 +230,9 @@ async fn the_read_only_helper_call_fails_when_a_citation_is_still_wrong_and_the_
     assert_eq!(lead.request_count(), 2, "the lead's turn went on");
 }
 
-#[tokio::test]
-async fn a_helper_batch_fails_when_one_report_keeps_a_wrong_citation() {
-    let (_temp, root, home) = project();
+/// A batch of two read-only helpers, `alpha` and `beta`, whose reports come from `alpha_says` and
+/// `beta_says`; any correction gets `corrected`.
+fn batch_lead(alpha_says: &str, beta_says: &str, corrected: &str) -> Arc<MockProvider> {
     let task = |id: &str, text: &str| json!({"id": id, "kind": "code", "task": text});
     let script = MockScript::new()
         .step(MockStep::tool(
@@ -242,17 +242,33 @@ async fn a_helper_batch_fails_when_one_report_keeps_a_wrong_citation() {
         .step(MockStep::text("Lead done."))
         .rule(MockRule::when_user_says(
             "Some citations in your report",
-            MockStep::text("Beta: status.txt:7."),
+            MockStep::text(corrected),
         ))
         .rule(MockRule::when_user_says(
             "task beta",
-            MockStep::text("Beta: status.txt:7."),
+            MockStep::text(beta_says),
         ))
         .rule(MockRule::when_user_says(
             "task alpha",
-            MockStep::text("Alpha: status.txt:1."),
+            MockStep::text(alpha_says),
         ));
-    let provider = Arc::new(MockProvider::new("mock", script));
+    Arc::new(MockProvider::new("mock", script))
+}
+
+fn batch_rows(output: &ToolOutput) -> Vec<serde_json::Value> {
+    let batch: serde_json::Value = serde_json::from_str(&output.text()).unwrap();
+    assert_eq!(batch["format"], "recode-helper-batch@v2");
+    batch["results"].as_array().unwrap().clone()
+}
+
+#[tokio::test]
+async fn a_helper_batch_returns_the_good_reports_and_marks_the_one_with_a_wrong_citation() {
+    let (_temp, root, home) = project();
+    let provider = batch_lead(
+        "Alpha: status.txt:1.",
+        "Beta: status.txt:7.",
+        "Beta: status.txt:7.",
+    );
     let mut agent = Agent::new(provider.clone(), "mock", &root, &home).unwrap();
     agent.set_budget(budget(8));
     agent.enable_readonly_delegation(dirs(&home));
@@ -260,18 +276,46 @@ async fn a_helper_batch_fails_when_one_report_keeps_a_wrong_citation() {
     let results = lead_turn(&mut agent, "Coordinate").await;
 
     assert_eq!(results.len(), 1);
-    let failed = &results[0];
-    assert!(failed.is_error);
-    let text = failed.text();
-    assert!(text.contains("beta"), "{text}");
-    assert!(text.contains("`status.txt:7`"), "{text}");
+    let out = &results[0];
+    assert!(!out.is_error, "{}", out.text());
+    let rows = batch_rows(out);
+    assert_eq!(rows[0]["id"], "alpha");
+    assert_eq!(rows[0]["status"], "ok");
+    assert!(rows[0]["report"].as_str().unwrap().contains("status.txt:1"));
+    assert_eq!(rows[1]["id"], "beta");
+    assert_eq!(rows[1]["status"], "failed");
+    assert_eq!(rows[1]["code"], "bad_citations");
+    assert!(rows[1].get("report").is_none(), "{}", rows[1]);
+    let error = rows[1]["error"].as_str().unwrap();
     assert!(
-        !text.contains("alpha"),
-        "only the helper whose report failed: {text}"
+        error.contains("still cites lines that do not exist"),
+        "{error}"
     );
-    assert_eq!(failed.data["code"], "bad_citations");
+    assert_eq!(rows[1]["citations"][0]["citation"], "status.txt:7");
+    assert_eq!(out.data["helpers"][1]["code"], "bad_citations");
+    assert_eq!(out.data["failed"], 1);
     let last = provider.requests().last().unwrap().clone();
     assert_eq!(last.model, "mock", "the lead's turn went on");
+}
+
+#[tokio::test]
+async fn a_helper_batch_where_every_report_failed_is_an_error_with_a_code() {
+    let (_temp, root, home) = project();
+    let provider = batch_lead(
+        "Alpha: status.txt:9.",
+        "Beta: status.txt:7.",
+        "Still status.txt:8.",
+    );
+    let mut agent = Agent::new(provider.clone(), "mock", &root, &home).unwrap();
+    agent.set_budget(budget(8));
+    agent.enable_readonly_delegation(dirs(&home));
+
+    let results = lead_turn(&mut agent, "Coordinate").await;
+
+    let out = &results[0];
+    assert!(out.is_error, "{}", out.text());
+    assert_eq!(out.data["code"], "bad_citations");
+    assert!(batch_rows(out).iter().all(|row| row["status"] == "failed"));
 }
 
 #[cfg(unix)]

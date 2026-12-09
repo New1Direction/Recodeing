@@ -104,7 +104,7 @@ async fn helpers_overlap_with_separate_contexts_and_ordered_results() {
     assert_eq!(outputs.len(), 1);
     assert!(!outputs[0].0, "{}", outputs[0].1);
     let report: Value = serde_json::from_str(&outputs[0].1).unwrap();
-    assert_eq!(report["format"], "recode-helper-batch@v1");
+    assert_eq!(report["format"], "recode-helper-batch@v2");
     assert_eq!(report["reports_untrusted"], true);
     assert_eq!(report["results"][0]["id"], "code");
     assert_eq!(report["results"][0]["report"], "Alpha report.");
