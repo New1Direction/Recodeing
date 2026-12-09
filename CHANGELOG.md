@@ -2,7 +2,7 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
-## [Unreleased]
+## [1.5.4] - 2026-12-09
 
 ### Requests in flight count toward the spend ceiling
 

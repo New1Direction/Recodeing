@@ -9,7 +9,7 @@
 ### Start Here
 | I want to… | Start here |
 | --- | --- |
-| See what's new in v1.5 & v1.0 | [Changelog (`v1.5.3`)](../CHANGELOG.md) · [v1.0 Release Notes](V1_RELEASE.md) |
+| See what's new in v1.5 & v1.0 | [Changelog (`v1.5.4`)](../CHANGELOG.md) · [v1.0 Release Notes](V1_RELEASE.md) |
 | Try it in five minutes, then say what broke | [Try it](TRY_IT.md) |
 | Build it and run an offline demo | [Getting started](GETTING_STARTED.md) |
 | Understand Recodeing in plain English | [Recodeing, explained](EXPLAINED.md) |
