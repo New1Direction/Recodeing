@@ -6,7 +6,9 @@ mod oracle;
 use hegel::TestCase;
 use hegel::generators as gs;
 use oracle::{OldBudget, OldError, OldReport, OldUsage};
-use recode_kernel::budget::{Budget, Limits, NothingInFlight, Refusal, Reply, Report, Reservation};
+use recode_kernel::budget::{
+    Budget, FinishRefusal, Limits, NothingInFlight, Refusal, Reply, Report, Reservation,
+};
 
 #[derive(Clone, Copy, Debug)]
 enum Event {
@@ -250,5 +252,64 @@ fn decides_exactly_as_the_budget_it_replaced(tc: TestCase) {
         assert_eq!(outcome, expected, "{event:?}");
         assert_eq!(as_old(&next), old.usage(), "after {event:?}");
         new = next;
+    }
+}
+
+/// Requests admitted with estimates and finished in any order, with any measured cost: a request
+/// is admitted only while the measured spend and the estimates of the requests already in flight
+/// are below the ceiling, every finish gives back the estimate its own request was admitted with,
+/// and nothing is held once nothing is in flight.
+#[hegel::test(test_cases = 1000)]
+fn estimated_requests_are_admitted_only_while_the_estimates_in_flight_fit(tc: TestCase) {
+    let drawn = draw_limits(&tc);
+    let mut budget = drawn.kernel();
+    let mut in_flight: Vec<u64> = Vec::new();
+    let count = tc.draw(gs::integers::<usize>().max_value(40));
+    for _ in 0..count {
+        if tc.draw(gs::booleans()) {
+            let estimate = tc.draw(gs::integers::<u64>().max_value(6));
+            if let Ok((next, _)) = budget.admit_estimated(Some(estimate)) {
+                if let Some(ceiling) = drawn.spend_ceiling {
+                    let before = budget.usage();
+                    let spent = before.spent_micro_usd.expect("admitted with a known spend");
+                    assert!(
+                        u128::from(spent) + u128::from(before.in_flight_estimate_micro_usd)
+                            < u128::from(ceiling),
+                        "{budget:?}"
+                    );
+                }
+                budget = next;
+                in_flight.push(estimate);
+            }
+        } else if !in_flight.is_empty() {
+            let index = tc.draw(gs::integers::<usize>().max_value(in_flight.len() - 1));
+            let estimate = in_flight.swap_remove(index);
+            let reply = if tc.draw(gs::booleans()) {
+                Reply::Completed(Report {
+                    cost_micro_usd: draw_value(&tc),
+                    ..Report::default()
+                })
+            } else {
+                Reply::Failed {
+                    cost_micro_usd: draw_value(&tc),
+                }
+            };
+            budget = budget.finish_estimated(reply, Some(estimate)).unwrap();
+        } else {
+            assert_eq!(
+                budget.finish_estimated(
+                    Reply::Failed {
+                        cost_micro_usd: Some(0)
+                    },
+                    Some(0)
+                ),
+                Err(FinishRefusal::NothingInFlight)
+            );
+        }
+        assert!(budget.within_limits(), "{budget:?}");
+        assert_eq!(
+            budget.usage().in_flight_estimate_micro_usd,
+            in_flight.iter().sum::<u64>()
+        );
     }
 }

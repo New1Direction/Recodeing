@@ -2,6 +2,14 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [Unreleased]
+
+### Requests in flight count toward the spend ceiling
+
+- **Helpers sent at once no longer all start on the same room under a spend ceiling.** The ceiling was checked against finished requests only, so eight helpers admitted together could each pass it. Now each request in flight holds an estimate (its input, doubled, at the dearer of the input and cache-write rates, plus its full output cap), and a new request goes only while the measured spend plus the estimates already held is below the ceiling. A single request is checked as before. The estimate is a guess: the last request sent can still pass the ceiling. `in_flight_estimate_micro_usd` reports what is held.
+- **A request the provider refused before replying no longer stops a spend ceiling.** Credential and plan refusals, invalid requests and unknown models cost nothing, as rate limits and overloads already did; before, they made the take's spend unknown and stopped every later request with `spend_unknown`. Server errors, timeouts, broken streams, context overflows and cancellations after sending still count as unknown.
+- **A turn that returns early or is cancelled no longer leaves a request counted as in flight forever.** Each admitted request is now a permit that is settled once: dropped before it was sent it costs nothing, dropped after it costs unknown. Before, the run's token totals stayed unknown for the rest of the run.
+
 ## [1.5.3] - 2026-12-09
 
 ### Credential stores unreadable to commands

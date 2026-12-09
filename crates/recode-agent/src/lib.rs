@@ -1962,7 +1962,7 @@ impl Agent {
                 }
             }
             request.max_output_tokens = match &self.budget {
-                Some(budget) => budget.reserve()?,
+                Some(budget) => budget.output_per_request()?,
                 None => 8192,
             };
             request.tools = tools.specs.clone();
@@ -1980,6 +1980,23 @@ impl Agent {
             }
             request.server_tools = self.server_tools.clone();
             request.show_thinking = self.show_thinking;
+            // Admitted once the request is whole, so its estimate counts everything it sends. The
+            // permit counts the request even when this turn returns early or is cancelled.
+            let mut in_flight = match &self.budget {
+                Some(budget) => {
+                    let estimate = budget::estimate_request_cost(
+                        &request.model,
+                        self.provider.caps(&request.model).price,
+                        &request,
+                        request.max_output_tokens,
+                        request.tempo,
+                    );
+                    let permit = budget.admit(estimate)?;
+                    request.max_output_tokens = permit.output();
+                    Some(permit)
+                }
+                None => None,
+            };
             let request_hash = checked_request_hash(&request)?;
             let call_id = if let (Some(session), Some(run)) = (&self.session, run) {
                 let start = ModelCallStart {
@@ -2000,6 +2017,9 @@ impl Agent {
             let step = u32::try_from(index.saturating_add(1)).unwrap_or(u32::MAX);
             on_observation(TurnObservation::RequestStarted { step });
             let (priced_model, tempo) = (request.model.clone(), request.tempo);
+            if let Some(permit) = &mut in_flight {
+                permit.mark_sent();
+            }
             let reply = match self.provider.stream(request, cancel.clone()).await {
                 Ok(mut stream) => {
                     let mut reported = false;
@@ -2148,8 +2168,8 @@ impl Agent {
                 Ok(_) => None,
                 Err(error) => error.failure_cost_micro_usd(),
             };
-            if let Some(budget) = &self.budget {
-                budget.finish(
+            if let Some(permit) = in_flight {
+                permit.settle(
                     reply.as_ref().ok().map(|completion| &completion.usage),
                     cost,
                 )?;

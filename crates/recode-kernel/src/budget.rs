@@ -6,12 +6,14 @@
 //!
 //! 1. the number of requests;
 //! 2. the sum of the output tokens requested;
-//! 3. the spend ceiling: the measured cost of earlier requests, which must be known;
+//! 3. the spend ceiling: the measured cost of earlier requests, which must be known, plus the
+//!    estimates held for requests still in flight ([`Budget::admit_estimated`]);
 //! 4. the user-declared cost reservation, an estimate per request.
 //!
-//! Reservations are never refunded: a failed request may have reached the provider. Token counts
-//! and costs are added with checked arithmetic. A missing or overflowing value makes its total
-//! unknown, never zero.
+//! Reservations are never refunded: a failed request may have reached the provider. An estimate
+//! held for a request in flight is released when it finishes, and its measured cost, or unknown,
+//! is counted instead. Token counts and costs are added with checked arithmetic. A missing or
+//! overflowing value makes its total unknown, never zero.
 
 /// The user-declared reservation per request: an estimate, not a provider's bill.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,11 +130,23 @@ pub enum Refusal {
     SpendUnknown,
     /// The next reservation would pass the reservation maximum.
     Reservation,
+    /// The estimates held for requests in flight cannot be added up without overflowing.
+    EstimateOverflow,
 }
 
 /// [`Budget::finish`] was called with no request in flight. Nothing was counted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NothingInFlight;
+
+/// Why [`Budget::finish_estimated`] counted nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FinishRefusal {
+    /// No request is in flight.
+    NothingInFlight,
+    /// The estimate given back is not one that is held: it is larger than the estimates held, or
+    /// the last request in flight gave back less than what is still held.
+    EstimateNotHeld,
+}
 
 /// What a completed request reported. `None` means the provider did not report that count, or
 /// the cost cannot be known.
@@ -178,6 +192,8 @@ pub struct Usage {
     pub reasoning_tokens: Option<u64>,
     /// The measured spend, while every cost counted so far is known.
     pub spent_micro_usd: Option<u64>,
+    /// The estimates held for requests in flight: a guess at what they will cost, not a charge.
+    pub in_flight_estimate_micro_usd: u64,
 }
 
 /// A running sum that becomes unknown, for good, once a value is missing or the sum overflows.
@@ -229,6 +245,8 @@ pub struct Budget {
     cache_write: Total,
     reasoning: Total,
     spent: Total,
+    /// The sum of the estimates of the requests in flight that were admitted with one.
+    in_flight_estimate: u64,
 }
 
 impl Budget {
@@ -247,6 +265,7 @@ impl Budget {
             cache_write: Total::ZERO,
             reasoning: Total::ZERO,
             spent: Total::ZERO,
+            in_flight_estimate: 0,
         }
     }
 
@@ -262,9 +281,24 @@ impl Budget {
         }
     }
 
-    /// Admit one request: the budget after it, and the most output tokens it may ask for.
+    /// Admit one request with no estimate of its cost: the budget after it, and the most output
+    /// tokens it may ask for. Finish it with [`Budget::finish`].
     #[inline]
     pub fn admit(&self) -> Result<(Self, u32), Refusal> {
+        self.admit_estimated(None)
+    }
+
+    /// Admit one request and hold `estimate`, a guess at its cost in micro-dollars, until it
+    /// finishes: the budget after it, and the most output tokens it may ask for. Under a spend
+    /// ceiling a request is admitted only while the measured spend and the estimates held for the
+    /// requests already in flight are below the ceiling, so a request in flight counts as if it
+    /// will cost its estimate, and helpers sent at once cannot all start on the same room. The
+    /// request's own estimate is not checked against the ceiling: a single request is admitted
+    /// exactly as [`Budget::admit`] admits it, and, as there, may take the total past the
+    /// ceiling. `None` holds nothing. Finish it with [`Budget::finish_estimated`], giving the same
+    /// estimate back.
+    #[inline]
+    pub fn admit_estimated(&self, estimate: Option<u64>) -> Result<(Self, u32), Refusal> {
         let limits = self.limits;
         if self.admitted >= limits.max_requests {
             return Err(Refusal::Requests {
@@ -279,6 +313,13 @@ impl Budget {
             return Err(Refusal::Output);
         }
         self.check_spend()?;
+        let in_flight_estimate = match estimate {
+            None => self.in_flight_estimate,
+            Some(estimate) => match self.in_flight_estimate.checked_add(estimate) {
+                Some(held) => held,
+                None => return Err(Refusal::EstimateOverflow),
+            },
+        };
         let reserved_micro_usd = match limits.reservation {
             Some(reservation) => {
                 let room = reservation
@@ -305,13 +346,15 @@ impl Budget {
             admitted: self.admitted + 1,
             requested_output,
             reserved_micro_usd,
+            in_flight_estimate,
             ..*self
         };
         Ok((next, output))
     }
 
-    /// Refuse when the spend ceiling has been reached, or when an earlier cost is unknown so the
-    /// ceiling cannot be checked. Without a ceiling, nothing is refused.
+    /// Refuse when the measured spend and the estimates held for requests in flight have reached
+    /// the spend ceiling, or when an earlier cost is unknown so the ceiling cannot be checked.
+    /// Without a ceiling, nothing is refused.
     #[inline]
     pub const fn check_spend(&self) -> Result<(), Refusal> {
         let Some(ceiling) = self.limits.spend_ceiling else {
@@ -319,17 +362,51 @@ impl Budget {
         };
         match self.spent.known() {
             None => Err(Refusal::SpendUnknown),
-            Some(spent) if spent >= ceiling => Err(Refusal::SpendReached { ceiling }),
-            Some(_) => Ok(()),
+            Some(spent) => match spent.checked_add(self.in_flight_estimate) {
+                Some(projected) if projected < ceiling => Ok(()),
+                _ => Err(Refusal::SpendReached { ceiling }),
+            },
         }
     }
 
-    /// Count a finished request: its reply, or its failure.
+    /// Count a finished request that was admitted with no estimate: its reply, or its failure.
     #[inline]
     pub fn finish(&self, reply: Reply) -> Result<Self, NothingInFlight> {
-        if self.in_flight() == 0 {
-            return Err(NothingInFlight);
+        match self.finish_estimated(reply, None) {
+            Ok(next) => Ok(next),
+            // With nothing held for it, only the last request in flight can be refused for its
+            // estimate, and only when an estimated request was finished as if it had none.
+            Err(FinishRefusal::NothingInFlight | FinishRefusal::EstimateNotHeld) => {
+                Err(NothingInFlight)
+            }
         }
+    }
+
+    /// Count a finished request: its reply, or its failure, and release the estimate it was
+    /// admitted with (`None` for none). The measured cost in `reply` is counted in its place, even
+    /// when it is larger. Refused, counting nothing, when no request is in flight or the estimate
+    /// is not one that is held, so a step can never take back more than was held.
+    #[inline]
+    pub fn finish_estimated(
+        &self,
+        reply: Reply,
+        estimate: Option<u64>,
+    ) -> Result<Self, FinishRefusal> {
+        let in_flight = self.in_flight();
+        if in_flight == 0 {
+            return Err(FinishRefusal::NothingInFlight);
+        }
+        let released = estimate.unwrap_or(0);
+        let Some(in_flight_estimate) = self.in_flight_estimate.checked_sub(released) else {
+            return Err(FinishRefusal::EstimateNotHeld);
+        };
+        if in_flight == 1 && in_flight_estimate != 0 {
+            return Err(FinishRefusal::EstimateNotHeld);
+        }
+        let this = Self {
+            in_flight_estimate,
+            ..*self
+        };
         // No overflow below: a request in flight means fewer than `admitted` have finished.
         Ok(match reply {
             Reply::Completed(report) => Self {
@@ -340,12 +417,12 @@ impl Budget {
                 cache_write: self.cache_write.add(report.cache_write),
                 reasoning: self.reasoning.add(report.reasoning),
                 spent: self.spent.add(report.cost_micro_usd),
-                ..*self
+                ..this
             },
             Reply::Failed { cost_micro_usd } => Self {
                 failed: self.failed + 1,
                 spent: self.spent.add(cost_micro_usd),
-                ..*self
+                ..this
             },
         })
     }
@@ -393,13 +470,14 @@ impl Budget {
             cache_write_tokens: reported(self.cache_write, complete),
             reasoning_tokens: reported(self.reasoning, complete),
             spent_micro_usd: self.spent.known(),
+            in_flight_estimate_micro_usd: self.in_flight_estimate,
         }
     }
 
-    /// Whether every count is within its limit and no more requests have finished than were
-    /// admitted. True of [`Budget::new`] and of every budget its steps reach: the Kani proof
-    /// `every_step_keeps_the_limits` checks that each step keeps it, from any budget where it
-    /// holds.
+    /// Whether every count is within its limit, no more requests have finished than were
+    /// admitted, and no estimate is held once nothing is in flight. True of [`Budget::new`] and of
+    /// every budget its steps reach: the Kani proof `every_step_keeps_the_limits` checks that each
+    /// step keeps it, from any budget where it holds.
     pub fn within_limits(&self) -> bool {
         let limits = self.limits;
         let finished = u64::from(self.completed) + u64::from(self.failed);
@@ -412,6 +490,7 @@ impl Budget {
                 Some(reservation) => self.reserved_micro_usd <= reservation.max_micro_usd,
                 None => self.reserved_micro_usd == 0,
             }
+            && (u64::from(self.admitted) > finished || self.in_flight_estimate == 0)
     }
 }
 
@@ -505,6 +584,130 @@ mod tests {
             "the reply had no cost"
         );
     }
+
+    fn ceiling(max_requests: u32, ceiling: u64) -> Budget {
+        Budget::new(
+            limits(max_requests, 10)
+                .with_spend_ceiling(Some(ceiling))
+                .unwrap(),
+        )
+    }
+
+    fn cost(cost_micro_usd: u64) -> Reply {
+        Reply::Completed(Report {
+            cost_micro_usd: Some(cost_micro_usd),
+            ..Report::default()
+        })
+    }
+
+    #[test]
+    fn requests_in_flight_together_cannot_pass_the_ceiling_on_their_estimates() {
+        // Eight helpers at once, each estimated at 40, under a ceiling of 100: once three are in
+        // flight, their 120 has reached it, so the rest wait.
+        let mut budget = ceiling(20, 100);
+        let mut admitted = 0;
+        for _ in 0..8 {
+            if let Ok((next, _)) = budget.admit_estimated(Some(40)) {
+                budget = next;
+                admitted += 1;
+            }
+        }
+        assert_eq!(admitted, 3);
+        assert_eq!(budget.usage().in_flight_estimate_micro_usd, 120);
+        assert_eq!(
+            budget.admit_estimated(Some(40)),
+            Err(Refusal::SpendReached { ceiling: 100 })
+        );
+        assert_eq!(budget.admit(), Err(Refusal::SpendReached { ceiling: 100 }));
+        assert_eq!(
+            budget.check_spend(),
+            Err(Refusal::SpendReached { ceiling: 100 })
+        );
+    }
+
+    #[test]
+    fn a_finish_releases_its_estimate_and_counts_the_measured_cost_even_above_it() {
+        let (budget, _) = ceiling(5, 100).admit_estimated(Some(30)).unwrap();
+        let (budget, _) = budget.admit_estimated(Some(30)).unwrap();
+        let budget = budget.finish_estimated(cost(75), Some(30)).unwrap();
+        let usage = budget.usage();
+        assert_eq!(usage.in_flight_estimate_micro_usd, 30);
+        assert_eq!(usage.spent_micro_usd, Some(75));
+        // 75 spent and 30 held reach 100: the next request waits for the one in flight.
+        assert_eq!(
+            budget.admit_estimated(Some(30)),
+            Err(Refusal::SpendReached { ceiling: 100 })
+        );
+        let budget = budget.finish_estimated(cost(10), Some(30)).unwrap();
+        assert_eq!(budget.usage().in_flight_estimate_micro_usd, 0);
+        assert_eq!(budget.usage().spent_micro_usd, Some(85));
+        // 85 is below 100, so one more request goes, whatever its estimate.
+        assert!(budget.admit_estimated(Some(30)).is_ok());
+    }
+
+    #[test]
+    fn an_unbilled_failure_releases_its_estimate_and_an_ambiguous_one_makes_spend_unknown() {
+        let (budget, _) = ceiling(5, 100).admit_estimated(Some(30)).unwrap();
+        let unbilled = budget
+            .finish_estimated(
+                Reply::Failed {
+                    cost_micro_usd: Some(0),
+                },
+                Some(30),
+            )
+            .unwrap();
+        assert_eq!(unbilled.usage().spent_micro_usd, Some(0));
+        assert_eq!(unbilled.usage().in_flight_estimate_micro_usd, 0);
+        let ambiguous = budget
+            .finish_estimated(
+                Reply::Failed {
+                    cost_micro_usd: None,
+                },
+                Some(30),
+            )
+            .unwrap();
+        assert_eq!(ambiguous.usage().spent_micro_usd, None);
+        assert_eq!(
+            ambiguous.admit_estimated(Some(1)),
+            Err(Refusal::SpendUnknown)
+        );
+    }
+
+    #[test]
+    fn a_finish_cannot_take_back_more_than_is_held() {
+        let budget = ceiling(5, 100);
+        assert_eq!(
+            budget.finish_estimated(cost(1), Some(1)),
+            Err(FinishRefusal::NothingInFlight)
+        );
+        let (one, _) = budget.admit_estimated(Some(10)).unwrap();
+        assert_eq!(
+            one.finish_estimated(cost(1), Some(11)),
+            Err(FinishRefusal::EstimateNotHeld)
+        );
+        // The last request in flight must give back everything still held.
+        assert_eq!(
+            one.finish_estimated(cost(1), Some(9)),
+            Err(FinishRefusal::EstimateNotHeld)
+        );
+        assert_eq!(one.finish(cost(1)), Err(NothingInFlight));
+        let (two, _) = one.admit().unwrap();
+        // An unestimated request finishes while the estimated one is still in flight.
+        assert!(two.finish(cost(1)).is_ok());
+        assert_eq!(
+            one.admit_estimated(Some(u64::MAX)),
+            Err(Refusal::EstimateOverflow)
+        );
+    }
+
+    #[test]
+    fn without_estimates_the_ceiling_works_as_before() {
+        let budget = ceiling(5, 100).record_spend(Some(99));
+        let (budget, _) = budget.admit().unwrap();
+        let (budget, _) = budget.admit().unwrap();
+        assert_eq!(budget.usage().in_flight_estimate_micro_usd, 0);
+        assert!(budget.within_limits());
+    }
 }
 
 #[cfg(kani)]
@@ -515,7 +718,9 @@ mod proofs {
     #[derive(kani::Arbitrary)]
     enum Step {
         Admit,
+        AdmitEstimated(Option<u64>),
         Finish(Reply),
+        FinishEstimated(Reply, Option<u64>),
         Spend(Option<u64>),
     }
 
@@ -547,38 +752,81 @@ mod proofs {
             cache_write: kani::any(),
             reasoning: kani::any(),
             spent: kani::any(),
+            in_flight_estimate: kani::any(),
         };
         kani::assume(budget.within_limits());
         budget
     }
 
+    /// What an admission must hold: one more request, between one token and the per-request cap,
+    /// admitted only while the measured spend and the estimates already held are known and below
+    /// the ceiling, holding its own estimate, or nothing more when it has none.
+    fn check_admission(budget: &Budget, next: &Budget, output: u32, estimate: Option<u64>) {
+        assert!(output >= 1 && output <= budget.limits.output_per_request);
+        assert!(next.admitted == budget.admitted + 1);
+        match estimate {
+            Some(estimate) => {
+                assert!(next.in_flight_estimate == budget.in_flight_estimate + estimate)
+            }
+            None => assert!(next.in_flight_estimate == budget.in_flight_estimate),
+        }
+        if let Some(ceiling) = budget.limits.spend_ceiling {
+            let spent = budget.spent.known();
+            assert!(matches!(spent, Some(spent) if spent < ceiling));
+            assert!(
+                matches!(spent, Some(spent) if (spent as u128) + (budget.in_flight_estimate as u128) < ceiling as u128)
+            );
+        }
+    }
+
     /// From any budget within its limits, any step keeps it within its limits, and no step can
-    /// panic or overflow (Kani checks every arithmetic operation). A request is admitted only
-    /// while the measured spend is known and below the spend ceiling, and asks for between one
-    /// token and the per-request cap. Spend is never forgotten: its sum only grows, and once
-    /// unknown it stays unknown. The limits never change.
+    /// panic or overflow (Kani checks every arithmetic operation). Admissions hold what
+    /// `check_admission` says. A finish never takes back more estimate than is held, and releases
+    /// all of it with the last request in flight. Spend is never forgotten: its sum only grows,
+    /// and once unknown it stays unknown. The limits never change.
     #[kani::proof]
     fn every_step_keeps_the_limits() {
         let budget = any_budget();
         let next = match kani::any::<Step>() {
             Step::Admit => match budget.admit() {
                 Ok((next, output)) => {
-                    assert!(output >= 1 && output <= budget.limits.output_per_request);
-                    assert!(next.admitted == budget.admitted + 1);
-                    if let Some(ceiling) = budget.limits.spend_ceiling {
-                        assert!(matches!(budget.spent.known(), Some(spent) if spent < ceiling));
-                    }
+                    check_admission(&budget, &next, output, None);
+                    next
+                }
+                Err(_) => return,
+            },
+            Step::AdmitEstimated(estimate) => match budget.admit_estimated(estimate) {
+                Ok((next, output)) => {
+                    check_admission(&budget, &next, output, estimate);
                     next
                 }
                 Err(_) => return,
             },
             Step::Finish(reply) => match budget.finish(reply) {
-                Ok(next) => next,
+                Ok(next) => {
+                    assert!(next.in_flight_estimate == budget.in_flight_estimate);
+                    next
+                }
                 Err(NothingInFlight) => {
-                    assert!(budget.in_flight() == 0);
+                    assert!(budget.in_flight() == 0 || budget.in_flight_estimate != 0);
                     return;
                 }
             },
+            Step::FinishEstimated(reply, estimate) => {
+                match budget.finish_estimated(reply, estimate) {
+                    Ok(next) => {
+                        let released = estimate.unwrap_or(0);
+                        assert!(released <= budget.in_flight_estimate);
+                        assert!(next.in_flight_estimate == budget.in_flight_estimate - released);
+                        next
+                    }
+                    Err(FinishRefusal::NothingInFlight) => {
+                        assert!(budget.in_flight() == 0);
+                        return;
+                    }
+                    Err(FinishRefusal::EstimateNotHeld) => return,
+                }
+            }
             Step::Spend(cost) => budget.record_spend(cost),
         };
         assert!(next.within_limits());
