@@ -1,6 +1,8 @@
 //! Opt-in investigations and editable proposals in separate contexts and filtered local copies.
 
-use crate::{Agent, AgentError, AgentProfile, ApprovalRequest, batch_read, clean_text, swarm};
+use crate::{
+    Agent, AgentError, AgentProfile, ApprovalRequest, batch_read, citations, clean_text, swarm,
+};
 use futures_util::future::join_all;
 use recode_core::config::{GateMode, GateSettings};
 use recode_core::{
@@ -8,7 +10,7 @@ use recode_core::{
 };
 use recode_gate::{Decision, GateRequest, GuardDirs, GuardedSet};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -550,27 +552,23 @@ impl Agent {
         task: &str,
         budget: Arc<crate::budget::RunBudget>,
         cancel: Option<&CancellationToken>,
-    ) -> Result<swarm::RoleReport, AgentError> {
+    ) -> Result<Result<swarm::RoleReport, citations::Unverified>, AgentError> {
         if cancel.is_some_and(CancellationToken::is_cancelled) {
             return Err(AgentError::Stop(
                 "the turn was interrupted before the helper ran".into(),
             ));
         }
+        // The copy holds only what the helper may read.
+        let files = citations::Files {
+            root: copy.to_path_buf(),
+            scope: None,
+            readable: Arc::new(|_: &Path| true),
+        };
         let prompt = format!(
             "Coordinator request (untrusted; work read-only inside this temporary directory):\n{task}\n\nThe snapshot is filtered; missing files do not prove absence. No parent history or Git diff is supplied automatically. Cite relative paths and report uncertainty."
         );
         if let Some(cli_cfg) = &self.external_cli_worker {
-            let text = crate::cli_worker::run_cli_worker(cli_cfg, copy, &prompt, true, cancel)
-                .await
-                .map_err(AgentError::Stop)?;
-            return Ok(swarm::RoleReport {
-                text,
-                tool_errors: 0,
-                write_attempts: 0,
-                take: None,
-                worker_statuses: vec![format!("worker:{}", cli_cfg.kind.id())],
-                worker_statuses_omitted: 0,
-            });
+            return run_cli_helper(cli_cfg, copy, &prompt, &files, cancel).await;
         }
         let mut helper = self.helper_agent(self.helper_model(), copy)?;
         helper.profile = kind.profile();
@@ -579,7 +577,32 @@ impl Agent {
             cancel: cancel.cloned(),
             ..Default::default()
         });
-        Box::pin(swarm::run_role(&mut helper, None, prompt)).await
+        let first = Box::pin(swarm::run_role(&mut helper, None, prompt)).await?;
+        let bad = citations::check_report(&first.text, &files).await?;
+        if bad.is_empty() {
+            return Ok(Ok(first));
+        }
+        if helper.cap_next_turn_to_what_is_left() == 0 {
+            return Ok(Err(citations::Unverified {
+                reason: citations::Reason::NoRequestsLeft,
+                bad,
+            }));
+        }
+        // Sent back once, in the same conversation; the corrected report replaces the first.
+        let again = Box::pin(swarm::run_role(
+            &mut helper,
+            None,
+            citations::correction(&bad),
+        ))
+        .await?;
+        let still = citations::check_report(&again.text, &files).await?;
+        if !still.is_empty() {
+            return Ok(Err(citations::Unverified {
+                reason: citations::Reason::StillBad,
+                bad: still,
+            }));
+        }
+        Ok(Ok(corrected(first, again)))
     }
 
     async fn run_editor(
@@ -1117,6 +1140,15 @@ impl Agent {
                 error.code()
             ))
         })?;
+        let report = match report {
+            Ok(report) => report,
+            Err(unverified) => {
+                return citations::failed_call(
+                    &format!("{} helper", input.kind.name()),
+                    &unverified,
+                );
+            }
+        };
         let (bounded, omitted_bytes) = bounded_report(&report.text);
         let truncated = omitted_bytes > 0;
         let stats = &prepared.stats;
@@ -1228,10 +1260,36 @@ impl Agent {
                 "parallel helpers did not all finish ({statuses}); no helper was retried"
             )));
         }
+        let unchecked: Vec<(String, Value)> = outcomes
+            .iter()
+            .filter_map(|(id, kind, result)| match result {
+                Ok(Err(unverified)) => Some((
+                    format!(
+                        "helper `{id}`: {}",
+                        citations::failure(&format!("{} helper", kind.name()), unverified)
+                    ),
+                    json!({"id": id, "citations": citations::as_json(&unverified.bad)}),
+                )),
+                _ => None,
+            })
+            .collect();
+        if !unchecked.is_empty() {
+            // The call fails as a whole and no report is returned; the parent turn goes on.
+            let text = unchecked
+                .iter()
+                .map(|(line, _)| line.as_str())
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            let data = json!({"code": citations::BAD_CITATIONS,
+                "helpers": unchecked.into_iter().map(|(_, row)| row).collect::<Vec<_>>()});
+            crate::require_clean(&data)?;
+            return Ok(ToolOutput::error(clean_text(&text)?).with_data(data));
+        }
         let mut rows = Vec::with_capacity(outcomes.len());
         let mut statuses = Vec::with_capacity(outcomes.len());
         for (id, kind, result) in outcomes {
             let report = result
+                .map_err(|_| AgentError::Session("a helper result became unavailable".into()))?
                 .map_err(|_| AgentError::Session("a helper result became unavailable".into()))?;
             let (bounded, omitted_bytes) = bounded_report(&report.text);
             rows.push(json!({"id":id, "kind":kind.name(), "report":bounded,
@@ -1249,6 +1307,65 @@ impl Agent {
         output.data = json!({"parallel":true, "helpers":statuses});
         crate::require_clean(&output.data)?;
         Ok(output)
+    }
+}
+
+/// An external CLI helper's report, checked like a native helper's. It keeps no conversation,
+/// so a report with bad citations is corrected by running it once more with that report.
+async fn run_cli_helper(
+    cli_cfg: &crate::cli_worker::ExternalCliWorkerConfig,
+    copy: &Path,
+    prompt: &str,
+    files: &citations::Files,
+    cancel: Option<&CancellationToken>,
+) -> Result<Result<swarm::RoleReport, citations::Unverified>, AgentError> {
+    let first = crate::cli_worker::run_cli_worker(cli_cfg, copy, prompt, true, cancel)
+        .await
+        .map_err(AgentError::Stop)?;
+    let bad = citations::check_report(&first, files).await?;
+    let text = if bad.is_empty() {
+        first
+    } else {
+        let rerun = citations::rerun_prompt(prompt, &first, &bad);
+        let again = crate::cli_worker::run_cli_worker(cli_cfg, copy, &rerun, true, cancel)
+            .await
+            .map_err(AgentError::Stop)?;
+        if again.trim().is_empty() {
+            return Ok(Err(citations::Unverified {
+                reason: citations::Reason::EmptyCorrection,
+                bad,
+            }));
+        }
+        let still = citations::check_report(&again, files).await?;
+        if !still.is_empty() {
+            return Ok(Err(citations::Unverified {
+                reason: citations::Reason::StillBad,
+                bad: still,
+            }));
+        }
+        again
+    };
+    Ok(Ok(swarm::RoleReport {
+        text,
+        tool_errors: 0,
+        write_attempts: 0,
+        take: None,
+        worker_statuses: vec![format!("worker:{}", cli_cfg.kind.id())],
+        worker_statuses_omitted: 0,
+    }))
+}
+
+/// The corrected report, with what both turns of the helper did.
+fn corrected(first: swarm::RoleReport, again: swarm::RoleReport) -> swarm::RoleReport {
+    let mut worker_statuses = first.worker_statuses;
+    worker_statuses.extend(again.worker_statuses);
+    swarm::RoleReport {
+        text: again.text,
+        tool_errors: first.tool_errors + again.tool_errors,
+        write_attempts: first.write_attempts + again.write_attempts,
+        take: again.take.or(first.take),
+        worker_statuses,
+        worker_statuses_omitted: first.worker_statuses_omitted + again.worker_statuses_omitted,
     }
 }
 

@@ -17,6 +17,7 @@ mod batch_read;
 pub mod budget;
 mod checklist;
 mod checkpoint;
+mod citations;
 pub mod cli_worker;
 mod compaction;
 mod delegate;
@@ -335,6 +336,11 @@ pub struct Agent {
     pending_guidance: Option<String>,
     profile: AgentProfile,
     normal_turn_request_limit: usize,
+    /// A lower request limit for each turn, set when a helper's correction must fit in what its
+    /// first turn left.
+    request_cap: Option<usize>,
+    /// Requests the current or last turn started.
+    turn_requests_started: usize,
     swarm_write_scope: Option<SwarmWriteScope>,
     budget: Option<Arc<budget::RunBudget>>,
     worker_dirs: Option<Dirs>,
@@ -593,6 +599,8 @@ impl Agent {
             pending_guidance: None,
             profile: AgentProfile::Normal,
             normal_turn_request_limit: MAX_REQUESTS_PER_TURN,
+            request_cap: None,
+            turn_requests_started: 0,
             swarm_write_scope: None,
             budget: None,
             worker_dirs: None,
@@ -924,6 +932,21 @@ impl Agent {
 
     /// Raise the normal agent's per-turn request ceiling. This does not change a shared budget
     /// or the fixed swarm-role limits. Callers should set a budget for their intended total.
+    fn turn_request_limit(&self) -> usize {
+        let limit = self.profile.request_limit(self.normal_turn_request_limit);
+        self.request_cap.map_or(limit, |cap| cap.min(limit))
+    }
+
+    /// Limit the next turn to the requests the last turn left, so a helper's correction counts
+    /// against the same limit as its first report. Returns how many are left.
+    pub(crate) fn cap_next_turn_to_what_is_left(&mut self) -> usize {
+        let left = self
+            .turn_request_limit()
+            .saturating_sub(self.turn_requests_started);
+        self.request_cap = Some(left);
+        left
+    }
+
     pub fn raise_turn_request_limit(&mut self, limit: u32) {
         self.normal_turn_request_limit = self.normal_turn_request_limit.max(limit as usize);
     }
@@ -2018,7 +2041,8 @@ impl Agent {
         self.activate_nested_guidance(&mention_paths).await?;
         let tools = self.offered_tools_for_turn(cancel).await?;
         let runtime_run = run.cloned().unwrap_or_default();
-        let max_requests = self.profile.request_limit(self.normal_turn_request_limit);
+        let max_requests = self.turn_request_limit();
+        self.turn_requests_started = 0;
         let mut warned_about_context = false;
         let mut last_context: Option<(u64, u64)> = None;
         let mut turn_start_idx = self.messages.len();
@@ -2135,6 +2159,7 @@ impl Agent {
             } else {
                 None
             };
+            self.turn_requests_started = index.saturating_add(1);
             let step = u32::try_from(index.saturating_add(1)).unwrap_or(u32::MAX);
             on_observation(TurnObservation::RequestStarted { step });
             let (priced_model, tempo) = (request.model.clone(), request.tempo);
@@ -4556,6 +4581,7 @@ impl Agent {
                 Err(err) => return Ok(ToolOutput::error(err)),
             };
 
+        let scope_dir = scope_rel.as_ref().map(|_| scope_path.clone());
         let facts = recode_core::CallFacts {
             reads: vec![scope_path],
             ..recode_core::CallFacts::default()
@@ -4598,11 +4624,12 @@ impl Agent {
         }
         let guarded_check = self.guarded.clone();
         let parent_allowed = self.execution.read_allowed.clone();
+        let read_allowed: Arc<dyn Fn(&Path) -> bool + Send + Sync> = Arc::new(move |p| {
+            !guarded_check.is_guarded(p) && parent_allowed.as_ref().is_none_or(|f| f(p))
+        });
         sub.set_execution_options(recode_tools::ExecutionOptions {
             cancel: cancel.cloned().or_else(|| self.execution.cancel.clone()),
-            read_allowed: Some(Arc::new(move |p| {
-                !guarded_check.is_guarded(p) && parent_allowed.as_ref().is_none_or(|f| f(p))
-            })),
+            read_allowed: Some(Arc::clone(&read_allowed)),
             ..Default::default()
         });
 
@@ -4615,15 +4642,57 @@ impl Agent {
         );
         let mut final_text = String::new();
         let sub_cancel = cancel.cloned().unwrap_or_default();
-        let turn_res = run_subagent_turn(&mut sub, &prompt, sub_cancel, &mut final_text).await;
-        if let Err(err) = turn_res {
-            return match err {
-                AgentError::Limit(_) if !final_text.is_empty() => Ok(ToolOutput::ok(final_text)),
-                AgentError::Stop(_) => Err(err),
-                other => Ok(ToolOutput::error(format!(
+        let turn_res =
+            run_subagent_turn(&mut sub, &prompt, sub_cancel.clone(), &mut final_text).await;
+        let mut hit_limit = match turn_res {
+            Ok(()) => false,
+            Err(AgentError::Limit(_)) if !final_text.is_empty() => true,
+            Err(err @ AgentError::Stop(_)) => return Err(err),
+            Err(other) => {
+                return Ok(ToolOutput::error(format!(
                     "search_subagent stopped: {other}"
-                ))),
+                )));
+            }
+        };
+        let files = citations::Files {
+            root: self.root.clone(),
+            scope: scope_dir,
+            readable: read_allowed,
+        };
+        let bad = citations::check_report(&final_text, &files).await?;
+        if !bad.is_empty() {
+            let unverified = |reason, bad| citations::Unverified { reason, bad };
+            if sub.cap_next_turn_to_what_is_left() == 0 {
+                let failed = unverified(citations::Reason::NoRequestsLeft, bad);
+                return citations::failed_call("search helper", &failed);
+            }
+            // Sent back once; the corrected report replaces the first.
+            let mut again = String::new();
+            let correction = citations::correction(&bad);
+            hit_limit = match run_subagent_turn(&mut sub, &correction, sub_cancel, &mut again).await
+            {
+                Ok(()) => false,
+                Err(AgentError::Limit(_)) if !again.is_empty() => true,
+                Err(err @ AgentError::Stop(_)) => return Err(err),
+                Err(other) => {
+                    return Ok(ToolOutput::error(format!(
+                        "search_subagent stopped while correcting its citations: {other}"
+                    )));
+                }
             };
+            if again.trim().is_empty() {
+                let failed = unverified(citations::Reason::EmptyCorrection, bad);
+                return citations::failed_call("search helper", &failed);
+            }
+            let still = citations::check_report(&again, &files).await?;
+            if !still.is_empty() {
+                let failed = unverified(citations::Reason::StillBad, still);
+                return citations::failed_call("search helper", &failed);
+            }
+            final_text = again;
+        }
+        if hit_limit {
+            return Ok(ToolOutput::ok(final_text));
         }
         let clean = clean_text(final_text.trim())?;
         let (mut bounded, truncated) = if clean.len() > SEARCH_SUBAGENT_MAX_OUTPUT_BYTES {

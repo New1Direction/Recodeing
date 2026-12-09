@@ -9,6 +9,7 @@ All notable changes to **Recodeing** are documented in this file.
 
 ### Changed
 - **Helpers can run on a fast Needle model.** The search helper, read-only helpers and editable helpers now use, in order: the helper model you chose (`--fast-model`, the pair partner or `ui.subagent_*`), a model named under `routing.channels.needle` (with its effort and output limit), the built-in Needle model of your connection when `--needle` or `"routing": {"needle": true}` turns it on (`claude-haiku-5-5`, `gpt-6-luna` or `gemini-3.5-flash-lite`, at low effort), and otherwise the conversation's model, as before. Needle is off by default. If it is asked for and cannot be used, a notice says why and helpers use the conversation's model.
+- **Helper reports must cite lines that exist.** Every `path:line` and `path:start-end` in a report from the search helper or a read-only helper is checked against the files it read. Citations that name no line go back to the helper once, with the reason for each, within the requests the helper had left; if any are still wrong, the call fails with code `bad_citations` and the list, and the conversation goes on. An external CLI helper is run once more with its report and the list.
 - **The `bounce`, `scope`, `sleeve` and `aside` routes are gone.** Nothing sent requests on them. A settings file that still names one under `routing.channels`, or any name other than `ear` and `needle`, now stops Recodeing with the key and file instead of being ignored. Summaries keep the `bounce` label in the journal.
 
 ### Fixed

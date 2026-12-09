@@ -1559,6 +1559,42 @@ model, never Needle. An editable helper still moves to its escalation model when
 calls for it. Helper requests count toward `--max-requests` and the spend ceiling whichever model
 answers them.
 
+### Citation check
+
+The search helper (`search_subagent`) and read-only helpers end with a report that cites
+`path:line` or `path:start-end`. Before the report reaches the parent model, Recodeing checks each
+citation against the files the helper read: the project through the search helper's read filter,
+or a read-only helper's filtered copy. A citation passes when the helper could read the file and
+the file has that line. If any fail, the helper gets them back once with the reason for each, and
+its corrected report replaces the first. The correction counts against the same request limit as
+the first report: up to eight requests for a read-only helper, `max_steps` for the search helper.
+
+The call fails with code `bad_citations` and the list, and the parent's turn goes on, when:
+
+| Case | Message starts |
+| --- | --- |
+| The corrected report still has bad citations | the helper's report still cites lines that do not exist |
+| The first report used every request | it had no requests left to correct them |
+| The search helper or a CLI helper sends an empty corrected report | sent an empty report |
+
+An empty corrected report from a native read-only helper stops the turn, as an empty first report
+always has. In a batch (`delegate_investigations`), a helper whose report fails this check fails
+the whole call, and no report is returned. An external CLI helper keeps no conversation, so it is
+run once more with its task, its first report and the list.
+
+**Limits:** The check proves a cited line exists, not that it says what the report claims. It
+reads `path:line`, and an end line after `-`, `–` or `..`, where the path has a `/` or a file
+extension with a letter. Other forms are not checked: `a.rs#L12`, `Makefile:3`, `line 12 of a.rs`,
+Windows paths. A host name and port without `://`, such as `example.com:443`, reads as a citation;
+numeric addresses such as `127.0.0.1:8080` do not. Paths count from the folder the helper read or
+the folder the search helper was asked to search; a citation passes if either has the line. A
+missing file, a file outside the folder and a file the helper could not read all get the same
+reason, so the check does not reveal which. Files are read when the report arrives, so a file
+changed since is checked as it is now. Counting stops at the cited line and after 64 MiB of a
+file; a line past that is reported as too large to check. Messages list 20 citations, each at most
+120 characters and redacted. The correction is one more model turn (one more run for a CLI helper)
+and counts toward `--max-requests` and the spend ceiling. Editable helpers are not checked.
+
 ### Editable helper proposals
 
 To allow the normal agent to ask one helper for a proposed edit, add `--delegate-edit` and an
