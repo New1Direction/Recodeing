@@ -134,4 +134,6 @@ edit. Any other failure stops the turn as usual.
   each edit costs a restart. A dashboard started with `--mock` has no live chat to restart, so its
   switches, Unplugged included, do not reach the scripted chat.
 - **Not yet measured.** No benchmark run compares unplugged mode with the default or with
-  Freehand. The plan is a Terminal-Bench run with the same model in three arms.
+  Freehand. [`bench/terminal-bench`](../bench/terminal-bench/README.md) runs the comparison with the
+  default on Terminal-Bench, with the decision rule written down before any paid run; a Freehand
+  arm is not wired up yet.

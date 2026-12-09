@@ -1,0 +1,1 @@
+{"format": "recode-mock@v1", "steps": [{"tool_calls": [{"name": "execute_command", "input": {"command": "printf 'done\\n' > answer.txt && cat answer.txt"}}]}, {"text": "Wrote answer.txt."}]}
