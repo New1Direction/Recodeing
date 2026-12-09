@@ -15,6 +15,20 @@ recode --unplugged --full-auto -p "make the failing tests pass"
 Set a spend ceiling first (`"limits": {"max_cost_micro_usd": 5000000}` in
 `~/.config/recode/settings.json` for $5). The model sees it on the meter.
 
+## Where you see it
+
+Unplugged mode removes checks you otherwise get, so every front end that offers it says when it is on:
+
+- **Terminal UI:** `unplugged` next to the gate on the prompt box, in the accent colour and kept on
+  screen like the gate; a line on the welcome card; and each meter line in the conversation
+  (`meter step 3 · context …`).
+- **`recode -p`:** the summary line ends `; unplugged`, and each meter line goes to stderr. With
+  `--stream-json` each meter line is a `notice` whose text starts `[meter]`.
+- **Dashboard and Mac app:** turn it on under Permissions, **Unplugged** (it restarts the chat with
+  `--unplugged`). While it is on, the permission pill says `· Unplugged`, an Unplugged chip sits
+  next to the effort pill, and the latest meter line shows above the message box. Every meter
+  line is also in the chat's activity.
+
 ## What changes
 
 | | Default | Unplugged |
@@ -112,7 +126,12 @@ edit. Any other failure stops the turn as usual.
   30 minutes). Freehand lets the model detach jobs; Recodeing's process runner does not yet.
 - **Weaker models may do worse.** Freehand's own results show the order reversing for smaller
   models. Use unplugged mode with frontier models and compare on your own tasks.
-- **Not wired in every front end yet.** The flag is on the command line and the terminal UI that it
-  starts. The dashboard, the Mac app, ACP, swarms and worktree tasks do not offer it.
+- **Not wired in every front end yet.** The command line, the terminal UI, the dashboard and the Mac
+  app offer it. ACP, swarms and worktree tasks do not.
+- **Claude Code and the Gemini CLI.** Both connections run another agent's CLI. The unplugged
+  prompt replaces that CLI's own prompt, and its built-in tools stay off. Both keep the CLI running
+  between requests; after an adopted edit the CLI is started again and sent the edited context, so
+  each edit costs a restart. A dashboard started with `--mock` has no live chat to restart, so its
+  switches, Unplugged included, do not reach the scripted chat.
 - **Not yet measured.** No benchmark run compares unplugged mode with the default or with
   Freehand. The plan is a Terminal-Bench run with the same model in three arms.

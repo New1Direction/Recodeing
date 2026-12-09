@@ -3305,6 +3305,22 @@ mod tests {
         assert_eq!(dev_json["gate_mode"], "dev");
         assert_eq!(dev_json["ultraspeed"], true);
         assert_eq!(dev_json["no_push"], true);
+        assert_eq!(dev_json["unplugged"], false);
+
+        // The Unplugged switch, on its own; the other switches keep their values.
+        let unplugged = client
+            .post(format!("{base}/api/permissions"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "unplugged": true }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unplugged.status(), StatusCode::OK);
+        let unplugged_json: Value = unplugged.json().await.unwrap();
+        assert_eq!(unplugged_json["unplugged"], true);
+        assert_eq!(unplugged_json["ultraspeed"], true);
+        assert_eq!(unplugged_json["gate_mode"], "dev");
 
         let dev_args = session::build_live_args_with_flags(
             &[
@@ -3320,6 +3336,7 @@ mod tests {
             Some("dev"),
             true,
             true,
+            false,
         );
         assert!(dev_args.iter().any(|a| a == "--ultraspeed"));
         assert!(dev_args.iter().any(|a| a == "--no-push"));
@@ -3354,6 +3371,7 @@ mod tests {
             Some("full_auto"),
             true,
             true,
+            false,
         );
         assert!(fa_args.iter().any(|a| a == "--full-auto"));
         assert!(fa_args.iter().any(|a| a == "--ultraspeed"));

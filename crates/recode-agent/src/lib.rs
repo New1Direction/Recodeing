@@ -197,6 +197,9 @@ pub enum Update<'a> {
     ToolCall(&'a ToolCall),
     ToolResult(&'a ToolOutput),
     Notice(&'a str),
+    /// Unplugged mode's meter line after a step, exactly as the model reads it: step, context,
+    /// tokens, cost against the spend ceiling and elapsed time.
+    Meter(&'a str),
 }
 
 /// Checked messages and request progress for front ends that need structured observations.
@@ -1993,7 +1996,10 @@ impl Agent {
                 unplugged_prompt.as_deref().unwrap_or(SYSTEM),
                 self.messages.clone(),
             );
-            // Unplugged mode sends its own short prompt and nothing else in the system role.
+            // Unplugged mode sends its own short prompt and nothing else in the system role, and
+            // a connection that runs another harness (Claude Code) must not put that harness's
+            // prompt in front of it.
+            request.system_is_whole = unplugged_prompt.is_some();
             if unplugged_prompt.is_none() {
                 if let Some(instruction) = self.profile.instruction() {
                     request.system.push(SystemPart::stable(instruction));
@@ -2673,7 +2679,9 @@ impl Agent {
                         if let Some(state) = self.unplugged.as_mut() {
                             let outcome = state.check_comp(&self.messages, &results);
                             let note = unplugged::comp_note(&outcome);
-                            results.push(Block::text(state.meter.line(&view, note.as_deref())));
+                            let line = state.meter.line(&view, note.as_deref());
+                            on_update(Update::Meter(&line));
+                            results.push(Block::text(line));
                             match outcome {
                                 unplugged::CompOutcome::Adopted {
                                     prefix,

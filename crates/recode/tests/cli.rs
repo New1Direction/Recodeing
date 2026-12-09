@@ -4505,3 +4505,79 @@ fn parallel_worktree_tasks_share_one_spend_ceiling() {
         "{stdout}"
     );
 }
+
+#[test]
+fn unplugged_runs_say_so_and_show_the_meter_after_each_step() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let script = temp.path().join("unplugged.json");
+    fs::write(
+        &script,
+        r#"{"format":"recode-mock@v1","steps":[{"tool_calls":[{"name":"execute_command","input":{"command":"echo hi"}}]},{"text":"Unplugged done."}]}"#,
+    )
+    .unwrap();
+    let output = run(
+        temp.path(),
+        &project,
+        &[
+            "--unplugged",
+            "--mock",
+            script.to_str().unwrap(),
+            "-p",
+            "go",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Unplugged done."));
+    assert!(stderr.contains("; unplugged."), "{stderr}");
+    let meters: Vec<_> = stderr
+        .lines()
+        .filter(|l| l.starts_with("[meter] "))
+        .collect();
+    assert_eq!(meters.len(), 1, "{stderr}");
+    assert!(meters[0].starts_with("[meter] step 1 · "), "{stderr}");
+}
+
+#[test]
+fn unplugged_stream_json_carries_the_meter_as_a_notice() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let script = temp.path().join("unplugged.json");
+    fs::write(
+        &script,
+        r#"{"format":"recode-mock@v1","steps":[{"tool_calls":[{"name":"execute_command","input":{"command":"echo hi"}}]},{"text":"Unplugged done."}]}"#,
+    )
+    .unwrap();
+    let output = run(
+        temp.path(),
+        &project,
+        &[
+            "--unplugged",
+            "--stream-json",
+            "--mock",
+            script.to_str().unwrap(),
+            "-p",
+            "go",
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let meters: Vec<serde_json::Value> = stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .filter(|event: &serde_json::Value| {
+            event["subtype"] == "notice"
+                && event["text"]
+                    .as_str()
+                    .is_some_and(|text| text.starts_with("[meter] step 1 · "))
+        })
+        .collect();
+    assert_eq!(meters.len(), 1, "{stdout}");
+}

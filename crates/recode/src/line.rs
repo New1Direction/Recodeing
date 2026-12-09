@@ -1344,13 +1344,15 @@ pub(super) async fn run(
         let turn = agent.turn_blocks_observed_with_steering(
             prompt,
             (
-                |update| {
-                    if let Update::Notice(text) = update {
+                |update| match update {
+                    // The meter line keeps its `[meter]` tag, so front ends can show it as one.
+                    Update::Notice(text) | Update::Meter(text) => {
                         emitter.borrow_mut().event(AgentEvent::Notice {
                             level: NoticeLevel::Info,
                             text: text.to_owned(),
                         });
                     }
+                    _ => {}
                 },
                 |observation| {
                     let event = match observation {

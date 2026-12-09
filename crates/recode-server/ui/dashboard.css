@@ -4015,6 +4015,13 @@ button.rail-guard-pill.is-full {
   color: var(--coral);
 }
 
+/* Unplugged mode: an outline of its own, so it never hides the Full Access colours. */
+button.rail-guard-pill.is-unplugged,
+.session-state.is-unplugged {
+  outline: 1px dashed var(--violet);
+  outline-offset: 2px;
+}
+
 .perm-popover {
   top: auto;
   bottom: 54px;
@@ -9711,6 +9718,38 @@ body.is-resizing * {
 
 .composer .composer-quick-pill:hover:not(:disabled) {
   color: var(--text);
+}
+
+/* Unplugged mode's latest meter line, just above the composer. */
+.unplugged-meter {
+  margin: 0 0 6px;
+  padding: 0 14px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--violet);
+  overflow-wrap: anywhere;
+}
+
+.unplugged-meter[hidden] {
+  display: none;
+}
+
+/* Unplugged mode, next to the effort pill while it is on. */
+.composer .pill-btn.unplugged-pill {
+  border: 1px dashed var(--violet);
+  background: var(--violet-soft);
+  color: var(--violet);
+  font-weight: 600;
+}
+
+.composer .pill-btn.unplugged-pill:hover:not(:disabled) {
+  background: var(--violet-soft);
+  border-color: var(--violet);
+  color: var(--text);
+}
+
+.composer .pill-btn.unplugged-pill[hidden] {
+  display: none;
 }
 
 .orch-mode-dot {

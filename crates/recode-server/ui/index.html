@@ -867,6 +867,13 @@
                 </button>
               </div>
 
+              <p
+                class="unplugged-meter"
+                id="unplugged-meter"
+                aria-live="polite"
+                title="Unplugged mode's meter after the last step: the same line the model reads"
+                hidden
+              ></p>
               <form class="composer" id="composer">
                 <div
                   class="slash-palette"
@@ -1058,6 +1065,15 @@
                       title="Reasoning effort (Low / Med / High)"
                     >
                       <span id="effort-label">Med</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="pill-btn unplugged-pill"
+                      id="composer-unplugged"
+                      title="Unplugged mode is on: one tool and a meter after each step; the model may edit its own context. Click to change it."
+                      hidden
+                    >
+                      Unplugged
                     </button>
                     <button
                       type="button"
@@ -3757,6 +3773,13 @@
           <span>
             <strong>UltraSpeed</strong>
             <small>Cache-stable prompts, parallel tool hints &amp; <code>sccache</code> env</small>
+          </span>
+        </label>
+        <label class="perm-flag-row" for="perm-unplugged">
+          <input type="checkbox" id="perm-unplugged" />
+          <span>
+            <strong>Unplugged</strong>
+            <small>One tool and a meter after each step; the model may edit its own context. The gate, booth and spend ceiling still apply (<code>--unplugged</code>)</small>
           </span>
         </label>
         <label class="perm-flag-row" for="perm-no-push">

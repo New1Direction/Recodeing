@@ -9,6 +9,7 @@ use super::protocol::{
 };
 use super::{CONNECTION, FAMILY, GeminiAgentConfig};
 use crate::caps::{self, Vendor};
+use crate::sent_history::SentHistory;
 use async_trait::async_trait;
 use futures_util::stream;
 use recode_core::{
@@ -55,6 +56,8 @@ struct LiveSession {
     process: Option<GeminiProcess>,
     session_id: Option<String>,
     launch_key: LaunchKey,
+    /// What the session holds: it is reused or resumed only for a request that adds to this.
+    sent: SentHistory,
     synced_len: usize,
     waiting_tool_ids: Vec<String>,
 }
@@ -126,6 +129,7 @@ impl Provider for GeminiAgentProvider {
         let system_text = join_system_parts(&request.system);
         let is_main = request.channel == Channel::Main;
         let launch_key = LaunchKey::from_request(&request, &system_text);
+        let sent = SentHistory::of(&request.messages);
 
         let existing = if is_main {
             self.live.lock().await.take()
@@ -139,6 +143,7 @@ impl Provider for GeminiAgentProvider {
 
         if let Some(mut session) = existing
             && session.launch_key == launch_key
+            && session.sent.is_prefix_of(&request.messages)
         {
             if !session.waiting_tool_ids.is_empty()
                 && let Some(proc) = session.process.take()
@@ -203,6 +208,7 @@ impl Provider for GeminiAgentProvider {
             process: Some(process),
             return_slot,
             launch_key,
+            sent,
             next_synced_len: request.messages.len().saturating_add(1),
             requested_model: request.model.clone(),
             tools: request.tools,
@@ -293,6 +299,7 @@ struct TurnPump {
     process: Option<GeminiProcess>,
     return_slot: Option<Arc<Mutex<Option<LiveSession>>>>,
     launch_key: LaunchKey,
+    sent: SentHistory,
     next_synced_len: usize,
     requested_model: String,
     tools: Vec<ToolSpec>,
@@ -678,6 +685,7 @@ impl TurnPump {
             process,
             session_id: self.session_id.clone(),
             launch_key: self.launch_key.clone(),
+            sent: self.sent,
             synced_len: self.next_synced_len,
             waiting_tool_ids,
         });

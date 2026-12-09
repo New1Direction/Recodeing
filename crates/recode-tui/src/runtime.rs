@@ -46,6 +46,7 @@ enum AgentMsg {
     ModelCompleted(Usage, Option<u64>),
     Bounced(Option<u64>, Option<u64>),
     Notice(String),
+    Meter(String),
 }
 
 enum ActiveQuestion {
@@ -130,6 +131,7 @@ fn apply_agent_msg(state: &mut AppState, msg: AgentMsg) {
         AgentMsg::ModelCompleted(usage, window) => state.on_model_completed(usage, window),
         AgentMsg::Bounced(before, after) => state.on_bounced(before, after),
         AgentMsg::Notice(text) => state.push_notice(&text, false),
+        AgentMsg::Meter(line) => state.push_meter(&line),
     }
 }
 
@@ -336,6 +338,7 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
             project: Some(display_path(&workspace_root, home.as_deref())),
             booth: config.booth.clone(),
             network: config.network.clone(),
+            unplugged: config.unplugged,
         },
         config.startup_notices.clone(),
         config.theme.clone(),
@@ -564,10 +567,14 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
                     let msg_tx_obs = msg_tx.clone();
                     let fut = agent.turn_observed_with_interactions(
                         &effective_prompt,
-                        move |update| {
-                            if let Update::Notice(text) = update {
+                        move |update| match update {
+                            Update::Notice(text) => {
                                 let _ = msg_tx_update.send(AgentMsg::Notice(text.to_owned()));
                             }
+                            Update::Meter(line) => {
+                                let _ = msg_tx_update.send(AgentMsg::Meter(line.to_owned()));
+                            }
+                            _ => {}
                         },
                         move |obs| match obs {
                             TurnObservation::TextDelta(d) => {

@@ -24,6 +24,8 @@ const HINTS: &[(&str, &str)] = &[
     ("!", "shell"),
     ("Ctrl-C", "cancel"),
 ];
+/// What the welcome card says in unplugged mode.
+const UNPLUGGED_NOTE: &str = "Unplugged: the model gets one tool and a meter, and may edit its own context. The gate, booth and spend ceiling still apply.";
 /// The theme's ASCII art shows only when the welcome area is at least this big.
 const ART_MIN_WIDTH: u16 = 52;
 const ART_MIN_HEIGHT: u16 = 14;
@@ -67,14 +69,36 @@ fn session_summary(status: &StatusInfo) -> String {
 /// The model name keeps at least this many cells before the label drops it.
 const MIN_MODEL_CELLS: usize = 6;
 
-/// `gate x`, plus `· net y` when the booth network is open: what must stay on screen.
+/// The word the prompt label and the top line use for unplugged mode.
+pub(crate) const UNPLUGGED_TAG: &str = "unplugged";
+
+/// `gate x`, plus `· net y` when the booth network is open and `· unplugged` in unplugged mode:
+/// what must stay on screen.
 pub(crate) fn safety_label(status: &StatusInfo) -> String {
     let mut label = format!("gate {}", sanitize_terminal_text(&status.gate_mode));
     if let Some(network) = &status.network {
         label.push_str(" · net ");
         label.push_str(&sanitize_terminal_text(network));
     }
+    if status.unplugged {
+        label.push_str(" · ");
+        label.push_str(UNPLUGGED_TAG);
+    }
     label
+}
+
+/// A label as spans: the unplugged tag, when it ends the label, in the accent colour.
+fn label_spans(label: String, unplugged: bool, rest: Style, p: &Palette) -> Vec<Span<'static>> {
+    if unplugged && let Some(head) = label.strip_suffix(UNPLUGGED_TAG) {
+        return vec![
+            Span::styled(head.to_owned(), rest),
+            Span::styled(
+                UNPLUGGED_TAG,
+                Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
+            ),
+        ];
+    }
+    vec![Span::styled(label, rest)]
 }
 
 /// The label on the prompt box's bottom border, within `max` cells. The gate and an open booth
@@ -264,6 +288,12 @@ pub(crate) fn welcome_header(
         session,
         Style::default().fg(p.muted),
     )));
+    if status.unplugged {
+        lines.push(Line::from(Span::styled(
+            UNPLUGGED_NOTE,
+            Style::default().fg(p.accent),
+        )));
+    }
     let tips = state
         .theme
         .ui
@@ -343,13 +373,17 @@ pub(crate) fn draw_prompt(
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(p.dim))
             .padding(Padding::horizontal(1))
-            .title_bottom(
-                Line::from(Span::styled(
-                    format!(" {label} "),
+            .title_bottom({
+                let mut spans = vec![Span::styled(" ", Style::default().fg(p.muted))];
+                spans.extend(label_spans(
+                    label,
+                    state.status.unplugged,
                     Style::default().fg(p.muted),
-                ))
-                .right_aligned(),
-            );
+                    p,
+                ));
+                spans.push(Span::styled(" ", Style::default().fg(p.muted)));
+                Line::from(spans).right_aligned()
+            });
         let inner = block.inner(area);
         frame.render_widget(block, area);
         inner

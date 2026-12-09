@@ -31,4 +31,6 @@ pub struct TuiConfig {
     pub available_themes: Vec<recode_core::theme::ThemePack>,
     pub checklist_path: Option<std::path::PathBuf>,
     pub mcp_socket: Option<std::path::PathBuf>,
+    /// Unplugged mode is on (`--unplugged`); the screen says so wherever the gate is shown.
+    pub unplugged: bool,
 }

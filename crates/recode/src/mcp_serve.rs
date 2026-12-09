@@ -55,6 +55,7 @@ fn default_headless_state() -> AppState {
             project: None,
             booth: None,
             network: None,
+            unplugged: false,
         },
         Vec::new(),
     )

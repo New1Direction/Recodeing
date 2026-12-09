@@ -1,7 +1,7 @@
 //! Unplugged mode with the mock provider: one tool, its own prompt, a meter after each step, and
 //! a context file the model edits through `execute_command`. No network, no real model.
 
-use recode_agent::Agent;
+use recode_agent::{Agent, Update};
 use recode_core::{Block, LlmError, Message, MessageKind, Part};
 use recode_llm::{MockProvider, MockStep};
 use recode_store::Store;
@@ -33,11 +33,21 @@ fn result_text(messages: &[Message]) -> String {
     out
 }
 
-/// A command that finds this test's context file by a word only this test's prompt holds, and
-/// replaces every run of 100 or more `x` in it with `cut`.
+/// A shell step that sets `f` to this test's context file, found by a word only this test's
+/// prompt holds. Other tests' context folders can vanish while `grep` reads them (their runs end),
+/// and `grep` then exits 2 even though it found the file, so its status is not used.
+fn find_comp(word: &str) -> String {
+    format!(
+        "f=$(grep -l {word} \"${{TMPDIR:-/tmp}}\"/recode-comp-*/context.json 2>/dev/null | head -n 1); [ -n \"$f\" ]"
+    )
+}
+
+/// A command that finds this test's context file and replaces every run of 100 or more `x` in it
+/// with `cut`.
 fn edit_command(word: &str) -> String {
     format!(
-        "f=$(grep -l {word} \"${{TMPDIR:-/tmp}}\"/recode-comp-*/context.json) && sed -i.bak 's/xxxxxxxxxx\\(x\\)*/cut/g' \"$f\" && rm -f \"$f.bak\" && echo edited"
+        "{find} && sed -i.bak 's/xxxxxxxxxx\\(x\\)*/cut/g' \"$f\" && rm -f \"$f.bak\" && echo edited",
+        find = find_comp(word)
     )
 }
 
@@ -55,10 +65,22 @@ async fn unplugged_offers_one_tool_its_own_prompt_and_a_meter_line() {
     ));
     let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
     agent.set_unplugged(true);
-    agent.turn("Say hi", |_| {}).await.unwrap();
+    let mut meters = Vec::new();
+    agent
+        .turn("Say hi", |update| {
+            if let Update::Meter(line) = update {
+                meters.push(line.to_string());
+            }
+        })
+        .await
+        .unwrap();
 
     let requests = provider.requests();
     assert_eq!(requests.len(), 2);
+    assert!(
+        requests.iter().all(|r| r.system_is_whole),
+        "a harness with its own prompt must not put it in front of this one"
+    );
     let names: Vec<_> = requests[0].tools.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(names, vec!["execute_command"]);
     assert_eq!(
@@ -84,6 +106,10 @@ async fn unplugged_offers_one_tool_its_own_prompt_and_a_meter_line() {
     let results = result_text(&requests[1].messages);
     assert!(results.contains("hi"), "{results}");
     assert!(results.contains("[meter] step 1 · "), "{results}");
+    // The person sees the same meter line the model does.
+    assert_eq!(meters.len(), 1, "{meters:?}");
+    assert!(meters[0].starts_with("[meter] step 1 · "), "{meters:?}");
+    assert!(results.contains(&meters[0]), "{results}");
 }
 
 #[tokio::test]
@@ -191,7 +217,8 @@ async fn an_edit_that_breaks_the_rules_is_refused_and_the_model_is_told_why() {
     let dir = tempfile::tempdir().unwrap();
     let word = "unpluggedword5150";
     let delete_prompt = format!(
-        "f=$(grep -l {word} \"${{TMPDIR:-/tmp}}\"/recode-comp-*/context.json) && printf '{{\"format\":\"recode-context@v1\",\"items\":[]}}' > \"$f\" && echo emptied"
+        "{find} && printf '{{\"format\":\"recode-context@v1\",\"items\":[]}}' > \"$f\" && echo emptied",
+        find = find_comp(word)
     );
     let provider = Arc::new(MockProvider::with_steps(
         "mock",
@@ -228,8 +255,18 @@ async fn plugged_in_agents_are_unchanged() {
         vec![MockStep::text("Hello.")],
     ));
     let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
-    agent.turn("Hi", |_| {}).await.unwrap();
+    let mut meters = 0;
+    agent
+        .turn("Hi", |update| {
+            if let Update::Meter(_) = update {
+                meters += 1;
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(meters, 0);
     let request = &provider.requests()[0];
+    assert!(!request.system_is_whole);
     assert!(request.tools.len() > 1);
     assert!(request.system[0].text.starts_with("You are Recode,"));
     assert!(!agent.is_unplugged());

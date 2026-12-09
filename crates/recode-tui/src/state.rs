@@ -43,6 +43,8 @@ pub enum EntryKind {
     Notice {
         is_error: bool,
     },
+    /// Unplugged mode's meter line after a step.
+    Meter,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,6 +80,8 @@ pub struct StatusInfo {
     /// What commands in the booth may reach, only when that is more than nothing:
     /// `allow` or `loopback`. `None` when the booth is off, the network is denied, or not known.
     pub network: Option<String>,
+    /// Unplugged mode is on: one tool, a meter after each step, a context the model may edit.
+    pub unplugged: bool,
 }
 
 /// A path as shown on screen: the home folder becomes `~`, anything else is left as it is.
@@ -441,6 +445,21 @@ impl AppState {
             self.input = std::mem::take(&mut self.history_draft);
         }
         self.cursor = self.input.len();
+    }
+
+    /// Unplugged mode's meter line after a step, shown as the model reads it without its
+    /// `[meter]` tag.
+    pub fn push_meter(&mut self, line: &str) {
+        let clean = redact_and_sanitize(line.strip_prefix("[meter]").unwrap_or(line).trim());
+        if clean.is_empty() {
+            return;
+        }
+        self.active_thinking_idx = None;
+        self.active_text_idx = None;
+        self.entries.push(TranscriptEntry {
+            kind: EntryKind::Meter,
+            text: clean,
+        });
     }
 
     pub fn push_notice(&mut self, text: &str, is_error: bool) {
@@ -1538,6 +1557,7 @@ mod tests {
             project: None,
             booth: None,
             network: None,
+            unplugged: false,
         }
     }
 

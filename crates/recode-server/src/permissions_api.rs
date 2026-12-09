@@ -39,6 +39,9 @@ pub(crate) struct PermissionState {
     pub(crate) full_access_confirmed: bool,
     pub(crate) ultraspeed: bool,
     pub(crate) no_push: bool,
+    /// Unplugged mode (`--unplugged`): one tool, a meter after each step, a context the model
+    /// may edit. See docs/UNPLUGGED.md.
+    pub(crate) unplugged: bool,
 }
 
 impl PermissionState {
@@ -55,6 +58,7 @@ impl PermissionState {
             },
             full_access_confirmed: full,
             ultraspeed: false,
+            unplugged: false,
         }
     }
 }
@@ -124,6 +128,7 @@ fn permission_payload(perm: &PermissionState, restarted: bool) -> serde_json::Va
         "full_access_confirmed": perm.full_access_confirmed,
         "ultraspeed": perm.ultraspeed,
         "no_push": perm.no_push,
+        "unplugged": perm.unplugged,
         "restarted": restarted,
         "available_modes": available_modes_json(),
     })
@@ -157,6 +162,7 @@ pub(crate) struct UpdatePermissionRequest {
     confirm_full_access: bool,
     ultraspeed: Option<bool>,
     no_push: Option<bool>,
+    unplugged: Option<bool>,
 }
 
 pub(crate) async fn set_permissions(
@@ -230,6 +236,12 @@ pub(crate) async fn set_permissions(
                 guard.ultraspeed = ultraspeed;
                 changed = true;
             }
+            if let Some(unplugged) = body.unplugged
+                && guard.unplugged != unplugged
+            {
+                guard.unplugged = unplugged;
+                changed = true;
+            }
             if let Some(no_push) = body.no_push {
                 let effective_no_push = no_push || guard.gate_mode == "full_auto";
                 if guard.no_push != effective_no_push {
@@ -259,6 +271,7 @@ pub(crate) async fn set_permissions(
                 snapshot.gate_mode.clone(),
                 snapshot.ultraspeed,
                 snapshot.no_push,
+                snapshot.unplugged,
             )
             .await
         {

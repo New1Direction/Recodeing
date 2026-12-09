@@ -24,6 +24,7 @@ fn default_status() -> StatusInfo {
         project: None,
         booth: None,
         network: None,
+        unplugged: false,
     }
 }
 
@@ -695,4 +696,64 @@ fn a_word_longer_than_the_row_still_breaks_and_loses_nothing() {
     let text = buffer_text(&render(&state, 33, 20));
     assert_eq!(text.matches('x').count(), 80, "{text}");
     assert!(text.contains("END_TAIL"), "{text}");
+}
+
+#[test]
+fn unplugged_mode_is_named_on_the_prompt_box_and_the_welcome_card() {
+    let mut status = default_status();
+    status.unplugged = true;
+    let state = AppState::new(status, Vec::new());
+    let terminal = render(&state, 100, 30);
+    let text = buffer_text(&terminal);
+    assert!(
+        text.contains("claude-sonnet-5-5 · Smart · gate free · unplugged"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Unplugged: the model gets one tool and a meter"),
+        "{text}"
+    );
+    // The word stands out from the rest of the prompt label.
+    let label_row = rows_containing(&terminal, "gate free · unplugged")[0];
+    let buf = terminal.backend().buffer();
+    let colour_of = |word: &str| {
+        let line = row(&terminal, label_row);
+        let at = line.find(word).unwrap();
+        let x = line[..at].chars().count() as u16;
+        buf[(x, label_row)].fg
+    };
+    assert_ne!(colour_of("unplugged"), colour_of("gate"));
+
+    let plugged = buffer_text(&render(
+        &AppState::new(default_status(), Vec::new()),
+        100,
+        30,
+    ));
+    assert!(!plugged.to_lowercase().contains("unplugged"), "{plugged}");
+}
+
+#[test]
+fn a_short_terminal_still_shows_unplugged_with_the_gate() {
+    let mut status = default_status();
+    status.unplugged = true;
+    let mut state = AppState::new(status, Vec::new());
+    state.submit_text("hi".into());
+    for (width, height) in [(80, 11), (100, 30)] {
+        let text = buffer_text(&render(&state, width, height));
+        assert!(text.contains("gate free"), "{width}x{height}:\n{text}");
+        assert!(text.contains("unplugged"), "{width}x{height}:\n{text}");
+    }
+}
+
+#[test]
+fn unplugged_meter_lines_show_in_the_conversation() {
+    let mut state = AppState::new(default_status(), Vec::new());
+    state.submit_text("hi".into());
+    state.push_meter("[meter] step 1 · context 10.0k of 200.0k · cost unknown, $5.00 ceiling · 3s");
+    let text = buffer_text(&render(&state, 110, 30));
+    assert!(
+        text.contains("meter step 1 · context 10.0k of 200.0k · cost unknown, $5.00 ceiling · 3s"),
+        "{text}"
+    );
+    assert!(!text.contains("[meter]"), "{text}");
 }

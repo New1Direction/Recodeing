@@ -233,6 +233,9 @@ const ui = Object.fromEntries(
     "perm-feedback",
     "perm-options",
     "perm-ultraspeed",
+    "perm-unplugged",
+    "composer-unplugged",
+    "unplugged-meter",
     "perm-no-push",
     "perm-full-confirm",
     "perm-full-confirm-btn",
@@ -913,8 +916,23 @@ function openImageViewer(src, name) {
   });
 }
 
-/** Info notices, such as a retry, are steps. A warning or an error stays in plain sight. */
+/** Unplugged mode's meter line after a step, as the model reads it: `[meter] step 3 · …`. */
+const METER_PREFIX = /^\[meter\]\s*/;
+
+/** Info notices, such as a retry, are steps. A warning or an error stays in plain sight. A meter
+    line is a step too, and the latest one also shows above the message box. */
 function showNotice(level, text) {
+  if (METER_PREFIX.test(text)) {
+    const meter = text.replace(METER_PREFIX, "");
+    // The latest line stays in view above the composer; every line stays in the activity.
+    if (ui["unplugged-meter"]) {
+      ui["unplugged-meter"].textContent = `meter · ${meter}`;
+      ui["unplugged-meter"].hidden = false;
+    }
+    const row = entry("tool", "Meter", "unplugged", meter);
+    chatActivity.writeStep(row, { kind: "note", ...chatActivity.describeNote(meter, "info") });
+    return;
+  }
   if (level === "warn" || level === "error") {
     entry("warning", "Session", level === "error" ? "error" : "warning", text);
     return;
@@ -7183,10 +7201,13 @@ function renderPermissionUi(data) {
   const mode = typeof data?.gate_mode === "string" ? data.gate_mode : currentPermissionMode;
   currentPermissionMode = mode;
   const ultraspeed = Boolean(data?.ultraspeed);
+  const unplugged = Boolean(data?.unplugged);
   const noPush = Boolean(data?.no_push) || mode === "full_auto";
 
   const baseLabel = permissionModeLabel(mode);
-  const badgeText = ultraspeed ? `${baseLabel} · Ultra` : baseLabel;
+  const badgeText = [baseLabel, ultraspeed && "Ultra", unplugged && "Unplugged"]
+    .filter(Boolean)
+    .join(" · ");
 
   if (ui["perm-label"]) {
     ui["perm-label"].textContent = badgeText;
@@ -7197,9 +7218,11 @@ function renderPermissionUi(data) {
       mode === "workspace" || mode === "dev",
     );
     ui["perm-trigger"].classList.toggle("is-full", mode === "free" || mode === "full_auto");
+    ui["perm-trigger"].classList.toggle("is-unplugged", unplugged);
   }
   if (ui["cli-perm-badge"]) {
-    ui["cli-perm-badge"].textContent = baseLabel;
+    ui["cli-perm-badge"].textContent = unplugged ? `${baseLabel} · Unplugged` : baseLabel;
+    ui["cli-perm-badge"].classList.toggle("is-unplugged", unplugged);
   }
   ui["perm-options"]?.querySelectorAll(".perm-option").forEach((btn) => {
     const activeOpt = btn.dataset.gate === mode;
@@ -7208,6 +7231,16 @@ function renderPermissionUi(data) {
   });
   if (ui["perm-ultraspeed"]) {
     ui["perm-ultraspeed"].checked = ultraspeed;
+  }
+  if (ui["perm-unplugged"]) {
+    ui["perm-unplugged"].checked = unplugged;
+  }
+  if (ui["composer-unplugged"]) {
+    ui["composer-unplugged"].hidden = !unplugged;
+  }
+  if (ui["unplugged-meter"] && !unplugged) {
+    ui["unplugged-meter"].hidden = true;
+    ui["unplugged-meter"].textContent = "";
   }
   if (ui["perm-no-push"]) {
     ui["perm-no-push"].checked = noPush;
@@ -8381,6 +8414,13 @@ ui["perm-full-cancel-btn"]?.addEventListener("click", () => {
 });
 ui["perm-ultraspeed"]?.addEventListener("change", (ev) => {
   void updatePermissionFlags({ ultraspeed: Boolean(ev.target.checked) });
+});
+ui["composer-unplugged"]?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  ui["perm-trigger"]?.click();
+});
+ui["perm-unplugged"]?.addEventListener("change", (ev) => {
+  void updatePermissionFlags({ unplugged: Boolean(ev.target.checked) });
 });
 ui["perm-no-push"]?.addEventListener("change", (ev) => {
   void updatePermissionFlags({ no_push: Boolean(ev.target.checked) });

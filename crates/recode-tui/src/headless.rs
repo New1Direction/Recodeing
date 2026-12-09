@@ -300,6 +300,7 @@ pub fn build_snapshot(state: &AppState, width: u16, height: u16) -> TuiSnapshot 
                         "notice".into()
                     }
                 }
+                EntryKind::Meter => "meter".into(),
                 EntryKind::ToolCall { name, status, .. } => {
                     let st = match status {
                         ToolStatus::Running => "running",
@@ -660,6 +661,7 @@ mod tests {
                 project: None,
                 booth: None,
                 network: None,
+                unplugged: false,
             },
             Vec::new(),
         )

@@ -38,7 +38,7 @@ pub(crate) fn transcript_lines(state: &AppState, p: &Palette) -> Vec<Line<'stati
         let spaced = match entry.kind {
             EntryKind::User | EntryKind::Thinking => true,
             EntryKind::Assistant => !matches!(previous, Some(EntryKind::Assistant)),
-            EntryKind::ToolCall { .. } | EntryKind::Notice { .. } => false,
+            EntryKind::ToolCall { .. } | EntryKind::Notice { .. } | EntryKind::Meter => false,
         };
         if spaced && !lines.is_empty() {
             lines.push(Line::default());
@@ -61,6 +61,7 @@ pub(crate) fn transcript_lines(state: &AppState, p: &Palette) -> Vec<Line<'stati
                 }
             }
             EntryKind::Notice { is_error } => push_notice(&mut lines, &text, *is_error, p),
+            EntryKind::Meter => push_meter(&mut lines, &text, p),
         }
         previous = Some(&entry.kind);
     }
@@ -174,6 +175,16 @@ fn push_diff(lines: &mut Vec<Line<'static>>, diff: &DiffView, p: &Palette) {
             format!("{OUTPUT_CONTINUATION}{}", sanitize_terminal_text(line)),
             Style::default().fg(color),
         )));
+    }
+}
+
+/// `meter step 3 · context …`: the word in the accent colour, the counts quiet.
+fn push_meter(lines: &mut Vec<Line<'static>>, text: &str, p: &Palette) {
+    for part in text.split('\n') {
+        lines.push(Line::from(vec![
+            Span::styled("meter ", Style::default().fg(p.accent)),
+            Span::styled(part.to_owned(), Style::default().fg(p.muted)),
+        ]));
     }
 }
 

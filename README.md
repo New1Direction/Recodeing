@@ -48,7 +48,7 @@ Without `--full-auto`, Recodeing asks before each edit and command, and commands
 recode --unplugged --full-auto -p "make the failing tests pass"
 ```
 
-`--unplugged` leaves the decisions to the model and keeps the limits above: a short prompt that describes the runtime and sets no rules, one tool (`execute_command`), a meter line after each step (context, tokens, cost against your ceiling, time), and the model's own context as a file it can edit. Your messages stay pinned, and stored history is never changed. Built for frontier models; not benchmarked yet. See [UNPLUGGED.md](docs/UNPLUGGED.md).
+`--unplugged` leaves the decisions to the model and keeps the limits above: a short prompt that describes the runtime and sets no rules, one tool (`execute_command`), a meter line after each step (context, tokens, cost against your ceiling, time), and the model's own context as a file it can edit. Your messages stay pinned, and stored history is never changed. In the dashboard and the Mac app, turn it on under Permissions, Unplugged. Built for frontier models; not benchmarked yet. See [UNPLUGGED.md](docs/UNPLUGGED.md).
 
 ---
 

@@ -15,9 +15,11 @@ const MAX_TOOL_DESCRIPTION_BYTES: usize = 2048;
 pub enum SystemPromptMode {
     /// Zero-token startup probe: empty system prompt array.
     Probe,
-    /// Standalone side call (`Aside`/`Bounce`): replace Claude Code's prompt with Recodeing's.
+    /// Replace Claude Code's prompt with Recodeing's: a standalone side call (`Aside`/`Bounce`
+    /// with no tools), or any request whose system parts are the whole prompt
+    /// (`ModelRequest::system_is_whole`, set by unplugged mode).
     Replace(String),
-    /// Primary interactive chat: keep Claude Code's base prompt and append Recodeing's instructions.
+    /// The main chat otherwise: keep Claude Code's base prompt and append Recodeing's instructions.
     Append(String),
 }
 

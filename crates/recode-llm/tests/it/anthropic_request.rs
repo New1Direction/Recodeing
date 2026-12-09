@@ -160,6 +160,7 @@ fn conversation(expected: &Value) -> ModelRequest {
         show_thinking: true,
         channel: Channel::Main,
         take: None,
+        system_is_whole: false,
     }
 }
 

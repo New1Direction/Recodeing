@@ -44,6 +44,7 @@ mod openai_chat_impl;
 pub mod openai_responses;
 mod openai_responses_impl;
 pub mod routing;
+mod sent_history;
 pub mod sse;
 
 pub use anthropic::{AnthropicOptions, AnthropicProvider, ThinkingConfig};

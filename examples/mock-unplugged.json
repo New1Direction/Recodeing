@@ -11,7 +11,7 @@
         {
           "name": "execute_command",
           "input": {
-            "command": "f=$(grep -l unplugged-demo \"${TMPDIR:-/tmp}\"/recode-comp-*/context.json) && sed -i.bak 's/xxxxxxxxxx\\(x\\)*/(3000 x, cut)/g' \"$f\" && rm -f \"$f.bak\" && echo edited \"$f\""
+            "command": "f=$(grep -l unplugged-demo \"${TMPDIR:-/tmp}\"/recode-comp-*/context.json 2>/dev/null | head -n 1); [ -n \"$f\" ] && sed -i.bak 's/xxxxxxxxxx\\(x\\)*/(3000 x, cut)/g' \"$f\" && rm -f \"$f.bak\" && echo edited \"$f\""
           }
         }
       ]

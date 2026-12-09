@@ -3395,6 +3395,7 @@ async fn run_cli() -> Result<()> {
                     available_themes,
                     checklist_path: effective_checklist.clone(),
                     mcp_socket: effective_mcp_socket.clone(),
+                    unplugged: args.unplugged,
                 },
             )
             .await
@@ -4747,6 +4748,7 @@ async fn run(
                     active_tool = None;
                 }
                 Update::Notice(text) => eprintln!("[{}]", terminal_safe(text)),
+                Update::Meter(line) => eprintln!("{}", terminal_safe(line)),
             },
             can_ask,
             |question| {

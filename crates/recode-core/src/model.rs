@@ -191,6 +191,11 @@ pub struct ModelRequest {
     pub channel: Channel,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub take: Option<TakeId>,
+    /// The system parts are the whole prompt. A connection that runs another agent's harness
+    /// (Claude Code) sends them in place of that harness's own prompt instead of after it.
+    /// Unplugged mode sets this.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub system_is_whole: bool,
 }
 
 impl ModelRequest {
@@ -213,6 +218,7 @@ impl ModelRequest {
             show_thinking: false,
             channel,
             take: None,
+            system_is_whole: false,
         }
     }
 }

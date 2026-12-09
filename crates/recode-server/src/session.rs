@@ -124,6 +124,7 @@ pub(crate) fn build_live_args(
         gate_mode,
         false,
         false,
+        false,
     )
 }
 
@@ -137,6 +138,7 @@ pub(crate) fn build_live_args_with_flags(
     gate_mode: Option<&str>,
     ultraspeed: bool,
     no_push: bool,
+    unplugged: bool,
 ) -> Vec<OsString> {
     let is_full_auto = gate_mode == Some("full_auto");
     let mut out = Vec::with_capacity(base_args.len() + 18);
@@ -161,6 +163,7 @@ pub(crate) fn build_live_args_with_flags(
             || arg == "--full-auto"
             || arg == "--ultraspeed"
             || arg == "--no-push"
+            || arg == "--unplugged"
         {
             i += 1;
             continue;
@@ -184,6 +187,9 @@ pub(crate) fn build_live_args_with_flags(
     }
     if ultraspeed {
         out.push("--ultraspeed".into());
+    }
+    if unplugged {
+        out.push("--unplugged".into());
     }
     if no_push && !is_full_auto {
         out.push("--no-push".into());
@@ -235,6 +241,7 @@ struct LiveChildState {
     gate_mode: Option<String>,
     ultraspeed: bool,
     no_push: bool,
+    unplugged: bool,
     active_take_id: Option<String>,
     history: Vec<String>,
     stream_thinking: String,
@@ -272,6 +279,7 @@ impl LiveSessionManager {
                 gate_mode: None,
                 ultraspeed: false,
                 no_push: false,
+                unplugged: false,
                 active_take_id: None,
                 history: Vec::new(),
                 stream_thinking: String::new(),
@@ -302,6 +310,7 @@ impl LiveSessionManager {
             guard.gate_mode.as_deref(),
             guard.ultraspeed,
             guard.no_push,
+            guard.unplugged,
         );
         let mut cmd = Command::new(&shared.config.executable);
         cmd.args(&args)
@@ -477,12 +486,14 @@ impl LiveSessionManager {
         gate_mode: String,
         ultraspeed: bool,
         no_push: bool,
+        unplugged: bool,
     ) -> Result<Option<String>, &'static str> {
         self.stop_current_child().await;
         let mut guard = self.inner.lock().await;
         guard.gate_mode = Some(gate_mode);
         guard.ultraspeed = ultraspeed;
         guard.no_push = no_push;
+        guard.unplugged = unplugged;
         guard.active_turn = false;
         let resume_id = guard.active_take_id.clone();
         Self::spawn_child_locked(&mut guard, shared, resume_id.as_deref())?;
@@ -1101,5 +1112,44 @@ mod mode_limit_tests {
                 "{mode} cap {cap} would end a chat after a few turns"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod unplugged_switch_tests {
+    use super::build_live_args_with_flags;
+    use std::ffi::OsString;
+
+    fn args(base: &[OsString], unplugged: bool) -> Vec<OsString> {
+        build_live_args_with_flags(
+            base,
+            Some("anthropic"),
+            Some("m"),
+            "fast",
+            None,
+            Some("ask"),
+            false,
+            false,
+            unplugged,
+        )
+    }
+
+    #[test]
+    fn the_unplugged_switch_starts_the_chat_with_the_flag() {
+        assert!(args(&[], true).iter().any(|a| a == "--unplugged"));
+        assert!(!args(&[], false).iter().any(|a| a == "--unplugged"));
+    }
+
+    #[test]
+    fn turning_the_switch_off_drops_a_flag_from_the_launch_arguments() {
+        let base: Vec<OsString> = vec!["--unplugged".into(), "--gate".into(), "ask".into()];
+        assert!(!args(&base, false).iter().any(|a| a == "--unplugged"));
+        assert_eq!(
+            args(&base, true)
+                .iter()
+                .filter(|a| *a == "--unplugged")
+                .count(),
+            1
+        );
     }
 }

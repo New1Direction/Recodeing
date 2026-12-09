@@ -337,3 +337,167 @@ async fn an_error_after_the_reply_began_is_a_stream_error_of_unknown_cost() {
         assert!(!err.retryable(), "{mode}: {err:?}");
     }
 }
+
+/// Unplugged mode's comp rewrites earlier messages between steps. A live `claude` process still
+/// holds the old ones, so handing it only the new tool results would silently keep the old
+/// context: the request must go to a fresh process that is sent the history as it now is.
+#[tokio::test]
+async fn a_rewritten_history_goes_to_a_fresh_process_not_the_live_one() {
+    let fake = FakeClaude::new(FakeScenario {
+        tool_calls: vec![(
+            format!("{TOOL_PREFIX}lookup"),
+            "toolu_1".into(),
+            json!({"key": "a"}),
+        )],
+        reply_text: "DONE".into(),
+        ..FakeScenario::default()
+    });
+    let provider = ClaudeAgentProvider::new(config_for(&fake));
+    let mut req1 = ModelRequest::simple(
+        "sonnet",
+        Channel::Main,
+        "sys",
+        vec![Message::user("go ORIGINAL-LONG-TEXT")],
+    );
+    req1.tools = vec![sample_tool("lookup")];
+    let comp1 = recode_llm::drain(
+        provider
+            .stream(req1.clone(), CancellationToken::new())
+            .await
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(comp1.stop, StopReason::ToolUse);
+
+    // Same length and the same pending tool call, but the first message was rewritten.
+    let mut req2 = req1;
+    req2.messages = vec![
+        Message::user("go EDITED-SHORT"),
+        comp1.message,
+        Message::user_blocks(vec![Block::ToolResult {
+            call_id: "toolu_1".into(),
+            is_error: false,
+            parts: vec![Part::text("ALPHA")],
+        }]),
+    ];
+    let _ = recode_llm::drain(
+        provider
+            .stream(req2, CancellationToken::new())
+            .await
+            .unwrap(),
+    )
+    .await;
+
+    let runs = fake.recorded_runs();
+    assert_eq!(
+        runs.len(),
+        2,
+        "the edited history must not reuse the old process"
+    );
+    let sent_after_edit = runs
+        .iter()
+        .map(|run| serde_json::to_string(&run.stdin_messages).unwrap())
+        .find(|stdin| stdin.contains("EDITED-SHORT"))
+        .expect("a process was sent the edited history");
+    assert!(
+        !sent_after_edit.contains("ORIGINAL-LONG-TEXT"),
+        "{sent_after_edit}"
+    );
+}
+
+#[tokio::test]
+async fn an_unchanged_history_keeps_the_live_process() {
+    let fake = FakeClaude::new(FakeScenario {
+        reply_text: "TURN_OK".into(),
+        ..FakeScenario::default()
+    });
+    let provider = ClaudeAgentProvider::new(config_for(&fake));
+    let first = Message::user("First prompt");
+    let req1 = ModelRequest::simple("sonnet", Channel::Main, "sys", vec![first.clone()]);
+    let comp1 = recode_llm::drain(
+        provider
+            .stream(req1, CancellationToken::new())
+            .await
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    let req2 = ModelRequest::simple(
+        "sonnet",
+        Channel::Main,
+        "sys",
+        vec![first, comp1.message, Message::user("Second prompt")],
+    );
+    recode_llm::drain(
+        provider
+            .stream(req2, CancellationToken::new())
+            .await
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(fake.recorded_runs().len(), 1);
+}
+
+/// Unplugged mode's short prompt is the whole prompt: Claude Code's own does not come first.
+#[tokio::test]
+async fn a_whole_system_prompt_replaces_claude_codes_own() {
+    let fake = FakeClaude::new(FakeScenario {
+        reply_text: "OK".into(),
+        ..FakeScenario::default()
+    });
+    let provider = ClaudeAgentProvider::new(config_for(&fake));
+    let mut whole = ModelRequest::simple(
+        "sonnet",
+        Channel::Main,
+        "UNPLUGGED-PROMPT",
+        vec![Message::user("go")],
+    );
+    whole.system_is_whole = true;
+    recode_llm::drain(
+        provider
+            .stream(whole, CancellationToken::new())
+            .await
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    let appended = ModelRequest::simple(
+        "sonnet",
+        Channel::Main,
+        "DEFAULT-PROMPT",
+        vec![Message::user("go")],
+    );
+    recode_llm::drain(
+        provider
+            .stream(appended, CancellationToken::new())
+            .await
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+
+    let init_of = |marker: &str| {
+        fake.recorded_runs()
+            .into_iter()
+            .flat_map(|run| run.stdin_messages)
+            .find(|message| message.to_string().contains(marker))
+            .unwrap_or_else(|| panic!("no initialize request carried {marker}"))
+    };
+    let whole_init = init_of("UNPLUGGED-PROMPT");
+    assert_eq!(
+        whole_init["request"]["systemPrompt"],
+        json!(["UNPLUGGED-PROMPT"]),
+        "{whole_init}"
+    );
+    assert!(whole_init["request"].get("appendSystemPrompt").is_none());
+    let appended_init = init_of("DEFAULT-PROMPT");
+    assert!(appended_init["request"].get("systemPrompt").is_none());
+    assert!(
+        appended_init["request"]["appendSystemPrompt"]
+            .as_str()
+            .is_some_and(|text| text.contains("DEFAULT-PROMPT")),
+        "{appended_init}"
+    );
+}

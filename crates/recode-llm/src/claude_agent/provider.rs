@@ -9,6 +9,7 @@ use super::protocol::{
 };
 use super::{CONNECTION, ClaudeAgentConfig, FAMILY};
 use crate::caps::{self, Vendor};
+use crate::sent_history::SentHistory;
 use async_trait::async_trait;
 use futures_util::stream;
 use recode_core::{
@@ -27,6 +28,7 @@ struct LaunchKey {
     model: String,
     effort: Option<Effort>,
     system: String,
+    system_is_whole: bool,
     tools_hash: u64,
 }
 
@@ -44,6 +46,7 @@ impl LaunchKey {
             model: request.model.clone(),
             effort: request.effort,
             system: system.to_string(),
+            system_is_whole: request.system_is_whole,
             tools_hash: hasher.finish(),
         }
     }
@@ -53,6 +56,8 @@ impl LaunchKey {
 struct LiveSession {
     process: ClaudeProcess,
     launch_key: LaunchKey,
+    /// What the process holds: it is reused only for a request that adds to this history.
+    sent: SentHistory,
     synced_len: usize,
     waiting_tool_ids: Vec<String>,
 }
@@ -126,14 +131,16 @@ impl Provider for ClaudeAgentProvider {
 
         let system_text = join_system_parts(&request.system);
         let is_main = request.channel == Channel::Main;
-        let is_replace =
-            matches!(request.channel, Channel::Aside | Channel::Bounce) && request.tools.is_empty();
+        let is_replace = request.system_is_whole
+            || (matches!(request.channel, Channel::Aside | Channel::Bounce)
+                && request.tools.is_empty());
         let system_mode = if is_replace {
             SystemPromptMode::Replace(system_text.clone())
         } else {
             SystemPromptMode::Append(system_text.clone())
         };
         let launch_key = LaunchKey::from_request(&request, &system_text);
+        let sent = SentHistory::of(&request.messages);
 
         let existing = if is_main {
             self.live.lock().await.take()
@@ -144,6 +151,7 @@ impl Provider for ClaudeAgentProvider {
         let mut reused_process: Option<ClaudeProcess> = None;
         if let Some(session) = existing
             && session.launch_key == launch_key
+            && session.sent.is_prefix_of(&request.messages)
         {
             if !session.waiting_tool_ids.is_empty() {
                 if let Some(delivery) = try_build_tool_delivery(
@@ -221,6 +229,7 @@ impl Provider for ClaudeAgentProvider {
             process: Some(process),
             return_slot,
             launch_key,
+            sent,
             next_synced_len: request.messages.len().saturating_add(1),
             requested_model: request.model,
             tools: request.tools,
@@ -351,6 +360,7 @@ struct TurnPump {
     process: Option<ClaudeProcess>,
     return_slot: Option<Arc<Mutex<Option<LiveSession>>>>,
     launch_key: LaunchKey,
+    sent: SentHistory,
     next_synced_len: usize,
     requested_model: String,
     tools: Vec<ToolSpec>,
@@ -1034,6 +1044,7 @@ impl TurnPump {
         *guard = Some(LiveSession {
             process,
             launch_key: self.launch_key.clone(),
+            sent: self.sent,
             synced_len: self.next_synced_len,
             waiting_tool_ids,
         });

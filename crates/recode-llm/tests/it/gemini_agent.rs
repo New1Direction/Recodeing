@@ -321,3 +321,70 @@ async fn an_error_after_the_reply_began_is_not_free() {
         assert!(!err.retryable(), "{mode}: {err:?}");
     }
 }
+
+/// A rewritten history (unplugged mode's comp) is not resumed: `--resume` would keep the old
+/// conversation the CLI stored. A fresh session is sent the history as it now is.
+#[tokio::test]
+async fn a_rewritten_history_starts_a_fresh_session_instead_of_resuming() {
+    let fake = FakeGemini::new(FakeScenario {
+        session_id: "sess-old".into(),
+        reply_text: "TURN_OK".into(),
+        ..FakeScenario::default()
+    });
+    let provider = GeminiAgentProvider::new(config_for(&fake));
+    let req1 = ModelRequest::simple(
+        "gemini-4-neon",
+        Channel::Main,
+        "Be concise.",
+        vec![Message::user("First ORIGINAL-LONG-TEXT")],
+    );
+    let c1 = drain_with(
+        provider
+            .stream(req1, CancellationToken::new())
+            .await
+            .unwrap(),
+        |_| {},
+    )
+    .await
+    .unwrap();
+    let req2 = ModelRequest::simple(
+        "gemini-4-neon",
+        Channel::Main,
+        "Be concise.",
+        vec![
+            Message::user("First EDITED-SHORT"),
+            c1.message,
+            Message::user("Second prompt"),
+        ],
+    );
+    drain_with(
+        provider
+            .stream(req2, CancellationToken::new())
+            .await
+            .unwrap(),
+        |_| {},
+    )
+    .await
+    .unwrap();
+
+    let runs = fake.recorded_runs();
+    assert_eq!(runs.len(), 2);
+    assert!(
+        runs.iter().all(|r| !r.args.iter().any(|a| a == "--resume")),
+        "an edited history must not resume the stored session"
+    );
+    let fresh = runs
+        .iter()
+        .find(|r| r.stdin_text.contains("Second prompt"))
+        .expect("the second run was sent the new prompt");
+    assert!(
+        fresh.stdin_text.contains("EDITED-SHORT"),
+        "{}",
+        fresh.stdin_text
+    );
+    assert!(
+        !fresh.stdin_text.contains("ORIGINAL-LONG-TEXT"),
+        "{}",
+        fresh.stdin_text
+    );
+}
