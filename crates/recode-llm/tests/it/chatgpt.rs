@@ -383,7 +383,45 @@ async fn the_plan_request_carries_the_bearer_and_only_supported_fields() {
 }
 
 #[tokio::test]
-async fn a_usage_limit_in_mid_stream_is_a_plan_refusal_and_is_sent_once() {
+async fn a_usage_limit_after_the_reply_began_is_a_broken_stream_of_unknown_cost_sent_once() {
+    // Text was generated before the limit arrived, so the request may have been billed: the
+    // failure is not a free plan refusal. It keeps OpenAI's words and is not sent again.
+    let failures = [
+        json!({"type":"response.failed","response":{"error":{
+            "code":"subscription_sharing_usage_limit_exceeded","message":"limit"}}}),
+        json!({"type":"error","error":{
+            "code":"subscription_sharing_usage_limit_exceeded","message":"limit"}}),
+    ];
+    for failure in failures {
+        let fake = FakeOpenAi::start().await;
+        let dir = TempDir::new().unwrap();
+        let auth = auth_at(&fake, &dir);
+        sign_in(&fake, &auth).await.unwrap();
+        fake.with(|s| {
+            s.responses.2 = sse(&[
+                json!({"type":"response.created","response":{"model":"gpt-6.1-sol"}}),
+                json!({"type":"response.output_text.delta","output_index":0,"delta":"Par"}),
+                failure.clone(),
+            ]);
+        });
+        let provider = ChatGptProvider::new(auth, &HttpOptions::default()).unwrap();
+        let stream = provider
+            .stream(request("gpt-6.1-sol"), CancellationToken::new())
+            .await
+            .unwrap();
+        let error = drain(stream).await.unwrap_err();
+        let LlmError::Stream { message } = &error else {
+            panic!("wrong error for {failure}: {error:?}");
+        };
+        assert!(message.contains("Usage"), "{message}");
+        assert_eq!(error.failure_cost_micro_usd(), None, "{failure}");
+        assert!(!error.retryable());
+        assert_eq!(fake.api_requests().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_usage_limit_before_any_output_is_a_plan_refusal_that_costs_nothing() {
     let fake = FakeOpenAi::start().await;
     let dir = TempDir::new().unwrap();
     let auth = auth_at(&fake, &dir);
@@ -391,7 +429,7 @@ async fn a_usage_limit_in_mid_stream_is_a_plan_refusal_and_is_sent_once() {
     fake.with(|s| {
         s.responses.2 = sse(&[
             json!({"type":"response.created","response":{"model":"gpt-6.1-sol"}}),
-            json!({"type":"response.output_text.delta","output_index":0,"delta":"Par"}),
+            json!({"type":"response.in_progress","response":{"model":"gpt-6.1-sol"}}),
             json!({"type":"response.failed","response":{"error":{
                 "code":"subscription_sharing_usage_limit_exceeded","message":"limit"}}}),
         ]);
@@ -402,18 +440,13 @@ async fn a_usage_limit_in_mid_stream_is_a_plan_refusal_and_is_sent_once() {
         .await
         .unwrap();
     let error = drain(stream).await.unwrap_err();
-    let LlmError::Plan {
-        connection,
-        code,
-        message,
-    } = &error
-    else {
+    let LlmError::Plan { code, message, .. } = &error else {
         panic!("wrong error: {error:?}");
     };
-    assert_eq!(connection, "chatgpt");
     assert_eq!(code, "subscription_sharing_usage_limit_exceeded");
     assert!(message.contains("Usage"), "{message}");
     assert_eq!(error.code(), "plan_refused");
+    assert_eq!(error.failure_cost_micro_usd(), Some(0));
     assert!(!error.retryable());
     assert_eq!(fake.api_requests().len(), 1);
 }

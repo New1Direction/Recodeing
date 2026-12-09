@@ -588,6 +588,9 @@ struct ActiveItem {
 struct OpenAiResponsesDecoder {
     requested_model: String,
     started: bool,
+    /// Whether the model began its reply: an output item, or a delta of text, reasoning or a tool
+    /// call. `started` is not that: `response.created` sets it before any output.
+    reply_began: bool,
     next_block: u32,
     items: BTreeMap<u64, ActiveItem>,
 }
@@ -597,9 +600,29 @@ impl OpenAiResponsesDecoder {
         Self {
             requested_model,
             started: false,
+            reply_began: false,
             next_block: 0,
             items: BTreeMap::new(),
         }
+    }
+
+    /// The model's output has begun: from here a failure may follow work the provider bills for.
+    fn begin_reply(&mut self, out: &mut Vec<StreamEvent>) {
+        self.reply_began = true;
+        self.ensure_started(None, out);
+    }
+
+    /// The plan refusal for `code`, when it is one. Once the reply has begun it is a broken stream
+    /// that keeps the refusal's words: the provider may have done work it bills for, so it is not
+    /// a refusal that cost nothing. Neither is retried.
+    fn plan_failure(&self, code: &str) -> Option<LlmError> {
+        let error = plan_error(code)?;
+        if !self.reply_began {
+            return Some(error);
+        }
+        Some(LlmError::Stream {
+            message: format!("OpenAI refused the plan part-way through the reply: {error}"),
+        })
     }
 
     fn ensure_started(&mut self, model: Option<&str>, out: &mut Vec<StreamEvent>) {
@@ -664,7 +687,7 @@ impl FrameDecoder for OpenAiResponsesDecoder {
                 self.ensure_started(model, out);
             }
             "response.output_item.added" => {
-                self.ensure_started(None, out);
+                self.begin_reply(out);
                 let output_index = value
                     .get("output_index")
                     .and_then(Value::as_u64)
@@ -695,7 +718,7 @@ impl FrameDecoder for OpenAiResponsesDecoder {
                 }
             }
             "response.reasoning_summary_text.delta" => {
-                self.ensure_started(None, out);
+                self.begin_reply(out);
                 let output_index = value
                     .get("output_index")
                     .and_then(Value::as_u64)
@@ -711,7 +734,7 @@ impl FrameDecoder for OpenAiResponsesDecoder {
                 }
             }
             "response.output_text.delta" => {
-                self.ensure_started(None, out);
+                self.begin_reply(out);
                 let output_index = value
                     .get("output_index")
                     .and_then(Value::as_u64)
@@ -727,7 +750,7 @@ impl FrameDecoder for OpenAiResponsesDecoder {
                 }
             }
             "response.function_call_arguments.delta" => {
-                self.ensure_started(None, out);
+                self.begin_reply(out);
                 let output_index = value
                     .get("output_index")
                     .and_then(Value::as_u64)
@@ -799,13 +822,12 @@ impl FrameDecoder for OpenAiResponsesDecoder {
                 return Ok(Flow::Finished);
             }
             "response.failed" | "response.cancelled" => {
-                // A plan refusal can arrive after the stream began. It keeps its own code and
-                // is never retried.
+                // A plan refusal can arrive after the stream began. It is never retried.
                 if let Some(error) = value
                     .pointer("/response/error/code")
                     .or_else(|| value.pointer("/error/code"))
                     .and_then(Value::as_str)
-                    .and_then(plan_error)
+                    .and_then(|code| self.plan_failure(code))
                 {
                     return Err(error);
                 }
@@ -823,7 +845,7 @@ impl FrameDecoder for OpenAiResponsesDecoder {
                     .pointer("/error/code")
                     .or_else(|| value.get("code"))
                     .and_then(Value::as_str)
-                    .and_then(plan_error)
+                    .and_then(|code| self.plan_failure(code))
                 {
                     return Err(error);
                 }

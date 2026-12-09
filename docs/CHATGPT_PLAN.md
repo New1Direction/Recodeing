@@ -131,6 +131,11 @@ and client id as well, delete `chatgpt-auth.json`.
 A reply counts as finished only when OpenAI sends `response.completed`. A stream that ends
 without it is reported as an unknown outcome and is not sent again.
 
+A plan refusal that arrives after the model began its reply, such as the usage limit reached
+part-way through, is reported with the same words as a broken stream (`stream_error`), not as
+`plan_refused`: the reply may have been billed, so a [spend ceiling](REFERENCE.md#spend-ceiling)
+counts its cost as unknown. Before any output it is `plan_refused` and costs nothing.
+
 **Limits:** The wording of OpenAI's error bodies is not fully documented. A plan error in a shape
 this program does not expect is reported by its HTTP status instead of by the plain-words message
 above. No HTTP 429 is ever retried on this connection.
