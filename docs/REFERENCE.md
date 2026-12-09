@@ -1560,6 +1560,18 @@ model, never Needle. An editable helper still moves to its escalation model when
 calls for it. Helper requests count toward `--max-requests` and the spend ceiling whichever model
 answers them.
 
+### What helpers send back
+
+Every helper's text reaches the parent model the same way, however its turn ended: redacted for
+secrets, trimmed, then cut to that helper's limit. The search helper's limit is 8 KiB, and a cut
+answer ends with `[conclusion truncated at 8 KiB]`. A search helper that runs out of steps with an
+answer in hand returns it this way too, with `stopped_at_step_limit` set in the call's data.
+Read-only helpers (alone, in a batch, or an external CLI) and editable helpers' summaries are cut
+at 16 KiB, and the call's data says how many bytes were left out.
+
+**Limits:** Redaction knows common key shapes, not every secret. The limit counts bytes after
+redaction. Cut text is dropped, not kept anywhere.
+
 ### Citation check
 
 The search helper (`search_subagent`) and read-only helpers end with a report that cites

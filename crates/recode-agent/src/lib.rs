@@ -22,6 +22,7 @@ pub mod cli_worker;
 mod compaction;
 mod delegate;
 pub mod eval;
+mod helper_output;
 mod history;
 pub mod imorb;
 mod mcp;
@@ -4691,27 +4692,22 @@ impl Agent {
             }
             final_text = again;
         }
-        if hit_limit {
-            return Ok(ToolOutput::ok(final_text));
-        }
-        let clean = clean_text(final_text.trim())?;
-        let (mut bounded, truncated) = if clean.len() > SEARCH_SUBAGENT_MAX_OUTPUT_BYTES {
-            let mut cut = SEARCH_SUBAGENT_MAX_OUTPUT_BYTES - 64;
-            while !clean.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            (
-                format!("{}\n[conclusion truncated at 8 KiB]", &clean[..cut]),
-                true,
-            )
+        // The one exit for the helper's text, however its turns ended.
+        let out = helper_output::bounded(
+            &final_text,
+            SEARCH_SUBAGENT_MAX_OUTPUT_BYTES,
+            Some("[conclusion truncated at 8 KiB]"),
+        )?;
+        let text = if out.text.is_empty() {
+            "No conclusion returned by search_subagent.".to_string()
         } else {
-            (clean, false)
+            out.text
         };
-        if bounded.is_empty() {
-            bounded = "No conclusion returned by search_subagent.".into();
-        }
-        Ok(ToolOutput::ok(bounded)
-            .with_data(serde_json::json!({"steps_budget": max_steps, "truncated": truncated})))
+        Ok(ToolOutput::ok(text).with_data(serde_json::json!({
+            "steps_budget": max_steps,
+            "truncated": out.omitted_bytes > 0,
+            "stopped_at_step_limit": hit_limit,
+        })))
     }
 }
 

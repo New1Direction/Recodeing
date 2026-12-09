@@ -209,10 +209,6 @@ fn snapshot_data(stats: &swarm::SnapshotStats) -> serde_json::Value {
     })
 }
 
-fn bounded_report(text: &str) -> (&str, usize) {
-    bounded_at(text, MAX_REPORT_BYTES)
-}
-
 fn bounded_at(text: &str, limit: usize) -> (&str, usize) {
     let mut end = text.len().min(limit);
     while !text.is_char_boundary(end) {
@@ -339,7 +335,8 @@ fn edit_result(
     let clean_diff = clean_text(&diff)?;
     let redacted = clean_diff != diff;
     let (bounded_diff, omitted_bytes) = bounded_at(&clean_diff, MAX_EDIT_DIFF_BYTES);
-    let (bounded_summary, summary_omitted) = bounded_report(&report.text);
+    let summary = crate::helper_output::bounded(&report.text, MAX_REPORT_BYTES, None)?;
+    let (bounded_summary, summary_omitted) = (summary.text, summary.omitted_bytes);
     let usage = serde_json::to_value(requests.usage())?;
     let verify_json = match verification {
         Some(v) => Some(serde_json::to_value(v)?),
@@ -1149,7 +1146,8 @@ impl Agent {
                 );
             }
         };
-        let (bounded, omitted_bytes) = bounded_report(&report.text);
+        let report_out = crate::helper_output::bounded(&report.text, MAX_REPORT_BYTES, None)?;
+        let (bounded, omitted_bytes) = (report_out.text, report_out.omitted_bytes);
         let truncated = omitted_bytes > 0;
         let stats = &prepared.stats;
         let mut text = format!(
@@ -1291,7 +1289,8 @@ impl Agent {
             let report = result
                 .map_err(|_| AgentError::Session("a helper result became unavailable".into()))?
                 .map_err(|_| AgentError::Session("a helper result became unavailable".into()))?;
-            let (bounded, omitted_bytes) = bounded_report(&report.text);
+            let out = crate::helper_output::bounded(&report.text, MAX_REPORT_BYTES, None)?;
+            let (bounded, omitted_bytes) = (out.text, out.omitted_bytes);
             rows.push(json!({"id":id, "kind":kind.name(), "report":bounded,
                 "tool_errors":report.tool_errors, "report_truncated":omitted_bytes > 0,
                 "omitted_bytes":omitted_bytes}));
