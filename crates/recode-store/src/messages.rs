@@ -688,6 +688,54 @@ impl Store {
         })
     }
 
+    /// Comp: record that the model's context is now exactly `marker` followed by `messages`.
+    ///
+    /// Used when the model edits its own context in unplugged mode. It works like a bounce that
+    /// keeps nothing from before: `marker` is stored as the summary and the context starts there,
+    /// then `messages` are appended after it. All of it is one transaction. Nothing already
+    /// stored is touched, and [`Store::messages`] still returns everything, edits included.
+    ///
+    /// `messages` are copies of earlier messages, edited or not, so each needs a new id. They are
+    /// not put in the search index, because their text is already there. `marker` must have kind
+    /// [`MessageKind::BounceSummary`], or this fails with [`StoreError::BadBounce`].
+    pub fn reframe_context(
+        &self,
+        take: &TakeId,
+        marker: &Message,
+        messages: &[Message],
+    ) -> Result<BouncePoint> {
+        if marker.meta.kind != MessageKind::BounceSummary {
+            return Err(StoreError::BadBounce(
+                "the marker message must have kind `bounce_summary`".into(),
+            ));
+        }
+        let now = self.now_ms();
+        self.write(|tx| {
+            require_take_exists(tx, take)?;
+            let stored = append_in(tx, take.as_str(), marker, &IndexText::None, now)?;
+            let n: u64 = tx.query_row(
+                "INSERT INTO bounces (take_id, n, from_seq, summary_seq, created_ms, \
+                   before_tokens, after_tokens) \
+                 SELECT ?1, COALESCE(MAX(n), 0) + 1, ?2, ?2, ?3, NULL, NULL \
+                 FROM bounces WHERE take_id = ?1 \
+                 RETURNING n",
+                params![take.as_str(), stored.seq, now],
+                |row| row.get(0),
+            )?;
+            for message in messages {
+                append_in(tx, take.as_str(), message, &IndexText::None, now)?;
+            }
+            Ok(BouncePoint {
+                n,
+                from_seq: stored.seq,
+                summary_seq: stored.seq,
+                created_ms: now,
+                before_tokens: None,
+                after_tokens: None,
+            })
+        })
+    }
+
     /// Every bounce point of a take, oldest first.
     pub fn bounces(&self, take: &TakeId) -> Result<Vec<BouncePoint>> {
         self.read(|conn| {
@@ -720,6 +768,71 @@ mod tests {
             serde_json::to_string(&IndexText::Custom("x".into())).unwrap(),
             r#"{"custom":"x"}"#
         );
+    }
+
+    #[test]
+    fn reframe_context_replaces_the_context_and_keeps_every_stored_message() {
+        use crate::takes::NewTake;
+        use recode_core::{Gain, ModelRef};
+
+        let store = Store::open_in_memory().unwrap();
+        let take = store
+            .create_take(&NewTake::new(
+                "/w",
+                "/w",
+                Gain::Warm,
+                ModelRef::parse("mock/m").unwrap(),
+            ))
+            .unwrap();
+        let one = Message::user("one");
+        let two = Message::assistant(vec![recode_core::Block::Text {
+            text: "a long reply".into(),
+        }]);
+        store.append_message(&take.id, &one).unwrap();
+        store.append_message(&take.id, &two).unwrap();
+
+        let marker = Message::user("[Recodeing comp] edited").with_kind(MessageKind::BounceSummary);
+        let mut kept = one.clone();
+        kept.id = recode_core::MessageId::new();
+        let mut shortened = Message::assistant(vec![recode_core::Block::Text {
+            text: "short".into(),
+        }]);
+        shortened.meta = two.meta.clone();
+        let point = store
+            .reframe_context(&take.id, &marker, &[kept.clone(), shortened.clone()])
+            .unwrap();
+        assert_eq!(point.from_seq, point.summary_seq);
+
+        let context: Vec<Message> = store
+            .context(&take.id)
+            .unwrap()
+            .into_iter()
+            .map(|stored| stored.message)
+            .collect();
+        assert_eq!(
+            context.iter().map(|m| m.text()).collect::<Vec<_>>(),
+            vec!["[Recodeing comp] edited", "one", "short"]
+        );
+        assert_eq!(store.messages(&take.id).unwrap().len(), 5);
+        assert_eq!(
+            store.context_message_ids(&take.id).unwrap(),
+            vec![marker.id.clone(), kept.id.clone(), shortened.id.clone()]
+        );
+
+        // Messages appended later join the reframed context.
+        let three = Message::user("three");
+        store.append_message(&take.id, &three).unwrap();
+        assert_eq!(store.context(&take.id).unwrap().len(), 4);
+
+        // A marker of the wrong kind is refused, and a reused id fails the whole transaction.
+        assert!(matches!(
+            store.reframe_context(&take.id, &Message::user("x"), &[]),
+            Err(StoreError::BadBounce(_))
+        ));
+        let again = Message::user("[Recodeing comp] again").with_kind(MessageKind::BounceSummary);
+        assert!(store.reframe_context(&take.id, &again, &[three]).is_err());
+        assert_eq!(store.context(&take.id).unwrap().len(), 4);
+        assert_eq!(store.messages(&take.id).unwrap().len(), 6);
     }
 
     #[test]
