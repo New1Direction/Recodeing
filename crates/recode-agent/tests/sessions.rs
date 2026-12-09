@@ -329,6 +329,127 @@ async fn a_resumed_take_with_an_unpriced_request_stops_under_a_spend_ceiling() {
     assert_eq!(last_error(&store, &take).as_deref(), Some("spend_unknown"));
 }
 
+/// A request made for `take` by another process, such as the dashboard's Oracle, journaled the
+/// way it journals one: in an overdub take of its own.
+fn spend_elsewhere(
+    store: &Store,
+    take: &recode_core::TakeId,
+    usage: recode_core::Usage,
+    cost_micro_usd: Option<u64>,
+) {
+    let model = recode_core::ModelRef::new("mock", "oracle");
+    let overdub = store
+        .create_take(
+            &recode_store::NewTake::new("/w", "/w", recode_core::Gain::Warm, model.clone())
+                .child_of(recode_store::TakeKind::Overdub, take.clone(), None),
+        )
+        .unwrap();
+    let run = recode_core::RunId::new();
+    store.start_run(&overdub.id, &run).unwrap();
+    let start = recode_store::ModelCallStart {
+        channel: recode_core::Channel::Main,
+        model,
+        request_hash: "side".into(),
+    };
+    let call = store.model_call_sent(&run, &start).unwrap();
+    store
+        .model_call_completed(
+            call,
+            &recode_store::ModelCallDone {
+                usage,
+                stop: recode_core::StopReason::EndTurn,
+                cost_micro_usd,
+                served_by: None,
+            },
+            None,
+        )
+        .unwrap();
+    store
+        .end_run(
+            &run,
+            &recode_store::RunOutcome::Finished {
+                stop: recode_core::StopReason::EndTurn,
+            },
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn spend_made_for_the_take_elsewhere_counts_against_its_ceiling_on_the_next_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let provider = priced(vec![
+        costs_200(MockStep::text("First.")),
+        costs_200(MockStep::text("Not sent.")),
+    ]);
+    let mut agent = Agent::new(provider.clone(), "model", dir.path(), dir.path()).unwrap();
+    agent.set_budget(ceiling(450));
+    let take = agent.attach_store(store.clone(), None).await.unwrap();
+    agent.turn("Hi", |_| {}).await.unwrap();
+
+    // 200 from the first turn and 300 asked of the Oracle while the session waited.
+    spend_elsewhere(&store, &take, recode_core::Usage::default(), Some(300));
+
+    assert!(agent.turn("Go on", |_| {}).await.is_err());
+    assert_eq!(provider.request_count(), 1);
+    assert_eq!(last_error(&store, &take).as_deref(), Some("spend_limit"));
+}
+
+#[tokio::test]
+async fn spend_of_unknown_cost_made_elsewhere_stops_a_take_with_a_ceiling() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let provider = priced(vec![
+        costs_200(MockStep::text("First.")),
+        costs_200(MockStep::text("Not sent.")),
+    ]);
+    let mut agent = Agent::new(provider.clone(), "model", dir.path(), dir.path()).unwrap();
+    agent.set_budget(ceiling(1_000_000));
+    let take = agent.attach_store(store.clone(), None).await.unwrap();
+    agent.turn("Hi", |_| {}).await.unwrap();
+
+    spend_elsewhere(&store, &take, recode_core::Usage::default(), None);
+
+    assert!(agent.turn("Go on", |_| {}).await.is_err());
+    assert_eq!(provider.request_count(), 1);
+    assert_eq!(last_error(&store, &take).as_deref(), Some("spend_unknown"));
+}
+
+#[tokio::test]
+async fn spend_made_elsewhere_is_counted_once_in_the_usage_totals() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let provider = priced(vec![
+        costs_200(MockStep::text("First.")),
+        costs_200(MockStep::text("Second.")),
+        costs_200(MockStep::text("Third.")),
+    ]);
+    let budget = ceiling(1_000_000);
+    let mut agent = Agent::new(provider.clone(), "model", dir.path(), dir.path()).unwrap();
+    agent.set_budget(budget.clone());
+    let take = agent.attach_store(store.clone(), None).await.unwrap();
+    // Made before the session's first turn: counted with the take's earlier spend.
+    let side = recode_core::Usage {
+        input: Some(7),
+        output: Some(3),
+        ..recode_core::Usage::default()
+    };
+    spend_elsewhere(&store, &take, side, Some(10));
+    agent.turn("Hi", |_| {}).await.unwrap();
+    spend_elsewhere(&store, &take, side, Some(10));
+    agent.turn("Again", |_| {}).await.unwrap();
+    agent.turn("Once more", |_| {}).await.unwrap();
+
+    let usage = budget.usage().unwrap();
+    assert_eq!(
+        usage.spent_micro_usd,
+        Some(620),
+        "3 x 200 here, 2 x 10 elsewhere"
+    );
+    assert_eq!(usage.input_tokens, Some(314));
+    assert_eq!(usage.output_tokens, Some(306));
+}
+
 #[tokio::test]
 async fn a_rate_limited_request_does_not_stop_others_sharing_the_spend_ceiling() {
     let dir = tempfile::tempdir().unwrap();

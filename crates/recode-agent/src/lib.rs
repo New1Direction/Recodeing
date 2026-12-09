@@ -322,8 +322,10 @@ pub struct Agent {
     guarded: Arc<GuardedSet>,
     messages: Vec<Message>,
     failed: bool,
-    /// The take's spend from before this process has been counted in the budget.
-    spend_counted: bool,
+    /// The take's overdub totals as last counted in the budget: requests other processes made
+    /// for this take, such as the dashboard's Oracle. `None` until the first turn has counted
+    /// what the take spent before this process.
+    overdubs_counted: Option<recode_store::Totals>,
     cancelled_cleanly: bool,
     execution: recode_tools::ExecutionOptions,
     session: Option<Session>,
@@ -551,7 +553,7 @@ impl Agent {
             guarded,
             messages: Vec::new(),
             failed: false,
-            spend_counted: false,
+            overdubs_counted: None,
             cancelled_cleanly: false,
             execution: recode_tools::ExecutionOptions::default(),
             session: None,
@@ -916,7 +918,12 @@ impl Agent {
             ));
         }
         let model = ModelRef::new(self.provider.connection(), &self.model);
+        // A fresh take has spent nothing yet, so every overdub of it is counted in full.
+        let fresh = resume.is_none();
         let (session, messages) = session::attach(store, &self.root, model, resume).await?;
+        if fresh {
+            self.overdubs_counted = Some(recode_store::Totals::default());
+        }
         let take = session.take.clone();
         let seen = extract_successful_read_paths(&messages, &self.root);
         self.record_read_paths(seen);
@@ -1686,17 +1693,18 @@ impl Agent {
         }
         self.cancelled_cleanly = false;
         self.delegate_calls.store(0, Ordering::Relaxed);
-        // A spend ceiling covers the whole take: count what it spent before this process, once.
-        if let (Some(budget), Some(session), false) =
-            (&self.budget, &self.session, self.spend_counted)
-        {
+        // A spend ceiling covers the whole take: what it spent before this process, and what
+        // other processes spend for it in overdub takes, read again every turn.
+        if let (Some(budget), Some(session)) = (&self.budget, &self.session) {
             let take = session.take.clone();
-            let totals =
-                blocking(session.store.clone(), move |db| Ok(db.take(&take)?.totals)).await?;
-            let prior =
-                (totals.unpriced_calls == 0).then(|| totals.known_cost_micro_usd.unwrap_or(0));
-            budget.record_spend(prior)?;
-            self.spend_counted = true;
+            let (own, overdubs) = blocking(session.store.clone(), move |db| {
+                Ok((db.take(&take)?.totals, db.overdub_totals(&take)?))
+            })
+            .await?;
+            let (usage, cost) =
+                budget::uncounted_spend(&own, &overdubs, self.overdubs_counted.as_ref());
+            budget.record_elsewhere(usage.as_ref(), cost)?;
+            self.overdubs_counted = Some(overdubs);
         }
         let run = if let Some(session) = &self.session {
             let run = RunId::new();

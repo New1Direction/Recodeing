@@ -2,7 +2,8 @@
 //! `AGENTS.md` / scoped glob rules / skills inventory endpoints.
 
 use crate::{
-    Shared, api_authenticated, json_response, status_response, toolbox_run, toolbox_trust,
+    Shared, api_authenticated, json_response, oracle_model, status_response, toolbox_run,
+    toolbox_trust,
 };
 use axum::{
     body::Bytes,
@@ -10,6 +11,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::Response,
 };
+use recode_core::Coded;
 use recode_tape::redact::redact_string;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -598,11 +600,11 @@ pub(crate) async fn run_oracle(
         .ok()
         .and_then(|g| g.model.clone())
         .unwrap_or_else(|| "Reasoning Oracle".to_string());
-    let model = req
+    let requested_model = req
         .model
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or(routing_model);
+        .filter(|s| !s.is_empty());
+    let model = requested_model.clone().unwrap_or(routing_model);
     let context_note = req.context.unwrap_or_default();
 
     let q_for_scan = question.clone();
@@ -670,6 +672,7 @@ pub(crate) async fn run_oracle(
     let mut engine = "local".to_string();
     let mut active_model = redact_string(&model).0;
     let mut synthesis: Option<String> = None;
+    let mut model_error = None;
 
     if !findings.is_empty() {
         let context_block = findings
@@ -688,23 +691,29 @@ pub(crate) async fn run_oracle(
         let llm_user = format!(
             "Question: {question}\n\nIndexed workspace context ({files_checked} files scanned):\n{context_block}\n\nGive a crisp architectural answer citing concrete files."
         );
-        if let Some((llm_model, answer)) = try_llm_synthesis(
-            "You are Recodeing's read-only Oracle architect. Answer strictly from the provided workspace snippets concisely.",
-            &llm_user,
-            Some(&model),
-        )
-        .await
-        {
-            engine = "llm".to_string();
-            active_model = redact_string(&llm_model).0;
-            synthesis = Some(bounded_utf8(&redact_string(&answer).0, 4096));
+        let ask = oracle_model::Ask {
+            title: "Oracle",
+            system: "You are Recodeing's read-only Oracle architect. Answer strictly from the provided workspace snippets concisely.",
+            user: llm_user,
+            model: requested_model,
+        };
+        match oracle_model::ask(&state, ask).await {
+            Ok(answer) => {
+                engine = "llm".to_string();
+                active_model = redact_string(&answer.model).0;
+                synthesis = Some(bounded_utf8(&redact_string(&answer.text).0, 4096));
+            }
+            Err(error) => model_error = Some(error),
         }
     }
 
     let summary = synthesis.clone().unwrap_or_else(|| {
-        format!(
-            "Oracle inspected {files_checked} workspace files read-only for \"{clean_q}\" and surfaced {} high-signal location(s).",
-            findings.len()
+        with_model_error(
+            format!(
+                "Oracle inspected {files_checked} workspace files read-only for \"{clean_q}\" and surfaced {} high-signal location(s).",
+                findings.len()
+            ),
+            model_error.as_ref(),
         )
     });
 
@@ -720,6 +729,7 @@ pub(crate) async fn run_oracle(
             "synthesis": synthesis,
             "summary": summary,
             "findings": findings,
+            "model_error": model_error_json(model_error.as_ref()),
         }),
     )
 }
@@ -846,6 +856,7 @@ pub(crate) async fn run_librarian(
     let clean_query = redact_string(&query).0;
     let mut engine = "local".to_string();
     let mut synthesis: Option<String> = None;
+    let mut model_error = None;
     if !matches.is_empty() || !manifests.is_empty() {
         let snippets = matches
             .iter()
@@ -856,23 +867,29 @@ pub(crate) async fn run_librarian(
         let llm_user = format!(
             "Librarian search query: {query}\n\nMatches:\n{snippets}\n\nSummarize how these symbols/modules fit together."
         );
-        if let Some((_, answer)) = try_llm_synthesis(
-            "You are Recodeing's read-only Librarian. Summarize the indexed code matches concisely.",
-            &llm_user,
-            None,
-        )
-        .await
-        {
-            engine = "llm".to_string();
-            synthesis = Some(bounded_utf8(&redact_string(&answer).0, 3072));
+        let ask = oracle_model::Ask {
+            title: "Librarian",
+            system: "You are Recodeing's read-only Librarian. Summarize the indexed code matches concisely.",
+            user: llm_user,
+            model: None,
+        };
+        match oracle_model::ask(&state, ask).await {
+            Ok(answer) => {
+                engine = "llm".to_string();
+                synthesis = Some(bounded_utf8(&redact_string(&answer.text).0, 3072));
+            }
+            Err(error) => model_error = Some(error),
         }
     }
 
     let summary = synthesis.clone().unwrap_or_else(|| {
-        format!(
-            "Librarian scanned {files_indexed} files for \"{clean_query}\": found {} matching line(s) across {} manifest/doc reference(s).",
-            matches.len(),
-            manifests.len()
+        with_model_error(
+            format!(
+                "Librarian scanned {files_indexed} files for \"{clean_query}\": found {} matching line(s) across {} manifest/doc reference(s).",
+                matches.len(),
+                manifests.len()
+            ),
+            model_error.as_ref(),
         )
     });
 
@@ -888,8 +905,30 @@ pub(crate) async fn run_librarian(
             "matches": matches,
             "synthesis": synthesis,
             "summary": summary,
+            "model_error": model_error_json(model_error.as_ref()),
         }),
     )
+}
+
+/// The local summary, and why no model answered when one was asked for.
+fn with_model_error(summary: String, error: Option<&oracle_model::AskError>) -> String {
+    match error {
+        Some(error) => format!(
+            "{summary} No model answer: {}.",
+            redact_string(&error.to_string()).0
+        ),
+        None => summary,
+    }
+}
+
+fn model_error_json(error: Option<&oracle_model::AskError>) -> Value {
+    match error {
+        Some(error) => json!({
+            "code": error.code(),
+            "message": redact_string(&error.to_string()).0,
+        }),
+        None => Value::Null,
+    }
 }
 
 pub(crate) async fn get_toolbox(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
@@ -1121,119 +1160,6 @@ fn starter_trust(
     Some(format!(
         "Created {relative}, but trust in it could not be recorded ({code}); Run will show it and ask first."
     ))
-}
-
-async fn try_llm_synthesis(
-    system_prompt: &str,
-    user_prompt: &str,
-    requested_model: Option<&str>,
-) -> Option<(String, String)> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .build()
-        .ok()?;
-
-    if let Ok(key) = std::env::var("ANTHROPIC_API_KEY")
-        && !key.trim().is_empty()
-    {
-        let model = requested_model
-            .filter(|m| m.contains("claude"))
-            .unwrap_or("claude-3-5-sonnet-latest");
-        let resp = client
-            .post("https://api.anthropic.com/v1/messages")
-            .header("x-api-key", key.trim())
-            .header("anthropic-version", "2023-06-01")
-            .json(&json!({
-                "model": model,
-                "max_tokens": 600,
-                "system": system_prompt,
-                "messages": [{ "role": "user", "content": user_prompt }],
-            }))
-            .send()
-            .await
-            .ok()?;
-        if resp.status().is_success()
-            && let Ok(val) = resp.json::<Value>().await
-            && let Some(text) = val
-                .get("content")
-                .and_then(|c| c.as_array())
-                .and_then(|arr| arr.first())
-                .and_then(|b| b.get("text"))
-                .and_then(|t| t.as_str())
-        {
-            return Some((model.to_string(), text.trim().to_string()));
-        }
-    }
-
-    if let Ok(key) = std::env::var("OPENAI_API_KEY")
-        && !key.trim().is_empty()
-    {
-        let model = requested_model
-            .filter(|m| m.starts_with("gpt") || m.starts_with('o'))
-            .unwrap_or("gpt-4o-mini");
-        let resp = client
-            .post("https://api.openai.com/v1/chat/completions")
-            .bearer_auth(key.trim())
-            .json(&json!({
-                "model": model,
-                "max_tokens": 600,
-                "messages": [
-                    { "role": "system", "content": system_prompt },
-                    { "role": "user", "content": user_prompt },
-                ],
-            }))
-            .send()
-            .await
-            .ok()?;
-        if resp.status().is_success()
-            && let Ok(val) = resp.json::<Value>().await
-            && let Some(text) = val
-                .get("choices")
-                .and_then(|c| c.as_array())
-                .and_then(|arr| arr.first())
-                .and_then(|c| c.get("message"))
-                .and_then(|m| m.get("content"))
-                .and_then(|t| t.as_str())
-        {
-            return Some((model.to_string(), text.trim().to_string()));
-        }
-    }
-
-    if let Ok(key) = std::env::var("OPENROUTER_API_KEY")
-        && !key.trim().is_empty()
-    {
-        let model = requested_model
-            .filter(|m| m.contains('/'))
-            .unwrap_or("anthropic/claude-3.5-sonnet");
-        let resp = client
-            .post("https://openrouter.ai/api/v1/chat/completions")
-            .bearer_auth(key.trim())
-            .json(&json!({
-                "model": model,
-                "max_tokens": 600,
-                "messages": [
-                    { "role": "system", "content": system_prompt },
-                    { "role": "user", "content": user_prompt },
-                ],
-            }))
-            .send()
-            .await
-            .ok()?;
-        if resp.status().is_success()
-            && let Ok(val) = resp.json::<Value>().await
-            && let Some(text) = val
-                .get("choices")
-                .and_then(|c| c.as_array())
-                .and_then(|arr| arr.first())
-                .and_then(|c| c.get("message"))
-                .and_then(|m| m.get("content"))
-                .and_then(|t| t.as_str())
-        {
-            return Some((model.to_string(), text.trim().to_string()));
-        }
-    }
-
-    None
 }
 
 #[derive(Debug, Deserialize)]

@@ -195,7 +195,7 @@ Recodeing sends no analytics or crash reports. In interactive sessions (unless d
 | Interactive CLI / TUI / Dashboard (at most once per 24h) | GitHub (`github.com/New1Direction/Recodeing/releases/latest` bare `HEAD` redirect only; disable via `RECODE_NO_UPDATE_CHECK=1` or `ui.check_updates = false`). |
 | A conversation, a swarm, a helper, `recode imorb` | The provider and model you set. With `web.search` set to `provider`, that provider runs the web search. |
 | A ChatGPT plan | OpenAI's sign-in service (`auth.openai.com`) and its API. |
-| `/oracle` or `/librarian` in the dashboard | Anthropic, OpenAI or OpenRouter: the first whose key is set in the environment, which may not be the model you picked. |
+| `/oracle` or `/librarian` in the dashboard | The session's provider and model, the same as a conversation. Nothing is asked without an open conversation. |
 | A Claude plan, or the dashboard's Claude Code, Codex and Pi panes | Nothing itself. Those programs run on your machine and make their own connections, under their own settings. |
 | MCP servers | The servers you add, and their sign-in pages for OAuth. |
 | Field, the agent browser | The pages you or the agent open. |

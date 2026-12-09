@@ -1706,6 +1706,15 @@ count toward `--max-requests`. The ceiling applies to normal conversations, the 
 desktop app, `--eval` (each evaluation run on its own), swarms (one ceiling shared by all roles),
 and `--worktree-task` (one ceiling shared by all tasks).
 
+The dashboard's `/oracle` and `/librarian` ask the session's own provider and model, and each
+request is saved in an overdub take of the open conversation: a child take hidden from the plain
+reel. It counts toward that conversation's ceiling. The dashboard checks the ceiling before
+asking, without counting requests still in flight, and caps each answer at 600 output tokens. The
+session adds these requests' cost and tokens to its own at the start of its next turn, not between
+the requests of a turn already running, so its meter shows them from its next request on. Without an open conversation, or with a
+ceiling and a model that has no price, the Oracle and the Librarian answer from their local scan
+alone and say why no model answered.
+
 When a request's cost cannot be known, the ceiling cannot be checked, so the next request is
 refused with `spend_unknown`. A cost is unknown when the model has no price (declare one, as
 above), the provider did not

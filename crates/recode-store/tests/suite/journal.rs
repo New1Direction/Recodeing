@@ -1006,3 +1006,80 @@ fn work_left_by_a_killed_process_is_recovered() {
     assert_recovered(&survivor, &wreck);
     assert!(!lock.exists());
 }
+
+/// One completed call on `take` in a run of its own, with this usage and cost.
+fn spend_on(store: &Store, take: &TakeId, usage: Usage, cost_micro_usd: Option<u64>) {
+    let run = RunId::new();
+    store.start_run(take, &run).unwrap();
+    let call = store.model_call_sent(&run, &request("side")).unwrap();
+    store
+        .model_call_completed(call, &done(usage, cost_micro_usd), None)
+        .unwrap();
+    store.end_run(&run, &finished()).unwrap();
+}
+
+fn child(store: &Store, parent: &TakeId, kind: recode_store::TakeKind) -> TakeId {
+    store
+        .create_take(&plain_take().child_of(kind, parent.clone(), None))
+        .unwrap()
+        .id
+}
+
+#[test]
+fn overdub_totals_add_up_the_direct_overdubs_and_nothing_else() {
+    let store = memory();
+    let parent = new_take(&store).id;
+    assert_eq!(store.overdub_totals(&parent).unwrap(), Totals::default());
+
+    let first = child(&store, &parent, recode_store::TakeKind::Overdub);
+    let second = child(&store, &parent, recode_store::TakeKind::Overdub);
+    let splice = child(&store, &parent, recode_store::TakeKind::Splice);
+    let grandchild = child(&store, &first, recode_store::TakeKind::Overdub);
+    let input = |n| Usage {
+        input: Some(n),
+        ..Usage::default()
+    };
+    spend_on(&store, &first, input(10), Some(100));
+    spend_on(&store, &second, input(5), Some(50));
+    spend_on(&store, &splice, input(1_000), Some(9_000));
+    spend_on(&store, &grandchild, input(2_000), Some(8_000));
+    spend_on(&store, &parent, input(7), Some(70));
+
+    let totals = store.overdub_totals(&parent).unwrap();
+    assert_eq!(totals.usage.input, Some(15));
+    assert_eq!(totals.usage.output, None, "never reported stays unknown");
+    assert_eq!(totals.known_cost_micro_usd, Some(150));
+    assert_eq!(totals.unpriced_calls, 0);
+}
+
+#[test]
+fn an_overdub_with_an_unknown_cost_makes_the_overdub_total_unknown() {
+    let store = memory();
+    let parent = new_take(&store).id;
+    let priced = child(&store, &parent, recode_store::TakeKind::Overdub);
+    let unpriced = child(&store, &parent, recode_store::TakeKind::Overdub);
+    spend_on(&store, &priced, Usage::default(), Some(40));
+    spend_on(&store, &unpriced, Usage::default(), None);
+
+    let totals = store.overdub_totals(&parent).unwrap();
+    assert_eq!(totals.known_cost_micro_usd, Some(40));
+    assert_eq!(totals.unpriced_calls, 1);
+    assert_eq!(totals.cost_micro_usd(), None);
+}
+
+#[test]
+fn an_overdub_can_run_while_its_parent_has_a_run_open() {
+    let store = memory();
+    let parent = new_take(&store).id;
+    let busy = RunId::new();
+    store.start_run(&parent, &busy).unwrap();
+    let overdub = child(&store, &parent, recode_store::TakeKind::Overdub);
+
+    spend_on(&store, &overdub, Usage::default(), Some(25));
+
+    assert_eq!(
+        store.overdub_totals(&parent).unwrap().known_cost_micro_usd,
+        Some(25)
+    );
+    assert_eq!(store.take(&parent).unwrap().state, TakeState::Running);
+}

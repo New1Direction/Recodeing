@@ -28,7 +28,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `recode-core` | Types and traits. No I/O | nothing internal |
 | `recode-ffi` | Builds `native/` and `engine/`; safe wrappers | nothing internal |
 | `recode-kernel` | Decisions as pure functions: no `std`, no heap, no `unsafe`, no dependencies. So far the run budget ([KERNEL.md](KERNEL.md)) | nothing |
-| `recode-llm` | Provider adapters over raw HTTP (Anthropic, OpenAI Responses, Chat Completions, Gemini), ChatGPT plan sign-in (`chatgpt`), local Claude & Gemini CLI harnesses (`claude-agent`, `gemini-agent`), SSE framing and repair, routing, mock provider | core |
+| `recode-llm` | Provider adapters over raw HTTP (Anthropic, OpenAI Responses, Chat Completions, Gemini), ChatGPT plan sign-in (`chatgpt`), local Claude & Gemini CLI harnesses (`claude-agent`, `gemini-agent`), one provider setup for every front end (`connect`), SSE framing and repair, routing, mock provider | core |
 | `recode-tape` | `korg-ledger@v1` writer and verifier, content refs, `korg-redact@v1` | core, ffi |
 | `recode-store` | SQLite: takes, messages, runs, the reel, full-text search | core |
 | `recode-gate` | The pipeline every tool call crosses | core |
@@ -39,7 +39,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `recode-agent` | The loop: turns, dispatch, punch-in, bounce, overdubs, players | all of the above |
 | `recode-line` | Line out (`recode-line@v1`) | core |
 | `recode-tui` | The terminal UI | core, ffi |
-| `recode-server` | Loopback-only, single-session browser bridge for the live line protocol | core, line, llm (ChatGPT plan sign-in, Claude & Gemini CLI probes, and model lists only) |
+| `recode-server` | Loopback-only, single-session browser bridge for the live line protocol | core, line, store, ext, llm (ChatGPT plan sign-in, Claude & Gemini CLI probes, model lists, and the Oracle and Librarian requests through `connect`) |
 | `recode` | The binary: argument parsing and wiring | everything |
 
 `recode-core::paths::sensitive_project_component` and `sensitive_project_path` supply conservative

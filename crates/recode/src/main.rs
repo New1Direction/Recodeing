@@ -6,21 +6,15 @@ use recode_agent::budget::{CostReservation, RunBudget, RunLimits, RunUsage};
 use recode_agent::eval::{self, EvalOptions, EvalOutcome};
 use recode_agent::swarm::{self, SwarmCheck, SwarmOptions, SwarmProviders, SwarmUpdate};
 use recode_agent::{Agent, Update};
-use recode_core::config::{
-    AnthropicThinkingMode, Connection, ConnectionKind, GateMode, Settings, WebSearchBackend,
-};
+use recode_core::config::{GateMode, Settings, WebSearchBackend};
 use recode_core::paths::{Dirs, find_project_root};
 use recode_core::{
     Answer, Block, CancellationToken, Coded, Delivery, MessageKind, Provider, Question,
     QuestionKind, Role, ServerTool,
 };
 use recode_ext::settings::{self, LoadedSettings};
-use recode_llm::chatgpt::Endpoints as ChatGptEndpoints;
-use recode_llm::{
-    AnthropicOptions, AnthropicProvider, ChatGptAuth, ChatGptProvider, ClaudeAgentConfig,
-    ClaudeAgentProvider, ConnectionSpec, GeminiAgentConfig, GeminiAgentProvider, GeminiProvider,
-    HttpOptions, MockProvider, OpenAiChatProvider, OpenAiResponsesProvider, ThinkingConfig,
-};
+use recode_llm::MockProvider;
+use recode_llm::connect::{Choice, Lookups, connect};
 use recode_store::{ReelEntry, ReelPage, ReelQuery, Store};
 use recode_tools::{Booth, ExecutionOptions};
 use std::ffi::OsStr;
@@ -702,16 +696,37 @@ enum ProviderArg {
 }
 
 fn parse_provider_arg(raw: &str) -> Option<ProviderArg> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "anthropic" | "claude" => Some(ProviderArg::Anthropic),
-        "claude-agent" | "claude_agent" | "claude-plan" => Some(ProviderArg::ClaudeAgent),
-        "chatgpt" => Some(ProviderArg::Chatgpt),
-        "openai" => Some(ProviderArg::Openai),
-        "gemini" | "google" => Some(ProviderArg::Gemini),
-        "gemini-agent" | "gemini_agent" | "gemini-plan" => Some(ProviderArg::GeminiAgent),
-        "openrouter" => Some(ProviderArg::Openrouter),
-        "local" => Some(ProviderArg::Local),
-        _ => None,
+    Choice::parse(raw).map(ProviderArg::from)
+}
+
+impl ProviderArg {
+    /// The connection kind this flag value chooses.
+    fn choice(self) -> Choice {
+        match self {
+            Self::Anthropic => Choice::Anthropic,
+            Self::ClaudeAgent => Choice::ClaudeAgent,
+            Self::Chatgpt => Choice::Chatgpt,
+            Self::Openai => Choice::Openai,
+            Self::Gemini => Choice::Gemini,
+            Self::GeminiAgent => Choice::GeminiAgent,
+            Self::Local => Choice::Local,
+            Self::Openrouter => Choice::Openrouter,
+        }
+    }
+}
+
+impl From<Choice> for ProviderArg {
+    fn from(choice: Choice) -> Self {
+        match choice {
+            Choice::Anthropic => Self::Anthropic,
+            Choice::ClaudeAgent => Self::ClaudeAgent,
+            Choice::Chatgpt => Self::Chatgpt,
+            Choice::Openai => Self::Openai,
+            Choice::Gemini => Self::Gemini,
+            Choice::GeminiAgent => Self::GeminiAgent,
+            Choice::Local => Self::Local,
+            Choice::Openrouter => Self::Openrouter,
+        }
     }
 }
 
@@ -720,180 +735,11 @@ fn resolve_credential(name: &str) -> Option<String> {
     recode_ext::secrets::resolve(dirs.as_ref(), name)
 }
 
-/// The `chatgpt` connection: the plan's stored sign-in, and nothing else. An API key that is set
-/// is never used here, and there is no fallback to the `openai` connection.
-///
-/// `settings` must be the trusted settings (a project's `routing.connections` already removed).
-/// Only the user's own settings file can name another API address, for a gateway of their own.
-fn chatgpt_provider(settings: &Settings, http: &HttpOptions) -> Result<ChatGptProvider> {
-    let dirs =
-        Dirs::from_env().context("cannot find the directory that holds the ChatGPT sign-in")?;
-    let endpoints = match settings
-        .routing
-        .connections
-        .get(recode_llm::chatgpt::CONNECTION)
-        .and_then(|connection| connection.base_url.as_deref())
-        .map(str::trim)
-        .filter(|url| !url.is_empty())
-    {
-        Some(url) => ChatGptEndpoints::openai()
-            .with_api_base_url(url)
-            .context("cannot use the ChatGPT plan address in your settings")?,
-        None => ChatGptEndpoints::openai(),
-    };
-    let auth = ChatGptAuth::new(endpoints, dirs.chatgpt_auth_file(), http)
-        .context("cannot open the ChatGPT sign-in")?;
-    if let Err(error) = auth.account() {
-        bail!(
-            "{error}. Open the dashboard (`recode dashboard`), go to Models and choose Continue with ChatGPT. `--provider chatgpt` never uses an API key"
-        );
-    }
-    Ok(ChatGptProvider::new(auth, http)?)
-}
-
-/// The `claude-agent` connection: runs the user's local `claude` CLI (`claude auth login`)
-/// without ever reading or using `ANTHROPIC_API_KEY`.
-fn claude_agent_provider(cwd: Option<PathBuf>) -> Result<ClaudeAgentProvider> {
-    recode_llm::claude_agent::resolve_executable(None).map_err(|_| {
-        anyhow::anyhow!(
-            "Claude Code CLI (`claude`) was not found on PATH. Install Claude Code and run `claude auth login`, or set {}. `--provider claude-agent` never uses ANTHROPIC_API_KEY",
-            recode_llm::claude_agent::EXECUTABLE_ENV
-        )
-    })?;
-    Ok(ClaudeAgentProvider::new(ClaudeAgentConfig {
-        executable: None,
-        cwd,
-        ..ClaudeAgentConfig::default()
-    }))
-}
-
-/// The `gemini-agent` connection: runs the user's local `gemini` CLI without ever reading or
-/// using `GEMINI_API_KEY` or `GOOGLE_API_KEY`.
-fn gemini_agent_provider(cwd: Option<PathBuf>) -> Result<GeminiAgentProvider> {
-    recode_llm::gemini_agent::resolve_executable(None).map_err(|_| {
-        anyhow::anyhow!(
-            "Gemini CLI (`gemini`) was not found on PATH. Install with `npm install -g @google/gemini-cli` and run `gemini` to sign in with Google, or set {}. `--provider gemini-agent` never uses GEMINI_API_KEY",
-            recode_llm::gemini_agent::EXECUTABLE_ENV
-        )
-    })?;
-    Ok(GeminiAgentProvider::new(GeminiAgentConfig {
-        executable: None,
-        cwd,
-        ..GeminiAgentConfig::default()
-    }))
-}
-
-fn local_chat_base_url() -> Result<String> {
-    let raw = match std::env::var("RECODE_LOCAL_CHAT_URL") {
-        Ok(value) => value,
-        Err(std::env::VarError::NotPresent) => recode_llm::routing::LOCAL_BASE_URL.to_owned(),
-        Err(std::env::VarError::NotUnicode(_)) => bail!("RECODE_LOCAL_CHAT_URL must be UTF-8"),
-    };
-    let url =
-        url::Url::parse(&raw).map_err(|_| anyhow::anyhow!("invalid RECODE_LOCAL_CHAT_URL"))?;
-    let local = match url.host() {
-        Some(url::Host::Domain(host)) => host.eq_ignore_ascii_case("localhost"),
-        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-        None => false,
-    };
-    if !local
-        || !matches!(url.scheme(), "http" | "https")
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || !matches!(url.path(), "/" | "/v1" | "/v1/")
-    {
-        bail!(
-            "RECODE_LOCAL_CHAT_URL must be a loopback HTTP(S) URL with no credentials, query, or fragment and an optional /v1 path"
-        );
-    }
-    Ok(url.as_str().trim_end_matches('/').to_owned())
-}
-
 fn non_empty_env(name: &str) -> Option<String> {
     std::env::var(name)
         .ok()
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
-}
-
-/// The parts of a connection's settings every adapter takes: its extra headers and its declared
-/// price.
-fn apply_connection_headers(
-    mut spec: ConnectionSpec,
-    connection: Option<&Connection>,
-) -> Result<ConnectionSpec> {
-    spec.price = connection
-        .and_then(|connection| connection.price)
-        .map(|price| price.price());
-    if let Some(connection) = connection
-        && !connection.headers.is_empty()
-    {
-        let expanded =
-            settings::expand_env_map(&connection.headers, &|name| std::env::var(name).ok())
-                .context("invalid header in connection settings")?;
-        for (name, value) in expanded {
-            spec = spec.with_header(name, value);
-        }
-    }
-    Ok(spec)
-}
-
-fn parse_thinking_budget() -> Result<Option<u32>> {
-    let raw = non_empty_env("RECODE_THINKING_BUDGET")
-        .or_else(|| non_empty_env("ANTHROPIC_THINKING_BUDGET"));
-    let Some(raw) = raw else {
-        return Ok(None);
-    };
-    let budget: u32 = raw
-        .parse()
-        .with_context(|| format!("invalid thinking token budget `{raw}`"))?;
-    Ok(Some(budget))
-}
-
-fn resolve_anthropic_thinking(settings: &Settings) -> Result<Option<ThinkingConfig>> {
-    let mode_env =
-        non_empty_env("RECODE_ANTHROPIC_THINKING").or_else(|| non_empty_env("RECODE_THINKING"));
-    let budget_env = parse_thinking_budget()?;
-    if let Some(raw_mode) = mode_env {
-        let normalized = raw_mode.to_ascii_lowercase();
-        return match normalized.as_str() {
-            "adaptive" => Ok(Some(ThinkingConfig::Adaptive)),
-            "budget_tokens" | "budget" | "enabled" => {
-                let budget = budget_env
-                    .or_else(|| {
-                        settings
-                            .anthropic
-                            .thinking
-                            .as_ref()
-                            .and_then(|t| t.budget_tokens)
-                    })
-                    .context("budget_tokens thinking mode requires a budget")?;
-                Ok(Some(ThinkingConfig::BudgetTokens(budget)))
-            }
-            "off" | "disabled" | "none" | "false" | "0" => Ok(Some(ThinkingConfig::Disabled)),
-            _ => bail!("invalid Anthropic thinking mode `{raw_mode}`"),
-        };
-    }
-    if let Some(budget) = budget_env {
-        return Ok(Some(ThinkingConfig::BudgetTokens(budget)));
-    }
-    let Some(cfg) = &settings.anthropic.thinking else {
-        return Ok(None);
-    };
-    match cfg.mode {
-        Some(AnthropicThinkingMode::Adaptive) => Ok(Some(ThinkingConfig::Adaptive)),
-        Some(AnthropicThinkingMode::BudgetTokens) => {
-            let budget = cfg
-                .budget_tokens
-                .context("anthropic.thinking.budget_tokens must be set for budget_tokens mode")?;
-            Ok(Some(ThinkingConfig::BudgetTokens(budget)))
-        }
-        Some(AnthropicThinkingMode::Off) => Ok(Some(ThinkingConfig::Disabled)),
-        None => Ok(cfg.budget_tokens.map(ThinkingConfig::BudgetTokens)),
-    }
 }
 
 /// The model to use: the one named, or the provider's default. Some providers have no default
@@ -989,141 +835,19 @@ fn make_provider_with_settings(
             MockProvider::from_file("mock", path).context("cannot load mock script")?,
         ));
     }
-    let http = HttpOptions::from_settings(settings);
-    if matches!(provider, ProviderArg::Anthropic) {
-        let conn = settings.routing.connections.get("anthropic");
-        let base_url = non_empty_env("ANTHROPIC_BASE_URL")
-            .or_else(|| {
-                conn.and_then(|c| c.base_url.clone())
-                    .filter(|u| !u.trim().is_empty())
-            })
-            .unwrap_or_else(|| "https://api.anthropic.com".to_owned());
-        let api_key = resolve_credential("ANTHROPIC_API_KEY");
-        let auth_token = resolve_credential("ANTHROPIC_AUTH_TOKEN");
-        let conn_key_env = conn.and_then(|c| c.key_env.as_deref());
-        let conn_key = conn_key_env.and_then(resolve_credential);
-        if api_key.is_none() && auth_token.is_none() && conn_key.is_none() {
-            bail!(
-                "set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN (or connect Claude in Dashboard -> Models), or use --mock with a local script"
-            );
-        }
-        let mut spec = ConnectionSpec::new("anthropic", ConnectionKind::Anthropic, base_url)
-            .with_key("ANTHROPIC_API_KEY", api_key.as_deref())
-            .with_key("ANTHROPIC_AUTH_TOKEN", auth_token.as_deref());
-        if let Some(key_env) = conn_key_env {
-            spec = spec.with_key(key_env, conn_key.as_deref());
-        }
-        spec = apply_connection_headers(spec, conn)?;
-        let api_version = non_empty_env("ANTHROPIC_API_VERSION")
-            .or_else(|| settings.anthropic.api_version.clone());
-        let thinking = resolve_anthropic_thinking(settings)?;
-        let refusal_fallback = non_empty_env(recode_llm::routing::REFUSAL_FALLBACK_ENV)
-            .is_some_and(|v| {
-                matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes")
-            });
-        let options = AnthropicOptions {
-            refusal_fallback,
-            api_version,
-            thinking,
-        };
-        Ok(Arc::new(
-            AnthropicProvider::new(spec, &http)?.with_options(options),
-        ))
-    } else if matches!(provider, ProviderArg::ClaudeAgent) {
-        Ok(Arc::new(claude_agent_provider(
-            std::env::current_dir().ok(),
-        )?))
-    } else if matches!(provider, ProviderArg::GeminiAgent) {
-        Ok(Arc::new(gemini_agent_provider(
-            std::env::current_dir().ok(),
-        )?))
-    } else if matches!(provider, ProviderArg::Chatgpt) {
-        Ok(Arc::new(chatgpt_provider(settings, &http)?))
-    } else if matches!(provider, ProviderArg::Openai) {
-        let conn = settings.routing.connections.get("openai");
-        let base_url = non_empty_env("OPENAI_BASE_URL")
-            .or_else(|| {
-                conn.and_then(|c| c.base_url.clone())
-                    .filter(|u| !u.trim().is_empty())
-            })
-            .unwrap_or_else(|| "https://api.openai.com".to_owned());
-        let api_key = resolve_credential("OPENAI_API_KEY");
-        let conn_key_env = conn.and_then(|c| c.key_env.as_deref());
-        let conn_key = conn_key_env.and_then(resolve_credential);
-        if api_key.is_none() && conn_key.is_none() {
-            bail!("set OPENAI_API_KEY (or connect OpenAI in Dashboard -> Models) to use OpenAI");
-        }
-        let mut spec = ConnectionSpec::new("openai", ConnectionKind::OpenaiResponses, base_url)
-            .with_key("OPENAI_API_KEY", api_key.as_deref());
-        if let Some(key_env) = conn_key_env {
-            spec = spec.with_key(key_env, conn_key.as_deref());
-        }
-        spec = apply_connection_headers(spec, conn)?;
-        Ok(Arc::new(OpenAiResponsesProvider::new(spec, &http)?))
-    } else if matches!(provider, ProviderArg::Gemini) {
-        let conn = settings.routing.connections.get("gemini");
-        let base_url = non_empty_env("GEMINI_BASE_URL")
-            .or_else(|| {
-                conn.and_then(|c| c.base_url.clone())
-                    .filter(|u| !u.trim().is_empty())
-            })
-            .unwrap_or_else(|| recode_llm::routing::GOOGLE_BASE_URL.to_owned());
-        let gemini_key = resolve_credential("GEMINI_API_KEY");
-        let google_key = resolve_credential("GOOGLE_API_KEY");
-        let conn_key_env = conn.and_then(|c| c.key_env.as_deref());
-        let conn_key = conn_key_env.and_then(resolve_credential);
-        if gemini_key.is_none() && google_key.is_none() && conn_key.is_none() {
-            bail!("set GEMINI_API_KEY or GOOGLE_API_KEY (or run `recode setup`) to use Gemini");
-        }
-        let mut spec = ConnectionSpec::new("gemini", ConnectionKind::Gemini, base_url)
-            .with_key("GEMINI_API_KEY", gemini_key.as_deref())
-            .with_key("GOOGLE_API_KEY", google_key.as_deref());
-        if let Some(key_env) = conn_key_env {
-            spec = spec.with_key(key_env, conn_key.as_deref());
-        }
-        spec = apply_connection_headers(spec, conn)?;
-        Ok(Arc::new(GeminiProvider::new(spec, &http)?))
-    } else {
-        let spec = match provider {
-            ProviderArg::Local => {
-                let conn = settings.routing.connections.get("local");
-                let resolved_url = if std::env::var_os("RECODE_LOCAL_CHAT_URL").is_some() {
-                    local_chat_base_url()?
-                } else if let Some(url) = conn
-                    .and_then(|c| c.base_url.as_ref())
-                    .map(|u| u.trim())
-                    .filter(|u| !u.is_empty())
-                {
-                    url.to_owned()
-                } else {
-                    local_chat_base_url()?
-                };
-                let key = resolve_credential("LOCAL_API_KEY");
-                let mut spec =
-                    ConnectionSpec::new("local", ConnectionKind::OpenaiChat, resolved_url);
-                if let Some(k) = key.as_deref() {
-                    spec = spec.with_key("LOCAL_API_KEY", Some(k));
-                }
-                apply_connection_headers(spec, conn)?
-            }
-            ProviderArg::Openrouter => {
-                let conn = settings.routing.connections.get("openrouter");
-                let base_url = conn
-                    .and_then(|c| c.base_url.clone())
-                    .filter(|u| !u.trim().is_empty())
-                    .unwrap_or_else(|| recode_llm::routing::OPENROUTER_BASE_URL.to_owned());
-                let key = resolve_credential("OPENROUTER_API_KEY");
-                if key.is_none() {
-                    bail!("set OPENROUTER_API_KEY (or connect OpenRouter in Dashboard -> Models)");
-                }
-                let spec = ConnectionSpec::new("openrouter", ConnectionKind::OpenaiChat, base_url)
-                    .with_key("OPENROUTER_API_KEY", key.as_deref());
-                apply_connection_headers(spec, conn)?
-            }
-            _ => bail!("unsupported provider selection"),
-        };
-        Ok(Arc::new(OpenAiChatProvider::new(spec, &http)?))
-    }
+    let dirs = Dirs::from_env().ok();
+    let credential = |name: &str| recode_ext::secrets::resolve(dirs.as_ref(), name);
+    let expand_headers = |headers: &std::collections::BTreeMap<String, String>| {
+        settings::expand_env_map(headers, &|name| std::env::var(name).ok())
+            .map_err(|error| error.to_string())
+    };
+    let lookups = Lookups {
+        credential: &credential,
+        expand_headers: &expand_headers,
+        dirs: dirs.as_ref(),
+        cwd: std::env::current_dir().ok(),
+    };
+    Ok(connect(provider.choice(), settings, &lookups)?)
 }
 
 fn main() -> Result<()> {
@@ -3886,7 +3610,7 @@ fn print_local_readiness(args: &Args) {
             }
             ProviderArg::Local => {
                 println!("Provider: local OpenAI-compatible chat");
-                if local_chat_base_url().is_ok() {
+                if recode_llm::connect::local_chat_base_url().is_ok() {
                     println!("Local chat endpoint: configured; availability was not verified.");
                 } else {
                     println!("Local chat endpoint: invalid RECODE_LOCAL_CHAT_URL.");

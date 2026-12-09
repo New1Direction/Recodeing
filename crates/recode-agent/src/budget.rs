@@ -140,6 +140,10 @@ impl BudgetError {
 /// Counts admitted calls, including calls whose effects are unknown.
 pub struct RunBudget {
     state: Mutex<Budget>,
+    /// Tokens of requests made for the take outside this budget, from
+    /// [`RunBudget::record_elsewhere`]. The kernel counts only the requests it admitted. `None`
+    /// once some of them are of unknown size.
+    elsewhere: Mutex<Option<Usage>>,
 }
 
 /// A running token total for the swarm's report: unknown once any value is missing.
@@ -215,6 +219,7 @@ impl RunBudget {
             .map_err(|_| BudgetError::Invalid)?;
         Ok(Self {
             state: Mutex::new(Budget::new(limits)),
+            elsewhere: Mutex::new(Some(Usage::default())),
         })
     }
 
@@ -229,6 +234,7 @@ impl RunBudget {
             .map_err(|_| BudgetError::Invalid)?;
         Ok(Self {
             state: Mutex::new(budget),
+            elsewhere: Mutex::new(Some(Usage::default())),
         })
     }
 
@@ -237,6 +243,33 @@ impl RunBudget {
     pub fn record_spend(&self, cost_micro_usd: Option<u64>) -> Result<(), BudgetError> {
         let mut state = self.state.lock().map_err(|_| BudgetError::Unavailable)?;
         *state = state.record_spend(cost_micro_usd);
+        Ok(())
+    }
+
+    /// Count requests made for the take outside this budget, such as the dashboard's Oracle
+    /// asking a model for it: their cost against the ceiling (`None` when unknown) and their
+    /// tokens in [`RunBudget::usage`] (`None` when some are unknown, which makes the token totals
+    /// unknown from then on). Tokens are added only to totals that are known.
+    pub fn record_elsewhere(
+        &self,
+        usage: Option<&Usage>,
+        cost_micro_usd: Option<u64>,
+    ) -> Result<(), BudgetError> {
+        self.record_spend(cost_micro_usd)?;
+        let mut elsewhere = self
+            .elsewhere
+            .lock()
+            .map_err(|_| BudgetError::Unavailable)?;
+        *elsewhere = match (*elsewhere, usage) {
+            (Some(total), Some(usage)) => Some(Usage {
+                input: add_reported(total.input, usage.input),
+                output: add_reported(total.output, usage.output),
+                cache_read: add_reported(total.cache_read, usage.cache_read),
+                cache_write: add_reported(total.cache_write, usage.cache_write),
+                reasoning: add_reported(total.reasoning, usage.reasoning),
+            }),
+            _ => None,
+        };
         Ok(())
     }
 
@@ -322,6 +355,14 @@ impl RunBudget {
             .lock()
             .map_err(|_| BudgetError::Unavailable)?
             .usage();
+        let elsewhere = *self
+            .elsewhere
+            .lock()
+            .map_err(|_| BudgetError::Unavailable)?;
+        let with = |own: Option<u64>, field: fn(&Usage) -> Option<u64>| {
+            let other = elsewhere.as_ref()?;
+            own.map(|own| own.saturating_add(field(other).unwrap_or(0)))
+        };
         Ok(RunUsage {
             admitted_requests: usage.admitted_requests,
             completed_requests: usage.completed_requests,
@@ -330,15 +371,64 @@ impl RunBudget {
             requested_output_tokens: usage.requested_output_tokens,
             reserved_micro_usd: usage.reserved_micro_usd,
             reservation_limit_micro_usd: usage.reservation_limit_micro_usd,
-            input_tokens: usage.input_tokens,
-            output_tokens: usage.output_tokens,
-            cache_read_tokens: usage.cache_read_tokens,
-            cache_write_tokens: usage.cache_write_tokens,
-            reasoning_tokens: usage.reasoning_tokens,
+            input_tokens: with(usage.input_tokens, |other| other.input),
+            output_tokens: with(usage.output_tokens, |other| other.output),
+            cache_read_tokens: with(usage.cache_read_tokens, |other| other.cache_read),
+            cache_write_tokens: with(usage.cache_write_tokens, |other| other.cache_write),
+            reasoning_tokens: with(usage.reasoning_tokens, |other| other.reasoning),
             spent_micro_usd: usage.spent_micro_usd,
             in_flight_estimate_micro_usd: usage.in_flight_estimate_micro_usd,
         })
     }
+}
+
+/// A running token count plus one more report. A figure never reported stays `None`.
+fn add_reported(total: Option<u64>, more: Option<u64>) -> Option<u64> {
+    match more {
+        Some(more) => Some(total.unwrap_or(0).saturating_add(more)),
+        None => total,
+    }
+}
+
+/// What the take spent that the budget has not counted yet, given the take's own totals, its
+/// overdubs' totals, and the overdub totals counted last time (`None` on a resumed take's first
+/// turn). Returns the tokens to add and the cost, each `None` when some of it is unknown.
+///
+/// On a resumed take's first turn this is everything spent before this process, cost only, as
+/// the budget's token totals cover this process's requests. After that it is what the overdubs
+/// added since the last look: the take's own requests are this process's, counted as they finish.
+pub(crate) fn uncounted_spend(
+    own: &recode_store::Totals,
+    overdubs: &recode_store::Totals,
+    counted: Option<&recode_store::Totals>,
+) -> (Option<Usage>, Option<u64>) {
+    let Some(counted) = counted else {
+        let known = own.unpriced_calls == 0 && overdubs.unpriced_calls == 0;
+        let cost = known.then(|| {
+            own.known_cost_micro_usd
+                .unwrap_or(0)
+                .saturating_add(overdubs.known_cost_micro_usd.unwrap_or(0))
+        });
+        return (Some(Usage::default()), cost);
+    };
+    let since =
+        |now: Option<u64>, then: Option<u64>| now.map(|now| now.saturating_sub(then.unwrap_or(0)));
+    let usage = Usage {
+        input: since(overdubs.usage.input, counted.usage.input),
+        output: since(overdubs.usage.output, counted.usage.output),
+        cache_read: since(overdubs.usage.cache_read, counted.usage.cache_read),
+        cache_write: since(overdubs.usage.cache_write, counted.usage.cache_write),
+        reasoning: since(overdubs.usage.reasoning, counted.usage.reasoning),
+    };
+    // A request of unknown cost may have failed or been lost, so its tokens are unknown too.
+    let known = overdubs.unpriced_calls <= counted.unpriced_calls;
+    let cost = known.then(|| {
+        overdubs
+            .known_cost_micro_usd
+            .unwrap_or(0)
+            .saturating_sub(counted.known_cost_micro_usd.unwrap_or(0))
+    });
+    (known.then_some(usage), cost)
 }
 
 /// The kernel's reply for a response (`usage` is `Some`) or a failure, and what it cost.
@@ -970,5 +1060,83 @@ mod tests {
                 .unwrap();
         // About 1,000 input tokens, doubled, at the cache-write rate: 4,000; 100 output: 1,000.
         assert!((4_000..=5_100).contains(&estimate), "{estimate}");
+    }
+
+    fn spent(known: u64, unpriced: u64, input: Option<u64>) -> recode_store::Totals {
+        recode_store::Totals {
+            usage: Usage {
+                input,
+                ..Usage::default()
+            },
+            known_cost_micro_usd: Some(known),
+            unpriced_calls: unpriced,
+        }
+    }
+
+    #[test]
+    fn a_resumed_take_counts_its_own_and_its_overdubs_earlier_cost_once_without_tokens() {
+        let (usage, cost) = uncounted_spend(&spent(400, 0, Some(90)), &spent(30, 0, Some(9)), None);
+        assert_eq!(cost, Some(430));
+        assert_eq!(
+            usage,
+            Some(Usage::default()),
+            "earlier tokens are not this process's"
+        );
+
+        let (_, cost) = uncounted_spend(&spent(400, 0, None), &spent(30, 1, None), None);
+        assert_eq!(cost, None, "an earlier overdub of unknown cost");
+    }
+
+    #[test]
+    fn tokens_of_unknown_size_elsewhere_make_the_token_totals_unknown() {
+        let budget = RunBudget::new(RunLimits {
+            max_requests: 4,
+            output_per_request: 100,
+            max_requested_output: None,
+        })
+        .unwrap();
+        budget.reserve().unwrap();
+        let reply = Usage {
+            input: Some(10),
+            ..Usage::default()
+        };
+        budget.finish(Some(&reply), Some(5)).unwrap();
+        budget.record_elsewhere(Some(&reply), Some(5)).unwrap();
+        assert_eq!(budget.usage().unwrap().input_tokens, Some(20));
+
+        budget.record_elsewhere(None, Some(0)).unwrap();
+
+        assert_eq!(budget.usage().unwrap().input_tokens, None);
+    }
+
+    #[test]
+    fn later_turns_count_only_what_the_overdubs_added() {
+        let before = spent(30, 0, Some(9));
+        let (usage, cost) = uncounted_spend(
+            &spent(9_999, 0, None),
+            &spent(45, 0, Some(12)),
+            Some(&before),
+        );
+        assert_eq!(
+            cost,
+            Some(15),
+            "the take's own requests are counted as they finish"
+        );
+        assert_eq!(usage.and_then(|usage| usage.input), Some(3));
+
+        let (usage, cost) =
+            uncounted_spend(&spent(0, 0, None), &spent(45, 1, Some(12)), Some(&before));
+        assert_eq!(cost, None, "a new overdub request of unknown cost");
+        assert_eq!(
+            usage, None,
+            "a failed or lost request's tokens are unknown too"
+        );
+        let after = spent(45, 1, None);
+        let (_, cost) = uncounted_spend(&spent(0, 0, None), &spent(45, 1, None), Some(&after));
+        assert_eq!(
+            cost,
+            Some(0),
+            "the same unknown request is not counted twice"
+        );
     }
 }

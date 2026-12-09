@@ -450,6 +450,25 @@ impl LiveSessionManager {
         }
     }
 
+    /// The provider, model and open conversation a dashboard model request is made for.
+    pub(crate) async fn side_target(&self) -> (Option<String>, Option<String>, Option<String>) {
+        let guard = self.inner.lock().await;
+        (
+            guard.provider.clone(),
+            guard.model.clone(),
+            guard.active_take_id.clone(),
+        )
+    }
+
+    /// Open `take` as the session's conversation without starting a child process.
+    #[cfg(test)]
+    pub(crate) async fn open_take_for_test(&self, provider: &str, model: &str, take: &str) {
+        let mut guard = self.inner.lock().await;
+        guard.provider = Some(provider.into());
+        guard.model = Some(model.into());
+        guard.active_take_id = Some(take.into());
+    }
+
     pub(crate) async fn switch_model(
         &self,
         shared: &Arc<Shared>,

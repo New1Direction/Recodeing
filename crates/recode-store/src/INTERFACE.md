@@ -47,6 +47,7 @@ share, state, created_ms, updated_ms, message_count, totals }` (serde).
 | `take(&id)` / `find_take(&id)` | `Take` / `Option<Take>` |
 | `resolve_take("01jab")` | `Take` by id prefix, with or without `tk_`. `NoSuchTake`, `AmbiguousTake` |
 | `children(&id)` | `Vec<Take>`, every kind, oldest first |
+| `overdub_totals(&id)` | `Totals` of the direct overdub children added together; a figure none reported stays unknown |
 | `set_title`, `add_tag`, `remove_tag`, `set_tags`, `set_pinned`, `set_shelved`, `set_hold`, `set_share`, `set_state` | `()` |
 | `tags_in_use()` | `Vec<(String, u64)>`, most used first |
 | `alt_take(&source, &upto_message, title)` | `Take` of kind `Alt` holding a copy of the history up to that message (same ids, numbers, bytes, bounce points, index text) |
@@ -194,7 +195,8 @@ position in the stored JSON. It never quotes the stored text.
 
 - No async API. No connection pool: one connection per `Store`, behind a mutex.
 - Takes cannot be deleted. Shelve them.
-- Totals are per take. Nothing sums a take with its overdub children.
+- Totals are per take. `overdub_totals` sums a take's direct overdubs, not deeper ones, and not
+  the take itself.
 - The journal does not store requests or replies, only that they happened, their hashes and their
   cost. Replaying a completed turn is the caller's job, using `model_calls_with_hash` and the
   stored reply message.

@@ -34,6 +34,7 @@ pub mod caps;
 pub mod chatgpt;
 pub mod claude_agent;
 pub mod conn;
+pub mod connect;
 pub mod gemini;
 pub mod gemini_agent;
 pub mod http;

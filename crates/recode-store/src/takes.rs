@@ -806,6 +806,36 @@ impl Store {
         })
     }
 
+    /// The totals of `id`'s direct overdubs added together: the requests made for this take in
+    /// takes of their own, such as the dashboard's Oracle and Librarian. A take's own totals
+    /// leave these out. A figure no overdub reported stays unknown, and every request of unknown
+    /// cost is counted in `unpriced_calls`.
+    pub fn overdub_totals(&self, id: &TakeId) -> Result<Totals> {
+        self.read(|conn| {
+            conn.query_row(
+                "SELECT SUM(input_tokens), SUM(output_tokens), SUM(cache_read_tokens), \
+                   SUM(cache_write_tokens), SUM(reasoning_tokens), SUM(known_cost_micro_usd), \
+                   COALESCE(SUM(unpriced_calls), 0) \
+                 FROM takes WHERE parent_id = ?1 AND kind = 'overdub'",
+                [id.as_str()],
+                |row| {
+                    Ok(Totals {
+                        usage: Usage {
+                            input: row.get(0)?,
+                            output: row.get(1)?,
+                            cache_read: row.get(2)?,
+                            cache_write: row.get(3)?,
+                            reasoning: row.get(4)?,
+                        },
+                        known_cost_micro_usd: row.get(5)?,
+                        unpriced_calls: row.get(6)?,
+                    })
+                },
+            )
+            .map_err(Into::into)
+        })
+    }
+
     /// Set the title. The text is trimmed; an empty title removes it. The title is searchable
     /// from the reel as soon as this returns.
     pub fn set_title(&self, id: &TakeId, title: &str) -> Result<()> {

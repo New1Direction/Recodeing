@@ -21,6 +21,7 @@ pub mod live_ui;
 mod live_ui_css;
 mod materials_api;
 mod memory_api;
+mod oracle_model;
 mod permissions_api;
 mod pressings_api;
 mod project_fs;
