@@ -681,6 +681,7 @@ impl Router {
             spec = spec.with_header(header.clone(), expanded);
         }
         spec.script = connection.script.clone();
+        spec.price = connection.price.map(|price| price.price());
 
         let mut mock = None;
         if connection.kind == ConnectionKind::Mock {
@@ -1695,6 +1696,52 @@ mod tests {
         assert!(matches!(error, LlmError::NoCredentials { .. }), "{error:?}");
         assert!(error.to_string().contains("GW_TOKEN"), "{error}");
         assert_ne!(router.default_connection(), Some("anthropic"));
+    }
+
+    #[test]
+    fn a_declared_price_covers_the_models_the_price_table_does_not_know() {
+        let priced = router(
+            json!({"routing": {"connections": {
+                "local": {"kind": "openai-chat", "price": {"input": 500_000, "output": 2_000_000}},
+                "box": {"kind": "openai-chat", "base_url": "http://10.0.0.2:8000/v1",
+                    "price": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}}
+            }}}),
+            &[],
+        );
+        let local = priced.provider("local").unwrap();
+        let price = local.caps("some-local-model:latest").price.unwrap();
+        assert_eq!(
+            (
+                price.input,
+                price.output,
+                price.cache_read,
+                price.cache_write
+            ),
+            (500_000, 2_000_000, 500_000, 500_000),
+            "the cache rates are the input rate when left out"
+        );
+        // A model the table knows keeps its list price.
+        assert_eq!(
+            local.caps("claude-opus-5-5").price,
+            crate::caps::caps("claude-opus-5-5").price
+        );
+        let free = priced
+            .provider("box")
+            .unwrap()
+            .caps("qwen3:8b")
+            .price
+            .unwrap();
+        assert_eq!((free.input, free.output, free.cache_read), (0, 0, 0));
+        // Without a declared price the cost stays unknown.
+        let plain = router(json!({}), &[]);
+        assert_eq!(
+            plain.provider("local").unwrap().caps("qwen3:8b").price,
+            None
+        );
+        // A typo is an error, not a price that is quietly ignored.
+        let typo = Settings::from_value(json!({"routing": {"connections": {
+            "local": {"kind": "openai-chat", "price": {"input": 0, "ouput": 0}}}}}));
+        assert!(typo.is_err());
     }
 
     #[test]

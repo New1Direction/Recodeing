@@ -513,7 +513,7 @@ impl Provider for GeminiProvider {
     }
 
     fn caps(&self, model: &str) -> ModelCaps {
-        caps::caps(model)
+        self.spec.priced(caps::caps(model))
     }
 
     async fn stream(

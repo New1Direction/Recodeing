@@ -658,7 +658,8 @@ impl Provider for AnthropicProvider {
     }
 
     fn caps(&self, model: &str) -> ModelCaps {
-        caps::caps_for_vendor(Vendor::Anthropic, model)
+        self.spec
+            .priced(caps::caps_for_vendor(Vendor::Anthropic, model))
     }
 
     /// Sends the request and returns once the API has answered with a 2xx status. Errors known

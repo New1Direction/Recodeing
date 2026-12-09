@@ -136,6 +136,38 @@ pub struct Connection {
     /// For `mock`: path of the script file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub script: Option<String>,
+    /// What a request costs on this connection, for models Recodeing's price table does not
+    /// know, such as a local model. Without it their cost is unknown, and a spend ceiling stops
+    /// the take after their first request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price: Option<ConnectionPrice>,
+}
+
+/// A connection's declared price, in micro-dollars (millionths of a dollar) per million tokens.
+/// `0` for both says requests cost nothing, as on a model running on this machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectionPrice {
+    pub input: u64,
+    pub output: u64,
+    /// Tokens read from the provider's cache. The `input` rate when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_read: Option<u64>,
+    /// Tokens written to the provider's cache. The `input` rate when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write: Option<u64>,
+}
+
+impl ConnectionPrice {
+    /// The rates as a [`crate::model::Price`].
+    pub fn price(&self) -> crate::model::Price {
+        crate::model::Price {
+            input: self.input,
+            output: self.output,
+            cache_read: self.cache_read.unwrap_or(self.input),
+            cache_write: self.cache_write.unwrap_or(self.input),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

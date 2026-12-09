@@ -12,6 +12,7 @@
 
 use recode_core::LlmError;
 use recode_core::config::ConnectionKind;
+use recode_core::model::{ModelCaps, Price};
 use std::fmt;
 
 /// Header names that carry a credential on the providers this crate talks to.
@@ -63,6 +64,8 @@ pub struct ConnectionSpec {
     pub unset: Vec<String>,
     /// For a mock connection: the path of its script file.
     pub script: Option<String>,
+    /// The price settings declare for models the price table does not know.
+    pub price: Option<Price>,
 }
 
 impl ConnectionSpec {
@@ -78,7 +81,17 @@ impl ConnectionSpec {
             headers: Vec::new(),
             unset: Vec::new(),
             script: None,
+            price: None,
         }
+    }
+
+    /// `caps` with this connection's declared price, when the price table has none for the
+    /// model.
+    pub fn priced(&self, mut caps: ModelCaps) -> ModelCaps {
+        if caps.price.is_none() {
+            caps.price = self.price;
+        }
+        caps
     }
 
     /// Record that `env` is where this connection's key is read from, and the value found there.

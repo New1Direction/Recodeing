@@ -54,7 +54,10 @@ pub enum BudgetError {
     SpendExhausted { limit: u64 },
     #[error(
         "the cost of an earlier request in this take is unknown, so its spend ceiling \
-         (limits.max_cost_micro_usd) cannot be checked"
+         (limits.max_cost_micro_usd) cannot be checked. If the model has no price in \
+         Recodeing's table, as a local model has not, declare one on its connection in your \
+         settings file: for a model on this machine, routing.connections.local.price = \
+         {{\"input\": 0, \"output\": 0}}. Otherwise remove the ceiling to go on"
     )]
     SpendUnknown,
     #[error("a model request finished that the run's meter never admitted")]

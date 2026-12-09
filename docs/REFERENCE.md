@@ -1686,8 +1686,20 @@ To stop a take once it has cost a set amount, put a ceiling in `settings.json`:
 The amount is in millionths of a US dollar, so 2,000,000 is $2. Before each model request,
 Recodeing adds up what the take's earlier requests cost and refuses the request once that total
 has reached the ceiling. The run stops with the code `spend_limit`. Each request is priced from
-the model's list price in Recodeing's model table, or from the price the provider declares for a
-model the table does not know. The cost is saved with the request, so a resumed take counts what
+the model's list price in Recodeing's model table. A model the table does not know, such as a
+local model, is priced from the `price` you declare on its connection:
+
+```json
+{ "routing": { "connections": { "local": { "kind": "openai-chat", "price": { "input": 0, "output": 0 } } } } }
+```
+
+The price applies on `anthropic`, `openai-responses`, `openai-chat` and `gemini` connections.
+`input` and `output` are micro-dollars per million tokens, so `{ "input": 500000, "output":
+2000000 }` is $0.50 and $2 per million. `cache_read` and `cache_write` may be given too; each is
+the `input` rate when left out. A price of zero says the requests cost nothing, as for a model on
+your own machine: do not declare it for a server that bills you, such as a proxy to a paid
+service. Only your own settings file can declare a price, since a project's
+`routing.connections` is never applied. The cost is saved with the request, so a resumed take counts what
 it spent before. To go on after the ceiling, raise it and resume. Summaries written for automatic
 compaction and `/handoff` are checked against the ceiling and counted too, though they do not
 count toward `--max-requests`. The ceiling applies to normal conversations, the terminal UI, the
@@ -1695,7 +1707,8 @@ desktop app, `--eval` (each evaluation run on its own), swarms (one ceiling shar
 and `--worktree-task` (one ceiling shared by all tasks).
 
 When a request's cost cannot be known, the ceiling cannot be checked, so the next request is
-refused with `spend_unknown`. A cost is unknown when the model has no price, the provider did not
+refused with `spend_unknown`. A cost is unknown when the model has no price (declare one, as
+above), the provider did not
 report the token counts, the fast tier was used, another model answered, or the request failed
 after it may have been billed: it was cancelled, timed out, or its reply stream broke. A request
 the provider refused before doing any work (rate limited or overloaded) costs nothing. An unknown

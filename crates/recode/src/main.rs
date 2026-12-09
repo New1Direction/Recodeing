@@ -814,10 +814,15 @@ fn non_empty_env(name: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
+/// The parts of a connection's settings every adapter takes: its extra headers and its declared
+/// price.
 fn apply_connection_headers(
     mut spec: ConnectionSpec,
     connection: Option<&Connection>,
 ) -> Result<ConnectionSpec> {
+    spec.price = connection
+        .and_then(|connection| connection.price)
+        .map(|price| price.price());
     if let Some(connection) = connection
         && !connection.headers.is_empty()
     {
