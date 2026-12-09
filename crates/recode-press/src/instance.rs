@@ -69,7 +69,19 @@ pub(crate) fn save_port(dir: &Path, port: u16) -> Result<(), PressError> {
     Ok(())
 }
 
-fn read_info(dir: &Path) -> Option<ServerInfo> {
+/// Whether the record in `dir` names process `pid`: `Some(false)` when it names another process
+/// or is gone, `None` when it cannot be read or understood just now.
+pub(crate) fn record_names(dir: &Path, pid: u32) -> Option<bool> {
+    match std::fs::read_to_string(dir.join("server.json")) {
+        Ok(text) => serde_json::from_str::<ServerInfo>(&text)
+            .ok()
+            .map(|info| info.pid == pid),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(false),
+        Err(_) => None,
+    }
+}
+
+pub(crate) fn read_info(dir: &Path) -> Option<ServerInfo> {
     let text = std::fs::read_to_string(dir.join("server.json")).ok()?;
     serde_json::from_str(&text).ok()
 }

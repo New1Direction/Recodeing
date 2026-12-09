@@ -108,3 +108,83 @@ async fn a_probe_during_start_does_not_turn_the_server_away() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
+
+/// A server whose data folder is deleted, such as one started for a test's temporary home, can
+/// never be reached again: it stops on its own instead of running until the machine restarts.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_stops_once_its_data_folder_is_gone() {
+    let data = TempDir::new().unwrap();
+    let task = tokio::spawn(serve::run_checking_every(
+        data.path().to_path_buf(),
+        Duration::from_millis(50),
+    ));
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while instance::running(data.path()).unwrap().is_none() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the server did not start"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        !task.is_finished(),
+        "a server with its folder in place keeps running"
+    );
+
+    std::fs::remove_dir_all(data.path()).unwrap();
+    let ended = tokio::time::timeout(Duration::from_secs(5), task).await;
+    let result = ended.expect("the server did not stop").unwrap();
+    assert!(result.is_ok(), "{result:?}");
+}
+
+/// A server whose folder was replaced, so that a newer server's record names another process,
+/// stops, and leaves that record alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replaced_server_stops_without_removing_the_newer_record() {
+    let data = TempDir::new().unwrap();
+    let task = tokio::spawn(serve::run_checking_every(
+        data.path().to_path_buf(),
+        Duration::from_millis(50),
+    ));
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while instance::running(data.path()).unwrap().is_none() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the server did not start"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let record = instance::paths(data.path()).server_json;
+    let newer = r#"{"port":1,"pid":1}"#;
+    std::fs::write(&record, newer).unwrap();
+    let ended = tokio::time::timeout(Duration::from_secs(5), task).await;
+    let result = ended.expect("the server did not stop").unwrap();
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), newer);
+}
+
+/// A record that cannot be read for a moment is not taken for a lost folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unreadable_record_does_not_stop_the_server() {
+    let data = TempDir::new().unwrap();
+    let task = tokio::spawn(serve::run_checking_every(
+        data.path().to_path_buf(),
+        Duration::from_millis(50),
+    ));
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while instance::running(data.path()).unwrap().is_none() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the server did not start"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let record = instance::paths(data.path()).server_json;
+    let saved = std::fs::read_to_string(&record).unwrap();
+    std::fs::write(&record, "{not json").unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!task.is_finished(), "a garbled record stopped the server");
+    std::fs::write(&record, saved).unwrap();
+    task.abort();
+}

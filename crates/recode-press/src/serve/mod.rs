@@ -28,6 +28,8 @@ use tokio::sync::watch;
 const PURGE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 const LOCK_TRIES: u32 = 12;
 const LOCK_RETRY: Duration = Duration::from_millis(25);
+/// How often a running server checks that its data folder is still there.
+const FOLDER_CHECK: Duration = Duration::from_secs(30);
 
 /// The policy of the gallery's own files.
 pub const GALLERY_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; \
@@ -47,9 +49,14 @@ pub(crate) struct AppState {
     pub(crate) stop: watch::Sender<bool>,
 }
 
-/// Serve the pressings of `data_dir` until stopped by `POST /api/stop`, SIGTERM or SIGINT.
-/// Returns at once when another process already serves them.
+/// Serve the pressings of `data_dir` until stopped by `POST /api/stop`, SIGTERM or SIGINT, or
+/// until its data folder is gone. Returns at once when another process already serves them.
 pub async fn run(data_dir: PathBuf) -> Result<(), PressError> {
+    run_checking_every(data_dir, FOLDER_CHECK).await
+}
+
+/// [`run`], checking every `every` that the data folder is still there.
+pub async fn run_checking_every(data_dir: PathBuf, every: Duration) -> Result<(), PressError> {
     let press = Arc::new(Press::open(&data_dir)?);
     let paths = instance::paths(&data_dir);
     let Some(lock) = take_lock_patiently(&paths).await? else {
@@ -80,15 +87,40 @@ pub async fn run(data_dir: PathBuf) -> Result<(), PressError> {
         stop,
     };
     let purger = tokio::spawn(purge_daily(press));
+    let pid = std::process::id();
+    let lost = folder_lost(paths.dir.clone(), pid, every);
     let served = axum::serve(listener, router(state))
-        .with_graceful_shutdown(shutdown(stopped))
+        .with_graceful_shutdown(shutdown(stopped, lost))
         .await;
     purger.abort();
-    let removed = std::fs::remove_file(&paths.server_json);
+    // Only our own record: when the folder was replaced, the record there is a newer server's.
+    let removed = if instance::record_names(&paths.dir, pid) == Some(true) {
+        std::fs::remove_file(&paths.server_json)
+    } else {
+        Ok(())
+    };
     drop(lock);
     served?;
     removed?;
     Ok(())
+}
+
+/// Resolves once the server's record in `dir` is gone or names another process: its data
+/// folder was deleted (a test's temporary home, say) or replaced, so nothing can reach this
+/// server any more. A record that cannot be read or understood for a moment is not taken for
+/// either.
+async fn folder_lost(dir: PathBuf, pid: u32, every: Duration) {
+    let mut ticks = tokio::time::interval(every);
+    loop {
+        ticks.tick().await;
+        let dir = dir.clone();
+        let named = tokio::task::spawn_blocking(move || instance::record_names(&dir, pid))
+            .await
+            .unwrap_or(None);
+        if named == Some(false) {
+            return;
+        }
+    }
 }
 
 /// Take the server lock, trying for a moment: `instance::running` probes it by taking it
@@ -113,7 +145,7 @@ async fn bind(saved: Option<u16>) -> Result<tokio::net::TcpListener, PressError>
     Ok(tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?)
 }
 
-async fn shutdown(mut stopped: watch::Receiver<bool>) {
+async fn shutdown(mut stopped: watch::Receiver<bool>, lost: impl Future<Output = ()>) {
     let stop = async {
         let _ = stopped.wait_for(|stop| *stop).await;
     };
@@ -135,6 +167,7 @@ async fn shutdown(mut stopped: watch::Receiver<bool>) {
         () = stop => {}
         () = interrupt => {}
         () = terminate => {}
+        () = lost => {}
     }
 }
 
