@@ -1586,7 +1586,18 @@ The search helper (`search_subagent`) and read-only helpers end with a report th
 `path:line` or `path:start-end`. Before the report reaches the parent model, Recodeing checks each
 citation against the files the helper read: the project through the search helper's read filter,
 or a read-only helper's filtered copy. A citation passes when the helper could read the file and
-the file has that line. If any fail, the helper gets them back once with the reason for each, and
+the file has that line.
+
+| Written as | Checked as |
+| --- | --- |
+| `src/a.rs:12`, `src/a.rs:12-14` (also `–` or `..`) | lines 12 to 14 of `src/a.rs` |
+| `src/a.rs#L12`, `src/a.rs#L12-L14`, `src/a.rs#L12-14` | the same |
+| `src\a.rs:12` | `src/a.rs:12` |
+| `Makefile:3`, a name with no `/` and no extension | a citation only if the helper could read such a file; otherwise prose, like `note:3` |
+| `C:\work\a.rs:3`, a drive letter | outside the folder, so bad |
+| `src/a.rs:L12`, `src/a.rs#12`, `src/a.rs line 12`, `line 12 of src/a.rs`, `lines 3-4 in a.rs` | bad: the helper is asked to write `path:line` |
+
+If any fail, the helper gets them back once with the reason for each, and
 its corrected report replaces the first. The correction counts against the same request limit as
 the first report: up to eight requests for a read-only helper, `max_steps` for the search helper.
 
@@ -1600,13 +1611,15 @@ The call fails with code `bad_citations` and the list, and the parent's turn goe
 
 In a batch (`delegate_investigations`), a helper whose report fails this check gets a
 `failed` row with code `bad_citations` and the list, and the other helpers' reports are returned.
-The batch call is an error, with code `bad_citations`, only when every helper's report failed. An external CLI helper keeps no conversation, so it is
-run once more with its task, its first report and the list.
+The batch call is an error, with code `bad_citations`, only when every helper's report failed. An
+external CLI helper keeps no conversation, so it is run once more with its task, its first report
+and the list.
 
-**Limits:** The check proves a cited line exists, not that it says what the report claims. It
-reads `path:line`, and an end line after `-`, `–` or `..`, where the path has a `/` or a file
-extension with a letter. Other forms are not checked: `a.rs#L12`, `Makefile:3`, `line 12 of a.rs`,
-Windows paths. A host name and port without `://`, such as `example.com:443`, reads as a citation;
+**Limits:** The check proves a cited line exists, not that it says what the report claims. A path
+in a checked form has a `/`, a `\` or a file extension with a letter, or is a bare name of a file
+the helper could read. A `\` always reads as `/`, so a file whose name holds one cannot be cited.
+In the word forms the path needs the same; other wording, such as `the 12th line of a.rs`, is not
+seen, and a sentence like `lines 1-2 in i.e.` can read as a citation. A host name and port without `://`, such as `example.com:443`, reads as a citation;
 numeric addresses such as `127.0.0.1:8080` do not. Paths count from the folder the helper read or
 the folder the search helper was asked to search; a citation passes if either has the line. A
 missing file, a file outside the folder and a file the helper could not read all get the same

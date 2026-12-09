@@ -498,3 +498,64 @@ async fn the_read_only_helper_correction_counts_against_its_eight_requests() {
     let text = failed_with_bad_citations(&results);
     assert!(text.contains("no requests left"), "{text}");
 }
+
+#[tokio::test]
+async fn a_line_cited_in_words_is_sent_back_asking_for_path_line() {
+    let (_temp, root, home) = project();
+    let lead = search_lead();
+    let helper = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::text("`target_entry` is on line 1 of src/engine.rs."),
+            MockStep::text("`target_entry` is in src/engine.rs:1."),
+        ],
+    ));
+    let mut agent = Agent::new(lead.clone(), "lead-model", &root, &home).unwrap();
+    agent.set_delegate_backend(helper.clone(), "helper-model");
+
+    let results = lead_turn(&mut agent, "Find target_entry").await;
+
+    assert_eq!(helper.request_count(), 2);
+    let correction = last_user_text(&helper.requests()[1]);
+    assert!(
+        correction.contains("- `line 1 of src/engine.rs`: write it as path:line"),
+        "{correction}"
+    );
+    assert!(
+        correction.contains("Write every citation as path:line or path:start-end"),
+        "{correction}"
+    );
+    assert!(!results[0].is_error, "{}", results[0].text());
+}
+
+#[tokio::test]
+async fn a_bare_file_name_an_anchor_and_a_windows_path_are_checked() {
+    let (_temp, root, home) = project();
+    std::fs::write(root.join("Makefile"), "all:\n\ttrue\n").unwrap();
+    let lead = search_lead();
+    let helper = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::text(
+                "Run Makefile:7, then see src\\engine.rs:1 and src/engine.rs#L1. note:3",
+            ),
+            MockStep::text(
+                "Run Makefile:2, then see src\\engine.rs:1 and src/engine.rs#L1. note:3",
+            ),
+        ],
+    ));
+    let mut agent = Agent::new(lead.clone(), "lead-model", &root, &home).unwrap();
+    agent.set_delegate_backend(helper.clone(), "helper-model");
+
+    let results = lead_turn(&mut agent, "Find target_entry").await;
+
+    assert_eq!(helper.request_count(), 2);
+    let correction = last_user_text(&helper.requests()[1]);
+    assert!(
+        correction.contains("- `Makefile:7`: Makefile has 2 lines"),
+        "{correction}"
+    );
+    assert!(!correction.contains("engine.rs"), "{correction}");
+    assert!(!correction.contains("note:3"), "{correction}");
+    assert!(!results[0].is_error, "{}", results[0].text());
+}

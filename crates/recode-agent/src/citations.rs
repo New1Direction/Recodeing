@@ -9,9 +9,17 @@
 //!
 //! Limits
 //!
-//! - A citation is a path with a `/` or a file extension that has a letter, then `:` and a line
-//!   number, with an optional end line after `-`, `–` or `..`. Other forms, such as
-//!   `line 12 of a.rs`, `a.rs#L12`, `Makefile:3` or a Windows path, are not checked.
+//! - Checked forms: `path:12`, `path:12-14` (also `–` or `..`), `path#L12`, `path#L12-L14` and
+//!   `path#L12-14`. The path has a `/`, a `\` or a file extension with a letter. A bare name with
+//!   none of these, such as `Makefile:3`, is a citation only when it names a file the helper could
+//!   read; otherwise it is prose, like `note:3` or `localhost:8080`.
+//! - `\` in a path reads as `/`, so a file whose name holds a `\` cannot be cited. A path with a
+//!   drive letter, such as `C:\work\a.rs:3`, is absolute and outside the folder, so it is bad.
+//! - A line reference in another form is bad, and the correction asks for `path:line`:
+//!   `path:L12`, `path#12`, `path line 12`, and `line 12 of path` or `lines 3-4 in path`. In the
+//!   word forms the path needs a `/`, a `\` or an extension, or must name a file the helper
+//!   could read. Other wording, such as `the 12th line of a.rs`, is not seen, and prose such as
+//!   `lines 1-2 in i.e.` can read as a citation.
 //! - A host name and port written without `://`, such as `example.com:443`, reads as a citation.
 //!   Numeric addresses such as `127.0.0.1:8080` do not.
 //! - The check proves the line exists, not that it says what the report claims.
@@ -56,6 +64,9 @@ const BOUNDARY: &[char] = &[
 
 /// The reason given for a file outside the folder, missing, or not readable to the helper.
 const NOT_READABLE: &str = "there is no file it could read at that path";
+
+/// The reason given for a line reference in a form the check cannot read.
+const UNCHECKABLE: &str = "write it as path:line or path:start-end so it can be checked";
 
 /// Whether the helper could read a file, given a path to it.
 pub(crate) type Readable = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
@@ -118,23 +129,34 @@ impl Unverified {
     }
 }
 
-/// One `path:start` or `path:start-end` found in a report.
+/// One line reference found in a report.
 #[derive(Debug, PartialEq, Eq)]
 struct Citation {
+    /// As the report wrote it.
     text: String,
+    /// The path, with `\` read as `/`.
     path: String,
-    start: u64,
-    end: u64,
+    /// The path is a bare name, such as `Makefile`: a citation only if the helper could read
+    /// such a file.
+    bare: bool,
+    /// The first and last line, or `None` for a form the check cannot read, such as
+    /// `a.rs line 12`.
+    lines: Option<(u64, u64)>,
 }
+
+/// Characters a sentence may end a path or a line number with.
+const TRAILING: &[char] = &['.', ':', '!', '?'];
 
 /// Every distinct citation in `report`, in the order they first appear.
 fn find(report: &str) -> Vec<Citation> {
+    let words: Vec<&str> = report
+        .split(BOUNDARY)
+        .filter(|word| !word.is_empty())
+        .collect();
     let mut found: Vec<Citation> = Vec::new();
-    for token in report.split(BOUNDARY) {
-        if token.contains("://") {
-            continue;
-        }
-        let Some(citation) = parse(token) else {
+    for (index, word) in words.iter().enumerate() {
+        let citation = parse(word).or_else(|| in_words(words.get(index..)?));
+        let Some(citation) = citation else {
             continue;
         };
         if !found.iter().any(|seen| seen.text == citation.text) {
@@ -155,33 +177,119 @@ fn digits(text: &str) -> Option<(u64, usize)> {
     Some((number, length))
 }
 
-/// `token` as a citation: a path that has a `/` or an extension, `:`, a line, maybe an end.
-fn parse(token: &str) -> Option<Citation> {
-    let (path, rest) = token.split_once(':')?;
-    let name = path.rsplit('/').next()?;
+/// The end of a range that starts a line number's text: `-14`, `–14` or `..14`, and `-L14` after
+/// an `L` line. Returns the end line and how many bytes the range takes.
+fn range_end(after: &str, lettered: bool) -> Option<(u64, usize)> {
+    let separator = ["-", "\u{2013}", ".."]
+        .into_iter()
+        .find(|separator| after.starts_with(separator))?;
+    let rest = after.get(separator.len()..)?;
+    let letter = usize::from(lettered && rest.starts_with(['L', 'l']));
+    let (end, length) = digits(rest.get(letter..)?)?;
+    Some((end, separator.len() + letter + length))
+}
+
+/// How long the drive of a Windows path such as `C:\a.rs` or `C:/a.rs` is: 2, or 0 for none.
+fn drive_length(path: &str) -> usize {
+    match path.as_bytes() {
+        [letter, b':', b'\\' | b'/', ..] if letter.is_ascii_alphabetic() => 2,
+        _ => 0,
+    }
+}
+
+/// Whether `path` reads as a path: `Some(false)` when it has a `/`, a `\` or an extension with a
+/// letter, `Some(true)` for a bare name such as `Makefile`, `None` for neither.
+fn bare_path(path: &str) -> Option<bool> {
+    if path.is_empty() || path.contains("://") {
+        return None;
+    }
+    let name = path.rsplit(['/', '\\']).next()?;
     // `a.rs` and `.env` have one; `.`, `..`, `e.g.` and `127.0.0.1` do not.
     let has_extension = name
         .rsplit_once('.')
         .is_some_and(|(_, extension)| extension.chars().any(|c| c.is_ascii_alphabetic()));
-    if path.is_empty() || !(path.contains('/') || has_extension) {
+    if path.contains(['/', '\\']) || has_extension {
+        return Some(false);
+    }
+    let bare = name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        && name.chars().any(|c| c.is_ascii_alphabetic());
+    bare.then_some(true)
+}
+
+/// `token` as a citation: a path, then `:12`, `:12-14`, `#L12` or `#L12-L14`, or a form the
+/// check cannot read, `:L12` or `#12`.
+fn parse(token: &str) -> Option<Citation> {
+    if token.contains("://") {
         return None;
     }
-    let (start, length) = digits(rest)?;
-    let after = rest.get(length..)?;
-    let separator = ["-", "\u{2013}", ".."]
-        .into_iter()
-        .find(|separator| after.starts_with(separator));
-    let range = separator.and_then(|separator| {
-        let (end, end_length) = digits(after.get(separator.len()..)?)?;
-        Some((end, separator.len() + end_length))
-    });
-    let (end, range_length) = range.unwrap_or((start, 0));
-    let text_end = path.len() + 1 + length + range_length;
+    let skip = drive_length(token);
+    let at = skip + token.get(skip..)?.find([':', '#'])?;
+    let path = token.get(..at)?;
+    let bare = bare_path(path)?;
+    let after = token.get(at + 1..)?;
+    let lettered = after.starts_with(['L', 'l']);
+    let numbers = after.get(usize::from(lettered)..)?;
+    let (start, length) = digits(numbers)?;
+    let (end, range_length) = range_end(numbers.get(length..)?, lettered).unwrap_or((start, 0));
+    let checkable = match token.get(at..=at)? {
+        ":" => !lettered,
+        _ => lettered,
+    };
+    let text_end = at + 1 + usize::from(lettered) + length + range_length;
     Some(Citation {
         text: token.get(..text_end)?.to_string(),
-        path: path.to_string(),
-        start,
-        end,
+        path: path.replace('\\', "/"),
+        bare,
+        lines: checkable.then_some((start, end)),
+    })
+}
+
+/// Whether `word` is a line number or range, such as `12` or `3-4`, maybe ending a sentence.
+fn is_line_number(word: &str) -> bool {
+    let word = word.trim_end_matches(TRAILING);
+    let Some((_, length)) = digits(word) else {
+        return false;
+    };
+    let rest = word.get(length..).unwrap_or_default();
+    rest.len() == range_end(rest, false).map_or(0, |(_, range)| range)
+}
+
+/// A line reference in words at the start of `words`, `path line 12` or `line 12 of path`, which
+/// the check cannot read.
+fn in_words(words: &[&str]) -> Option<Citation> {
+    let is_line =
+        |word: &str| word.eq_ignore_ascii_case("line") || word.eq_ignore_ascii_case("lines");
+    let is_joint = |word: &str| word.eq_ignore_ascii_case("of") || word.eq_ignore_ascii_case("in");
+    let (path, text) = match words {
+        [line, number, joint, path, ..]
+            if is_line(line) && is_line_number(number) && is_joint(joint) =>
+        {
+            let (number, path) = (
+                number.trim_end_matches(TRAILING),
+                path.trim_end_matches(TRAILING),
+            );
+            (path, format!("{line} {number} {joint} {path}"))
+        }
+        [path, line, number, ..] if is_line(line) && is_line_number(number) => {
+            let (path, number) = (
+                path.trim_end_matches(TRAILING),
+                number.trim_end_matches(TRAILING),
+            );
+            (path, format!("{path} {line} {number}"))
+        }
+        _ => return None,
+    };
+    // A path that holds its own line, such as `a.rs:3`, is read on its own.
+    if path.get(drive_length(path)..)?.contains([':', '#']) {
+        return None;
+    }
+    Some(Citation {
+        text,
+        path: path.replace('\\', "/"),
+        bare: bare_path(path)?,
+        lines: None,
     })
 }
 
@@ -196,31 +304,66 @@ fn shown(text: &str) -> String {
     short
 }
 
+/// What the check makes of one citation before any file is read.
+enum Located {
+    /// Not a citation after all: a bare name that no file the helper could read has.
+    Prose,
+    /// Bad, for this reason.
+    Bad(String),
+    /// These files may hold the cited lines.
+    In(Vec<PathBuf>),
+}
+
+/// Where `citation` points, or why it is bad, without reading any file.
+fn locate(citation: &Citation, root: &Path, files: &Files) -> Located {
+    let candidates = where_it_could_be(citation, root, files);
+    if citation.bare && candidates.is_err() {
+        return Located::Prose;
+    }
+    let Some((start, end)) = citation.lines else {
+        return Located::Bad(UNCHECKABLE.to_string());
+    };
+    if start == 0 {
+        return Located::Bad("line numbers start at 1".to_string());
+    }
+    if end < start {
+        return Located::Bad("the range ends before it starts".to_string());
+    }
+    match candidates {
+        Ok(candidates) => Located::In(candidates),
+        Err(why) => Located::Bad(why),
+    }
+}
+
 /// The citations in `report` that do not name a line `files` could have given the helper.
 pub(crate) fn check(report: &str, files: &Files) -> Vec<BadCitation> {
     let found = find(report);
     let Ok(root) = files.root.canonicalize() else {
         return found
             .into_iter()
+            .filter(|citation| !citation.bare)
             .map(|citation| BadCitation {
                 citation: shown(&citation.text),
                 why: "the folder it read could not be opened".to_string(),
             })
             .collect();
     };
-    let located: Vec<(Citation, Result<Vec<PathBuf>, String>)> = found
+    let located: Vec<(Citation, Located)> = found
         .into_iter()
         .map(|citation| {
-            let files_found = where_it_could_be(&citation, &root, files);
-            (citation, files_found)
+            let located = locate(&citation, &root, files);
+            (citation, located)
         })
         .collect();
     // Each file is read once, as far as the furthest line cited in it.
     let mut furthest: BTreeMap<PathBuf, u64> = BTreeMap::new();
-    for (citation, candidates) in &located {
-        for file in candidates.iter().flatten() {
+    for (citation, located) in &located {
+        let (Located::In(candidates), Some((_, end))) = (located, citation.lines) else {
+            continue;
+        };
+        for file in candidates {
             let line = furthest.entry(file.clone()).or_default();
-            *line = (*line).max(citation.end);
+            *line = (*line).max(end);
         }
     }
     let lines: BTreeMap<PathBuf, Lines> = furthest
@@ -232,10 +375,11 @@ pub(crate) fn check(report: &str, files: &Files) -> Vec<BadCitation> {
         .collect();
     located
         .into_iter()
-        .filter_map(|(citation, candidates)| {
-            let why = match candidates {
-                Err(why) => why,
-                Ok(candidates) => problem(&citation, &candidates, &lines)?,
+        .filter_map(|(citation, located)| {
+            let why = match located {
+                Located::Prose => return None,
+                Located::Bad(why) => why,
+                Located::In(candidates) => problem(&citation, &candidates, &lines)?,
             };
             Some(BadCitation {
                 citation: shown(&citation.text),
@@ -261,21 +405,25 @@ pub(crate) async fn check_report(
         })
 }
 
-/// Why `citation` names no line of any of `candidates`, or `None` when one has it.
+/// Why `citation` names no line of any of `candidates`, or `None` when one has it. A file is
+/// counted once, as far as the furthest line any citation wants of it, so a shorter citation of
+/// the same file passes when the count reached its own last line.
 fn problem(
     citation: &Citation,
     candidates: &[PathBuf],
     lines: &BTreeMap<PathBuf, Lines>,
 ) -> Option<String> {
+    let (_, end) = citation.lines?;
     let mut why = None;
     for file in candidates {
         match lines.get(file) {
             Some(Lines::Reached) => return None,
+            Some(Lines::Ends(count) | Lines::TooLarge(count)) if *count >= end => return None,
             Some(Lines::Ends(count)) => {
                 let noun = if *count == 1 { "line" } else { "lines" };
                 why.get_or_insert_with(|| format!("{} has {count} {noun}", shown(&citation.path)));
             }
-            Some(Lines::TooLarge) => {
+            Some(Lines::TooLarge(_)) => {
                 why.get_or_insert_with(|| {
                     format!(
                         "{} is too large to check that far (over 64 MiB)",
@@ -297,14 +445,9 @@ fn where_it_could_be(
     root: &Path,
     files: &Files,
 ) -> Result<Vec<PathBuf>, String> {
-    if citation.start == 0 {
-        return Err("line numbers start at 1".to_string());
-    }
-    if citation.end < citation.start {
-        return Err("the range ends before it starts".to_string());
-    }
     let written = Path::new(&citation.path);
-    let bases: Vec<&Path> = if written.is_absolute() {
+    // A path with a drive letter is absolute on Windows; elsewhere it names nothing.
+    let bases: Vec<&Path> = if written.is_absolute() || drive_length(&citation.path) > 0 {
         vec![Path::new("/")]
     } else {
         std::iter::once(files.root.as_path())
@@ -340,8 +483,8 @@ enum Lines {
     Reached,
     /// The file ends after this many lines, before the wanted one.
     Ends(u64),
-    /// The byte limit came before the wanted line or the end.
-    TooLarge,
+    /// The byte limit came before the wanted line or the end, after this many lines.
+    TooLarge(u64),
     /// The file could not be opened or read.
     Unreadable,
 }
@@ -370,7 +513,7 @@ fn count_lines(file: &Path, wanted: u64, max_bytes: u64) -> Lines {
             };
         }
         if read >= max_bytes {
-            return Lines::TooLarge;
+            return Lines::TooLarge(finished);
         }
         let newlines = buffer.iter().filter(|byte| **byte == b'\n').count();
         finished = finished.saturating_add(u64::try_from(newlines).unwrap_or(u64::MAX));
@@ -411,7 +554,7 @@ pub(crate) fn failed_call(helper: &str, unverified: &Unverified) -> Result<ToolO
 /// What the helper is sent, once, when its report has bad citations.
 pub(crate) fn correction(bad: &[BadCitation]) -> String {
     format!(
-        "Some citations in your report do not name a line of a file you read:\n{}\n\nCheck each one and send your whole report again. Every path:line must name a line that exists, with the path relative to the folder you read. Leave out any citation you cannot check.",
+        "Some citations in your report do not name a line of a file you read:\n{}\n\nCheck each one and send your whole report again. Write every citation as path:line or path:start-end, with the path relative to the folder you read, and make sure each names a line that exists. Leave out any citation you cannot check.",
         listed(bad)
     )
 }
@@ -447,225 +590,4 @@ pub(crate) fn failure(helper: &str, unverified: &Unverified) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs;
-
-    fn project() -> tempfile::TempDir {
-        let temp = tempfile::tempdir().unwrap();
-        fs::create_dir_all(temp.path().join("src")).unwrap();
-        fs::write(temp.path().join("src/engine.rs"), "one\ntwo\nthree\n").unwrap();
-        fs::write(temp.path().join("src/open.rs"), "one\ntwo").unwrap();
-        fs::write(temp.path().join(".env"), "KEY=1\n").unwrap();
-        temp
-    }
-
-    fn checked(report: &str, root: &Path, scope: Option<&Path>) -> Vec<String> {
-        let files = Files {
-            root: root.to_path_buf(),
-            scope: scope.map(Path::to_path_buf),
-            readable: Arc::new(|path: &Path| !path.ends_with(".env")),
-        };
-        check(report, &files)
-            .into_iter()
-            .map(|bad| format!("{} | {}", bad.citation, bad.why))
-            .collect()
-    }
-
-    #[test]
-    fn citations_are_found_with_ranges_and_without_urls() {
-        let found: Vec<String> = find(
-            "See src/a.rs:3, `src/b.rs:10-12` and (lib.rs:7). Docs at https://example.com:443/x and localhost:8080. Again src/a.rs:3.",
-        )
-        .into_iter()
-        .map(|citation| citation.text)
-        .collect();
-        assert_eq!(found, ["src/a.rs:3", "src/b.rs:10-12", "lib.rs:7"]);
-    }
-
-    #[test]
-    fn a_column_after_the_line_is_not_part_of_the_line() {
-        let found = find("at src/a.rs:3:14.");
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].text, "src/a.rs:3");
-        assert_eq!((found[0].start, found[0].end), (3, 3));
-    }
-
-    #[test]
-    fn lines_that_exist_pass_and_lines_past_the_end_do_not() {
-        let temp = project();
-        assert!(checked("src/engine.rs:1 and src/engine.rs:2-3", temp.path(), None).is_empty());
-        assert_eq!(
-            checked("src/engine.rs:4 and src/engine.rs:2-9", temp.path(), None),
-            [
-                "src/engine.rs:4 | src/engine.rs has 3 lines",
-                "src/engine.rs:2-9 | src/engine.rs has 3 lines"
-            ]
-        );
-    }
-
-    #[test]
-    fn a_last_line_without_a_newline_counts() {
-        let temp = project();
-        assert!(checked("src/open.rs:2", temp.path(), None).is_empty());
-        assert_eq!(
-            checked("src/open.rs:3", temp.path(), None),
-            ["src/open.rs:3 | src/open.rs has 2 lines"]
-        );
-    }
-
-    #[test]
-    fn missing_outside_unreadable_and_malformed_citations_are_bad() {
-        let temp = project();
-        let outside = tempfile::tempdir().unwrap();
-        fs::write(outside.path().join("other.rs"), "x\n").unwrap();
-        let escape = format!(
-            "../{}/other.rs:1",
-            outside.path().file_name().unwrap().to_str().unwrap()
-        );
-        let report =
-            format!("src/nope.rs:1 {escape} .env:1 src/engine.rs:0 src/engine.rs:3-2 src:1");
-        assert_eq!(
-            checked(&report, temp.path(), None),
-            [
-                "src/nope.rs:1 | there is no file it could read at that path".to_string(),
-                format!("{escape} | there is no file it could read at that path"),
-                ".env:1 | there is no file it could read at that path".to_string(),
-                "src/engine.rs:0 | line numbers start at 1".to_string(),
-                "src/engine.rs:3-2 | the range ends before it starts".to_string(),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_path_may_count_from_the_folder_it_was_asked_to_search() {
-        let temp = project();
-        let scope = temp.path().join("src");
-        assert!(checked("engine.rs:2", temp.path(), Some(&scope)).is_empty());
-        assert_eq!(checked("engine.rs:2", temp.path(), None).len(), 1);
-    }
-
-    #[test]
-    fn an_absolute_path_inside_the_folder_passes() {
-        let temp = project();
-        let root = temp.path().canonicalize().unwrap();
-        let report = format!("{}:2", root.join("src/engine.rs").display());
-        assert!(checked(&report, temp.path(), None).is_empty());
-    }
-
-    #[test]
-    fn numeric_addresses_are_not_citations_and_table_cells_are() {
-        let found: Vec<String> =
-            find("Listens on 127.0.0.1:8080 or 0.0.0.0:3000 |src/a.rs:3| path=src/b.rs:4")
-                .into_iter()
-                .map(|citation| citation.text)
-                .collect();
-        assert_eq!(found, ["src/a.rs:3", "src/b.rs:4"]);
-    }
-
-    #[test]
-    fn a_dotted_range_and_a_huge_line_number_are_checked() {
-        let found = find("src/a.rs:10..20 and src/a.rs:99999999999999999999999");
-        assert_eq!(found.len(), 2);
-        assert_eq!(
-            (found[0].text.as_str(), found[0].end),
-            ("src/a.rs:10..20", 20)
-        );
-        assert_eq!(found[1].start, u64::MAX);
-        let temp = project();
-        assert_eq!(
-            checked("src/engine.rs:99999999999999999999999", temp.path(), None),
-            ["src/engine.rs:99999999999999999999999 | src/engine.rs has 3 lines"]
-        );
-    }
-
-    #[test]
-    fn a_name_in_both_folders_passes_when_either_has_the_line() {
-        let temp = project();
-        fs::write(temp.path().join("engine.rs"), "one\n").unwrap();
-        let scope = temp.path().join("src");
-        assert!(checked("engine.rs:3", temp.path(), Some(&scope)).is_empty());
-        assert_eq!(
-            checked("engine.rs:4", temp.path(), Some(&scope)),
-            ["engine.rs:4 | engine.rs has 1 line"]
-        );
-    }
-
-    #[test]
-    fn counting_stops_at_the_wanted_line_and_at_the_byte_limit() {
-        let temp = project();
-        let file = temp.path().join("src/engine.rs");
-        assert_eq!(count_lines(&file, 2, 1), Lines::Reached);
-        assert_eq!(count_lines(&file, 9, u64::MAX), Lines::Ends(3));
-        let big = temp.path().join("big.txt");
-        fs::write(&big, "x".repeat(20_000)).unwrap();
-        assert_eq!(count_lines(&big, 2, 8_192), Lines::TooLarge);
-        assert_eq!(
-            count_lines(&temp.path().join("gone"), 1, 9),
-            Lines::Unreadable
-        );
-    }
-
-    #[test]
-    fn shown_citations_are_redacted_and_shortened() {
-        let temp = project();
-        let key = format!("sk-{}", "A".repeat(32));
-        let long = format!("src/{}.rs:1", "b".repeat(300));
-        let bad = checked(&format!("src/{key}.rs:1 {long}"), temp.path(), None);
-        assert_eq!(bad.len(), 2);
-        assert!(!bad[0].contains(&key), "{}", bad[0]);
-        let (citation, _) = bad[1].split_once(" | ").unwrap();
-        assert_eq!(citation.chars().count(), MAX_SHOWN_CHARS + 1);
-        assert!(citation.ends_with('\u{2026}'));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_path_the_helper_could_not_read_as_written_is_bad() {
-        let temp = project();
-        let link = tempfile::tempdir().unwrap();
-        let root = link.path().join("project");
-        std::os::unix::fs::symlink(temp.path(), &root).unwrap();
-        let guarded = root.join("src/engine.rs");
-        let files = Files {
-            root: root.clone(),
-            scope: None,
-            readable: Arc::new(move |path: &Path| path != guarded),
-        };
-        let bad = check("src/engine.rs:1", &files);
-        assert_eq!(bad.len(), 1);
-        assert_eq!(bad[0].why, NOT_READABLE);
-    }
-
-    #[test]
-    fn the_rerun_prompt_holds_the_task_the_report_and_the_correction() {
-        let bad = [BadCitation {
-            citation: "a.rs:9".into(),
-            why: "a.rs has 1 line".into(),
-        }];
-        let prompt = rerun_prompt("Find it.", "It is in a.rs:9.", &bad);
-        assert!(prompt.starts_with("Find it.\n\nYour previous report:\nIt is in a.rs:9.\n\n"));
-        assert!(prompt.ends_with(&correction(&bad)));
-    }
-
-    #[test]
-    fn the_correction_and_the_failure_list_each_bad_citation() {
-        let bad = [BadCitation {
-            citation: "src/engine.rs:9".into(),
-            why: "src/engine.rs has 3 lines".into(),
-        }];
-        let correction = correction(&bad);
-        assert!(correction.contains("- `src/engine.rs:9`: src/engine.rs has 3 lines"));
-        let unverified = |reason| Unverified {
-            reason,
-            bad: bad.to_vec(),
-        };
-        let still = failure("search helper", &unverified(Reason::StillBad));
-        assert!(still.starts_with("the search helper's report still cites"));
-        assert!(still.contains("`src/engine.rs:9`"));
-        let empty = failure("code helper", &unverified(Reason::EmptyCorrection));
-        assert!(empty.starts_with("the code helper sent an empty report"));
-        let spent = failure("code helper", &unverified(Reason::NoRequestsLeft));
-        assert!(spent.contains("no requests left"));
-    }
-}
+mod tests;
