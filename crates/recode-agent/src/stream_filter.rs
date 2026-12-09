@@ -457,6 +457,57 @@ mod tests {
         assert_eq!(emitted.concat(), payload);
     }
 
+    /// Every shape `korg-redact@v1` knows, in some surrounding text.
+    const EVERY_SHAPE: &[&str] = &[
+        "hello sk-ant-api03-TEST0123456789abcdefghij world",
+        "or sk-or-v1-0123456789abcdef0123456789abcdef here",
+        "token Bearer abcdefghijklmnopqrstuvwxyz123456 done",
+        "ghp_0123456789abcdefghijklmnopqrstuvwxyz!",
+        "pat github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz end",
+        "slack xoxb-1234567890-abcdefghij more",
+        "aws AKIAIOSFODNN7EXAMPLE and ASIAIOSFODNN7EXAMPLE.",
+        "google AIzaSyA0123456789abcdefghijklmnopqrstuv ok",
+        "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N ok",
+        "url https://alice:hunter2secret@example.com/repo ",
+        "API_TOKEN=abcdefghijklmnopqrstuvwx next",
+        "export DB_PASSWORD=\"quoted value here\" then",
+        "MY_SECRET: plainvalue123 then",
+        r#"{"api_key": "super-secret-value-1234"} ok"#,
+        "key -----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA0123\nabcdef==\n-----END RSA PRIVATE KEY----- after",
+        "cut -----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC",
+    ];
+
+    fn streamed(chunks: &[&str]) -> String {
+        let mut redactor = StreamRedactor::new();
+        let mut got: String = chunks.iter().map(|chunk| redactor.push(chunk)).collect();
+        got.push_str(&redactor.finish());
+        got
+    }
+
+    #[test]
+    fn every_secret_shape_redacts_across_three_way_and_one_character_splits() {
+        for input in EVERY_SHAPE {
+            let (expected, _) = redact_string(input);
+            assert_ne!(&expected, input, "case must redact: {input}");
+            let bounds: Vec<usize> = (0..=input.len())
+                .filter(|&at| input.is_char_boundary(at))
+                .collect();
+            for &a in &bounds {
+                for &b in bounds.iter().filter(|&&b| b >= a) {
+                    let got = streamed(&[&input[..a], &input[a..b], &input[b..]]);
+                    assert_eq!(got, expected, "splits {a},{b} of {input:?}");
+                }
+            }
+            let chars: Vec<String> = input.chars().map(String::from).collect();
+            let chars: Vec<&str> = chars.iter().map(String::as_str).collect();
+            assert_eq!(
+                streamed(&chars),
+                expected,
+                "one character at a time: {input:?}"
+            );
+        }
+    }
+
     #[test]
     fn all_secret_shapes_redact_across_arbitrary_two_way_splits() {
         let cases = [
