@@ -220,3 +220,62 @@ test("fenced code blocks include a Copy input control without polluting textCont
   assert.equal(wrapper.children[1].tagName, "PRE");
   assert.equal(frag.textContent, "echo hi");
 });
+
+// ---- unplugged mode's meter line ---------------------------------------------------------------
+
+/** dashboard.js's showNotice and clearTimelineEntries, run against fake page parts. */
+function meterLinePage() {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const source = fs.readFileSync(path.join(__dirname, "../ui/dashboard.js"), "utf8");
+  const fn = (name) => {
+    const start = source.indexOf(`\nfunction ${name}(`);
+    assert.ok(start > -1, `dashboard.js has ${name}`);
+    return source.slice(start, source.indexOf("\n}\n", start) + 2);
+  };
+  const prefix = source.match(/^const METER_PREFIX = .*$/m)[0];
+  const ui = {
+    "unplugged-meter": { hidden: true, textContent: "" },
+    "empty-state": { hidden: true },
+    timeline: { querySelectorAll: () => [] },
+  };
+  const build = new Function(
+    "ui",
+    "window",
+    "streaming",
+    "toolRowMap",
+    "swarmChatCardMap",
+    "resetStreaming",
+    "entry",
+    "chatActivity",
+    `let entries = 0, trimmed = false, timelineFollowing = true, activeThreadTitle = "";
+     let openActivity = null, currentView = "session";
+     ${prefix}
+     ${fn("showNotice")}
+     ${fn("clearTimelineEntries")}
+     ${fn("hideUnpluggedMeter")}
+     return { showNotice, clearTimelineEntries };`,
+  );
+  const page = build(
+    ui,
+    { cancelAnimationFrame() {} },
+    {},
+    new Map(),
+    new Map(),
+    () => {},
+    () => ({}),
+    { writeStep() {}, describeNote: () => ({}) },
+  );
+  return { ...page, meter: ui["unplugged-meter"] };
+}
+
+test("the meter line above the composer leaves with the conversation it came from", () => {
+  const page = meterLinePage();
+  page.showNotice("info", "[meter] step 3 · context 10.0k of 200.0k · 4s");
+  assert.equal(page.meter.hidden, false);
+  assert.equal(page.meter.textContent, "meter · step 3 · context 10.0k of 200.0k · 4s");
+  // A new, resumed, forked or other workspace's conversation starts by clearing the timeline.
+  page.clearTimelineEntries();
+  assert.equal(page.meter.hidden, true);
+  assert.equal(page.meter.textContent, "");
+});

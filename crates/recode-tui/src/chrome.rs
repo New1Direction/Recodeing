@@ -188,54 +188,89 @@ pub(crate) fn draw_top_line(
         return;
     }
     let status = &state.status;
-    let mut right = String::new();
-    if compact {
-        right.push_str(&safety_label(status));
-        right.push(' ');
-    }
-    if let (Some(used), Some(window)) = (status.context_used, status.context_window) {
-        if compact {
-            right.push_str("· ");
-        }
-        right.push_str(&format!(
-            "{} / {} ",
-            compact_tokens(used),
-            compact_tokens(window)
-        ));
-    }
-
     let wordmark = " recode ";
-    let mut used = wordmark.width();
-    let mut spans = vec![Span::styled(
-        wordmark,
-        Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
-    )];
-    if let Some(badge) = state
+    let badge = state
         .theme
         .ui
         .tui_status_badge
         .as_deref()
         .map(sanitize_terminal_text)
         .filter(|badge| !badge.is_empty())
-    {
-        let part = format!("{badge} ");
-        used += part.width();
-        spans.push(Span::styled(part, Style::default().fg(p.dim)));
+        .map(|badge| format!("{badge} "));
+    let brand = wordmark.width() + badge.as_deref().map_or(0, UnicodeWidthStr::width);
+    let context = match (status.context_used, status.context_window) {
+        (Some(used), Some(window)) => Some(format!(
+            "{} / {}",
+            compact_tokens(used),
+            compact_tokens(window)
+        )),
+        _ => None,
+    };
+    let width = usize::from(area.width);
+    let (right, show_brand) =
+        top_right(compact.then(|| safety_label(status)), context, width, brand);
+
+    if show_brand {
+        let mut spans = vec![Span::styled(
+            wordmark,
+            Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
+        )];
+        if let Some(badge) = badge {
+            spans.push(Span::styled(badge, Style::default().fg(p.dim)));
+        }
+        if let Some(project) = &status.project {
+            let room = width.saturating_sub(brand + right.width() + 1);
+            spans.push(Span::styled(
+                keep_tail(&sanitize_terminal_text(project), room),
+                Style::default().fg(p.muted),
+            ));
+        }
+        frame.render_widget(Paragraph::new(Line::from(spans)), area);
     }
-    if let Some(project) = &status.project {
-        let room = usize::from(area.width).saturating_sub(used + right.width() + 1);
-        spans.push(Span::styled(
-            keep_tail(&sanitize_terminal_text(project), room),
-            Style::default().fg(p.muted),
-        ));
-    }
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
     if !right.is_empty() {
         frame.render_widget(
             Paragraph::new(Span::styled(right.clone(), Style::default().fg(p.text))),
             right_part(area, right.width()),
         );
     }
+}
+
+/// The top line's right side within `width` cells, and whether the wordmark (`brand` cells) still
+/// fits beside it. Each part shows whole or not at all, first to last: the gate, an open network
+/// and unplugged mode (`safety`, on a small screen), then the context size, then the wordmark.
+/// Only a safety label wider than the whole line is cut, at its end.
+fn top_right(
+    safety: Option<String>,
+    context: Option<String>,
+    width: usize,
+    brand: usize,
+) -> (String, bool) {
+    let with_space = |text: String| {
+        if text.is_empty() {
+            text
+        } else {
+            format!("{text} ")
+        }
+    };
+    let full = with_space(
+        [safety.clone(), context]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · "),
+    );
+    let safety = safety.unwrap_or_default();
+    let safety_only = with_space(safety.clone());
+    for right in [&full, &safety_only] {
+        if right.width() + brand <= width {
+            return (right.clone(), true);
+        }
+        if right.width() <= width {
+            return (right.clone(), false);
+        }
+    }
+    // The padding space goes before any of the label does.
+    (keep_head(&safety, width), false)
 }
 
 /// What the conversation area starts with before the first message: who is answering, under

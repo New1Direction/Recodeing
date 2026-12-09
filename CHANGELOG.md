@@ -7,6 +7,10 @@ All notable changes to **Recodeing** are documented in this file.
 ### Benchmarks
 - **`bench/terminal-bench` compares unplugged mode with the default on Terminal-Bench.** A Harbor agent installs the released `recode` Linux binary into each task container (checked against the release's SHA-256) and runs one headless turn per task; the arms differ only by `--unplugged`. `run.sh` has a free smoke mode with a scripted model, a one-trial cost probe, and a 20-trial pilot; paid modes set a spend ceiling per trial, show the most they can spend and wait for `yes`. `compare.py` applies the decision rule in its README, fixed before any paid run. A trial that stopped for a reason that isn't the model's (settings, key, an unpriced model, the provider or the connection) counts as an error, not a failed task, and a cost cut short by a timeout is used only as a lower bound. No paid run yet.
 
+### Fixed
+- **A small terminal no longer shows a context size cut mid-number.** Below 40 columns or 12 rows the top line cut its right side at the edge, so `12K / 200K` could read `12K / 2`, and the gate could be drawn over the `recode` wordmark (`recgate free`). Each part now shows whole or not at all: the gate, an open network and `unplugged` first, then the context size, the wordmark and the project.
+- **The dashboard's meter line leaves with its conversation.** The latest unplugged meter line above the message box stayed after you started, resumed, forked or switched conversations, showing another chat's numbers. It now clears with the conversation, and still stays after a turn ends.
+
 ## [1.5.5] - 2026-12-09
 
 ### Unplugged mode

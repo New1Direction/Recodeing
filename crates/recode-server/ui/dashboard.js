@@ -2303,7 +2303,15 @@ function clearTimelineEntries() {
     ui["breadcrumb-view"].textContent = "Chat";
   }
   resetStreaming();
+  // The meter line belongs to the conversation that is leaving: a new one has not spent anything.
+  hideUnpluggedMeter();
   ui["empty-state"].hidden = false;
+}
+
+function hideUnpluggedMeter() {
+  if (!ui["unplugged-meter"]) return;
+  ui["unplugged-meter"].hidden = true;
+  ui["unplugged-meter"].textContent = "";
 }
 
 function updateLiveStreamingEntry(type, chunk) {
@@ -7238,10 +7246,7 @@ function renderPermissionUi(data) {
   if (ui["composer-unplugged"]) {
     ui["composer-unplugged"].hidden = !unplugged;
   }
-  if (ui["unplugged-meter"] && !unplugged) {
-    ui["unplugged-meter"].hidden = true;
-    ui["unplugged-meter"].textContent = "";
-  }
+  if (!unplugged) hideUnpluggedMeter();
   if (ui["perm-no-push"]) {
     ui["perm-no-push"].checked = noPush;
     ui["perm-no-push"].disabled = mode === "full_auto";

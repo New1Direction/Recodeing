@@ -26,8 +26,9 @@ Unplugged mode removes checks you otherwise get, so every front end that offers 
   `--stream-json` each meter line is a `notice` whose text starts `[meter]`.
 - **Dashboard and Mac app:** turn it on under Permissions, **Unplugged** (it restarts the chat with
   `--unplugged`). While it is on, the permission pill says `· Unplugged`, an Unplugged chip sits
-  next to the effort pill, and the latest meter line shows above the message box. Every meter
-  line is also in the chat's activity.
+  next to the effort pill, and the latest meter line shows above the message box. It stays there
+  after the turn ends, and goes when you start, resume, fork or switch to another conversation, or
+  turn Unplugged off. Every meter line is also in the chat's activity.
 
 ## What changes
 

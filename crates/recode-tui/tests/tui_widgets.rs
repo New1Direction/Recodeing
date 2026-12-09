@@ -757,3 +757,41 @@ fn unplugged_meter_lines_show_in_the_conversation() {
     );
     assert!(!text.contains("[meter]"), "{text}");
 }
+
+#[test]
+fn a_small_screen_shows_each_part_of_the_top_line_whole_or_not_at_all() {
+    for network in [None, Some("allow")] {
+        let mut status = default_status();
+        status.unplugged = true;
+        status.network = network.map(Into::into);
+        status.context_used = Some(12_000);
+        status.context_window = Some(200_000);
+        status.project = Some("/Users/someone/projects/a-long-project-name".into());
+        let mut state = AppState::new(status, Vec::new());
+        state.submit_text("hi".into());
+        let safety = match network {
+            Some(_) => "gate free · net allow · unplugged",
+            None => "gate free · unplugged",
+        };
+        let narrowest = u16::try_from(safety.chars().count()).unwrap();
+        for height in [10, 30] {
+            for width in narrowest..=60 {
+                let terminal = render(&state, width, height);
+                let text = buffer_text(&terminal);
+                // The gate, the network and unplugged mode stay whole wherever they fit.
+                assert!(text.contains(safety), "{width}x{height}:\n{text}");
+                let top = row(&terminal, 0);
+                // Nothing is drawn over the wordmark, and the context size is never cut to a
+                // number that reads as a different one (`12K / 2`).
+                assert!(
+                    top.contains(" recode ") || !top.contains("rec"),
+                    "{width}x{height}: {top}"
+                );
+                assert!(
+                    top.contains("12K / 200K") || !top.contains("12K"),
+                    "{width}x{height}: {top}"
+                );
+            }
+        }
+    }
+}
