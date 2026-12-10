@@ -5,7 +5,7 @@ use super::probe::resolve_executable;
 use super::process::ClaudeProcess;
 use super::protocol::{
     SystemPromptMode, encode_user_message, join_system_parts, messages_to_claude_content,
-    model_matches_requested, original_tool_name, tool_result_to_mcp,
+    model_matches_requested, original_tool_name, tool_input_from_cli, tool_result_to_mcp,
 };
 use super::{CONNECTION, ClaudeAgentConfig, FAMILY};
 use crate::caps::{self, Vendor};
@@ -766,7 +766,9 @@ impl TurnPump {
                         .unwrap_or("")
                         .to_string();
                     if let Some(orig) = original_tool_name(wire_name, &self.tools) {
-                        let input = block.get("input").cloned().unwrap_or_else(|| json!({}));
+                        let input = tool_input_from_cli(
+                            block.get("input").cloned().unwrap_or_else(|| json!({})),
+                        );
                         if !self.offered_tool_calls.contains(&id) {
                             self.offered_tool_calls.push(id.clone());
                         }

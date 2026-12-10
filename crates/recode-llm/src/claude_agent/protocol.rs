@@ -141,6 +141,26 @@ pub fn original_tool_name<'a>(wire_name: &str, tools: &'a [ToolSpec]) -> Option<
         .map(|tool| tool.name.as_str())
 }
 
+/// The key Claude Code puts a tool input it could not parse under: `{"__unparsedToolInput":
+/// {"raw": "<text>"}}`.
+const CLI_UNPARSED_INPUT_KEY: &str = "__unparsedToolInput";
+
+/// A tool input as Claude Code reported it, in Recodeing's form. Input the CLI could not parse
+/// becomes its raw text as a JSON string, as the direct API provider stores it, so the agent
+/// answers the call without running it; any other input passes through unchanged.
+pub fn tool_input_from_cli(input: Value) -> Value {
+    match input {
+        Value::Object(map) if map.len() == 1 && map.contains_key(CLI_UNPARSED_INPUT_KEY) => {
+            let wrapper = &map[CLI_UNPARSED_INPUT_KEY];
+            match wrapper.get("raw").and_then(Value::as_str) {
+                Some(raw) => Value::String(raw.to_string()),
+                None => Value::String(wrapper.to_string()),
+            }
+        }
+        other => other,
+    }
+}
+
 /// Truncate a tool description at a UTF-8 boundary within Claude Code's 2048-byte limit.
 pub fn tool_description(tool: &ToolSpec) -> String {
     let desc = tool.description.as_str();
@@ -489,6 +509,29 @@ pub fn model_matches_requested(
 mod tests {
     use super::*;
     use recode_core::tool::{Effect, ToolSource};
+
+    #[test]
+    fn input_the_cli_could_not_parse_becomes_its_raw_text() {
+        let raw = r#"{"edits": []}}"#;
+
+        let input = tool_input_from_cli(json!({"__unparsedToolInput": {"raw": raw}}));
+
+        assert_eq!(input, Value::String(raw.into()));
+    }
+
+    #[test]
+    fn a_wrapper_without_raw_text_is_still_not_an_object() {
+        let input = tool_input_from_cli(json!({"__unparsedToolInput": {}}));
+
+        assert!(!input.is_object(), "{input}");
+    }
+
+    #[test]
+    fn input_that_parsed_passes_through_unchanged() {
+        let parsed = json!({"path": "a.txt", "__unparsedToolInput": "is only a field here"});
+
+        assert_eq!(tool_input_from_cli(parsed.clone()), parsed);
+    }
 
     fn sample_tool(name: &str) -> ToolSpec {
         ToolSpec {

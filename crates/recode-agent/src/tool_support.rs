@@ -23,7 +23,8 @@ pub(crate) enum ParallelItem {
 }
 
 pub(crate) fn is_parallel_readonly_call(call: &ToolCall, tools: &mcp::Snapshot) -> bool {
-    if tools.external.contains_key(&call.name) {
+    // A call whose input is not an object goes the one-at-a-time way, where `call_tool` answers it.
+    if tools.external.contains_key(&call.name) || !call.input.is_object() {
         return false;
     }
     if call.name == "patch" {
@@ -285,6 +286,25 @@ pub(crate) fn extract_successful_tool_paths(messages: &[Message], root: &Path) -
         }
     }
     out
+}
+
+/// The answer to a call whose input is not one JSON object, or None when it is. Nothing runs; the
+/// text says what was wrong, with the parser's position when the input did not parse, so the
+/// model can send the call again.
+pub(crate) fn invalid_input_output(call: &ToolCall) -> Option<ToolOutput> {
+    let problem = match &call.input {
+        Value::Object(_) => return None,
+        Value::String(raw) => match serde_json::from_str::<Value>(raw) {
+            Err(error) => format!("was not valid JSON ({error})"),
+            Ok(_) => "must be a JSON object".to_string(),
+        },
+        _ => "must be a JSON object".to_string(),
+    };
+    let message = format!(
+        "the `{}` call's input {problem}, so nothing ran; send the call again with its input as one JSON object",
+        call.name
+    );
+    Some(ToolOutput::error(message).with_data(serde_json::json!({"code": "invalid_tool_input"})))
 }
 
 pub(crate) fn gate_blocked(code: &str, message: &str, by: &str) -> ToolOutput {

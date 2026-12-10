@@ -180,6 +180,9 @@ impl Agent {
         let Some(spec) = tools.iter().find(|spec| spec.name == call.name) else {
             return Ok(ToolOutput::error(format!("unknown tool `{}`", call.name)));
         };
+        if let Some(output) = invalid_input_output(call) {
+            return Ok(output);
+        }
         if let Some(tool) = external.and_then(|external| external.get(&call.name)) {
             let facts = recode_core::CallFacts::default();
             let outcome = self
