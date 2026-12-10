@@ -2536,7 +2536,7 @@ impl Agent {
                                         &turn_goal,
                                         cancel,
                                     )
-                                    .await
+                                    .await?
                                 {
                                     if changes_required {
                                         let notice = format!(
@@ -4223,15 +4223,24 @@ impl Agent {
         clean_text(truncate_utf8_bytes(trimmed, MAX_DIFF_BYTES)).ok()
     }
 
+    /// The Second Ear's review of the turn's changes: `None` when there is nothing to review or
+    /// it gave no usable report. Counted like a summary: outside the turn's request count, inside
+    /// the spend ceiling, so a review whose worst case does not fit is not sent and stops the turn.
     async fn run_second_ear_review(
         &self,
         modified_files: &[String],
         turn_goal: &str,
         cancel: &CancellationToken,
-    ) -> Option<(String, bool, String)> {
-        let (ear_provider, ear_model) = self.second_ear_backend.as_ref()?;
-        let diff_payload = self.collect_second_ear_payload(modified_files).await?;
-        let clean_goal = clean_text(truncate_utf8_bytes(turn_goal.trim(), 1500)).ok()?;
+    ) -> Result<Option<(String, bool, String)>, AgentError> {
+        let Some((ear_provider, ear_model)) = self.second_ear_backend.as_ref() else {
+            return Ok(None);
+        };
+        let Some(diff_payload) = self.collect_second_ear_payload(modified_files).await else {
+            return Ok(None);
+        };
+        let Ok(clean_goal) = clean_text(truncate_utf8_bytes(turn_goal.trim(), 1500)) else {
+            return Ok(None);
+        };
         let user_prompt = format!(
             "Goal:\n{clean_goal}\n\nModified files: {}\n\nChanges to review:\n```diff\n{diff_payload}\n```",
             modified_files.join(", ")
@@ -4245,41 +4254,87 @@ impl Agent {
         request.max_output_tokens = 1500;
         request.effort = Some(recode_core::Effort::Medium);
 
-        let Ok(mut stream) = ear_provider.stream(request, cancel.clone()).await else {
-            return None;
-        };
-        let mut raw_text = String::new();
-        let mut completion_text = None;
-        while let Some(item) = stream.next().await {
-            match item {
-                Ok(StreamEvent::Text { delta, .. }) => raw_text.push_str(&delta),
-                Ok(StreamEvent::Done { completion }) => {
-                    let msg_text = completion.message.text();
-                    if !msg_text.trim().is_empty() {
-                        completion_text = Some(msg_text);
-                    }
-                    break;
-                }
-                Err(_) => return None,
-                _ => {}
+        let caps = ear_provider.caps(ear_model);
+        let mut permit = match &self.budget {
+            Some(budget) => {
+                let worst_case =
+                    recode_llm::worst_case::worst_case_cost_micro_usd(ear_model, &caps, &request);
+                Some(
+                    budget
+                        .admit_summary(worst_case, self.spend_target().as_ref())
+                        .await?,
+                )
             }
-        }
-        let chosen = if raw_text.trim().is_empty() {
-            completion_text?
-        } else {
-            raw_text
+            None => None,
         };
-        let clean_report = clean_text(truncate_utf8_bytes(chosen.trim(), 4096)).ok()?;
+        if let Some(permit) = &mut permit {
+            permit.mark_sent();
+        }
+        let (reply, cost) =
+            read_second_ear_reply(ear_provider, ear_model, caps.price, request, cancel).await;
+        if let Some(permit) = permit {
+            permit.finish(cost).await?;
+        }
+        let Some(chosen) = reply else {
+            return Ok(None);
+        };
+        let Ok(clean_report) = clean_text(truncate_utf8_bytes(chosen.trim(), 4096)) else {
+            return Ok(None);
+        };
         if clean_report.is_empty() {
-            return None;
+            return Ok(None);
         }
         let changes_required = clean_report
             .lines()
             .filter(|l| !l.trim().is_empty())
             .take(4)
             .any(|l| l.to_ascii_uppercase().contains("CHANGES REQUIRED"));
-        Some((ear_model.clone(), changes_required, clean_report))
+        Ok(Some((ear_model.clone(), changes_required, clean_report)))
     }
+}
+
+/// The Second Ear's reply: its text, `None` when it gave none or failed, and what it cost, `None`
+/// when that is unknown: no price, another model answered, or it failed after the provider may
+/// have done work.
+async fn read_second_ear_reply(
+    provider: &Arc<dyn Provider>,
+    model: &str,
+    price: Option<recode_core::model::Price>,
+    request: ModelRequest,
+    cancel: &CancellationToken,
+) -> (Option<String>, Option<u64>) {
+    let tempo = request.tempo;
+    let mut stream = match provider.stream(request, cancel.clone()).await {
+        Ok(stream) => stream,
+        Err(error) => return (None, error.failure_cost_micro_usd()),
+    };
+    let mut raw_text = String::new();
+    while let Some(item) = stream.next().await {
+        match item {
+            Ok(StreamEvent::Text { delta, .. }) => raw_text.push_str(&delta),
+            Ok(StreamEvent::Done { completion }) => {
+                let cost = match completion.served_by {
+                    None => recode_llm::caps::request_cost_micro_usd(
+                        model,
+                        price,
+                        &completion.usage,
+                        tempo,
+                    ),
+                    Some(_) => None,
+                };
+                let text = if raw_text.trim().is_empty() {
+                    Some(completion.message.text()).filter(|text| !text.trim().is_empty())
+                } else {
+                    Some(raw_text)
+                };
+                return (text, cost);
+            }
+            Err(error) => return (None, error.failure_cost_micro_usd()),
+            _ => {}
+        }
+    }
+    // The stream ended without its last event: the provider may have done the work.
+    (None, None)
 }
 
 fn clean_text(text: &str) -> Result<String, AgentError> {

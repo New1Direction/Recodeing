@@ -557,3 +557,94 @@ async fn a_turn_cancelled_while_its_reply_is_journaled_keeps_the_take_spend_know
         "the reply is journaled with its cost, so the claim is released, not settled unknown"
     );
 }
+
+/// A lead that costs nothing, on a model with no table price, and a project folder to write in.
+fn free_lead(dir: &std::path::Path) -> (Arc<MockProvider>, std::path::PathBuf) {
+    let free = |step: MockStep| {
+        step.with_usage(recode_core::Usage {
+            input: Some(10),
+            output: Some(10),
+            ..recode_core::Usage::default()
+        })
+    };
+    let mut script = MockScript::new().with_caps(recode_core::ModelCaps {
+        price: Some(recode_core::model::Price {
+            input: 0,
+            output: 0,
+            cache_read: 0,
+            cache_write: 0,
+        }),
+        ..recode_core::ModelCaps::default()
+    });
+    script.steps = vec![
+        free(MockStep::tool(
+            "write_file",
+            json!({"path": "lib.rs", "content": "pub fn ok() -> i32 { 1 }"}),
+        )),
+        free(MockStep::text("Added ok().")),
+    ];
+    let root = dir.join("project");
+    fs::create_dir_all(&root).unwrap();
+    (
+        Arc::new(MockProvider::new("lead", script)),
+        root.canonicalize().unwrap(),
+    )
+}
+
+/// A Second Ear at a micro-dollar an output token: its worst case is 1,500, its output cap.
+fn ear(reply: MockStep) -> Arc<MockProvider> {
+    let mut script = MockScript::new().with_caps(recode_core::ModelCaps {
+        price: Some(recode_core::model::Price {
+            input: 0,
+            output: 1_000_000,
+            cache_read: 0,
+            cache_write: 0,
+        }),
+        ..recode_core::ModelCaps::default()
+    });
+    script.steps = vec![reply];
+    Arc::new(MockProvider::new("ear", script))
+}
+
+const READY: &str = "Verdict: READY\nRisk: low\nConfidence: high\nFindings:\n- None";
+
+#[tokio::test]
+async fn a_second_ear_review_that_could_pass_the_spend_ceiling_is_not_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let (lead, root) = free_lead(dir.path());
+    let ear = ear(MockStep::text(READY));
+    let mut agent = Agent::new(lead.clone(), "lead-model", &root, dir.path()).unwrap();
+    agent.set_second_ear_backend(ear.clone(), "ear-model");
+    agent.set_budget(ceiling(1_000));
+
+    let error = agent.turn("Add ok()", |_| {}).await.unwrap_err();
+
+    assert_eq!(recode_core::Coded::code(&error), "spend_limit");
+    assert_eq!(lead.request_count(), 2);
+    assert_eq!(ear.request_count(), 0);
+}
+
+#[tokio::test]
+async fn a_second_ear_review_counts_its_cost_toward_the_spend_ceiling() {
+    let dir = tempfile::tempdir().unwrap();
+    let (lead, root) = free_lead(dir.path());
+    let ear = ear(MockStep::text(READY).with_usage(recode_core::Usage {
+        input: Some(50),
+        output: Some(200),
+        ..recode_core::Usage::default()
+    }));
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let budget = ceiling(100_000);
+    let mut agent = Agent::new(lead.clone(), "lead-model", &root, dir.path()).unwrap();
+    agent.set_second_ear_backend(ear.clone(), "ear-model");
+    agent.set_budget(budget.clone());
+    let take = agent.attach_store(store.clone(), None).await.unwrap();
+
+    agent.turn("Add ok()", |_| {}).await.unwrap();
+
+    assert_eq!(ear.request_count(), 1);
+    assert_eq!(budget.usage().unwrap().spent_micro_usd, Some(200));
+    let shared = store.ceiling_spend(&take).unwrap();
+    assert_eq!(shared.claimed_micro_usd, 0);
+    assert_eq!(shared.spent_micro_usd, Some(200), "settled with the take");
+}

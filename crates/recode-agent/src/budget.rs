@@ -384,7 +384,8 @@ impl RunBudget {
         Ok(permit)
     }
 
-    /// Admit a summary request, outside the request and output limits: under a spend ceiling,
+    /// Admit a summary request, or a Second Ear review, outside the request and output limits:
+    /// under a spend ceiling,
     /// only when `worst_case` fits with the measured spend and every request in flight, here and,
     /// with a `target`, in every process. Refused, counting nothing, when it does not.
     pub(crate) async fn admit_summary(

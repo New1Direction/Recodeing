@@ -1807,7 +1807,9 @@ your own machine: do not declare it for a server that bills you, such as a proxy
 service. Only your own settings file can declare a price, since a project's
 `routing.connections` is never applied. The cost is saved with the request, so a resumed take counts what
 it spent before. To go on after the ceiling, raise it and resume. Summaries written for automatic
-compaction and `/handoff` count the same way, though they do not count toward `--max-requests`. The ceiling applies to normal conversations, the terminal UI, the
+compaction and `/handoff`, and Second Ear reviews (`--pair`), count the same way, though they do
+not count toward `--max-requests`: a review whose worst case does not fit is not sent, and the
+turn stops with `spend_limit` after the lead's work. The ceiling applies to normal conversations, the terminal UI, the
 desktop app, `--eval` (each evaluation run on its own), swarms (one ceiling shared by all roles),
 and `--worktree-task` (one ceiling shared by all tasks).
 
