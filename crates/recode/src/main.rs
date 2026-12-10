@@ -4599,6 +4599,10 @@ async fn run(
                 }
                 Update::Notice(text) => eprintln!("[{}]", terminal_safe(text)),
                 Update::Meter(line) => eprintln!("{}", terminal_safe(line)),
+                Update::HelperReport { id, .. } => eprintln!(
+                    "[background helper {} finished; its report was added to the conversation]",
+                    terminal_safe(id)
+                ),
             },
             can_ask,
             |question| {

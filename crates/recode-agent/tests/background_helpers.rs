@@ -3,23 +3,34 @@
 
 use async_trait::async_trait;
 use recode_agent::budget::{RunBudget, RunLimits};
-use recode_agent::{Agent, AgentError, Update};
+use recode_agent::{Agent, AgentError, TurnObservation, Update};
 use recode_core::paths::Dirs;
-use recode_core::{CancellationToken, EventStream, LlmError, ModelCaps, ModelRequest, Provider};
+use recode_core::{
+    CancellationToken, EventStream, LlmError, Message, MessageKind, ModelCaps, ModelRequest,
+    Provider,
+};
 use recode_llm::{MockProvider, MockScript, MockStep};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 use tokio::sync::Semaphore;
 
 /// Sends helper requests to `helper` and everything else to `parent`. Each helper request first
-/// waits for a permit from `gate`, so a test decides when a helper may answer.
+/// waits for a permit from `gate`, so a test decides when a helper may answer. The parent request
+/// numbered `hold` (from 0) lets one helper answer and is held until that helper has finished.
 struct RoleRouted {
     parent: Arc<MockProvider>,
     helper: Arc<MockProvider>,
     gate: Arc<Semaphore>,
+    hold: Arc<AtomicUsize>,
 }
+
+/// Long enough for a helper whose model has answered to finish its run: no model call is left,
+/// only local file checks.
+const HELPER_SETTLE: Duration = Duration::from_millis(300);
 
 fn is_helper(request: &ModelRequest) -> bool {
     request
@@ -45,6 +56,14 @@ impl Provider for RoleRouted {
         cancel: CancellationToken,
     ) -> Result<EventStream, LlmError> {
         if !is_helper(&request) {
+            if self.parent.requests().len() == self.hold.load(Ordering::SeqCst) {
+                let answered = self.helper.requests().len();
+                self.gate.add_permits(1);
+                while self.helper.requests().len() == answered {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                tokio::time::sleep(HELPER_SETTLE).await;
+            }
             return self.parent.stream(request, cancel).await;
         }
         tokio::select! {
@@ -61,12 +80,18 @@ struct Fixture {
     parent: Arc<MockProvider>,
     helper: Arc<MockProvider>,
     gate: Arc<Semaphore>,
+    hold: Arc<AtomicUsize>,
 }
 
 impl Fixture {
     /// Let `n` more helper requests answer.
     fn release(&self, n: usize) {
         self.gate.add_permits(n);
+    }
+
+    /// While the parent's request `n` (from 0) is in flight, let one helper answer and finish.
+    fn finish_a_helper_during_parent_request(&self, n: usize) {
+        self.hold.store(n, Ordering::SeqCst);
     }
 }
 
@@ -101,10 +126,12 @@ fn fixture(parent: MockScript, helper: Vec<MockStep>, budget: Arc<RunBudget>) ->
     let parent = Arc::new(MockProvider::new("mock", parent));
     let helper = Arc::new(MockProvider::with_steps("mock", helper));
     let gate = Arc::new(Semaphore::new(0));
+    let hold = Arc::new(AtomicUsize::new(usize::MAX));
     let routed = Arc::new(RoleRouted {
         parent: parent.clone(),
         helper: helper.clone(),
         gate: gate.clone(),
+        hold: hold.clone(),
     });
     let mut agent = Agent::new(routed, "mock", &root, &home).unwrap();
     agent.set_budget(budget);
@@ -116,6 +143,7 @@ fn fixture(parent: MockScript, helper: Vec<MockStep>, budget: Arc<RunBudget>) ->
         parent,
         helper,
         gate,
+        hold,
     };
     (fixture, agent)
 }
@@ -307,4 +335,133 @@ async fn background_is_refused_under_a_spend_ceiling() {
         fx.release(1);
         assert!(fx.helper.requests().is_empty(), "{tool}");
     }
+}
+
+/// The helper reports in a request the parent sent, in order.
+fn reports(request: &ModelRequest) -> Vec<&Message> {
+    request
+        .messages
+        .iter()
+        .filter(|message| message.meta.kind == MessageKind::HelperReport)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_parent_that_finishes_early_waits_for_the_report() {
+    let (fx, mut agent) = fixture(
+        script(vec![
+            start("Find public.txt"),
+            MockStep::text("Done."),
+            MockStep::text("Done, with the report."),
+        ]),
+        vec![MockStep::text("Evidence: public.txt is present.")],
+        budget(12),
+    );
+    agent.enable_background_helpers();
+    let mut notices = Vec::new();
+    let mut shown = Vec::new();
+    let mut observed = 0;
+    agent
+        .turn_asking_observed_with_cancel(
+            "Look around",
+            |update| match update {
+                Update::Notice(text) => {
+                    if text.starts_with("waiting for background helper") {
+                        fx.release(1);
+                    }
+                    notices.push(text.to_string());
+                }
+                Update::HelperReport { id, tool, output } => {
+                    shown.push((id.to_string(), tool.to_string(), output.text()));
+                }
+                _ => {}
+            },
+            |observation| {
+                if let TurnObservation::HelperReport(message) = observation {
+                    assert_eq!(message.meta.kind, MessageKind::HelperReport);
+                    observed += 1;
+                }
+            },
+            false,
+            |_| recode_core::Answer::Unavailable,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        notices.contains(&"waiting for background helper bg1".to_string()),
+        "{notices:?}"
+    );
+    let requests = fx.parent.requests();
+    assert_eq!(requests.len(), 3);
+    let delivered = reports(&requests[2]);
+    assert_eq!(delivered.len(), 1);
+    let text = delivered[0].text();
+    assert!(
+        text.starts_with("Background helper bg1 (code) finished. Task: Find public.txt"),
+        "{text}"
+    );
+    assert!(text.contains("Evidence: public.txt is present."), "{text}");
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].0, "bg1");
+    assert_eq!(shown[0].1, "delegate_investigation");
+    assert!(shown[0].2.contains("Evidence: public.txt is present."));
+    assert_eq!(observed, 1);
+}
+
+#[tokio::test]
+async fn a_report_finished_mid_reply_waits_for_the_tool_results() {
+    let (fx, mut agent) = fixture(
+        script(vec![
+            start("Find public.txt"),
+            MockStep::tool("read_file", json!({"path": "public.txt"})),
+            MockStep::text("Done, with the report."),
+        ]),
+        vec![MockStep::text("Evidence: public.txt is present.")],
+        budget(12),
+    );
+    agent.enable_background_helpers();
+    // The helper finishes while the parent's second reply, which calls read_file, is in flight.
+    fx.finish_a_helper_during_parent_request(1);
+    agent.turn("Look around", |_| {}).await.unwrap();
+    let requests = fx.parent.requests();
+    assert_eq!(requests.len(), 3);
+    let messages = &requests[2].messages;
+    let at = messages
+        .iter()
+        .position(|message| message.meta.kind == MessageKind::HelperReport)
+        .expect("the report reached the parent's next request");
+    assert_eq!(messages[at - 1].meta.kind, MessageKind::ToolResults);
+    for (index, message) in messages.iter().enumerate() {
+        if !message.tool_calls().is_empty() {
+            assert_eq!(
+                messages[index + 1].meta.kind,
+                MessageKind::ToolResults,
+                "a reply's tool results must follow it directly"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_helper_that_fails_stops_the_turn_as_a_blocking_one_does() {
+    let (fx, mut agent) = fixture(
+        script(vec![
+            start("Find public.txt"),
+            MockStep::text("Done."),
+            MockStep::text("unused"),
+        ]),
+        vec![MockStep::fail_with(&LlmError::InvalidRequest {
+            status: 400,
+            message: "rejected".into(),
+        })],
+        budget(12),
+    );
+    agent.enable_background_helpers();
+    fx.release(1);
+    let error = agent.turn("Look around", |_| {}).await.unwrap_err();
+    let text = error.to_string();
+    assert!(text.contains("background helper bg1"), "{text}");
+    assert!(text.contains("no work was retried"), "{text}");
+    assert_eq!(fx.parent.requests().len(), 2);
 }

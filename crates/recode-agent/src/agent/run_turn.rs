@@ -367,9 +367,21 @@ impl Agent {
                     if index + 1 == max_requests {
                         return Ok(last_context);
                     }
-                    let delivered = self
+                    let mut delivered = self
                         .append_steering(&mut steering, on_update, on_observation, cancel)
                         .await?;
+                    delivered += self
+                        .deliver_finished_helpers(on_update, on_observation)
+                        .await?;
+                    // The reply is done but helpers still run: their reports come before the end.
+                    if delivered == 0
+                        && self
+                            .wait_for_helpers(on_update, on_observation, cancel)
+                            .await?
+                            > 0
+                    {
+                        continue;
+                    }
                     if delivered == 0 {
                         if self.verify_before_done
                             && !verify_nudged
@@ -718,6 +730,8 @@ impl Agent {
                     self.activate_nested_guidance(&step_paths).await?;
                     let delivered = self
                         .append_steering(&mut steering, on_update, on_observation, cancel)
+                        .await?;
+                    self.deliver_finished_helpers(on_update, on_observation)
                         .await?;
                     // The person closed a question without answering: the turn ends here, so the
                     // model does not choose for them. A message they sent meanwhile answers it, and

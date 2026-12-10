@@ -1483,6 +1483,11 @@ pub(super) async fn run(
                             before_tokens,
                             after_tokens,
                         },
+                        TurnObservation::HelperReport(_) => AgentEvent::Notice {
+                            level: NoticeLevel::Info,
+                            text: "A background helper's report was added to the conversation."
+                                .into(),
+                        },
                     };
                     emitter.borrow_mut().event(event);
                 },

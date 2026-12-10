@@ -227,6 +227,13 @@ pub enum Update<'a> {
     /// Unplugged mode's meter line after a step, exactly as the model reads it: step, context,
     /// tokens, cost against the spend ceiling and elapsed time.
     Meter(&'a str),
+    /// A background helper's result, delivered to the model. `output` is what the blocking call
+    /// would have returned as its tool result; `tool` is the helper tool that started it.
+    HelperReport {
+        id: &'a str,
+        tool: &'a str,
+        output: &'a ToolOutput,
+    },
 }
 
 /// Checked messages and request progress for front ends that need structured observations.
@@ -276,6 +283,8 @@ pub enum TurnObservation<'a> {
         before_tokens: Option<u64>,
         after_tokens: Option<u64>,
     },
+    /// A background helper's report, after redaction and optional persistence.
+    HelperReport(&'a Message),
 }
 
 /// Outcome of a `/handoff` operation starting a fresh thread from a bounded summary.

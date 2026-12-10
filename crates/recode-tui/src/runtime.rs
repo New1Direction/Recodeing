@@ -625,6 +625,8 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
                             }
                             TurnObservation::UserMessage(_)
                             | TurnObservation::SteeringMessage(_)
+                            // Shown from Update::HelperReport.
+                            | TurnObservation::HelperReport(_)
                             | TurnObservation::RequestStarted { .. }
                             | TurnObservation::ToolCallDraft { .. } => {}
                         },

@@ -66,7 +66,8 @@ async fn observations_preserve_message_and_tool_call_order() {
                 | TurnObservation::ThinkingDelta(_)
                 | TurnObservation::ToolCallDraft { .. }
                 | TurnObservation::ToolStarted { .. }
-                | TurnObservation::Bounced { .. } => {}
+                | TurnObservation::Bounced { .. }
+                | TurnObservation::HelperReport(_) => {}
             },
             false,
             |_| Answer::Unavailable,
