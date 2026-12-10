@@ -46,6 +46,12 @@ for _path in (str(ROOT_DIR), str(EVAL_DIR)):
 from eval.run_eval import EDIT_TOOLS, TRUNCATION_MARKERS  # noqa: E402
 from eval.run_matrix import ConfigSpec, stream_log_path  # noqa: E402
 from eval.stats_v2 import bootstrap_mean_ci, load_latest_records, paired_bootstrap_delta_ci  # noqa: E402
+from eval.tasks_hard import TASKS_HARD  # noqa: E402
+
+# The hard suite's rollback tasks change the file being edited while the agent works, so a stale
+# refusal there is right. The floor suite's stale_unrelated_* tasks change other text, where it is
+# not, so they are left out.
+MID_RUN_CHANGE_TASKS = frozenset(t.id for t in TASKS_HARD if t.mid_task_mutation_path)
 
 CLAUDE_CODE_EDIT_TOOLS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"})
 
@@ -187,10 +193,12 @@ def _pct(part: int | None, whole: int) -> float | None:
     return round(100.0 * part / whole, 2)
 
 
-def summarize(harness: str, calls: list[Call]) -> dict:
-    """Edit and truncation counts and rates for one config's calls."""
+def summarize(harness: str, calls: list[Call], changes_files_mid_run: bool = False) -> dict:
+    """Edit and truncation counts and rates for one config's calls. On a task that changes its own
+    files mid-run, refusing a stale edit is the right answer, so a second rate leaves those out."""
     edits = [c for c in calls if is_edit(harness, c.name)]
     failed = [c for c in edits if c.is_error]
+    outside = [c for c in failed if changes_files_mid_run and edit_failure_cause(harness, c.content) == "stale_file"]
     cut_count = sum(1 for c in calls if cut_by_harness(harness, c))
     runner_count = sum(1 for c in calls if runner_truncated(harness, c))
     return {
@@ -198,6 +206,7 @@ def summarize(harness: str, calls: list[Call]) -> dict:
         "edit_calls": len(edits),
         "failed_edits": len(failed),
         "failed_edit_pct": _pct(len(failed), len(edits)),
+        "failed_edit_excl_outside_change_pct": _pct(len(failed) - len(outside), len(edits) - len(outside)),
         "causes": dict(Counter(edit_failure_cause(harness, c.content) for c in failed)),
         "runner_truncated": runner_count,
         "runner_truncated_pct": _pct(runner_count, len(calls)),
@@ -223,6 +232,7 @@ PAIRED_KEYS = (
     "pass_pct",
     "failed_edit_rate_pct",
     "stream_failed_edit_pct",
+    "stream_failed_edit_excl_outside_change_pct",
     "truncated_output_rate_pct",
     "cut_by_harness_pct",
     "total_tokens",
@@ -259,9 +269,14 @@ def trial_rows(run_dir: Path) -> tuple[list[dict], dict[str, Counter]]:
         stream = stream_log_path(run_dir / "streams", cfg, record["model_alias"], _TaskId(record["task_id"]), int(record["run_idx"]))
         row = dict(record, pass_pct=100.0 if record.get("passed") else 0.0)
         if stream is not None and stream.exists():
-            summary = summarize(record["backend"], list(tool_calls(read_stream(stream))))
+            summary = summarize(
+                record["backend"],
+                list(tool_calls(read_stream(stream))),
+                changes_files_mid_run=record["task_id"] in MID_RUN_CHANGE_TASKS,
+            )
             row.update(
                 stream_failed_edit_pct=summary["failed_edit_pct"],
+                stream_failed_edit_excl_outside_change_pct=summary["failed_edit_excl_outside_change_pct"],
                 cut_by_harness_pct=summary["cut_by_harness_pct"],
                 stream_edit_calls=summary["edit_calls"],
                 stream_failed_edits=summary["failed_edits"],

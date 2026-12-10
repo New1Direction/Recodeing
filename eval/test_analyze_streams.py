@@ -179,6 +179,35 @@ class ClaudeCodeCutTests(unittest.TestCase):
 
 
 class SummaryTests(unittest.TestCase):
+    STALE = "a patch target changed externally since read_file; re-read the file"
+
+    def stale_then_ok(self) -> list[az.Call]:
+        events = [
+            call("t1", "patch", {"edits": []}),
+            answer("t1", self.STALE, is_error=True),
+            call("t2", "patch", {"edits": []}),
+            answer("t2", "old_text and new_text must differ", is_error=True),
+            call("t3", "patch", {"edits": []}),
+            answer("t3", "ok"),
+        ]
+        return list(az.tool_calls(events))
+
+    def test_a_task_that_changes_its_file_mid_run_leaves_its_stale_refusals_out(self) -> None:
+        summary = az.summarize("recode", self.stale_then_ok(), changes_files_mid_run=True)
+
+        self.assertEqual(summary["failed_edit_pct"], 66.67)
+        self.assertEqual(summary["failed_edit_excl_outside_change_pct"], 50.0)
+
+    def test_other_tasks_count_every_stale_refusal(self) -> None:
+        summary = az.summarize("recode", self.stale_then_ok())
+
+        self.assertEqual(summary["failed_edit_excl_outside_change_pct"], 66.67)
+
+    def test_only_mid_run_tasks_are_known_to_change_files(self) -> None:
+        self.assertIn("rb_click_parser_conflict", az.MID_RUN_CHANGE_TASKS)
+        self.assertNotIn("ctrl_click_formatting_ansi_dl", az.MID_RUN_CHANGE_TASKS)
+        self.assertNotIn("stale_unrelated_click", az.MID_RUN_CHANGE_TASKS)
+
     def test_rates_are_unknown_not_zero_when_nothing_was_attempted(self) -> None:
         summary = az.summarize("recode", [])
 
