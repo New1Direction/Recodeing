@@ -1843,7 +1843,10 @@ asks it not to. Waiting at the end of a reply listens for helpers and cancellati
 messages: a message typed meanwhile is delivered at the next point. If the process dies while a
 helper runs, the helper is lost, its copy may remain, and a resumed conversation shows that it
 started but has no report. An older Recodeing cannot open a conversation that holds a helper
-report. The app does not pass the flag. Not measured yet: the flag stays off by default until a
+report. With `--provider claude-agent`, the main agent and its helpers share one Claude Code
+process: each switch between them starts a new one and sends that agent's whole conversation
+again, so background helpers there cost more time and tokens. The app does not pass the flag. Not
+measured yet: the flag stays off by default until a
 paired eval run shows whether it helps.
 
 ## Spend ceiling
