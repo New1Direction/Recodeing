@@ -1,4 +1,9 @@
 //! Reading one reply's stream to its end.
+//!
+//! # Limits
+//!
+//! - A stream that ends without its last event gives `LlmError::Incomplete`. Text and thinking
+//!   already passed on stay shown; nothing takes them back.
 
 use crate::*;
 

@@ -1185,6 +1185,14 @@ impl Decoder {
             },
         };
 
+        // Each search is billed. A reply whose usage leaves the count out, as a gateway may, is
+        // counted from the searches it shows, so the fee is not priced as none.
+        if self.usage.web_searches.is_none() {
+            let searches = wire.iter().filter(|block| is_web_search(block)).count();
+            if searches > 0 {
+                self.usage.web_searches = Some(u64::try_from(searches).unwrap_or(u64::MAX));
+            }
+        }
         let answered_by = fallback_model.unwrap_or_else(|| self.model.clone());
         let served_by =
             (!same_model(&self.requested_model, &answered_by)).then(|| answered_by.clone());
@@ -1212,6 +1220,12 @@ impl Decoder {
             completion: Box::new(completion),
         });
     }
+}
+
+/// Whether a raw reply block is a search the server ran: a `server_tool_use` of `web_search`.
+fn is_web_search(block: &Value) -> bool {
+    block.get("type").and_then(Value::as_str) == Some("server_tool_use")
+        && block.get("name").and_then(Value::as_str) == Some("web_search")
 }
 
 /// Whether the model that answered is the one that was asked for.
@@ -2069,6 +2083,43 @@ mod tests {
         let calls = completion.message.tool_calls();
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].input, json!({"path": "a.rs"}));
+    }
+
+    #[test]
+    fn searches_the_usage_leaves_out_are_counted_from_the_reply() {
+        let play = |usage: Value| {
+            let mut decoder = Decoder::new("anthropic".into(), "claude-opus-5-5".into());
+            let events = feed(
+                &mut decoder,
+                &[
+                    json!({"type": "message_start", "message": {"model": "claude-opus-5-5"}}),
+                    json!({"type": "content_block_start", "index": 0, "content_block":
+                        {"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": {"query": "a"}}}),
+                    json!({"type": "content_block_stop", "index": 0}),
+                    json!({"type": "content_block_start", "index": 1, "content_block":
+                        {"type": "server_tool_use", "id": "srvtoolu_2", "name": "web_search", "input": {"query": "b"}}}),
+                    json!({"type": "content_block_stop", "index": 1}),
+                    json!({"type": "content_block_start", "index": 2, "content_block":
+                        {"type": "server_tool_use", "id": "srvtoolu_3", "name": "web_fetch", "input": {"url": "https://example.com"}}}),
+                    json!({"type": "content_block_stop", "index": 2}),
+                    json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": usage}),
+                    json!({"type": "message_stop"}),
+                ],
+            )
+            .unwrap();
+            let Some(StreamEvent::Done { completion }) = events.last() else {
+                panic!("{events:?}");
+            };
+            completion.usage.web_searches
+        };
+        // A gateway that leaves the count out: each search the reply shows is billed, so it is
+        // counted rather than priced as none. A fetch is not a search.
+        assert_eq!(play(json!({"output_tokens": 5})), Some(2));
+        // The count the provider reports stands.
+        assert_eq!(
+            play(json!({"output_tokens": 5, "server_tool_use": {"web_search_requests": 3}})),
+            Some(3)
+        );
     }
 
     #[test]

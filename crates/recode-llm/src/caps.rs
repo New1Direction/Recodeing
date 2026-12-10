@@ -578,9 +578,9 @@ pub fn cost_micro_usd(model: &str, usage: &Usage, tempo: Tempo) -> Option<u64> {
 pub const WEB_SEARCH_FEE_MICRO_USD: u64 = 10_000;
 
 /// What one request to `model` cost, in micro-dollars, for the spend ceiling and the take's totals:
-/// its tokens and [`WEB_SEARCH_FEE_MICRO_USD`] for each search it ran. Searches the provider did
-/// not report are charged nothing: Anthropic and OpenAI, the only providers sent server tools,
-/// report every search they bill. A model in the table is
+/// its tokens and [`WEB_SEARCH_FEE_MICRO_USD`] for each search it ran. Only Anthropic and OpenAI
+/// connections are sent server tools; each counts the searches a reply shows when its usage
+/// leaves the count out, so a request with no count ran none. A model in the table is
 /// priced by its rules ([`cost_micro_usd`]). Any other model is priced from `provider_price`, the
 /// flat rate its provider declares, at standard speed only. `None` whenever the rate or the token
 /// counts are not known; an unknown cost is never zero.
