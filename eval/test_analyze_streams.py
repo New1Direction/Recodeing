@@ -1,0 +1,152 @@
+"""eval/analyze_streams.py: failed edits by cause and truncation, from trial event streams.
+
+Each test builds a small event stream in the shape `recode --stream-json` and
+`claude -p --output-format stream-json` print. No model, key or network is used.
+
+Run: python3 -I -m unittest discover -s eval -p 'test_*.py'
+"""
+
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+EVAL_DIR = Path(__file__).resolve().parent
+ROOT_DIR = EVAL_DIR.parent
+for _path in (str(ROOT_DIR), str(EVAL_DIR)):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
+
+from eval import analyze_streams as az  # noqa: E402
+
+
+def call(call_id: str, name: str, args: dict) -> dict:
+    return {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": call_id, "name": name, "input": args}]}}
+
+
+def answer(call_id: str, content: str, is_error: bool = False, **extra: object) -> dict:
+    event = {
+        "type": "user",
+        "message": {"content": [{"type": "tool_result", "tool_use_id": call_id, "content": content, "is_error": is_error}]},
+    }
+    event.update(extra)
+    return event
+
+
+READ_PAGE = "1: a\n2: b\n[Showing lines 1-2 of 9 total. Continue with offset=3.]"
+
+
+class CallPairingTests(unittest.TestCase):
+    def test_each_result_is_paired_with_the_call_that_asked_for_it(self) -> None:
+        events = [call("t1", "read_file", {"path": "a.py"}), answer("t1", "1: a")]
+
+        calls = list(az.tool_calls(events))
+
+        self.assertEqual([(c.name, c.args, c.content, c.is_error) for c in calls], [("read_file", {"path": "a.py"}, "1: a", False)])
+
+    def test_a_result_given_as_parts_is_joined(self) -> None:
+        events = [call("t1", "Read", {}), answer("t1", [{"type": "text", "text": "x"}, {"type": "text", "text": "y"}])]
+
+        self.assertEqual(next(az.tool_calls(events)).content, "x\ny")
+
+
+class EditFailureTests(unittest.TestCase):
+    def test_recode_edit_refusals_are_grouped_by_cause(self) -> None:
+        cases = {
+            "Read `a.py` with read_file before editing or overwriting an existing file.": "not_read_first",
+            'old_text did not match "a.py" (closest match is line 3)': "text_not_found",
+            'old_text matched more than one place (2 matches in "a.py")': "ambiguous_match",
+            "old_text and new_text must differ": "no_op_replacement",
+            "the reviewed target region changed before apply; current region text:": "stale_file",
+            "the review_id is unknown or expired; run patch(dry_run=true) for a fresh preview": "stale_review_id",
+            "path is outside the project": "path_outside_project",
+            "parent traversal is not allowed": "path_outside_project",
+            '"a.py" contains recognized credential-like text': "credential_refused",
+            "unexpected patch input field(s): __unparsedToolInput": "malformed_input",
+            "replacement ranges overlap in \"a.py\"": "overlapping_edits",
+        }
+        for text, cause in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(az.edit_failure_cause("recode", text), cause)
+
+    def test_claude_code_edit_refusals_are_grouped_by_the_same_causes(self) -> None:
+        cases = {
+            "<tool_use_error>File has not been read yet. Read it first before writing to it.</tool_use_error>": "not_read_first",
+            "<tool_use_error>String to replace not found in file.\nString: foo</tool_use_error>": "text_not_found",
+            "<tool_use_error>Found 3 matches of the string to replace, but replace_all is false.</tool_use_error>": "ambiguous_match",
+            "<tool_use_error>No changes to make: old_string and new_string are exactly the same.</tool_use_error>": "no_op_replacement",
+            "<tool_use_error>File has been modified since read, either by the user or by a linter.</tool_use_error>": "stale_file",
+        }
+        for text, cause in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(az.edit_failure_cause("claude_code", text), cause)
+
+    def test_an_unknown_refusal_is_kept_as_other_not_dropped(self) -> None:
+        self.assertEqual(az.edit_failure_cause("recode", "something new went wrong"), "other")
+
+    def test_only_edit_tools_count_as_edits(self) -> None:
+        self.assertTrue(az.is_edit("recode", "patch"))
+        self.assertTrue(az.is_edit("claude_code", "MultiEdit"))
+        self.assertFalse(az.is_edit("recode", "read_file"))
+        self.assertFalse(az.is_edit("claude_code", "Bash"))
+
+
+class RecodeTruncationTests(unittest.TestCase):
+    def truncation(self, name: str, args: dict, content: str) -> tuple[bool, bool]:
+        events = [call("t1", name, args), answer("t1", content)]
+        c = next(az.tool_calls(events))
+        return az.runner_truncated("recode", c), az.cut_by_harness("recode", c)
+
+    def test_a_page_the_model_asked_for_is_not_a_cut(self) -> None:
+        self.assertEqual(self.truncation("read_file", {"path": "a.py", "limit": 2}, READ_PAGE), (True, False))
+
+    def test_a_read_cut_short_of_the_limit_asked_is_a_cut(self) -> None:
+        self.assertEqual(self.truncation("read_file", {"path": "a.py", "limit": 400}, READ_PAGE), (True, True))
+
+    def test_a_read_with_no_limit_that_stops_early_is_a_cut(self) -> None:
+        self.assertEqual(self.truncation("read_file", {"path": "a.py"}, READ_PAGE), (True, True))
+
+    def test_a_search_the_harness_stopped_is_a_cut(self) -> None:
+        self.assertEqual(self.truncation("search_code", {"pattern": "x"}, "a.py:1: x\n[search stopped at 50 matches]"), (True, True))
+
+    def test_a_whole_result_is_neither(self) -> None:
+        self.assertEqual(self.truncation("read_file", {"path": "a.py"}, "1: a\n2: b"), (False, False))
+
+
+class ClaudeCodeRunnerTruncationTests(unittest.TestCase):
+    def test_the_runner_counts_the_word_truncated_anywhere(self) -> None:
+        events = [call("t1", "Read", {"file_path": "/w/a.py"}), answer("t1", "     1\t# output is truncated by design")]
+
+        self.assertTrue(az.runner_truncated("claude_code", next(az.tool_calls(events))))
+
+
+class SummaryTests(unittest.TestCase):
+    def test_rates_are_unknown_not_zero_when_nothing_was_attempted(self) -> None:
+        summary = az.summarize("recode", [])
+
+        self.assertIsNone(summary["failed_edit_pct"])
+        self.assertIsNone(summary["runner_truncated_pct"])
+
+    def test_counts_and_causes_add_up(self) -> None:
+        events = [
+            call("t1", "patch", {"edits": []}),
+            answer("t1", "Read `a.py` with read_file before editing or overwriting an existing file.", is_error=True),
+            call("t2", "patch", {"edits": []}),
+            answer("t2", "ok"),
+            call("t3", "read_file", {"path": "a.py", "limit": 2}),
+            answer("t3", READ_PAGE),
+        ]
+
+        summary = az.summarize("recode", list(az.tool_calls(events)))
+
+        self.assertEqual(summary["edit_calls"], 2)
+        self.assertEqual(summary["failed_edits"], 1)
+        self.assertEqual(summary["failed_edit_pct"], 50.0)
+        self.assertEqual(summary["causes"], {"not_read_first": 1})
+        self.assertEqual(summary["runner_truncated"], 1)
+        self.assertEqual(summary["cut_by_harness"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
