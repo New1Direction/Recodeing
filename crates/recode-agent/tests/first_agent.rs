@@ -571,8 +571,9 @@ async fn edit_diff_is_redacted_before_it_returns_to_the_model() {
     let read_result = format!("{:?}", requests[1].messages.last().unwrap().blocks);
     assert!(!read_result.contains(secret));
     let patch_result = format!("{:?}", requests[2].messages.last().unwrap().blocks);
+    // The edit leaves the token as it was, so the preview is shown, redacted.
     assert!(!patch_result.contains(secret));
-    assert!(patch_result.contains("credential-like"));
+    assert!(patch_result.contains("+new"), "{patch_result}");
     assert!(
         fs::read_to_string(dir.path().join("note.txt"))
             .unwrap()
