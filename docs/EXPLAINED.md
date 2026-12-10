@@ -83,7 +83,7 @@ RECODE_BIN="$PWD/target/debug/recode"
 
 You need Rust 1.92 or newer, Cargo, and a C/C++ toolchain. Build dependencies may require network
 access; `--doctor` does not contact a model. Follow the
-[offline demo](../README.md#scripted-examples) to see a scripted swarm leave the original file alone.
+[offline demo](../README.md#scripted-offline-examples-no-model-calls) to see a scripted swarm leave the original file alone.
 
 To preview the shape of a durable goal without contacting a model, run this from the repository
 root after building:

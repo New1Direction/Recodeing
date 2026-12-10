@@ -41,7 +41,7 @@ make the totals look complete. No caller did this.
 | No step can panic or overflow | Model-checked: Kani checks every arithmetic operation in the steps it runs | same |
 | Spend is never forgotten: its sum only grows, and once unknown it stays unknown | Model-checked, same proof | same |
 | A refused step changes nothing | By construction in the kernel (a refusal returns no state); tested for the runtime's lock in `recode-agent`'s `a_refused_step_changes_nothing` (Hegel) | `cargo test -p recode-agent --lib budget` |
-| The kernel decides exactly as the budget it replaced, except for the one change above | Tested: `decides_exactly_as_the_budget_it_replaced` (Hegel) runs random limits and events through the kernel and through a copy of the old code, kept in `tests/oracle` only as a test | `cargo test -p recode-kernel` |
+| The kernel decides exactly as the budget it replaced, except for the one change above | Tested: `decides_exactly_as_the_budget_it_replaced` (Hegel) runs random limits and events through the kernel and through a copy of the old code, kept in `crates/recode-kernel/tests/oracle` only as a test | `cargo test -p recode-kernel` |
 | The same events give the same results | Tested: `the_same_events_give_the_same_results` (Hegel) | same |
 | No run goes over a limit, read through the public API | Tested: `no_run_goes_over_a_limit` (Hegel) | same |
 | The kernel needs no operating system, allocator or C library | Built for `thumbv7em-none-eabi`, `riscv32imac-unknown-none-elf` and `wasm32-unknown-unknown`; a static library of every step has no undefined symbols | `scripts/kernel-freestanding.sh`, the `kernel-freestanding` CI job |

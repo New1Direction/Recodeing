@@ -277,9 +277,9 @@ The dashboard runs on `127.0.0.1` only. The Mac app shows the same interface in 
 | Command | What it does |
 | --- | --- |
 | `/pair [opus+neon\|neon+opus]` · `/sota` | Activate **Opus 5.5 + Gemini 4 Neon** (or reverse) with Helpers, Escalation & `Second Ear` (`/pair` also works in TUI) |
-| `/catch-up` · `/brief` | Summarize recent commits, modified files, and diffs with the `catch-up` / `pr-brief` skills |
+| `/catch-up` | Recover the project's verified state (git, tests, swarms) and the next move |
 | `/swarm [goal]` | Open **Swarms** side-by-side or launch a cross-provider multi-agent Swarm |
-| `/split [target\|off\|swap]` | Split the window side-by-side (`swarms`, `files`, `field`, `bots`, `pressings`, etc.) |
+| `/split [target\|off\|swap]` | Split the window side-by-side (`files`, `field`, `rl`, `cli`, `sandbox`, `swarms` or `sessions`) |
 | `/vault [now\|all\|on\|off]` | Open **Trace Vault**, bundle a redacted `.zip` now, or toggle scheduled exports |
 | `/recall [query]` | Search past conversations, with links back to the exact turn |
 | `/perm [ask\|dev\|workspace\|full-auto\|full]` | Change the permission tier |

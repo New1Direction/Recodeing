@@ -111,7 +111,7 @@ cat "$RECODE_DEMO/hello.txt"
 
 The output shows the team phases and the location of the swarm workspace. The proposal changes `hello.txt` in the working copy; the final command prints `before` from the original demo file. The workspace and its diff remain available to inspect.
 
-This demo uses fixed, scripted responses and does not contact an AI model. Cargo may need network access to download build dependencies. To use a real model, follow the provider and API-key instructions in the [README](../README.md#try-it); model calls can incur charges.
+This demo uses fixed, scripted responses and does not contact an AI model. Cargo may need network access to download build dependencies. To use a real model, follow the provider and API-key instructions in the [README](../README.md#models-and-plans); model calls can incur charges.
 
 ## What is built and what comes next
 
