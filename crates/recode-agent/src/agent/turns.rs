@@ -425,7 +425,7 @@ impl Agent {
 
     fn offered_tools(&self) -> Result<mcp::Snapshot, AgentError> {
         let hub = self.offered_hub();
-        mcp::Snapshot::capture(self.builtin_tools(), hub.as_ref())
+        mcp::Snapshot::capture(self.builtin_tools(), hub.as_ref(), &self.mcp_off)
     }
 
     fn builtin_tools(&self) -> Vec<ToolSpec> {
@@ -487,7 +487,7 @@ impl Agent {
         tools
     }
 
-    fn offered_hub(&self) -> Option<recode_mcp::Hub> {
+    pub(crate) fn offered_hub(&self) -> Option<recode_mcp::Hub> {
         matches!(self.profile, AgentProfile::Normal)
             .then(|| self.mcp.clone())
             .flatten()
@@ -505,10 +505,11 @@ impl Agent {
         let tools = self.builtin_tools();
         let hub = self.offered_hub();
         if hub.is_none() {
-            return mcp::Snapshot::capture(tools, None);
+            return mcp::Snapshot::capture(tools, None, &self.mcp_off);
         }
+        let off = self.mcp_off.clone();
         let worker =
-            tokio::task::spawn_blocking(move || mcp::Snapshot::capture(tools, hub.as_ref()));
+            tokio::task::spawn_blocking(move || mcp::Snapshot::capture(tools, hub.as_ref(), &off));
         tokio::select! {
             result = worker => result.map_err(|_| AgentError::Session("the tool catalog worker stopped unexpectedly".into()))?,
             _ = cancel.cancelled() => Err(AgentError::Stop("the turn was interrupted during tool discovery".into())),

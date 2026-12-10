@@ -178,6 +178,12 @@ impl Agent {
             ));
         }
         let Some(spec) = tools.iter().find(|spec| spec.name == call.name) else {
+            if let Some(server) = self.mcp_server_turned_off(&call.name) {
+                return Ok(ToolOutput::error(format!(
+                    "`{}` is a tool of the MCP server `{server}`, which the person turned off for this conversation. Do the task without it, or ask the person to turn it back on with /mcp on {server}.",
+                    call.name
+                )));
+            }
             return Ok(ToolOutput::error(format!("unknown tool `{}`", call.name)));
         };
         if let Some(output) = invalid_input_output(call) {

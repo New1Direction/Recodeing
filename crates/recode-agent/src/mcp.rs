@@ -9,7 +9,7 @@ use recode_core::{
 };
 use recode_mcp::{Hub, McpError, McpTool};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 const MAX_TOOLS: usize = 64;
@@ -134,12 +134,18 @@ pub(super) fn find_mcp_tools_spec() -> ToolSpec {
 }
 
 impl Snapshot {
-    pub fn capture(mut specs: Vec<ToolSpec>, hub: Option<&Hub>) -> Result<Self, AgentError> {
+    /// `off` names servers this conversation turned off: their tools are left out and their
+    /// state is not checked.
+    pub fn capture(
+        mut specs: Vec<ToolSpec>,
+        hub: Option<&Hub>,
+        off: &BTreeSet<String>,
+    ) -> Result<Self, AgentError> {
         let mut external = HashMap::new();
         let mut names: HashSet<String> = specs.iter().map(|spec| spec.name.clone()).collect();
         let mut deferred_any = false;
         if let Some(hub) = hub {
-            let tools = hub.ready_tools().map_err(catalog_error)?;
+            let tools = hub.ready_tools_except(off).map_err(catalog_error)?;
             if tools.len() > MAX_TOOLS {
                 return Err(AgentError::Session(format!(
                     "the MCP tool catalog exceeds the limit of {MAX_TOOLS} tools"

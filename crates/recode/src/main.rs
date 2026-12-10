@@ -3264,6 +3264,13 @@ async fn run_cli() -> Result<()> {
                         io::stderr().flush()?;
                         continue;
                     }
+                    PromptCommand::Mcp(args) => {
+                        match agent.mcp_command(&args).await {
+                            Ok(text) => eprintln!("{}", terminal_safe(&text)),
+                            Err(err) => eprintln!("[{}]", terminal_safe(&err.to_string())),
+                        }
+                        continue;
+                    }
                     PromptCommand::Unknown => match agent.runnable_riffs().await {
                         // The agent runs the riff when the line reaches it.
                         Ok(riffs) if riffs.iter().any(|riff| prompt[1..] == riff.name) => {}
@@ -3423,6 +3430,7 @@ Commands, each on its own line:
   /help   Show this list. Nothing is sent to the model.
   /paste  Enter several lines as one prompt; finish with /end, or discard with /cancel.
   /handoff [goal]  Summarize the conversation into a fresh thread.
+  /mcp [off|on <server>]  List MCP servers, or turn one off or on for this conversation.
   /quit   Leave the conversation.
   /name [arguments]  Run the riff (skill) with that name; /help lists them.
 Any other line is sent to the model as a prompt. A single word that starts with a slash and names
@@ -3454,6 +3462,8 @@ enum PromptCommand {
     Help,
     Paste,
     Handoff(Option<String>),
+    /// `/mcp` and what followed it.
+    Mcp(String),
     /// One slash-prefixed word that is not a command. It is not sent to the model.
     Unknown,
     Text,
@@ -3468,6 +3478,12 @@ fn prompt_command(line: &str) -> PromptCommand {
     if let Some(rest) = line.strip_prefix("/handoff ") {
         let goal = rest.trim();
         return PromptCommand::Handoff((!goal.is_empty()).then(|| goal.to_owned()));
+    }
+    if line == "/mcp" {
+        return PromptCommand::Mcp(String::new());
+    }
+    if let Some(rest) = line.strip_prefix("/mcp ") {
+        return PromptCommand::Mcp(rest.trim().to_owned());
     }
     match line {
         "/quit" => PromptCommand::Quit,

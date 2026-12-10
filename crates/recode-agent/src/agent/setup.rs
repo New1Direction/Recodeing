@@ -85,6 +85,7 @@ impl Agent {
             external_cli_worker: None,
             delegate_calls: AtomicUsize::new(0),
             mcp: None,
+            mcp_off: Default::default(),
             skills: skills::Skills::default(),
             memory_dir: None,
             pressings: None,
@@ -479,6 +480,9 @@ impl Agent {
         self.record_read_paths(seen);
         self.messages = messages;
         self.session = Some(session);
+        if !fresh {
+            self.load_mcp_off().await?;
+        }
         Ok(take)
     }
 }

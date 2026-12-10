@@ -147,6 +147,25 @@ The CLI requires both decisions before starting the server and checks them again
 and calling its tools. Project MCP trust currently supports Unix. See the
 [project trust reference](REFERENCE.md#trust-project-mcp-settings) for its scope and limits.
 
+## Turn a server off for one conversation
+
+In the terminal session, enter `/mcp` to list this conversation's servers, each with
+whether it is on, its state and how many tools it has. `/mcp off my_server` takes that server's
+tools out of the conversation from the next model request, and `/mcp on my_server` offers them
+again. A tool call to a server that is off is refused with its name, so the model can do without
+it or ask you. A server that is off is not checked before a turn, so one that fails to start no
+longer stops the conversation. Nothing is stopped: the server keeps running for the session.
+
+The choice is saved with the conversation, so resuming it keeps the same servers off, and a
+`/handoff` carries the choice to the new conversation.
+
+**Limits:** Turning a server on offers only what your settings, project trust and approvals
+already allow. A change of tools mid-conversation means the next request can't reuse the cached
+prompt, so it costs more once. A server that was not ready when a turn started still ends that
+conversation in this session, as before; turn it off at the start, then send your message. The
+choice is by name, so a new server later given the same name starts off in that conversation. The
+dashboard and `recode acp` have no MCP servers, so they have no `/mcp`.
+
 ## Stop using a server
 
 Leave the conversation with `/quit`; Recodeing requests server shutdown on normal exit. For a

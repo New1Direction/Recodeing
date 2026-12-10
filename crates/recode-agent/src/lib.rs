@@ -26,6 +26,7 @@ mod helper_output;
 mod history;
 pub mod imorb;
 mod mcp;
+mod mcp_switch;
 mod mentions;
 mod needle;
 pub use needle::Needle;
@@ -109,6 +110,8 @@ pub enum AgentError {
     Skill(String),
     #[error("cannot run the riff: {0}")]
     Riff(String),
+    #[error("/mcp: {0}")]
+    Mcp(String),
     #[error("model did not complete the turn: {0}")]
     Stop(String),
     #[error("the turn exceeded its limit of {0} model requests")]
@@ -129,6 +132,7 @@ impl Coded for AgentError {
             Self::Redaction => "redaction_blocked",
             Self::Skill(_) => "skill_error",
             Self::Riff(_) => "riff_error",
+            Self::Mcp(_) => "mcp_error",
             Self::Stop(_) => "turn_incomplete",
             Self::Limit(_) => "turn_limit",
             Self::Budget(error) => error.code(),
@@ -380,6 +384,8 @@ pub struct Agent {
     external_cli_worker: Option<cli_worker::ExternalCliWorkerConfig>,
     delegate_calls: AtomicUsize,
     mcp: Option<recode_mcp::Hub>,
+    /// MCP servers this conversation turned off with `/mcp`; see `mcp_switch`.
+    mcp_off: std::collections::BTreeSet<String>,
     skills: skills::Skills,
     history_store: Option<Arc<Store>>,
     history_read_enabled: bool,

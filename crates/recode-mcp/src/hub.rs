@@ -1399,17 +1399,34 @@ impl Hub {
     /// latency-sensitive async worker. A server may change after this returns; handles check
     /// again before dispatch.
     pub fn ready_tools(&self) -> Result<Vec<McpTool>, McpError> {
+        self.ready_tools_except(&std::collections::BTreeSet::new())
+    }
+
+    /// [`Hub::ready_tools`] without the servers named in `off`: their tools are left out and
+    /// their state is not checked, so a server that is not ready can be set aside for one
+    /// conversation. Nothing is stopped.
+    pub fn ready_tools_except(
+        &self,
+        off: &std::collections::BTreeSet<String>,
+    ) -> Result<Vec<McpTool>, McpError> {
         let (projects, versions, tools) = {
             let state = lock(&self.inner.state);
-            if let Some((name, _)) = state.slots.iter().find(|(_, slot)| {
-                !matches!(slot.state, ServerState::Ready | ServerState::Disabled)
-                    || (slot.state == ServerState::Ready
-                        && (slot.client.as_ref().is_none_or(|client| client.is_closed())
-                            || slot.tools_uncertain
-                            || slot.relisting
-                            || slot.relist_again
-                            || !slot.warnings.is_empty()))
-            }) {
+            let on = |name: &String| !off.contains(name);
+            if let Some((name, _)) =
+                state
+                    .slots
+                    .iter()
+                    .filter(|(name, _)| on(name))
+                    .find(|(_, slot)| {
+                        !matches!(slot.state, ServerState::Ready | ServerState::Disabled)
+                            || (slot.state == ServerState::Ready
+                                && (slot.client.as_ref().is_none_or(|client| client.is_closed())
+                                    || slot.tools_uncertain
+                                    || slot.relisting
+                                    || slot.relist_again
+                                    || !slot.warnings.is_empty()))
+                    })
+            {
                 return Err(McpError::NotReady {
                     server: name.clone(),
                     state: "server or tool list is not ready".into(),
@@ -1418,14 +1435,15 @@ impl Hub {
             let projects = state
                 .slots
                 .iter()
-                .filter(|(_, slot)| {
-                    slot.origin == Origin::Project && slot.state == ServerState::Ready
+                .filter(|(name, slot)| {
+                    on(name) && slot.origin == Origin::Project && slot.state == ServerState::Ready
                 })
                 .map(|(name, slot)| (name.clone(), slot.def.clone()))
                 .collect::<Vec<_>>();
             let versions = state
                 .slots
                 .iter()
+                .filter(|(name, _)| on(name))
                 .map(|(name, slot)| {
                     (
                         name.clone(),
@@ -1435,13 +1453,23 @@ impl Hub {
                     )
                 })
                 .collect::<Vec<_>>();
-            (projects, versions, self.tools_in(&state))
+            let tools: Vec<McpTool> = self
+                .tools_in(&state)
+                .into_iter()
+                .filter(|tool| !off.contains(tool.server()))
+                .collect();
+            (projects, versions, tools)
         };
         for (name, def) in &projects {
             self.check_project_access(name, def)?;
         }
         let state = lock(&self.inner.state);
-        if state.slots.len() != versions.len() {
+        let on_now = state
+            .slots
+            .keys()
+            .filter(|name| !off.contains(*name))
+            .count();
+        if on_now != versions.len() {
             return Err(McpError::NotReady {
                 server: "project".into(),
                 state: "server list changed during the project access check".into(),

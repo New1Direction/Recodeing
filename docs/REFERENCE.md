@@ -41,8 +41,9 @@ before showing or acting on that reply; an alias reported under a different ID a
 check. Provider routing changes that are not reported cannot be detected. Calls to hosted services
 can send project information and incur charges.
 
-Enter `/help` in an interactive session to list its commands, `/help`, `/paste`, `/handoff` and
-`/quit`, then the riffs you can run by name (see [running a riff by name](#running-a-riff-by-name)).
+Enter `/help` in an interactive session to list its commands, `/help`, `/paste`, `/handoff`,
+`/mcp` (see [turning a server off for one conversation](MCP_GUIDE.md#turn-a-server-off-for-one-conversation))
+and `/quit`, then the riffs you can run by name (see [running a riff by name](#running-a-riff-by-name)).
 A line that is only a slash and letters, such as a mistyped `/hlep`, is treated as a command and
 is not sent to the model, unless it names a riff, which then runs. Lines with anything else, such
 as `/src/main.rs is the entry point`, are prompts. **Limits:** there are no other slash commands in

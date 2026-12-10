@@ -198,6 +198,8 @@ impl Agent {
             let parent_id = session.take.clone();
             let model = session.model.clone();
             let root_str = self.root.to_string_lossy().into_owned();
+            // The servers this conversation turned off stay off in the new take.
+            let mcp_off = (!self.mcp_off.is_empty()).then(|| self.mcp_off.clone());
             let (child, context) = blocking(session.store.clone(), move |db| {
                 let mut spec = recode_store::NewTake::new(
                     root_str.clone(),
@@ -210,6 +212,9 @@ impl Agent {
                     spec = spec.with_title(title);
                 }
                 let child = db.create_take(&spec)?;
+                if let Some(off) = &mcp_off {
+                    db.kv_set_json(&crate::mcp_switch::off_key(child.id.as_str()), off)?;
+                }
                 db.append_message(&child.id, &handoff_msg)?;
                 for harness in &preserved_harness {
                     db.append_message(&child.id, harness)?;

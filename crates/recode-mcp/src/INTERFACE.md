@@ -46,6 +46,7 @@ hub.shutdown().await;                 // stdin closed, then SIGTERM, then SIGKIL
 | `specs() -> Vec<ToolSpec>` | Every MCP tool on offer, sorted by name. |
 | `tools() -> Vec<McpTool>` | The same as callable tools. `recode_mcp::tools(&hub)` gives `Vec<Arc<dyn Tool>>`. |
 | `ready_tools() -> Result<Vec<McpTool>, McpError>` | Snapshots tools only when every configured server is ready or disabled and its tool list is current, without reported warnings. Rechecks project trust and approval using blocking file reads. Readiness can change after the snapshot. |
+| `ready_tools_except(off: &BTreeSet<String>) -> Result<Vec<McpTool>, McpError>` | The same, without the servers named in `off`: their tools are left out and their state is not checked, so one conversation can set aside a server that is not ready. Nothing is stopped. |
 | `resolve(public_name) -> Option<(server, tool)>` | The reverse map, exact even for sanitized or suffixed names. |
 | `call(public_name, input, &ToolCx).await -> ToolOutput` | Calls by public name. Never fails; errors are outputs with `is_error`. |
 | `call_tool(server, tool, input, &ToolCx).await -> ToolOutput` | Calls by the server's own tool name. **Only a tool on offer right now is called.** A tool that `include_tools` leaves out, that the server stopped listing, or that was left out as unusable gives an error output (`mcp_unknown_tool`), also through an `McpTool` handed out earlier. |

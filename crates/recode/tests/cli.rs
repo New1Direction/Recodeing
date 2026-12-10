@@ -105,6 +105,43 @@ fn a_bare_riff_name_runs_the_riff_and_help_lists_the_riffs() {
 }
 
 #[test]
+fn mcp_lists_servers_and_refuses_a_switch_when_there_are_none() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        r#"{"format":"recode-mock@v1","steps":[{"text":"Finished."}]}"#,
+    )
+    .unwrap();
+
+    let output = run_with_input(
+        temp.path(),
+        &project,
+        &["--mock", script.to_str().unwrap()],
+        b"/help\n/mcp\n/mcp off github\n/mcp sideways\n/quit\n",
+    );
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("/mcp [off|on <server>]"), "{stderr}");
+    assert!(
+        stderr.contains("No MCP servers are set up for this conversation."),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("[/mcp: this conversation has no MCP servers to turn off or on]"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("[/mcp: use /mcp to list servers"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("[unknown command"), "{stderr}");
+}
+
+#[test]
 fn help_and_mistyped_commands_are_not_sent_to_the_model() {
     use recode_core::{MessageKind, Role};
     use recode_store::Store;
