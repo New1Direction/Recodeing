@@ -483,6 +483,7 @@ fn role_name(message: &Message) -> &'static str {
         (Role::System, _) => "system",
         (Role::Assistant, _) => "assistant",
         (Role::User, MessageKind::ToolResults) => "tool_results",
+        (Role::User, MessageKind::HelperReport) => "helper_report",
         (_, MessageKind::BounceSummary) => "summary",
         (Role::User, _) => "user",
     }
@@ -700,7 +701,7 @@ fn parse_blocks(id: &str, value: Option<&Value>, original: &Message) -> Result<V
                 }
                 out.push(block.clone());
             }
-            ("assistant" | "tool_results" | "summary", "text") => {
+            ("assistant" | "tool_results" | "summary" | "helper_report", "text") => {
                 out.push(Block::Text {
                     text: string_field(entry, "text", id)?,
                 });
@@ -1222,5 +1223,23 @@ mod tests {
             state.check_comp(&sample(), &[]),
             CompOutcome::Unchanged
         ));
+    }
+
+    #[test]
+    fn a_helper_report_is_labeled_and_can_be_shortened_like_tool_results() {
+        let report = Message::user("Background helper bg1 (code) finished. A long report.")
+            .with_kind(MessageKind::HelperReport);
+        assert_eq!(role_name(&report), "helper_report");
+        assert!(!pinned(&report));
+        let edited = parse_blocks(
+            "m1",
+            Some(&json!([{"type": "text", "text": "bg1: the parser is in src/parse.rs"}])),
+            &report,
+        )
+        .unwrap();
+        assert_eq!(
+            edited,
+            vec![Block::text("bg1: the parser is in src/parse.rs")]
+        );
     }
 }

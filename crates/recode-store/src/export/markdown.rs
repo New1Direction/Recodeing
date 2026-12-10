@@ -109,6 +109,7 @@ fn speaker(message: &Message) -> String {
         (_, MessageKind::ToolResults) => "Tool results".to_string(),
         (_, MessageKind::Harness) | (Role::System, _) => "Harness".to_string(),
         (_, MessageKind::Pedal) => "Pedal".to_string(),
+        (_, MessageKind::HelperReport) => "Helper report".to_string(),
         (Role::User, MessageKind::PunchIn) => "You (punch-in)".to_string(),
         (Role::User, MessageKind::LineUp) => "You (line-up)".to_string(),
         (Role::User, _) => "You".to_string(),
@@ -382,5 +383,12 @@ mod tests {
         assert_eq!(code("ls"), "`ls`");
         assert_eq!(code("a `b` c"), "`` a `b` c ``");
         assert_eq!(code("```"), "```` ``` ````");
+    }
+
+    #[test]
+    fn a_helper_report_is_not_labeled_as_the_person() {
+        let report = Message::user("Background helper bg1 (code) finished.")
+            .with_kind(MessageKind::HelperReport);
+        assert_eq!(speaker(&report), "Helper report");
     }
 }

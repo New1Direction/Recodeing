@@ -61,6 +61,7 @@ pub(super) fn project_messages(messages: Vec<StoredMessage>) -> Result<Projectio
                 | MessageKind::LineUp
                 | MessageKind::ToolResults,
             ) => "user",
+            (Role::User, MessageKind::HelperReport) => "helper_report",
             (Role::Assistant, MessageKind::Normal) => "assistant",
             _ => {
                 omitted_messages += 1;
@@ -598,5 +599,22 @@ mod tests {
         drop(store);
         let error = prepare(root, database, take.to_string()).err().unwrap();
         assert!(error.to_string().contains("encoded draft source"));
+    }
+
+    #[test]
+    fn a_helper_report_is_summarized_and_not_called_the_person() {
+        let report = Message::user("REPORT_BODY").with_kind(MessageKind::HelperReport);
+        let projection = project_messages(vec![StoredMessage {
+            seq: 1,
+            message: report,
+        }])
+        .unwrap();
+        assert_eq!(projection.included_messages, 1);
+        assert!(
+            projection.serialized.contains("helper_report"),
+            "{}",
+            projection.serialized
+        );
+        assert!(projection.serialized.contains("REPORT_BODY"));
     }
 }

@@ -150,6 +150,18 @@ pub enum MessageKind {
     Harness,
     /// Synthetic content written by a pedal.
     Pedal,
+    /// The report of a helper that ran in the background, or a note that it was stopped. User-role
+    /// so the model reads it, but the person did not write it.
+    HelperReport,
+}
+
+impl MessageKind {
+    /// Whether a user-role message of this kind holds the person's own words. Tool results,
+    /// summaries, harness guidance, pedal output and helper reports are user-role too, but the
+    /// person did not write them.
+    pub fn is_written_by_person(self) -> bool {
+        matches!(self, Self::Normal | Self::PunchIn | Self::LineUp)
+    }
 }
 
 /// Bookkeeping for a message. None of it is sent to a model.
@@ -329,5 +341,25 @@ mod tests {
         let message = Message::tool_results(vec![Block::tool_result_text("c1", "done", false)]);
         assert_eq!(message.role, Role::User);
         assert_eq!(message.meta.kind, MessageKind::ToolResults);
+    }
+
+    #[test]
+    fn only_prompts_count_as_written_by_the_person() {
+        assert!(MessageKind::Normal.is_written_by_person());
+        assert!(MessageKind::PunchIn.is_written_by_person());
+        assert!(MessageKind::LineUp.is_written_by_person());
+        for kind in [
+            MessageKind::ToolResults,
+            MessageKind::BounceSummary,
+            MessageKind::Harness,
+            MessageKind::Pedal,
+            MessageKind::HelperReport,
+        ] {
+            assert!(!kind.is_written_by_person(), "{kind:?}");
+        }
+        assert_eq!(
+            serde_json::to_value(MessageKind::HelperReport).unwrap(),
+            "helper_report"
+        );
     }
 }

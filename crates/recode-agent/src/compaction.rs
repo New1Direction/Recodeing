@@ -38,6 +38,7 @@ fn project_message(message: &Message) -> Option<Value> {
             | MessageKind::LineUp
             | MessageKind::ToolResults,
         ) => "user",
+        (Role::User, MessageKind::HelperReport) => "helper_report",
         (Role::Assistant, MessageKind::Normal) => "assistant",
         _ => return None,
     };
@@ -481,5 +482,12 @@ mod tests {
         assert!(msg.text().len() <= recode_store::MAX_COMPACTION_SUMMARY_BYTES);
         assert!(msg.text().contains("Implement module B tests"));
         assert!(!msg.text().contains(&secret));
+    }
+
+    #[test]
+    fn a_helper_report_is_summarized_and_not_called_the_person() {
+        let report = Message::user("REPORT_BODY").with_kind(MessageKind::HelperReport);
+        let projected = project_message(&report).expect("a helper report is summarized");
+        assert_eq!(projected["role"], "helper_report");
     }
 }

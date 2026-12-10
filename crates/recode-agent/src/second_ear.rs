@@ -199,3 +199,31 @@ async fn read_second_ear_reply(
     // The stream ended without its last event: the provider may have done the work.
     (None, None)
 }
+
+/// What the person asked for: the last prompt they wrote. Tool results, harness guidance and
+/// helper reports are user-role, but the person did not write them.
+pub(crate) fn turn_goal(messages: &[Message]) -> String {
+    messages
+        .iter()
+        .rfind(|m| m.role == recode_core::Role::User && m.meta.kind.is_written_by_person())
+        .map(Message::text)
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use recode_core::MessageKind;
+
+    #[test]
+    fn the_turn_goal_is_the_persons_prompt_not_a_result_or_report() {
+        let messages = vec![
+            Message::user("fix the parser"),
+            Message::assistant(vec![Block::text("Looking.")]),
+            Message::tool_results(vec![Block::tool_result_text("c1", "TOOL_OUTPUT", false)]),
+            Message::user("Background helper bg1 (code) finished. REPORT_BODY")
+                .with_kind(MessageKind::HelperReport),
+        ];
+        assert_eq!(turn_goal(&messages), "fix the parser");
+    }
+}

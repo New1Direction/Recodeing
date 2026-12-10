@@ -153,14 +153,20 @@ fn write_json_atomic(path: &Path, content: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn role_label(msg: &Message) -> &'static str {
+    match (msg.role, msg.meta.kind) {
+        (_, MessageKind::BounceSummary) => "compaction_chapter",
+        (_, MessageKind::HelperReport) => "helper_report",
+        (Role::User, MessageKind::ToolResults) => "tool_results",
+        (Role::User, _) => "user",
+        (Role::Assistant, _) => "assistant",
+        (Role::System, _) => "system",
+    }
+}
+
 fn first_prompt_summary(messages: &[(u64, &Message)]) -> String {
     for (_, msg) in messages {
-        if msg.role == Role::User
-            && !matches!(
-                msg.meta.kind,
-                MessageKind::ToolResults | MessageKind::Harness
-            )
-        {
+        if msg.role == Role::User && msg.meta.kind.is_written_by_person() {
             for block in &msg.blocks {
                 if let Block::Text { text } = block {
                     let clean = redact_string(text).0;
@@ -266,13 +272,7 @@ pub fn project_take_to_memory(
         } else {
             input.updated_ms
         });
-        let role_label = match (msg.role, msg.meta.kind) {
-            (_, MessageKind::BounceSummary) => "compaction_chapter",
-            (Role::User, MessageKind::ToolResults) => "tool_results",
-            (Role::User, _) => "user",
-            (Role::Assistant, _) => "assistant",
-            (Role::System, _) => "system",
-        };
+        let role_label = role_label(msg);
         md.push_str(&format!(
             "### [take:{}#{} {}] {}\n\n",
             input.take_id, seq, stamp, role_label
@@ -667,5 +667,15 @@ mod tests {
             Some("tk_01TESTTAKE000000000000000001")
         );
         assert_eq!(hits[0].seq, Some(6));
+    }
+
+    #[test]
+    fn a_helper_report_is_neither_the_first_prompt_nor_labeled_as_the_person() {
+        let report = Message::user("REPORT_BODY").with_kind(MessageKind::HelperReport);
+        let prompt = Message::user("the real prompt");
+        let summary = first_prompt_summary(&[(1, &report), (2, &prompt)]);
+        assert!(summary.contains("the real prompt"), "{summary}");
+        assert_eq!(role_label(&report), "helper_report");
+        assert_eq!(role_label(&prompt), "user");
     }
 }

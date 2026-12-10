@@ -488,3 +488,27 @@ fn simultaneous_checked_bounces_cannot_both_commit() {
     assert_eq!(first.bounces(&take).unwrap().len(), 1);
     assert_eq!(first.messages(&take).unwrap().len(), 2);
 }
+
+#[test]
+fn nine_helper_reports_do_not_stop_compaction() {
+    let store = memory();
+    let take = new_take(&store);
+    store
+        .append_message(&take.id, &user("first request"))
+        .unwrap();
+    for n in 0..9 {
+        let report = Message::user(format!(
+            "Background helper bg{n} finished. {}",
+            "x".repeat(40 * 1024)
+        ))
+        .with_kind(MessageKind::HelperReport);
+        store.append_message(&take.id, &report).unwrap();
+    }
+    store.append_message(&take.id, &assistant("reply")).unwrap();
+    let snapshot = store.compaction_snapshot(&take.id).unwrap();
+    assert!(snapshot.guidance.is_empty());
+    store
+        .bounce_if_unchanged(&take.id, &snapshot.revision, &summary("compacted"))
+        .unwrap();
+    assert_eq!(texts(&store.context(&take.id).unwrap()), ["compacted"]);
+}

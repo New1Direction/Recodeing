@@ -100,12 +100,7 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
 
 fn first_user_preview(messages: &[recode_store::StoredMessage]) -> Option<String> {
     for stored in messages {
-        if stored.message.role == Role::User
-            && !matches!(
-                stored.message.meta.kind,
-                MessageKind::ToolResults | MessageKind::Harness
-            )
-        {
+        if stored.message.role == Role::User && stored.message.meta.kind.is_written_by_person() {
             for block in &stored.message.blocks {
                 if let Block::Text { text } = block {
                     let clean = redact_string(text).0;
@@ -156,6 +151,23 @@ fn redact_part(part: &Part) -> Value {
     }
 }
 
+/// A helper report, shown as a finished tool row rather than as something the person typed.
+fn helper_report_event(stored: &recode_store::StoredMessage, take_id: &str) -> Value {
+    let text = redact_string(&stored.message.text()).0;
+    json!({
+        "type": "user",
+        "message": { "role": "user", "content": [{
+            "type": "tool_result",
+            "tool_use_id": format!("helper-report-{}", stored.seq),
+            "is_error": false,
+            "content": [{ "type": "text", "text": text }],
+        }]},
+        "parent_tool_use_id": null,
+        "session_id": take_id,
+        "tool": { "name": "background helper" },
+    })
+}
+
 fn message_to_replay_lines_and_view(
     stored: &recode_store::StoredMessage,
     take_id: &str,
@@ -166,6 +178,11 @@ fn message_to_replay_lines_and_view(
         return (None, Vec::new());
     }
     let mut replay_events = Vec::new();
+    if msg.meta.kind == MessageKind::HelperReport {
+        let event = helper_report_event(stored, take_id);
+        replay_events.push(event.clone());
+        return (Some(event), replay_events);
+    }
     match msg.role {
         Role::User => {
             if msg.meta.kind == MessageKind::ToolResults {
@@ -1112,5 +1129,44 @@ mod tests {
         let ui = &loaded.merged_untrusted().ui;
         assert_eq!(ui.default_provider.as_deref(), Some("claude-agent"));
         assert_eq!(ui.default_model.as_deref(), Some("opus"));
+    }
+
+    fn helper_report(seq: u64) -> recode_store::StoredMessage {
+        recode_store::StoredMessage {
+            seq,
+            message: recode_core::Message::user(
+                "Background helper bg1 (code) finished. REPORT_BODY",
+            )
+            .with_kind(recode_core::MessageKind::HelperReport),
+        }
+    }
+
+    #[test]
+    fn a_helper_report_is_shown_as_a_tool_result_not_as_the_person() {
+        let (event, _) = super::message_to_replay_lines_and_view(
+            &helper_report(4),
+            "tk_1",
+            &mut std::collections::HashMap::new(),
+        );
+        let event = event.expect("a helper report is shown");
+        let block = &event["message"]["content"][0];
+        assert_eq!(block["type"], "tool_result");
+        assert!(
+            block["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("REPORT_BODY")
+        );
+        assert_eq!(event["tool"]["name"], "background helper");
+    }
+
+    #[test]
+    fn the_conversation_preview_skips_a_helper_report() {
+        let prompt = recode_store::StoredMessage {
+            seq: 2,
+            message: recode_core::Message::user("the real prompt"),
+        };
+        let preview = super::first_user_preview(&[helper_report(1), prompt]).unwrap();
+        assert!(preview.starts_with("the real prompt"), "{preview}");
     }
 }

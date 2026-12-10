@@ -409,15 +409,7 @@ impl Agent {
                             );
                             if !receipt.files_modified.is_empty() {
                                 second_ear_reviewed = true;
-                                let turn_goal = self
-                                    .messages
-                                    .iter()
-                                    .rfind(|m| {
-                                        matches!(m.role, recode_core::Role::User)
-                                            && m.meta.kind != recode_core::MessageKind::Harness
-                                    })
-                                    .map(Message::text)
-                                    .unwrap_or_default();
+                                let turn_goal = crate::second_ear::turn_goal(&self.messages);
                                 if let Some((ear_model, changes_required, report)) = self
                                     .run_second_ear_review(
                                         &receipt.files_modified,
