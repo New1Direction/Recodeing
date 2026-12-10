@@ -36,6 +36,7 @@ Markers: `[ ]` (`pending`), `[~]` (`running`), `[x]` (`pass`), `[!]` (`fail`), `
 - `Ctrl-B` or `Tab` (when prompt input is empty): focus the checklist pane (`Tab` / `Esc` / `Ctrl-B` returns to the prompt).
 - Inside the checklist pane: `j`/`k` or `Down`/`Up` move selection; `Space` cycles status; `x`/`p` marks `pass`, `!`/`f` marks `fail`, `r` marks `running`, `-` marks `skip`, `0` resets to `pending`; `Enter` switches to the agent and asks it to verify that item with `checklist_update`.
 - Slash commands: `/checklist`, `/checklist load <FILE>`, `/checklist pass|fail|run|skip|reset <ID> [evidence]`.
+- Riffs: `/name` or `/name arguments` runs the riff (skill) with that name for the turn (see [running a riff by name](REFERENCE.md#running-a-riff-by-name)). `Tab` completes riff names after the built-in commands, and `/help` lists them, marking a project's.
 
 ## Expose Any TUI over MCP (`recode mcp serve`)
 
@@ -86,5 +87,6 @@ Example MCP client config (`~/.config/recode/settings.json` or Claude/Cursor):
 - **Small screens:** below 40 columns or 12 rows the prompt loses its border, and the top line carries the gate, an open network and `unplugged`. Each part of that line shows whole or not at all, in this order: those three, then the context size, then the `recode` wordmark, then the project. Only when the line is narrower than those three together (21 columns, or 33 with the network open) is their end cut.
 - **Unix socket attach:** `recode --mcp`, `--mcp-socket`, and `recode mcp serve --attach` use Unix domain sockets (`0700` parent dir, `0600` socket file) and require macOS/Linux; non-Unix builds report an explicit error. Headless `recode mcp serve` works everywhere via stdio JSON-RPC.
 - **Screen-grid bounds:** `tui_find` and `tui_cell` match exact single-line substrings rendered inside `width` (`20..400`) × `height` (`6..200`); split-screen layout activates when terminal width is `>= 60` columns and height `>= 8` rows.
+- **Riff list:** the TUI asks which riffs exist when it starts and after each turn, so a riff added in between can't be run as a bare `/name`, completed or listed until the next turn ends; `/name arguments` runs it at once. A built-in command wins over a riff with the same name.
 - **Checklist file bounds:** Markdown checklists are bounded to `2 MiB` and store single-line sanitized/redacted `  > evidence` quotes directly below items; recognized secrets in evidence are redacted via `recode_tape::redact::redact_string` before hitting disk, though unknown custom secret formats may not be matched.
 - **No external TypeScript runtime compilation:** `recode` compiles natively via Cargo to machine code rather than bundling `scriptc`; `recode mcp serve` exposes the Recode TUI and QA checklist directly over standard MCP stdio JSON-RPC.

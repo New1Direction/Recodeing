@@ -7,6 +7,7 @@ mod markdown;
 pub mod monitor;
 mod palette;
 pub mod render;
+mod riff_menu;
 pub mod runtime;
 pub mod sanitize;
 pub mod state;

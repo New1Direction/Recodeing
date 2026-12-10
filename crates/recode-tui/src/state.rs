@@ -177,6 +177,7 @@ pub struct AppState {
     history_cursor: Option<usize>,
     history_draft: String,
     turn_started: Option<Instant>,
+    riffs: crate::riff_menu::RiffMenu,
 }
 
 impl AppState {
@@ -218,6 +219,7 @@ impl AppState {
             history_cursor: None,
             history_draft: String::new(),
             turn_started: None,
+            riffs: Default::default(),
         };
         for notice in startup_notices {
             state.push_notice(&notice, false);
@@ -357,45 +359,52 @@ impl AppState {
         true
     }
 
-    pub fn matching_slash_commands(&self) -> Vec<(&'static str, &'static str)> {
+    /// The riffs the agent can run by name: `(name, description, came with the project)`.
+    pub fn set_riffs(&mut self, riffs: Vec<(String, String, bool)>) {
+        self.riffs = crate::riff_menu::RiffMenu::new(riffs);
+    }
+
+    /// Commands, then riffs, that start with what is typed, then those that contain it.
+    pub fn matching_slash_commands(&self) -> Vec<(String, String)> {
         if !self.input.starts_with('/') || self.input.chars().any(char::is_whitespace) {
             return Vec::new();
         }
         let needle = self.input.to_ascii_lowercase();
-        let mut starts = Vec::new();
-        let mut contains = Vec::new();
-        for &(cmd, desc) in TUI_SLASH_COMMANDS {
-            if cmd.starts_with(&needle) {
-                starts.push((cmd, desc));
-            } else if cmd.contains(needle.trim_start_matches('/')) {
-                contains.push((cmd, desc));
-            }
-        }
+        let built_in = TUI_SLASH_COMMANDS
+            .iter()
+            .map(|&(cmd, desc)| (cmd.to_owned(), desc.to_owned()));
+        let riffs = self
+            .riffs
+            .entries()
+            .iter()
+            .filter(|(cmd, _)| !TUI_SLASH_COMMANDS.iter().any(|(own, _)| own == cmd))
+            .cloned();
+        let (mut starts, contains): (Vec<_>, Vec<_>) = built_in
+            .chain(riffs)
+            .filter(|(cmd, _)| cmd.contains(needle.trim_start_matches('/')))
+            .partition(|(cmd, _)| cmd.starts_with(&needle));
         starts.extend(contains);
         starts
     }
 
     fn complete_slash_command(&mut self) -> bool {
         let matches = self.matching_slash_commands();
-        let Some((cmd, _)) = matches.first().copied() else {
+        let Some((cmd, _)) = matches.into_iter().next() else {
             return false;
         };
-        let needs_space = matches!(
-            cmd,
-            "/mode"
-                | "/theme"
-                | "/checklist"
-                | "/sandbox"
-                | "/handoff"
-                | "/ralph"
-                | "/critique"
-                | "/graph"
-        );
-        self.input = if needs_space {
-            format!("{cmd} ")
-        } else {
-            cmd.to_owned()
-        };
+        let needs_space = self.riffs.has(&cmd)
+            || matches!(
+                cmd.as_str(),
+                "/mode"
+                    | "/theme"
+                    | "/checklist"
+                    | "/sandbox"
+                    | "/handoff"
+                    | "/ralph"
+                    | "/critique"
+                    | "/graph"
+            );
+        self.input = if needs_space { format!("{cmd} ") } else { cmd };
         self.cursor = self.input.len();
         true
     }
@@ -834,10 +843,14 @@ impl AppState {
             return UiAction::Quit;
         }
         if trimmed == "/help" {
-            self.push_notice(
+            let mut help = String::from(
                 "Commands: /help, /clear, /status, /cost, /mode [name], /pair, /brief, /thinking, /diff, /shortcuts, /theme [name], /checklist, /sandbox [start|run|stop], /sb <cmd>, /handoff [goal], /update, /rewind, !<cmd>, /quit | Keys: Enter send, Shift+Tab mode, Up/Down history, Tab complete, Ctrl-L clear, Ctrl-C cancel",
-                false,
             );
+            if let Some(riffs) = self.riffs.help_line() {
+                help.push_str(" | ");
+                help.push_str(&riffs);
+            }
+            self.push_notice(&help, false);
             return UiAction::None;
         }
         if trimmed == "/pair" || trimmed.starts_with("/pair ") {
@@ -1206,6 +1219,7 @@ impl AppState {
         if let Some(word) = trimmed.strip_prefix('/')
             && !word.is_empty()
             && word.bytes().all(|b| b.is_ascii_alphabetic())
+            && !self.riffs.has(trimmed)
         {
             self.push_notice(
                 &format!(

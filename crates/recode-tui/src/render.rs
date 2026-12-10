@@ -590,7 +590,7 @@ fn draw_modal(frame: &mut Frame<'_>, area: Rect, modal: &ModalPrompt, state: &Ap
 fn draw_slash_hint_bar(
     frame: &mut Frame<'_>,
     area: Rect,
-    matches: &[(&'static str, &'static str)],
+    matches: &[(String, String)],
     state: &AppState,
 ) {
     if area.width == 0 || area.height == 0 {
@@ -605,7 +605,7 @@ fn draw_slash_hint_bar(
             spans.push(Span::styled(" · ", Style::default().fg(muted)));
         }
         spans.push(Span::styled(
-            *cmd,
+            cmd.clone(),
             if idx == 0 {
                 Style::default().fg(accent).add_modifier(Modifier::BOLD)
             } else {

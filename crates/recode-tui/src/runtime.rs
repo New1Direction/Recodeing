@@ -346,6 +346,7 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
     );
 
     state.set_workspace_files(collect_workspace_files(&workspace_root, 200));
+    refresh_riffs(agent, &mut state).await;
 
     if let Some(ref cl_path) = config.checklist_path {
         let resolved = resolve_checklist_path(&workspace_root, cl_path);
@@ -740,6 +741,7 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
                         state.push_notice(&err.to_string(), true);
                     }
                 }
+                refresh_riffs(agent, &mut state).await;
                 if let Some(queued) = state.finish_turn() {
                     next_action = queued;
                 }
@@ -753,6 +755,19 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
     }
 
     Ok(())
+}
+
+/// Asks the agent which riffs can be run by name, for /help, Tab and telling a riff from a typo.
+async fn refresh_riffs(agent: &Agent, state: &mut AppState) {
+    match agent.runnable_riffs().await {
+        Ok(riffs) => state.set_riffs(
+            riffs
+                .into_iter()
+                .map(|riff| (riff.name, riff.description, riff.from_project))
+                .collect(),
+        ),
+        Err(err) => state.push_notice(&format!("Cannot list riffs: {err}"), true),
+    }
 }
 
 async fn handle_sandbox_action(
