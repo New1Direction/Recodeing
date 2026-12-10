@@ -51,8 +51,9 @@ CLAUDE_CODE_EDIT_TOOLS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"
 
 # Ordered: the first cause whose phrase appears in the refusal names it.
 EDIT_FAILURE_CAUSES: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("not_read_first", ("before editing or overwriting", "has not been read yet")),
-    ("stale_file", ("changed before apply", "modified since read")),
+    ("not_read_first", ("before editing or overwriting", "has not been read yet", "requires prior read_file hash", "before patching it directly")),
+    ("stale_file", ("changed before apply", "modified since read", "changed externally")),
+    ("direct_patch_file_cap", ("only supports up to 2 non-delete",)),
     ("stale_review_id", ("review_id is unknown", "review_id must be")),
     ("no_op_replacement", ("must differ", "no changes to make")),
     ("ambiguous_match", ("matched more than one place", "matches of the string to replace")),

@@ -82,6 +82,16 @@ class EditFailureTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(az.edit_failure_cause("claude_code", text), cause)
 
+    def test_every_wording_of_a_stale_or_unread_file_has_its_cause(self) -> None:
+        for text, cause in (
+            ("a patch target changed externally since read_file; re-read the file", "stale_file"),
+            ("direct patch apply requires prior read_file hash for each updated file", "not_read_first"),
+            ("read a.rs with read_file before patching it directly, or run patch(dry_run=true)", "not_read_first"),
+            ("direct patch apply (without review_id) only supports up to 2 non-delete file edits", "direct_patch_file_cap"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(az.edit_failure_cause("recode", text), cause)
+
     def test_an_unknown_refusal_is_kept_as_other_not_dropped(self) -> None:
         self.assertEqual(az.edit_failure_cause("recode", "something new went wrong"), "other")
 
