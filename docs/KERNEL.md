@@ -20,7 +20,7 @@ The design and the audit behind it: [design/2026-12-05-kernel-audit.md](design/2
 The budget refuses a request that would pass any of its limits, checked in this order: the number
 of requests, the sum of the output tokens requested, the spend ceiling
 (`limits.max_cost_micro_usd`, checked against the measured cost of earlier requests, which must
-be known) and the user-declared cost reservation. Reservations are never refunded. A missing or
+be known, and the worst cases of the requests in flight, its own included) and the user-declared cost reservation. Reservations are never refunded. A missing or
 overflowing count or cost makes its total unknown, never zero.
 
 The kernel's refusals (`Refusal`, `NothingInFlight`, `InvalidLimits`) are plain types, not
@@ -37,7 +37,7 @@ make the totals look complete. No caller did this.
 | --- | --- | --- |
 | No step can take a budget past any limit: requests, requested output, reservation, no more finished than admitted, and no estimate held once nothing is in flight | Model-checked: Kani's `every_step_keeps_the_limits` covers every budget within its limits and every step, for all values of every field | the `kernel-proofs` CI job (`cargo kani -p recode-kernel`) |
 | A request is admitted only while the measured spend is known and below the spend ceiling | Model-checked, same proof | same |
-| A request is admitted only while the measured spend plus the estimates held for requests in flight is below the spend ceiling, and a finish never gives back more estimate than is held | Model-checked, same proof: `every_step_keeps_the_limits` asserts both for every estimated admission and finish, and passed the `kernel-proofs` job (1 harness, 0 failures). Also tested: `estimated_requests_are_admitted_only_while_the_estimates_in_flight_fit` (Hegel) | the `kernel-proofs` CI job (`cargo kani -p recode-kernel`); `cargo test -p recode-kernel` |
+| A request is admitted only while the measured spend plus the estimates held for requests in flight is below the spend ceiling and its own estimate still fits, so the spend and what is held never pass the ceiling at admission; under a ceiling a request with no estimate is refused; a finish never gives back more estimate than is held | Model-checked, same proof: `every_step_keeps_the_limits` asserts both for every estimated admission and finish, and passed the `kernel-proofs` job (1 harness, 0 failures). Also tested: `estimated_requests_are_admitted_only_while_the_estimates_in_flight_fit` (Hegel) | the `kernel-proofs` CI job (`cargo kani -p recode-kernel`); `cargo test -p recode-kernel` |
 | No step can panic or overflow | Model-checked: Kani checks every arithmetic operation in the steps it runs | same |
 | Spend is never forgotten: its sum only grows, and once unknown it stays unknown | Model-checked, same proof | same |
 | A refused step changes nothing | By construction in the kernel (a refusal returns no state); tested for the runtime's lock in `recode-agent`'s `a_refused_step_changes_nothing` (Hegel) | `cargo test -p recode-agent --lib budget` |
@@ -82,11 +82,11 @@ budget's step throughput", made before the kernel).
   reach. A property that holds only for reachable budgets would need a stronger invariant.
 - Kani runs in CI only, on Linux, and its proof covers one harness. A failing proof fails the run,
   but `main` has no branch protection, so nothing stops a merge while it is red.
-- The spend ceiling compares list-price estimates, not a provider's bill. A request in flight
-  counts at an estimate the runtime gives when it admits the request, and its measured cost
-  replaces the estimate when it finishes. The estimate is a guess: a request can cost more, and a
-  request is admitted on the spend and the estimates already held, not its own, so the last one
-  admitted can pass the ceiling. See [the spend ceiling](REFERENCE.md#spend-ceiling).
+- The spend ceiling compares list prices, not a provider's bill. A request in flight counts at the
+  worst case the runtime gives when it admits the request, and its measured cost replaces it when
+  it finishes. The kernel trusts that worst case: if a request could cost more than the runtime
+  said, the total can pass the ceiling. The runtime's worst case and its limits are in
+  [the spend ceiling](REFERENCE.md#spend-ceiling).
 - `finish_estimated` carries no request identity either: the runtime must give back the estimate
   its own request was admitted with. The kernel refuses one larger than what is held, and refuses
   to finish the last request in flight while any estimate would be left held; it cannot tell two

@@ -1,6 +1,6 @@
 //! Shared bounded summarization for automatic compaction and `/handoff`.
 
-use crate::budget::RunBudget;
+use crate::budget::{RunBudget, SpendTarget};
 use crate::{AgentError, clean_text, require_clean};
 use futures_util::StreamExt;
 use recode_core::{
@@ -138,19 +138,18 @@ pub(crate) fn project_for_summary(messages: &[Message]) -> Result<Option<String>
 }
 
 /// Call the active provider (without tools) to produce a redacted summary <= `MAX_SUMMARY_BODY_BYTES`.
-/// With a `budget`, the summary is refused when its spend ceiling has been reached or cannot be
-/// checked, and what the request cost is counted, outside the request and output limits.
+/// With a `budget`, the summary is admitted outside the request and output limits only when its
+/// worst case fits under the spend ceiling, with a `target` claimed on the take in the store, and
+/// what the request cost is counted.
 pub(crate) async fn summarize(
     provider: &Arc<dyn recode_core::Provider>,
     model: &str,
     messages: &[Message],
     goal: Option<&str>,
-    budget: Option<&RunBudget>,
+    budget: Option<&Arc<RunBudget>>,
+    target: Option<&SpendTarget>,
     cancel: &CancellationToken,
 ) -> Result<String, AgentError> {
-    if let Some(budget) = budget {
-        budget.check_spend()?;
-    }
     let Some(projected) = project_for_summary(messages)? else {
         return Err(AgentError::Session(
             "the current conversation has no summarizable content".into(),
@@ -184,8 +183,20 @@ pub(crate) async fn summarize(
     require_clean(&serde_json::to_value(&request)?)?;
 
     let tempo = request.tempo;
+    let mut permit = match budget {
+        Some(budget) => {
+            let price = provider.caps(model).price;
+            let worst_case =
+                recode_llm::worst_case::worst_case_cost_micro_usd(model, price, &request);
+            Some(budget.admit_summary(worst_case, target).await?)
+        }
+        None => None,
+    };
+    if let Some(permit) = &mut permit {
+        permit.mark_sent();
+    }
     let reply = read_reply(provider, request, cancel).await;
-    if let Some(budget) = budget {
+    if let Some(permit) = permit {
         // Unknown (never zero) when the model has no price, another model answered, or the
         // request failed after the provider may have done work.
         let cost = match &reply {
@@ -200,7 +211,7 @@ pub(crate) async fn summarize(
             Ok(_) => None,
             Err(failed) => failed.cost_micro_usd,
         };
-        budget.record_spend(cost)?;
+        permit.finish(cost).await?;
     }
     let completion = reply.map_err(|failed| failed.error)?;
     if completion.served_by.is_some() {

@@ -86,7 +86,7 @@ variable. In LM Studio, raise the model's context length before loading it.
 A small model is slower and makes more mistakes than a hosted one. On a 16 GB M4 Mac,
 `qwen3:8b` fixed a one-line off-by-one with `--full-auto` in about eight minutes, after three
 edits that did not apply. A model that has no price in Recodeing's table has no known cost, so
-a [spend ceiling](REFERENCE.md#spend-ceiling) stops it after the first request. To keep a
+under a [spend ceiling](REFERENCE.md#spend-ceiling) none of its requests is sent. To keep a
 ceiling for your hosted models and still run local ones, tell Recodeing that local requests are
 free in your settings file:
 

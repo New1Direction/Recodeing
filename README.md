@@ -38,7 +38,7 @@ recode --full-auto -p "make the failing tests pass"
 | **No network** | Commands get no network unless you pass `--booth-network loopback` (macOS) or `--booth-network allow`, or set `booth.network`. |
 | **Credential stores unreadable** | On macOS, commands can't read `~/.ssh`, `~/.aws`, `~/.config/gh`, Recodeing's saved keys and the other credential stores in your home folder. The file tools also refuse a project's `.env*` and key files, but a script can still read those. On Linux the sandbox can't hide a file at all, and with `--booth-network allow` a command can reach the keychain and your ssh agent ([details](docs/SAFETY.md#permissions-are-separate-from-isolation)). |
 | **No push** | `git push` is blocked, so nothing leaves your machine until you have looked at it. |
-| **A spend ceiling** | Set `limits.max_cost_micro_usd` and no request is sent once the run has cost that much; the last request can take it over. The rule that decides is model-checked with Kani ([the claims and their evidence](docs/KERNEL.md)). |
+| **A spend ceiling** | Set `limits.max_cost_micro_usd` and a request is sent only when the most it could cost still fits, with what the run has spent and what its other requests in flight could cost. The rule that decides is model-checked with Kani ([the claims and their evidence](docs/KERNEL.md)). |
 
 Without `--full-auto`, Recodeing asks before each edit and command, and commands still run in the sandbox. The sandbox does not limit reads, and MCP servers run outside it; see [Safety and limits](#safety-and-limits).
 

@@ -344,6 +344,9 @@ pub struct Recovery {
     /// Tool calls of those runs that have an intent and no result. They are left open: resolve
     /// each with [`Store::resolve_tool_call`] once you know what to do about it.
     pub open_tool_calls: Vec<ToolCallRecord>,
+    /// Spend claims of a process that is gone, for requests journaled nowhere else. They are
+    /// settled at an unknown cost now, so their takes' spend is unknown.
+    pub unsettled_claims: u64,
 }
 
 impl Recovery {
@@ -352,6 +355,7 @@ impl Recovery {
         self.lost_calls.is_empty()
             && self.interrupted_runs.is_empty()
             && self.open_tool_calls.is_empty()
+            && self.unsettled_claims == 0
     }
 }
 
@@ -1122,7 +1126,9 @@ impl Store {
     /// - its `running` runs become `interrupted`, and their takes are set to `error` (unless
     ///   another run of the take is running);
     /// - the tool calls of those runs that have an intent and no result are reported, and left
-    ///   open for the caller to resolve.
+    ///   open for the caller to resolve;
+    /// - its open spend claims end: a journaled request's claim is released, as its call is
+    ///   counted as lost, and any other is settled at an unknown cost.
     ///
     /// Work belonging to a store that is still open, in this process or another, is not touched.
     /// Calling this again reports nothing new. It is cheap when there is nothing to do, so call
@@ -1131,7 +1137,8 @@ impl Store {
         let owners: Vec<String> = self.read(|conn| {
             let mut statement = conn.prepare(
                 "SELECT owner FROM runs WHERE state = 'running' \
-                 UNION SELECT owner FROM model_calls WHERE state = 'sent'",
+                 UNION SELECT owner FROM model_calls WHERE state = 'sent' \
+                 UNION SELECT owner FROM spend_claims WHERE state = 'open'",
             )?;
             let owners = statement
                 .query_map([], |row| row.get(0))?
@@ -1155,6 +1162,9 @@ impl Store {
                 recovery
                     .lost_calls
                     .extend(lose_sent_calls(tx, "owner", owner, now)?);
+                recovery.unsettled_claims = recovery
+                    .unsettled_claims
+                    .saturating_add(crate::claims::recover_claims(tx, owner, now)?);
 
                 let runs = query_runs(
                     tx,

@@ -1786,9 +1786,13 @@ To stop a take once it has cost a set amount, put a ceiling in `settings.json`:
 ```
 
 The amount is in millionths of a US dollar, so 2,000,000 is $2. Before each model request,
-Recodeing adds up what the take's earlier requests cost and refuses the request once that total
-has reached the ceiling. The run stops with the code `spend_limit`. Each request is priced from
-the model's list price in Recodeing's model table. A model the table does not know, such as a
+Recodeing works out the most it could cost, its worst case: every byte of its input as a token and
+its whole output cap, at list price. The request is sent only when what the take has spent, the
+worst cases of its requests still in flight and its own worst case fit under the ceiling;
+otherwise the run stops with the code `spend_limit`. When the reply comes back, its measured cost
+takes the place of its worst case. So requests sent at once, by helpers, worktree tasks or the
+dashboard, cannot pass the ceiling together. Each request is priced from the model's list price
+in Recodeing's model table. A model the table does not know, such as a
 local model, is priced from the `price` you declare on its connection:
 
 ```json
@@ -1803,17 +1807,16 @@ your own machine: do not declare it for a server that bills you, such as a proxy
 service. Only your own settings file can declare a price, since a project's
 `routing.connections` is never applied. The cost is saved with the request, so a resumed take counts what
 it spent before. To go on after the ceiling, raise it and resume. Summaries written for automatic
-compaction and `/handoff` are checked against the ceiling and counted too, though they do not
-count toward `--max-requests`. The ceiling applies to normal conversations, the terminal UI, the
+compaction and `/handoff` count the same way, though they do not count toward `--max-requests`. The ceiling applies to normal conversations, the terminal UI, the
 desktop app, `--eval` (each evaluation run on its own), swarms (one ceiling shared by all roles),
 and `--worktree-task` (one ceiling shared by all tasks).
 
 The dashboard's `/oracle` and `/librarian` ask the session's own provider and model, and each
 request is saved in an overdub take of the open conversation: a child take hidden from the plain
-reel. It counts toward that conversation's ceiling. The dashboard checks the ceiling before
-asking, without counting requests still in flight, and caps each answer at 600 output tokens. The
-session adds these requests' cost and tokens to its own at the start of its next turn, not between
-the requests of a turn already running, so its meter shows them from its next request on. Without an open conversation, or with a
+reel. It counts toward that conversation's ceiling. A saved take's requests, the session's and the
+dashboard's, claim their worst cases in its database before they are sent, so each counts against
+the others at once, from whichever process sends it. Each answer is capped at 600 output tokens.
+The session's meter adds these requests' cost and tokens at the start of its next turn. Without an open conversation, or with a
 ceiling and a model that has no price, the Oracle and the Librarian answer from their local scan
 alone and say why no model answered. They do the same when the model has not finished its answer
 after `limits.dashboard_ask_timeout_ms` (15000, so 15 s, by default; it must be at least 1, and a
@@ -1821,9 +1824,10 @@ project may only lower it). The request is abandoned, not sent again, and since 
 have done the work, its cost is unknown: under a ceiling, the conversation's next request is
 refused with `spend_unknown`.
 
-When a request's cost cannot be known, the ceiling cannot be checked, so the next request is
-refused with `spend_unknown`. A cost is unknown when the model has no price (declare one, as
-above), the provider did not
+Under a ceiling, a request to a model with no price is not sent, since the most it could cost is
+unknown: the run stops with `spend_unpriced`. Declare a price, as above. When a request's cost
+cannot be known, the ceiling cannot be checked, so the next request is refused with
+`spend_unknown`. A cost is unknown when the model had no price, the provider did not
 report the token counts, the fast tier was used, another model answered, or the request failed
 after it may have been billed: it was cancelled after it was sent, timed out, failed with a server
 error, or its reply stream broke. A request that never reached the provider, or that the provider
@@ -1834,18 +1838,18 @@ cost stays in the take, so a take with one stops under a ceiling every time it i
 saved before 0.8.1 have no recorded costs and stop the same way. Remove the ceiling to go on with
 such a take.
 
-**Limits.** The ceiling is checked between requests, not during them. A request in flight counts
-as if it will cost an estimate: its input, as Recodeing counts it, doubled, priced at the dearer
-of the input and cache-write rates, plus its full output cap. A new request goes only while the
-measured spend plus the estimates of the requests already in flight is below the ceiling, so
-helpers or tasks sent at once wait for room instead of all starting on the same room. A single
-request is still checked on the measured spend alone, and any request can cost more than its
-estimate, so the last request sent can take the total past the ceiling. A request to a model with
-no price has no estimate. List prices can be out of date and leave out taxes, fees and
-discounts, so the total is not your provider's bill; set a provider-side spending limit where you
-need a hard cap. Helper agents' requests and summaries count toward the ceiling while the run
-lasts, but only the main agent's requests are saved with the take, so a resumed take does not count
-what earlier helpers and summaries spent. Agents that share one ceiling (helpers, swarm roles,
+**Limits.** The ceiling is checked before each request, not during it. A worst case counts every
+byte of input as a token, where most text takes three or four bytes a token, and the whole output
+cap, at the dearer of the input and cache-write rates, so a request can be refused well before the
+spend itself reaches the ceiling: raise the ceiling, or lower `--output-per-request`, if one is
+refused that you expect to fit. An image counts as 5,000 tokens and a document by its size, which
+covers most PDFs but not every one, and server tools that bill per use, such as web search, are
+not in the worst case: with those, the total can pass the ceiling. List prices can be out of date
+and leave out taxes, fees and discounts, so the total is not your provider's bill; set a
+provider-side spending limit where you need a hard cap. With a saved take, what helpers and
+summaries cost is kept in its database with their claims, so a resumed take counts it; it is not
+exported with the take. A process that stops in the middle of a request leaves its claim counting
+until Recodeing next opens the database. Agents that share one ceiling (helpers, swarm roles,
 worktree tasks) also share its unknown costs: one agent's interrupted request stops them all.
 
 ## Local swarm

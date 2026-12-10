@@ -213,9 +213,10 @@ fn as_old(budget: &Budget) -> OldUsage {
     }
 }
 
-/// The kernel decides exactly as the budget it replaced, event for event, with one deliberate
-/// change: finishing a request when none is in flight is refused, where the old budget counted
-/// it.
+/// The kernel decides exactly as the budget it replaced, event for event, with two deliberate
+/// changes: finishing a request when none is in flight is refused, where the old budget counted
+/// it; and under a spend ceiling a request with no worst case is refused (`Unpriced`), once the
+/// request, output and spend limits the old budget checked first have let it through.
 #[hegel::test(test_cases = 1000)]
 fn decides_exactly_as_the_budget_it_replaced(tc: TestCase) {
     let drawn = draw_limits(&tc);
@@ -223,6 +224,15 @@ fn decides_exactly_as_the_budget_it_replaced(tc: TestCase) {
     for event in draw_events(&tc) {
         let (next, outcome) = step(&new, event);
         let expected = match event {
+            Event::Admit if drawn.spend_ceiling.is_some() => match old.clone().reserve() {
+                Err(
+                    error @ (OldError::RequestsExhausted(_)
+                    | OldError::OutputExhausted
+                    | OldError::SpendExhausted { .. }
+                    | OldError::SpendUnknown),
+                ) => Outcome::Refused(refusal(error)),
+                _ => Outcome::Refused(Refusal::Unpriced),
+            },
             Event::Admit => match old.reserve() {
                 Ok(output) => Outcome::Admitted(output),
                 Err(error) => Outcome::Refused(refusal(error)),
@@ -255,10 +265,11 @@ fn decides_exactly_as_the_budget_it_replaced(tc: TestCase) {
     }
 }
 
-/// Requests admitted with estimates and finished in any order, with any measured cost: a request
-/// is admitted only while the measured spend and the estimates of the requests already in flight
-/// are below the ceiling, every finish gives back the estimate its own request was admitted with,
-/// and nothing is held once nothing is in flight.
+/// Requests admitted with worst cases and finished in any order, with any measured cost: a
+/// request is admitted only while the measured spend and the worst cases of the requests already
+/// in flight are below the ceiling and its own still fits, so what is held never passes the
+/// ceiling; every finish gives back the estimate its own request was admitted with, and nothing
+/// is held once nothing is in flight.
 #[hegel::test(test_cases = 1000)]
 fn estimated_requests_are_admitted_only_while_the_estimates_in_flight_fit(tc: TestCase) {
     let drawn = draw_limits(&tc);
@@ -276,6 +287,11 @@ fn estimated_requests_are_admitted_only_while_the_estimates_in_flight_fit(tc: Te
                         u128::from(spent) + u128::from(before.in_flight_estimate_micro_usd)
                             < u128::from(ceiling),
                         "{budget:?}"
+                    );
+                    assert!(
+                        u128::from(spent) + u128::from(next.usage().in_flight_estimate_micro_usd)
+                            <= u128::from(ceiling),
+                        "{next:?}"
                     );
                 }
                 budget = next;

@@ -389,6 +389,9 @@ pub struct Agent {
     checklist_path: Option<PathBuf>,
     memory_index_snippet: Option<String>,
     memory_take: TakeId,
+    /// The saved take a helper's requests count against, from the agent that started it: a
+    /// helper has no take of its own. See [`Agent::spend_target`].
+    spend_take: Option<budget::SpendTarget>,
     /// Unplugged mode, when the person turned it on ([`Agent::set_unplugged`]).
     unplugged: Option<Box<unplugged::State>>,
 }
@@ -624,6 +627,7 @@ impl Agent {
             checklist_path: None,
             memory_index_snippet: None,
             memory_take: TakeId::new(),
+            spend_take: None,
             unplugged: None,
         })
     }
@@ -871,7 +875,20 @@ impl Agent {
         let mut agent = Agent::new(helper.provider, helper.model, root, &self.home)?;
         agent.request_effort = helper.effort;
         agent.request_output_cap = helper.max_output_tokens;
+        agent.spend_take = self.spend_target();
         Ok(agent)
+    }
+
+    /// The saved take this agent's requests count against in the store: its own, or for a helper,
+    /// the take of the agent that started it. `None` without a saved take.
+    pub(crate) fn spend_target(&self) -> Option<budget::SpendTarget> {
+        match &self.session {
+            Some(session) => Some(budget::SpendTarget {
+                store: session.store.clone(),
+                take: session.take.clone(),
+            }),
+            None => self.spend_take.clone(),
+        }
     }
 
     /// Route automatic end-of-turn adversarial diff review (`Second Ear`, `pr-brief` contract)
@@ -1347,7 +1364,8 @@ impl Agent {
                     compact_model,
                     &self.messages,
                     None,
-                    self.budget.as_deref(),
+                    self.budget.as_ref(),
+                    self.spend_target().as_ref(),
                     cancel,
                 )
                 .await?
@@ -1446,7 +1464,8 @@ impl Agent {
             &self.model,
             &self.messages,
             goal,
-            self.budget.as_deref(),
+            self.budget.as_ref(),
+            self.spend_target().as_ref(),
             cancel,
         )
         .await?;
@@ -2126,18 +2145,20 @@ impl Agent {
             }
             request.server_tools = self.server_tools.clone();
             request.show_thinking = self.show_thinking;
-            // Admitted once the request is whole, so its estimate counts everything it sends. The
+            // Admitted once the request is whole, so its worst case counts everything it sends,
+            // and, with a saved take, claimed there, so other processes count it now too. The
             // permit counts the request even when this turn returns early or is cancelled.
+            let journaled = self.session.is_some();
             let mut in_flight = match &self.budget {
                 Some(budget) => {
-                    let estimate = budget::estimate_request_cost(
+                    let worst_case = recode_llm::worst_case::worst_case_cost_micro_usd(
                         &request.model,
                         self.provider.caps(&request.model).price,
                         &request,
-                        request.max_output_tokens,
-                        request.tempo,
                     );
-                    let permit = budget.admit(estimate)?;
+                    let permit = budget
+                        .admit_claimed(worst_case, self.spend_target().as_ref(), journaled)
+                        .await?;
                     request.max_output_tokens = self.capped_output(permit.output());
                     Some(permit)
                 }
@@ -2315,12 +2336,14 @@ impl Agent {
                 Ok(_) => None,
                 Err(error) => error.failure_cost_micro_usd(),
             };
-            if let Some(permit) = in_flight {
-                permit.settle(
+            // The claim ends once the request is journaled: its cost is then in the take's totals.
+            let claim = match in_flight {
+                Some(permit) => permit.settle(
                     reply.as_ref().ok().map(|completion| &completion.usage),
                     cost,
-                )?;
-            }
+                )?,
+                None => None,
+            };
             if let (Some(state), Ok(completion)) = (self.unplugged.as_mut(), &reply) {
                 state.meter.record(&completion.usage, cost);
                 state.restore = None;
@@ -2337,6 +2360,7 @@ impl Agent {
                         })
                         .await?;
                     }
+                    budget::end_claim(claim, journaled, cost).await?;
                     // The provider refused a request built from the model's edited context. It
                     // did no work (rule 7), so the context from before the edit comes back and the
                     // model is told why. This happens at most once per edit.
@@ -2410,6 +2434,7 @@ impl Agent {
                 })
                 .await?;
             }
+            budget::end_claim(claim, journaled, cost).await?;
             if reply_clean && !different_model && !cancel.is_cancelled() {
                 on_observation(TurnObservation::AssistantMessage(&completion.message));
             }
@@ -5106,7 +5131,8 @@ mod tests {
         let root = temp.path().join("project");
         std::fs::create_dir_all(&root).unwrap();
         let root = root.canonicalize().unwrap();
-        // One micro-dollar per token; each step reports 100 in and 100 out, so 200 each.
+        // Input is free and output costs a micro-dollar a token, so a request's worst case is its
+        // output cap: 1,024 for the turn, 4,096 for a summary. Each step reports 100 out: 100.
         let costs_200 = |step: MockStep| {
             step.with_usage(recode_core::Usage {
                 input: Some(100),
@@ -5116,7 +5142,7 @@ mod tests {
         };
         let mut script = MockScript::new().with_caps(recode_core::ModelCaps {
             price: Some(recode_core::model::Price {
-                input: 1_000_000,
+                input: 0,
                 output: 1_000_000,
                 cache_read: 0,
                 cache_write: 0,
@@ -5142,13 +5168,13 @@ mod tests {
                 max_requested_output: None,
             })
             .unwrap()
-            .with_spend_limit(Some(300))
+            .with_spend_limit(Some(4_196))
             .unwrap(),
         ));
         let cancel = CancellationToken::new();
 
         agent.turn("First prompt", |_| {}).await.unwrap();
-        // 200 spent, under 300: the summary is sent, and its 200 makes 400.
+        // 100 spent and a summary of at most 4,096 fit in 4,196; with 200 spent, the next does not.
         agent.auto_compact(10_000, &cancel).await.unwrap();
         let refused = agent.auto_compact(10_000, &cancel).await.unwrap_err();
 

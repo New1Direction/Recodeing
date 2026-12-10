@@ -137,6 +137,14 @@ pub enum StoreError {
         /// The outcome it already has.
         state: String,
     },
+    /// The spend claim has already ended: released, or settled.
+    #[error("spend claim {claim} has already ended (it is {state})")]
+    ClaimNotOpen {
+        /// Which claim, in words.
+        claim: String,
+        /// How it ended.
+        state: String,
+    },
     /// The call cannot be journaled as it is: its model is not written `connection/model`.
     #[error("the call is not valid: {0}")]
     BadCall(String),
@@ -208,6 +216,7 @@ impl Coded for StoreError {
             StoreError::RunNotRunning { .. } => "run_not_running",
             StoreError::NoSuchCall(_) => "no_such_call",
             StoreError::CallNotOpen { .. } => "call_not_open",
+            StoreError::ClaimNotOpen { .. } => "claim_not_open",
             StoreError::BadCall(_) => "bad_call",
             StoreError::DuplicateToolCall { .. } => "duplicate_tool_call",
             StoreError::BadKey(_) => "bad_key",

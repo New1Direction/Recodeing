@@ -5,6 +5,7 @@
 
 mod common;
 
+mod claims;
 mod compaction;
 mod export;
 mod journal;

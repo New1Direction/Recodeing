@@ -1,0 +1,223 @@
+//! Spend claims: the most each request in flight may cost, counted against a take's spend
+//! ceiling by every process that sends requests for the take.
+//!
+//! A request claims its worst-case cost before it is sent ([`Store::claim_spend`]). The claim is
+//! granted only when the take's known spend, every open claim and this one stay within the
+//! ceiling. The check and the claim are one `BEGIN IMMEDIATE` transaction, so two processes cannot
+//! both take the last of the room. When the request ends, its claim stops counting:
+//!
+//! - [`Store::release_claim`] for a request that was never sent, or one journaled as a model
+//!   call, once its outcome and cost are in the take's totals;
+//! - [`Store::settle_claim`] for a request journaled nowhere else, such as a helper's: the claim
+//!   keeps what the request cost, and that cost counts toward the take's spend from then on.
+//!
+//! # Limits
+//!
+//! - The take's known spend is its own totals, its overdubs' totals and its settled claims. A
+//!   cost that is unknown in any of them makes the spend unknown, and every claim is refused.
+//! - A claim counts against the take it names. A request for an overdub names the take above it.
+//! - A process that dies leaves its claims open until [`Store::recover`] runs: it releases the
+//!   journaled ones, whose calls it counts as lost, and settles the rest at an unknown cost.
+//! - Settled claims are not exported with a take.
+
+use crate::error::StoreError;
+use crate::store::{Result, Store};
+use crate::takes::require_take_exists;
+use recode_core::TakeId;
+use rusqlite::{Connection, Transaction, params};
+
+/// What a request claims: the take whose ceiling it counts against, that ceiling, and the most
+/// the request may cost.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpendClaim {
+    /// The take whose ceiling the request counts against.
+    pub take: TakeId,
+    /// The ceiling, in micro-dollars.
+    pub ceiling_micro_usd: u64,
+    /// The most the request may cost, in micro-dollars.
+    pub worst_case_micro_usd: u64,
+    /// Whether the request is journaled as a model call, so its cost reaches the take's totals.
+    pub journaled: bool,
+}
+
+/// One granted claim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SpendClaimId(i64);
+
+/// Why a claim was refused. Nothing was written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClaimRefused {
+    /// The known spend, the open claims and this claim would pass the ceiling.
+    Reached {
+        /// The ceiling, in micro-dollars.
+        ceiling_micro_usd: u64,
+        /// The take's known spend.
+        spent_micro_usd: u64,
+        /// The worst cases claimed by requests already in flight.
+        claimed_micro_usd: u64,
+    },
+    /// Some of the take's spend is unknown, so the ceiling cannot be checked.
+    Unknown,
+}
+
+/// What counts against a take's ceiling right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CeilingSpend {
+    /// The known spend: the take's totals, its overdubs' totals and its settled claims. `None`
+    /// when any of it is unknown.
+    pub spent_micro_usd: Option<u64>,
+    /// The worst cases claimed by requests in flight.
+    pub claimed_micro_usd: u64,
+}
+
+impl Store {
+    /// Claim `claim`'s worst case against its take's ceiling, or say why it does not fit. Fails
+    /// with [`StoreError::NoSuchTake`] when the take does not exist.
+    pub fn claim_spend(
+        &self,
+        claim: &SpendClaim,
+    ) -> Result<std::result::Result<SpendClaimId, ClaimRefused>> {
+        let now = self.now_ms();
+        self.write(|tx| {
+            require_take_exists(tx, &claim.take)?;
+            let spend = ceiling_spend_in(tx, &claim.take)?;
+            let Some(spent) = spend.spent_micro_usd else {
+                return Ok(Err(ClaimRefused::Unknown));
+            };
+            let used = spent.checked_add(spend.claimed_micro_usd);
+            let fits = used.is_some_and(|used| {
+                used < claim.ceiling_micro_usd
+                    && used
+                        .checked_add(claim.worst_case_micro_usd)
+                        .is_some_and(|total| total <= claim.ceiling_micro_usd)
+            });
+            if !fits {
+                return Ok(Err(ClaimRefused::Reached {
+                    ceiling_micro_usd: claim.ceiling_micro_usd,
+                    spent_micro_usd: spent,
+                    claimed_micro_usd: spend.claimed_micro_usd,
+                }));
+            }
+            let id: i64 = tx.query_row(
+                "INSERT INTO spend_claims (take_id, owner, journaled, worst_case_micro_usd, \
+                   state, opened_ms) \
+                 VALUES (?1, ?2, ?3, ?4, 'open', ?5) RETURNING id",
+                params![
+                    claim.take.as_str(),
+                    self.owner(),
+                    claim.journaled,
+                    claim.worst_case_micro_usd,
+                    now
+                ],
+                |row| row.get(0),
+            )?;
+            Ok(Ok(SpendClaimId(id)))
+        })
+    }
+
+    /// End an open claim that counts nothing more: its request was never sent, or it was
+    /// journaled and its cost is in the take's totals now.
+    pub fn release_claim(&self, id: SpendClaimId) -> Result<()> {
+        self.write(|tx| {
+            require_open(tx, id)?;
+            tx.execute("DELETE FROM spend_claims WHERE id = ?1", [id.0])?;
+            Ok(())
+        })
+    }
+
+    /// End an open claim whose request is journaled nowhere else, keeping what it cost (`None`
+    /// when unknown, which makes the take's spend unknown from then on).
+    pub fn settle_claim(&self, id: SpendClaimId, cost_micro_usd: Option<u64>) -> Result<()> {
+        let now = self.now_ms();
+        self.write(|tx| {
+            require_open(tx, id)?;
+            tx.execute(
+                "UPDATE spend_claims SET state = 'settled', settled_ms = ?2, cost_micro_usd = ?3 \
+                 WHERE id = ?1",
+                params![id.0, now, cost_micro_usd],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// What counts against `take`'s ceiling right now.
+    pub fn ceiling_spend(&self, take: &TakeId) -> Result<CeilingSpend> {
+        self.read(|conn| {
+            require_take_exists(conn, take)?;
+            ceiling_spend_in(conn, take)
+        })
+    }
+}
+
+fn require_open(tx: &Transaction<'_>, id: SpendClaimId) -> Result<()> {
+    let state: Option<String> = rusqlite::OptionalExtension::optional(tx.query_row(
+        "SELECT state FROM spend_claims WHERE id = ?1",
+        [id.0],
+        |row| row.get(0),
+    ))?;
+    match state.as_deref() {
+        Some("open") => Ok(()),
+        Some(state) => Err(StoreError::ClaimNotOpen {
+            claim: id.0.to_string(),
+            state: state.to_string(),
+        }),
+        None => Err(StoreError::ClaimNotOpen {
+            claim: id.0.to_string(),
+            state: "released".to_string(),
+        }),
+    }
+}
+
+/// The take's known spend and its open claims, read in the caller's transaction.
+fn ceiling_spend_in(conn: &Connection, take: &TakeId) -> Result<CeilingSpend> {
+    let costs: [(Option<u64>, u64); 3] = [
+        conn.query_row(
+            "SELECT known_cost_micro_usd, unpriced_calls FROM takes WHERE id = ?1",
+            [take.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?,
+        conn.query_row(
+            "SELECT SUM(known_cost_micro_usd), COALESCE(SUM(unpriced_calls), 0) \
+             FROM takes WHERE parent_id = ?1 AND kind = 'overdub'",
+            [take.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?,
+        conn.query_row(
+            "SELECT SUM(cost_micro_usd), COUNT(*) - COUNT(cost_micro_usd) \
+             FROM spend_claims WHERE take_id = ?1 AND state = 'settled'",
+            [take.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?,
+    ];
+    let spent = costs.into_iter().try_fold(0u64, |total, (cost, unknown)| {
+        if unknown > 0 {
+            return None;
+        }
+        total.checked_add(cost.unwrap_or(0))
+    });
+    let claimed: Option<u64> = conn.query_row(
+        "SELECT SUM(worst_case_micro_usd) FROM spend_claims WHERE take_id = ?1 AND state = 'open'",
+        [take.as_str()],
+        |row| row.get(0),
+    )?;
+    Ok(CeilingSpend {
+        spent_micro_usd: spent,
+        claimed_micro_usd: claimed.unwrap_or(0),
+    })
+}
+
+/// End every open claim of a process that is gone: release the journaled ones, whose calls
+/// recovery counts as lost, and settle the rest at an unknown cost. Returns how many were settled
+/// at an unknown cost.
+pub(crate) fn recover_claims(tx: &Transaction<'_>, owner: &str, now_ms: u64) -> Result<u64> {
+    tx.execute(
+        "DELETE FROM spend_claims WHERE owner = ?1 AND state = 'open' AND journaled = 1",
+        [owner],
+    )?;
+    let settled = tx.execute(
+        "UPDATE spend_claims SET state = 'settled', settled_ms = ?2, cost_micro_usd = NULL \
+         WHERE owner = ?1 AND state = 'open'",
+        params![owner, now_ms],
+    )?;
+    Ok(u64::try_from(settled).unwrap_or(u64::MAX))
+}

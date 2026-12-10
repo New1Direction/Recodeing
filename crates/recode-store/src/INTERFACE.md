@@ -109,7 +109,7 @@ Intent before effect. Hashes are opaque strings the caller makes after redaction
 | `resolve_tool_call(&run, call_id, Resolution::Retry | Applied | Failed)` | `()` | Closes an interrupted call |
 | `open_tool_calls(Option<&take>)` | `Vec<ToolCallRecord>` | Intent, no result. Includes calls running right now |
 | `run`, `runs`, `model_call`, `model_calls`, `model_calls_with_hash`, `tool_calls` | records | |
-| `recover()` | `Recovery { lost_calls, interrupted_runs, open_tool_calls }` | See below |
+| `recover()` | `Recovery { lost_calls, interrupted_runs, open_tool_calls, unsettled_claims }` | See below |
 
 States: `RunState` `Running | Finished | Failed | Interrupted`; `ModelCallState`
 `Sent | Completed | Failed | Lost`; `ToolOutcome` `Ok | Error | Retry | Applied | Failed`.
@@ -121,6 +121,26 @@ different names see each other) and writes its owner name on the runs and calls 
 become `interrupted`, the takes go to `Error`, and their open tool calls are returned with their
 effect class, still open. A live store's work is never touched. Call it at startup and before
 resuming a take. A completed call or result arriving for a `lost` call fails with `CallNotOpen`.
+A dead owner's open spend claims end too: its journaled ones are released, as their calls are now
+`lost`, and the rest are settled at an unknown cost (`unsettled_claims` counts them).
+
+## Spend claims
+
+A request claims its worst-case cost against a take's spend ceiling before it is sent, so every
+process that sends requests for the take counts them together.
+
+| Call | Returns | Notes |
+| --- | --- | --- |
+| `claim_spend(&SpendClaim { take, ceiling_micro_usd, worst_case_micro_usd, journaled })` | `Result<SpendClaimId, ClaimRefused>` | Granted only when the take's known spend and open claims are below the ceiling and this worst case still fits. One `BEGIN IMMEDIATE` write. `ClaimRefused::Reached { .. }` or `Unknown` writes nothing. `no_such_take` |
+| `release_claim(id)` | `()` | The request was never sent, or it is journaled as a model call and its cost is in the totals |
+| `settle_claim(id, Option<u64>)` | `()` | The request is journaled nowhere else, such as a helper's: the claim keeps its cost, `None` when unknown |
+| `ceiling_spend(&take)` | `CeilingSpend { spent_micro_usd, claimed_micro_usd }` | Spent: the take's totals, its overdubs' totals and its settled claims, `None` if any is unknown |
+
+Ending a claim that is not open fails with `claim_not_open`. A request for an overdub claims
+against the take above it.
+
+**Limits.** Settled claims are not exported with a take. A claim counts as its owner's until
+`recover()` finds the owner gone.
 
 ## The reel
 
@@ -184,6 +204,7 @@ Not for secrets.
 `no_such_message`, `duplicate_message`, `bad_message`, `bad_bounce`, `context_changed`,
 `context_not_idle`, `bad_tag`, `too_many_tags`,
 `no_such_run`, `run_exists`, `run_not_running`, `no_such_call`, `call_not_open`, `bad_call`,
+`claim_not_open`,
 `duplicate_tool_call`, `bad_key`, `bad_export`, `unsupported_export`, and from the query parser
 `query_unterminated_quote`, `query_unknown_filter`, `query_empty_value`, `query_bad_value`,
 `query_bad_date`, `query_duplicate_filter`, `query_empty_term`, `query_too_many_terms`.

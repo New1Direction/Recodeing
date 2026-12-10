@@ -47,6 +47,7 @@ mod openai_responses_impl;
 pub mod routing;
 mod sent_history;
 pub mod sse;
+pub mod worst_case;
 
 pub use anthropic::{AnthropicOptions, AnthropicProvider, ThinkingConfig};
 pub use chatgpt::{ChatGptAuth, ChatGptError, ChatGptProvider};
@@ -161,7 +162,7 @@ pub(crate) fn estimate_text_tokens(request: &ModelRequest) -> u64 {
 }
 
 /// The bytes [`estimate_tokens`] counts, and the number of images.
-fn counted(request: &ModelRequest) -> (u64, u64) {
+pub(crate) fn counted(request: &ModelRequest) -> (u64, u64) {
     let mut bytes: u64 = 0;
     let mut images: u64 = 0;
     for part in &request.system {

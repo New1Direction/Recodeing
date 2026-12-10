@@ -4390,15 +4390,16 @@ fn execute_command_reports_changed_files_and_protects_git_dir_in_booth() {
     }
 }
 
-/// A settings file with a spend ceiling of 300 micro-dollars, and a mock script that costs one
-/// micro-dollar per token: each of its three steps reports 100 in and 100 out, so 200 each. Run it
-/// with `--model mock-model`: a model in Recodeing's price table is priced by the table instead.
+/// A settings file with a spend ceiling of 500 micro-dollars, and a mock script whose input is free
+/// and whose output costs two micro-dollars a token: each of its three steps reports 100 out, so
+/// 200 each. Run it with `--model mock-model --output-per-request 100`, so a request's worst case
+/// is 200 too: a model in Recodeing's price table is priced by the table instead.
 fn spend_ceiling_fixture(temp: &Path) -> std::path::PathBuf {
     let config = temp.join("recode-home/config");
     fs::create_dir_all(&config).unwrap();
     fs::write(
         config.join("settings.json"),
-        r#"{"limits": {"max_cost_micro_usd": 300}}"#,
+        r#"{"limits": {"max_cost_micro_usd": 500}}"#,
     )
     .unwrap();
     let used = serde_json::json!({"input": 100, "output": 100});
@@ -4408,7 +4409,7 @@ fn spend_ceiling_fixture(temp: &Path) -> std::path::PathBuf {
         serde_json::json!({
             "format": "recode-mock@v1",
             "caps": {"vision": false, "tools": true, "efforts": [], "brisk": false,
-                     "price": {"input": 1_000_000, "output": 1_000_000,
+                     "price": {"input": 0, "output": 2_000_000,
                                "cache_read": 0, "cache_write": 0}},
             "steps": [
                 {"tool_calls": [{"name": "list_files", "input": {}}], "usage": used},
@@ -4438,15 +4439,18 @@ fn the_spend_ceiling_in_settings_stops_the_run_before_the_request_that_would_pas
             script.to_str().unwrap(),
             "--model",
             "mock-model",
+            "--output-per-request",
+            "100",
             "-x",
             "List twice",
         ],
     );
 
+    // A worst case of 200 fits in 500 with 0 or 200 spent, not with 400.
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "{stderr}");
     assert!(
-        stderr.contains("spend ceiling of 300 micro-dollars"),
+        stderr.contains("spend ceiling of 500 micro-dollars"),
         "{stderr}"
     );
     assert!(!String::from_utf8_lossy(&output.stdout).contains("third request"));
@@ -4476,9 +4480,9 @@ fn parallel_worktree_tasks_share_one_spend_ceiling() {
         );
     }
     let script = spend_ceiling_fixture(temp.path());
-    // Each task needs two requests (200 + 200). Alone, a task starts its second request at 200,
-    // under the ceiling of 300, and finishes. Two tasks sharing one ceiling have spent at least
-    // 400 once both first requests are done, so at most three of the four requests are sent.
+    // Each task needs two requests of 200 at most. Alone, a task starts its second request with
+    // 200 spent, and 400 fits under the ceiling of 500. Two tasks sharing one ceiling have spent
+    // 400 once both first requests are done, so neither second request fits.
     let mut steps: serde_json::Value = serde_json::from_slice(&fs::read(&script).unwrap()).unwrap();
     steps["steps"].as_array_mut().unwrap().remove(1);
     fs::write(&script, steps.to_string()).unwrap();
@@ -4491,6 +4495,8 @@ fn parallel_worktree_tasks_share_one_spend_ceiling() {
             script.to_str().unwrap(),
             "--model",
             "mock-model",
+            "--output-per-request",
+            "100",
             "--worktree-task",
             "List once",
             "--worktree-task",
@@ -4501,7 +4507,7 @@ fn parallel_worktree_tasks_share_one_spend_ceiling() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(!output.status.success(), "{stdout}");
     assert!(
-        stdout.contains("spend ceiling of 300 micro-dollars"),
+        stdout.contains("spend ceiling of 500 micro-dollars"),
         "{stdout}"
     );
 }

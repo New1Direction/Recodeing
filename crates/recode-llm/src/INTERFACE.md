@@ -75,6 +75,8 @@ an `Err` either. Dropping the stream closes the connection. Nothing runs in the 
 | `drain_with(stream, FnMut(&StreamEvent))` | The same, handing you each event as it arrives |
 | `check_tool_calls(&Completion) -> ToolCallCheck { run, refused }` | The one place that decides what may run. `run`: calls with an object input from a reply that ended with `ToolUse`. `refused`: everything else, each with a reason. Refused calls still need a tool result with `is_error` in the next request |
 | `estimate_tokens(&ModelRequest) -> u64` | Bytes to be sent, divided by four, plus 1,500 per image. For use before the first real usage figure. Can be off by half |
+| `worst_case::input_token_bound(&ModelRequest) -> u64` | The most input tokens a request can count as: a token a byte of text, 5,000 an image, 16 for each system part and message, 1,000 when it offers tools |
+| `worst_case::worst_case_cost_micro_usd(model, Option<Price>, &ModelRequest) -> Option<u64>` | That input at the dearer of the input and cache-write rates, plus `max_output_tokens` at the output rate: the most the request can cost, held against a spend ceiling while it is in flight. `None` with no price. Server tools that bill per use are not in it |
 | `SUGGESTED_LOCAL_CONTEXT_TOKENS` | 32,768: the smallest context window to give a local model server. OpenAI Chat replies from a server on this machine that read under two thirds of a request's text fail with `ContextOverflow` naming it |
 
 ### The tool-input rule (all adapters follow it)

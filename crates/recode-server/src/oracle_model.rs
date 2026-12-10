@@ -9,12 +9,14 @@
 //!
 //! - Nothing is asked without an open conversation, since its cost would have nowhere to be
 //!   counted. The answer is then the local scan alone, and it says why.
-//! - The ceiling is checked before sending, against what the conversation has spent so far.
-//!   Requests in flight at that moment, in the session or here, are not included, so each of them
-//!   can take the total past the ceiling. An answer is capped at 600 output tokens.
-//! - The session counts these requests at the start of its next turn, not between the requests
-//!   of a turn already running.
-//! - With a ceiling set, a model with no price is not asked: its cost could not be counted.
+//! - Under a ceiling, the request claims its worst case on the conversation's take before it is
+//!   sent ([`recode_store::Store::claim_spend`]): its whole input and its 600-token output cap at
+//!   list price. It is sent only when what the conversation has spent, what the session's and the
+//!   dashboard's requests in flight have claimed, and its own worst case fit under the ceiling.
+//!   The claim is released once the request's outcome and cost are journaled.
+//! - The session's in-memory meter adds these requests' cost at the start of its next turn; the
+//!   claims count against its requests at once.
+//! - With a ceiling set, a model with no price is not asked: its worst case is unknown.
 //! - A model that has not finished answering after `limits.dashboard_ask_timeout_ms` (15 s by
 //!   default) is abandoned, not asked again. Its request may have been billed, so its cost is
 //!   unknown, and under a ceiling that stops the conversation's next request.
@@ -30,8 +32,8 @@ use recode_core::{
 };
 use recode_llm::connect::{Choice, ConnectError, Lookups, connect};
 use recode_store::{
-    ModelCallDone, ModelCallFailure, ModelCallId, ModelCallStart, NewTake, RunOutcome, Store,
-    StoreError, TakeKind,
+    ClaimRefused, ModelCallDone, ModelCallFailure, ModelCallId, ModelCallStart, NewTake,
+    RunOutcome, SpendClaim, SpendClaimId, Store, StoreError, TakeKind,
 };
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
@@ -139,12 +141,6 @@ async fn ask_and_count(state: &Arc<Shared>, ask: Ask) -> Result<Answer, AskError
     let target = target(state, ask.model.as_deref()).await?;
     let settings = load_settings(state)?;
     let provider = build_provider(state, target.choice, &settings)?;
-    let limit = settings.limits.max_cost_micro_usd;
-    if limit.is_some() && provider.caps(&target.model).price.is_none() {
-        return Err(AskError::SpendUnknown(
-            "the model has no price, so what it costs could not be counted",
-        ));
-    }
     let request = ModelRequest {
         max_output_tokens: ANSWER_TOKENS,
         ..ModelRequest::simple(
@@ -154,14 +150,43 @@ async fn ask_and_count(state: &Arc<Shared>, ask: Ask) -> Result<Answer, AskError
             vec![Message::user(ask.user)],
         )
     };
+    let claim = match settings.limits.max_cost_micro_usd {
+        Some(ceiling) => {
+            let price = provider.caps(&target.model).price;
+            let worst_case_micro_usd =
+                recode_llm::worst_case::worst_case_cost_micro_usd(&target.model, price, &request)
+                    .ok_or(AskError::SpendUnknown(
+                    "the model has no price, so the most it could cost is unknown",
+                ))?;
+            Some(SpendClaim {
+                take: target.take.clone(),
+                ceiling_micro_usd: ceiling,
+                worst_case_micro_usd,
+                journaled: true,
+            })
+        }
+        None => None,
+    };
     let model_ref = ModelRef::new(provider.connection(), &target.model);
     let start = ModelCallStart {
         channel: request.channel,
         model: model_ref.clone(),
         request_hash: request_hash(&request)?,
     };
-    let (store, (run, call)) = on_store(target.db.clone(), move |store| {
-        open_call(store, &target.take, limit, ask.title, model_ref, &start)
+    let (store, (claimed, run, call)) = on_store(target.db.clone(), move |store| {
+        let claimed = claim
+            .as_ref()
+            .map(|claim| claim_room(store, claim))
+            .transpose()?;
+        match open_call(store, &target.take, ask.title, model_ref, &start) {
+            Ok((run, call)) => Ok((claimed, run, call)),
+            Err(error) => {
+                if let Some(id) = claimed {
+                    store.release_claim(id)?;
+                }
+                Err(error)
+            }
+        }
     })
     .await?;
     let model = target.model.clone();
@@ -181,7 +206,15 @@ async fn ask_and_count(state: &Arc<Shared>, ask: Ask) -> Result<Answer, AskError
             ),
         };
     let outcome = on_open_store(store, move |store| {
-        close_call(store, &run, call, &outcome).map(|()| outcome)
+        let closed = close_call(store, &run, call, &outcome);
+        if let Some(id) = claimed {
+            // Journaled, the request's cost is in the overdub's totals; otherwise it is unknown.
+            match &closed {
+                Ok(()) => store.release_claim(id)?,
+                Err(_) => store.settle_claim(id, None)?,
+            }
+        }
+        closed.map(|()| outcome)
     })
     .await?;
     let (completion, _) = outcome.map_err(|error| match error {
@@ -264,32 +297,25 @@ fn request_hash(request: &ModelRequest) -> Result<String, AskError> {
     Ok(hex::encode(Sha256::digest(encoded)))
 }
 
-/// Check the ceiling, then journal the request as sent in a new overdub of `take`.
+/// Claim `claim`'s worst case on the conversation's take, or say why it does not fit.
+fn claim_room(store: &Store, claim: &SpendClaim) -> Result<SpendClaimId, AskError> {
+    store.claim_spend(claim)?.map_err(|refused| match refused {
+        ClaimRefused::Reached { .. } => AskError::SpendLimit {
+            limit: claim.ceiling_micro_usd,
+        },
+        ClaimRefused::Unknown => AskError::SpendUnknown("an earlier request's cost is not known"),
+    })
+}
+
+/// Journal the request as sent in a new overdub of `take`.
 fn open_call(
     store: &Store,
     take: &TakeId,
-    limit: Option<u64>,
     title: &str,
     model: ModelRef,
     start: &ModelCallStart,
 ) -> Result<(RunId, ModelCallId), AskError> {
     let parent = store.take(take)?;
-    if let Some(limit) = limit {
-        let overdubs = store.overdub_totals(take)?;
-        if parent.totals.unpriced_calls > 0 || overdubs.unpriced_calls > 0 {
-            return Err(AskError::SpendUnknown(
-                "an earlier request's cost is not known",
-            ));
-        }
-        let spent = parent
-            .totals
-            .known_cost_micro_usd
-            .unwrap_or(0)
-            .saturating_add(overdubs.known_cost_micro_usd.unwrap_or(0));
-        if spent >= limit {
-            return Err(AskError::SpendLimit { limit });
-        }
-    }
     let overdub = store.create_take(
         &NewTake::new(parent.cwd, parent.project_root, parent.gain, model)
             .child_of(TakeKind::Overdub, take.clone(), None)
@@ -388,315 +414,4 @@ async fn on_open_store<T: Send + 'static>(
 }
 
 #[cfg(test)]
-mod tests {
-    use crate::tests::{spawn_test_server, temp_dirs, test_state};
-    use recode_core::{Gain, ModelRef, TakeId};
-    use recode_store::{NewTake, Store, TakeKind};
-    use serde_json::{Value, json};
-    use std::path::PathBuf;
-    use std::sync::{Arc, Mutex};
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
-
-    const ANSWER: &str = "The parser lives in src/parse.rs.";
-    const ORACLE_SYSTEM: &str = "You are Recodeing's read-only Oracle architect. Answer strictly from the provided workspace snippets concisely.";
-    const LIBRARIAN_SYSTEM: &str =
-        "You are Recodeing's read-only Librarian. Summarize the indexed code matches concisely.";
-
-    /// A chat-completions server on loopback. Every request gets [`ANSWER`], 11 tokens in and 4
-    /// out, after `delay`; every request body is kept.
-    async fn fake_model_after(delay: std::time::Duration) -> (String, Arc<Mutex<Vec<Value>>>) {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let bodies = Arc::new(Mutex::new(Vec::new()));
-        let kept = bodies.clone();
-        tokio::spawn(async move {
-            while let Ok((mut socket, _)) = listener.accept().await {
-                let mut raw = Vec::new();
-                let mut chunk = [0_u8; 8192];
-                let body = loop {
-                    let read = socket.read(&mut chunk).await.unwrap();
-                    raw.extend_from_slice(&chunk[..read]);
-                    let text = String::from_utf8_lossy(&raw).to_string();
-                    let Some(end) = text.find("\r\n\r\n") else {
-                        continue;
-                    };
-                    let length = text[..end]
-                        .lines()
-                        .find_map(|line| {
-                            let (name, value) = line.split_once(':')?;
-                            name.eq_ignore_ascii_case("content-length")
-                                .then(|| value.trim().parse::<usize>().ok())?
-                        })
-                        .unwrap_or(0);
-                    if raw.len() >= end + 4 + length {
-                        break raw[end + 4..end + 4 + length].to_vec();
-                    }
-                };
-                kept.lock()
-                    .unwrap()
-                    .push(serde_json::from_slice(&body).unwrap());
-                tokio::time::sleep(delay).await;
-                let stream = format!(
-                    "data: {{\"model\":\"m\",\"choices\":[{{\"index\":0,\"delta\":{{\"role\":\"assistant\",\"content\":\"{ANSWER}\"}},\"finish_reason\":\"stop\"}}]}}\n\n\
-                     data: {{\"model\":\"m\",\"choices\":[],\"usage\":{{\"prompt_tokens\":11,\"completion_tokens\":4}}}}\n\n\
-                     data: [DONE]\n\n"
-                );
-                let response = format!(
-                    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{stream}",
-                    stream.len()
-                );
-                socket.write_all(response.as_bytes()).await.unwrap();
-                socket.shutdown().await.ok();
-            }
-        });
-        (format!("http://{address}/v1"), bodies)
-    }
-
-    struct Dashboard {
-        base: String,
-        token: String,
-        db: PathBuf,
-        take: TakeId,
-        bodies: Arc<Mutex<Vec<Value>>>,
-        _temp: tempfile::TempDir,
-    }
-
-    /// A live dashboard whose session uses the `local` connection, model `m`, priced at one
-    /// micro-dollar a token. `open` says whether a conversation is open.
-    async fn dashboard(ceiling: Option<u64>, open: bool) -> Dashboard {
-        dashboard_with(ceiling, open, json!({}), std::time::Duration::ZERO).await
-    }
-
-    /// [`dashboard`] with more `limits` settings, and a model that answers after `delay`.
-    async fn dashboard_with(
-        ceiling: Option<u64>,
-        open: bool,
-        limits: Value,
-        delay: std::time::Duration,
-    ) -> Dashboard {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
-        let project = root.join("project");
-        std::fs::create_dir_all(project.join("src")).unwrap();
-        std::fs::write(project.join("src/parse.rs"), "pub fn parse_line() {}\n").unwrap();
-        let (model_url, bodies) = fake_model_after(delay).await;
-        let dirs = temp_dirs(&root.join("recode-home"));
-        std::fs::create_dir_all(&dirs.config).unwrap();
-        let mut settings = json!({ "routing": { "connections": { "local": {
-            "kind": "openai-chat",
-            "base_url": model_url,
-            "price": { "input": 1_000_000, "output": 1_000_000 }
-        } } } });
-        settings["limits"] = limits;
-        if let Some(limit) = ceiling {
-            settings["limits"]["max_cost_micro_usd"] = json!(limit);
-        }
-        std::fs::write(dirs.settings_file(), settings.to_string()).unwrap();
-        let db = root.join("recode.db");
-        let folder = project.to_string_lossy().to_string();
-        let take = Store::open(&db)
-            .unwrap()
-            .create_take(&NewTake::new(
-                folder.clone(),
-                folder,
-                Gain::Warm,
-                ModelRef::new("local", "m"),
-            ))
-            .unwrap()
-            .id;
-        let mut state = Arc::try_unwrap(test_state("live", Some(db.clone())))
-            .unwrap_or_else(|_| panic!("unique"));
-        state.config.project = project.clone();
-        state.project_dir = std::sync::RwLock::new(project);
-        state.dirs_override = Some(dirs);
-        if open {
-            let manager = state.live_manager.as_ref().unwrap();
-            manager
-                .open_take_for_test("local", "m", take.as_str())
-                .await;
-        }
-        let (base, token, _server) = spawn_test_server(state).await;
-        Dashboard {
-            base,
-            token,
-            db,
-            take,
-            bodies,
-            _temp: temp,
-        }
-    }
-
-    impl Dashboard {
-        async fn post(&self, path: &str, body: Value) -> Value {
-            let response = reqwest::Client::new()
-                .post(format!("{}{path}", self.base))
-                .header("Origin", &self.base)
-                .bearer_auth(&self.token)
-                .json(&body)
-                .send()
-                .await
-                .unwrap();
-            assert!(response.status().is_success(), "{}", response.status());
-            response.json().await.unwrap()
-        }
-
-        fn asked(&self) -> Vec<Value> {
-            self.bodies.lock().unwrap().clone()
-        }
-
-        fn store(&self) -> Store {
-            Store::open(&self.db).unwrap()
-        }
-    }
-
-    #[tokio::test]
-    async fn the_oracle_asks_the_session_model_and_counts_it_in_the_open_conversation() {
-        let dashboard = dashboard(None, true).await;
-
-        let reply = dashboard
-            .post(
-                "/api/agents/oracle",
-                json!({ "question": "Where is the parser?" }),
-            )
-            .await;
-
-        assert_eq!(reply["engine"], "llm", "{reply}");
-        assert_eq!(reply["model"], "m");
-        assert_eq!(reply["synthesis"], ANSWER);
-        let asked = dashboard.asked();
-        assert_eq!(asked.len(), 1);
-        assert_eq!(asked[0]["model"], "m");
-        assert_eq!(
-            asked[0]["max_tokens"], 600,
-            "the output cap the Oracle always had"
-        );
-        let sent = asked[0].to_string();
-        assert!(
-            sent.contains(ORACLE_SYSTEM),
-            "the system prompt is unchanged: {sent}"
-        );
-        assert!(sent.contains("Question: Where is the parser?"), "{sent}");
-        let store = dashboard.store();
-        let children = store.children(&dashboard.take).unwrap();
-        assert_eq!(children.len(), 1);
-        assert_eq!(children[0].kind, TakeKind::Overdub);
-        assert_eq!(children[0].title.as_deref(), Some("Oracle"));
-        let counted = store.overdub_totals(&dashboard.take).unwrap();
-        assert_eq!(counted.known_cost_micro_usd, Some(15), "11 in and 4 out");
-        assert_eq!(counted.usage.input, Some(11));
-        assert_eq!(
-            store
-                .take(&dashboard.take)
-                .unwrap()
-                .totals
-                .known_cost_micro_usd,
-            None
-        );
-    }
-
-    #[tokio::test]
-    async fn the_librarian_asks_the_session_model_and_counts_it_in_the_open_conversation() {
-        let dashboard = dashboard(None, true).await;
-
-        let reply = dashboard
-            .post("/api/agents/librarian", json!({ "query": "parse_line" }))
-            .await;
-
-        assert_eq!(reply["engine"], "llm", "{reply}");
-        assert_eq!(reply["synthesis"], ANSWER);
-        let asked = dashboard.asked();
-        assert_eq!(asked.len(), 1);
-        assert!(asked[0].to_string().contains(LIBRARIAN_SYSTEM));
-        let store = dashboard.store();
-        let children = store.children(&dashboard.take).unwrap();
-        assert_eq!(children[0].title.as_deref(), Some("Librarian"));
-        assert_eq!(
-            store
-                .overdub_totals(&dashboard.take)
-                .unwrap()
-                .known_cost_micro_usd,
-            Some(15)
-        );
-    }
-
-    #[tokio::test]
-    async fn no_model_is_asked_once_the_conversation_reaches_its_spend_ceiling() {
-        let dashboard = dashboard(Some(15), true).await;
-        let ask = || dashboard.post("/api/agents/oracle", json!({ "question": "parser?" }));
-
-        assert_eq!(ask().await["engine"], "llm");
-        let refused = ask().await;
-
-        assert_eq!(refused["engine"], "local", "{refused}");
-        assert_eq!(refused["model_error"]["code"], "spend_limit");
-        assert!(
-            refused["summary"]
-                .as_str()
-                .unwrap()
-                .contains("spend ceiling"),
-            "the refusal is shown, not dropped: {refused}"
-        );
-        assert_eq!(dashboard.asked().len(), 1);
-    }
-
-    #[tokio::test]
-    async fn a_model_that_does_not_answer_in_time_is_abandoned_and_its_cost_left_unknown() {
-        let dashboard = dashboard_with(
-            None,
-            true,
-            json!({ "dashboard_ask_timeout_ms": 300 }),
-            std::time::Duration::from_secs(30),
-        )
-        .await;
-        let started = std::time::Instant::now();
-
-        let reply = dashboard
-            .post("/api/agents/oracle", json!({ "question": "parser?" }))
-            .await;
-
-        assert!(started.elapsed() < std::time::Duration::from_secs(10));
-        assert_eq!(reply["engine"], "local", "{reply}");
-        assert_eq!(reply["model_error"]["code"], "timeout", "{reply}");
-        assert!(
-            reply["summary"].as_str().unwrap().contains("0.3 s"),
-            "the limit is named: {reply}"
-        );
-        assert_eq!(dashboard.asked().len(), 1, "sent once, never again");
-        let counted = dashboard.store().overdub_totals(&dashboard.take).unwrap();
-        assert_eq!(
-            counted.unpriced_calls, 1,
-            "it may have been billed: unknown"
-        );
-    }
-
-    #[test]
-    fn the_default_answer_limit_is_fifteen_seconds() {
-        assert_eq!(
-            recode_core::config::Limits::default().dashboard_ask_timeout_ms,
-            15_000
-        );
-    }
-
-    #[test]
-    fn a_small_ceiling_is_shown_to_the_micro_dollar() {
-        use super::AskError;
-        let small = AskError::SpendLimit { limit: 15 }.to_string();
-        assert!(small.ends_with("of $0.000015"), "{small}");
-        let usual = AskError::SpendLimit { limit: 2_000_000 }.to_string();
-        assert!(usual.ends_with("of $2.00"), "{usual}");
-    }
-
-    #[tokio::test]
-    async fn no_model_is_asked_without_an_open_conversation() {
-        let dashboard = dashboard(None, false).await;
-
-        let reply = dashboard
-            .post("/api/agents/oracle", json!({ "question": "parser?" }))
-            .await;
-
-        assert_eq!(reply["engine"], "local");
-        assert_eq!(reply["model_error"]["code"], "no_conversation");
-        assert!(dashboard.asked().is_empty());
-    }
-}
+mod tests;

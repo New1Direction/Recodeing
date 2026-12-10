@@ -39,6 +39,7 @@ pub struct OldUsage {
     pub spent_micro_usd: Option<u64>,
 }
 
+#[derive(Clone)]
 pub struct OldBudget {
     max_requests: u32,
     output_per_request: u32,
@@ -49,7 +50,7 @@ pub struct OldBudget {
     state: State,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct State {
     admitted: u32,
     completed: u32,
@@ -64,7 +65,7 @@ struct State {
     spent: Spend,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Spend {
     known: u64,
     unknown: bool,
@@ -79,7 +80,7 @@ impl Spend {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Count {
     total: Option<u64>,
     missing: bool,

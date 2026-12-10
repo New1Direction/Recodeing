@@ -208,9 +208,12 @@ async fn a_local_model_runs_under_a_spend_ceiling_once_its_connection_declares_a
     let (output, sent) = run_local_under_a_ceiling(ceiling).await;
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "{stderr}");
-    assert_eq!(sent, 1, "the second request is refused: {stderr}");
+    assert_eq!(
+        sent, 0,
+        "with no price, the most a request could cost is unknown: {stderr}"
+    );
     assert!(
-        stderr.contains("spend_unknown") || stderr.contains("cannot be checked"),
+        stderr.contains("spend_unpriced") || stderr.contains("has no price"),
         "{stderr}"
     );
     assert!(
@@ -228,8 +231,8 @@ async fn a_local_model_runs_under_a_spend_ceiling_once_its_connection_declares_a
     assert_eq!(sent, 2);
     assert!(String::from_utf8_lossy(&output.stdout).contains("Read the note."));
 
-    // A declared price counts: 5,000 in and 100 out at $1 per million tokens each is 5,100
-    // micro-dollars, so after the first request a ceiling of 5,000 is reached.
+    // A declared price counts: at $1 per million tokens, the first request's output cap of 8,192
+    // tokens alone could cost more than a ceiling of 5,000 micro-dollars, so it is not sent.
     let tight = json!({
         "limits": {"max_cost_micro_usd": 5_000},
         "routing": {"connections": {"local": {"kind": "openai-chat",
@@ -238,7 +241,7 @@ async fn a_local_model_runs_under_a_spend_ceiling_once_its_connection_declares_a
     let (output, sent) = run_local_under_a_ceiling(tight).await;
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "{stderr}");
-    assert_eq!(sent, 1, "{stderr}");
+    assert_eq!(sent, 0, "{stderr}");
     assert!(stderr.contains("spend ceiling of 5000"), "{stderr}");
 }
 
