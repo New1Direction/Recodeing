@@ -7,7 +7,7 @@ import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Mapping
 
 # Known-correct solutions, one patch per task. They live in eval/, which no trial workdir holds.
 REFERENCES_DIR = Path(__file__).resolve().parent / "references"
@@ -115,9 +115,20 @@ def _cargo_target_dir(workdir: Path) -> Path:
     return Path.home() / ".cache" / "recode-eval-cargo-target"
 
 
+# Cargo settings for every build in a trial, the agent's and the grader's: no debug info and no
+# incremental caches. A trial on the Recodeing repo builds the workspace in its own copy of the
+# eval cargo cache; with them, one such build reached 7.9 GB and filled the disk. Neither changes
+# what the code does: debug assertions and overflow checks are separate settings and stay on.
+TRIAL_CARGO_SETTINGS = {"CARGO_INCREMENTAL": "0", "CARGO_PROFILE_DEV_DEBUG": "0", "CARGO_PROFILE_TEST_DEBUG": "0"}
+
+
+def trial_cargo_env(base: Mapping[str, str], workdir: Path) -> dict[str, str]:
+    """A copy of `base` that builds into the trial's cargo target with TRIAL_CARGO_SETTINGS."""
+    return {**base, **TRIAL_CARGO_SETTINGS, "CARGO_TARGET_DIR": str(_cargo_target_dir(workdir))}
+
+
 def _cargo_test(workdir: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
-    env = os.environ.copy()
-    env["CARGO_TARGET_DIR"] = str(_cargo_target_dir(workdir))
+    env = trial_cargo_env(os.environ, workdir)
     return subprocess.run(
         ["cargo", "test", "--offline", *args],
         cwd=str(workdir),

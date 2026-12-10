@@ -25,7 +25,7 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from eval.run_eval import EDIT_TOOLS, TRUNCATION_MARKERS, copy_repo, permission_args
-from eval.tasks import TASKS, TaskSpec, _cargo_target_dir
+from eval.tasks import TASKS, TaskSpec, trial_cargo_env
 from eval.tasks_hard import TASKS_HARD
 
 REPOS_FILE = ROOT_DIR / "eval" / "repos.json"
@@ -219,10 +219,9 @@ def _run_recode_trial(
         "-x",
         task.prompt,
     ]
-    env = os.environ.copy()
+    env = trial_cargo_env(os.environ, workdir)
     for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):
         env.pop(k, None)
-    env["CARGO_TARGET_DIR"] = str(_cargo_target_dir(workdir))
     env["CLAUDE_CODE_TMPDIR"] = str(trial_claude_tmpdir(workdir))
 
     t0 = time.monotonic()
@@ -388,10 +387,9 @@ def _run_claude_code_trial(
         "--dangerously-skip-permissions",
         task.prompt,
     ]
-    env = os.environ.copy()
+    env = trial_cargo_env(os.environ, workdir)
     for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):
         env.pop(k, None)
-    env["CARGO_TARGET_DIR"] = str(_cargo_target_dir(workdir))
     env["CLAUDE_CODE_TMPDIR"] = str(trial_claude_tmpdir(workdir))
 
     t0 = time.monotonic()
@@ -813,9 +811,8 @@ def _run_codex_cli_trial(
         "workspace-write",
         task.prompt,
     ]
-    env = os.environ.copy()
+    env = trial_cargo_env(os.environ, workdir)
     # The trial's own copy of the cargo cache: a build here holds the agent's edits.
-    env["CARGO_TARGET_DIR"] = str(_cargo_target_dir(workdir))
 
     t0 = time.monotonic()
     proc = subprocess.Popen(

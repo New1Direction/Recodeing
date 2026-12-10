@@ -3,7 +3,7 @@
 Usage: python3 -I fake_cargo.py SCENARIO.json [cargo arguments]
 
 It builds and runs nothing. It appends each call (arguments, working directory, target
-directory) to the scenario's log as one JSON line, then prints what `cargo test` prints for the
+directory, build settings) to the scenario's log as one JSON line, then prints what `cargo test` prints for the
 outcome the scenario names:
 
 - `grader_target`, for a call with `--test NAME`: "pass" (NAME's file ran and its tests
@@ -20,6 +20,8 @@ import sys
 from pathlib import Path
 
 PASSED_TESTS = 3
+# Cargo settings a call is given, logged so tests can check every build in a trial uses them.
+BUILD_SETTINGS = ("CARGO_INCREMENTAL", "CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_TEST_DEBUG")
 FAILED_EXIT = 101
 
 
@@ -55,7 +57,12 @@ def main() -> int:
     scenario = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     args = sys.argv[2:]
     with open(scenario["log"], "a", encoding="utf-8") as log:
-        call = {"args": args, "cwd": os.getcwd(), "target_dir": os.environ.get("CARGO_TARGET_DIR")}
+        call = {
+            "args": args,
+            "cwd": os.getcwd(),
+            "target_dir": os.environ.get("CARGO_TARGET_DIR"),
+            "settings": {name: os.environ.get(name) for name in BUILD_SETTINGS},
+        }
         log.write(json.dumps(call) + "\n")
     if "--test" in args:
         return grader_target(scenario["grader_target"], args[args.index("--test") + 1])
