@@ -1459,6 +1459,9 @@ impl Agent {
                 "nothing to hand off yet; start a conversation before using /handoff".into(),
             ));
         }
+        // What other processes spent for this take since the last turn is counted before the
+        // conversation moves to a new take, whose overdubs are then counted from nothing.
+        self.count_spend_elsewhere().await?;
         let summary = compaction::summarize(
             &self.provider,
             &self.model,
@@ -1522,6 +1525,7 @@ impl Agent {
             })
             .await?;
             session.take = child.id.clone();
+            self.overdubs_counted = Some(recode_store::Totals::default());
             self.messages = context;
             Ok(HandoffOutcome {
                 take: Some(child),
@@ -1537,6 +1541,25 @@ impl Agent {
                 summary,
             })
         }
+    }
+
+    /// Count against the budget what the take spent outside this process's requests: before this
+    /// process, on a resumed take's first look, and in overdub takes, such as the dashboard's
+    /// Oracle and Librarian, since the last look. A spend ceiling covers all of it.
+    async fn count_spend_elsewhere(&mut self) -> Result<(), AgentError> {
+        let (Some(budget), Some(session)) = (&self.budget, &self.session) else {
+            return Ok(());
+        };
+        let take = session.take.clone();
+        let (own, overdubs) = blocking(session.store.clone(), move |db| {
+            Ok((db.take(&take)?.totals, db.overdub_totals(&take)?))
+        })
+        .await?;
+        let (usage, cost) =
+            budget::uncounted_spend(&own, &overdubs, self.overdubs_counted.as_ref());
+        budget.record_elsewhere(usage.as_ref(), cost)?;
+        self.overdubs_counted = Some(overdubs);
+        Ok(())
     }
 
     /// Run one user message, preserving the conversation for subsequent turns.
@@ -1780,19 +1803,7 @@ impl Agent {
         }
         self.cancelled_cleanly = false;
         self.delegate_calls.store(0, Ordering::Relaxed);
-        // A spend ceiling covers the whole take: what it spent before this process, and what
-        // other processes spend for it in overdub takes, read again every turn.
-        if let (Some(budget), Some(session)) = (&self.budget, &self.session) {
-            let take = session.take.clone();
-            let (own, overdubs) = blocking(session.store.clone(), move |db| {
-                Ok((db.take(&take)?.totals, db.overdub_totals(&take)?))
-            })
-            .await?;
-            let (usage, cost) =
-                budget::uncounted_spend(&own, &overdubs, self.overdubs_counted.as_ref());
-            budget.record_elsewhere(usage.as_ref(), cost)?;
-            self.overdubs_counted = Some(overdubs);
-        }
+        self.count_spend_elsewhere().await?;
         let run = if let Some(session) = &self.session {
             let run = RunId::new();
             let take = session.take.clone();

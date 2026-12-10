@@ -720,3 +720,43 @@ async fn under_a_spend_ceiling_a_cli_worker_helper_is_refused_before_it_starts()
         assert_eq!(lead.request_count(), 2, "{tool}");
     }
 }
+
+#[tokio::test]
+async fn after_a_handoff_what_the_oracle_spent_for_either_take_is_counted_in_full() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let provider = priced(vec![
+        costs_200(MockStep::text("First.")),
+        costs_200(MockStep::text("Second.")),
+        costs_200(MockStep::text("The summary.")),
+        costs_200(MockStep::text("Third.")),
+    ]);
+    let budget = ceiling(1_000_000);
+    let mut agent = Agent::new(provider.clone(), "model", dir.path(), dir.path()).unwrap();
+    agent.set_budget(budget.clone());
+    let parent = agent.attach_store(store.clone(), None).await.unwrap();
+    let asked = || recode_core::Usage {
+        input: Some(10),
+        output: Some(10),
+        ..recode_core::Usage::default()
+    };
+    agent.turn("Hi", |_| {}).await.unwrap();
+    spend_elsewhere(&store, &parent, asked(), Some(300));
+    agent.turn("Go on", |_| {}).await.unwrap();
+
+    // The Oracle answers about the parent once more before the handoff, and about the child after.
+    spend_elsewhere(&store, &parent, asked(), Some(50));
+    let child = agent
+        .handoff(None, &recode_core::CancellationToken::new())
+        .await
+        .unwrap()
+        .take
+        .unwrap()
+        .id;
+    spend_elsewhere(&store, &child, asked(), Some(300));
+    agent.turn("Go on", |_| {}).await.unwrap();
+
+    // Three turns and the summary at 200 each, and the 650 the Oracle spent.
+    assert_eq!(provider.request_count(), 4);
+    assert_eq!(budget.usage().unwrap().spent_micro_usd, Some(1_450));
+}

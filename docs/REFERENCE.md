@@ -1820,7 +1820,8 @@ request is saved in an overdub take of the open conversation: a child take hidde
 reel. It counts toward that conversation's ceiling. A saved take's requests, the session's and the
 dashboard's, claim their worst cases in its database before they are sent, so each counts against
 the others at once, from whichever process sends it. Each answer is capped at 600 output tokens.
-The session's meter adds these requests' cost and tokens at the start of its next turn. Without an open conversation, or with a
+The session's meter adds these requests' cost and tokens at the start of its next turn, and
+before `/handoff` moves the conversation to a new take. Without an open conversation, or with a
 ceiling and a model that has no price, the Oracle and the Librarian answer from their local scan
 alone and say why no model answered. They do the same when the model has not finished its answer
 after `limits.dashboard_ask_timeout_ms` (15000, so 15 s, by default; it must be at least 1, and a
