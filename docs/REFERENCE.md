@@ -1823,7 +1823,7 @@ adds the report and asks the model again. A turn ends normally only when every h
 and every report has reached the model.
 
 A helper that fails stops the turn at the next of those points, as a failed blocking helper does,
-and is not retried. Cancelling the turn, an error or the request limit stops every helper still
+and is not retried; a note with its error, such as a copy it could not remove, is saved. Cancelling the turn, an error or the request limit stops every helper still
 running, waits for it to remove its copy, and saves a note naming the helper and why it stopped;
 a helper that had already finished has its report saved instead. When a question closes the turn,
 Recodeing waits for running helpers, saves their reports and ends without asking the model again.

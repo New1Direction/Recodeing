@@ -303,6 +303,15 @@ impl crate::Agent {
     }
 }
 
+/// Why a failed helper's report will not arrive, in the error's own words: they can say what it
+/// left behind, such as a copy that could not be removed.
+fn failed_reason(error: &AgentError) -> Result<String, AgentError> {
+    Ok(format!(
+        "failed: {}",
+        crate::clean_text(&error.to_string())?
+    ))
+}
+
 /// The note saved in place of a report that will not arrive.
 fn ended_message(id: &str, started: &Started, reason: &str) -> Result<Message, AgentError> {
     let text = format!(
@@ -335,7 +344,8 @@ fn state_unavailable() -> AgentError {
 
 impl crate::Agent {
     /// Save and show the reports of `finished` helpers, in order. A helper that did not finish
-    /// stops the turn, as it would have as a blocking call; the others are still delivered first.
+    /// leaves a saved note with its error and stops the turn, as it would have as a blocking call;
+    /// the others are still delivered first.
     pub(crate) async fn deliver_helper_reports(
         &mut self,
         finished: Vec<Finished>,
@@ -348,11 +358,14 @@ impl crate::Agent {
             let output = match done.result {
                 Ok(output) => output,
                 Err(error) => {
+                    let reason = failed_reason(&error)?;
+                    let message = ended_message(&done.id, &done.started, &reason)?;
+                    self.append_message(&message).await?;
+                    on_observation(TurnObservation::HelperReport(&message));
+                    self.messages.push(message);
                     failed.get_or_insert(AgentError::Stop(format!(
-                        "background helper {} ({}) did not finish ({}); no work was retried",
-                        done.id,
-                        done.started.kind,
-                        error.code()
+                        "background helper {} ({}) {reason}",
+                        done.id, done.started.kind
                     )));
                     continue;
                 }
@@ -455,11 +468,7 @@ impl crate::Agent {
         {
             let message = match &result {
                 Some(Ok(output)) => report_message(&id, &started, output)?,
-                Some(Err(error)) => ended_message(
-                    &id,
-                    &started,
-                    &format!("did not finish ({}); no work was retried", error.code()),
-                )?,
+                Some(Err(error)) => ended_message(&id, &started, &failed_reason(error)?)?,
                 None => {
                     stopped.push(id.clone());
                     ended_message(

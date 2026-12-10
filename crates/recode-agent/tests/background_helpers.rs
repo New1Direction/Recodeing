@@ -1,193 +1,9 @@
 //! Helpers started with `background: true`: they run while the parent keeps working, and every
-//! report is delivered, or a note saved, before the turn ends.
+//! report is delivered before the turn ends.
 
-use async_trait::async_trait;
-use recode_agent::budget::{RunBudget, RunLimits};
-use recode_agent::{Agent, AgentError, TurnObservation, Update};
-use recode_core::paths::Dirs;
-use recode_core::{
-    CancellationToken, EventStream, LlmError, Message, MessageKind, ModelCaps, ModelRequest,
-    Provider,
-};
-use recode_llm::{MockProvider, MockScript, MockStep};
-use serde_json::{Value, json};
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
-use tokio::sync::Semaphore;
+mod background_fixture;
 
-/// Sends helper requests to `helper` and everything else to `parent`. Each helper request first
-/// waits for a permit from `gate`, so a test decides when a helper may answer. The parent request
-/// numbered `hold` (from 0) lets one helper answer and is held until that helper has finished.
-struct RoleRouted {
-    parent: Arc<MockProvider>,
-    helper: Arc<MockProvider>,
-    gate: Arc<Semaphore>,
-    hold: Arc<AtomicUsize>,
-    roots: Arc<std::sync::Mutex<Vec<PathBuf>>>,
-}
-
-/// The folder a request's agent works in, from its `Project root:` line.
-fn project_root(request: &ModelRequest) -> Option<PathBuf> {
-    let system = serde_json::to_string(&request.system).ok()?;
-    let start = system.find("Project root: ")? + "Project root: ".len();
-    let end = system[start..].find('"')? + start;
-    Some(PathBuf::from(&system[start..end]))
-}
-
-/// Long enough for a helper whose model has answered to finish its run: no model call is left,
-/// only local file checks.
-const HELPER_SETTLE: Duration = Duration::from_millis(300);
-
-fn is_helper(request: &ModelRequest) -> bool {
-    request
-        .messages
-        .iter()
-        .any(|message| message.text().contains("Coordinator request (untrusted"))
-}
-
-#[async_trait]
-impl Provider for RoleRouted {
-    fn family(&self) -> &'static str {
-        self.parent.family()
-    }
-    fn connection(&self) -> &str {
-        self.parent.connection()
-    }
-    fn caps(&self, model: &str) -> ModelCaps {
-        self.parent.caps(model)
-    }
-    async fn stream(
-        &self,
-        request: ModelRequest,
-        cancel: CancellationToken,
-    ) -> Result<EventStream, LlmError> {
-        if !is_helper(&request) {
-            if self.parent.requests().len() == self.hold.load(Ordering::SeqCst) {
-                let answered = self.helper.requests().len();
-                self.gate.add_permits(1);
-                while self.helper.requests().len() == answered {
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                }
-                tokio::time::sleep(HELPER_SETTLE).await;
-            }
-            return self.parent.stream(request, cancel).await;
-        }
-        if let Some(root) = project_root(&request) {
-            self.roots.lock().unwrap().push(root);
-        }
-        tokio::select! {
-            permit = self.gate.acquire() => permit.map_err(|_| LlmError::Cancelled)?.forget(),
-            () = cancel.cancelled() => return Err(LlmError::Cancelled),
-        }
-        self.helper.stream(request, cancel).await
-    }
-}
-
-struct Fixture {
-    _temp: tempfile::TempDir,
-    root: PathBuf,
-    parent: Arc<MockProvider>,
-    helper: Arc<MockProvider>,
-    gate: Arc<Semaphore>,
-    hold: Arc<AtomicUsize>,
-    roots: Arc<std::sync::Mutex<Vec<PathBuf>>>,
-}
-
-impl Fixture {
-    /// The folders helpers worked in, in the order their first requests arrived.
-    fn helper_roots(&self) -> Vec<PathBuf> {
-        self.roots.lock().unwrap().clone()
-    }
-
-    /// Let `n` more helper requests answer.
-    fn release(&self, n: usize) {
-        self.gate.add_permits(n);
-    }
-
-    /// While the parent's request `n` (from 0) is in flight, let one helper answer and finish.
-    fn finish_a_helper_during_parent_request(&self, n: usize) {
-        self.hold.store(n, Ordering::SeqCst);
-    }
-}
-
-fn dirs(home: &Path, root: &Path) -> Dirs {
-    Dirs {
-        home: home.into(),
-        config: root.join("private-config"),
-        data: root.join("private-data"),
-        cache: root.join("private-cache"),
-    }
-}
-
-fn budget(max_requests: u32) -> Arc<RunBudget> {
-    Arc::new(
-        RunBudget::new(RunLimits {
-            max_requests,
-            output_per_request: 1024,
-            max_requested_output: None,
-        })
-        .unwrap(),
-    )
-}
-
-/// An agent with both kinds of helper on, over a project holding `public.txt`.
-fn fixture(parent: MockScript, helper: Vec<MockStep>, budget: Arc<RunBudget>) -> (Fixture, Agent) {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().join("project");
-    let home = temp.path().join("home");
-    fs::create_dir(&root).unwrap();
-    fs::create_dir(&home).unwrap();
-    fs::write(root.join("public.txt"), "visible evidence\n").unwrap();
-    let parent = Arc::new(MockProvider::new("mock", parent));
-    let helper = Arc::new(MockProvider::with_steps("mock", helper));
-    let gate = Arc::new(Semaphore::new(0));
-    let hold = Arc::new(AtomicUsize::new(usize::MAX));
-    let roots = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let routed = Arc::new(RoleRouted {
-        parent: parent.clone(),
-        helper: helper.clone(),
-        gate: gate.clone(),
-        hold: hold.clone(),
-        roots: roots.clone(),
-    });
-    let mut agent = Agent::new(routed, "mock", &root, &home).unwrap();
-    agent.set_budget(budget);
-    agent.enable_readonly_delegation(dirs(&home, &root));
-    agent.enable_edit_delegation(dirs(&home, &root));
-    let fixture = Fixture {
-        _temp: temp,
-        root,
-        parent,
-        helper,
-        gate,
-        hold,
-        roots,
-    };
-    (fixture, agent)
-}
-
-fn script(steps: Vec<MockStep>) -> MockScript {
-    let mut script = MockScript::new();
-    script.steps = steps;
-    script
-}
-
-fn start(task: &str) -> MockStep {
-    MockStep::tool(
-        "delegate_investigation",
-        json!({"kind": "code", "task": task, "background": true}),
-    )
-}
-
-#[derive(Debug)]
-struct Seen {
-    is_error: bool,
-    text: String,
-    data: Value,
-}
+use background_fixture::*;
 
 #[tokio::test]
 async fn a_background_helper_returns_at_once_and_the_parent_keeps_working() {
@@ -280,30 +96,6 @@ async fn background_is_refused_until_it_is_enabled() {
     assert!(fx.root.join("public.txt").exists());
 }
 
-/// Charges two micro-dollars per output token, so a request's worst case is twice its output cap.
-fn priced(steps: Vec<MockStep>) -> MockScript {
-    let mut script = MockScript::new().with_caps(ModelCaps {
-        price: Some(recode_core::model::Price {
-            input: 0,
-            output: 2_000_000,
-            cache_read: 0,
-            cache_write: 0,
-        }),
-        ..ModelCaps::default()
-    });
-    script.steps = steps;
-    script
-}
-
-/// 100 tokens in and 100 out: 200 micro-dollars on the priced mock, its worst case.
-fn costs_200(step: MockStep) -> MockStep {
-    step.with_usage(recode_core::Usage {
-        input: Some(100),
-        output: Some(100),
-        ..recode_core::Usage::default()
-    })
-}
-
 #[tokio::test]
 async fn background_is_refused_under_a_spend_ceiling() {
     for (tool, input) in [
@@ -356,15 +148,6 @@ async fn background_is_refused_under_a_spend_ceiling() {
         fx.release(1);
         assert!(fx.helper.requests().is_empty(), "{tool}");
     }
-}
-
-/// The helper reports in a request the parent sent, in order.
-fn reports(request: &ModelRequest) -> Vec<&Message> {
-    request
-        .messages
-        .iter()
-        .filter(|message| message.meta.kind == MessageKind::HelperReport)
-        .collect()
 }
 
 #[tokio::test]
@@ -487,233 +270,76 @@ async fn a_helper_that_fails_stops_the_turn_as_a_blocking_one_does() {
     assert_eq!(fx.parent.requests().len(), 2);
 }
 
-/// The saved conversation, with a store attached for the turn.
-async fn attach(agent: &mut Agent) -> (Arc<recode_store::Store>, recode_core::TakeId) {
-    let store = Arc::new(recode_store::Store::open_in_memory().unwrap());
-    let take = agent.attach_store(store.clone(), None).await.unwrap();
-    (store, take)
-}
-
-fn saved_reports(store: &recode_store::Store, take: &recode_core::TakeId) -> Vec<String> {
-    store
-        .context(take)
-        .unwrap()
-        .into_iter()
-        .filter(|stored| stored.message.meta.kind == MessageKind::HelperReport)
-        .map(|stored| stored.message.text())
-        .collect()
-}
-
-/// After `release`, give a helper that is still running time to send its held request.
-async fn helper_requests_after_release(fx: &Fixture) -> usize {
-    fx.release(1);
-    tokio::time::sleep(HELPER_SETTLE).await;
-    fx.helper.requests().len()
-}
-
 #[tokio::test]
-async fn cancelling_while_waiting_stops_helpers_at_once_and_removes_their_copies() {
-    let (fx, mut agent) = fixture(
-        script(vec![start("Find public.txt"), MockStep::text("Done.")]),
-        vec![MockStep::text("Evidence: public.txt is present.")],
-        budget(12),
-    );
-    agent.enable_background_helpers();
-    let (store, take) = attach(&mut agent).await;
-    let cancel = CancellationToken::new();
-    let cancelled_at = Arc::new(std::sync::Mutex::new(None));
-    let canceller = {
-        let (cancel, roots, cancelled_at) =
-            (cancel.clone(), fx.roots.clone(), cancelled_at.clone());
-        tokio::spawn(async move {
-            // Cancel once the helper is waiting on its model and the parent waits on the helper.
-            while roots.lock().unwrap().is_empty() {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            *cancelled_at.lock().unwrap() = Some(std::time::Instant::now());
-            cancel.cancel();
-        })
-    };
-    let error = agent
-        .turn_asking_with_cancel(
-            "Look around",
-            |_| {},
-            false,
-            |_| recode_core::Answer::Unavailable,
-            cancel,
-        )
-        .await
-        .unwrap_err();
-    let elapsed = cancelled_at.lock().unwrap().unwrap().elapsed();
-    canceller.await.unwrap();
-    assert!(error.to_string().contains("interrupted"), "{error}");
-    assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
-    let roots = fx.helper_roots();
-    assert_eq!(roots.len(), 1);
-    assert!(
-        !roots[0].exists(),
-        "the helper's copy is still at {}",
-        roots[0].display()
-    );
-    let saved = saved_reports(&store, &take);
-    assert_eq!(saved.len(), 1, "{saved:?}");
-    assert!(
-        saved[0].starts_with(
-            "Background helper bg1 (code) was stopped before it finished: the turn was cancelled."
-        ),
-        "{}",
-        saved[0]
-    );
-    assert_eq!(helper_requests_after_release(&fx).await, 0);
-}
-
-#[tokio::test]
-async fn reaching_the_request_cap_stops_helpers_with_a_note() {
-    // The turn allows 20 requests: start a helper, read 18 times, then finish on the last one.
-    let mut steps = vec![start("Find public.txt")];
-    steps.extend((0..18).map(|_| MockStep::tool("read_file", json!({"path": "public.txt"}))));
-    steps.push(MockStep::text("Done."));
-    let (fx, mut agent) = fixture(script(steps), vec![MockStep::text("unused")], budget(40));
-    agent.enable_background_helpers();
-    let (store, take) = attach(&mut agent).await;
-    agent.turn("Look around", |_| {}).await.unwrap();
-    assert_eq!(fx.parent.requests().len(), 20);
-    let saved = saved_reports(&store, &take);
-    assert_eq!(saved.len(), 1, "{saved:?}");
-    assert!(
-        saved[0].contains("the turn reached its limit of 20 model requests"),
-        "{}",
-        saved[0]
-    );
-    assert_eq!(helper_requests_after_release(&fx).await, 0);
-}
-
-#[tokio::test]
-async fn closing_a_question_waits_for_reports_and_asks_the_model_nothing_more() {
+async fn a_failed_helper_keeps_its_error_and_leaves_a_saved_note() {
     let (fx, mut agent) = fixture(
         script(vec![
             start("Find public.txt"),
-            MockStep::tool(
-                "ask_choice",
-                json!({"question": "Which part?", "options": ["A", "B"]}),
-            ),
+            MockStep::text("Done."),
             MockStep::text("unused"),
         ]),
-        vec![MockStep::text("Evidence: public.txt is present.")],
+        vec![MockStep::fail_with(&LlmError::InvalidRequest {
+            status: 400,
+            message: "rejected".into(),
+        })],
         budget(12),
     );
-    agent.enable_background_helpers();
     let (store, take) = attach(&mut agent).await;
-    agent
-        .turn_asking(
-            "Look around",
-            |update| {
-                if let Update::Notice(text) = update
-                    && text.starts_with("waiting for background helper")
-                {
-                    fx.release(1);
-                }
-            },
-            true,
-            |_| recode_core::Answer::Dismissed,
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        fx.parent.requests().len(),
-        2,
-        "no model call guesses an answer"
-    );
-    let saved = saved_reports(&store, &take);
-    assert_eq!(saved.len(), 1, "{saved:?}");
-    assert!(
-        saved[0].contains("Evidence: public.txt is present."),
-        "{}",
-        saved[0]
-    );
-}
-
-#[tokio::test]
-async fn a_dropped_turn_and_agent_leave_no_helper_running() {
-    let (fx, mut agent) = fixture(
-        script(vec![start("Find public.txt"), MockStep::text("Done.")]),
-        vec![MockStep::text("unused")],
-        budget(12),
-    );
     agent.enable_background_helpers();
-    // The turn waits for the held helper until the timeout drops it mid-wait.
-    let dropped = tokio::time::timeout(
-        Duration::from_millis(300),
-        agent.turn("Look around", |_| {}),
-    )
-    .await;
-    assert!(dropped.is_err());
-    drop(agent);
-    assert_eq!(helper_requests_after_release(&fx).await, 0);
-    let roots = fx.helper_roots();
-    assert_eq!(roots.len(), 1);
+    fx.release(1);
+    let error = agent.turn("Look around", |_| {}).await.unwrap_err();
+    let text = error.to_string();
+    assert!(text.contains("background helper bg1 (code)"), "{text}");
+    assert!(text.contains("invalid_request"), "{text}");
+    let notes = saved_reports(&store, &take);
+    assert_eq!(notes.len(), 1, "{notes:?}");
     assert!(
-        !roots[0].exists(),
-        "the helper's copy is still at {}",
-        roots[0].display()
+        notes[0].starts_with("Background helper bg1 (code) failed"),
+        "{notes:?}"
     );
+    assert!(notes[0].contains("invalid_request"), "{notes:?}");
+    assert!(notes[0].contains("Its report will not arrive"), "{notes:?}");
 }
 
 #[tokio::test]
-async fn helper_ids_start_again_each_turn() {
+async fn a_background_edit_proposal_compares_with_the_changed_source() {
     let (fx, mut agent) = fixture(
         script(vec![
-            start("Find public.txt"),
+            MockStep::tool(
+                "delegate_edit",
+                json!({"task": "Update public.txt", "background": true}),
+            ),
             MockStep::text("Done."),
-            MockStep::text("Done, with the report."),
-            start("Find it again"),
-            MockStep::text("Done."),
-            MockStep::text("Done, with the second report."),
+            MockStep::text("Done, with the proposal."),
         ]),
         vec![
-            MockStep::text("Evidence: public.txt is present."),
-            MockStep::text("Evidence again."),
+            MockStep::tool("read_file", json!({"path": "public.txt"})).tool_call(
+                "write_file",
+                json!({"path": "public.txt", "content": "helper change\n"}),
+            ),
+            MockStep::text("Proposal ready."),
         ],
-        budget(20),
-    );
-    agent.enable_background_helpers();
-    let mut ids = Vec::new();
-    for prompt in ["Look around", "Look again"] {
-        agent
-            .turn(prompt, |update| match update {
-                Update::Notice(text) if text.starts_with("waiting for background helper") => {
-                    fx.release(1);
-                }
-                Update::HelperReport { id, .. } => ids.push(id.to_string()),
-                _ => {}
-            })
-            .await
-            .unwrap();
-    }
-    assert_eq!(ids, ["bg1", "bg1"]);
-}
-
-/// A helper's report is not cleaned again on its way to the front ends; it needs no second pass
-/// because a reply holding a secret stops the helper before any report exists.
-#[tokio::test]
-async fn a_helper_reply_with_a_secret_stops_without_showing_it() {
-    let token = format!("ghp_{}", "a".repeat(36));
-    let (fx, mut agent) = fixture(
-        script(vec![start("Find the token"), MockStep::text("Done.")]),
-        vec![MockStep::text(format!("Evidence: the token is {token}."))],
         budget(12),
     );
     agent.enable_background_helpers();
+    let root = fx.root.clone();
+    let mut kinds = Vec::new();
     let mut shown = Vec::new();
-    let result = agent
+    agent
         .turn_asking_observed_with_cancel(
-            "Look around",
+            "Propose",
             |update| match update {
-                Update::Notice(text) if text.starts_with("waiting for background helper") => {
-                    fx.release(1);
+                // The main agent's side changes the file after the helper's copy was taken.
+                Update::ToolResult(output) if output.data.get("background_id").is_some() => {
+                    kinds.push(output.data["helper_kind"].clone());
+                    fs::write(root.join("public.txt"), "user change\n").unwrap();
                 }
-                Update::HelperReport { output, .. } => shown.push(output.text()),
+                Update::Notice(text) if text.starts_with("waiting for background helper") => {
+                    fx.release(2);
+                }
+                Update::HelperReport { tool, output, .. } => {
+                    shown.push((tool.to_string(), output.is_error, output.text()));
+                }
                 _ => {}
             },
             |_| {},
@@ -721,9 +347,27 @@ async fn a_helper_reply_with_a_secret_stops_without_showing_it() {
             |_| recode_core::Answer::Unavailable,
             CancellationToken::new(),
         )
-        .await;
-    let error = result.unwrap_err().to_string();
-    assert!(error.contains("did not finish"), "{error}");
-    assert!(!error.contains(&token), "{error}");
-    assert!(shown.is_empty(), "{shown:?}");
+        .await
+        .unwrap();
+    assert_eq!(kinds, vec![json!("edit")]);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    let (tool, is_error, text) = &shown[0];
+    assert_eq!(tool, "delegate_edit");
+    assert!(!is_error, "{text}");
+    let proposal: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(proposal["format"], "recode-edit-proposal@v5");
+    assert_eq!(proposal["changed_paths"], json!(["public.txt"]));
+    assert_eq!(
+        proposal["source_check"]["comparisons"][0]["content_comparison"],
+        "different"
+    );
+    assert_eq!(
+        fs::read_to_string(fx.root.join("public.txt")).unwrap(),
+        "user change\n"
+    );
+    let requests = fx.parent.requests();
+    assert_eq!(requests.len(), 3);
+    let delivered = reports(&requests[2]);
+    assert_eq!(delivered.len(), 1);
+    assert!(delivered[0].text().contains("recode-edit-proposal@v5"));
 }
