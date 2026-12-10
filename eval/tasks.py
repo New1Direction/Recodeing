@@ -119,12 +119,31 @@ def _cargo_target_dir(workdir: Path) -> Path:
 # incremental caches. A trial on the Recodeing repo builds the workspace in its own copy of the
 # eval cargo cache; with them, one such build reached 7.9 GB and filled the disk. Neither changes
 # what the code does: debug assertions and overflow checks are separate settings and stay on.
-TRIAL_CARGO_SETTINGS = {"CARGO_INCREMENTAL": "0", "CARGO_PROFILE_DEV_DEBUG": "0", "CARGO_PROFILE_TEST_DEBUG": "0"}
+# They are a config file in the trial's temp root, the workdir's parent, because cargo reads
+# config from the working folder's parents whatever environment it gets; Recodeing's command tool
+# passes commands only CARGO_TARGET_DIR of cargo's variables.
+TRIAL_CARGO_CONFIG = """[build]
+incremental = false
+
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0
+"""
+
+
+def write_trial_cargo_config(temp_root: Path) -> Path:
+    """Write TRIAL_CARGO_CONFIG where cargo reads it for every build under `temp_root`."""
+    path = temp_root / ".cargo" / "config.toml"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(TRIAL_CARGO_CONFIG, encoding="utf-8")
+    return path
 
 
 def trial_cargo_env(base: Mapping[str, str], workdir: Path) -> dict[str, str]:
-    """A copy of `base` that builds into the trial's cargo target with TRIAL_CARGO_SETTINGS."""
-    return {**base, **TRIAL_CARGO_SETTINGS, "CARGO_TARGET_DIR": str(_cargo_target_dir(workdir))}
+    """A copy of `base` that builds into the trial's cargo target."""
+    return {**base, "CARGO_TARGET_DIR": str(_cargo_target_dir(workdir))}
 
 
 def _cargo_test(workdir: Path, args: list[str]) -> subprocess.CompletedProcess[str]:

@@ -3,7 +3,7 @@
 Usage: python3 -I fake_cargo.py SCENARIO.json [cargo arguments]
 
 It builds and runs nothing. It appends each call (arguments, working directory, target
-directory, build settings) to the scenario's log as one JSON line, then prints what `cargo test` prints for the
+directory, nearest cargo config) to the scenario's log as one JSON line, then prints what `cargo test` prints for the
 outcome the scenario names:
 
 - `grader_target`, for a call with `--test NAME`: "pass" (NAME's file ran and its tests
@@ -20,8 +20,15 @@ import sys
 from pathlib import Path
 
 PASSED_TESTS = 3
-# Cargo settings a call is given, logged so tests can check every build in a trial uses them.
-BUILD_SETTINGS = ("CARGO_INCREMENTAL", "CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_TEST_DEBUG")
+
+
+def nearest_cargo_config(folder: Path) -> str | None:
+    """The text of the .cargo/config.toml cargo would read first from `folder`, or None."""
+    for parent in (folder, *folder.parents):
+        config = parent / ".cargo" / "config.toml"
+        if config.is_file():
+            return config.read_text(encoding="utf-8")
+    return None
 FAILED_EXIT = 101
 
 
@@ -61,7 +68,7 @@ def main() -> int:
             "args": args,
             "cwd": os.getcwd(),
             "target_dir": os.environ.get("CARGO_TARGET_DIR"),
-            "settings": {name: os.environ.get(name) for name in BUILD_SETTINGS},
+            "config": nearest_cargo_config(Path.cwd()),
         }
         log.write(json.dumps(call) + "\n")
     if "--test" in args:

@@ -25,7 +25,7 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from eval.run_eval import EDIT_TOOLS, TRUNCATION_MARKERS, copy_repo, permission_args
-from eval.tasks import TASKS, TaskSpec, trial_cargo_env
+from eval.tasks import TASKS, TaskSpec, trial_cargo_env, write_trial_cargo_config
 from eval.tasks_hard import TASKS_HARD
 
 REPOS_FILE = ROOT_DIR / "eval" / "repos.json"
@@ -924,6 +924,7 @@ def prepare_trial_workdir(task: TaskSpec, suite_name: str, repos: dict, temp_roo
         mark_sources_new(workdir)
         if CARGO_CACHE_DIR.exists():
             copy_repo(CARGO_CACHE_DIR, temp_root / "cargo-target")
+        write_trial_cargo_config(temp_root)
     task.setup(workdir)
     if suite_name == "hard":
         git_dir = workdir / ".git"

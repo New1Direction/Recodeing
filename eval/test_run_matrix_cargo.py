@@ -1,10 +1,10 @@
-"""Every cargo build in a trial uses the same light settings: the agent's and the grader's.
+"""What the runner tells the agent's process about cargo: only where to build.
 
-A trial on the Recodeing repo builds the workspace in its own copy of the eval cargo cache. With
-debug info and incremental caches one such build reached 7.9 GB and filled the disk. The runner
-gives the agent's process eval.tasks.TRIAL_CARGO_SETTINGS, which the graders use too (see
-test_graders.py). These tests run eval/testdata/fake_codex.py in place of `claude` and `recode`;
-no model, key or network is used.
+The light build settings every cargo run in a trial uses come from a config file in the trial's
+temp root (see test_trial_workdir.py), not from the environment: Recodeing's command tool passes
+commands only CARGO_TARGET_DIR of cargo's variables, so settings given as variables reached
+Claude Code's builds and not Recodeing's. These tests run eval/testdata/fake_codex.py in place of
+`claude` and `recode`; no model, key or network is used.
 
 Run: python3 -I -m unittest discover -s eval -p 'test_*.py'
 """
@@ -45,40 +45,38 @@ class CargoEnvCase(FakeCliTestCase):
         events = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line.strip()]
         return {e["name"]: e["value"] for e in events if e.get("type") == "env"}
 
-    def check_the_agent_builds_with_the_trial_settings(self) -> None:
+    def check_the_agent_gets_only_the_trial_target_folder(self) -> None:
         (self.workdir.parent / "cargo-target").mkdir()
 
         seen = self.seen()
 
-        expected = dict(tasks.TRIAL_CARGO_SETTINGS, CARGO_TARGET_DIR=str(self.workdir.parent / "cargo-target"))
+        expected = {name: None for name in SETTINGS} | {"CARGO_TARGET_DIR": str(self.workdir.parent / "cargo-target")}
         self.assertEqual(seen, expected)
 
 
 class ClaudeCodeCargoTests(CargoEnvCase):
     kind = "claude_code"
 
-    def test_the_agent_builds_with_the_trial_settings(self) -> None:
-        self.check_the_agent_builds_with_the_trial_settings()
+    def test_the_agent_gets_only_the_trial_target_folder(self) -> None:
+        self.check_the_agent_gets_only_the_trial_target_folder()
 
 
 class RecodeCargoTests(CargoEnvCase):
     kind = "recode"
 
-    def test_the_agent_builds_with_the_trial_settings(self) -> None:
-        self.check_the_agent_builds_with_the_trial_settings()
+    def test_the_agent_gets_only_the_trial_target_folder(self) -> None:
+        self.check_the_agent_gets_only_the_trial_target_folder()
 
 
 class TrialCargoEnvTests(unittest.TestCase):
-    def test_the_settings_are_added_to_a_copy(self) -> None:
-        base = {"PATH": "/bin", "CARGO_INCREMENTAL": "1"}
+    def test_the_target_folder_is_added_to_a_copy(self) -> None:
+        base = {"PATH": "/bin"}
 
         env = tasks.trial_cargo_env(base, Path("/runs/t/recodeing"))
 
-        self.assertEqual(base, {"PATH": "/bin", "CARGO_INCREMENTAL": "1"})
+        self.assertEqual(base, {"PATH": "/bin"})
         self.assertEqual(env["PATH"], "/bin")
-        for name, value in tasks.TRIAL_CARGO_SETTINGS.items():
-            self.assertEqual(env[name], value)
-
+        self.assertIn("CARGO_TARGET_DIR", env)
 
 if __name__ == "__main__":
     unittest.main()

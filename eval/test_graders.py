@@ -125,14 +125,15 @@ class GraderRunsItsOwnTestTests(FakeCargoTestCase):
                 target_dirs = {json.loads(line)["target_dir"] for line in self.log.read_text(encoding="utf-8").splitlines()}
                 self.assertEqual(target_dirs, {str(self.tmp / "cargo-target")})
 
-    def test_targets_build_with_the_trial_cargo_settings(self) -> None:
+    def test_targets_build_under_the_trial_cargo_config(self) -> None:
+        tasks.write_trial_cargo_config(self.tmp)
         for grader in RUST_GRADERS:
             with self.subTest(task=grader.task_id):
                 self.grade(grader)
 
-                settings = [json.loads(line)["settings"] for line in self.log.read_text(encoding="utf-8").splitlines()]
-                self.assertTrue(settings)
-                self.assertTrue(all(s == tasks.TRIAL_CARGO_SETTINGS for s in settings), settings)
+                configs = [json.loads(line)["config"] for line in self.log.read_text(encoding="utf-8").splitlines()]
+                self.assertTrue(configs)
+                self.assertTrue(all(c == tasks.TRIAL_CARGO_CONFIG for c in configs), configs)
 
 
 class AgentCannotPassTheGraderTests(FakeCargoTestCase):

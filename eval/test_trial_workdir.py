@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -93,6 +94,18 @@ class TrialWorkdirTests(unittest.TestCase):
     def test_a_recodeing_workdir_gets_its_own_copy_of_the_cargo_cache(self) -> None:
         workdir = self.prepare("recodeing", "floor")
         self.assertTrue((workdir.parent / "cargo-target" / "debug").is_dir())
+
+    def test_every_cargo_build_under_a_recodeing_workdir_is_light(self) -> None:
+        # Cargo reads .cargo/config.toml in the working folder's parents, whatever environment a
+        # harness passes to the commands it runs, so this reaches the agent's and the grader's builds.
+        workdir = self.prepare("recodeing", "hard")
+
+        config = tomllib.loads((workdir.parent / ".cargo" / "config.toml").read_text(encoding="utf-8"))
+
+        self.assertIs(config["build"]["incremental"], False)
+        self.assertEqual(config["profile"]["dev"]["debug"], 0)
+        self.assertEqual(config["profile"]["test"]["debug"], 0)
+        self.assertFalse((workdir / ".cargo").exists(), "the project itself is not changed")
 
     def test_a_recodeing_workdir_is_newer_than_any_cached_build(self) -> None:
         # The copy keeps modification times. A source file older than a build in the cargo cache
