@@ -14,6 +14,9 @@ use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 mod patch;
+mod project_path;
+
+use project_path::project_relative;
 
 pub use patch::{
     PATCH_MAX_DIFF_BYTES, PATCH_MAX_EDITS, PATCH_MAX_FILE_BYTES, PATCH_MAX_INPUT_BYTES,
@@ -500,12 +503,7 @@ fn prepare_inner(
             Some(position)
         }
     };
-    let requested = Path::new(path);
-    let path = if requested.is_absolute() {
-        requested.to_path_buf()
-    } else {
-        root.join(requested)
-    };
+    let path = root.join(project_relative(root, Path::new(path))?);
     check_path(root, &path)?;
     if call.name == "delete_file" {
         let relative = path
@@ -519,12 +517,7 @@ fn prepare_inner(
             .and_then(Value::as_str)
             .filter(|to| !to.is_empty())
             .ok_or("`to` must be a non-empty string")?;
-        let requested_to = Path::new(to);
-        let dst = if requested_to.is_absolute() {
-            requested_to.to_path_buf()
-        } else {
-            root.join(requested_to)
-        };
+        let dst = root.join(project_relative(root, Path::new(to))?);
         check_path(root, &dst)?;
         let from_rel = normalized_file_path(
             path.strip_prefix(root)

@@ -614,17 +614,9 @@ fn parse_edits(entries: &[Value], root: &Path) -> Result<Vec<Edit>, String> {
             }
             EditKind::Update(replacements)
         };
-        let requested = Path::new(path);
-        // An absolute path inside the project names the same file, as in the other file tools.
-        // `normalized_file_path` and `check_path` still refuse `..` and links out of it.
-        let requested = if requested.is_absolute() {
-            requested
-                .strip_prefix(root)
-                .map_err(|_| "patch paths must be inside the project")?
-        } else {
-            requested
-        };
-        let relative = normalized_file_path(requested)?;
+        // An absolute path, or one with `..` steps, that ends inside the project names the same
+        // file, as in the other file tools; `check_path` still refuses links.
+        let relative = normalized_file_path(&super::project_relative(root, Path::new(path))?)?;
         let path = root.join(&relative);
         check_path(root, &path).map_err(|_| "a patch path cannot be used safely")?;
         if let Some(existing) = edits.iter_mut().find(|edit| edit.relative == relative) {
@@ -2649,10 +2641,9 @@ mod tests {
             let error = prepare_error(&edit(outside), &root);
             assert!(!error.is_empty(), "{outside} must be refused");
         }
-        assert_eq!(
-            prepare_error(&edit("/etc/hosts"), &root),
-            "patch paths must be inside the project"
-        );
+        let error = prepare_error(&edit("/etc/hosts"), &root);
+        assert!(error.contains("outside the project"), "{error}");
+        assert!(error.contains("relative to the project root"), "{error}");
     }
 
     #[test]

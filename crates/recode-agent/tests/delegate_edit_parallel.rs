@@ -611,7 +611,7 @@ async fn one_helper_cannot_write_to_another_helpers_copy() {
         )
         .rule(
             MockRule::when_tool_result_has(
-                "parent traversal is not allowed",
+                "is outside the project",
                 MockStep::text("Escape denied."),
             )
             .times(1),
