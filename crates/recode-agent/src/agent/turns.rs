@@ -296,6 +296,8 @@ impl Agent {
         }
         self.cancelled_cleanly = false;
         self.delegate_calls.store(0, Ordering::Relaxed);
+        self.begin_background_turn(&mut on_update, &mut on_observation)
+            .await?;
         self.count_spend_elsewhere().await?;
         let run = if let Some(session) = &self.session {
             let run = RunId::new();
@@ -339,6 +341,15 @@ impl Agent {
                 &cancel,
             )
             .await;
+        // However the turn ended, no helper outlives it.
+        let reason = crate::background::stop_reason(&result, &cancel);
+        let stopped = self
+            .stop_background_helpers(&reason, &mut on_update, &mut on_observation)
+            .await;
+        let result = match (result, stopped) {
+            (Ok(_), Err(error)) => Err(error),
+            (result, _) => result,
+        };
         let outcome = match &result {
             Ok(_) => RunOutcome::Finished {
                 stop: StopReason::EndTurn,

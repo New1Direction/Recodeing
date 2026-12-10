@@ -365,6 +365,12 @@ impl Agent {
             match stop {
                 StopReason::EndTurn if calls.is_empty() => {
                     if index + 1 == max_requests {
+                        self.stop_background_helpers(
+                            &format!("the turn reached its limit of {max_requests} model requests"),
+                            on_update,
+                            on_observation,
+                        )
+                        .await?;
                         return Ok(last_context);
                     }
                     let mut delivered = self
@@ -737,6 +743,9 @@ impl Agent {
                     // model does not choose for them. A message they sent meanwhile answers it, and
                     // the turn goes on with that.
                     if question_closed && delivered == 0 {
+                        // Running helpers still report; the reports are saved for the next turn.
+                        self.wait_for_all_helpers(on_update, on_observation, cancel)
+                            .await?;
                         return Ok(last_context);
                     }
                     if let Some((used, window)) = last_context

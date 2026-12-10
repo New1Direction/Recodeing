@@ -47,9 +47,7 @@ pub(crate) struct Started {
 struct Running {
     id: String,
     started: Started,
-    #[allow(dead_code)] // Read when helpers are stopped, which lands next.
     cancel: CancellationToken,
-    #[allow(dead_code)] // Awaited when helpers are stopped, which lands next.
     handle: JoinHandle<()>,
 }
 
@@ -140,6 +138,42 @@ impl Background {
         finished
     }
 
+    /// Number helpers from `bg1` again. Call only when none is running.
+    pub(crate) fn restart_ids(&mut self) {
+        self.count = 0;
+    }
+
+    /// Stop every helper not yet delivered: cancel it, end its task and wait until the task is
+    /// gone, so its copy is removed. Each comes back with its result if it finished first.
+    pub(crate) async fn stop_all(&mut self) -> Vec<Ended> {
+        for running in &self.running {
+            running.cancel.cancel();
+            running.handle.abort();
+        }
+        let mut ended = Vec::new();
+        for Running {
+            id,
+            started,
+            handle,
+            ..
+        } in std::mem::take(&mut self.running)
+        {
+            // Aborted, finished or panicked: in each case the task and its copy are gone now.
+            let _ = handle.await;
+            ended.push(Ended {
+                id,
+                started,
+                result: None,
+            });
+        }
+        while let Ok((id, result)) = self.done_rx.try_recv() {
+            if let Some(entry) = ended.iter_mut().find(|entry| entry.id == id) {
+                entry.result = Some(result);
+            }
+        }
+        ended
+    }
+
     /// Wait for the next helper to finish. `None` when none is running or `cancel` fires first.
     pub(crate) async fn wait_next(&mut self, cancel: &CancellationToken) -> Option<Finished> {
         while !self.running.is_empty() {
@@ -154,6 +188,23 @@ impl Background {
         }
         None
     }
+}
+
+impl Drop for Background {
+    /// The agent is going away: no helper may outlive it.
+    fn drop(&mut self) {
+        for running in &self.running {
+            running.cancel.cancel();
+            running.handle.abort();
+        }
+    }
+}
+
+/// A helper stopped before its report was delivered: its result if it finished first.
+pub(crate) struct Ended {
+    pub(crate) id: String,
+    pub(crate) started: Started,
+    pub(crate) result: Option<Result<ToolOutput, AgentError>>,
 }
 
 /// A helper whose run ended, ready to deliver.
@@ -252,6 +303,32 @@ impl crate::Agent {
     }
 }
 
+/// The note saved in place of a report that will not arrive.
+fn ended_message(id: &str, started: &Started, reason: &str) -> Result<Message, AgentError> {
+    let text = format!(
+        "Background helper {id} ({}) {reason}. Its report will not arrive. Task: {}",
+        started.kind, started.task
+    );
+    Ok(Message::user(crate::clean_text(&text)?).with_kind(MessageKind::HelperReport))
+}
+
+/// Why a turn's remaining helpers were stopped, from how it ended.
+pub(crate) fn stop_reason<T>(result: &Result<T, AgentError>, cancel: &CancellationToken) -> String {
+    if cancel.is_cancelled() {
+        return "the turn was cancelled".into();
+    }
+    match result {
+        Err(AgentError::Limit(requests)) => {
+            format!("the turn reached its limit of {requests} model requests")
+        }
+        Err(error) => format!("the turn stopped ({})", error.code()),
+        Ok(_) => "the turn ended before it was delivered".into(),
+    }
+}
+
+/// For helpers a dropped turn left running, found when the next turn starts.
+pub(crate) const LEFTOVER: &str = "the turn that started it ended before it was delivered";
+
 fn state_unavailable() -> AgentError {
     AgentError::Session("background helper state is unavailable".into())
 }
@@ -338,6 +415,94 @@ impl crate::Agent {
         finished.extend(background.take_finished());
         self.deliver_helper_reports(finished, on_update, on_observation)
             .await
+    }
+
+    /// Wait until every helper has finished and deliver each report. Used when the turn must end
+    /// without asking the model again; the reports are saved for the next turn.
+    pub(crate) async fn wait_for_all_helpers(
+        &mut self,
+        on_update: &mut impl FnMut(Update<'_>),
+        on_observation: &mut impl FnMut(TurnObservation<'_>),
+        cancel: &CancellationToken,
+    ) -> Result<(), AgentError> {
+        while self
+            .wait_for_helpers(on_update, on_observation, cancel)
+            .await?
+            > 0
+        {}
+        Ok(())
+    }
+
+    /// Stop every helper not yet delivered and save, for each, its report if it finished first,
+    /// or a note saying why it stopped. Nothing is left running when this returns.
+    pub(crate) async fn stop_background_helpers(
+        &mut self,
+        reason: &str,
+        on_update: &mut impl FnMut(Update<'_>),
+        on_observation: &mut impl FnMut(TurnObservation<'_>),
+    ) -> Result<(), AgentError> {
+        let background = self.background.get_mut().map_err(|_| state_unavailable())?;
+        if background.is_empty() {
+            return Ok(());
+        }
+        let ended = background.stop_all().await;
+        let mut stopped = Vec::new();
+        for Ended {
+            id,
+            started,
+            result,
+        } in ended
+        {
+            let message = match &result {
+                Some(Ok(output)) => report_message(&id, &started, output)?,
+                Some(Err(error)) => ended_message(
+                    &id,
+                    &started,
+                    &format!("did not finish ({}); no work was retried", error.code()),
+                )?,
+                None => {
+                    stopped.push(id.clone());
+                    ended_message(
+                        &id,
+                        &started,
+                        &format!("was stopped before it finished: {reason}"),
+                    )?
+                }
+            };
+            self.append_message(&message).await?;
+            if let Some(Ok(output)) = &result {
+                on_update(Update::HelperReport {
+                    id: &id,
+                    tool: &started.tool,
+                    output,
+                });
+            }
+            on_observation(TurnObservation::HelperReport(&message));
+            self.messages.push(message);
+        }
+        if !stopped.is_empty() {
+            let plural = if stopped.len() > 1 { "s" } else { "" };
+            on_update(Update::Notice(&format!(
+                "stopped background helper{plural} {}: {reason}",
+                stopped.join(", ")
+            )));
+        }
+        Ok(())
+    }
+
+    /// Before a turn: stop helpers a dropped turn left behind, and number from `bg1` again.
+    pub(crate) async fn begin_background_turn(
+        &mut self,
+        on_update: &mut impl FnMut(Update<'_>),
+        on_observation: &mut impl FnMut(TurnObservation<'_>),
+    ) -> Result<(), AgentError> {
+        self.stop_background_helpers(LEFTOVER, on_update, on_observation)
+            .await?;
+        self.background
+            .get_mut()
+            .map_err(|_| state_unavailable())?
+            .restart_ids();
+        Ok(())
     }
 }
 
