@@ -161,7 +161,7 @@ pub enum StoreError {
     #[error("`{0}` cannot be used as a key")]
     BadKey(String),
 
-    /// The document is not valid `recode-take@v1`, or could not be stored back unchanged.
+    /// The document is not valid `recode-take@v2`, or could not be stored back unchanged.
     #[error("the export cannot be imported: {0}")]
     BadExport(String),
     /// The document is in a format this build does not read.

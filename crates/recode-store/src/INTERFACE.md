@@ -141,8 +141,9 @@ process that sends requests for the take counts them together.
 Ending a claim that is not open fails with `claim_not_open`. A request for an overdub claims
 against the take above it.
 
-**Limits.** Settled claims are not exported with a take. A claim counts as its owner's until
-`recover()` finds the owner gone.
+**Limits.** A take's export carries its settled claims' costs and times, not their worst cases;
+an imported claim was opened when it was settled. A claim counts as its owner's until `recover()`
+finds the owner gone.
 
 ## The reel
 
@@ -182,10 +183,10 @@ a NUL separates words like other punctuation.
 
 | Call | Returns |
 | --- | --- |
-| `export_take(&take)` | `TakeExport` (`recode-take@v1`; shape documented in `src/export.rs`) |
+| `export_take(&take)` | `TakeExport` (`recode-take@v2`; shape documented in `src/export.rs`). `settled_claims` holds what each request journaled nowhere else cost; a `recode-take@v1` document reads as v2 with none |
 | `export_json(&take)` / `TakeExport::to_json()` / `TakeExport::from_json(text)` | `String` / `TakeExport` |
 | `import_take(&TakeExport, ImportMode::KeepId | NewId)`, `import_json(text, mode)` | `Take`. All or nothing. Export of the imported take is identical. `bad_export` for anything the store itself could not have written: unknown fields, ids that are not ids, numbers above `i64::MAX`, gaps in the numbering, tags or a title not in stored form, a bounce whose summary is not a `BounceSummary` message or that does not follow the one before |
-| `export_markdown(&take)` | `String`: header table, one section per message, tool calls and results one line each |
+| `export_markdown(&take)` | `String`: header table, one section per message, tool calls and results one line each. Its tokens and cost count the take's overdubs; its cost also counts the settled claims |
 
 Import checks form, not truth: a file can claim any totals, times, share level or pin. Import
 only files you trust, and decide in the caller whether an imported `share` above `private`
@@ -224,7 +225,7 @@ position in the stored JSON. It never quotes the stored text.
   cost. Replaying a completed turn is the caller's job, using `model_calls_with_hash` and the
   stored reply message.
 - `recover()` marks and reports; it never retries, re-runs or resumes anything.
-- The run journal is not part of `recode-take@v1`; an imported take has totals but no runs.
+- The run journal is not part of `recode-take@v2`; an imported take has totals but no runs.
 - Query language: no `OR`, no negation, no grouping; `after:`/`before:` are creation time only.
 - Search has no stemming and does not segment scripts written without spaces.
 - No Remaster (importing other agents' transcripts); that needs a reader per foreign format.

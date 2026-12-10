@@ -1,4 +1,4 @@
-//! Export and import: `recode-take@v1` round trips exactly; Markdown is readable.
+//! Export and import: `recode-take@v2` round trips exactly; Markdown is readable.
 
 use crate::common::*;
 use recode_core::{
@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 /// A take that uses everything an export has to carry: a parent, tags, pin, hold, share level,
 /// every kind of block, a raw provider reply, custom and absent index text, two bounce points,
-/// and totals with both known and unknown parts.
+/// totals with both known and unknown parts, and helper spend known and unknown.
 fn rich_take(store: &Store) -> TakeId {
     let parent = store
         .create_take(&plain_take().with_title("Where it started"))
@@ -208,6 +208,12 @@ fn rich_take(store: &Store) -> TakeId {
         )
         .unwrap();
 
+    // Two helper requests, journaled nowhere else: one cost 120, the other is unknown.
+    let helper = store.track_spend(&take).unwrap();
+    store.settle_claim(helper, Some(120)).unwrap();
+    let lost = store.track_spend(&take).unwrap();
+    store.settle_claim(lost, None).unwrap();
+
     store.set_pinned(&take, true).unwrap();
     store.set_share(&take, Share::Studio).unwrap();
     store
@@ -224,7 +230,7 @@ fn an_export_carries_the_whole_take() {
     let export = store.export_take(&id).unwrap();
 
     assert_eq!(export.format, EXPORT_FORMAT);
-    assert_eq!(export.format, "recode-take@v1");
+    assert_eq!(export.format, "recode-take@v2");
     assert!(export.generator.starts_with("recode "));
     assert_eq!(export.take.id, id);
     assert_eq!(export.take.title, take.title);
@@ -293,6 +299,12 @@ fn export_then_import_gives_back_an_identical_take() {
     assert_eq!(target.messages(&id).unwrap(), source.messages(&id).unwrap());
     assert_eq!(target.context(&id).unwrap(), source.context(&id).unwrap());
     assert_eq!(target.bounces(&id).unwrap(), source.bounces(&id).unwrap());
+    let helpers = target.settled_spend(&id).unwrap();
+    assert_eq!(helpers, source.settled_spend(&id).unwrap());
+    assert_eq!(
+        (helpers.known_cost_micro_usd, helpers.unknown_costs),
+        (120, 1)
+    );
 
     // The raw provider reply survived two serializations with every digit and key in place.
     let wire = |store: &Store| {
@@ -382,7 +394,14 @@ fn the_json_has_the_documented_shape() {
         |value: &Value| -> Vec<String> { value.as_object().unwrap().keys().cloned().collect() };
     assert_eq!(
         keys(&value),
-        ["format", "generator", "take", "messages", "bounces"]
+        [
+            "format",
+            "generator",
+            "take",
+            "messages",
+            "bounces",
+            "settled_claims"
+        ]
     );
     assert_eq!(
         keys(&value["take"]),
@@ -405,7 +424,7 @@ fn the_json_has_the_documented_shape() {
             "totals"
         ]
     );
-    assert_eq!(value["format"], "recode-take@v1");
+    assert_eq!(value["format"], "recode-take@v2");
     assert_eq!(value["take"]["gain"], "hot");
     assert_eq!(value["take"]["model"], "mock/mock-1");
     assert_eq!(value["take"]["kind"], "splice");
@@ -445,6 +464,15 @@ fn the_json_has_the_documented_shape() {
              "created_ms": value["bounces"][1]["created_ms"]}
         ])
     );
+    // What requests journaled nowhere else cost, oldest first; an absent cost is unknown.
+    assert_eq!(
+        value["settled_claims"],
+        json!([
+            {"cost_micro_usd": 120, "settled_ms": value["settled_claims"][0]["settled_ms"]},
+            {"settled_ms": value["settled_claims"][1]["settled_ms"]}
+        ])
+    );
+    assert!(value["settled_claims"][0]["settled_ms"].is_u64());
 }
 
 #[test]
@@ -515,7 +543,7 @@ fn exports_that_cannot_be_read_back_exactly_are_refused_whole() {
     let target = memory();
 
     type Damage = fn(&mut TakeExport);
-    let cases: [(&str, Damage); 9] = [
+    let cases: [(&str, Damage); 11] = [
         ("a gap in the sequence", |e| e.messages[2].seq = 9),
         ("messages out of order", |e| e.messages.swap(0, 1)),
         ("a repeated message id", |e| {
@@ -531,6 +559,12 @@ fn exports_that_cannot_be_read_back_exactly_are_refused_whole() {
         ("bounces misnumbered", |e| e.bounces[0].n = 5),
         ("a child with no parent", |e| e.take.parent = None),
         ("an empty directory", |e| e.take.cwd = String::new()),
+        ("a helper cost too large to store", |e| {
+            e.settled_claims[0].cost_micro_usd = Some(u64::MAX);
+        }),
+        ("a settled time too large to store", |e| {
+            e.settled_claims[1].settled_ms = u64::MAX;
+        }),
     ];
     for (what, damage) in cases {
         let mut bad = good.clone();
@@ -558,11 +592,11 @@ fn other_formats_and_unknown_fields_are_refused() {
     };
 
     // A later format is named, not guessed at.
-    let newer = edit(|value| value["format"] = json!("recode-take@v2"));
+    let newer = edit(|value| value["format"] = json!("recode-take@v3"));
     let error = target.import_json(&newer, ImportMode::KeepId).unwrap_err();
     assert_eq!(error.code(), "unsupported_export");
+    assert!(error.to_string().contains("recode-take@v3"), "{error}");
     assert!(error.to_string().contains("recode-take@v2"), "{error}");
-    assert!(error.to_string().contains("recode-take@v1"), "{error}");
     let mut wrong = source.export_take(&id).unwrap();
     wrong.format = "something-else".into();
     assert_eq!(
@@ -580,6 +614,7 @@ fn other_formats_and_unknown_fields_are_refused() {
         edit(|value| value["messages"][0]["pinned"] = json!(true)),
         edit(|value| value["bounces"][0]["reason"] = json!("manual")),
         edit(|value| value["take"]["totals"]["requests"] = json!(3)),
+        edit(|value| value["settled_claims"][0]["owner"] = json!("p1")),
     ] {
         let error = target
             .import_json(&unknown, ImportMode::KeepId)
@@ -634,10 +669,11 @@ fn markdown_is_a_readable_transcript() {
     assert_eq!(row("Tags"), "bug, net");
     assert_eq!(row("Messages"), "9");
     assert_eq!(row("Tokens"), "input 1,500, output 0, cache read 48,000");
-    // Part of the cost is known and part is not: say so, never a bare total.
+    // Part of the cost is known and part is not: say so, never a bare total. The helper
+    // requests count too: 120 known, one unknown.
     assert_eq!(
         row("Cost"),
-        "unknown: at least $0.0108, and 1 request with no known cost"
+        "unknown: at least $0.01092, and 2 requests with no known cost"
     );
 
     // Each message under its own heading, in order, with who spoke and when.
@@ -761,4 +797,87 @@ fn markdown_says_unknown_rather_than_zero() {
         "{markdown}"
     );
     assert!(markdown.contains("| Cost | $8.00002 |"), "{markdown}");
+}
+
+#[test]
+fn a_v1_export_still_imports_and_counts_no_helper_spend() {
+    let source = memory();
+    let id = rich_take(&source);
+    let mut value: Value = serde_json::from_str(&source.export_json(&id).unwrap()).unwrap();
+    value["format"] = json!("recode-take@v1");
+    let with_claims = value.to_string();
+    value.as_object_mut().unwrap().remove("settled_claims");
+    let v1 = value.to_string();
+    let target = memory();
+
+    // A v1 file never held what helpers cost, so it brings none of it.
+    target.import_json(&v1, ImportMode::KeepId).unwrap();
+    let helpers = target.settled_spend(&id).unwrap();
+    assert_eq!(
+        (helpers.known_cost_micro_usd, helpers.unknown_costs),
+        (0, 0)
+    );
+    let again: Value = serde_json::from_str(&target.export_json(&id).unwrap()).unwrap();
+    assert_eq!(again["format"], "recode-take@v2");
+    assert_eq!(again["settled_claims"], json!([]));
+
+    // A v1 file has no `settled_claims`: one that does is not a v1 file.
+    let other = memory();
+    let error = other
+        .import_json(&with_claims, ImportMode::KeepId)
+        .unwrap_err();
+    assert_eq!(error.code(), "bad_export", "{error}");
+    assert!(error.to_string().contains("settled_claims"), "{error}");
+}
+
+/// Journal one finished request of `take` that used `usage` and cost `cost`.
+fn journal(store: &Store, take: &TakeId, usage: Usage, cost: Option<u64>) {
+    let run = RunId::new();
+    store.start_run(take, &run).unwrap();
+    let call = store
+        .model_call_sent(
+            &run,
+            &ModelCallStart {
+                channel: Channel::Main,
+                model: model(),
+                request_hash: "h".into(),
+            },
+        )
+        .unwrap();
+    let done = ModelCallDone {
+        usage,
+        stop: StopReason::EndTurn,
+        cost_micro_usd: cost,
+        served_by: None,
+    };
+    store.model_call_completed(call, &done, None).unwrap();
+}
+
+#[test]
+fn markdown_counts_what_helpers_and_the_oracle_spent_in_the_cost() {
+    let store = memory();
+    let take = new_take(&store).id;
+    store.append_message(&take, &user("hi")).unwrap();
+    let tokens = |input, output| Usage {
+        input: Some(input),
+        output: Some(output),
+        ..Usage::default()
+    };
+    journal(&store, &take, tokens(100, 2), Some(1_000));
+    // The dashboard's Oracle asks in an overdub take of the conversation.
+    let oracle = store
+        .create_take(&plain_take().child_of(TakeKind::Overdub, take.clone(), None))
+        .unwrap()
+        .id;
+    journal(&store, &oracle, tokens(10, 5), Some(30));
+    // A helper request, journaled nowhere else, keeps only its cost.
+    let helper = store.track_spend(&take).unwrap();
+    store.settle_claim(helper, Some(50)).unwrap();
+
+    let markdown = store.export_markdown(&take).unwrap();
+    assert!(
+        markdown.contains("| Tokens | input 110, output 7 |"),
+        "{markdown}"
+    );
+    assert!(markdown.contains("| Cost | $0.00108 |"), "{markdown}");
 }

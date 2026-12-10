@@ -1,12 +1,12 @@
 //! Export and import.
 //!
-//! # `recode-take@v1`
+//! # `recode-take@v2`
 //!
 //! One JSON object holding one take:
 //!
 //! ```json
 //! {
-//!   "format": "recode-take@v1",
+//!   "format": "recode-take@v2",
 //!   "generator": "recode 0.1.0",
 //!   "take": {
 //!     "id": "tk_...", "title": "Fix the retry loop",
@@ -24,13 +24,16 @@
 //!   ],
 //!   "bounces": [
 //!     { "n": 1, "from_seq": 7, "summary_seq": 7, "created_ms": 1794312050000 }
+//!   ],
+//!   "settled_claims": [
+//!     { "cost_micro_usd": 120, "settled_ms": 1794312055000 }, { "settled_ms": 1794312058000 }
 //!   ]
 //! }
 //! ```
 //!
 //! | Field | Meaning |
 //! | --- | --- |
-//! | `format` | Always `recode-take@v1`. A reader refuses anything else |
+//! | `format` | Always `recode-take@v2`. A reader also takes `recode-take@v1`, which has no `settled_claims`, and refuses anything else |
 //! | `generator` | The build that wrote the file. Informational |
 //! | `take.parent` | `null`, or `{"take": id, "message": id}`; `message` may be absent |
 //! | `take.hold` | `null`, `{"until": "activity"}` or `{"until": "time", "ms": ...}` |
@@ -39,14 +42,18 @@
 //! | `messages[].index` | What is searchable: `"default"` (the message's text blocks), `"none"`, or `{"custom": "text"}` |
 //! | `messages[].message` | A `recode_core::Message`, whole, including the provider's raw reply |
 //! | `bounces[]` | Bounce points, oldest first |
+//! | `settled_claims[]` | What each request journaled nowhere else cost (helpers, summaries, Second Ear reviews), oldest first. An absent `cost_micro_usd` means unknown, not zero |
 //!
 //! Import writes back exactly what the file says: exporting the imported take gives the same
-//! document. Readers refuse a file with fields they do not know rather than dropping them.
+//! document, and a `recode-take@v1` document comes back as `recode-take@v2` with no settled
+//! claims. Readers refuse a file with fields they do not know rather than dropping them.
 //!
 //! # Limits
 //!
 //! - The take's `state` is not exported; an imported take is `idle`.
 //! - The run journal (runs, model calls, tool calls) is not exported. The totals it produced are.
+//! - A `recode-take@v1` file never held what helpers, summaries and Second Ear reviews cost, so
+//!   a take imported from one counts none of it.
 //! - Tape files and blobs live outside the database and are not part of the export.
 //! - Markdown export is for reading. It leaves out reasoning, shortens tool traffic to one line
 //!   per call, and cannot be imported.
@@ -59,6 +66,7 @@
 //!   cannot hold, gaps in the numbering and unknown fields, but a document can still claim any
 //!   totals, timestamps, share level or bounce points it likes. Import only files you trust.
 
+use crate::claims::{SettledClaim, insert_settled_claims, load_settled_claims};
 use crate::error::{LARGEST_STORED, StoreError};
 use crate::messages::{
     BouncePoint, IndexText, StoredMessage, check_message, insert_at, load_bounces, load_messages,
@@ -69,16 +77,19 @@ use crate::takes::{
     Hold, ParentLink, Share, Take, TakeKind, TakeState, Totals, check_ids, check_model,
     check_shape, clean_title, insert_take, normalize_tags, require_take,
 };
-use crate::time::rfc3339_utc;
 use recode_core::names::{BIN, VERSION};
-use recode_core::{Block, Gain, ImageSource, Message, MessageKind, ModelRef, Part, Role, TakeId};
+use recode_core::{Gain, Message, MessageKind, ModelRef, TakeId};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::fmt::Write as _;
+
+mod markdown;
 
 /// The name and version of the JSON export format.
-pub const EXPORT_FORMAT: &str = "recode-take@v1";
+pub const EXPORT_FORMAT: &str = "recode-take@v2";
+
+/// The format before [`EXPORT_FORMAT`]: the same document without `settled_claims`.
+const EXPORT_FORMAT_V1: &str = "recode-take@v1";
 
 /// A take as `recode-take@v1`. See the module documentation for the shape.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -94,6 +105,8 @@ pub struct TakeExport {
     pub messages: Vec<ExportedMessage>,
     /// Every bounce point, oldest first.
     pub bounces: Vec<BouncePoint>,
+    /// What each of the take's requests journaled nowhere else cost, oldest first.
+    pub settled_claims: Vec<SettledClaim>,
 }
 
 /// The take's own fields inside a [`TakeExport`].
@@ -165,9 +178,10 @@ impl TakeExport {
         Ok(json)
     }
 
-    /// Read a document. Fails with [`StoreError::UnsupportedExport`] when the format is not
-    /// [`EXPORT_FORMAT`], and with [`StoreError::BadExport`] when the JSON does not have the
-    /// documented shape.
+    /// Read a document. Fails with [`StoreError::UnsupportedExport`] when the format is neither
+    /// [`EXPORT_FORMAT`] nor `recode-take@v1`, and with [`StoreError::BadExport`] when the JSON
+    /// does not have the documented shape. A `recode-take@v1` document is read as
+    /// [`EXPORT_FORMAT`] with no settled claims.
     pub fn from_json(json: &str) -> Result<TakeExport> {
         let value: serde_json::Value = serde_json::from_str(json)
             .map_err(|error| StoreError::BadExport(format!("it is not JSON: {error}")))?;
@@ -176,15 +190,38 @@ impl TakeExport {
         let format = value
             .get("format")
             .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| StoreError::BadExport("it has no `format` field".into()))?;
-        if format != EXPORT_FORMAT {
-            return Err(StoreError::UnsupportedExport {
-                found: format.to_string(),
-                expected: EXPORT_FORMAT,
-            });
-        }
+            .ok_or_else(|| StoreError::BadExport("it has no `format` field".into()))?
+            .to_string();
+        let value = match format.as_str() {
+            EXPORT_FORMAT => value,
+            EXPORT_FORMAT_V1 => from_v1(value)?,
+            _ => {
+                return Err(StoreError::UnsupportedExport {
+                    found: format,
+                    expected: EXPORT_FORMAT,
+                });
+            }
+        };
         serde_json::from_value(value).map_err(|error| StoreError::BadExport(error.to_string()))
     }
+}
+
+/// A `recode-take@v1` document as [`EXPORT_FORMAT`]: v1 had no `settled_claims`, so it has none.
+fn from_v1(mut value: serde_json::Value) -> Result<serde_json::Value> {
+    let object = value
+        .as_object_mut()
+        .ok_or_else(|| bad("it is not a JSON object"))?;
+    if object.contains_key("settled_claims") {
+        return Err(bad(format!(
+            "a {EXPORT_FORMAT_V1} document has no `settled_claims`, and this one does"
+        )));
+    }
+    object.insert(
+        "settled_claims".into(),
+        serde_json::Value::Array(Vec::new()),
+    );
+    object.insert("format".into(), EXPORT_FORMAT.into());
+    Ok(value)
 }
 
 fn bad(message: impl Into<String>) -> StoreError {
@@ -308,6 +345,10 @@ fn check(export: &TakeExport) -> Result<()> {
         check_fits("bounces[].before_tokens", bounce.before_tokens)?;
         check_fits("bounces[].after_tokens", bounce.after_tokens)?;
     }
+    for claim in &export.settled_claims {
+        check_fits("settled_claims[].cost_micro_usd", claim.cost_micro_usd)?;
+        check_fits("settled_claims[].settled_ms", Some(claim.settled_ms))?;
+    }
     Ok(())
 }
 
@@ -323,8 +364,8 @@ fn check_fits(name: &str, value: Option<u64>) -> Result<()> {
 }
 
 impl Store {
-    /// A take as a `recode-take@v1` document: its fields, every message with what was indexed
-    /// for it, and its bounce points, all read from one snapshot.
+    /// A take as a `recode-take@v2` document: its fields, every message with what was indexed
+    /// for it, its bounce points and its settled claims, all read from one snapshot.
     pub fn export_take(&self, take: &TakeId) -> Result<TakeExport> {
         self.read(|conn| {
             let row = require_take(conn, take)?;
@@ -370,6 +411,7 @@ impl Store {
                 },
                 messages,
                 bounces: load_bounces(conn, take.as_str())?,
+                settled_claims: load_settled_claims(conn, take.as_str())?,
             })
         })
     }
@@ -382,8 +424,8 @@ impl Store {
     /// Write an exported take into this database, all of it or none of it.
     ///
     /// Everything in the document is stored as it stands: ids, sequence numbers, timestamps,
-    /// tags, pin, shelf, hold, totals, and the same search text. The take arrives `idle`. Its
-    /// parent, if it names one, does not have to exist here.
+    /// tags, pin, shelf, hold, totals, settled claims, and the same search text. The take arrives
+    /// `idle`. Its parent, if it names one, does not have to exist here.
     pub fn import_take(&self, export: &TakeExport, mode: ImportMode) -> Result<Take> {
         check(export)?;
         let source = &export.take;
@@ -410,6 +452,7 @@ impl Store {
             message_count: export.messages.len() as u64,
             totals: source.totals,
         };
+        let owner = self.owner().to_string();
         self.write(|tx| {
             insert_take(tx, &take)?;
             for entry in &export.messages {
@@ -436,12 +479,13 @@ impl Store {
                     ],
                 )?;
             }
+            insert_settled_claims(tx, take.id.as_str(), &owner, &export.settled_claims)?;
             Ok(())
         })?;
         Ok(take)
     }
 
-    /// Parse a `recode-take@v1` document and import it. See [`Store::import_take`].
+    /// Parse a `recode-take@v2` or `recode-take@v1` document and import it. See [`Store::import_take`].
     pub fn import_json(&self, json: &str, mode: ImportMode) -> Result<Take> {
         self.import_take(&TakeExport::from_json(json)?, mode)
     }
@@ -450,309 +494,9 @@ impl Store {
     /// order with tool calls and results cut down to one line each. Reasoning is left out.
     pub fn export_markdown(&self, take: &TakeId) -> Result<String> {
         let export = self.export_take(take)?;
-        Ok(markdown(&export))
+        let overdubs = self.overdub_totals(take)?;
+        Ok(markdown::markdown(&export, &overdubs))
     }
-}
-
-// -------------------------------------------------------------------------------------------
-// Markdown
-// -------------------------------------------------------------------------------------------
-
-/// The longest tool input shown on a tool-call line, in characters.
-const INPUT_PREVIEW_CHARS: usize = 200;
-/// The longest piece of tool output shown on a tool-result line, in characters.
-const OUTPUT_PREVIEW_CHARS: usize = 120;
-
-/// `1234567` as `1,234,567`.
-fn grouped(number: u64) -> String {
-    let digits = number.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
-}
-
-/// Micro-dollars as dollars: at least two decimals, at most six, no trailing zeros beyond two.
-fn usd(micro: u64) -> String {
-    let mut fraction = format!("{:06}", micro % 1_000_000);
-    while fraction.len() > 2 && fraction.ends_with('0') {
-        fraction.pop();
-    }
-    format!("${}.{fraction}", grouped(micro / 1_000_000))
-}
-
-/// The first `limit` characters of `text` on one line, with `…` if anything was cut.
-fn preview(text: &str, limit: usize) -> String {
-    let mut out = String::new();
-    let mut count = 0;
-    let mut last_was_space = true;
-    let mut cut = false;
-    for c in text.chars() {
-        let c = if c.is_whitespace() || c.is_control() {
-            ' '
-        } else {
-            c
-        };
-        if c == ' ' && last_was_space {
-            continue;
-        }
-        if count == limit {
-            cut = true;
-            break;
-        }
-        out.push(c);
-        count += 1;
-        last_was_space = c == ' ';
-    }
-    let trimmed = out.trim_end().len();
-    out.truncate(trimmed);
-    if cut {
-        out.push('…');
-    }
-    out
-}
-
-/// `text` as a Markdown code span. The fence is one backtick longer than the longest run of
-/// backticks inside, which is the CommonMark rule for quoting text that contains backticks.
-fn code(text: &str) -> String {
-    let mut longest = 0;
-    let mut run = 0;
-    for c in text.chars() {
-        run = if c == '`' { run + 1 } else { 0 };
-        longest = longest.max(run);
-    }
-    let fence = "`".repeat(longest + 1);
-    if longest == 0 {
-        format!("{fence}{text}{fence}")
-    } else {
-        format!("{fence} {text} {fence}")
-    }
-}
-
-/// Text safe to put in a table cell.
-fn cell(text: &str) -> String {
-    preview(text, usize::MAX).replace('|', "\\|")
-}
-
-/// A name that came from a model, a provider or a file (a tool name, a call id, a model id, a
-/// media type, a file name, a URL) on one line. These sit in headings and one-line list items;
-/// a line break inside one would start a line of its own, which could pass for a heading.
-fn inline(text: &str) -> String {
-    preview(text, usize::MAX)
-}
-
-fn speaker(message: &Message) -> String {
-    match (message.role, message.meta.kind) {
-        (_, MessageKind::BounceSummary) => "Bounce summary".to_string(),
-        (_, MessageKind::ToolResults) => "Tool results".to_string(),
-        (_, MessageKind::Harness) | (Role::System, _) => "Harness".to_string(),
-        (_, MessageKind::Pedal) => "Pedal".to_string(),
-        (Role::User, MessageKind::PunchIn) => "You (punch-in)".to_string(),
-        (Role::User, MessageKind::LineUp) => "You (line-up)".to_string(),
-        (Role::User, _) => "You".to_string(),
-        (Role::Assistant, _) => match &message.origin {
-            Some(origin) => format!("Assistant ({})", inline(&origin.model)),
-            None => "Assistant".to_string(),
-        },
-    }
-}
-
-fn image_note(source: &ImageSource) -> String {
-    match source {
-        ImageSource::Base64 { media_type, .. } => format!("*[image: {}]*", inline(media_type)),
-        ImageSource::Url { url } => format!("*[image: {}]*", inline(url)),
-    }
-}
-
-fn tool_result_line(call_id: &str, is_error: bool, parts: &[Part]) -> String {
-    let mut text = String::new();
-    let mut images = 0;
-    for part in parts {
-        match part {
-            Part::Text { text: piece } => {
-                if !text.is_empty() {
-                    text.push('\n');
-                }
-                text.push_str(piece);
-            }
-            Part::Image { .. } => images += 1,
-        }
-    }
-    let mut line = format!(
-        "- **Tool result** for {}: {}, {} characters",
-        code(&inline(call_id)),
-        if is_error { "error" } else { "ok" },
-        grouped(text.chars().count() as u64)
-    );
-    if images > 0 {
-        let _ = write!(
-            line,
-            ", {images} image{}",
-            if images == 1 { "" } else { "s" }
-        );
-    }
-    let shown = preview(&text, OUTPUT_PREVIEW_CHARS);
-    if !shown.is_empty() {
-        let _ = write!(line, ": {}", code(&shown));
-    }
-    line
-}
-
-fn markdown(export: &TakeExport) -> String {
-    let take = &export.take;
-    let mut out = String::new();
-    let title = take.title.as_deref().unwrap_or("Untitled take");
-    let _ = writeln!(out, "# {}\n", preview(title, usize::MAX));
-
-    let mut rows: Vec<(&str, String)> = vec![
-        ("Take", code(take.id.as_str())),
-        ("Created", rfc3339_utc(take.created_ms)),
-        ("Updated", rfc3339_utc(take.updated_ms)),
-        ("Directory", code(&take.cwd)),
-        ("Project", code(&take.project_root)),
-        ("Gain", take.gain.to_string()),
-        ("Model", code(&take.model.to_string())),
-    ];
-    if let Some(parent) = &take.parent {
-        let mut from = format!("{} of {}", take.kind, code(parent.take.as_str()));
-        if let Some(message) = &parent.message {
-            let _ = write!(from, ", from message {}", code(message.as_str()));
-        }
-        rows.push(("Kind", from));
-    }
-    if !take.tags.is_empty() {
-        rows.push(("Tags", take.tags.join(", ")));
-    }
-    rows.push(("Messages", grouped(export.messages.len() as u64)));
-
-    let usage = &take.totals.usage;
-    let tokens: Vec<String> = [
-        ("input", usage.input),
-        ("output", usage.output),
-        ("cache read", usage.cache_read),
-        ("cache write", usage.cache_write),
-        ("reasoning", usage.reasoning),
-    ]
-    .into_iter()
-    .filter_map(|(name, count)| count.map(|count| format!("{name} {}", grouped(count))))
-    .collect();
-    rows.push((
-        "Tokens",
-        if tokens.is_empty() {
-            "unknown".to_string()
-        } else {
-            tokens.join(", ")
-        },
-    ));
-    let unpriced = take.totals.unpriced_calls;
-    rows.push((
-        "Cost",
-        match (
-            take.totals.cost_micro_usd(),
-            take.totals.known_cost_micro_usd,
-        ) {
-            (Some(cost), _) => usd(cost),
-            (None, Some(known)) => format!(
-                "unknown: at least {}, and {unpriced} request{} with no known cost",
-                usd(known),
-                if unpriced == 1 { "" } else { "s" }
-            ),
-            (None, None) => "unknown".to_string(),
-        },
-    ));
-
-    out.push_str("| | |\n| --- | --- |\n");
-    for (name, value) in rows {
-        let _ = writeln!(out, "| {name} | {} |", cell(&value));
-    }
-
-    for entry in &export.messages {
-        let message = &entry.message;
-        let _ = writeln!(
-            out,
-            "\n## {}. {} · {}\n",
-            entry.seq,
-            speaker(message),
-            rfc3339_utc(message.meta.created_ms)
-        );
-        if let Some(bounce) = export
-            .bounces
-            .iter()
-            .find(|bounce| bounce.summary_seq == entry.seq)
-        {
-            let kept = if bounce.from_seq < bounce.summary_seq {
-                format!(", then messages {} onward", bounce.from_seq)
-            } else {
-                String::new()
-            };
-            let _ = writeln!(
-                out,
-                "> Bounce {}: from here the model was sent this summary{kept} instead of the earlier conversation.\n",
-                bounce.n
-            );
-        }
-
-        let mut lines: Vec<String> = Vec::new();
-        let mut reasoning = false;
-        for block in &message.blocks {
-            match block {
-                Block::Text { text } => {
-                    if !text.trim().is_empty() {
-                        lines.push(text.trim_end().to_string());
-                    }
-                }
-                Block::Thinking { .. } => reasoning = true,
-                Block::ToolCall { id, name, input } => {
-                    let input = preview(&input.to_string(), INPUT_PREVIEW_CHARS);
-                    lines.push(format!(
-                        "- **Tool call** {} ({}): {}",
-                        code(&inline(name)),
-                        code(&inline(id)),
-                        code(&input)
-                    ));
-                }
-                Block::ToolResult {
-                    call_id,
-                    is_error,
-                    parts,
-                } => lines.push(tool_result_line(call_id, *is_error, parts)),
-                Block::Image { source } => lines.push(image_note(source)),
-                Block::Document {
-                    media_type, name, ..
-                } => lines.push(match name {
-                    Some(name) => {
-                        format!("*[document: {} ({})]*", inline(name), inline(media_type))
-                    }
-                    None => format!("*[document: {}]*", inline(media_type)),
-                }),
-                Block::Opaque { family, .. } => {
-                    lines.push(format!("*[{} block not shown]*", inline(family)));
-                }
-            }
-        }
-        if reasoning {
-            lines.push("*Reasoning not shown.*".to_string());
-        }
-        if lines.is_empty() {
-            lines.push("*(empty)*".to_string());
-        }
-        // List items sit together; anything else gets a blank line around it.
-        let mut previous_was_item = false;
-        for (index, line) in lines.iter().enumerate() {
-            let is_item = line.starts_with("- **Tool ");
-            if index > 0 && !(is_item && previous_was_item) {
-                out.push('\n');
-            }
-            out.push_str(line);
-            out.push('\n');
-            previous_was_item = is_item;
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -760,43 +504,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn numbers_are_grouped() {
-        assert_eq!(grouped(0), "0");
-        assert_eq!(grouped(999), "999");
-        assert_eq!(grouped(1_000), "1,000");
-        assert_eq!(grouped(1_234_567), "1,234,567");
-    }
-
-    #[test]
-    fn dollars_keep_two_to_six_decimals() {
-        assert_eq!(usd(0), "$0.00");
-        assert_eq!(usd(1_500_000), "$1.50");
-        assert_eq!(usd(12_345), "$0.012345");
-        assert_eq!(usd(10_800), "$0.0108");
-        assert_eq!(usd(1_234_000_000), "$1,234.00");
-    }
-
-    #[test]
-    fn previews_are_one_line_and_cut_with_an_ellipsis() {
-        assert_eq!(preview("  a\n\n b\tc  ", 100), "a b c");
-        assert_eq!(preview("abcdef", 3), "abc…");
-        assert_eq!(preview("abc", 3), "abc");
-        assert_eq!(preview("", 3), "");
-    }
-
-    #[test]
-    fn code_spans_survive_backticks() {
-        assert_eq!(code("ls"), "`ls`");
-        assert_eq!(code("a `b` c"), "`` a `b` c ``");
-        assert_eq!(code("```"), "```` ``` ````");
-    }
-
-    #[test]
     fn other_formats_are_named_in_the_error() {
-        let error = TakeExport::from_json(r#"{"format": "recode-take@v2"}"#).unwrap_err();
+        let error = TakeExport::from_json(r#"{"format": "recode-take@v3"}"#).unwrap_err();
         match error {
             StoreError::UnsupportedExport { found, expected } => {
-                assert_eq!(found, "recode-take@v2");
+                assert_eq!(found, "recode-take@v3");
                 assert_eq!(expected, EXPORT_FORMAT);
             }
             other => panic!("{other:?}"),

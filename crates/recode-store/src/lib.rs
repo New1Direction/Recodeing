@@ -12,7 +12,7 @@
 //! | `journal` | Runs, model calls (`sent` then `completed`, `failed` or `lost`), tool calls, recovery |
 //! | `query` | The reel query language, parsed without touching the database |
 //! | `reel` | Listing and searching takes |
-//! | `export` | `recode-take@v1` JSON export and import, and Markdown export |
+//! | `export` | `recode-take@v2` JSON export and import (`recode-take@v1` read too), and Markdown export |
 //! | `kv` | A small key-value table for other crates |
 //!
 //! # Threads and async
@@ -95,7 +95,9 @@ mod store;
 mod takes;
 mod time;
 
-pub use claims::{CeilingSpend, ClaimRefused, SettledSpend, SpendClaim, SpendClaimId};
+pub use claims::{
+    CeilingSpend, ClaimRefused, SettledClaim, SettledSpend, SpendClaim, SpendClaimId,
+};
 pub use compaction::{
     CompactionSnapshot, CompactionSource, CompactionSourcePage, ContextRevision,
     MAX_COMPACTION_GUIDANCE_BYTES, MAX_COMPACTION_GUIDANCE_MESSAGES, MAX_COMPACTION_SUMMARY_BYTES,

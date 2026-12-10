@@ -21,13 +21,15 @@
 //! - A claim counts against the take it names. A request for an overdub names the take above it.
 //! - A process that dies leaves its claims open until [`Store::recover`] runs: it releases the
 //!   journaled ones, whose calls it counts as lost, and settles the rest at an unknown cost.
-//! - Settled claims are not exported with a take.
+//! - A take's export carries its settled claims' costs and times, not their worst cases or when
+//!   they were opened; an imported claim was opened when it was settled.
 
 use crate::error::StoreError;
 use crate::store::{Result, Store};
 use crate::takes::require_take_exists;
 use recode_core::TakeId;
 use rusqlite::{Connection, Transaction, params};
+use serde::{Deserialize, Serialize};
 
 /// What a request claims: the take whose ceiling it counts against, that ceiling, and the most
 /// the request may cost.
@@ -70,6 +72,17 @@ pub struct SettledSpend {
     pub known_cost_micro_usd: u64,
     /// How many settled at an unknown cost.
     pub unknown_costs: u64,
+}
+
+/// One request journaled nowhere else, as a take export carries it: what it cost and when.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettledClaim {
+    /// What the request cost, in micro-dollars. `None`, absent in JSON, when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_micro_usd: Option<u64>,
+    /// When the claim was settled, in milliseconds since the Unix epoch.
+    pub settled_ms: u64,
 }
 
 /// What counts against a take's ceiling right now.
@@ -255,6 +268,40 @@ fn settled_spend_in(conn: &Connection, take: &TakeId) -> Result<SettledSpend> {
         known_cost_micro_usd: known.unwrap_or(0),
         unknown_costs: unknown,
     })
+}
+
+/// The take's settled claims, oldest first, for its export.
+pub(crate) fn load_settled_claims(conn: &Connection, take: &str) -> Result<Vec<SettledClaim>> {
+    let mut statement = conn.prepare(
+        "SELECT cost_micro_usd, settled_ms FROM spend_claims \
+         WHERE take_id = ?1 AND state = 'settled' ORDER BY id",
+    )?;
+    let rows = statement.query_map([take], |row| {
+        Ok(SettledClaim {
+            cost_micro_usd: row.get(0)?,
+            settled_ms: row.get(1)?,
+        })
+    })?;
+    Ok(rows.collect::<std::result::Result<_, _>>()?)
+}
+
+/// Write an imported take's settled claims, in order, as claims of `owner` opened and settled at
+/// the time each names.
+pub(crate) fn insert_settled_claims(
+    tx: &Transaction<'_>,
+    take: &str,
+    owner: &str,
+    claims: &[SettledClaim],
+) -> Result<()> {
+    for claim in claims {
+        tx.execute(
+            "INSERT INTO spend_claims (take_id, owner, journaled, worst_case_micro_usd, state, \
+               cost_micro_usd, opened_ms, settled_ms) \
+             VALUES (?1, ?2, 0, COALESCE(?3, 0), 'settled', ?3, ?4, ?4)",
+            params![take, owner, claim.cost_micro_usd, claim.settled_ms],
+        )?;
+    }
+    Ok(())
 }
 
 /// End every open claim of a process that is gone: release the journaled ones, whose calls

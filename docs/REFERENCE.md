@@ -1854,7 +1854,7 @@ and leave out taxes, fees and discounts, so the total is not your provider's bil
 provider-side spending limit where you need a hard cap. With a saved take, what helpers,
 summaries and Second Ear reviews cost is kept in its database with their claims, with or without a
 ceiling, so a resumed take counts it at the start of its first turn: its cost only, as with the
-take's own earlier requests, not its tokens. It is not exported with the take. A claim ends in the same write that saves its request, so a turn
+take's own earlier requests, not its tokens. A claim ends in the same write that saves its request, so a turn
 cancelled while that is saved still counts the request at its cost. A claim whose end cannot be
 written is tried once more; a process that stops in the middle of a request, or a claim that
 still cannot be ended, keeps counting until Recodeing next opens the database. The ChatGPT plan,
