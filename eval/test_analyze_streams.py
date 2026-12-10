@@ -110,6 +110,17 @@ class RecodeTruncationTests(unittest.TestCase):
     def test_a_search_the_harness_stopped_is_a_cut(self) -> None:
         self.assertEqual(self.truncation("search_code", {"pattern": "x"}, "a.py:1: x\n[search stopped at 50 matches]"), (True, True))
 
+    def test_a_search_stopped_at_the_max_results_the_model_set_is_not_a_cut(self) -> None:
+        stopped = 'a.md:1: x\n[search stopped at the result limit; top matching files: "a.md" (30); results may be incomplete]'
+
+        self.assertEqual(self.truncation("search_code", {"pattern": "x", "max_results": 30}, stopped), (True, False))
+        self.assertEqual(self.truncation("search_code", {"pattern": "x"}, stopped), (True, True))
+
+    def test_a_search_with_max_results_that_the_harness_also_cut_is_a_cut(self) -> None:
+        stopped = "a.md:1: x\n[search stopped at the result limit]\n[truncated at 24 KiB]"
+
+        self.assertEqual(self.truncation("search_code", {"pattern": "x", "max_results": 30}, stopped), (True, True))
+
     def test_a_whole_result_is_neither(self) -> None:
         self.assertEqual(self.truncation("read_file", {"path": "a.py"}, "1: a\n2: b"), (False, False))
 

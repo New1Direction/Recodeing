@@ -68,6 +68,7 @@ EDIT_FAILURE_CAUSES: tuple[tuple[str, tuple[str, ...]], ...] = (
 READ_PAGE = re.compile(r"\[Showing lines (\d+)-(\d+) of \d+ total\. Continue with offset=\d+\.\]")
 PAGE_MARKER = "Continue with offset="
 CUT_MARKERS = tuple(m for m in TRUNCATION_MARKERS if m != PAGE_MARKER)
+ASKED_SEARCH_STOP = "[search stopped at the result limit"
 
 # The lines Claude Code itself prints where it cut a tool's output, as its own source lists them
 # (2.1.341): output kept in a file, a cut middle, a refused oversize result.
@@ -165,7 +166,11 @@ def cut_by_harness(harness: str, call: Call) -> bool:
     """Whether the harness cut this result on its own, not a page or limit the model asked for."""
     if harness == "claude_code":
         return _claude_code_cut(call)
-    if any(marker in call.content for marker in CUT_MARKERS):
+    content = call.content
+    if isinstance(call.args.get("max_results"), int):
+        # A search that stopped at the max_results the model set stopped where it asked.
+        content = content.replace(ASKED_SEARCH_STOP, "")
+    if any(marker in content for marker in CUT_MARKERS):
         return True
     page = READ_PAGE.search(call.content)
     if page is None:
