@@ -64,6 +64,10 @@ class EditFailureTests(unittest.TestCase):
             "parent traversal is not allowed": "path_outside_project",
             '"a.py" contains recognized credential-like text': "credential_refused",
             "unexpected patch input field(s): __unparsedToolInput": "malformed_input",
+            "the `patch` call's input was not valid JSON (trailing characters at line 1 column 314), "
+            "so nothing ran; send the call again with its input as one JSON object": "malformed_input",
+            "the `write_file` call's input must be a JSON object, so nothing ran; "
+            "send the call again with its input as one JSON object": "malformed_input",
             "replacement ranges overlap in \"a.py\"": "overlapping_edits",
         }
         for text, cause in cases.items():

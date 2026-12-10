@@ -67,7 +67,7 @@ EDIT_FAILURE_CAUSES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("overlapping_edits", ("overlap",)),
     ("path_outside_project", ("outside the project", "parent traversal")),
     ("credential_refused", ("credential-like",)),
-    ("malformed_input", ("unexpected patch input field", "__unparsedtoolinput", "invalid input")),
+    ("malformed_input", ("unexpected patch input field", "__unparsedtoolinput", "invalid input", "was not valid json", "must be a json object")),
     ("file_missing", ("does not exist", "no such file")),
     ("size_or_count_limit", ("at most", "between ", "too large", "exceeds")),
 )
