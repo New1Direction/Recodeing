@@ -37,10 +37,20 @@ impl Agent {
                 "credential-like text was redacted before sending or saving",
             ));
         }
+        // A riff named after a slash is loaded first, so a riff that cannot be used stops the turn
+        // with nothing saved or sent.
+        let riff = self.prepare_riff_command(&cleaned_blocks).await?;
         let message = Message::user_blocks(cleaned_blocks);
         self.append_message(&message).await?;
         on_observation(TurnObservation::UserMessage(&message));
         self.messages.push(message);
+        if let Some(riff) = riff {
+            on_update(Update::Notice(&riff.notice));
+            let mut message = Message::user(riff.message);
+            message.meta.kind = recode_core::MessageKind::Harness;
+            self.append_message(&message).await?;
+            self.messages.push(message);
+        }
         if let Some(guidance) = self.pending_guidance.take() {
             // Guidance may have been committed by an untrusted project. Keep it at user-message
             // authority instead of placing raw repository text in a provider's system role.

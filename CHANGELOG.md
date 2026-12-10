@@ -4,6 +4,9 @@ All notable changes to **Recodeing** are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **`/name` runs a riff.** Typing `/name` or `/name arguments` as a message runs the riff (skill) called `name` for that turn, from your own riff folders or the project's, with your riff kept over a project's of the same name. Before, a riff reached the model only when picked at startup with `--skill` or `--discover-skills`, and only the model could load it. A notice names the riff's file; your line is kept as typed and the riff's text follows it at your authority, never as system text, with `$ARGUMENTS` filled in. It grants no permissions, `allowed-tools` and `model` in it are ignored, credential-like text is redacted, and a riff over 64 KiB, or one that can't be read, stops the turn with nothing sent. A `/word` that names no riff is handled as before.
+
 ### Benchmarks
 - **`bench/terminal-bench` compares unplugged mode with the default on Terminal-Bench.** A Harbor agent installs the released `recode` Linux binary into each task container (checked against the release's SHA-256) and runs one headless turn per task; the arms differ only by `--unplugged`. `run.sh` has a free smoke mode with a scripted model, a one-trial cost probe, and a 20-trial pilot; paid modes set a spend ceiling per trial, show the most they can spend and wait for `yes`. `compare.py` applies the decision rule in its README, fixed before any paid run. A trial that stopped for a reason that isn't the model's (settings, key, an unpriced model, the provider or the connection) counts as an error, not a failed task, and a cost cut short by a timeout is used only as a lower bound. No paid run yet.
 

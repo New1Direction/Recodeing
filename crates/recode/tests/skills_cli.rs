@@ -682,3 +682,41 @@ fn inventory_does_not_descend_into_a_candidate_skill_directory() {
         json!([{"path":".agents/skills/parent/SKILL.md"}])
     );
 }
+
+#[test]
+fn a_riff_named_after_a_slash_runs_in_a_terminal_session_without_being_selected_first() {
+    let temp = tempfile::tempdir().unwrap();
+    let riff = temp.path().join(".recode/riffs/greet");
+    fs::create_dir_all(&riff).unwrap();
+    fs::write(
+        riff.join("SKILL.md"),
+        "---\nname: greet\ndescription: Greet someone\n---\nSay hello to $ARGUMENTS.",
+    )
+    .unwrap();
+    let script = temp.path().join("mock.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[{"text":"Done."}]}).to_string(),
+    )
+    .unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_recode"))
+        .current_dir(temp.path())
+        .env_clear()
+        .env("HOME", temp.path())
+        .env("RECODE_HOME", temp.path().join("state"))
+        .env("PATH", "/usr/bin:/bin")
+        .args(["--no-save", "--mock"])
+        .arg(&script)
+        .args(["-x", "/greet Ada"])
+        .output()
+        .unwrap();
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stderr
+            .contains("Running the riff `greet` from this project's .recode/riffs/greet/SKILL.md"),
+        "{stderr}"
+    );
+}

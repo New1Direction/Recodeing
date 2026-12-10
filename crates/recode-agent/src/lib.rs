@@ -33,6 +33,7 @@ mod agent;
 mod notes;
 mod pressings;
 mod recall;
+mod riff_command;
 mod scratch;
 mod search_subagent;
 mod second_ear;
@@ -105,6 +106,8 @@ pub enum AgentError {
     Redaction,
     #[error("cannot select skills: {0}")]
     Skill(String),
+    #[error("cannot run the riff: {0}")]
+    Riff(String),
     #[error("model did not complete the turn: {0}")]
     Stop(String),
     #[error("the turn exceeded its limit of {0} model requests")]
@@ -124,6 +127,7 @@ impl Coded for AgentError {
             Self::Session(_) => "session_error",
             Self::Redaction => "redaction_blocked",
             Self::Skill(_) => "skill_error",
+            Self::Riff(_) => "riff_error",
             Self::Stop(_) => "turn_incomplete",
             Self::Limit(_) => "turn_limit",
             Self::Budget(error) => error.code(),
@@ -348,6 +352,8 @@ pub struct Agent {
     session: Option<Session>,
     guidance_checked: bool,
     pending_guidance: Option<String>,
+    /// Set when a front end lets the person run riffs by name ([`Agent::enable_riff_commands`]).
+    riff_commands: Option<Arc<riff_command::RiffCommands>>,
     profile: AgentProfile,
     normal_turn_request_limit: usize,
     /// A lower request limit for each turn, set when a helper's correction must fit in what its

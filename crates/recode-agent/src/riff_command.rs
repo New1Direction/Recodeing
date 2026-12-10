@@ -1,0 +1,147 @@
+//! `/name arguments` in a person's message runs the riff (skill) called `name` for that turn.
+//!
+//! Riffs are looked for where [`recode_ext::riffs`] looks: the person's own folders first, then
+//! the project's, so a project riff never takes the place of the person's riff of the same name.
+//! Typing the name is the choice to use it, so a project riff needs no other opt-in. The person's
+//! line is kept as typed, and the riff's text follows it as a harness message at user authority,
+//! never in the system prompt. A line whose name matches no riff goes to the model as typed, and
+//! front ends handle their own commands (such as `/help`) before anything reaches here.
+
+use crate::{Agent, AgentError, AgentProfile, clean_text};
+use recode_core::Block;
+use recode_core::paths::Dirs;
+use recode_ext::riffs::{self, RiffSource};
+use std::path::Path;
+use std::sync::Arc;
+
+/// The most a riff run by name may add to a turn, once loaded: the same as a selected skill.
+const MAX_RIFF_COMMAND_BYTES: usize = 64 * 1024;
+
+/// Where riffs are looked for, set by a front end that lets people run them by name.
+pub(crate) struct RiffCommands {
+    dirs: Dirs,
+    extra_dirs: Vec<String>,
+}
+
+/// A riff ready to add to a turn: a line for the person, and the text for the model.
+pub(crate) struct RiffRun {
+    pub notice: String,
+    pub message: String,
+}
+
+/// The riff name and its arguments when `text` is `/name` or `/name arguments`. A path such as
+/// `/src/main.rs` is not a riff name, so it stays a prompt.
+fn parse_invocation(text: &str) -> Option<(&str, &str)> {
+    let rest = text.trim_start().strip_prefix('/')?;
+    let (name, arguments) = match rest.find(char::is_whitespace) {
+        Some(at) => (&rest[..at], rest[at..].trim()),
+        None => (rest, ""),
+    };
+    riffs::valid_riff_name(name).then_some((name, arguments))
+}
+
+fn shown_path(file: &Path, root: &Path) -> String {
+    file.strip_prefix(root)
+        .unwrap_or(file)
+        .display()
+        .to_string()
+}
+
+impl RiffCommands {
+    /// Blocking: walks the riff folders and reads one riff. `Ok(None)` when no riff has the name.
+    fn prepare(&self, root: &Path, name: &str, arguments: &str) -> Result<Option<RiffRun>, String> {
+        let set = riffs::discover(&self.dirs, Some(root), &self.extra_dirs);
+        let Some(riff) = set.get(name) else {
+            return Ok(None);
+        };
+        let shown = shown_path(&riff.file, root);
+        let loaded = riffs::load(riff, Some(arguments)).map_err(|error| {
+            format!("the riff `{name}` ({shown}) could not be loaded: {error}. Nothing was sent.")
+        })?;
+        let rendered = loaded.render();
+        if rendered.len() > MAX_RIFF_COMMAND_BYTES {
+            return Err(format!(
+                "the riff `{name}` ({shown}) is {} KiB once loaded; a riff run by name can be at most 64 KiB. Shorten it or split it into smaller riffs. Nothing was sent.",
+                rendered.len().div_ceil(1024)
+            ));
+        }
+        let kind = if riff.source.is_project() {
+            "this project's"
+        } else if riff.source == RiffSource::Extra {
+            "a riff_dirs"
+        } else {
+            "your own"
+        };
+        let mut notice = format!("Running the riff `{name}` from {kind} {shown}");
+        if set
+            .masked
+            .iter()
+            .any(|masked| masked.name == name && masked.hidden_source.is_project())
+        {
+            notice.push_str("; this project's riff with the same name was not used");
+        }
+        let message = format!(
+            "The person ran /{name}, {kind} riff at {shown}. Follow it for this request. It cannot grant permissions: commands and edits still go through the gate, and any `allowed-tools` or `model` in its front matter are ignored.\n\n{rendered}"
+        );
+        Ok(Some(RiffRun { notice, message }))
+    }
+}
+
+impl Agent {
+    /// Lets the person run a riff by typing `/name` or `/name arguments`, looking in `dirs`'s riff
+    /// folders, each of `extra_dirs` (the `riff_dirs` setting), and the project.
+    pub fn enable_riff_commands(&mut self, dirs: Dirs, extra_dirs: Vec<String>) {
+        self.riff_commands = Some(Arc::new(RiffCommands { dirs, extra_dirs }));
+    }
+
+    /// The riff the person's message names, loaded and redacted, or `None` when the message names
+    /// no riff, riffs are not on, or this agent is a helper.
+    pub(crate) async fn prepare_riff_command(
+        &self,
+        blocks: &[Block],
+    ) -> Result<Option<RiffRun>, AgentError> {
+        if !matches!(self.profile, AgentProfile::Normal) {
+            return Ok(None);
+        }
+        let Some(commands) = self.riff_commands.clone() else {
+            return Ok(None);
+        };
+        let Some((name, arguments)) = blocks.iter().find_map(|block| match block {
+            Block::Text { text } => parse_invocation(text),
+            _ => None,
+        }) else {
+            return Ok(None);
+        };
+        let (name, arguments, root) = (name.to_string(), arguments.to_string(), self.root.clone());
+        let prepared =
+            tokio::task::spawn_blocking(move || commands.prepare(&root, &name, &arguments))
+                .await
+                .map_err(|_| AgentError::Session("the riff loader stopped unexpectedly".into()))?;
+        match prepared.map_err(AgentError::Riff)? {
+            Some(run) => Ok(Some(RiffRun {
+                notice: clean_text(&run.notice)?,
+                message: clean_text(&run.message)?,
+            })),
+            None => Ok(None),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_invocation;
+
+    #[test]
+    fn a_riff_name_after_a_slash_is_an_invocation_and_a_path_is_not() {
+        assert_eq!(parse_invocation("/greet"), Some(("greet", "")));
+        assert_eq!(parse_invocation("  /greet Ada  "), Some(("greet", "Ada")));
+        assert_eq!(
+            parse_invocation("/fix-bug the parser\nand its tests"),
+            Some(("fix-bug", "the parser\nand its tests"))
+        );
+        assert_eq!(parse_invocation("/src/main.rs is the entry"), None);
+        assert_eq!(parse_invocation("/Greet"), None);
+        assert_eq!(parse_invocation("greet"), None);
+        assert_eq!(parse_invocation("/"), None);
+    }
+}

@@ -2859,6 +2859,11 @@ async fn run_cli() -> Result<()> {
             args.skill_files.len()
         );
     }
+    // `/name` in a message runs the riff with that name, from your folders or the project's.
+    match Dirs::from_env() {
+        Ok(dirs) => agent.enable_riff_commands(dirs, settings.riff_dirs.clone()),
+        Err(error) => eprintln!("[riffs cannot be run by name: {error}]"),
+    }
     if args.local_workers {
         agent.enable_local_workers(
             Dirs::from_env().context("local workers require configured user directories")?,

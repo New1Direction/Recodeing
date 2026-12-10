@@ -255,6 +255,32 @@ cannot be resumed automatically: start a new take and review any changes first.
 The list redacts recognized credential patterns, replaces terminal control characters, and
 shortens long fields; it may still reveal other private information in project paths.
 
+## Running a riff by name
+
+Type `/name` or `/name arguments` as a message to run the riff (skill) called `name` for that
+turn. Riffs are looked for in your own folders first (`~/.config/recode/riffs`,
+`~/.agents/skills`, `~/.claude/skills`, then each `riff_dirs` entry), then in the project's
+(`.recode/riffs`, `.agents/skills`, `.claude/skills`), so a project riff never replaces one of
+yours with the same name; the notice says when that happened. Typing the name is the choice to
+use it, so a project's riff needs no `--discover-skills`. Before the model is asked, a notice
+names the riff and its file.
+
+Your line is kept as you typed it, and the riff's text follows it as a message at your authority,
+never in the system prompt. `$ARGUMENTS` becomes what you typed after the name (added at the end
+when the riff has no `$ARGUMENTS`), `{baseDir}` becomes the riff's folder, and the files that
+come with the riff are listed for the model. The riff is read again each time, so an edit takes
+effect at once. A `/word` that names no riff is handled as before, and a path such as
+`/src/main.rs` is never a riff name. It works in the terminal session, the TUI, the dashboard,
+ACP and `-x` runs.
+
+**Limits:** A riff can add at most 64 KiB to a turn once loaded; a larger one, or one that can't
+be read, stops the turn with nothing saved or sent. Riff text grants no permissions: commands
+and edits still go through the gate and the booth, and `allowed-tools` and `model` in its front
+matter are ignored. Credential-like text in a riff is redacted before it is sent. A front end's
+own commands come first, so a riff named like one of them (such as `help`) can't be run by name
+there. Nothing a riff ships is run by this; running a bundled script is an ordinary command.
+Helpers and sub-agents don't run riffs by name.
+
 ## Selected skills
 
 To find candidate skill paths in the current project without opening their contents, run:

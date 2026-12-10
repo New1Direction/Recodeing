@@ -199,6 +199,12 @@ async fn open(args: AcpArgs, cwd: PathBuf) -> Result<OpenedSession, OpenError> {
         .unwrap_or_else(|| root.clone());
     let mut agent = Agent::new(provider, model, &root, &home).map_err(agent_error)?;
     configure(&mut agent, &args, &loaded, &perms, &root, &home)?;
+    match dirs.clone() {
+        Some(user_dirs) => {
+            agent.enable_riff_commands(user_dirs, loaded.settings().riff_dirs.clone());
+        }
+        None => eprintln!("[acp: riffs cannot be run by name: your user folders are not set]"),
+    }
     let session_id = attach(&mut agent, &args, dirs).await?;
     Ok(OpenedSession {
         agent,

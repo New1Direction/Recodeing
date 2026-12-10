@@ -421,7 +421,8 @@ empty object and lists selected names and descriptions. `load_riff` takes a sele
 optional single-line `arguments` and returns the redacted snapshot. `{baseDir}` and `$ARGUMENTS`
 are expanded with a 64 KiB body limit. The content is untrusted and no bundled program or
 server is started. Both tools have `read_only` effect. See [selected skills](REFERENCE.md#selected-skills)
-for selection, resume and trust limits.
+for selection, resume and trust limits. The person can also run any riff themselves by typing
+`/name`; see [running a riff by name](REFERENCE.md#running-a-riff-by-name).
 
 ### `ask_choice`
 
