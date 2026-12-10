@@ -49,6 +49,11 @@ not. A failed or interrupted started helper stops the parent turn and is not ret
 The filtered copies normally disappear after use, but may remain after interruption. See the
 [reference](REFERENCE.md#read-only-delegated-investigations) for cost and snapshot limits.
 
+With `--delegate-background` as well, `"background": true` starts the helper and returns at once
+with its id; its report is added to the conversation later in the same turn, and the turn cannot
+end before it arrives. `delegate_edit` takes the same field; the batch tools do not. Refused under
+a spend ceiling. See [Background helpers](REFERENCE.md#background-helpers) for the limits.
+
 ### `delegate_investigations`
 
 With the same opt-in, pass one to three `tasks`, each with a unique ASCII `id`, `kind`, and `task`.

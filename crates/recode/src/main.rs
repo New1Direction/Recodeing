@@ -32,6 +32,7 @@ mod config_sync;
 mod context_take;
 mod dashboard;
 mod evaluation;
+mod helper_print;
 mod hidden_input;
 mod imorb;
 mod line;
@@ -146,6 +147,7 @@ fn resolve_pair_from_env(pair: PairPresetArg) -> ((ProviderArg, String), (Provid
     version,
     about = "A small terminal coding assistant",
     args_conflicts_with_subcommands = true,
+    group(ArgGroup::new("helper_flags").args(["delegate_readonly", "delegate_edit"]).multiple(true)),
     group(ArgGroup::new("prompt_source").args(["prompt", "stream_input", "live_input"]).multiple(false))
 )]
 struct Args {
@@ -268,6 +270,10 @@ struct Args {
     /// Also allow two or three editable helpers to propose independent changes in parallel.
     #[arg(long, requires = "delegate_edit")]
     delegate_edit_parallel: bool,
+    /// Let a helper run in the background while the agent keeps working; every report arrives
+    /// before the turn ends.
+    #[arg(long, requires = "helper_flags")]
+    delegate_background: bool,
     /// Allow the agent to search saved conversation text in this project.
     #[arg(long, conflicts_with_all = ["swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
     allow_history_search: bool,
@@ -2920,6 +2926,10 @@ async fn run_cli() -> Result<()> {
             eprintln!("[parallel editable helpers enabled; proposals remain separate]");
         }
     }
+    if args.delegate_background {
+        agent.enable_background_helpers();
+        eprintln!("[background helpers enabled; every report arrives before the turn ends]");
+    }
     let gate_settings = build_gate_settings(
         &settings.gate,
         gate_mode,
@@ -4504,33 +4514,8 @@ async fn run(
                     if active_tool.as_deref() == Some("batch_read") && !output.is_error {
                         print_batch_status(&output.text());
                     }
-                    if active_tool.as_deref() == Some("delegate_investigation") && !output.is_error
-                    {
-                        let kind = output
-                            .data
-                            .get("helper_kind")
-                            .and_then(|value| value.as_str())
-                            .map(terminal_safe)
-                            .unwrap_or_else(|| "unknown".into());
-                        let errors = output
-                            .data
-                            .get("tool_errors")
-                            .and_then(|value| value.as_u64())
-                            .map(|count| count.to_string())
-                            .unwrap_or_else(|| "unknown".into());
-                        let truncated = if output
-                            .data
-                            .get("report_truncated")
-                            .and_then(|value| value.as_bool())
-                            == Some(true)
-                        {
-                            "; report truncated"
-                        } else {
-                            ""
-                        };
-                        eprintln!(
-                            "[read-only {kind} helper finished; tool errors: {errors}{truncated}]"
-                        );
+                    if let Some(tool) = active_tool.as_deref() {
+                        helper_print::print_helper_result(tool, output);
                     }
                     if active_tool.as_deref() == Some("delegate_investigations")
                         && !output.is_error
@@ -4564,9 +4549,6 @@ async fn run(
                             );
                         }
                     }
-                    if active_tool.as_deref() == Some("delegate_edit") && !output.is_error {
-                        print_edit_proposal(&output.text());
-                    }
                     if active_tool.as_deref() == Some("delegate_edits") && !output.is_error {
                         print_edit_batch(&output.text());
                     }
@@ -4599,10 +4581,15 @@ async fn run(
                 }
                 Update::Notice(text) => eprintln!("[{}]", terminal_safe(text)),
                 Update::Meter(line) => eprintln!("{}", terminal_safe(line)),
-                Update::HelperReport { id, .. } => eprintln!(
-                    "[background helper {} finished; its report was added to the conversation]",
-                    terminal_safe(id)
-                ),
+                Update::HelperReport { id, tool, output } => {
+                    let ended = if output.is_error {
+                        "ended with an error"
+                    } else {
+                        "finished"
+                    };
+                    eprintln!("[background helper {} {ended}]", terminal_safe(id));
+                    helper_print::print_helper_result(tool, output);
+                }
             },
             can_ask,
             |question| {

@@ -1807,6 +1807,45 @@ deadline. The snapshot is filtered and is not an atomic view of a changing proje
 proof that the source is still unchanged. Reports and diffs are untrusted and may be incomplete;
 their temporary copies can remain after a crash or failed cleanup.
 
+### Background helpers
+
+Add `--delegate-background` alongside `--delegate-readonly` or `--delegate-edit` to let the agent
+start a helper and keep working. `delegate_investigation` and `delegate_edit` then take
+`"background": true`. The call returns at once with the helper's id (`bg1`, `bg2`, and so on,
+counted per turn) and kind, and the helper runs on its own copy as a blocking one would. Batches
+(`delegate_investigations`, `delegate_edits`) always block.
+
+A finished helper's report is added to the conversation at the next of two points: after a batch of
+tool results, or when the model ends its reply. It holds the text the blocking call would have
+returned, headed with the helper's id and task, and it is still untrusted. If the model ends its
+reply while a helper is running, Recodeing shows `waiting for background helper bg1`, waits for it,
+adds the report and asks the model again. A turn ends normally only when every helper has finished
+and every report has reached the model.
+
+A helper that fails stops the turn at the next of those points, as a failed blocking helper does,
+and is not retried. Cancelling the turn, an error or the request limit stops every helper still
+running, waits for it to remove its copy, and saves a note naming the helper and why it stopped;
+a helper that had already finished has its report saved instead. When a question closes the turn,
+Recodeing waits for running helpers, saves their reports and ends without asking the model again.
+
+The terminal prints `[background helper bg1 (code) started]` when the call returns, then
+`[background helper bg1 finished]` and the line or diff a blocking helper prints when the report
+arrives. The TUI shows the report as a row of its own. Line out writes a `helper_report` line; see
+[`recode-line@v1`](../spec/recode-line-v1.md#helper_report). A saved conversation keeps each report
+as a message of kind `helper_report`.
+
+**Limits.** A helper never outlives its turn; none reports in a later turn. Under a spend ceiling a
+background call is refused with `background_unmetered`, and helpers can still run blocking. Up to
+three helpers run per turn, background or not, and they share the model request limit with the
+main agent, so a busy helper can use requests the main agent wanted. A report can arrive several
+steps after its helper started, when the agent may have done the same work; the started result
+asks it not to. Waiting at the end of a reply listens for helpers and cancellation, not for new
+messages: a message typed meanwhile is delivered at the next point. If the process dies while a
+helper runs, the helper is lost, its copy may remain, and a resumed conversation shows that it
+started but has no report. An older Recodeing cannot open a conversation that holds a helper
+report. The app does not pass the flag. Not measured yet: the flag stays off by default until a
+paired eval run shows whether it helps.
+
 ## Spend ceiling
 
 To stop a take once it has cost a set amount, put a ceiling in `settings.json`:

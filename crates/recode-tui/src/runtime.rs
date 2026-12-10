@@ -47,6 +47,8 @@ enum AgentMsg {
     Bounced(Option<u64>, Option<u64>),
     Notice(String),
     Meter(String),
+    /// A background helper's report: its id, the tool that started it, and its output.
+    HelperReport(String, String, ToolOutput),
 }
 
 enum ActiveQuestion {
@@ -132,6 +134,7 @@ fn apply_agent_msg(state: &mut AppState, msg: AgentMsg) {
         AgentMsg::Bounced(before, after) => state.on_bounced(before, after),
         AgentMsg::Notice(text) => state.push_notice(&text, false),
         AgentMsg::Meter(line) => state.push_meter(&line),
+        AgentMsg::HelperReport(id, tool, output) => state.on_helper_report(&id, &tool, &output),
     }
 }
 
@@ -581,6 +584,13 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
                             }
                             Update::Meter(line) => {
                                 let _ = msg_tx_update.send(AgentMsg::Meter(line.to_owned()));
+                            }
+                            Update::HelperReport { id, tool, output } => {
+                                let _ = msg_tx_update.send(AgentMsg::HelperReport(
+                                    id.to_owned(),
+                                    tool.to_owned(),
+                                    output.clone(),
+                                ));
                             }
                             _ => {}
                         },

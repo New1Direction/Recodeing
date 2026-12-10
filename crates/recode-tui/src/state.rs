@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 
 const MAX_DIFF_LINES: usize = 200;
 
+mod helper_report;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolStatus {
     Running,
