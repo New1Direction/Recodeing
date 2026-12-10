@@ -12,9 +12,11 @@ Run: python3 -I -m unittest discover -s eval -p 'test_*.py'
 from __future__ import annotations
 
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 EVAL_DIR = Path(__file__).resolve().parent
 ROOT_DIR = EVAL_DIR.parent
@@ -47,8 +49,11 @@ class CargoEnvCase(FakeCliTestCase):
 
     def check_the_agent_gets_only_the_trial_target_folder(self) -> None:
         (self.workdir.parent / "cargo-target").mkdir()
+        # The caller's own cargo settings pass through untouched; the runner adds none. CI sets some.
+        outside = {name: value for name, value in os.environ.items() if name not in SETTINGS}
 
-        seen = self.seen()
+        with mock.patch.dict(os.environ, outside, clear=True):
+            seen = self.seen()
 
         expected = {name: None for name in SETTINGS} | {"CARGO_TARGET_DIR": str(self.workdir.parent / "cargo-target")}
         self.assertEqual(seen, expected)
