@@ -166,6 +166,23 @@ def _detect_limit(text: str) -> str | None:
     return None
 
 
+def stream_log_path(
+    streams_dir: Path | None, cfg: ConfigSpec, model_alias: str, task: TaskSpec, run_idx: int
+) -> Path | None:
+    """Where a trial's raw event stream is kept, or None when streams are not kept."""
+    if streams_dir is None:
+        return None
+    return streams_dir / f"{cfg.name}__{model_alias}__{task.id}__r{run_idx}.jsonl"
+
+
+def open_stream_log(path: Path | None) -> IO[str] | None:
+    """Open a trial's stream file for writing, replacing an earlier attempt's; None keeps none."""
+    if path is None:
+        return None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path.open("w", encoding="utf-8")
+
+
 def _run_recode_trial(
     cfg: ConfigSpec,
     model_alias: str,
@@ -173,6 +190,7 @@ def _run_recode_trial(
     workdir: Path,
     max_requests: int,
     timeout_s: int,
+    stream_log: Path | None = None,
 ) -> dict:
     model_id = MODEL_MAP[model_alias]["recode"]
     cmd = [
@@ -232,9 +250,14 @@ def _run_recode_trial(
     pending_calls: dict[str, dict] = {}
     mutated = 0
 
+    sink: IO[str] | None = None
     try:
+        # Opened once the process runs, so a failure here still reaches the cleanup below.
+        sink = open_stream_log(stream_log)
         assert proc.stdout is not None
         for raw_line in proc.stdout:
+            if sink is not None:
+                sink.write(raw_line if raw_line.endswith("\n") else raw_line + "\n")
             line = raw_line.strip()
             if not line or not line.startswith("{"):
                 continue
@@ -298,6 +321,8 @@ def _run_recode_trial(
                     metrics["runner_error"] = str(ev.get("error") or "execution_error")
     finally:
         timer.cancel()
+        if sink is not None:
+            sink.close()
         if proc.poll() is None:
             _kill_proc_tree(proc)
         try:
@@ -332,6 +357,7 @@ def _run_claude_code_trial(
     workdir: Path,
     max_requests: int,
     timeout_s: int,
+    stream_log: Path | None = None,
 ) -> dict:
     model_arg = MODEL_MAP[model_alias]["claude_code"]
     cmd = [
@@ -395,9 +421,14 @@ def _run_claude_code_trial(
     pending_calls: dict[str, dict] = {}
     mutated = 0
 
+    sink: IO[str] | None = None
     try:
+        # Opened once the process runs, so a failure here still reaches the cleanup below.
+        sink = open_stream_log(stream_log)
         assert proc.stdout is not None
         for raw_line in proc.stdout:
+            if sink is not None:
+                sink.write(raw_line if raw_line.endswith("\n") else raw_line + "\n")
             line = raw_line.strip()
             if not line or not line.startswith("{"):
                 continue
@@ -462,6 +493,8 @@ def _run_claude_code_trial(
                     metrics["runner_error"] = err_txt[:400]
     finally:
         timer.cancel()
+        if sink is not None:
+            sink.close()
         if proc.poll() is None:
             _kill_proc_tree(proc)
         try:
@@ -898,15 +931,32 @@ def execute_one_trial(
     repos: dict,
     max_requests: int,
     timeout_s: int,
+    streams_dir: Path | None = None,
 ) -> dict:
     temp_root = Path(tempfile.mkdtemp(prefix=f"v2-{cfg.name}-{task.id}-r{run_idx}-"))
     try:
         workdir = prepare_trial_workdir(task, suite_name, repos, temp_root)
 
         if cfg.kind == "recode":
-            metrics = _run_recode_trial(cfg, model_alias, task, workdir, max_requests, timeout_s)
+            metrics = _run_recode_trial(
+                cfg,
+                model_alias,
+                task,
+                workdir,
+                max_requests,
+                timeout_s,
+                stream_log=stream_log_path(streams_dir, cfg, model_alias, task, run_idx),
+            )
         elif cfg.kind == "claude_code":
-            metrics = _run_claude_code_trial(cfg, model_alias, task, workdir, max_requests, timeout_s)
+            metrics = _run_claude_code_trial(
+                cfg,
+                model_alias,
+                task,
+                workdir,
+                max_requests,
+                timeout_s,
+                stream_log=stream_log_path(streams_dir, cfg, model_alias, task, run_idx),
+            )
         else:
             metrics = _run_codex_cli_trial(cfg, model_alias, task, workdir, max_requests, timeout_s)
 
@@ -1023,6 +1073,11 @@ def main() -> int:
     parser.add_argument("--max-requests", type=int, default=60)
     parser.add_argument("--timeout", type=int, default=360)
     parser.add_argument("--concurrency", type=int, default=2)
+    parser.add_argument(
+        "--streams-dir",
+        default="",
+        help="Keep each Recodeing and Claude Code trial's raw event stream here, one file a trial",
+    )
     parser.add_argument("--seed", type=int, default=20261201)
     parser.add_argument("--no-interleave", action="store_true")
     args = parser.parse_args()
@@ -1095,6 +1150,7 @@ def main() -> int:
                     repos,
                     args.max_requests,
                     args.timeout,
+                    Path(args.streams_dir) if args.streams_dir else None,
                 )
             except Exception as exc:
                 rec = {
