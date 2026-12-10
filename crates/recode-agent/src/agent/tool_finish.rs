@@ -211,12 +211,18 @@ impl Agent {
                         "the turn was interrupted before the tool ran".into(),
                     ));
                 }
-                let missing = self.first_unread_edit_path(&prepared);
-                if let Some(unread) = missing {
-                    let rel = unread.strip_prefix(&self.root).unwrap_or(&unread);
+                let unread = self.unread_edit_paths(&prepared);
+                if !unread.is_empty() {
+                    let names: Vec<String> = unread
+                        .iter()
+                        .map(|path| {
+                            let rel = path.strip_prefix(&self.root).unwrap_or(path);
+                            format!("`{}`", rel.display())
+                        })
+                        .collect();
                     return Ok(BuiltinPrepared::Finish(ToolOutput::error(format!(
-                        "Read `{}` with read_file before editing or overwriting an existing file.",
-                        rel.display()
+                        "Read {} with read_file before editing or overwriting an existing file, then send the same call again; nothing was written.",
+                        names.join(", ")
                     ))));
                 }
                 let root = self.root.clone();
@@ -347,18 +353,19 @@ impl Agent {
         }
     }
 
-    fn first_unread_edit_path(&self, prepared: &recode_tools::PreparedCall) -> Option<PathBuf> {
+    /// Every existing file this call would edit that the model has not read, in call order.
+    /// When the read list cannot be checked, every such file counts as unread.
+    fn unread_edit_paths(&self, prepared: &recode_tools::PreparedCall) -> Vec<PathBuf> {
         let required = prepared.requires_prior_read_paths();
-        if required.is_empty() {
-            return None;
-        }
-        let guard = self.read_files.lock().ok()?;
-        for path in required {
-            let normal = recode_gate::paths::normalize(&path, &self.root);
-            if !guard.contains(&normal.lexical) {
-                return Some(path);
-            }
-        }
-        None
+        let Ok(guard) = self.read_files.lock() else {
+            return required;
+        };
+        required
+            .into_iter()
+            .filter(|path| {
+                let normal = recode_gate::paths::normalize(path, &self.root);
+                !guard.contains(&normal.lexical)
+            })
+            .collect()
     }
 }

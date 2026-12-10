@@ -87,6 +87,7 @@ class EditFailureTests(unittest.TestCase):
             ("a patch target changed externally since read_file; re-read the file", "stale_file"),
             ("direct patch apply requires prior read_file hash for each updated file", "not_read_first"),
             ("read a.rs with read_file before patching it directly, or run patch(dry_run=true)", "not_read_first"),
+            ('read "a.rs", "c.rs" with read_file before patching, then send the same patch again; nothing was written', "not_read_first"),
             ("direct patch apply (without review_id) only supports up to 2 non-delete file edits", "direct_patch_file_cap"),
         ):
             with self.subTest(text=text):

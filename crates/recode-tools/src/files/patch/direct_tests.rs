@@ -75,3 +75,32 @@ fn a_direct_patch_of_many_files_still_needs_every_file_read() {
         );
     }
 }
+
+#[test]
+fn a_direct_patch_names_every_unread_file_and_how_to_recover() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    for name in ["a.rs", "b.rs", "c.rs"] {
+        fs::write(root.join(name), "fn v() -> i32 { 1 }\n").unwrap();
+    }
+    let hashes = read_hashes(&root, &["b.rs"]);
+    let edits: Vec<Value> = ["a.rs", "b.rs", "c.rs"]
+        .iter()
+        .map(|name| json!({"path": name, "old_text": "1", "new_text": "2"}))
+        .collect();
+
+    let error = prepare_with_direct(
+        &json!({"dry_run": false, "edits": edits}),
+        &root,
+        Some(&hashes),
+    )
+    .err()
+    .unwrap();
+
+    assert!(error.contains("\"a.rs\", \"c.rs\""), "{error}");
+    assert!(!error.contains("b.rs"), "{error}");
+    assert!(error.contains("nothing was written"), "{error}");
+    assert!(error.contains("send the same patch again"), "{error}");
+    // The agent refuses a preview of an unread file too, so the error must not offer one.
+    assert!(!error.contains("dry_run=true"), "{error}");
+}

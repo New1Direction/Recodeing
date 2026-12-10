@@ -404,6 +404,7 @@ pub(super) fn prepare_with_direct(
                 .to_owned()
         })?;
         let mut expected = BTreeMap::new();
+        let mut unread = Vec::new();
         for edit in &edits {
             let label = safe_label(&edit.relative)?;
             match &edit.kind {
@@ -415,13 +416,13 @@ pub(super) fn prepare_with_direct(
                         .get(&edit.path)
                         .or_else(|| hashes.get(&edit.relative))
                         .or_else(|| hashes.get(&root.join(&edit.relative)))
-                        .copied()
-                        .ok_or_else(|| {
-                            format!(
-                                "read {label} with read_file before patching it directly, or run patch(dry_run=true) to review the edit first"
-                            )
-                        })?;
-                    expected.insert(label, Some(hash));
+                        .copied();
+                    match hash {
+                        Some(hash) => {
+                            expected.insert(label, Some(hash));
+                        }
+                        None => unread.push(label),
+                    }
                 }
                 EditKind::Delete => {
                     return Err(
@@ -429,6 +430,14 @@ pub(super) fn prepare_with_direct(
                     );
                 }
             }
+        }
+        // Every unread file at once, so one round of reads is enough. A preview is not offered:
+        // the agent refuses one of an unread file too.
+        if !unread.is_empty() {
+            return Err(format!(
+                "read {} with read_file before patching, then send the same patch again; nothing was written",
+                unread.join(", ")
+            ));
         }
         Some(expected)
     } else {
