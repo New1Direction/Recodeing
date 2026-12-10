@@ -443,11 +443,11 @@ impl Agent {
             tools.push(batch_read::spec());
         }
         if self.delegate_dirs.is_some() && matches!(self.profile, AgentProfile::Normal) {
-            tools.push(delegate::spec());
+            tools.push(self.offered_helper(delegate::spec()));
             tools.push(delegate::batch_spec());
         }
         if self.edit_delegate_dirs.is_some() && matches!(self.profile, AgentProfile::Normal) {
-            tools.push(delegate::edit_spec());
+            tools.push(self.offered_helper(delegate::edit_spec()));
             if self.parallel_edit_delegation {
                 tools.push(delegate::edit_batch_spec());
             }

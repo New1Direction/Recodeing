@@ -76,6 +76,8 @@ impl Agent {
             delegate_dirs: None,
             edit_delegate_dirs: None,
             parallel_edit_delegation: false,
+            background_helpers: false,
+            background: std::sync::Mutex::default(),
             delegate_backend: None,
             needle: None,
             request_effort: None,
@@ -112,6 +114,13 @@ impl Agent {
     /// A shared request budget is required. No helper change is applied to the source project.
     pub fn enable_edit_delegation(&mut self, dirs: Dirs) {
         self.edit_delegate_dirs = Some(dirs);
+    }
+
+    /// Offer `background` on `delegate_investigation` and `delegate_edit`: the helper runs while
+    /// the agent keeps working, and its report is delivered before the turn ends. Refused under a
+    /// spend ceiling.
+    pub fn enable_background_helpers(&mut self) {
+        self.background_helpers = true;
     }
 
     /// Also allow batches of two or three isolated editable helper proposals.

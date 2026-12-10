@@ -22,6 +22,8 @@ use tokio::sync::mpsc;
 
 mod helper_run;
 
+pub(crate) use helper_run::HelperRun;
+
 const MAX_HELPERS_PER_TURN: usize = 3;
 const MAX_TASK_BYTES: usize = 4096;
 const MAX_REPORT_BYTES: usize = 16 * 1024;
@@ -40,6 +42,8 @@ pub(crate) const MAX_EDIT_BATCH_OVERLAPS: usize = 64;
 struct Input {
     kind: Kind,
     task: String,
+    #[serde(default)]
+    background: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -60,6 +64,8 @@ struct BatchTask {
 #[serde(deny_unknown_fields)]
 struct EditInput {
     task: String,
+    #[serde(default)]
+    background: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -566,6 +572,7 @@ impl Agent {
             .prepare_edit(call, spec, interaction, ask, cancel)
             .await?
         {
+            Ok(run) if run.background => self.start_background(call, run),
             Ok(run) => run.run().await,
             Err(output) => Ok(output),
         }
@@ -822,6 +829,7 @@ impl Agent {
             .prepare_investigation(call, spec, interaction, ask, cancel)
             .await?
         {
+            Ok(run) if run.background => self.start_background(call, run),
             Ok(run) => run.run().await,
             Err(output) => Ok(output),
         }

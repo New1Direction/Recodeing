@@ -27,6 +27,8 @@ impl HelperKit {
 pub(crate) struct HelperRun {
     ready: Ready,
     job: Job,
+    /// The model asked for this helper to run in the background.
+    pub(crate) background: bool,
 }
 
 struct Ready {
@@ -44,12 +46,37 @@ enum Job {
 }
 
 impl HelperRun {
+    /// This run with a cancel token of its own, a child of the turn's, so it can be stopped alone.
+    pub(crate) fn detach(mut self) -> (HelperRun, CancellationToken) {
+        let token = self
+            .ready
+            .cancel
+            .as_ref()
+            .map(CancellationToken::child_token)
+            .unwrap_or_default();
+        self.ready.cancel = Some(token.clone());
+        (self, token)
+    }
+
+    /// `code`, `tests` or `review` for an investigation; `edit` for an editable helper.
+    pub(crate) fn kind_name(&self) -> &'static str {
+        match &self.job {
+            Job::Investigation { kind, .. } => kind.name(),
+            Job::Edit(_) => "edit",
+        }
+    }
+
+    /// The cleaned task the helper was given.
+    pub(crate) fn task(&self) -> &str {
+        &self.ready.task
+    }
+
     /// Run the helper to its tool result, the same result the blocking call returns. The copy is
     /// removed before this returns, whatever the outcome.
     pub(crate) fn run(
         self,
     ) -> impl Future<Output = Result<ToolOutput, AgentError>> + Send + 'static {
-        let HelperRun { ready, job } = self;
+        let HelperRun { ready, job, .. } = self;
         async move {
             match job {
                 Job::Investigation { copy, kind } => ready.investigation(&copy, kind).await,
@@ -202,6 +229,12 @@ impl Agent {
                 "helper task must be nonblank and at most 4096 UTF-8 bytes; no helper ran",
             )));
         }
+        let background = match self
+            .background_requested(input.background, "invalid helper request; no helper ran")?
+        {
+            Ok(background) => background,
+            Err(output) => return Ok(Err(output)),
+        };
         let task = clean_text(&input.task)?;
         let prepared = match self
             .prepare_helpers(
@@ -236,7 +269,11 @@ impl Agent {
             copy,
             kind: input.kind,
         };
-        Ok(Ok(HelperRun { ready, job }))
+        Ok(Ok(HelperRun {
+            ready,
+            job,
+            background,
+        }))
     }
 
     /// As [`Agent::prepare_investigation`], for one editable helper.
@@ -261,6 +298,13 @@ impl Agent {
                 "helper task must be nonblank and at most 4096 UTF-8 bytes; no helper ran",
             )));
         }
+        let background = match self.background_requested(
+            input.background,
+            "invalid editable helper request; no helper ran",
+        )? {
+            Ok(background) => background,
+            Err(output) => return Ok(Err(output)),
+        };
         let task = clean_text(&input.task)?;
         let prepared = match self
             .prepare_helpers(
@@ -300,6 +344,7 @@ impl Agent {
         Ok(Ok(HelperRun {
             ready,
             job: Job::Edit(snapshot),
+            background,
         }))
     }
 }

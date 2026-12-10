@@ -12,6 +12,7 @@
 mod approval;
 pub use approval::{MAX_APPROVAL_REVIEW_BYTES, valid_approval_answer};
 mod ask_choice;
+mod background;
 pub use ask_choice::valid_choice_answer;
 mod batch_read;
 pub mod budget;
@@ -372,6 +373,10 @@ pub struct Agent {
     delegate_dirs: Option<Dirs>,
     edit_delegate_dirs: Option<Dirs>,
     parallel_edit_delegation: bool,
+    /// Whether the single helper tools offer `background`.
+    background_helpers: bool,
+    /// This turn's background helpers. Never locked across an await.
+    background: std::sync::Mutex<background::Background>,
     delegate_backend: Option<(Arc<dyn Provider>, String)>,
     /// The model helpers use when `delegate_backend` is not set. See [`Needle`].
     needle: Option<Needle>,
