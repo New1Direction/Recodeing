@@ -25,6 +25,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
+from eval.replay_script import write_replay_script
 from eval.run_eval import EDIT_TOOLS, TRUNCATION_MARKERS, copy_repo, permission_args
 from eval.tasks import TASKS, TaskSpec, trial_cargo_env, write_trial_cargo_config
 from eval.tasks_hard import TASKS_HARD
@@ -77,6 +78,7 @@ class ConfigSpec:
     kind: str  # "recode" | "claude_code" | "codex_cli"
     target: str  # binary path or CLI executable
     extra_args: tuple[str, ...] = ()  # recode flags for this arm only, from --config-args
+    replay_stream: str | None = None  # a saved trial stream the mock replays in place of a model
 
 
 def parse_config_spec(spec: str) -> ConfigSpec:
@@ -117,15 +119,18 @@ def apply_config_args(configs: list[ConfigSpec], specs: list[str]) -> list[Confi
     ]
 
 
-def recode_command(cfg: ConfigSpec, model_id: str, max_requests: int, prompt: str) -> list[str]:
-    """The command line for one recode trial, with the arm's own flags before the prompt."""
+def recode_command(
+    cfg: ConfigSpec, model_id: str, max_requests: int, prompt: str, mock_script: Path | None = None
+) -> list[str]:
+    """The command line for one recode trial, with the arm's own flags before the prompt.
+
+    With `mock_script` the trial replays that script instead of asking a model.
+    """
     extra = list(cfg.extra_args)
+    source = ["--mock", str(mock_script)] if mock_script else ["--provider", "claude-agent", "--model", model_id]
     return [
         cfg.target,
-        "--provider",
-        "claude-agent",
-        "--model",
-        model_id,
+        *source,
         "--no-save",
         "--stream-json",
         "--max-requests",
@@ -251,7 +256,8 @@ def _run_recode_trial(
     stream_log: Path | None = None,
 ) -> dict:
     model_id = MODEL_MAP[model_alias]["recode"]
-    cmd = recode_command(cfg, model_id, max_requests, task.prompt)
+    mock_script = write_replay_script(Path(cfg.replay_stream), workdir) if cfg.replay_stream else None
+    cmd = recode_command(cfg, model_id, max_requests, task.prompt, mock_script)
     env = trial_cargo_env(os.environ, workdir)
     for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):
         env.pop(k, None)
