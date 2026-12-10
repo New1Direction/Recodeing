@@ -1,0 +1,149 @@
+//! Messages added to a running turn: steering, the unplugged meter and the history append.
+
+use crate::*;
+
+impl Agent {
+    pub(crate) async fn append_steering(
+        &mut self,
+        next: &mut impl FnMut() -> Option<Vec<Block>>,
+        on_update: &mut impl FnMut(Update<'_>),
+        on_observation: &mut impl FnMut(TurnObservation<'_>),
+        cancel: &CancellationToken,
+    ) -> Result<usize, AgentError> {
+        let mut delivered = 0usize;
+        let mut bytes = 0usize;
+        while delivered < MAX_STEERING_MESSAGES {
+            if cancel.is_cancelled() {
+                return Err(AgentError::Stop(
+                    "the turn was interrupted before steering was delivered".into(),
+                ));
+            }
+            let Some(blocks) = next() else { break };
+            let block_bytes: usize = blocks
+                .iter()
+                .map(|b| match b {
+                    Block::Text { text } => text.len(),
+                    Block::Image { source } => match source {
+                        recode_core::ImageSource::Base64 { data, .. } => data.len(),
+                        recode_core::ImageSource::Url { url } => url.len(),
+                    },
+                    Block::Document { data, .. } => data.len(),
+                    _ => 0,
+                })
+                .sum();
+            bytes = bytes
+                .checked_add(block_bytes)
+                .ok_or_else(|| AgentError::Stop("steering input exceeds its byte limit".into()))?;
+            let has_content = blocks.iter().any(|b| match b {
+                Block::Text { text } => !text.trim().is_empty(),
+                Block::Image { .. } | Block::Document { .. } => true,
+                _ => false,
+            });
+            if !has_content || bytes > MAX_STEERING_BYTES {
+                return Err(AgentError::Stop(
+                    "steering input is empty or exceeds its byte limit".into(),
+                ));
+            }
+            let (blocks, mention_paths) = if matches!(self.profile, AgentProfile::Normal) {
+                let expanded = mentions::expand_prompt_mentions(
+                    self.root.clone(),
+                    self.guarded.clone(),
+                    blocks,
+                )
+                .await?;
+                for notice in &expanded.notices {
+                    on_update(Update::Notice(notice));
+                }
+                (expanded.blocks, expanded.read_paths)
+            } else {
+                (blocks, Vec::new())
+            };
+            let (cleaned, redacted_any) = clean_user_blocks(blocks)?;
+            if redacted_any {
+                on_update(Update::Notice(
+                    "credential-like text was redacted before sending or saving",
+                ));
+            }
+            let mut message = Message::user_blocks(cleaned);
+            message.meta.kind = recode_core::MessageKind::PunchIn;
+            self.append_message(&message).await?;
+            on_observation(TurnObservation::SteeringMessage(&message));
+            self.messages.push(message);
+            self.record_read_paths(mention_paths.iter().cloned());
+            self.activate_nested_guidance(&mention_paths).await?;
+            delivered += 1;
+        }
+        Ok(delivered)
+    }
+
+    /// What the meter shows besides its own counts.
+    pub(crate) fn meter_view(&self, step: usize) -> unplugged::MeterView {
+        let (spent, ceiling) = match &self.budget {
+            Some(budget) => (
+                budget.usage().ok().map(|usage| usage.spent_micro_usd),
+                budget.spend_ceiling().ok().flatten(),
+            ),
+            None => (None, None),
+        };
+        unplugged::MeterView {
+            step,
+            window: self
+                .provider
+                .caps(&self.model)
+                .context_window
+                .filter(|window| *window > 0),
+            spent_micro_usd: spent,
+            ceiling_micro_usd: ceiling,
+            long_prompt_above: recode_llm::caps::lookup(&self.model)
+                .and_then(|info| info.long_prompt)
+                .map(|(threshold, _)| threshold),
+        }
+    }
+
+    /// Make `view` the whole context, after a comp marker that says why. Stored as copies with new
+    /// ids behind a bounce point, so nothing already stored changes (rule 8).
+    pub(crate) async fn reframe_unplugged(
+        &mut self,
+        note: &str,
+        view: Vec<Message>,
+    ) -> Result<(), AgentError> {
+        let marker = unplugged::marker(note);
+        let rest: Vec<Message> = view
+            .into_iter()
+            .filter(|message| !unplugged::is_comp_marker(message))
+            .map(|mut message| {
+                message.id = recode_core::MessageId::new();
+                message
+            })
+            .collect();
+        require_clean(&serde_json::to_value(&marker)?)?;
+        for message in &rest {
+            require_clean(&serde_json::to_value(message)?)?;
+        }
+        if let Some(session) = &self.session {
+            let take = session.take.clone();
+            let (stored_marker, stored_rest) = (marker.clone(), rest.clone());
+            blocking(session.store.clone(), move |db| {
+                db.reframe_context(&take, &stored_marker, &stored_rest)?;
+                Ok(())
+            })
+            .await?;
+        }
+        self.messages = std::iter::once(marker).chain(rest).collect();
+        Ok(())
+    }
+
+    pub(crate) async fn append_message(&self, message: &Message) -> Result<(), AgentError> {
+        require_clean(&serde_json::to_value(message)?)?;
+        if let Some(session) = &self.session {
+            let take = session.take.clone();
+            let message = message.clone();
+            blocking(session.store.clone(), move |db| {
+                db.append_message(&take, &message)?;
+                Ok(())
+            })
+            .await?;
+        }
+        Ok(())
+    }
+}

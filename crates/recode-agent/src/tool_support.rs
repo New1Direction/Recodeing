@@ -1,0 +1,381 @@
+//! Helpers for running tool calls: parallel reads, the paths a call touched, and outcomes.
+
+use crate::*;
+
+pub(crate) enum BuiltinPrepared {
+    Run(
+        Box<recode_tools::PreparedCall>,
+        recode_tools::ExecutionOptions,
+    ),
+    Finish(ToolOutput),
+}
+
+pub(crate) enum ParallelItem {
+    Ready {
+        call: ToolCall,
+        prepared: Box<recode_tools::PreparedCall>,
+        options: recode_tools::ExecutionOptions,
+    },
+    Immediate {
+        call: ToolCall,
+        output: ToolOutput,
+    },
+}
+
+pub(crate) fn is_parallel_readonly_call(call: &ToolCall, tools: &mcp::Snapshot) -> bool {
+    if tools.external.contains_key(&call.name) {
+        return false;
+    }
+    if call.name == "patch" {
+        return call.input.get("dry_run").and_then(Value::as_bool) != Some(false);
+    }
+    if !matches!(
+        call.name.as_str(),
+        "list_files"
+            | "read_file"
+            | "search_code"
+            | "find_files"
+            | "list_symbols"
+            | "code_graph"
+            | "code_impact"
+    ) {
+        return false;
+    }
+    tools
+        .specs
+        .iter()
+        .find(|spec| spec.name == call.name)
+        .is_some_and(|spec| spec.effect == Effect::ReadOnly)
+}
+
+pub(crate) fn launch_parallel_item(
+    slot_idx: usize,
+    item: ParallelItem,
+    root: &Path,
+    join_set: &mut tokio::task::JoinSet<(usize, ToolCall, ToolOutput, u64)>,
+    on_update: &mut impl FnMut(Update<'_>),
+    on_observation: &mut impl FnMut(TurnObservation<'_>),
+) {
+    match item {
+        ParallelItem::Ready {
+            call,
+            prepared,
+            options,
+        } => {
+            on_update(Update::ToolCall(&call));
+            on_observation(TurnObservation::ToolStarted {
+                call: &call,
+                effect: Effect::ReadOnly,
+            });
+            let root = root.to_path_buf();
+            join_set.spawn_blocking(move || {
+                let started = Instant::now();
+                let output = if options
+                    .cancel
+                    .as_ref()
+                    .is_some_and(CancellationToken::is_cancelled)
+                {
+                    ToolOutput::error("the tool was cancelled before it started")
+                } else {
+                    prepared.run_with(&root, &options)
+                };
+                let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                (slot_idx, call, output, duration_ms)
+            });
+        }
+        ParallelItem::Immediate { call, output } => {
+            on_update(Update::ToolCall(&call));
+            on_observation(TurnObservation::ToolStarted {
+                call: &call,
+                effect: Effect::ReadOnly,
+            });
+            join_set.spawn(async move { (slot_idx, call, output, 0) });
+        }
+    }
+}
+
+pub(crate) fn observed_context_used(usage: &recode_core::Usage) -> Option<u64> {
+    let mut observed = false;
+    let mut total = 0u64;
+    for value in [usage.input, usage.cache_read, usage.cache_write]
+        .into_iter()
+        .flatten()
+    {
+        observed = true;
+        total = total.checked_add(value)?;
+    }
+    observed.then_some(total)
+}
+
+pub(crate) fn filter_safe_charts(
+    charts: &[recode_ext::charts::Chart],
+    root_real: &Path,
+    warnings: &mut Vec<String>,
+) -> Vec<recode_ext::charts::Chart> {
+    charts
+        .iter()
+        .filter_map(|chart| {
+            let Ok(metadata) = std::fs::symlink_metadata(&chart.path) else {
+                warnings.push(format!(
+                    "guidance file skipped because it could not be checked: {}",
+                    chart.path.display()
+                ));
+                return None;
+            };
+            if !metadata.file_type().is_file() {
+                warnings.push(format!(
+                    "guidance file skipped because it is a symlink or not a regular file: {}",
+                    chart.path.display()
+                ));
+                return None;
+            }
+            if matches!(
+                chart.scope,
+                recode_ext::charts::ChartScope::Subdirectory
+                    | recode_ext::charts::ChartScope::Mention
+            ) && !chart
+                .path
+                .canonicalize()
+                .is_ok_and(|real| real.starts_with(root_real))
+            {
+                warnings.push(format!(
+                    "guidance file skipped because it resolves outside the project root: {}",
+                    chart.path.display()
+                ));
+                return None;
+            }
+            Some(chart.clone())
+        })
+        .collect()
+}
+
+fn resolve_tool_path(root: &Path, raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let path = Path::new(trimmed);
+    Some(if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        root.join(path)
+    })
+}
+
+fn push_paths_for_call(call: &ToolCall, root: &Path, out: &mut Vec<PathBuf>) {
+    match call.name.as_str() {
+        "read_file" | "write_file" => {
+            if let Some(raw) = call.input.get("path").and_then(Value::as_str)
+                && let Some(path) = resolve_tool_path(root, raw)
+            {
+                out.push(path);
+            }
+        }
+        "move_file" => {
+            for field in ["from", "to"] {
+                if let Some(raw) = call.input.get(field).and_then(Value::as_str)
+                    && let Some(path) = resolve_tool_path(root, raw)
+                {
+                    out.push(path);
+                }
+            }
+        }
+        "patch" => {
+            if let Some(edits) = call.input.get("edits").and_then(Value::as_array) {
+                for edit in edits {
+                    if let Some(raw) = edit.get("path").and_then(Value::as_str)
+                        && let Some(path) = resolve_tool_path(root, raw)
+                    {
+                        out.push(path);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn push_seen_paths_for_call(call: &ToolCall, root: &Path, out: &mut Vec<PathBuf>) {
+    match call.name.as_str() {
+        "read_file" | "write_file" => {
+            if let Some(raw) = call.input.get("path").and_then(Value::as_str)
+                && let Some(path) = resolve_tool_path(root, raw)
+            {
+                out.push(path);
+            }
+        }
+        "patch" if call.input.get("dry_run").and_then(Value::as_bool) == Some(false) => {
+            if let Some(edits) = call.input.get("edits").and_then(Value::as_array) {
+                for edit in edits {
+                    let op = edit.get("op").and_then(Value::as_str);
+                    let is_create =
+                        op == Some("create") || (op.is_none() && edit.get("content").is_some());
+                    if is_create
+                        && let Some(raw) = edit.get("path").and_then(Value::as_str)
+                        && let Some(path) = resolve_tool_path(root, raw)
+                    {
+                        out.push(path);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn extract_successful_read_paths(messages: &[Message], root: &Path) -> Vec<PathBuf> {
+    let mut calls_by_id: HashMap<String, ToolCall> = HashMap::new();
+    let mut out = Vec::new();
+    for message in messages {
+        for call in message.tool_calls() {
+            calls_by_id.insert(call.id.clone(), call);
+        }
+        for block in &message.blocks {
+            if let Block::ToolResult {
+                call_id,
+                is_error: false,
+                ..
+            } = block
+                && let Some(call) = calls_by_id.get(call_id.as_str())
+            {
+                push_seen_paths_for_call(call, root, &mut out);
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn collect_tool_call_paths(
+    calls: &[ToolCall],
+    results: &[Block],
+    root: &Path,
+) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for (call, block) in calls.iter().zip(results.iter()) {
+        if matches!(
+            block,
+            Block::ToolResult {
+                is_error: false,
+                ..
+            }
+        ) {
+            push_paths_for_call(call, root, &mut out);
+        }
+    }
+    out
+}
+
+pub(crate) fn extract_successful_tool_paths(messages: &[Message], root: &Path) -> Vec<PathBuf> {
+    let mut calls_by_id: HashMap<String, ToolCall> = HashMap::new();
+    let mut out = Vec::new();
+    for message in messages {
+        for call in message.tool_calls() {
+            calls_by_id.insert(call.id.clone(), call);
+        }
+        for block in &message.blocks {
+            if let Block::ToolResult {
+                call_id,
+                is_error: false,
+                ..
+            } = block
+                && let Some(call) = calls_by_id.get(call_id.as_str())
+            {
+                push_paths_for_call(call, root, &mut out);
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn gate_blocked(code: &str, message: &str, by: &str) -> ToolOutput {
+    ToolOutput::error(message).with_data(serde_json::json!({
+        "_recode_gate_denial_v1": {"code": code, "message": message, "by": by}
+    }))
+}
+
+pub(crate) fn context_warning(
+    usage: &recode_core::Usage,
+    window: Option<u64>,
+    saved: bool,
+) -> Option<String> {
+    let window = window.filter(|window| *window > 0)?;
+    let mut observed = false;
+    let mut lower_bound = 0u64;
+    for value in [usage.input, usage.cache_read, usage.cache_write]
+        .into_iter()
+        .flatten()
+    {
+        observed = true;
+        lower_bound = lower_bound.checked_add(value)?;
+    }
+    if !observed || lower_bound < window - window / 10 {
+        return None;
+    }
+    let next = if saved {
+        "After the turn finishes, use `recode compact` to review a summary, then reopen the conversation."
+    } else {
+        "This conversation is not saved; consider starting a new one with a summary."
+    };
+    Some(format!(
+        "the last request used at least {lower_bound} input tokens; this build lists a {window}-token context window. Automatic compaction is not yet available. {next}"
+    ))
+}
+
+pub(crate) fn unknown_tool_outcome(tool: &str, code: Option<&str>) -> AgentError {
+    // Tool names can originate with a model or external server. Only write a valid public name;
+    // never include free-form server error text in this diagnostic.
+    let tool = if recode_core::tool::valid_tool_name(tool) {
+        tool
+    } else {
+        "unknown"
+    };
+    let cause = match code {
+        Some("mcp_protocol_error") => " (mcp_protocol_error: the server reported a protocol error)",
+        Some("mcp_transport_error") => " (mcp_transport_error: the server connection failed)",
+        Some("mcp_timeout") => " (mcp_timeout: the call timed out)",
+        Some("mcp_cancelled") => " (mcp_cancelled: the call was interrupted)",
+        Some("mcp_needs_login") => " (mcp_needs_login: the server needs authentication)",
+        Some("mcp_io") => " (mcp_io: an input or output operation failed)",
+        Some("mcp_unsupported") => " (mcp_unsupported: the response could not be used)",
+        Some("mcp_sensitive_result") => {
+            " (mcp_sensitive_result: the result was withheld because it contained a protected value)"
+        }
+        Some("patch_outcome_unknown") => {
+            " (patch_outcome_unknown: some files may already have changed)"
+        }
+        _ => "",
+    };
+    AgentError::Session(format!(
+        "the tool `{tool}` outcome is unknown{cause}; start a new conversation and review changes"
+    ))
+}
+
+pub(crate) fn require_known_tool_outcome(
+    output: ToolOutput,
+    tool: &str,
+) -> Result<ToolOutput, AgentError> {
+    if output.data.get("outcome_unknown").and_then(Value::as_bool) == Some(true) {
+        return Err(unknown_tool_outcome(
+            tool,
+            output.data.get("error").and_then(Value::as_str),
+        ));
+    }
+    Ok(output)
+}
+
+pub(crate) async fn run_tool_worker(
+    tool: &str,
+    operation: impl FnOnce() -> ToolOutput + Send + 'static,
+) -> Result<ToolOutput, AgentError> {
+    tokio::task::spawn_blocking(operation)
+        .await
+        .map_err(|_| unknown_tool_outcome(tool, None))
+}
+
+pub(crate) fn require_clean(value: &Value) -> Result<(), AgentError> {
+    if recode_tape::redact::scan(value).is_empty() {
+        Ok(())
+    } else {
+        Err(AgentError::Redaction)
+    }
+}

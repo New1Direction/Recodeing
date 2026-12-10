@@ -108,7 +108,7 @@ Across all 30 tasks (`238` tool calls), **0 tasks failed (`30/30 = 100.0%`)**, a
 
 All safety invariants remain strictly enforced and verified by unit/integration tests:
 - **Diff before write (`dry_run` + `review_id`)**: Single `patch` tool requires `dry_run: true` preview before `dry_run: false` apply with matching per-region SHA-256 `review_id`; verified in `patch_files` integration suite (`37/37` tests pass).
-- **Read before edit**: Enforced per session in `crates/recode-agent/src/lib.rs` (`first_unread_edit_path`) for `patch`, `write_file`, and `delete_file` on existing files; verified in `recode-agent` tests.
+- **Read before edit**: Enforced per session in `crates/recode-agent/src/agent/tool_finish.rs` (`first_unread_edit_path`) for `patch`, `write_file`, and `delete_file` on existing files; verified in `recode-agent` tests.
 - **Sandboxed execution (`vm_exec` + native booth)**: Offline-by-default (`network: false`), project copied safely into `/work` skipping `.git`, symlinks, and credential paths; verified in `recode-tools::sandbox::tests` and `recode-tools::vm::tests`.
 - **Symlink / hardlink / credential refusal**: Enforced at `recode-ffi` (`open_regular_beneath`, `FSOPT_NOFOLLOW`, `nlink <= 1`), `patch`, `write_file`, `notes`, `search_subagent`, and `recode-tape::redact`; verified across `file_tools`, `patch_files`, `recode-agent`, and `recode-gate` test suites.
 - **`unsafe` confinement**: `#![deny(unsafe_code)]` preserved across `recode-core`, `recode-tools`, `recode-gate`, `recode-agent`, and `recode`; `clonefile` FFI stays strictly inside `crates/recode-ffi`.

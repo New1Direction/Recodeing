@@ -1,0 +1,364 @@
+//! Finishing a tool call, preparing built-in tools, and the paths a call read or wrote.
+
+use crate::*;
+
+impl Agent {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn finish_tool_call(
+        &self,
+        run: Option<&RunId>,
+        tools: &mcp::Snapshot,
+        call: ToolCall,
+        mut output: ToolOutput,
+        duration_ms: u64,
+        cancel: &CancellationToken,
+        on_update: &mut impl FnMut(Update<'_>),
+        on_observation: &mut impl FnMut(TurnObservation<'_>),
+    ) -> Result<Block, AgentError> {
+        if cancel.is_cancelled() {
+            return Err(AgentError::Stop(
+                "the turn was interrupted; review any changes before continuing".into(),
+            ));
+        }
+        for part in &mut output.parts {
+            if let Part::Text { text } = part {
+                *text = clean_text(text)?;
+            }
+        }
+        if tools.external.contains_key(&call.name) {
+            require_clean(&serde_json::to_value(&output)?)?;
+        }
+        if is_dedicated_workspace_tool(&call.name) {
+            if let Ok(mut guard) = self.last_dedicated_tool_failure.lock() {
+                if output.is_error {
+                    *guard = Some((call.name.clone(), clipped_first_line(&output.text(), 160)));
+                } else {
+                    *guard = None;
+                }
+            }
+        } else if call.name == "execute_command"
+            && let Some((prev_tool, prev_reason)) = self
+                .last_dedicated_tool_failure
+                .lock()
+                .ok()
+                .and_then(|mut guard| guard.take())
+            && let Some(map) = output.data.as_object_mut()
+        {
+            map.insert(
+                "shell_fallback_after".to_string(),
+                serde_json::json!({"tool": prev_tool, "reason": prev_reason}),
+            );
+        }
+        let output_hash = checked_hash(&output.parts)?;
+        if let (Some(session), Some(run)) = (&self.session, run) {
+            let result = ToolResult {
+                is_error: output.is_error,
+                output_hash: Some(output_hash),
+                duration_ms: None,
+            };
+            let run = run.clone();
+            let call_id = call.id.clone();
+            blocking(session.store.clone(), move |db| {
+                db.tool_result(&run, &call_id, &result)?;
+                Ok(())
+            })
+            .await?;
+        }
+        on_observation(TurnObservation::ToolFinished {
+            call: &call,
+            output: &output,
+            duration_ms,
+        });
+        on_update(Update::ToolResult(&output));
+        if call.name == "ask_choice"
+            && output.data.get("answer_required").and_then(Value::as_bool) == Some(true)
+        {
+            return Err(AgentError::Stop(
+                "an answer is required; start a new interactive conversation and review earlier changes"
+                    .into(),
+            ));
+        }
+        if let Some(error) = batch_read::interruption_for_unknown(&call, &output) {
+            return Err(error);
+        }
+        if !output.is_error {
+            let mut seen = Vec::new();
+            push_seen_paths_for_call(&call, &self.root, &mut seen);
+            self.record_read_paths(seen);
+        }
+        Ok(Block::ToolResult {
+            call_id: call.id,
+            is_error: output.is_error,
+            parts: output.parts,
+        })
+    }
+
+    pub(crate) async fn prepare_builtin_tool(
+        &self,
+        call: &ToolCall,
+        spec: &ToolSpec,
+        gate_channels: (bool, Option<&mpsc::Sender<ApprovalRequest>>),
+        ask: &mut impl FnMut(&Question) -> Answer,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<BuiltinPrepared, AgentError> {
+        let (can_ask, approvals) = gate_channels;
+        if !self.profile.allows(&call.name) {
+            return Ok(BuiltinPrepared::Finish(ToolOutput::error(
+                "this tool is not available to this swarm role",
+            )));
+        }
+        if !matches!(self.profile, AgentProfile::Normal)
+            && call
+                .input
+                .get("path")
+                .and_then(Value::as_str)
+                .is_some_and(|path| {
+                    let path = Path::new(path);
+                    let relative = path.strip_prefix(&self.root).unwrap_or(path);
+                    swarm::restricted_path(relative)
+                })
+        {
+            return Ok(BuiltinPrepared::Finish(ToolOutput::error(
+                "this path is not available to swarm roles",
+            )));
+        }
+        let prepared = if call.name == "patch"
+            && matches!(
+                self.gate.mode(),
+                GateMode::Free | GateMode::Workspace | GateMode::Bypass
+            ) {
+            let hashes = self
+                .read_file_hashes
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default();
+            recode_tools::prepare_with_direct_patch(call, &self.root, Some(&hashes))
+        } else {
+            recode_tools::prepare(call, &self.root)
+        };
+        let prepared = match prepared {
+            Ok(prepared) => prepared,
+            Err(error) => return Ok(BuiltinPrepared::Finish(ToolOutput::error(error))),
+        };
+        let facts = prepared.facts();
+        // A tool can report several paths rather than a single `input.path`. Apply the same
+        // swarm restrictions to every prepared read and write before the tool can run.
+        if !matches!(self.profile, AgentProfile::Normal)
+            && facts.reads.iter().chain(&facts.writes).any(|path| {
+                let relative = path.strip_prefix(&self.root).unwrap_or(path);
+                swarm::restricted_path(relative)
+            })
+        {
+            return Ok(BuiltinPrepared::Finish(ToolOutput::error(
+                "this path is not available to swarm roles",
+            )));
+        }
+        if let Some(scope) = &self.swarm_write_scope {
+            for target in &facts.writes {
+                let root = self.root.clone();
+                let scope = scope.clone();
+                let target = target.clone();
+                let checked = tokio::task::spawn_blocking(move || {
+                    swarm::check_write_scope(&root, &scope.source, &scope.baseline, &target)
+                })
+                .await
+                .map_err(|_| {
+                    AgentError::Session("the swarm source check stopped unexpectedly".into())
+                })?;
+                if let Err(message) = checked {
+                    return Ok(BuiltinPrepared::Finish(ToolOutput::error(message)));
+                }
+            }
+        }
+        // The gate protects writes. For this first version, also refuse reads of its known
+        // credential-bearing and protected paths; it is not a general secret scanner.
+        for path in facts.reads.iter().chain(&facts.writes) {
+            let normal = recode_gate::paths::normalize(path, &self.root);
+            if let Some(hit) = self.guarded.check(&normal) {
+                return Ok(BuiltinPrepared::Finish(ToolOutput::error(format!(
+                    "protected path: {} ({})",
+                    hit.path.display(),
+                    hit.category
+                ))));
+            }
+        }
+        let effective_spec;
+        let gate_spec = if call.name == "patch"
+            && call.input.get("dry_run").and_then(Value::as_bool) != Some(false)
+        {
+            let mut cloned = spec.clone();
+            cloned.effect = Effect::ReadOnly;
+            effective_spec = cloned;
+            &effective_spec
+        } else {
+            spec
+        };
+        let outcome = self
+            .gate
+            .check(
+                GateRequest::new(call, gate_spec, &facts)
+                    .cwd(&self.root)
+                    .can_ask(can_ask || approvals.is_some()),
+            )
+            .await;
+        let decision = self
+            .resolve_gate(outcome.decision, call, ask, approvals, cancel)
+            .await;
+        match decision {
+            Decision::Allow => {
+                if cancel.is_some_and(CancellationToken::is_cancelled) {
+                    return Err(AgentError::Stop(
+                        "the turn was interrupted before the tool ran".into(),
+                    ));
+                }
+                let missing = self.first_unread_edit_path(&prepared);
+                if let Some(unread) = missing {
+                    let rel = unread.strip_prefix(&self.root).unwrap_or(&unread);
+                    return Ok(BuiltinPrepared::Finish(ToolOutput::error(format!(
+                        "Read `{}` with read_file before editing or overwriting an existing file.",
+                        rel.display()
+                    ))));
+                }
+                let root = self.root.clone();
+                let mut options = self.execution.clone();
+                if let Some(cancel) = cancel {
+                    options.cancel = Some(cancel.clone());
+                }
+                // Asked for at each command, so a credential store made during the take counts.
+                options.unreadable_paths = self.gate.command_unreadable();
+                let guard = self.guarded.clone();
+                options.read_allowed = Some(Arc::new(move |path| {
+                    guard
+                        .check(&recode_gate::paths::normalize(path, &root))
+                        .is_none()
+                }));
+                Ok(BuiltinPrepared::Run(Box::new(prepared), options))
+            }
+            Decision::Block { code, message, by } => Ok(BuiltinPrepared::Finish(gate_blocked(
+                code.as_str(),
+                &message,
+                &by,
+            ))),
+            Decision::Ask { .. } => Ok(BuiltinPrepared::Finish(ToolOutput::error(
+                "approval is not available in this version",
+            ))),
+            Decision::AllowModified { .. } => Ok(BuiltinPrepared::Finish(ToolOutput::error(
+                "modified tool calls are not supported in this version",
+            ))),
+        }
+    }
+
+    pub(crate) fn handle_find_mcp_tools(&self, call: &ToolCall, specs: &[ToolSpec]) -> ToolOutput {
+        let query = call
+            .input
+            .get("query")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        let mut matched = Vec::new();
+        for spec in specs.iter().filter(|s| s.deferred) {
+            let name_lc = spec.name.to_ascii_lowercase();
+            let desc_lc = spec.description.to_ascii_lowercase();
+            if query.is_empty() || name_lc.contains(&query) || desc_lc.contains(&query) {
+                matched.push(spec.clone());
+                if matched.len() >= 16 {
+                    break;
+                }
+            }
+        }
+        if let Ok(mut hydrated) = self.hydrated_mcp_tools.lock() {
+            for spec in &matched {
+                hydrated.insert(spec.name.clone());
+            }
+        }
+        if matched.is_empty() {
+            return ToolOutput::ok("No deferred MCP tools matched the query.");
+        }
+        let payload: Vec<Value> = matched
+            .iter()
+            .map(|spec| {
+                serde_json::json!({
+                    "name": spec.name,
+                    "description": spec.description,
+                    "input_schema": spec.input_schema,
+                })
+            })
+            .collect();
+        ToolOutput::ok(format!(
+            "Activated {} deferred MCP tool(s) for subsequent steps:\n{}",
+            matched.len(),
+            serde_json::to_string_pretty(&payload).unwrap_or_default()
+        ))
+    }
+
+    pub(crate) fn record_read_paths(&self, paths: impl IntoIterator<Item = PathBuf>) {
+        let entries: Vec<(PathBuf, Option<[u8; 32]>)> = paths
+            .into_iter()
+            .map(|path| {
+                let normal = recode_gate::paths::normalize(&path, &self.root);
+                let hash = recode_tools::hash_file_for_patch(&self.root, &path);
+                (normal.lexical, hash)
+            })
+            .collect();
+        if let Ok(mut guard) = self.read_files.lock() {
+            for (lexical, _) in &entries {
+                guard.insert(lexical.clone());
+            }
+        }
+        if let Ok(mut hash_guard) = self.read_file_hashes.lock() {
+            for (lexical, hash) in entries {
+                if let Some(hash) = hash {
+                    hash_guard.insert(lexical, hash);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn refresh_post_write_paths(&self, writes: &[PathBuf]) {
+        let updates: Vec<(PathBuf, Option<[u8; 32]>)> = writes
+            .iter()
+            .map(|path| {
+                let normal = recode_gate::paths::normalize(path, &self.root);
+                let hash = recode_tools::hash_file_for_patch(&self.root, path);
+                (normal.lexical, hash)
+            })
+            .collect();
+        if let Ok(mut read_guard) = self.read_files.lock() {
+            for (lexical, hash) in &updates {
+                if hash.is_some() {
+                    read_guard.insert(lexical.clone());
+                } else {
+                    read_guard.remove(lexical);
+                }
+            }
+        }
+        if let Ok(mut hash_guard) = self.read_file_hashes.lock() {
+            for (lexical, hash) in updates {
+                match hash {
+                    Some(digest) => {
+                        hash_guard.insert(lexical, digest);
+                    }
+                    None => {
+                        hash_guard.remove(&lexical);
+                    }
+                }
+            }
+        }
+    }
+
+    fn first_unread_edit_path(&self, prepared: &recode_tools::PreparedCall) -> Option<PathBuf> {
+        let required = prepared.requires_prior_read_paths();
+        if required.is_empty() {
+            return None;
+        }
+        let guard = self.read_files.lock().ok()?;
+        for path in required {
+            let normal = recode_gate::paths::normalize(&path, &self.root);
+            if !guard.contains(&normal.lexical) {
+                return Some(path);
+            }
+        }
+        None
+    }
+}
