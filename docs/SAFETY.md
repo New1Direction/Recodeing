@@ -83,6 +83,7 @@ by itself run anything it ships or send your credentials anywhere it chooses:
 | What the project ships | What happens |
 | --- | --- |
 | `routing.connections` in `.recode/settings.json` (a model address, key variable or extra headers) | Ignored, with a notice. Only your own settings file and the command line decide where a key is sent. |
+| `pedals` in `.recode/settings.json` (programs that see and can change every tool call) | Ignored, with a notice, even once you trust the file. Pedals load only from your own settings, never from a folder the model can write. |
 | `ui.verify_command`, `ui.external_cli_worker`, escalation model settings | Ignored, with a notice. |
 | `gate.mode` or `booth.mode` in `.recode/settings.json` | Ignored, with a notice, even when stricter and even after you trust the file. Only your own settings file or a flag chooses the permission mode and the booth. |
 | `.recode/automations.json` with a command | Listed as not approved and never scheduled until you run it once from the dashboard. |
@@ -93,7 +94,7 @@ by itself run anything it ships or send your credentials anywhere it chooses:
 | `.recode`, or a file in it, as a symbolic link | The dashboard refuses to write through it. |
 | `gate.hooks` in `.recode/settings.json` (shell commands run on your computer, outside the booth) | Not run until you trust that exact file. A notice says how many were held back. |
 | `gate.rules` | A `reject` rule applies at once, ahead of yours, without the project's message. An `ask` rule applies after yours. An `allow` or `delegate` rule waits for trust. |
-| Settings that run or load a program, send data or a key elsewhere, widen the booth, change the models on offer or your keys, or raise spending (`pedals`, `players`, `booth.writable`, `booth.env_allow`, `web.search_url`, `ui.custom_models`, `ui.keymap`; the full list is in the [reference](REFERENCE.md#trust-a-projects-settings-file)) | Your own value is used until you trust the file, with a notice. |
+| Settings that run or load a program, send data or a key elsewhere, widen the booth, change the models on offer or your keys, or raise spending (`players`, `booth.writable`, `booth.env_allow`, `web.search_url`, `ui.custom_models`, `ui.keymap`; the full list is in the [reference](REFERENCE.md#trust-a-projects-settings-file)) | Your own value is used until you trust the file, with a notice. |
 | Safety switches and limits (`gate.deny_secret_reads`, `booth.network`, `limits.*` and others) | A project can make them stricter or lower: `deny` over `allow` for `booth.network`, a lower `limits.max_steps`. A looser or higher value, or a `null` that would remove yours, is held back until you trust the file. |
 | `mcp.servers` | Never part of the settings a run acts on. A project server starts only through project MCP trust and its own approval. |
 | `gate.guarded_files`, `tools.disable` | Added to yours. |

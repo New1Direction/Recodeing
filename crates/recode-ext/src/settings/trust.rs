@@ -68,8 +68,7 @@ pub enum ProjectSettingsTrust {
 /// - `ui.custom_models`, `ui.keymap`: models offered in the dashboard, and what a key press does;
 /// - `gain`, `routing.channels`, `routing.needle`, `anthropic.thinking`: which models are used
 ///   and how much they think;
-/// - `players`, `riff_dirs`, `rack_dirs`, `pedals`: agent instructions, skill folders, tool
-///   programs and pedal programs.
+/// - `players`, `riff_dirs`, `rack_dirs`: agent instructions, skill folders and tool programs.
 pub const TRUSTED_PROJECT_SETTINGS: &[&[&str]] = &[
     &["gate", "hooks"],
     &["gate", "unguarded_files"],
@@ -92,7 +91,6 @@ pub const TRUSTED_PROJECT_SETTINGS: &[&[&str]] = &[
     &["players"],
     &["riff_dirs"],
     &["rack_dirs"],
-    &["pedals"],
 ];
 
 /// Which way a value may move without trust.

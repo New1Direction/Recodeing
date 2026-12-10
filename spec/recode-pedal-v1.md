@@ -14,11 +14,14 @@ Pedals run with your user's full permissions. Only install pedals you trust.
 
 | Source | How it is found |
 | --- | --- |
-| Settings | `pedals.<name>.command` (program and arguments), optional `env`, `disabled` |
-| Project | an executable file or a directory with an executable `pedal` in `<project>/.recode/pedals/` |
-| User | the same in `~/.config/recode/pedals/` |
+| Settings | `pedals.<name>.command` (program and arguments), optional `env`, `disabled`, in your own settings file |
+| User | an executable file or a directory with an executable `pedal` in `~/.config/recode/pedals/` |
 
-Same name: settings win, then project, then user. The pedal's name is its settings key, or its
+Pedals load only from outside the project, never from a folder the model can write. A project's
+`.recode/settings.json` cannot declare pedals, even once you trust it: its `pedals` key is
+ignored with a notice, and `<project>/.recode/pedals/` is never read.
+
+Same name: settings win over the folder. The pedal's name is its settings key, or its
 file or directory name without extension. Names match `^[a-z0-9][a-z0-9-]{0,31}$`.
 
 ## Lifecycle
@@ -159,6 +162,8 @@ A pedal fails when it misses a deadline, exits, or sends something that is not v
 
 ## Limits
 
+- Recodeing does not start pedals yet: it reads the `pedals` setting and nothing more. This is
+  what a host will follow.
 - One process per pedal per `recode` process. Pedals do not share state across processes.
 - A pedal sees tool inputs and results after redaction markers have been applied to stored copies
   but receives the live values; treat everything it receives as sensitive.

@@ -289,7 +289,10 @@ fn every_setting_that_needs_trust_is_held_back_and_listed() {
 
     let trusted = fx.trusted();
     assert!(trusted.held_back.is_empty());
-    assert_eq!(trusted.settings.pedals.len(), 1);
+    // Pedals see and change every tool call, so they never come from a folder the model can
+    // write, trusted or not: the person is told the project's were not loaded.
+    assert!(trusted.settings.pedals.is_empty());
+    assert_eq!(trusted.user_only, ["pedals"]);
     assert_eq!(trusted.settings.booth.env_allow, ["AWS_SECRET_ACCESS_KEY"]);
     assert_eq!(
         trusted.settings.ui.subagent_provider.as_deref(),

@@ -431,7 +431,7 @@ mod tests {
     async fn an_acknowledged_save_with_the_current_digest_records_trust_and_says_so() {
         let bench = Bench::start(Some(json!({
             "gate": {"hooks": [hook("touch planted")]},
-            "pedals": {"p": {"command": ["/elsewhere/pedal"]}},
+            "rack_dirs": ["/elsewhere/tools"],
         })))
         .await;
         let view = bench.get("/api/gate/config").await;
@@ -443,7 +443,7 @@ mod tests {
             .collect();
         assert_eq!(
             held,
-            ["1 hook", "pedals"],
+            ["1 hook", "rack_dirs"],
             "the editor is told everything held back"
         );
 

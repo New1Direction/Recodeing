@@ -1102,9 +1102,9 @@ the selected definition to originate in project settings. It checks every select
 starting any of them. Repeat `--project-mcp-server NAME` to select up to eight servers; personal
 and project server flags cannot be mixed in one conversation. The CLI rechecks trust and each
 server's approval before offering or calling its tools. The explicit offline inspection commands
-read settings for review without requiring a trust grant. MCP trust applies only to MCP: hooks,
-pedals and the other settings listed below need [settings trust](#trust-a-projects-settings-file),
-and model connections are never taken from a project file.
+read settings for review without requiring a trust grant. MCP trust applies only to MCP: hooks
+and the other settings listed below need [settings trust](#trust-a-projects-settings-file), and
+model connections and pedals are never taken from a project file.
 
 `recode mcp project-trust revoke` removes the MCP trust record, the settings trust record and
 trust in every [project file](#trust-a-projects-toolbox-scripts-and-sandbox-presets). Revocation does not stop an
@@ -1176,8 +1176,8 @@ What an untrusted project file can do, key by key (`recode capabilities` lists t
 
 | Keys | Untrusted project file |
 | --- | --- |
-| `routing.connections`, `ui.verify_command`, `ui.external_cli_worker`, `ui.escalation_provider`, `ui.escalation_model`, `gate.mode`, `booth.mode` | Never applied, trusted or not. |
-| `gate.hooks`, `gate.unguarded_files`, `booth.writable`, `booth.env_allow`, `tools.enable`, `web.search_key_env`, `web.search_url`, `tape.hmac_key_env`, `ui.subagent_provider`, `ui.subagent_model`, `ui.verify_max_retries`, `ui.decider_url`, `ui.custom_models`, `ui.keymap`, `gain`, `routing.channels`, `routing.needle`, `anthropic.thinking`, `players`, `riff_dirs`, `rack_dirs`, `pedals` | Wait for trust; your value is used. |
+| `routing.connections`, `ui.verify_command`, `ui.external_cli_worker`, `ui.escalation_provider`, `ui.escalation_model`, `gate.mode`, `booth.mode`, `pedals` | Never applied, trusted or not. Pedals see and can change every tool call, so they load only from your own settings, never from a folder the model can write. |
+| `gate.hooks`, `gate.unguarded_files`, `booth.writable`, `booth.env_allow`, `tools.enable`, `web.search_key_env`, `web.search_url`, `tape.hmac_key_env`, `ui.subagent_provider`, `ui.subagent_model`, `ui.verify_max_retries`, `ui.decider_url`, `ui.custom_models`, `ui.keymap`, `gain`, `routing.channels`, `routing.needle`, `anthropic.thinking`, `players`, `riff_dirs`, `rack_dirs` | Wait for trust; your value is used. |
 | `gate.rules` | `reject` rules apply ahead of yours (the project's message is dropped) and `ask` rules after yours. `allow` and `delegate` rules wait for trust. |
 | `gate.deny_secret_reads`, `gate.block_git_push`, `booth.report_shell_changes`, `booth.protect_git_dir`, `web.allow_private_addresses`, `tape.enabled`, `tape.redact`, `ui.verify_in_sandbox`, `gate.dev_allowlist`, `web.search` (`none`) | Applied only when it is the safer value, or the same as yours. |
 | `booth.network` (`deny`, `loopback`, `allow`) | Applied only when it comes no later in that order than yours. |

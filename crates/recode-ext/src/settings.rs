@@ -165,7 +165,10 @@ impl LoadedSettings {
 /// - `ui.external_cli_worker`: another agent program started inside the project;
 /// - `ui.escalation_provider` and `ui.escalation_model`: where a retry is sent;
 /// - `gate.mode` and `booth.mode`: a cloned project could otherwise turn off the question before
-///   changes, or the sandbox, for the person who runs the agent in it.
+///   changes, or the sandbox, for the person who runs the agent in it;
+/// - `pedals`: programs that see and can change every tool call. They load only from outside
+///   the project, never from a folder the model can write, so trusting the file does not apply
+///   them either.
 pub const USER_ONLY_SETTINGS: &[&[&str]] = &[
     &["routing", "connections"],
     &["ui", "verify_command"],
@@ -174,6 +177,7 @@ pub const USER_ONLY_SETTINGS: &[&[&str]] = &[
     &["ui", "escalation_model"],
     &["gate", "mode"],
     &["booth", "mode"],
+    &["pedals"],
 ];
 
 impl LoadedSettings {
