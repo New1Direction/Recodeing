@@ -376,16 +376,6 @@ pub(super) fn prepare_with_direct(
             "applying a patch (dry_run=false) requires review_id from a prior patch(dry_run=true) preview"
                 .to_owned()
         })?;
-        if edits.len() > 2
-            || edits
-                .iter()
-                .any(|edit| matches!(edit.kind, EditKind::Delete))
-        {
-            return Err(
-                "direct patch apply (without review_id) only supports up to 2 non-delete file edits; run patch(dry_run=true) first"
-                    .into(),
-            );
-        }
         let mut expected = BTreeMap::new();
         for edit in &edits {
             let label = safe_label(&edit.relative)?;
@@ -400,7 +390,9 @@ pub(super) fn prepare_with_direct(
                         .or_else(|| hashes.get(&root.join(&edit.relative)))
                         .copied()
                         .ok_or_else(|| {
-                            "direct patch apply requires prior read_file hash for each updated file; read the file or run patch(dry_run=true) first".to_owned()
+                            format!(
+                                "read {label} with read_file before patching it directly, or run patch(dry_run=true) to review the edit first"
+                            )
                         })?;
                     expected.insert(label, Some(hash));
                 }
@@ -2588,6 +2580,9 @@ fn stale_review_error_message(candidates: &[Candidate]) -> String {
     msg.push_str("Run patch(dry_run=true) with the current region to obtain a fresh review_id.");
     msg
 }
+
+#[cfg(test)]
+mod direct_tests;
 
 #[cfg(test)]
 mod tests {

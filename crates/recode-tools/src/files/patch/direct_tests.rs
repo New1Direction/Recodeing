@@ -1,0 +1,77 @@
+//! Direct `patch` applies (`dry_run=false` with no `review_id`): what they allow and refuse.
+
+use super::*;
+use std::collections::HashMap;
+
+fn read_hashes(root: &Path, names: &[&str]) -> HashMap<PathBuf, [u8; 32]> {
+    names
+        .iter()
+        .map(|name| {
+            let path = root.join(name);
+            let hash = hash_file_for_patch(root, &path).unwrap();
+            (path, hash)
+        })
+        .collect()
+}
+
+#[test]
+fn a_direct_patch_updates_every_file_the_model_read_in_one_step() {
+    // Each file's read hash is the guarantee that the model saw it; how many files one patch
+    // touches adds nothing to that, so three read files are as safe as one.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    for name in ["a.rs", "b.rs", "c.rs"] {
+        fs::write(root.join(name), "fn v() -> i32 { 1 }\n").unwrap();
+    }
+    let hashes = read_hashes(&root, &["a.rs", "b.rs", "c.rs"]);
+    let edits: Vec<Value> = ["a.rs", "b.rs", "c.rs"]
+        .iter()
+        .map(|name| json!({"path": name, "old_text": "1", "new_text": "2"}))
+        .collect();
+
+    let prepared = prepare_with_direct(
+        &json!({"dry_run": false, "edits": edits}),
+        &root,
+        Some(&hashes),
+    )
+    .unwrap();
+    let out = prepared.run(&root, &ExecutionOptions::default());
+
+    assert!(!out.is_error, "{out:?}");
+    for name in ["a.rs", "b.rs", "c.rs"] {
+        assert_eq!(
+            fs::read_to_string(root.join(name)).unwrap(),
+            "fn v() -> i32 { 2 }\n"
+        );
+    }
+}
+
+#[test]
+fn a_direct_patch_of_many_files_still_needs_every_file_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    for name in ["a.rs", "b.rs", "c.rs"] {
+        fs::write(root.join(name), "fn v() -> i32 { 1 }\n").unwrap();
+    }
+    let hashes = read_hashes(&root, &["a.rs", "b.rs"]);
+    let edits: Vec<Value> = ["a.rs", "b.rs", "c.rs"]
+        .iter()
+        .map(|name| json!({"path": name, "old_text": "1", "new_text": "2"}))
+        .collect();
+
+    let error = prepare_with_direct(
+        &json!({"dry_run": false, "edits": edits}),
+        &root,
+        Some(&hashes),
+    )
+    .err()
+    .unwrap();
+
+    assert!(error.contains("c.rs"), "{error}");
+    for name in ["a.rs", "b.rs", "c.rs"] {
+        assert_eq!(
+            fs::read_to_string(root.join(name)).unwrap(),
+            "fn v() -> i32 { 1 }\n"
+        );
+    }
+}
