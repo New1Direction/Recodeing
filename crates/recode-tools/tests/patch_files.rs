@@ -952,7 +952,7 @@ fn case_insensitive_path_aliases_are_not_treated_as_separate_targets() {
 }
 
 #[test]
-fn credential_like_source_and_newly_assembled_credentials_stop_all_edits() {
+fn credential_like_source_can_be_edited_around_but_new_credentials_stop_all_edits() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     fs::write(root.join("a"), "first").unwrap();
@@ -962,11 +962,16 @@ fn credential_like_source_and_newly_assembled_credentials_stop_all_edits() {
         {"path":"a", "old_text":"first", "new_text":"changed"},
         {"path":"b", "old_text":"before", "new_text":"after"}
     ]);
+    // The token stays exactly as it was, so the edit beside it applies and is never shown.
     let output = run(&root, edits);
-    assert!(output.is_error);
+    assert!(!output.is_error, "{}", output.text());
     assert!(!output.text().contains(&credential));
-    assert_eq!(output.data["outcome_unknown"], false);
-    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "first");
+    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "changed");
+    assert_eq!(
+        fs::read_to_string(root.join("b")).unwrap(),
+        format!("after {credential}")
+    );
+    fs::write(root.join("a"), "first").unwrap();
 
     fs::write(root.join("b"), "sk-PLACEHOLDER").unwrap();
     let output = run(
