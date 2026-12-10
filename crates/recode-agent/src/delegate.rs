@@ -403,6 +403,16 @@ impl Agent {
                 "delegation requires a shared model request limit; no helper ran",
             )));
         };
+        // An external CLI worker reports no cost, so nothing bounds or counts what it spends.
+        if self.external_cli_worker.is_some() && budget.spend_ceiling()?.is_some() {
+            return Ok(Err(ToolOutput::error(
+                "helpers run through an external CLI worker (ui.external_cli_worker), which \
+                 reports no cost, and this take has a spend ceiling \
+                 (limits.max_cost_micro_usd), so no helper ran. Go on without helpers, or \
+                 remove the CLI worker setting or the ceiling",
+            )
+            .with_data(json!({ "code": "spend_unmetered" }))));
+        }
         let guard_dirs = GuardDirs {
             home: crate::guard_forms(&self.home, &self.root),
             roots: crate::guard_forms(&self.root, &self.root),

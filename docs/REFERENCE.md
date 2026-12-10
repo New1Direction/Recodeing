@@ -1809,7 +1809,9 @@ service. Only your own settings file can declare a price, since a project's
 it spent before. To go on after the ceiling, raise it and resume. Summaries written for automatic
 compaction and `/handoff`, and Second Ear reviews (`--pair`), count the same way, though they do
 not count toward `--max-requests`: a review whose worst case does not fit is not sent, and the
-turn stops with `spend_limit` after the lead's work. The ceiling applies to normal conversations, the terminal UI, the
+turn stops with `spend_limit` after the lead's work. Helpers that run through an external CLI worker
+(`ui.external_cli_worker`) report no cost, so under a ceiling they are not started: the helper call
+fails with `spend_unmetered` and the turn goes on without them. The ceiling applies to normal conversations, the terminal UI, the
 desktop app, `--eval` (each evaluation run on its own), swarms (one ceiling shared by all roles),
 and `--worktree-task` (one ceiling shared by all tasks).
 

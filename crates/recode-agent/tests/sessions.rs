@@ -648,3 +648,75 @@ async fn a_second_ear_review_counts_its_cost_toward_the_spend_ceiling() {
     assert_eq!(shared.claimed_micro_usd, 0);
     assert_eq!(shared.spent_micro_usd, Some(200), "settled with the take");
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn under_a_spend_ceiling_a_cli_worker_helper_is_refused_before_it_starts() {
+    use recode_agent::cli_worker::{ExternalCliKind, ExternalCliWorkerConfig};
+    use std::os::unix::fs::PermissionsExt;
+
+    for (tool, input) in [
+        (
+            "delegate_investigation",
+            json!({"kind": "code", "task": "Where is the status kept?"}),
+        ),
+        ("delegate_edit", json!({"task": "Update status.txt"})),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        let home = dir.path().join("home");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir(&home).unwrap();
+        fs::write(root.join("status.txt"), "initial\n").unwrap();
+        // A CLI worker that leaves a mark when it starts. It reports no cost, as none do.
+        let started = dir.path().join("started");
+        let script = dir.path().join("mock-claude");
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\ntouch '{}'\necho 'status.txt:1'\n",
+                started.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        let lead = priced(vec![
+            costs_200(MockStep::tool(tool, input)),
+            costs_200(MockStep::text("Lead done.")),
+        ]);
+        let mut agent = Agent::new(lead.clone(), "model", &root, &home).unwrap();
+        agent.set_budget(ceiling(10_000));
+        let dirs = recode_core::paths::Dirs {
+            home: home.clone(),
+            config: home.join("config"),
+            data: home.join("data"),
+            cache: home.join("cache"),
+        };
+        agent.enable_readonly_delegation(dirs.clone());
+        agent.enable_edit_delegation(dirs);
+        let mut cli = ExternalCliWorkerConfig::new(ExternalCliKind::Claude);
+        cli.binary_override = Some(script);
+        agent.set_external_cli_worker(cli);
+
+        let mut results = Vec::new();
+        agent
+            .turn("Use a helper", |update| {
+                if let recode_agent::Update::ToolResult(output) = update {
+                    results.push(output.clone());
+                }
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(results.len(), 1, "{tool}");
+        assert!(results[0].is_error, "{tool}: {}", results[0].text());
+        assert_eq!(
+            results[0].data["code"],
+            "spend_unmetered",
+            "{tool}: {}",
+            results[0].text()
+        );
+        assert!(!started.exists(), "{tool}: the CLI worker never started");
+        assert_eq!(lead.request_count(), 2, "{tool}");
+    }
+}
