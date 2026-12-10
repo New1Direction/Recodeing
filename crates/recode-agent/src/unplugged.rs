@@ -1117,6 +1117,7 @@ mod tests {
                 cache_read: Some(9_000),
                 cache_write: Some(0),
                 reasoning: None,
+                web_searches: None,
             },
             None,
         );

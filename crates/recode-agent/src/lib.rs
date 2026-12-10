@@ -2158,7 +2158,12 @@ impl Agent {
             if let Some(effort) = self.mechanical_followup_effort(index) {
                 request.effort = Some(effort);
             }
-            request.server_tools = self.server_tools.clone();
+            request.server_tools = match &self.budget {
+                Some(budget) if budget.spend_ceiling()?.is_some() => {
+                    budget::bounded_server_tools(&self.server_tools)
+                }
+                _ => self.server_tools.clone(),
+            };
             request.show_thinking = self.show_thinking;
             // Admitted once the request is whole, so its worst case counts everything it sends,
             // and, with a saved take, claimed there, so other processes count it now too. The

@@ -45,6 +45,7 @@ fn reported(output: u64) -> Usage {
         cache_read: Some(0),
         cache_write: Some(0),
         reasoning: None,
+        web_searches: None,
     }
 }
 

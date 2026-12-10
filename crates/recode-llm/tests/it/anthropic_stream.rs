@@ -129,6 +129,7 @@ async fn text_only() {
                 cache_read: Some(0),
                 cache_write: Some(0),
                 reasoning: None,
+                web_searches: None,
             }
         })
     );
@@ -144,6 +145,7 @@ async fn text_only() {
             cache_read: Some(0),
             cache_write: Some(0),
             reasoning: None,
+            web_searches: None,
         }
     );
     assert_eq!(
@@ -244,6 +246,7 @@ async fn thinking_with_signatures_and_redacted_thinking() {
             cache_read: Some(40960),
             cache_write: Some(2051),
             reasoning: Some(120),
+            web_searches: None,
         }
     );
     assert_eq!(completion.usage.context_tokens(), Some(12 + 40960 + 2051));
@@ -376,6 +379,8 @@ async fn server_tool_blocks_stay_whole_and_opaque() {
     // message_delta usage is cumulative: it replaces the opening counts, it is not added.
     assert_eq!(completion.usage.input, Some(10682));
     assert_eq!(completion.usage.output, Some(510));
+    // Searches are billed apart from tokens, so their count is kept.
+    assert_eq!(completion.usage.web_searches, Some(1));
 }
 
 #[tokio::test]

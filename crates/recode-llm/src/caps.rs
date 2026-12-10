@@ -573,23 +573,35 @@ pub fn cost_micro_usd(model: &str, usage: &Usage, tempo: Tempo) -> Option<u64> {
         .cost_micro_usd(usage)
 }
 
-/// What one request to `model` cost, in micro-dollars, for the spend ceiling and the take's totals.
-/// A model in the table is priced by its rules ([`cost_micro_usd`]). Any other model is priced
-/// from `provider_price`, the flat rate its provider declares, at standard speed only. `None`
-/// whenever the rate or the token counts are not known; an unknown cost is never zero.
+/// What one search by a provider's own web search tool costs, in micro-dollars, on top of the
+/// tokens: $10 for 1,000 searches, on Anthropic and on OpenAI.
+pub const WEB_SEARCH_FEE_MICRO_USD: u64 = 10_000;
+
+/// What one request to `model` cost, in micro-dollars, for the spend ceiling and the take's totals:
+/// its tokens and [`WEB_SEARCH_FEE_MICRO_USD`] for each search it ran. Searches the provider did
+/// not report are charged nothing: Anthropic and OpenAI, the only providers sent server tools,
+/// report every search they bill. A model in the table is
+/// priced by its rules ([`cost_micro_usd`]). Any other model is priced from `provider_price`, the
+/// flat rate its provider declares, at standard speed only. `None` whenever the rate or the token
+/// counts are not known; an unknown cost is never zero.
 pub fn request_cost_micro_usd(
     model: &str,
     provider_price: Option<Price>,
     usage: &Usage,
     tempo: Tempo,
 ) -> Option<u64> {
-    if lookup(model).is_some() {
-        return cost_micro_usd(model, usage, tempo);
-    }
-    if tempo != Tempo::Steady {
+    let tokens = if lookup(model).is_some() {
+        cost_micro_usd(model, usage, tempo)?
+    } else if tempo == Tempo::Steady {
+        provider_price?.cost_micro_usd(usage)?
+    } else {
         return None;
-    }
-    provider_price?.cost_micro_usd(usage)
+    };
+    let searches = usage
+        .web_searches
+        .unwrap_or(0)
+        .checked_mul(WEB_SEARCH_FEE_MICRO_USD)?;
+    tokens.checked_add(searches)
 }
 
 /// Seconds since the Unix epoch. A clock set before 1970 reads as 0.
@@ -737,6 +749,30 @@ mod tests {
             request_cost_micro_usd("some-local-model", provider, &usage(100, 100), Tempo::Brisk),
             None
         );
+    }
+
+    #[test]
+    fn each_web_search_adds_its_fee_to_the_request_cost() {
+        let provider = Some(price(1_000_000, 2_000_000, 0, 0));
+        let searched = |searches: Option<u64>| Usage {
+            web_searches: searches,
+            ..usage(100, 100)
+        };
+        for model in ["claude-opus-5-5", "some-local-model"] {
+            let tokens =
+                request_cost_micro_usd(model, provider, &searched(None), Tempo::Steady).unwrap();
+            assert_eq!(
+                request_cost_micro_usd(model, provider, &searched(Some(3)), Tempo::Steady),
+                Some(tokens + 3 * WEB_SEARCH_FEE_MICRO_USD),
+                "{model}"
+            );
+            assert_eq!(
+                request_cost_micro_usd(model, provider, &searched(Some(0)), Tempo::Steady),
+                Some(tokens),
+                "{model}"
+            );
+        }
+        assert_eq!(WEB_SEARCH_FEE_MICRO_USD, 10_000);
     }
 
     #[test]

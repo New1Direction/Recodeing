@@ -61,7 +61,8 @@ impl From<ModelRef> for String {
     }
 }
 
-/// Token counts for one request. Counts the provider did not report are `None`, never zero.
+/// Token counts and searches for one request. Counts the provider did not report are `None`,
+/// never zero.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {
     /// Input tokens billed at the normal rate (not read from or written to the cache).
@@ -76,6 +77,10 @@ pub struct Usage {
     /// Reasoning tokens, where the provider reports them apart from `output`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<u64>,
+    /// Searches the provider's own web search tool ran for this request. Each is billed on top
+    /// of the tokens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_searches: Option<u64>,
 }
 
 impl Usage {
@@ -99,6 +104,7 @@ impl Usage {
         self.cache_read = sum(self.cache_read, other.cache_read);
         self.cache_write = sum(self.cache_write, other.cache_write);
         self.reasoning = sum(self.reasoning, other.reasoning);
+        self.web_searches = sum(self.web_searches, other.web_searches);
     }
 }
 

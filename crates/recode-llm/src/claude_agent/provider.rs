@@ -1028,6 +1028,8 @@ impl TurnPump {
                 cache_read: item.cache_read,
                 cache_write: item.cache_write,
                 reasoning: item.thinking,
+                // Claude Code runs on a plan and does not report searches.
+                web_searches: None,
             });
         }
         total

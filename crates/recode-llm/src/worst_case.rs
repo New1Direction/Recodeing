@@ -2,7 +2,8 @@
 //!
 //! The input is counted as a token for every byte of text, every image at the most a provider
 //! bills for one, and a little for the wrapping of each part. That is priced as fresh input or as
-//! a cache write, whichever costs more, and the whole output cap at the output price.
+//! a cache write, whichever costs more, the whole output cap at the output price, and every use
+//! its server tools may make at the search fee.
 //!
 //! # Limits
 //!
@@ -13,7 +14,10 @@
 //!   A document counts by its decoded size, which bounds most PDFs but not every one: a short
 //!   file of many pages can count more.
 //! - A provider's own instructions are allowed [`TOOL_PROMPT_TOKENS`] when tools are offered.
-//!   Server tools that bill per use, such as web search, are not counted.
+//! - Every use a server tool may make is counted at the search fee, a web fetch too: OpenAI runs
+//!   one as a search, and Anthropic's, which costs only its tokens, is counted high. The results
+//!   a server tool reads in are billed as input and are not bounded, and a server tool offered
+//!   with no most uses gives the request no worst case.
 //! - A connection that does not send the output cap ([`ModelCaps::ignores_output_cap`]) is held
 //!   to the model's longest reply instead, which can be many times the cap.
 //! - `None` when the model has no price, is not in the price table and runs at the brisk tempo, or
@@ -21,7 +25,7 @@
 //!   case can be held for it.
 
 use crate::caps::request_cost_micro_usd;
-use recode_core::{ModelCaps, ModelRequest, Usage};
+use recode_core::{ModelCaps, ModelRequest, ServerTool, Usage};
 
 /// The most tokens counted for one image. Providers bill images by pixel area, from a few
 /// hundred tokens to about five thousand.
@@ -49,10 +53,20 @@ pub fn input_token_bound(request: &ModelRequest) -> u64 {
         .saturating_add(if offers_tools { TOOL_PROMPT_TOKENS } else { 0 })
 }
 
+/// The most uses `tools` can make in one request: the sum of each one's most uses, every use
+/// counted as a billed search. `None` when a tool has no limit.
+pub fn server_tool_uses_bound(tools: &[ServerTool]) -> Option<u64> {
+    tools.iter().try_fold(0u64, |sum, tool| {
+        let (ServerTool::WebSearch { max_uses } | ServerTool::WebFetch { max_uses }) = tool;
+        Some(sum.saturating_add(u64::from((*max_uses)?)))
+    })
+}
+
 /// The most `request` to `model` can cost, in micro-dollars, on a connection with `caps`:
 /// [`input_token_bound`] tokens priced as fresh input or as a cache write, whichever costs more,
 /// plus the longest reply at the output price: `request.max_output_tokens`, or the model's own
-/// maximum when the connection does not send that cap. `None` when either is not known.
+/// maximum when the connection does not send that cap, plus the search fee for each use its
+/// server tools can make ([`server_tool_uses_bound`]). `None` when any of these is not known.
 pub fn worst_case_cost_micro_usd(
     model: &str,
     caps: &ModelCaps,
@@ -65,15 +79,18 @@ pub fn worst_case_cost_micro_usd(
         request.max_output_tokens
     };
     let output = Some(u64::from(longest_reply));
+    let web_searches = Some(server_tool_uses_bound(&request.server_tools)?);
     let fresh = Usage {
         input: Some(input),
         output,
+        web_searches,
         ..Usage::default()
     };
     let written = Usage {
         input: Some(0),
         output,
         cache_write: Some(input),
+        web_searches,
         ..Usage::default()
     };
     let price = |usage: &Usage| request_cost_micro_usd(model, caps.price, usage, request.tempo);
@@ -157,6 +174,33 @@ mod tests {
             worst_case_cost_micro_usd("no-such-model", &priced(PRICE), &request(1_000, 3_000, 500)),
             Some(22_620)
         );
+    }
+
+    #[test]
+    fn each_offered_server_tool_adds_its_most_uses_at_the_search_fee() {
+        use crate::caps::WEB_SEARCH_FEE_MICRO_USD;
+        use recode_core::ServerTool;
+
+        let worst = |tools: Vec<ServerTool>| {
+            let mut request = request(10, 10, 100);
+            request.server_tools = tools;
+            worst_case_cost_micro_usd("no-such-model", &priced(PRICE), &request)
+        };
+        let search = |uses| ServerTool::WebSearch { max_uses: uses };
+        let fetch = |uses| ServerTool::WebFetch { max_uses: uses };
+        let none_used = worst(vec![search(Some(0))]).unwrap();
+        assert_eq!(
+            worst(vec![search(Some(3))]),
+            Some(none_used + 3 * WEB_SEARCH_FEE_MICRO_USD)
+        );
+        // A fetch can run as a search: OpenAI has no fetch tool of its own.
+        assert_eq!(
+            worst(vec![search(Some(3)), fetch(Some(2))]),
+            Some(none_used + 5 * WEB_SEARCH_FEE_MICRO_USD)
+        );
+        // With no most uses, the fees have no bound and neither has the request.
+        assert_eq!(worst(vec![search(None)]), None);
+        assert_eq!(worst(vec![search(Some(3)), fetch(None)]), None);
     }
 
     #[test]

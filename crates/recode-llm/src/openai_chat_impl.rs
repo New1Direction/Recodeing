@@ -336,6 +336,8 @@ fn parse_usage(value: &Value) -> Result<Option<Usage>, LlmError> {
         reasoning: usage_obj
             .pointer("/completion_tokens_details/reasoning_tokens")
             .and_then(Value::as_u64),
+        // Chat Completions requests carry no provider tools.
+        web_searches: None,
     }))
 }
 

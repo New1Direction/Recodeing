@@ -1848,8 +1848,10 @@ byte of input as a token, where most text takes three or four bytes a token, and
 cap, at the dearer of the input and cache-write rates, so a request can be refused well before the
 spend itself reaches the ceiling: raise the ceiling, or lower `--output-per-request`, if one is
 refused that you expect to fit. An image counts as 5,000 tokens and a document by its size, which
-covers most PDFs but not every one, and server tools that bill per use, such as web search, are
-not in the worst case: with those, the total can pass the ceiling. List prices can be out of date
+covers most PDFs but not every one. With `web.search` set to `provider`, each search the
+provider may run in a request counts at its fee, $10 for 1,000 searches, a web fetch the same;
+under a ceiling, a request may run 5. The search results the provider reads in are billed
+as input and are not in the worst case: with those, the total can pass the ceiling. List prices can be out of date
 and leave out taxes, fees and discounts, so the total is not your provider's bill; set a
 provider-side spending limit where you need a hard cap. With a saved take, what helpers,
 summaries and Second Ear reviews cost is kept in its database with their claims, with or without a

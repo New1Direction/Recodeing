@@ -233,6 +233,15 @@ pub(crate) const PLAN_UNSUPPORTED_FIELDS: [&str; 17] = [
     "user",
 ];
 
+/// The searches a reply ran: each is a `web_search_call` item, and each is billed.
+fn web_search_calls(output: &[Value]) -> u64 {
+    let calls = output
+        .iter()
+        .filter(|item| item.get("type").and_then(Value::as_str) == Some("web_search_call"))
+        .count();
+    u64::try_from(calls).unwrap_or(u64::MAX)
+}
+
 pub(crate) fn request_body(request: &ModelRequest, shape: Shape) -> Result<Value, LlmError> {
     let mut tools: Vec<Value> = request
         .tools
@@ -293,6 +302,12 @@ pub(crate) fn request_body(request: &ModelRequest, shape: Shape) -> Result<Value
     }
     if request.tempo == Tempo::Brisk && model_caps.brisk {
         body["service_tier"] = json!("priority");
+    }
+    // OpenAI caps the calls of all its built-in tools together, not each tool's.
+    if !request.server_tools.is_empty()
+        && let Some(most) = crate::worst_case::server_tool_uses_bound(&request.server_tools)
+    {
+        body["max_tool_calls"] = json!(most);
     }
     if shape == Shape::Api {
         let mut hasher = Sha256::new();
@@ -562,6 +577,7 @@ fn response(value: Value, requested_model: &str) -> Result<Completion, LlmError>
         reasoning: value
             .pointer("/usage/output_tokens_details/reasoning_tokens")
             .and_then(Value::as_u64),
+        web_searches: Some(web_search_calls(output)),
     };
     let mut message = Message::assistant(blocks);
     message.origin = Some(Origin {

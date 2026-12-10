@@ -383,6 +383,7 @@ async fn helper_usage_preserves_missing_counts_zero_and_overflow() {
                 cache_read: Some(5),
                 cache_write: Some(1),
                 reasoning: Some(2),
+                web_searches: None,
             },
             Usage {
                 input: Some(20),
@@ -390,6 +391,7 @@ async fn helper_usage_preserves_missing_counts_zero_and_overflow() {
                 cache_read: Some(7),
                 cache_write: Some(2),
                 reasoning: Some(3),
+                web_searches: None,
             },
             json!({"input_tokens":30,"output_tokens":10,"cache_read_tokens":12,
                    "cache_write_tokens":3,"reasoning_tokens":5,"cost_micro_usd":null}),
@@ -401,6 +403,7 @@ async fn helper_usage_preserves_missing_counts_zero_and_overflow() {
                 cache_read: Some(0),
                 cache_write: Some(1),
                 reasoning: Some(0),
+                web_searches: None,
             },
             Usage {
                 input: None,
@@ -408,6 +411,7 @@ async fn helper_usage_preserves_missing_counts_zero_and_overflow() {
                 cache_read: Some(0),
                 cache_write: None,
                 reasoning: Some(0),
+                web_searches: None,
             },
             json!({"input_tokens":null,"output_tokens":0,"cache_read_tokens":0,
                    "cache_write_tokens":null,"reasoning_tokens":0,"cost_micro_usd":null}),

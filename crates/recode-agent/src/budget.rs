@@ -29,7 +29,11 @@
 //!
 //! - The ceiling compares list prices, not a provider's bill. A worst case counts every byte of
 //!   input as a token, so a request is refused well before its likely cost would pass the
-//!   ceiling. Server tools that bill per use, such as web search, are not in it.
+//!   ceiling.
+//! - Server tools such as web search count each use they may make at the search fee; one offered
+//!   with no limit is given [`SERVER_TOOL_USES_UNDER_A_CEILING`] uses. The search results a
+//!   provider reads in are billed as input and are not in the worst case, so with them the total
+//!   can pass the ceiling.
 //! - Spend this process counted before a take was resumed is read from the store's totals; the
 //!   cost of helpers and summaries from before that is in the store's settled claims, which the
 //!   store's check counts and this budget's own does not.
@@ -37,12 +41,34 @@
 mod claim;
 
 pub(crate) use claim::{OpenClaim, SpendTarget, end_claim, end_journaled_claim};
-use recode_core::{Coded, Usage};
+use recode_core::{Coded, ServerTool, Usage};
 use recode_kernel::budget::{
     Budget, FinishRefusal, Limits, NothingInFlight, Refusal, Reply, Report, Reservation,
 };
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
+
+/// The most uses a server tool such as web search is given in one request under a spend
+/// ceiling, when it was offered with no limit of its own: each use is billed, and a worst case
+/// needs a bound.
+pub const SERVER_TOOL_USES_UNDER_A_CEILING: u32 = 5;
+
+/// `tools` as offered under a spend ceiling: each with no use limit of its own gets
+/// [`SERVER_TOOL_USES_UNDER_A_CEILING`], so the request has a worst case.
+pub(crate) fn bounded_server_tools(tools: &[ServerTool]) -> Vec<ServerTool> {
+    let bound = |max_uses: Option<u32>| Some(max_uses.unwrap_or(SERVER_TOOL_USES_UNDER_A_CEILING));
+    tools
+        .iter()
+        .map(|tool| match *tool {
+            ServerTool::WebSearch { max_uses } => ServerTool::WebSearch {
+                max_uses: bound(max_uses),
+            },
+            ServerTool::WebFetch { max_uses } => ServerTool::WebFetch {
+                max_uses: bound(max_uses),
+            },
+        })
+        .collect()
+}
 
 /// Limits shared by every agent in a run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -303,6 +329,7 @@ impl RunBudget {
                 cache_read: add_reported(total.cache_read, usage.cache_read),
                 cache_write: add_reported(total.cache_write, usage.cache_write),
                 reasoning: add_reported(total.reasoning, usage.reasoning),
+                web_searches: add_reported(total.web_searches, usage.web_searches),
             }),
             _ => None,
         };
@@ -561,6 +588,8 @@ pub(crate) fn uncounted_spend(
         cache_read: since(overdubs.usage.cache_read, counted.usage.cache_read),
         cache_write: since(overdubs.usage.cache_write, counted.usage.cache_write),
         reasoning: since(overdubs.usage.reasoning, counted.usage.reasoning),
+        // A take keeps what searches cost, not how many there were.
+        web_searches: None,
     };
     // A request of unknown cost may have failed or been lost, so its tokens are unknown too.
     let known = overdubs.unpriced_calls <= counted.unpriced_calls;

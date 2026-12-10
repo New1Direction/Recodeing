@@ -419,6 +419,7 @@ fn usage_forwards_measured_spent_micro_usd() {
         cache_read: Some(500_000),
         cache_write: None,
         reasoning: None,
+        web_searches: None,
     };
     let cost =
         recode_llm::caps::cost_micro_usd("claude-opus-5-5", &usage, recode_core::Tempo::Steady);

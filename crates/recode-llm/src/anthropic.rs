@@ -861,6 +861,10 @@ impl Decoder {
             &mut self.usage.reasoning,
             "/output_tokens_details/thinking_tokens",
         );
+        set(
+            &mut self.usage.web_searches,
+            "/server_tool_use/web_search_requests",
+        );
         changed
     }
 

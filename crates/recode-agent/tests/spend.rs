@@ -627,3 +627,42 @@ async fn a_resumed_take_counts_what_its_second_ear_spent_before_with_or_without_
         );
     }
 }
+
+#[tokio::test]
+async fn under_a_spend_ceiling_a_web_search_with_no_most_uses_is_capped_and_its_fees_counted() {
+    use recode_agent::budget::SERVER_TOOL_USES_UNDER_A_CEILING;
+    use recode_core::ServerTool;
+    use recode_llm::caps::WEB_SEARCH_FEE_MICRO_USD;
+
+    let dir = tempfile::tempdir().unwrap();
+    let unbounded = vec![ServerTool::WebSearch { max_uses: None }];
+    let fees = u64::from(SERVER_TOOL_USES_UNDER_A_CEILING) * WEB_SEARCH_FEE_MICRO_USD;
+
+    // The tokens fit (a worst case of 200) but the searches it may run do not.
+    let tight = priced(vec![costs_200(MockStep::text("Not sent."))]);
+    let mut agent = Agent::new(tight.clone(), "model", dir.path(), dir.path()).unwrap();
+    agent.set_server_tools(unbounded.clone());
+    agent.set_budget(ceiling(fees));
+    assert!(agent.turn("Search", |_| {}).await.is_err());
+    assert_eq!(tight.request_count(), 0);
+
+    // With room for both, the request goes out with the uses its worst case counted.
+    let roomy = priced(vec![costs_200(MockStep::text("Sent."))]);
+    let mut agent = Agent::new(roomy.clone(), "model", dir.path(), dir.path()).unwrap();
+    agent.set_server_tools(unbounded.clone());
+    agent.set_budget(ceiling(fees + 200));
+    agent.turn("Search", |_| {}).await.unwrap();
+    assert_eq!(
+        roomy.last_request().unwrap().server_tools,
+        vec![ServerTool::WebSearch {
+            max_uses: Some(SERVER_TOOL_USES_UNDER_A_CEILING)
+        }]
+    );
+
+    // With no ceiling, nothing is held, and the provider's own limit stands.
+    let free = priced(vec![costs_200(MockStep::text("Sent."))]);
+    let mut agent = Agent::new(free.clone(), "model", dir.path(), dir.path()).unwrap();
+    agent.set_server_tools(unbounded.clone());
+    agent.turn("Search", |_| {}).await.unwrap();
+    assert_eq!(free.last_request().unwrap().server_tools, unbounded);
+}

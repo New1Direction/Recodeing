@@ -264,3 +264,65 @@ async fn sse_streams_incrementally_and_supports_multimodal_and_cross_provider_re
     assert!(sent_raw.contains("input_image"));
     assert!(sent_raw.contains("input_file"));
 }
+
+#[tokio::test]
+async fn web_searches_are_counted_and_capped_by_their_most_uses() {
+    use recode_core::ServerTool;
+
+    let reply = json!({"status":"completed","model":"gpt-test","output":[
+        {"type":"web_search_call","id":"ws_1","status":"completed","action":{"type":"search","query":"rust"}},
+        {"type":"web_search_call","id":"ws_2","status":"completed","action":{"type":"search","query":"tokio"}},
+        {"type":"message","role":"assistant","content":[{"type":"output_text","text":"Found it."}]}
+    ],"usage":{"input_tokens":10,"output_tokens":4}});
+    let plain = json!({"status":"completed","model":"gpt-test","output":[
+        {"type":"message","role":"assistant","content":[{"type":"output_text","text":"Ok"}]}
+    ],"usage":{"input_tokens":10,"output_tokens":4}});
+    let server = TestServer::start(vec![
+        Reply::json(200, &reply.to_string()),
+        Reply::json(200, &plain.to_string()),
+    ])
+    .await;
+    let spec = ConnectionSpec::new("openai", ConnectionKind::OpenaiResponses, server.url())
+        .with_key("OPENAI_API_KEY", Some("test-key"));
+    let provider = OpenAiResponsesProvider::new(spec, &HttpOptions::default()).unwrap();
+    let ask = |tools: Vec<ServerTool>| {
+        let mut request =
+            ModelRequest::simple("gpt-test", Channel::Main, "help", vec![Message::user("go")]);
+        request.server_tools = tools;
+        request
+    };
+
+    let searched = drain(
+        provider
+            .stream(
+                ask(vec![
+                    ServerTool::WebSearch { max_uses: Some(3) },
+                    ServerTool::WebFetch { max_uses: Some(2) },
+                ]),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    // Each search is billed on top of the tokens, so the reply says how many ran.
+    assert_eq!(searched.usage.web_searches, Some(2));
+    // OpenAI caps built-in tool calls for the whole reply, not per tool.
+    assert_eq!(server.requests()[0].json()["max_tool_calls"], 5);
+
+    let unbounded = drain(
+        provider
+            .stream(
+                ask(vec![ServerTool::WebSearch { max_uses: None }]),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    // No search ran: a known zero, not an unknown.
+    assert_eq!(unbounded.usage.web_searches, Some(0));
+    assert!(server.requests()[1].json().get("max_tool_calls").is_none());
+}

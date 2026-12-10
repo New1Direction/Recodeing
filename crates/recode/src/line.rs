@@ -758,6 +758,8 @@ fn reported_total(usage: &RunUsage, complete_take: bool) -> Usage {
         cache_read: usage.cache_read_tokens,
         cache_write: usage.cache_write_tokens,
         reasoning: usage.reasoning_tokens,
+        // The run's usage counts tokens; what searches cost is in its cost.
+        web_searches: None,
     }
 }
 
