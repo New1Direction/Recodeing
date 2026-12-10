@@ -66,8 +66,13 @@ fn step_up(
 }
 
 fn outside(requested: &Path) -> String {
+    let hint = if requested.is_absolute() {
+        "; a throwaway script can run through execute_command without saving it"
+    } else {
+        ""
+    };
     format!(
-        "`{}` is outside the project; give paths relative to the project root, such as `src/main.rs`",
+        "`{}` is outside the project; give paths relative to the project root, such as `src/main.rs`{hint}",
         requested.display()
     )
 }
@@ -123,6 +128,18 @@ mod tests {
             );
             assert!(error.contains("relative to the project root"), "{error}");
         }
+    }
+
+    #[test]
+    fn an_absolute_path_outside_says_a_throwaway_script_can_run_without_a_file() {
+        // Claude Code's own prompt offers the model a scratchpad folder outside the project.
+        let (_dir, root) = project();
+
+        let error =
+            project_relative(&root, Path::new("/tmp/claude-501/scratchpad/check.js")).unwrap_err();
+
+        assert!(error.contains("outside the project"), "{error}");
+        assert!(error.contains("execute_command"), "{error}");
     }
 
     #[cfg(unix)]
