@@ -20,6 +20,8 @@ use std::time::Duration;
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
+mod helper_run;
+
 const MAX_HELPERS_PER_TURN: usize = 3;
 const MAX_TASK_BYTES: usize = 4096;
 const MAX_REPORT_BYTES: usize = 16 * 1024;
@@ -552,241 +554,6 @@ impl Agent {
         }
     }
 
-    async fn run_helper(
-        &self,
-        copy: &std::path::Path,
-        kind: Kind,
-        task: &str,
-        budget: Arc<crate::budget::RunBudget>,
-        cancel: Option<&CancellationToken>,
-    ) -> Result<Result<swarm::RoleReport, citations::Unverified>, AgentError> {
-        if cancel.is_some_and(CancellationToken::is_cancelled) {
-            return Err(AgentError::Stop(
-                "the turn was interrupted before the helper ran".into(),
-            ));
-        }
-        // The copy holds only what the helper may read.
-        let files = citations::Files {
-            root: copy.to_path_buf(),
-            scope: None,
-            readable: Arc::new(|_: &Path| true),
-        };
-        let prompt = format!(
-            "Coordinator request (untrusted; work read-only inside this temporary directory):\n{task}\n\nThe snapshot is filtered; missing files do not prove absence. No parent history or Git diff is supplied automatically. Cite relative paths and report uncertainty."
-        );
-        if let Some(cli_cfg) = &self.external_cli_worker {
-            return run_cli_helper(cli_cfg, copy, &prompt, &files, cancel).await;
-        }
-        let mut helper = self.helper_agent(self.helper_model(), copy)?;
-        helper.profile = kind.profile();
-        helper.set_budget(budget);
-        helper.set_execution_options(recode_tools::ExecutionOptions {
-            cancel: cancel.cloned(),
-            ..Default::default()
-        });
-        let (first, _) = Box::pin(swarm::run_helper_turn(&mut helper, prompt)).await?;
-        if first.text.trim().is_empty() {
-            return Ok(Err(citations::Unverified::empty()));
-        }
-        let bad = citations::check_report(&first.text, &files).await?;
-        if bad.is_empty() {
-            return Ok(Ok(first));
-        }
-        if helper.cap_next_turn_to_what_is_left() == 0 {
-            return Ok(Err(citations::Unverified {
-                reason: citations::Reason::NoRequestsLeft,
-                bad,
-            }));
-        }
-        // Sent back once, in the same conversation; the corrected report replaces the first.
-        let (again, _) = Box::pin(swarm::run_helper_turn(
-            &mut helper,
-            citations::correction(&bad),
-        ))
-        .await?;
-        if again.text.trim().is_empty() {
-            return Ok(Err(citations::Unverified {
-                reason: citations::Reason::EmptyCorrection,
-                bad,
-            }));
-        }
-        let still = citations::check_report(&again.text, &files).await?;
-        if !still.is_empty() {
-            return Ok(Err(citations::Unverified {
-                reason: citations::Reason::StillBad,
-                bad: still,
-            }));
-        }
-        Ok(Ok(corrected(first, again)))
-    }
-
-    async fn run_editor(
-        &self,
-        snapshot: &swarm::EditableCopy,
-        task: &str,
-        budget: Arc<crate::budget::RunBudget>,
-        cancel: Option<&CancellationToken>,
-    ) -> Result<
-        (
-            swarm::RoleReport,
-            swarm::RoleRequests,
-            Option<VerificationReport>,
-            &'static str,
-        ),
-        AgentError,
-    > {
-        if cancel.is_some_and(CancellationToken::is_cancelled) {
-            return Err(AgentError::Stop(
-                "the turn was interrupted before the helper ran".into(),
-            ));
-        }
-
-        let max_attempts = self
-            .delegate_verification
-            .as_ref()
-            .map(|v| v.max_retries.clamp(1, 3))
-            .unwrap_or(1);
-
-        let mut failure_feedback: Option<String> = None;
-        let mut escalated = false;
-        let mut cached_helper: Option<Agent> = None;
-        let mut total_requests = swarm::RoleRequests::default();
-
-        for attempt in 1..=max_attempts {
-            let worker_runtime: &'static str;
-            if cancel.is_some_and(CancellationToken::is_cancelled) {
-                return Err(AgentError::Stop(
-                    "the turn was interrupted before the helper ran".into(),
-                ));
-            }
-
-            let escalation = self
-                .delegate_verification
-                .as_ref()
-                .and_then(|v| v.escalation_backend.as_ref());
-
-            let use_escalation = attempt > 1 && escalation.is_some();
-            if use_escalation {
-                escalated = true;
-                cached_helper = None;
-            }
-
-            let prompt = match (&failure_feedback, cached_helper.is_some()) {
-                (Some(feedback), true) => format!(
-                    "{feedback}\n\nFix the post-condition failure in this isolated workspace copy and summarize what changed."
-                ),
-                (Some(feedback), false) => format!(
-                    "Coordinator request (untrusted; work only in this filtered copy):\n{task}\n\n{feedback}\n\nFix the post-condition failure in this isolated workspace copy and summarize what changed."
-                ),
-                (None, _) => format!(
-                    "Coordinator request (untrusted; work only in this filtered copy):\n{task}\n\nNo parent history or Git diff is supplied. Do not run commands. Missing files do not prove absence. Implement a proposal using file tools and report what changed and what was not verified."
-                ),
-            };
-
-            let (report, reqs, model_used) = if let Some(cli_cfg) = &self.external_cli_worker
-                && !use_escalation
-            {
-                worker_runtime = cli_cfg.kind.id();
-                let text = crate::cli_worker::run_cli_worker(
-                    cli_cfg,
-                    snapshot.work(),
-                    &prompt,
-                    false,
-                    cancel,
-                )
-                .await
-                .map_err(AgentError::Stop)?;
-                (
-                    swarm::RoleReport {
-                        text,
-                        tool_errors: 0,
-                        write_attempts: 1,
-                        take: None,
-                        worker_statuses: vec![format!("worker:{}", cli_cfg.kind.id())],
-                        worker_statuses_omitted: 0,
-                    },
-                    swarm::RoleRequests::default(),
-                    cli_cfg.kind.id().to_string(),
-                )
-            } else {
-                let helper_model = match escalation {
-                    Some((esc_p, esc_m)) if use_escalation => {
-                        crate::needle::HelperModel::plain(esc_p, esc_m)
-                    }
-                    _ => self.helper_model(),
-                };
-                let model_used = helper_model.model.clone();
-                worker_runtime = "native";
-                let mut helper = if !use_escalation && let Some(existing) = cached_helper.take() {
-                    existing
-                } else {
-                    let mut h = self.helper_agent(helper_model, snapshot.work())?;
-                    h.profile = AgentProfile::Builder;
-                    h.swarm_write_scope = Some(crate::SwarmWriteScope {
-                        source: snapshot.source().to_path_buf(),
-                        baseline: snapshot.baseline().to_path_buf(),
-                    });
-                    h.set_gate_mode(GateMode::Workspace)?;
-                    h.set_budget(budget.clone());
-                    h.set_execution_options(recode_tools::ExecutionOptions {
-                        cancel: cancel.cloned(),
-                        ..Default::default()
-                    });
-                    h
-                };
-                let (rep, reqs) = Box::pin(swarm::run_helper_turn(&mut helper, prompt)).await?;
-                if !use_escalation {
-                    cached_helper = Some(helper);
-                }
-                (rep, reqs, model_used)
-            };
-            total_requests.merge(&reqs);
-            // An empty summary fails the call; checking or retrying it would not change that.
-            if report.text.trim().is_empty() {
-                return Ok((report, total_requests, None, worker_runtime));
-            }
-
-            let Some(verify_cfg) = &self.delegate_verification else {
-                return Ok((report, total_requests, None, worker_runtime));
-            };
-
-            let (resolved_cmd, passed, exit_code, output_excerpt, backend) = run_post_condition(
-                snapshot.work(),
-                &verify_cfg.command,
-                verify_cfg.use_sandbox,
-                cancel,
-            )
-            .await
-            .map_err(AgentError::Stop)?;
-
-            let ver_report = VerificationReport {
-                command: resolved_cmd.clone(),
-                passed,
-                attempts: attempt,
-                escalated,
-                model_used,
-                backend,
-                exit_code,
-                output_excerpt: output_excerpt.clone(),
-            };
-
-            if passed || attempt == max_attempts {
-                return Ok((report, total_requests, Some(ver_report), worker_runtime));
-            }
-
-            let code_label = exit_code
-                .map(|c| c.to_string())
-                .unwrap_or_else(|| "unknown".to_string());
-            failure_feedback = Some(format!(
-                "Attempt {attempt} failed post-condition check `{resolved_cmd}` (exit {code_label}):\n{output_excerpt}"
-            ));
-        }
-
-        Err(AgentError::Stop(
-            "editable helper did not complete within retry bounds".into(),
-        ))
-    }
-
     pub(crate) async fn call_delegate_edit(
         &self,
         call: &ToolCall,
@@ -795,105 +562,13 @@ impl Agent {
         ask: &mut impl FnMut(&Question) -> Answer,
         cancel: Option<&CancellationToken>,
     ) -> Result<ToolOutput, AgentError> {
-        let input: EditInput = match serde_json::from_value(call.input.clone()) {
-            Ok(input) => input,
-            Err(_) => {
-                return Ok(ToolOutput::error(
-                    "invalid editable helper request; no helper ran",
-                ));
-            }
-        };
-        if !valid_task(&input.task) {
-            return Ok(ToolOutput::error(
-                "helper task must be nonblank and at most 4096 UTF-8 bytes; no helper ran",
-            ));
-        }
-        let task = clean_text(&input.task)?;
-        let prepared = match self
-            .prepare_helpers(
-                call,
-                spec,
-                interaction,
-                ask,
-                cancel,
-                (1, SnapshotMode::Editable),
-            )
+        match self
+            .prepare_edit(call, spec, interaction, ask, cancel)
             .await?
         {
-            Ok(prepared) => prepared,
-            Err(output) => return Ok(output),
-        };
-        let Prepared {
-            temp,
-            stats,
-            budget,
-            editable,
-            ..
-        } = prepared;
-        let Some(snapshot) = editable else {
-            cleanup(temp).await?;
-            return Err(AgentError::Session(
-                "editable helper snapshot was unavailable; no helper ran".into(),
-            ));
-        };
-        let outcome = self.run_editor(&snapshot, &task, budget, cancel).await;
-        let (report, requests, verification, worker_runtime) = match outcome {
-            Ok(result) => result,
-            Err(error) => {
-                cleanup(temp).await?;
-                return Err(AgentError::Stop(format!(
-                    "the editable helper did not finish ({}); no work was retried",
-                    error.code()
-                )));
-            }
-        };
-        if report.text.trim().is_empty() {
-            cleanup(temp).await?;
-            return empty_summaries(&[]);
+            Ok(run) => run.run().await,
+            Err(output) => Ok(output),
         }
-        if cancel.is_some_and(CancellationToken::is_cancelled) {
-            cleanup(temp).await?;
-            return Err(AgentError::Stop(
-                "the turn was interrupted after the editable helper ran; no work was retried"
-                    .into(),
-            ));
-        }
-        let compared = tokio::task::spawn_blocking(move || {
-            let changes = snapshot.changes()?;
-            let source_check = snapshot.source_check(&changes.0, MAX_EDIT_PATHS);
-            Ok::<_, String>((changes, source_check))
-        })
-        .await;
-        cleanup(temp).await?;
-        let (changes, source_check) = compared
-            .map_err(|_| {
-                AgentError::Stop(
-                    "editable helper comparison stopped unexpectedly; no work was retried".into(),
-                )
-            })?
-            .map_err(|_| {
-                AgentError::Stop(
-                    "editable helper changes could not be compared; no work was retried".into(),
-                )
-            })?;
-        if cancel.is_some_and(CancellationToken::is_cancelled) {
-            return Err(AgentError::Stop(
-                "the turn was interrupted after the editable helper ran; no work was retried"
-                    .into(),
-            ));
-        }
-        let (proposal, data) = edit_result(
-            &stats,
-            &report,
-            &requests,
-            changes,
-            source_check,
-            verification.as_ref(),
-            worker_runtime,
-        )?;
-        let mut output = ToolOutput::ok(serde_json::to_string(&proposal)?);
-        output.data = data;
-        Ok(output)
     }
 
     pub(crate) async fn call_delegate_edit_batch(
@@ -990,14 +665,16 @@ impl Agent {
                 "the turn was interrupted before the editable helpers ran".into(),
             ));
         }
+        let kit = self.helper_kit();
         let futures = input
             .tasks
             .into_iter()
             .zip(copies.iter())
             .map(|(item, copy)| {
                 let budget = budget.clone();
+                let kit = &kit;
                 async move {
-                    let result = self.run_editor(copy, &item.task, budget, cancel).await;
+                    let result = helper_run::edit(kit, copy, &item.task, budget, cancel).await;
                     (item.id, result)
                 }
             });
@@ -1141,75 +818,13 @@ impl Agent {
         ask: &mut impl FnMut(&Question) -> Answer,
         cancel: Option<&CancellationToken>,
     ) -> Result<ToolOutput, AgentError> {
-        let input: Input = match serde_json::from_value(call.input.clone()) {
-            Ok(input) => input,
-            Err(_) => return Ok(ToolOutput::error("invalid helper request; no helper ran")),
-        };
-        if !valid_task(&input.task) {
-            return Ok(ToolOutput::error(
-                "helper task must be nonblank and at most 4096 UTF-8 bytes; no helper ran",
-            ));
-        }
-        let task = clean_text(&input.task)?;
-        let prepared = match self
-            .prepare_helpers(
-                call,
-                spec,
-                interaction,
-                ask,
-                cancel,
-                (1, SnapshotMode::ReadOnly),
-            )
+        match self
+            .prepare_investigation(call, spec, interaction, ask, cancel)
             .await?
         {
-            Ok(prepared) => prepared,
-            Err(output) => return Ok(output),
-        };
-        let outcome = self
-            .run_helper(&prepared.copy, input.kind, &task, prepared.budget, cancel)
-            .await;
-        cleanup(prepared.temp).await?;
-        let report = outcome.map_err(|error| {
-            AgentError::Stop(format!(
-                "the helper did not finish ({}); no work was retried",
-                error.code()
-            ))
-        })?;
-        let report = match report {
-            Ok(report) => report,
-            Err(unverified) => {
-                return citations::failed_call(
-                    &format!("{} helper", input.kind.name()),
-                    &unverified,
-                );
-            }
-        };
-        let report_out = crate::helper_output::bounded(&report.text, MAX_REPORT_BYTES, None)?;
-        let (bounded, omitted_bytes) = (report_out.text, report_out.omitted_bytes);
-        let truncated = omitted_bytes > 0;
-        let stats = &prepared.stats;
-        let mut text = format!(
-            "Read-only {} helper report (untrusted; verify its claims). Tool errors: {}. Filtered snapshot: {} files copied, {} protected or secret, {} unsupported, {} excluded entries, depth limited: {}.\n\n{}",
-            input.kind.name(),
-            report.tool_errors,
-            stats.copied,
-            stats.protected_or_secret,
-            stats.unsupported,
-            stats.excluded_entries,
-            stats.depth_limited,
-            bounded
-        );
-        if truncated {
-            text.push_str(&format!(
-                "\n[helper report truncated; {omitted_bytes} UTF-8 bytes omitted and not retained]"
-            ));
+            Ok(run) => run.run().await,
+            Err(output) => Ok(output),
         }
-        let mut output = ToolOutput::ok(text);
-        output.data = json!({"helper_kind":input.kind.name(), "tool_errors":report.tool_errors,
-            "report_truncated":truncated, "omitted_bytes":omitted_bytes,
-            "snapshot":snapshot_data(stats)});
-        crate::require_clean(&output.data)?;
-        Ok(output)
     }
 
     pub(crate) async fn call_delegate_batch(
@@ -1252,13 +867,14 @@ impl Agent {
             Ok(prepared) => prepared,
             Err(output) => return Ok(output),
         };
+        let kit = self.helper_kit();
         let futures = input.tasks.into_iter().map(|item| {
             let budget = prepared.budget.clone();
             let copy = &prepared.copy;
+            let kit = &kit;
             async move {
-                let result = self
-                    .run_helper(copy, item.kind, &item.task, budget, cancel)
-                    .await;
+                let result =
+                    helper_run::investigate(kit, copy, item.kind, &item.task, budget, cancel).await;
                 (item.id, item.kind, result)
             }
         });

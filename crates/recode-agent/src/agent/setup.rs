@@ -338,10 +338,20 @@ impl Agent {
         helper: needle::HelperModel,
         root: &Path,
     ) -> Result<Agent, AgentError> {
-        let mut agent = Agent::new(helper.provider, helper.model, root, &self.home)?;
+        Agent::new_helper(helper, root, &self.home, self.spend_target())
+    }
+
+    /// A helper agent on `helper` rooted at `root`, whose requests count against `spend`.
+    pub(crate) fn new_helper(
+        helper: needle::HelperModel,
+        root: &Path,
+        home: &Path,
+        spend: Option<budget::SpendTarget>,
+    ) -> Result<Agent, AgentError> {
+        let mut agent = Agent::new(helper.provider, helper.model, root, home)?;
         agent.request_effort = helper.effort;
         agent.request_output_cap = helper.max_output_tokens;
-        agent.spend_take = self.spend_target();
+        agent.spend_take = spend;
         Ok(agent)
     }
 

@@ -39,6 +39,7 @@ impl fmt::Debug for Needle {
 }
 
 /// The model a helper runs on, and how it asks.
+#[derive(Clone)]
 pub(crate) struct HelperModel {
     pub(crate) provider: Arc<dyn Provider>,
     pub(crate) model: String,
