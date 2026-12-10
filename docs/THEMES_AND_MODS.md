@@ -98,8 +98,8 @@ Recodeing already supports the rest of the customization stack natively:
 | Mod Type | Global Location | Project Location | Notes |
 | --- | --- | --- | --- |
 | **Themes & ASCIIs** | `~/.config/recode/themes/*.json` | `.recode/themes/*.json` | Web Dashboard + TUI colors, font, ASCII banner, quick prompts |
-| **Custom Slash Presets** | `~/.config/recode/presets/*.md` | `.recode/presets/*.md` | Markdown prompt templates with `$ARGUMENTS` and `$1..$9`. Your own preset is kept over a project preset with the same name, with a notice. A project preset that links outside the project is not loaded. |
-| **Skills / Riffs** | `~/.config/recode/riffs/` & `~/.claude/skills/` | `.recode/riffs/` & `.claude/skills/` | `SKILL.md` agent skill folders (shown in Dashboard Style → Loaded mods). Your own skill is kept over a project skill with the same name, with a notice. |
+| **Custom Slash Presets** | `~/.config/recode/presets/*.md` | `.recode/presets/*.md` | Markdown prompt templates with `$ARGUMENTS` and `$1..$9`, in the dashboard only. Your own preset is kept over a project preset with the same name, with a notice. A project preset that links outside the project is not loaded. |
+| **Skills / Riffs** | `~/.config/recode/riffs/`, `~/.agents/skills/` & `~/.claude/skills/` | `.recode/riffs/`, `.agents/skills/` & `.claude/skills/` | `SKILL.md` agent skill folders (shown in Dashboard Style → Loaded mods). Type `/name` to run one in any front end ([how](REFERENCE.md#running-a-riff-by-name)). Your own skill is kept over a project skill with the same name, with a notice. |
 | **Project Instructions** | `~/.config/recode/AGENTS.md` | `AGENTS.md` / `CLAUDE.md` | Automatically loaded workspace guidance |
 | **Custom Agent Roles** | `~/.config/recode/settings.json` (`players`) | `.recode/settings.json` | Define custom named sub-agents with custom instructions, models & tool globs |
 | **Hooks** | `~/.config/recode/settings.json` (`gate.hooks`) | `.recode/settings.json`, once you trust that file | Shell commands run around tool calls |

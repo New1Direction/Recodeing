@@ -137,7 +137,7 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 | Amp | Recodeing | In plain words | Status |
 | --- | --- | --- | --- |
 | `AGENTS.md` | **Charts** (`AGENTS.md`) | Initial user and ancestor guidance is saved as a snapshot; mentions, symlinks and subdirectory guidance are not yet loaded. | partial |
-| Skills (`SKILL.md`) | **Riffs** | List candidates, inspect and select snapshots, or opt in to project discovery. Explicit selections can be bound to a review ID; skill programs do not start automatically. | partial |
+| Skills (`SKILL.md`) | **Riffs** | Run one by typing `/name`; list candidates, inspect and select snapshots, or opt in to project discovery. Explicit selections can be bound to a review ID; skill programs do not start automatically. | partial |
 | Plugins (TypeScript, on Bun) | **Pedals** | Small programs in any language that sit in the signal chain: they see each tool call and can pass, change or block it. | planned |
 | Plugin events | **Taps** | `take.start`, `turn.start`, `tool.call`, `tool.result`, `turn.end`. | planned |
 | Toolboxes (legacy) | **Rack** | Drop an executable in a folder and it becomes a tool. | planned |
