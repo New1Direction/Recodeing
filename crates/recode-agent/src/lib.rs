@@ -34,6 +34,7 @@ mod notes;
 mod pressings;
 mod recall;
 mod riff_command;
+pub use riff_command::RunnableRiff;
 mod scratch;
 mod search_subagent;
 mod second_ear;

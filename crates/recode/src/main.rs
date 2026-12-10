@@ -3225,6 +3225,11 @@ async fn run_cli() -> Result<()> {
                     PromptCommand::Quit => break,
                     PromptCommand::Help => {
                         eprintln!("{PROMPT_HELP}");
+                        match agent.runnable_riffs().await {
+                            Ok(riffs) if riffs.is_empty() => eprintln!("No riffs found."),
+                            Ok(riffs) => eprintln!("{}", riff_help(&riffs)),
+                            Err(err) => eprintln!("[cannot list riffs: {}]", terminal_safe(&err.to_string())),
+                        }
                         continue;
                     }
                     PromptCommand::Handoff(goal) => {
@@ -3259,12 +3264,23 @@ async fn run_cli() -> Result<()> {
                         io::stderr().flush()?;
                         continue;
                     }
-                    PromptCommand::Unknown => {
-                        eprintln!(
-                            "[unknown command; nothing was sent. Enter /help for commands, or /paste to send text that starts with a slash]"
-                        );
-                        continue;
-                    }
+                    PromptCommand::Unknown => match agent.runnable_riffs().await {
+                        // The agent runs the riff when the line reaches it.
+                        Ok(riffs) if riffs.iter().any(|riff| prompt[1..] == riff.name) => {}
+                        Ok(_) => {
+                            eprintln!(
+                                "[unknown command; nothing was sent. Enter /help for commands and riffs, or /paste to send text that starts with a slash]"
+                            );
+                            continue;
+                        }
+                        Err(err) => {
+                            eprintln!(
+                                "[cannot list riffs, so nothing was sent: {}]",
+                                terminal_safe(&err.to_string())
+                            );
+                            continue;
+                        }
+                    },
                     PromptCommand::Paste | PromptCommand::Text => {}
                 }
                 if prompt == "/paste" {
@@ -3408,8 +3424,28 @@ Commands, each on its own line:
   /paste  Enter several lines as one prompt; finish with /end, or discard with /cancel.
   /handoff [goal]  Summarize the conversation into a fresh thread.
   /quit   Leave the conversation.
-Any other line is sent to the model as a prompt. A single word that starts with a slash is
-treated as a mistyped command and is not sent; use /paste to send it as text.";
+  /name [arguments]  Run the riff (skill) with that name; /help lists them.
+Any other line is sent to the model as a prompt. A single word that starts with a slash and names
+no riff is treated as a mistyped command and is not sent; use /paste to send it as text.";
+
+/// The riffs `/help` lists: one line each, the name, its description and whether it came with
+/// the project.
+fn riff_help(riffs: &[recode_agent::RunnableRiff]) -> String {
+    let mut out = String::from("Riffs (run one with /name [arguments]):");
+    for riff in riffs {
+        let from = if riff.from_project {
+            " (this project)"
+        } else {
+            ""
+        };
+        out.push_str(&format!(
+            "\n  /{}  {}{from}",
+            riff.name,
+            terminal_safe(&riff.description)
+        ));
+    }
+    out
+}
 
 /// What one line typed at the interactive prompt asks for.
 #[derive(Debug, PartialEq, Eq)]

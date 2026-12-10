@@ -23,6 +23,19 @@ pub(crate) struct RiffCommands {
     extra_dirs: Vec<String>,
 }
 
+/// How many characters of a riff's description a front end's help shows.
+const MAX_LISTED_DESCRIPTION_CHARS: usize = 200;
+
+/// A riff the person can run by typing its name, for a front end's help and completion.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunnableRiff {
+    pub name: String,
+    /// On one line, cut at 200 characters, redacted.
+    pub description: String,
+    /// It came with the project, not from the person's own folders.
+    pub from_project: bool,
+}
+
 /// A riff ready to add to a turn: a line for the person, and the text for the model.
 pub(crate) struct RiffRun {
     pub notice: String,
@@ -92,6 +105,43 @@ impl Agent {
     /// folders, each of `extra_dirs` (the `riff_dirs` setting), and the project.
     pub fn enable_riff_commands(&mut self, dirs: Dirs, extra_dirs: Vec<String>) {
         self.riff_commands = Some(Arc::new(RiffCommands { dirs, extra_dirs }));
+    }
+
+    /// The riffs the person can run by typing `/name`, sorted by name. Empty when riffs are not
+    /// on or this agent is a helper. Reads the riff folders, so call it when it is needed.
+    pub async fn runnable_riffs(&self) -> Result<Vec<RunnableRiff>, AgentError> {
+        if !matches!(self.profile, AgentProfile::Normal) {
+            return Ok(Vec::new());
+        }
+        let Some(commands) = self.riff_commands.clone() else {
+            return Ok(Vec::new());
+        };
+        let root = self.root.clone();
+        let set = tokio::task::spawn_blocking(move || {
+            riffs::discover(&commands.dirs, Some(&root), &commands.extra_dirs)
+        })
+        .await
+        .map_err(|_| AgentError::Session("the riff finder stopped unexpectedly".into()))?;
+        set.riffs
+            .iter()
+            .map(|riff| {
+                let line = riff
+                    .description
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let mut description: String =
+                    line.chars().take(MAX_LISTED_DESCRIPTION_CHARS).collect();
+                if description.len() < line.len() {
+                    description.push_str("...");
+                }
+                Ok(RunnableRiff {
+                    name: riff.name.clone(),
+                    description: clean_text(&description)?,
+                    from_project: riff.source.is_project(),
+                })
+            })
+            .collect()
     }
 
     /// The riff the person's message names, loaded and redacted, or `None` when the message names

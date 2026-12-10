@@ -48,6 +48,63 @@ fn run_with_input(home: &Path, project: &Path, args: &[&str], input: &[u8]) -> O
 }
 
 #[test]
+fn a_bare_riff_name_runs_the_riff_and_help_lists_the_riffs() {
+    use recode_core::{MessageKind, Role};
+    use recode_store::Store;
+
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    let riff = project.join(".recode/riffs/greet");
+    fs::create_dir_all(&riff).unwrap();
+    fs::write(
+        riff.join("SKILL.md"),
+        "---\nname: greet\ndescription: Greet someone\n---\nSay hello.",
+    )
+    .unwrap();
+    let script = temp.path().join("script.json");
+    // One step only: a second model request would fail the run.
+    fs::write(
+        &script,
+        r#"{"format":"recode-mock@v1","steps":[{"text":"Finished."}]}"#,
+    )
+    .unwrap();
+    let output = run_with_input(
+        temp.path(),
+        &project,
+        &["--mock", script.to_str().unwrap()],
+        b"/help\n/greet\n/quit\n",
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("  /greet  Greet someone (this project)"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("Running the riff `greet`"), "{stderr}");
+    assert!(!stderr.contains("[unknown command"), "{stderr}");
+
+    let take = stderr
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("[saved conversation: ")
+                .and_then(|s| s.strip_suffix(']'))
+        })
+        .unwrap();
+    let store = Store::open(temp.path().join("recode-home/data/recode.db")).unwrap();
+    let id = store.resolve_take(take).unwrap().id;
+    let prompts: Vec<_> = store
+        .messages(&id)
+        .unwrap()
+        .iter()
+        .filter(|entry| {
+            entry.message.role == Role::User && entry.message.meta.kind == MessageKind::Normal
+        })
+        .map(|entry| entry.message.text())
+        .collect();
+    assert_eq!(prompts, vec!["/greet"]);
+}
+
+#[test]
 fn help_and_mistyped_commands_are_not_sent_to_the_model() {
     use recode_core::{MessageKind, Role};
     use recode_store::Store;
