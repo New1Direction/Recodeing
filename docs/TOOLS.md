@@ -15,6 +15,13 @@ Rules every tool keeps:
   a `..` step back out of a symlink or a missing folder is refused. Paths that end outside the
   project, or reach it through a link, are refused, and the error says to give the path from the
   project root.
+- The one exception is the connection's scratch folder, when it has one (`claude-agent` does; see
+  [CLAUDE_AGENT.md](CLAUDE_AGENT.md)): a folder made for the session that the model was told it
+  may use for throwaway files. `write_file` and `read_file` work inside it, with the folder as
+  their root, so the same checks hold there (no symlinks, no `..` out, the same size limits). A
+  file there can be written again without being read first, since the session made everything in
+  it. A refused path outside the project names the scratch folder. Limits: no other tool reaches
+  it, helpers and swarm roles never do, and it is removed when the connection closes.
 - Results are text the model reads, plus a `Display` for the screen and small `data` for the tape.
 - Text that came from outside (file contents, command output, web pages) is returned as is and is
   never interpreted as instructions. Tool descriptions say so where it applies.

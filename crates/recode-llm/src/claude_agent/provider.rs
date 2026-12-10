@@ -67,15 +67,26 @@ struct LiveSession {
 pub struct ClaudeAgentProvider {
     config: ClaudeAgentConfig,
     live: Arc<Mutex<Option<LiveSession>>>,
+    /// Where `claude` keeps its temporary files, among them the scratchpad its prompt offers the
+    /// model (`CLAUDE_CODE_TMPDIR`). Made with the provider in the system temporary folder and
+    /// removed with it. None when that folder could not take a new one; `claude` then keeps its
+    /// own default and the agent's file tools cannot reach the scratchpad, as before.
+    scratch: Option<tempfile::TempDir>,
 }
 
 impl ClaudeAgentProvider {
     /// Create a provider with the given configuration. Makes no subprocess calls until
     /// [`Provider::stream`] is invoked.
     pub fn new(config: ClaudeAgentConfig) -> Self {
+        let temp = std::env::temp_dir();
+        let temp = temp.canonicalize().unwrap_or(temp);
         Self {
             config,
             live: Arc::new(Mutex::new(None)),
+            scratch: tempfile::Builder::new()
+                .prefix("recode-scratch-")
+                .tempdir_in(temp)
+                .ok(),
         }
     }
 
@@ -103,6 +114,10 @@ impl Provider for ClaudeAgentProvider {
 
     fn connection(&self) -> &str {
         CONNECTION
+    }
+
+    fn scratch_dir(&self) -> Option<&std::path::Path> {
+        self.scratch.as_ref().map(tempfile::TempDir::path)
     }
 
     fn caps(&self, model: &str) -> ModelCaps {
@@ -204,6 +219,7 @@ impl Provider for ClaudeAgentProvider {
                 let proc = ClaudeProcess::spawn(
                     &executable,
                     self.config.cwd.as_deref(),
+                    self.scratch_dir(),
                     &request.model,
                     request.effort,
                     system_mode,

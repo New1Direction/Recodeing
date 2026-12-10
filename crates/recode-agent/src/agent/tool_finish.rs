@@ -122,11 +122,21 @@ impl Agent {
                 "this path is not available to swarm roles",
             )));
         }
-        let prepared = if call.name == "patch"
+        let scratch_dir = self.provider.scratch_dir();
+        let scratch = matches!(self.profile, AgentProfile::Normal)
+            .then(|| scratch_target(call, &self.root, scratch_dir))
+            .flatten();
+        let call_root = scratch
+            .as_ref()
+            .map_or_else(|| self.root.clone(), |target| target.root.clone());
+        let prepared = if let Some(target) = &scratch {
+            recode_tools::prepare(&call_in_scratch(call, &target.relative), &target.root)
+        } else if call.name == "patch"
             && matches!(
                 self.gate.mode(),
                 GateMode::Free | GateMode::Workspace | GateMode::Bypass
-            ) {
+            )
+        {
             let hashes = self
                 .read_file_hashes
                 .lock()
@@ -138,7 +148,11 @@ impl Agent {
         };
         let prepared = match prepared {
             Ok(prepared) => prepared,
-            Err(error) => return Ok(BuiltinPrepared::Finish(ToolOutput::error(error))),
+            Err(error) => {
+                return Ok(BuiltinPrepared::Finish(ToolOutput::error(
+                    with_scratch_hint(error, call, scratch_dir),
+                )));
+            }
         };
         let facts = prepared.facts();
         // A tool can report several paths rather than a single `input.path`. Apply the same
@@ -211,7 +225,12 @@ impl Agent {
                         "the turn was interrupted before the tool ran".into(),
                     ));
                 }
-                let unread = self.unread_edit_paths(&prepared);
+                // Everything in the scratch folder was made during this session.
+                let unread = if scratch.is_some() {
+                    Vec::new()
+                } else {
+                    self.unread_edit_paths(&prepared)
+                };
                 if !unread.is_empty() {
                     let names: Vec<String> = unread
                         .iter()
@@ -238,7 +257,7 @@ impl Agent {
                         .check(&recode_gate::paths::normalize(path, &root))
                         .is_none()
                 }));
-                Ok(BuiltinPrepared::Run(Box::new(prepared), options))
+                Ok(BuiltinPrepared::Run(Box::new(prepared), options, call_root))
             }
             Decision::Block { code, message, by } => Ok(BuiltinPrepared::Finish(gate_blocked(
                 code.as_str(),

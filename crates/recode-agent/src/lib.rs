@@ -33,6 +33,7 @@ mod agent;
 mod notes;
 mod pressings;
 mod recall;
+mod scratch;
 mod search_subagent;
 mod second_ear;
 mod session;
@@ -48,6 +49,7 @@ mod unplugged;
 pub mod worktree;
 
 use notes::*;
+use scratch::*;
 use search_subagent::*;
 use tool_support::*;
 

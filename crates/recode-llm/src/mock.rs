@@ -652,6 +652,7 @@ struct Inner {
 #[derive(Clone, Debug)]
 pub struct MockProvider {
     inner: Arc<Inner>,
+    scratch_dir: Option<std::path::PathBuf>,
 }
 
 impl MockProvider {
@@ -659,6 +660,7 @@ impl MockProvider {
     pub fn new(connection: impl Into<String>, script: MockScript) -> Self {
         let rule_uses = vec![0; script.rules.len()];
         Self {
+            scratch_dir: None,
             inner: Arc::new(Inner {
                 connection: connection.into(),
                 script,
@@ -679,6 +681,13 @@ impl MockProvider {
                 ..MockScript::new()
             },
         )
+    }
+
+    /// The same mock, reporting `dir` as its scratch folder, as a connection whose model was
+    /// told of one does. The mock neither makes nor removes the folder.
+    pub fn with_scratch_dir(mut self, dir: std::path::PathBuf) -> Self {
+        self.scratch_dir = Some(dir);
+        self
     }
 
     /// A mock from JSON text in the `recode-mock@v1` format.
@@ -930,6 +939,10 @@ impl Provider for MockProvider {
 
     fn caps(&self, _model: &str) -> ModelCaps {
         self.inner.script.caps.clone().unwrap_or_default()
+    }
+
+    fn scratch_dir(&self) -> Option<&Path> {
+        self.scratch_dir.as_deref()
     }
 
     async fn stream(

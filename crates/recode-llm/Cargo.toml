@@ -25,6 +25,7 @@ which.workspace = true
 thiserror.workspace = true
 url.workspace = true
 aws-lc-rs.workspace = true
+tempfile.workspace = true
 
 [features]
 # A local fake of OpenAI's sign-in and API hosts, for this crate's tests and the dashboard's.

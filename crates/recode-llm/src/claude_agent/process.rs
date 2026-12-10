@@ -62,6 +62,7 @@ impl ClaudeProcess {
     pub async fn spawn(
         executable: &Path,
         cwd: Option<&Path>,
+        scratch: Option<&Path>,
         model: &str,
         effort: Option<Effort>,
         system_mode: SystemPromptMode,
@@ -72,6 +73,10 @@ impl ClaudeProcess {
         apply_isolation_env(&mut cmd);
         if let Some(dir) = cwd {
             cmd.current_dir(dir);
+        }
+        // The scratchpad Claude Code's prompt offers the model lives under this folder.
+        if let Some(dir) = scratch {
+            cmd.env("CLAUDE_CODE_TMPDIR", dir);
         }
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())

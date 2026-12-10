@@ -505,3 +505,40 @@ async fn a_whole_system_prompt_replaces_claude_codes_own() {
         "{appended_init}"
     );
 }
+
+#[tokio::test]
+async fn the_cli_keeps_its_scratchpad_in_a_folder_the_provider_owns() {
+    // Claude Code's prompt offers the model a scratchpad under CLAUDE_CODE_TMPDIR. The provider
+    // makes that a folder of its own, so the agent knows where it is and can let the file tools
+    // work there, and removes it when the provider goes.
+    let fake = FakeClaude::new(FakeScenario::default());
+    let provider = ClaudeAgentProvider::new(config_for(&fake));
+    let scratch = provider
+        .scratch_dir()
+        .expect("a scratch folder")
+        .to_path_buf();
+    assert!(scratch.is_dir());
+    let req = ModelRequest::simple(
+        "claude-opus-5-5",
+        Channel::Main,
+        "sys",
+        vec![Message::user("hi")],
+    );
+
+    let stream = provider
+        .stream(req, CancellationToken::new())
+        .await
+        .unwrap();
+    recode_llm::drain(stream).await.unwrap();
+
+    let runs = fake.recorded_runs();
+    assert_eq!(
+        runs[0]
+            .env
+            .get("CLAUDE_CODE_TMPDIR")
+            .and_then(|v| v.as_str()),
+        scratch.to_str()
+    );
+    drop(provider);
+    assert!(!scratch.exists());
+}

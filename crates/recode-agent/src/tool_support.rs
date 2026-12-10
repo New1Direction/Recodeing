@@ -3,9 +3,11 @@
 use crate::*;
 
 pub(crate) enum BuiltinPrepared {
+    /// Ready to run against the root it was prepared for: the project, or the scratch folder.
     Run(
         Box<recode_tools::PreparedCall>,
         recode_tools::ExecutionOptions,
+        PathBuf,
     ),
     Finish(ToolOutput),
 }
@@ -15,6 +17,7 @@ pub(crate) enum ParallelItem {
         call: ToolCall,
         prepared: Box<recode_tools::PreparedCall>,
         options: recode_tools::ExecutionOptions,
+        root: PathBuf,
     },
     Immediate {
         call: ToolCall,
@@ -52,7 +55,6 @@ pub(crate) fn is_parallel_readonly_call(call: &ToolCall, tools: &mcp::Snapshot) 
 pub(crate) fn launch_parallel_item(
     slot_idx: usize,
     item: ParallelItem,
-    root: &Path,
     join_set: &mut tokio::task::JoinSet<(usize, ToolCall, ToolOutput, u64)>,
     on_update: &mut impl FnMut(Update<'_>),
     on_observation: &mut impl FnMut(TurnObservation<'_>),
@@ -62,13 +64,13 @@ pub(crate) fn launch_parallel_item(
             call,
             prepared,
             options,
+            root,
         } => {
             on_update(Update::ToolCall(&call));
             on_observation(TurnObservation::ToolStarted {
                 call: &call,
                 effect: Effect::ReadOnly,
             });
-            let root = root.to_path_buf();
             join_set.spawn_blocking(move || {
                 let started = Instant::now();
                 let output = if options

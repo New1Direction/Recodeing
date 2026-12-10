@@ -489,11 +489,12 @@ impl Agent {
                                         )
                                         .await?;
                                     prepared_batch.push(match item {
-                                        BuiltinPrepared::Run(prepared, options) => {
+                                        BuiltinPrepared::Run(prepared, options, root) => {
                                             ParallelItem::Ready {
                                                 call,
                                                 prepared,
                                                 options,
+                                                root,
                                             }
                                         }
                                         BuiltinPrepared::Finish(output) => {
@@ -523,7 +524,6 @@ impl Agent {
                                         launch_parallel_item(
                                             next_launch,
                                             item,
-                                            &self.root,
                                             &mut join_set,
                                             &mut *on_update,
                                             &mut *on_observation,
@@ -587,7 +587,6 @@ impl Agent {
                                         launch_parallel_item(
                                             next_launch,
                                             item,
-                                            &self.root,
                                             &mut join_set,
                                             &mut *on_update,
                                             &mut *on_observation,

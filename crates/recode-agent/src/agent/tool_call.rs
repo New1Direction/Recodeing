@@ -348,9 +348,8 @@ impl Agent {
             .await?
         {
             BuiltinPrepared::Finish(output) => Ok(output),
-            BuiltinPrepared::Run(prepared, options) => {
+            BuiltinPrepared::Run(prepared, options, root) => {
                 let write_paths = prepared.facts().writes;
-                let root = self.root.clone();
                 let output = run_tool_worker(&call.name, move || {
                     if options
                         .cancel

@@ -344,6 +344,14 @@ pub trait Provider: Send + Sync {
     /// What `model` can do, as far as this build knows.
     fn caps(&self, model: &str) -> ModelCaps;
 
+    /// A folder outside the project that the model behind this connection was told it may use
+    /// for throwaway files, made for this connection and removed with it. The agent lets
+    /// `write_file` and `read_file` work inside it. None by default: most connections tell the
+    /// model of no such folder.
+    fn scratch_dir(&self) -> Option<&std::path::Path> {
+        None
+    }
+
     /// Send one request and stream the reply. The request is sent at most once: adapters retry only
     /// failures that provably happened before the provider started work (connection refused, 429,
     /// 5xx before any byte of the body). Cancelling ends the stream with [`LlmError::Cancelled`].
