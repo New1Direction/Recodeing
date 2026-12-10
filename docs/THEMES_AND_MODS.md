@@ -103,4 +103,4 @@ Recodeing already supports the rest of the customization stack natively:
 | **Project Instructions** | `~/.config/recode/AGENTS.md` | `AGENTS.md` / `CLAUDE.md` | Automatically loaded workspace guidance |
 | **Custom Agent Roles** | `~/.config/recode/settings.json` (`players`) | `.recode/settings.json` | Define custom named sub-agents with custom instructions, models & tool globs |
 | **Hooks** | `~/.config/recode/settings.json` (`gate.hooks`) | `.recode/settings.json`, once you trust that file | Shell commands run around tool calls |
-| **Pedals** | `~/.config/recode/settings.json` (`pedals`) | Never: a project cannot add pedals | `recode-pedal@v1` stdio plugins. Planned: Recodeing reads the setting but does not start pedals yet |
+| **Pedals** | `~/.config/recode/settings.json` (`pedals`) | Never: a project cannot add pedals | `recode-pedal@v1` stdio plugins. A name is defined once: a second definition needs `"override": true`, or settings do not load. Planned: Recodeing reads the setting but does not start pedals yet |

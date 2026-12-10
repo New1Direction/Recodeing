@@ -726,6 +726,10 @@ pub struct PedalConfig {
     pub command: Vec<String>,
     pub env: BTreeMap<String, String>,
     pub disabled: bool,
+    /// This definition replaces an earlier one of the same name: earlier in the same file, or in
+    /// your settings file when this one is given on the command line. Without it, a second
+    /// definition stops settings from loading.
+    pub r#override: bool,
 }
 
 #[cfg(test)]

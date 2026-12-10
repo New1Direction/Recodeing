@@ -56,6 +56,7 @@ use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+mod pedals;
 mod trust;
 pub use trust::{
     AppliedSettings, HeldBack, ProjectSettingsTrust, TRUSTED_PROJECT_SETTINGS,
@@ -746,6 +747,9 @@ pub fn load(
         return Err(error);
     }
     if let Some(error) = zero_error(&settings, &read) {
+        return Err(error);
+    }
+    if let Some(error) = pedals::pedal_error(&read) {
         return Err(error);
     }
 

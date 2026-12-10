@@ -14,14 +14,18 @@ Pedals run with your user's full permissions. Only install pedals you trust.
 
 | Source | How it is found |
 | --- | --- |
-| Settings | `pedals.<name>.command` (program and arguments), optional `env`, `disabled`, in your own settings file |
+| Settings | `pedals.<name>.command` (program and arguments), optional `env`, `disabled`, `override`, in your own settings file |
 | User | an executable file or a directory with an executable `pedal` in `~/.config/recode/pedals/` |
 
 Pedals load only from outside the project, never from a folder the model can write. A project's
 `.recode/settings.json` cannot declare pedals, even once you trust it: its `pedals` key is
 ignored with a notice, and `<project>/.recode/pedals/` is never read.
 
-Same name: settings win over the folder. The pedal's name is its settings key, or its
+A pedal name is defined once. A second definition of the same name must say `"override": true`
+to replace the first, or settings do not load, with an error naming the pedal. A second
+definition is the same name later in your settings file, a `command` for it on the command line,
+or a settings entry for a pedal in your pedals folder. On the command line, an entry without
+`command` (such as `{"disabled": true}`) changes your pedal and is not a second definition. The pedal's name is its settings key, or its
 file or directory name without extension. Names match `^[a-z0-9][a-z0-9-]{0,31}$`.
 
 ## Lifecycle
@@ -57,6 +61,9 @@ Result:
 ```
 
 - `taps`: which of `take.start`, `turn.start`, `tool.call`, `tool.result`, `turn.end` to receive.
+- A pedal that lists two tools with the same `name`, or two commands with the same `id`, is not
+  loaded, with a notice. A pedal cannot replace another pedal's tools or a built-in tool: its
+  tools always carry its own prefix.
 - `tools`: offered to the model as `pedal__<pedal>__<name>`. `effect` is one of `read_only`,
   `idempotent_effect`, `non_idempotent_effect`; missing means `non_idempotent_effect`.
 - `commands`: shown on the board as `<pedal>: <title>`.
