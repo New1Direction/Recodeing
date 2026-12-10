@@ -362,6 +362,26 @@ finish successfully. Completed assistant messages remain separately checked and 
 {"type":"system","subtype":"notice","level":"warn","text":"MCP server `docs` took 4 s to start","parent_tool_use_id":null,"session_id":"tk_01k742sg00040g2081040g2081"}
 ```
 
+### `helper_report`
+
+A background helper's report reached the conversation (`--delegate-background`). Its tool call was
+answered earlier by a tool result saying it started; this line holds what that call would have
+returned had it blocked. It is written when the report is added: after the tool results of a step,
+or before the next request when the model had ended its reply. A helper stopped before it finished
+gets a `notice` instead.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `id` | string | The helper's id in its turn: `bg1`, `bg2`, ... |
+| `tool` | string | The tool that started it, such as `delegate_investigation` or `delegate_edit`. |
+| `is_error` | boolean | Whether the report is an error result. |
+| `text` | string | The report, as the tool result would have held it. Untrusted. |
+| `data` | any, optional | Small facts from the helper, as in a tool result's `tool.data`. |
+
+```json
+{"type":"system","subtype":"helper_report","id":"bg1","tool":"delegate_investigation","is_error":false,"text":"Read-only code helper report (untrusted; verify its claims). ...","data":{"helper_kind":"code","tool_errors":0},"parent_tool_use_id":null,"session_id":"tk_01k742sg00040g2081040g2081"}
+```
+
 ### `overdub_started` and `overdub_finished`
 
 A helper agent began or ended. Both lines belong to the agent that started the overdub, so their

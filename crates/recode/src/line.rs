@@ -1354,6 +1354,20 @@ pub(super) async fn run(
                             text: text.to_owned(),
                         });
                     }
+                    Update::HelperReport { id, tool, output } => {
+                        let mut emitter = emitter.borrow_mut();
+                        let Some(output) = redacted_output(output) else {
+                            emitter.failed = true;
+                            emitter.cancel.cancel();
+                            return;
+                        };
+                        emitter.event(AgentEvent::HelperReport {
+                            run: run.clone(),
+                            id: id.to_owned(),
+                            tool: tool.to_owned(),
+                            output,
+                        });
+                    }
                     _ => {}
                 },
                 |observation| {
@@ -1427,11 +1441,7 @@ pub(super) async fn run(
                             output,
                             duration_ms,
                         } => {
-                            // Tool metadata can contain outside content too; redact it before output.
-                            let safe = serde_json::to_value(output)
-                                .map(|value| recode_tape::redact::redact(&value).0)
-                                .and_then(serde_json::from_value::<ToolOutput>);
-                            let Ok(mut output) = safe else {
+                            let Some(mut output) = redacted_output(output) else {
                                 let mut emitter = emitter.borrow_mut();
                                 emitter.failed = true;
                                 emitter.cancel.cancel();
@@ -1483,11 +1493,8 @@ pub(super) async fn run(
                             before_tokens,
                             after_tokens,
                         },
-                        TurnObservation::HelperReport(_) => AgentEvent::Notice {
-                            level: NoticeLevel::Info,
-                            text: "A background helper's report was added to the conversation."
-                                .into(),
-                        },
+                        // Written from `Update::HelperReport`, which carries the helper's output.
+                        TurnObservation::HelperReport(_) => return,
                     };
                     emitter.borrow_mut().event(event);
                 },
@@ -1680,6 +1687,15 @@ pub(super) async fn run(
         bail!(failure);
     }
     Ok(())
+}
+
+/// A tool's output with everything in it redacted, metadata included, since that can hold outside
+/// content too. `None` if it could not be redacted safely.
+fn redacted_output(output: &ToolOutput) -> Option<ToolOutput> {
+    serde_json::to_value(output)
+        .map(|value| recode_tape::redact::redact(&value).0)
+        .and_then(serde_json::from_value::<ToolOutput>)
+        .ok()
 }
 
 #[cfg(test)]

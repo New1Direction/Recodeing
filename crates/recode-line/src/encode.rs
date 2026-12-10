@@ -1033,6 +1033,17 @@ impl Encoder {
                 parent_tool_use_id: parent,
                 session_id: session,
             })),
+            AgentEvent::HelperReport {
+                id, tool, output, ..
+            } => out.push(system(SystemMessage::HelperReport {
+                id: id.clone(),
+                tool: tool.clone(),
+                is_error: output.is_error,
+                text: output.text(),
+                data: (!output.data.is_null()).then(|| output.data.clone()),
+                parent_tool_use_id: parent,
+                session_id: session,
+            })),
             AgentEvent::Notice { level, text } => out.push(system(SystemMessage::Notice {
                 level: *level,
                 text: text.clone(),
@@ -1451,6 +1462,29 @@ mod tests {
         let lines = encoder.encode(&opened());
         assert_eq!(types(&lines), ["system/init", "system/notice"]);
         assert_eq!(lines[1].session_id(), Some(take().as_str()));
+    }
+
+    #[test]
+    fn a_helper_report_is_a_system_line_with_its_text_and_data() {
+        let mut encoder = encoder(EncoderOptions::default());
+        encoder.encode(&opened());
+        let mut output = ToolOutput::ok("Read-only code helper report");
+        output.data = json!({"helper_kind": "code", "tool_errors": 0});
+        let lines = encoder.encode(&AgentEvent::HelperReport {
+            run: RunId::new(),
+            id: "bg1".into(),
+            tool: "delegate_investigation".into(),
+            output,
+        });
+        assert_eq!(types(&lines), ["system/helper_report"]);
+        let value = serde_json::to_value(&lines[0]).unwrap();
+        assert_eq!(value["id"], "bg1");
+        assert_eq!(value["tool"], "delegate_investigation");
+        assert_eq!(value["is_error"], false);
+        assert_eq!(value["text"], "Read-only code helper report");
+        assert_eq!(value["data"]["helper_kind"], "code");
+        assert_eq!(value["session_id"], take().as_str());
+        assert!(value["parent_tool_use_id"].is_null());
     }
 
     #[test]

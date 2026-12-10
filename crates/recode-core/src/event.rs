@@ -123,6 +123,14 @@ pub enum AgentEvent {
         output: ToolOutput,
         duration_ms: u64,
     },
+    /// A background helper's report reached the conversation. `output` is what `tool` would have
+    /// returned had the helper not run in the background.
+    HelperReport {
+        run: RunId,
+        id: String,
+        tool: String,
+        output: ToolOutput,
+    },
     Gate {
         run: RunId,
         call_id: String,
@@ -247,6 +255,21 @@ mod tests {
             serde_json::to_value(AgentEvent::Idle).unwrap()["type"],
             "idle"
         );
+    }
+
+    #[test]
+    fn a_helper_report_names_its_helper_and_tool() {
+        let event = AgentEvent::HelperReport {
+            run: RunId::new(),
+            id: "bg1".into(),
+            tool: "delegate_investigation".into(),
+            output: ToolOutput::ok("found it"),
+        };
+        let value = serde_json::to_value(&event).unwrap();
+        assert_eq!(value["type"], "helper_report");
+        assert_eq!(value["id"], "bg1");
+        assert_eq!(value["tool"], "delegate_investigation");
+        assert_eq!(serde_json::from_value::<AgentEvent>(value).unwrap(), event);
     }
 
     #[test]

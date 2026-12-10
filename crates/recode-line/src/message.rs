@@ -133,6 +133,21 @@ pub enum SystemMessage {
         parent_tool_use_id: Option<String>,
         session_id: Option<String>,
     },
+    /// Extension. A background helper's report reached the conversation.
+    HelperReport {
+        /// The helper's id in its turn: `bg1`, `bg2`, ...
+        id: String,
+        /// The helper tool that started it.
+        tool: String,
+        is_error: bool,
+        /// The report, as the tool's result would have held it.
+        text: String,
+        /// Small facts from the helper, as a tool result's `tool.data`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        data: Option<Value>,
+        parent_tool_use_id: Option<String>,
+        session_id: Option<String>,
+    },
     /// Extension. A helper agent started.
     OverdubStarted {
         overdub_id: String,
@@ -230,6 +245,7 @@ impl SystemMessage {
             SystemMessage::Meter { .. } => "meter",
             SystemMessage::Bounce { .. } => "bounce",
             SystemMessage::Notice { .. } => "notice",
+            SystemMessage::HelperReport { .. } => "helper_report",
             SystemMessage::OverdubStarted { .. } => "overdub_started",
             SystemMessage::OverdubFinished { .. } => "overdub_finished",
             SystemMessage::Ask { .. } => "ask",
@@ -252,6 +268,7 @@ impl SystemMessage {
             | SystemMessage::Meter { session_id, .. }
             | SystemMessage::Bounce { session_id, .. }
             | SystemMessage::Notice { session_id, .. }
+            | SystemMessage::HelperReport { session_id, .. }
             | SystemMessage::OverdubStarted { session_id, .. }
             | SystemMessage::OverdubFinished { session_id, .. }
             | SystemMessage::Ask { session_id, .. }
@@ -267,13 +284,14 @@ impl SystemMessage {
 }
 
 /// Every `subtype` of `system` this build writes.
-pub const SYSTEM_SUBTYPES: [&str; 16] = [
+pub const SYSTEM_SUBTYPES: [&str; 17] = [
     "init",
     "gate",
     "tool_started",
     "meter",
     "bounce",
     "notice",
+    "helper_report",
     "overdub_started",
     "overdub_finished",
     "ask",
