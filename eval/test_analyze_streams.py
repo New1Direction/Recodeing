@@ -149,6 +149,10 @@ class ClaudeCodeCutTests(unittest.TestCase):
     def test_shell_output_saved_to_a_file_is_a_cut(self) -> None:
         self.assertIs(True, self.cut("Bash", {"command": "make"}, "<persisted-output>\nOutput too large (80KB). Full output saved to: /t/o.txt"))
 
+    def test_a_cut_inside_a_json_result_is_a_cut(self) -> None:
+        text = '{"message":"Stopped task: (python3 - <<EOF\\nstart\\n\\n... [14520 characters truncated] ...\\n\\nend)"}'
+        self.assertIs(True, self.cut("TaskStop", {"task_id": "b1"}, text))
+
     def test_a_file_that_says_truncated_is_not_a_cut(self) -> None:
         self.assertIs(False, self.cut("Read", {"file_path": "/w/a.py"}, "     1\t# output is truncated by design", meta=read_meta(1, 1, 1)))
 
@@ -178,6 +182,30 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(summary["causes"], {"not_read_first": 1})
         self.assertEqual(summary["runner_truncated"], 1)
         self.assertEqual(summary["cut_by_harness"], 0)
+
+
+
+def row(config: str, task: str, run: int, **values: float | None) -> dict:
+    return {"config": config, "model_alias": "sonnet", "task_id": task, "run_idx": run, **values}
+
+
+class PairingTests(unittest.TestCase):
+    def test_trials_pair_on_task_and_run_where_both_observed_the_value(self) -> None:
+        rows = [
+            row("cand", "t1", 0, cut_pct=10.0),
+            row("base", "t1", 0, cut_pct=4.0),
+            row("cand", "t1", 1, cut_pct=None),
+            row("base", "t1", 1, cut_pct=2.0),
+            row("cand", "t2", 0, cut_pct=6.0),
+        ]
+
+        delta = az.paired_delta(rows, "cand", "base", "cut_pct")
+
+        self.assertEqual(delta["n_pairs"], 1)
+        self.assertEqual(delta["mean"], 6.0)
+
+    def test_no_pairs_is_unknown_not_zero(self) -> None:
+        self.assertIsNone(az.paired_delta([row("cand", "t1", 0, cut_pct=1.0)], "cand", "base", "cut_pct"))
 
 
 if __name__ == "__main__":

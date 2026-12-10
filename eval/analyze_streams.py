@@ -11,8 +11,11 @@ tool result with the call that asked for it, and reports, for each config:
 - `cut_by_harness`: only output the harness cut on its own. A page the model asked for, such as
   a `read_file` with a `limit` that returned that many lines, is not a cut.
 
-Usage: python3 -I eval/analyze_streams.py RUN_DIR
-(reads RUN_DIR/trials.jsonl for each config's harness and RUN_DIR/streams/*.jsonl)
+Each trial's rates are paired with the baseline config's trial of the same task and run, and the
+mean difference gets a 95% CI from eval/stats_v2.py, as pass rate, tokens and wall time do there.
+
+Usage: python3 eval/analyze_streams.py RUN_DIR --baseline CONFIG
+(reads RUN_DIR/trials.jsonl and RUN_DIR/streams/, as `run_matrix.py --streams-dir` names them)
 
 # Limits
 
@@ -41,6 +44,8 @@ for _path in (str(ROOT_DIR), str(EVAL_DIR)):
         sys.path.insert(0, _path)
 
 from eval.run_eval import EDIT_TOOLS, TRUNCATION_MARKERS  # noqa: E402
+from eval.run_matrix import ConfigSpec, stream_log_path  # noqa: E402
+from eval.stats_v2 import bootstrap_mean_ci, load_latest_records, paired_bootstrap_delta_ci  # noqa: E402
 
 CLAUDE_CODE_EDIT_TOOLS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"})
 
@@ -145,7 +150,9 @@ def _short_of_what_was_asked(shown: int, left: int, limit: object) -> bool:
 
 
 def _claude_code_cut(call: Call) -> bool:
-    if CLAUDE_CODE_CUT_LINE.search(call.content) or any(p in call.content for p in CLAUDE_CODE_CUT_PHRASES):
+    # A JSON result keeps its line breaks escaped; the cut marker sits on a line of its own.
+    unescaped = call.content.replace("\\n", "\n")
+    if CLAUDE_CODE_CUT_LINE.search(unescaped) or any(p in call.content for p in CLAUDE_CODE_CUT_PHRASES):
         return True
     read = call.meta.get("file") if call.name == "Read" else None
     if not isinstance(read, dict) or not all(isinstance(read.get(k), int) for k in ("numLines", "startLine", "totalLines")):
@@ -205,23 +212,93 @@ def read_stream(path: Path) -> list[dict]:
     return events
 
 
+# Per-trial values compared between configs: the runner's own fields, then the stream counts.
+PAIRED_KEYS = (
+    "pass_pct",
+    "failed_edit_rate_pct",
+    "stream_failed_edit_pct",
+    "truncated_output_rate_pct",
+    "cut_by_harness_pct",
+    "total_tokens",
+    "wall_time_s",
+)
+
+
+def paired_delta(rows: list[dict], candidate: str, baseline: str, key: str) -> dict | None:
+    """Mean candidate-minus-baseline difference of `key` with its 95% CI, over trials paired on
+    model, task and run where both observed it; None when no pair did. Unknown is not zero."""
+    base = {(r["model_alias"], r["task_id"], int(r["run_idx"])): r for r in rows if r["config"] == baseline}
+    pairs = []
+    for r in rows:
+        if r["config"] != candidate:
+            continue
+        b = base.get((r["model_alias"], r["task_id"], int(r["run_idx"])))
+        if b is not None and r.get(key) is not None and b.get(key) is not None:
+            pairs.append((float(r[key]), float(b[key])))
+    if not pairs:
+        return None
+    mean, lo, hi = paired_bootstrap_delta_ci(pairs)
+    return {"mean": round(mean, 2), "lo95": round(lo, 2), "hi95": round(hi, 2), "n_pairs": len(pairs)}
+
+
+def trial_rows(run_dir: Path) -> tuple[list[dict], dict[str, Counter]]:
+    """One row per completed trial with its runner fields and stream counts, and each config's
+    failed-edit causes added up. A trial whose stream is missing keeps its runner fields only."""
+    rows: list[dict] = []
+    causes: dict[str, Counter] = {}
+    for record in load_latest_records([run_dir / "trials.jsonl"]):
+        if record.get("status") != "completed":
+            continue
+        cfg = ConfigSpec(name=record["config"], kind=record["backend"], target="")
+        stream = stream_log_path(run_dir / "streams", cfg, record["model_alias"], _TaskId(record["task_id"]), int(record["run_idx"]))
+        row = dict(record, pass_pct=100.0 if record.get("passed") else 0.0)
+        if stream is not None and stream.exists():
+            summary = summarize(record["backend"], list(tool_calls(read_stream(stream))))
+            row.update(
+                stream_failed_edit_pct=summary["failed_edit_pct"],
+                cut_by_harness_pct=summary["cut_by_harness_pct"],
+                stream_edit_calls=summary["edit_calls"],
+                stream_failed_edits=summary["failed_edits"],
+                stream_cuts=summary["cut_by_harness"],
+                stream_tool_calls=summary["tool_calls"],
+            )
+            causes.setdefault(record["config"], Counter()).update(summary["causes"])
+        rows.append(row)
+    return rows, causes
+
+
+@dataclass(frozen=True)
+class _TaskId:
+    """The one TaskSpec field stream_log_path reads."""
+
+    id: str
+
+
+def report(run_dir: Path, baseline: str) -> dict:
+    rows, causes = trial_rows(run_dir)
+    out: dict = {"baseline": baseline, "configs": {}}
+    for config in sorted({r["config"] for r in rows}):
+        mine = [r for r in rows if r["config"] == config]
+        means = {}
+        for key in PAIRED_KEYS:
+            known = [float(r[key]) for r in mine if r.get(key) is not None]
+            means[key] = [round(v, 2) for v in bootstrap_mean_ci(known)] + [len(known)] if known else None
+        totals = {k: sum(r.get(k) or 0 for r in mine) for k in ("stream_edit_calls", "stream_failed_edits", "stream_cuts", "stream_tool_calls")}
+        out["configs"][config] = {
+            "trials": len(mine),
+            "mean_ci95_n": means,
+            "totals": totals,
+            "causes": dict(causes.get(config, Counter()).most_common()),
+            "vs_baseline": None if config == baseline else {key: paired_delta(rows, config, baseline, key) for key in PAIRED_KEYS},
+        }
+    return out
+
+
 def main(argv: list[str]) -> int:
-    if len(argv) != 2:
-        print(__doc__.split("\n\n")[0], file=sys.stderr)
-        print("usage: analyze_streams.py RUN_DIR", file=sys.stderr)
+    if len(argv) != 4 or argv[2] != "--baseline":
+        print("usage: analyze_streams.py RUN_DIR --baseline CONFIG", file=sys.stderr)
         return 2
-    run_dir = Path(argv[1])
-    backends = {}
-    for line in (run_dir / "trials.jsonl").read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            record = json.loads(line)
-            backends[record["config"]] = record["backend"]
-    per_config: dict[str, list[Call]] = {}
-    for stream in sorted((run_dir / "streams").glob("*.jsonl")):
-        config = stream.name.split("__", 1)[0]
-        per_config.setdefault(config, []).extend(tool_calls(read_stream(stream)))
-    report = {config: summarize(backends.get(config, "recode"), calls) for config, calls in per_config.items()}
-    print(json.dumps(report, indent=2, sort_keys=True))
+    print(json.dumps(report(Path(argv[1]), argv[3]), indent=2, sort_keys=True))
     return 0
 
 
