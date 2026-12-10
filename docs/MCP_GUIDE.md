@@ -149,7 +149,7 @@ and calling its tools. Project MCP trust currently supports Unix. See the
 
 ## Turn a server off for one conversation
 
-In the terminal session, enter `/mcp` to list this conversation's servers, each with
+In the terminal session or the TUI, enter `/mcp` to list this conversation's servers, each with
 whether it is on, its state and how many tools it has. `/mcp off my_server` takes that server's
 tools out of the conversation from the next model request, and `/mcp on my_server` offers them
 again. A tool call to a server that is off is refused with its name, so the model can do without

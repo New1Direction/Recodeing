@@ -36,6 +36,7 @@ Markers: `[ ]` (`pending`), `[~]` (`running`), `[x]` (`pass`), `[!]` (`fail`), `
 - `Ctrl-B` or `Tab` (when prompt input is empty): focus the checklist pane (`Tab` / `Esc` / `Ctrl-B` returns to the prompt).
 - Inside the checklist pane: `j`/`k` or `Down`/`Up` move selection; `Space` cycles status; `x`/`p` marks `pass`, `!`/`f` marks `fail`, `r` marks `running`, `-` marks `skip`, `0` resets to `pending`; `Enter` switches to the agent and asks it to verify that item with `checklist_update`.
 - Slash commands: `/checklist`, `/checklist load <FILE>`, `/checklist pass|fail|run|skip|reset <ID> [evidence]`.
+- MCP: `/mcp` lists this conversation's MCP servers, and `/mcp off <server>` or `/mcp on <server>` turns one off or on for it (see [turning a server off for one conversation](MCP_GUIDE.md#turn-a-server-off-for-one-conversation)).
 - Riffs: `/name` or `/name arguments` runs the riff (skill) with that name for the turn (see [running a riff by name](REFERENCE.md#running-a-riff-by-name)). `Tab` completes riff names after the built-in commands, and `/help` lists them, marking a project's.
 
 ## Expose Any TUI over MCP (`recode mcp serve`)

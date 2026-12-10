@@ -120,6 +120,8 @@ pub enum UiAction {
     None,
     SubmitPrompt(String),
     Handoff(Option<String>),
+    /// `/mcp` and what followed it.
+    Mcp(String),
     Sandbox(SandboxCommand),
     InlineShell(String),
     LoadChecklist(PathBuf),
@@ -145,6 +147,7 @@ const TUI_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/checklist", "Toggle, load, or update QA checklist"),
     ("/sandbox", "Control instant Linux sandbox"),
     ("/handoff", "Carry context into a new take"),
+    ("/mcp", "List MCP servers; /mcp off|on <server>"),
     ("/ralph", "Autonomous loop until checks pass"),
     ("/critique", "Audit code/UI against DESIGN.md"),
     ("/graph", "Inspect local codebase dependency graph"),
@@ -844,7 +847,7 @@ impl AppState {
         }
         if trimmed == "/help" {
             let mut help = String::from(
-                "Commands: /help, /clear, /status, /cost, /mode [name], /pair, /brief, /thinking, /diff, /shortcuts, /theme [name], /checklist, /sandbox [start|run|stop], /sb <cmd>, /handoff [goal], /update, /rewind, !<cmd>, /quit | Keys: Enter send, Shift+Tab mode, Up/Down history, Tab complete, Ctrl-L clear, Ctrl-C cancel",
+                "Commands: /help, /clear, /status, /cost, /mode [name], /pair, /brief, /thinking, /diff, /shortcuts, /theme [name], /checklist, /sandbox [start|run|stop], /sb <cmd>, /handoff [goal], /mcp [off|on <server>], /update, /rewind, !<cmd>, /quit | Keys: Enter send, Shift+Tab mode, Up/Down history, Tab complete, Ctrl-L clear, Ctrl-C cancel",
             );
             if let Some(riffs) = self.riffs.help_line() {
                 help.push_str(" | ");
@@ -852,6 +855,12 @@ impl AppState {
             }
             self.push_notice(&help, false);
             return UiAction::None;
+        }
+        if trimmed == "/mcp" {
+            return UiAction::Mcp(String::new());
+        }
+        if let Some(args) = trimmed.strip_prefix("/mcp ") {
+            return UiAction::Mcp(args.trim().to_owned());
         }
         if trimmed == "/pair" || trimmed.starts_with("/pair ") {
             let arg = trimmed.strip_prefix("/pair").unwrap_or("").trim();

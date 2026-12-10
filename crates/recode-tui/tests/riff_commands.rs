@@ -1,6 +1,7 @@
 //! Riffs in the TUI: a bare `/name` that names a runnable riff is sent to the agent (which runs
 //! the riff), Tab completes riff names after the built-in commands, and /help lists them. A bare
-//! word that names no riff is still a mistyped command and is not sent.
+//! word that names no riff is still a mistyped command and is not sent. `/mcp` is a command of
+//! its own.
 
 use recode_tui::state::{AppState, StatusInfo, UiAction};
 
@@ -89,4 +90,18 @@ fn help_lists_the_riffs_and_marks_a_projects() {
     let text = &state.entries.last().unwrap().text;
     assert!(text.contains("/deploy"), "{text}");
     assert!(text.contains("/greet (this project)"), "{text}");
+}
+
+#[test]
+fn mcp_is_a_command_with_what_follows_it_and_is_offered_by_tab() {
+    let mut state = AppState::new(status(), Vec::new());
+
+    let list = state.submit_text("/mcp".into());
+    let off = state.submit_text("/mcp off github".into());
+    state.input = "/mc".into();
+    let matches = state.matching_slash_commands();
+
+    assert_eq!(list, UiAction::Mcp(String::new()));
+    assert_eq!(off, UiAction::Mcp("off github".into()));
+    assert!(matches.iter().any(|(cmd, _)| cmd == "/mcp"), "{matches:?}");
 }

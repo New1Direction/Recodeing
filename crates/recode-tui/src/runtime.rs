@@ -483,6 +483,13 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
                 )
                 .await?;
             }
+            UiAction::Mcp(args) => {
+                match agent.mcp_command(&args).await {
+                    Ok(text) => state.push_notice(&text, false),
+                    Err(err) => state.push_notice(&err.to_string(), true),
+                }
+                guard.terminal.draw(|frame| draw(frame, &state))?;
+            }
             UiAction::Handoff(goal) => {
                 state.begin_turn();
                 guard.terminal.draw(|frame| draw(frame, &state))?;

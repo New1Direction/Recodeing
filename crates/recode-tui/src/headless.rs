@@ -459,6 +459,7 @@ fn describe_ui_action(action: &UiAction) -> &'static str {
         UiAction::None => "none",
         UiAction::SubmitPrompt(_) => "submit_prompt",
         UiAction::Handoff(_) => "handoff",
+        UiAction::Mcp(_) => "mcp",
         UiAction::Sandbox(_) => "sandbox",
         UiAction::InlineShell(_) => "inline_shell",
         UiAction::LoadChecklist(_) => "load_checklist",
