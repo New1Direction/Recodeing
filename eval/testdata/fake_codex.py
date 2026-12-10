@@ -13,6 +13,7 @@ touches the network. Event shapes follow codex-rs/exec/src/exec_events.rs (rust-
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -87,6 +88,8 @@ def run_step(step: dict) -> None:
         sys.stderr.flush()
     elif kind == "spawn_sleeper":
         spawn_sleeper(step)
+    elif kind == "env":
+        emit({"type": "env", "name": step["name"], "value": os.environ.get(step["name"])})
     elif kind == "hang":
         time.sleep(3600)
     elif kind == "exit":

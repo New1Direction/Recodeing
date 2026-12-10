@@ -48,6 +48,8 @@ Comprehensive multi-run evaluation of the **Recodeing** coding agent harness on 
   - `1bc95ec5df492e4e80f984b6d58231be21bc5668d99ff6acfc51ae33283c0ffa  eval/run_matrix.py`
 - **Runner Fix 6, raw event streams (runner-only; no task, grader, prompt or timeout changed):** `eval/run_matrix.py --streams-dir DIR` keeps each Recodeing and Claude Code trial's raw event stream, one file a trial (`CONFIG__MODEL__TASK__rN.jsonl`), so failed edits and truncations can be counted from the same records for both harnesses after a run. Without the option nothing is kept, as before. A trial killed at its timeout keeps what it printed. The manifest now holds:
   - `f701aff077b34077fd870fc4d80baaa87f33386baab3751d569e777fe2f0c70f  eval/run_matrix.py`
+- **Runner Fix 7, each trial's Claude temporary folder (runner-only; no task, grader, prompt or timeout changed):** the Recodeing and Claude Code runners set `CLAUDE_CODE_TMPDIR` to `claude-tmp/` inside the trial's temp root. Unset, the `claude` CLI (which Recodeing's `claude-agent` provider also starts) kept scratch files, background output and builds the model made in `/private/tmp/claude-UID/`, outside the trial's cleanup; in the Dec 9 Phase 1 run these filled the disk after 11 trials. The scratchpad path the model is shown moves from there to the temp root; it is outside the project either way. The 11 trials of that run made before this fix are kept. The manifest now holds:
+  - `91ebab2d63f51074e2845e3023f75d3302d81949f638be3cd88c51943db42648  eval/run_matrix.py`
 
 ### 62-Task Suite Composition
 - **Regression Floor ([`eval/tasks.py`](eval/tasks.py), `30` tasks):** `bug_fix` (7), `new_feature` (7), `multi_file_refactor` (6), `large_repo` (5), `mid_task_change` (5). `.git` retained; legacy 30-task baseline floor.

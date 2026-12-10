@@ -175,6 +175,18 @@ def stream_log_path(
     return streams_dir / f"{cfg.name}__{model_alias}__{task.id}__r{run_idx}.jsonl"
 
 
+def trial_claude_tmpdir(workdir: Path) -> Path:
+    """The `claude` CLI's temporary folder for one trial, made inside the trial's temp root.
+
+    Unset, the CLI keeps scratch files, background output and any build the model makes there in
+    /private/tmp/claude-UID/, which outlives the trial. Inside the temp root, the trial's cleanup
+    removes it.
+    """
+    folder = workdir.parent / "claude-tmp"
+    folder.mkdir(exist_ok=True)
+    return folder
+
+
 def open_stream_log(path: Path | None) -> IO[str] | None:
     """Open a trial's stream file for writing, replacing an earlier attempt's; None keeps none."""
     if path is None:
@@ -211,6 +223,7 @@ def _run_recode_trial(
     for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):
         env.pop(k, None)
     env["CARGO_TARGET_DIR"] = str(_cargo_target_dir(workdir))
+    env["CLAUDE_CODE_TMPDIR"] = str(trial_claude_tmpdir(workdir))
 
     t0 = time.monotonic()
     timed_out = False
@@ -379,6 +392,7 @@ def _run_claude_code_trial(
     for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):
         env.pop(k, None)
     env["CARGO_TARGET_DIR"] = str(_cargo_target_dir(workdir))
+    env["CLAUDE_CODE_TMPDIR"] = str(trial_claude_tmpdir(workdir))
 
     t0 = time.monotonic()
     timed_out = False
