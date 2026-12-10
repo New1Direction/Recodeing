@@ -18,7 +18,9 @@ Usage: python3 -I eval/analyze_streams.py RUN_DIR
 
 - A cause comes from the refusal text a harness prints. Text no rule knows is `other`, never
   dropped, so the causes always add up to the failed edits.
-- `cut_by_harness` is not defined for Claude Code yet and reads as unknown (`None`) for it.
+- Claude Code's cuts are the lines its own source lists as cut markers, plus a `Read` whose
+  `numLines` falls short of both the lines left and the `limit` asked. A long line Claude Code
+  shortens inside a `Read` leaves no marker and is not counted; Recodeing marks it and is.
 - A rate with nothing to count (no edit calls, no tool calls) is unknown, not zero.
 """
 
@@ -61,6 +63,16 @@ EDIT_FAILURE_CAUSES: tuple[tuple[str, tuple[str, ...]], ...] = (
 READ_PAGE = re.compile(r"\[Showing lines (\d+)-(\d+) of \d+ total\. Continue with offset=\d+\.\]")
 PAGE_MARKER = "Continue with offset="
 CUT_MARKERS = tuple(m for m in TRUNCATION_MARKERS if m != PAGE_MARKER)
+
+# The lines Claude Code itself prints where it cut a tool's output, as its own source lists them
+# (2.1.341): output kept in a file, a cut middle, a refused oversize result.
+CLAUDE_CODE_CUT_LINE = re.compile(
+    r"^(?:<persisted-output>|<truncated-output>|Output too large.*|\(output truncated[^)\n]*\)"
+    r"|[.\u2026 \t]*\[[^\]\n]{0,99}truncated[^\]\n]{0,99}\][. \t]*"
+    r"|Error: result \(.* exceeds maximum allowed tokens.*)$",
+    re.MULTILINE,
+)
+CLAUDE_CODE_CUT_PHRASES = ("exceeds maximum allowed tokens", "(Results are truncated")
 
 
 @dataclass(frozen=True)
@@ -125,18 +137,35 @@ def runner_truncated(harness: str, call: Call) -> bool:
     return any(marker in call.content for marker in TRUNCATION_MARKERS)
 
 
-def cut_by_harness(harness: str, call: Call) -> bool | None:
-    """Whether the harness cut this result on its own; None where that is not defined yet."""
+def _short_of_what_was_asked(shown: int, left: int, limit: object) -> bool:
+    """A read showed fewer lines than were left in the file and than the model asked for."""
+    if shown >= left:
+        return False
+    return not (isinstance(limit, int) and shown >= limit)
+
+
+def _claude_code_cut(call: Call) -> bool:
+    if CLAUDE_CODE_CUT_LINE.search(call.content) or any(p in call.content for p in CLAUDE_CODE_CUT_PHRASES):
+        return True
+    read = call.meta.get("file") if call.name == "Read" else None
+    if not isinstance(read, dict) or not all(isinstance(read.get(k), int) for k in ("numLines", "startLine", "totalLines")):
+        return False
+    left = read["totalLines"] - read["startLine"] + 1
+    return _short_of_what_was_asked(read["numLines"], left, call.args.get("limit"))
+
+
+def cut_by_harness(harness: str, call: Call) -> bool:
+    """Whether the harness cut this result on its own, not a page or limit the model asked for."""
     if harness == "claude_code":
-        return None
+        return _claude_code_cut(call)
     if any(marker in call.content for marker in CUT_MARKERS):
         return True
     page = READ_PAGE.search(call.content)
     if page is None:
         return False
     shown = int(page.group(2)) - int(page.group(1)) + 1
-    limit = call.args.get("limit")
-    return not (isinstance(limit, int) and shown >= limit)
+    # The page note means lines were left after it, so any page short of the limit was cut.
+    return _short_of_what_was_asked(shown, shown + 1, call.args.get("limit"))
 
 
 def _pct(part: int | None, whole: int) -> float | None:
@@ -149,8 +178,7 @@ def summarize(harness: str, calls: list[Call]) -> dict:
     """Edit and truncation counts and rates for one config's calls."""
     edits = [c for c in calls if is_edit(harness, c.name)]
     failed = [c for c in edits if c.is_error]
-    cuts = [cut_by_harness(harness, c) for c in calls]
-    cut_count = None if any(cut is None for cut in cuts) else sum(1 for cut in cuts if cut)
+    cut_count = sum(1 for c in calls if cut_by_harness(harness, c))
     runner_count = sum(1 for c in calls if runner_truncated(harness, c))
     return {
         "tool_calls": len(calls),

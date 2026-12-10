@@ -121,6 +121,38 @@ class ClaudeCodeRunnerTruncationTests(unittest.TestCase):
         self.assertTrue(az.runner_truncated("claude_code", next(az.tool_calls(events))))
 
 
+def read_meta(num: int, start: int, total: int) -> dict:
+    return {"type": "text", "file": {"filePath": "/w/a.py", "numLines": num, "startLine": start, "totalLines": total}}
+
+
+class ClaudeCodeCutTests(unittest.TestCase):
+    def cut(self, name: str, args: dict, content: str, is_error: bool = False, meta: dict | None = None) -> bool | None:
+        events = [call("t1", name, args), answer("t1", content, is_error, **({"tool_use_result": meta} if meta else {}))]
+        return az.cut_by_harness("claude_code", next(az.tool_calls(events)))
+
+    def test_a_read_that_stops_short_with_no_limit_is_a_cut(self) -> None:
+        self.assertIs(True, self.cut("Read", {"file_path": "/w/a.py"}, "1\tx", meta=read_meta(2000, 1, 5000)))
+
+    def test_a_page_the_model_asked_for_is_not_a_cut(self) -> None:
+        self.assertIs(False, self.cut("Read", {"file_path": "/w/a.py", "offset": 10, "limit": 50}, "10\tx", meta=read_meta(50, 10, 5000)))
+
+    def test_a_whole_file_is_not_a_cut(self) -> None:
+        self.assertIs(False, self.cut("Read", {"file_path": "/w/a.py"}, "1\tx", meta=read_meta(84, 1, 84)))
+
+    def test_a_read_refused_for_size_is_a_cut(self) -> None:
+        text = "File content (30123 tokens) exceeds maximum allowed tokens (25000). Use offset and limit."
+        self.assertIs(True, self.cut("Read", {"file_path": "/w/a.py"}, text, is_error=True))
+
+    def test_shell_output_cut_in_the_middle_is_a_cut(self) -> None:
+        self.assertIs(True, self.cut("Bash", {"command": "make"}, "start\n\n... [14520 characters truncated] ...\n\nend"))
+
+    def test_shell_output_saved_to_a_file_is_a_cut(self) -> None:
+        self.assertIs(True, self.cut("Bash", {"command": "make"}, "<persisted-output>\nOutput too large (80KB). Full output saved to: /t/o.txt"))
+
+    def test_a_file_that_says_truncated_is_not_a_cut(self) -> None:
+        self.assertIs(False, self.cut("Read", {"file_path": "/w/a.py"}, "     1\t# output is truncated by design", meta=read_meta(1, 1, 1)))
+
+
 class SummaryTests(unittest.TestCase):
     def test_rates_are_unknown_not_zero_when_nothing_was_attempted(self) -> None:
         summary = az.summarize("recode", [])
