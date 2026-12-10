@@ -261,6 +261,31 @@ test("the Getting Started guide works from an install: no checkout paths, and it
   assert.ok(guide.includes(fs.readFileSync(INSTALL_SH, "utf8").match(/curl -fsSL \S+ \| sh/)[0]));
 });
 
+test("a command archive that fails its checksum stops the install before anything is installed", () => {
+  const { root, home } = scratch();
+  const release = makeRelease(root, LINUX, { app: false });
+  fs.writeFileSync(path.join(release, `recode-${LINUX.target}.sha256`), `${"0".repeat(64)}  x\n`);
+
+  const r = install({ root, home, machine: LINUX, release });
+
+  assert.notEqual(r.status, 0);
+  assert.match(r.err, /recode: checksum does not match/);
+  assert.match(r.err, /Nothing was installed/);
+  assert.deepEqual(fs.readdirSync(home), []);
+});
+
+test("a release without the command's archive stops and names the address it could not download", () => {
+  const { root, home } = scratch();
+  const release = makeRelease(root, LINUX, { app: false });
+  fs.rmSync(path.join(release, `recode-${LINUX.target}.tar.gz`));
+
+  const r = install({ root, home, machine: LINUX, release });
+
+  assert.notEqual(r.status, 0);
+  assert.match(r.err, new RegExp(`could not download file://.*recode-${LINUX.target}\\.tar\\.gz`));
+  assert.deepEqual(fs.readdirSync(home), []);
+});
+
 test("an install folder that isn't an absolute path, or that has a ':', is refused before anything happens", () => {
   for (const dir of ["bin", "~/bin", "/opt/a:b"]) {
     const { root, home } = scratch();
