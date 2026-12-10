@@ -9,6 +9,7 @@ mod claims;
 mod compaction;
 mod export;
 mod journal;
+mod markdown;
 mod messages;
 mod open;
 mod reel;
