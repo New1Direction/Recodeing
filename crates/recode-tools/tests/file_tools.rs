@@ -1050,7 +1050,7 @@ fn read_file_supports_bounded_line_ranges_and_reports_continuation() {
 }
 
 #[test]
-fn read_large_file_and_refuse_an_edit_with_too_many_lines() {
+fn read_large_file_and_patch_beside_a_credential_without_showing_it() {
     use recode_core::ToolCall;
     use serde_json::json;
 
@@ -1075,11 +1075,11 @@ fn read_large_file_and_refuse_an_edit_with_too_many_lines() {
         &root,
         json!([{"path":"large.txt", "old_text":"later section", "new_text":"changed"}]),
     );
-    assert!(result.is_error);
+    assert!(!result.is_error, "{}", result.text());
     assert!(!result.text().contains(&fake_token));
     assert_eq!(
         std::fs::read_to_string(root.join("large.txt")).unwrap(),
-        original
+        original.replace("later section", "changed")
     );
 }
 
@@ -1755,8 +1755,11 @@ fn truncated_edit_diff_redacts_secrets_before_cutting_the_output() {
         &root,
         json!([{"path":"note.txt", "old_text":"old", "new_text":"new"}]),
     );
-    assert!(result.is_error);
+    // The edit leaves the token as it was, so it applies; the diff still never shows it.
+    assert!(!result.is_error, "{}", result.text());
     assert!(!result.text().contains("ghp_aaaa"));
+    let after = std::fs::read_to_string(root.join("note.txt")).unwrap();
+    assert!(after.contains(&fake_token) && after.ends_with("new\n"));
 }
 
 #[test]

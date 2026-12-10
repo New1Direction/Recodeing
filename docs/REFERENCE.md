@@ -173,7 +173,9 @@ text inserted by another. Their order in the input does not change the resulting
 replacements that leaves a file unchanged is refused. It checks every target and replacement
 before the first write; permission checks cover every path. Paths must be distinct, relative and free of
 links, and each file is limited to 256 KiB. The combined path and replacement input is limited
-to 512 KiB. It refuses recognized credential-like text in inputs or files. The returned diff body
+to 512 KiB. It refuses recognized credential-like text in its inputs, and any edit that would change,
+remove or add such text in a file; the text around it can be edited. It does not delete a file that
+holds such text. The returned diff body
 is capped at 24 KiB and is redacted before shortening. On Unix, preflight also refuses two paths
 that identify the same file, including case aliases on a case-insensitive filesystem. It refuses
 special permission bits and files with visible extended attributes or ACLs, and stops if it cannot

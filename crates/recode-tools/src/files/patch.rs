@@ -242,6 +242,33 @@ fn contains_credential(text: &str) -> bool {
     !recode_tape::redact::redact_string(text).1.is_empty()
 }
 
+/// Whether replacing `spans` of `original` (giving `updated`) leaves every piece of credential-like
+/// text exactly as it was. Redacting each whole file must give the same result as redacting only
+/// the untouched stretches between edits: then no credential lies in, crosses or borders an edited
+/// range, and joining an edit to its neighbours made none. Replacement text is refused on its own
+/// if it holds any.
+fn credential_text_kept(original: &str, updated: &str, spans: &[(usize, usize, String)]) -> bool {
+    if !contains_credential(original) {
+        return !contains_credential(updated);
+    }
+    let redact = |text: &str| recode_tape::redact::redact_string(text).0;
+    let mut original_parts = String::with_capacity(original.len());
+    let mut updated_parts = String::with_capacity(updated.len());
+    let mut cursor = 0;
+    for (start, end, adjusted) in spans {
+        let kept = redact(&original[cursor..*start]);
+        original_parts.push_str(&kept);
+        original_parts.push_str(&original[*start..*end]);
+        updated_parts.push_str(&kept);
+        updated_parts.push_str(adjusted);
+        cursor = *end;
+    }
+    let tail = redact(&original[cursor..]);
+    original_parts.push_str(&tail);
+    updated_parts.push_str(&tail);
+    redact(original) == original_parts && redact(updated) == updated_parts
+}
+
 fn unsafe_path_text(text: &str) -> bool {
     text.chars().any(|ch| {
         ch.is_control()
@@ -776,6 +803,11 @@ impl PreparedPatch {
                         #[cfg(unix)]
                         &mut identities,
                     )?;
+                    if contains_credential(&original) {
+                        return Err(format!(
+                            "{label} contains recognized credential-like text, and Recodeing does not delete such files; ask the user to delete it"
+                        ));
+                    }
                     let diff =
                         recode_ffi::diff_unified(original.as_bytes(), b"", "before", "/dev/null")
                             .map_err(|_| format!("cannot prepare a diff for {label}"))?;
@@ -852,7 +884,8 @@ impl PreparedPatch {
                     let mut updated = String::with_capacity(size);
                     let mut cursor = 0;
                     let mut lines = LineCounter::new();
-                    for (start, end, adjusted) in spans {
+                    for (start, end, adjusted) in &spans {
+                        let (start, end) = (*start, *end);
                         let (ctx_start, ctx_end) = region_bounds_3_lines(&original, start, end);
                         region_hashes.push(hex::encode(recode_ffi::sha256(
                             &original.as_bytes()[ctx_start..ctx_end],
@@ -865,7 +898,7 @@ impl PreparedPatch {
                             &label,
                         )?);
                         updated.push_str(&original[cursor..start]);
-                        updated.push_str(&adjusted);
+                        updated.push_str(adjusted);
                         cursor = end;
                     }
                     updated.push_str(&original[cursor..]);
@@ -890,9 +923,9 @@ impl PreparedPatch {
                     if updated == original {
                         return Err(format!("replacements would not change {label}"));
                     }
-                    if contains_credential(&updated) {
+                    if !credential_text_kept(&original, &updated, &spans) {
                         return Err(format!(
-                            "patched {label} contains recognized credential-like text"
+                            "this edit would change, remove or add credential-like text in {label}; Recodeing never writes such text. Edit only the text around it and keep it exactly as it is"
                         ));
                     }
                     let diff = recode_ffi::diff_unified_with_context(
@@ -1512,9 +1545,6 @@ fn open_checked_snapshot(
     }
     let original = read_open_content(file, PATCH_MAX_FILE_BYTES)
         .map_err(|_| format!("cannot read {label} as a bounded UTF-8 file"))?;
-    if contains_credential(&original) {
-        return Err(format!("{label} contains recognized credential-like text"));
-    }
     Ok((original, metadata))
 }
 
@@ -2581,6 +2611,8 @@ fn stale_review_error_message(candidates: &[Candidate]) -> String {
     msg
 }
 
+#[cfg(test)]
+mod credential_tests;
 #[cfg(test)]
 mod direct_tests;
 
