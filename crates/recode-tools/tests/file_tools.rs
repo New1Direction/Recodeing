@@ -1010,7 +1010,7 @@ fn read_file_supports_bounded_line_ranges_and_reports_continuation() {
         input,
     };
 
-    let first = recode_tools::prepare(&call(json!({"path":"long.txt"})), &root)
+    let first = recode_tools::prepare(&call(json!({"path":"long.txt","limit":200})), &root)
         .unwrap()
         .run(&root);
     let first_text = first.text();
@@ -1269,10 +1269,10 @@ fn read_file_bounds_long_unicode_lines_and_large_pages() {
     let text = output.text();
     assert!(!output.is_error, "{text}");
     assert!(text.contains("line shortened"));
-    assert!(text.len() < 25 * 1024);
+    assert!(text.len() < 97 * 1024);
     assert!(text.is_char_boundary(text.len()));
 
-    let many = (0..100)
+    let many = (0..200)
         .map(|_| format!("{}\n", "x".repeat(600)))
         .collect::<String>();
     std::fs::write(root.join("many.txt"), many).unwrap();
@@ -1284,7 +1284,7 @@ fn read_file_bounds_long_unicode_lines_and_large_pages() {
     let output = recode_tools::prepare(&call, &root).unwrap().run(&root);
     let text = output.text();
     assert!(!output.is_error, "{text}");
-    assert!(text.len() < 25 * 1024);
+    assert!(text.len() < 97 * 1024);
     assert!(text.contains("Continue with offset="));
 }
 

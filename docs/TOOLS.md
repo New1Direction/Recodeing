@@ -149,11 +149,11 @@ Effect: `idempotent_effect`.
 | --- | --- | --- |
 | `path` | string, required | A UTF-8 file inside the project. |
 | `offset` | integer | First line to return, counting from 1. Default 1; maximum 8388609. |
-| `limit` | integer | Maximum number of lines. Default 200; maximum 2000. |
+| `limit` | integer | Maximum number of lines. Default and maximum 2000. |
 | `line_byte_offset` | integer | Zero-based byte position in the redacted line. Requires an explicit `offset` and `limit=1`; maximum 268435456. |
 
 - A text file comes back as `N: text` lines. A partial result reports the total line count and the
-  next offset. Output is bounded to 24 KiB; lines longer than 2,000 bytes are shortened at a UTF-8
+  next offset. Output is bounded to 96 KiB, about 25,000 tokens; lines longer than 2,000 bytes are shortened at a UTF-8
   boundary and include the next `line_byte_offset` for reading the rest of the same line.
 - `line_byte_offset` must be on a UTF-8 character boundary. It applies to the redacted line, not
   necessarily to the original file. Continuation assumes the file did not change between calls.

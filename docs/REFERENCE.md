@@ -2606,7 +2606,7 @@ No live model was tested in this environment.
 - Reads and edits support UTF-8 files up to 8 MiB. Whole-file writes and individual edit inputs are
   limited to 256 KiB. Edits of files over 256 KiB are limited to 100,000 lines before and after the
   edit and 10,000 exact matches; large diffs use more time and memory. Reads return up
-  to 200 lines by default, with an optional one-based offset and limit. Output stops at 24 KiB and lines over 2,000 bytes are
+  to 2,000 lines by default, with an optional one-based offset and limit. Output stops at 96 KiB and lines over 2,000 bytes are
   shortened with a continuation point. `line_byte_offset` continues one line using a zero-based
   UTF-8 byte position in the redacted text; the file must stay unchanged between requests.
   Recognized credentials are redacted from the entire file before paging, so large reads cost more
