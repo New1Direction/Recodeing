@@ -330,6 +330,10 @@ async fn the_plan_request_carries_the_bearer_and_only_supported_fields() {
     let provider = ChatGptProvider::new(auth.clone(), &HttpOptions::default()).unwrap();
     assert_eq!(provider.connection(), "chatgpt");
     assert_eq!(provider.caps("gpt-6.1-sol").price, None);
+    assert!(
+        provider.caps("gpt-6.1-sol").ignores_output_cap,
+        "the connection does not send max_output_tokens"
+    );
 
     let mut request = request("gpt-6.1-sol");
     request.max_output_tokens = 1234;

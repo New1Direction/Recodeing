@@ -107,6 +107,8 @@ impl Provider for GeminiAgentProvider {
         let mut caps = caps::caps_for_vendor(Vendor::Google, mapped);
         // Subscription usage has no per-token dollar price here; unknown, not zero.
         caps.price = None;
+        // The Gemini CLI takes no output limit, so a reply is bounded only by the model.
+        caps.ignores_output_cap = true;
         if caps.context_window.is_none() {
             caps.tools = true;
             caps.vision = true;

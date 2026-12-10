@@ -63,6 +63,8 @@ impl Provider for ChatGptProvider {
         ModelCaps {
             // Plan usage has no per-token price here. Unknown, not zero.
             price: None,
+            // The plan route rejects `max_output_tokens`, so it is never sent.
+            ignores_output_cap: true,
             ..caps::caps(model)
         }
     }

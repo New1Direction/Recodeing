@@ -297,6 +297,10 @@ pub struct ModelCaps {
     /// Prices in micro-dollars per million tokens, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price: Option<Price>,
+    /// The connection does not pass a request's `max_output_tokens` on, so a reply is bounded
+    /// only by the model's own `max_output_tokens`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ignores_output_cap: bool,
 }
 
 /// Prices in micro-dollars (millionths of a dollar) per million tokens. Integers only.
@@ -460,6 +464,24 @@ impl LlmError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn caps_saved_before_the_output_cap_flag_read_as_sending_the_cap() {
+        let saved = r#"{"context_window":null,"max_output_tokens":8000,"vision":false,"tools":true,"efforts":[],"brisk":false}"#;
+        let caps: ModelCaps = serde_json::from_str(saved).unwrap();
+        assert!(!caps.ignores_output_cap);
+        assert!(
+            !serde_json::to_string(&caps)
+                .unwrap()
+                .contains("ignores_output_cap")
+        );
+        let uncapped = ModelCaps {
+            ignores_output_cap: true,
+            ..caps
+        };
+        let json = serde_json::to_string(&uncapped).unwrap();
+        assert_eq!(serde_json::from_str::<ModelCaps>(&json).unwrap(), uncapped);
+    }
 
     #[test]
     fn model_ref_parses_and_keeps_inner_slashes() {

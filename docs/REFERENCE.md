@@ -1851,9 +1851,11 @@ summaries cost is kept in its database with their claims, so a resumed take coun
 exported with the take. A claim ends in the same write that saves its request, so a turn
 cancelled while that is saved still counts the request at its cost. A claim whose end cannot be
 written is tried once more; a process that stops in the middle of a request, or a claim that
-still cannot be ended, keeps counting until Recodeing next opens the database. The ChatGPT plan
-and Claude Code connections do not send the output cap, so on them a reply can cost more than its
-worst case and the total can pass the ceiling. Agents that share one ceiling (helpers, swarm roles,
+still cannot be ended, keeps counting until Recodeing next opens the database. The ChatGPT plan,
+Claude Code and Gemini CLI connections do not send the output cap, so on them a request's worst
+case counts the model's longest reply instead (128,000 tokens for Claude and GPT models, 65,536
+for Gemini): under a ceiling they are refused far sooner, and a model there with no known
+longest reply is refused with `spend_unpriced`. Agents that share one ceiling (helpers, swarm roles,
 worktree tasks) also share its unknown costs: one agent's interrupted request stops them all.
 
 ## Local swarm

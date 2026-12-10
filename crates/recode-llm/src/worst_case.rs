@@ -14,12 +14,14 @@
 //!   file of many pages can count more.
 //! - A provider's own instructions are allowed [`TOOL_PROMPT_TOKENS`] when tools are offered.
 //!   Server tools that bill per use, such as web search, are not counted.
-//! - `None` when the model has no price, or is not in the price table and runs at the brisk tempo:
-//!   no worst case can be held for it.
+//! - A connection that does not send the output cap ([`ModelCaps::ignores_output_cap`]) is held
+//!   to the model's longest reply instead, which can be many times the cap.
+//! - `None` when the model has no price, is not in the price table and runs at the brisk tempo, or
+//!   its connection does not send the output cap and its longest reply is not known: no worst
+//!   case can be held for it.
 
 use crate::caps::request_cost_micro_usd;
-use recode_core::model::Price;
-use recode_core::{ModelRequest, Usage};
+use recode_core::{ModelCaps, ModelRequest, Usage};
 
 /// The most tokens counted for one image. Providers bill images by pixel area, from a few
 /// hundred tokens to about five thousand.
@@ -47,16 +49,22 @@ pub fn input_token_bound(request: &ModelRequest) -> u64 {
         .saturating_add(if offers_tools { TOOL_PROMPT_TOKENS } else { 0 })
 }
 
-/// The most `request` to `model` can cost, in micro-dollars: [`input_token_bound`] tokens priced
-/// as fresh input or as a cache write, whichever costs more, plus `request.max_output_tokens` at
-/// the output price. `None` when no price is known for it.
+/// The most `request` to `model` can cost, in micro-dollars, on a connection with `caps`:
+/// [`input_token_bound`] tokens priced as fresh input or as a cache write, whichever costs more,
+/// plus the longest reply at the output price: `request.max_output_tokens`, or the model's own
+/// maximum when the connection does not send that cap. `None` when either is not known.
 pub fn worst_case_cost_micro_usd(
     model: &str,
-    provider_price: Option<Price>,
+    caps: &ModelCaps,
     request: &ModelRequest,
 ) -> Option<u64> {
     let input = input_token_bound(request);
-    let output = Some(u64::from(request.max_output_tokens));
+    let longest_reply = if caps.ignores_output_cap {
+        caps.max_output_tokens?
+    } else {
+        request.max_output_tokens
+    };
+    let output = Some(u64::from(longest_reply));
     let fresh = Usage {
         input: Some(input),
         output,
@@ -68,7 +76,7 @@ pub fn worst_case_cost_micro_usd(
         cache_write: Some(input),
         ..Usage::default()
     };
-    let price = |usage: &Usage| request_cost_micro_usd(model, provider_price, usage, request.tempo);
+    let price = |usage: &Usage| request_cost_micro_usd(model, caps.price, usage, request.tempo);
     Some(price(&fresh)?.max(price(&written)?))
 }
 
@@ -76,8 +84,9 @@ pub fn worst_case_cost_micro_usd(
 mod tests {
     use super::*;
     use recode_core::content::{Block, ImageSource};
+    use recode_core::model::Price;
     use recode_core::tool::Effect;
-    use recode_core::{Channel, Message, Tempo, ToolSpec};
+    use recode_core::{Channel, Message, ModelCaps, Tempo, ToolSpec};
     use serde_json::json;
 
     /// $3 and $15 a million tokens for input and output; $3.75 for cache writes.
@@ -87,6 +96,13 @@ mod tests {
         cache_read: 300_000,
         cache_write: 3_750_000,
     };
+
+    fn priced(price: Price) -> ModelCaps {
+        ModelCaps {
+            price: Some(price),
+            ..ModelCaps::default()
+        }
+    }
 
     fn request(system: usize, user: usize, output: u32) -> ModelRequest {
         let mut request = ModelRequest::simple(
@@ -138,7 +154,7 @@ mod tests {
         // 4,032 input tokens as cache writes at $3.75, dearer than fresh input at $3: 15,120.
         // 500 output tokens at $15: 7,500.
         assert_eq!(
-            worst_case_cost_micro_usd("no-such-model", Some(PRICE), &request(1_000, 3_000, 500)),
+            worst_case_cost_micro_usd("no-such-model", &priced(PRICE), &request(1_000, 3_000, 500)),
             Some(22_620)
         );
     }
@@ -146,13 +162,13 @@ mod tests {
     #[test]
     fn a_model_with_no_price_has_no_worst_case() {
         assert_eq!(
-            worst_case_cost_micro_usd("no-such-model", None, &request(10, 10, 10)),
+            worst_case_cost_micro_usd("no-such-model", &ModelCaps::default(), &request(10, 10, 10)),
             None
         );
         let mut fast = request(10, 10, 10);
         fast.tempo = Tempo::Brisk;
         assert_eq!(
-            worst_case_cost_micro_usd("no-such-model", Some(PRICE), &fast),
+            worst_case_cost_micro_usd("no-such-model", &priced(PRICE), &fast),
             None
         );
     }
@@ -160,7 +176,7 @@ mod tests {
     #[test]
     fn the_worst_case_is_never_below_what_a_reply_can_report() {
         let request = request(2_000, 6_000, 700);
-        let worst = worst_case_cost_micro_usd("no-such-model", Some(PRICE), &request).unwrap();
+        let worst = worst_case_cost_micro_usd("no-such-model", &priced(PRICE), &request).unwrap();
         // A reply of 8,000 input tokens split between fresh input and cache, all output used.
         for cached in [0, 4_000, 8_000] {
             let usage = recode_core::Usage {
@@ -171,5 +187,34 @@ mod tests {
             };
             assert!(PRICE.cost_micro_usd(&usage).unwrap() <= worst);
         }
+    }
+
+    #[test]
+    fn a_connection_that_does_not_send_the_output_cap_is_bounded_by_the_models_longest_reply() {
+        let request = request(10, 10, 500);
+        let capped = worst_case_cost_micro_usd("no-such-model", &priced(PRICE), &request).unwrap();
+        let uncapped = ModelCaps {
+            max_output_tokens: Some(8_000),
+            ignores_output_cap: true,
+            ..priced(PRICE)
+        };
+        // 7,500 more output tokens than the request's cap, at $15 a million.
+        assert_eq!(
+            worst_case_cost_micro_usd("no-such-model", &uncapped, &request),
+            Some(capped + 112_500)
+        );
+    }
+
+    #[test]
+    fn a_connection_that_does_not_send_the_output_cap_has_no_worst_case_without_a_longest_reply() {
+        let uncapped = ModelCaps {
+            max_output_tokens: None,
+            ignores_output_cap: true,
+            ..priced(PRICE)
+        };
+        assert_eq!(
+            worst_case_cost_micro_usd("no-such-model", &uncapped, &request(10, 10, 500)),
+            None
+        );
     }
 }

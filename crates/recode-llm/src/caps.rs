@@ -93,6 +93,8 @@ impl ModelInfo {
             efforts: self.efforts.to_vec(),
             brisk: self.brisk,
             price: self.short_prompt_price(now_unix),
+            // A model's own trait: the connection that sends its requests sets this.
+            ignores_output_cap: false,
         }
     }
 

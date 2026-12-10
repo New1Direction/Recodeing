@@ -84,6 +84,10 @@ async fn text_streams_and_isolates_tools_and_api_keys() {
     assert_eq!(provider.family(), "gemini-agent");
     assert_eq!(provider.connection(), "gemini-agent");
     assert_eq!(provider.caps("gemini-4-neon").price, None);
+    assert!(
+        provider.caps("gemini-4-neon").ignores_output_cap,
+        "the connection does not send max_output_tokens"
+    );
     assert!(provider.caps("gemini-4-neon").tools);
 
     let req = ModelRequest::simple(

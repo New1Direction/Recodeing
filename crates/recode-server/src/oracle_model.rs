@@ -16,7 +16,8 @@
 //!   The claim is released once the request's outcome and cost are journaled.
 //! - The session's in-memory meter adds these requests' cost at the start of its next turn; the
 //!   claims count against its requests at once.
-//! - With a ceiling set, a model with no price is not asked: its worst case is unknown.
+//! - With a ceiling set, a model with no price is not asked: its worst case is unknown. Neither is
+//!   one whose connection does not send the output cap and whose longest reply is not known.
 //! - A model that has not finished answering after `limits.dashboard_ask_timeout_ms` (15 s by
 //!   default) is abandoned, not asked again. Its request may have been billed, so its cost is
 //!   unknown, and under a ceiling that stops the conversation's next request.
@@ -155,11 +156,12 @@ async fn ask_and_count(state: &Arc<Shared>, ask: Ask) -> Result<Answer, AskError
     };
     let claim = match settings.limits.max_cost_micro_usd {
         Some(ceiling) => {
-            let price = provider.caps(&target.model).price;
+            let caps = provider.caps(&target.model);
             let worst_case_micro_usd =
-                recode_llm::worst_case::worst_case_cost_micro_usd(&target.model, price, &request)
+                recode_llm::worst_case::worst_case_cost_micro_usd(&target.model, &caps, &request)
                     .ok_or(AskError::SpendUnknown(
-                    "the model has no price, so the most it could cost is unknown",
+                    "the most it could cost is unknown: the model has no price, or its connection \
+                     does not send the output cap and the model's longest reply is not known",
                 ))?;
             Some(SpendClaim {
                 take: target.take.clone(),

@@ -87,7 +87,9 @@ pub enum BudgetError {
     SpendUnknown,
     #[error(
         "this take has a spend ceiling (limits.max_cost_micro_usd), and the model has no price \
-         in Recodeing's table, so the most a request could cost is unknown and it was not sent. \
+         in Recodeing's table, or its connection does not send the output cap and the model's \
+         longest reply is not known, so the most a request could cost is unknown and it was not \
+         sent. \
          Declare a price on the model's connection in your settings file: for a model on this \
          machine, routing.connections.local.price = {{\"input\": 0, \"output\": 0}}. Otherwise \
          remove the ceiling to go on"

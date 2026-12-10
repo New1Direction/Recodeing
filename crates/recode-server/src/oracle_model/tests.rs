@@ -197,7 +197,11 @@ fn worst_case(body: &Value) -> u64 {
         cache_read: 1_000_000,
         cache_write: 1_000_000,
     };
-    recode_llm::worst_case::worst_case_cost_micro_usd("m", Some(price), &request).unwrap()
+    let caps = recode_core::ModelCaps {
+        price: Some(price),
+        ..recode_core::ModelCaps::default()
+    };
+    recode_llm::worst_case::worst_case_cost_micro_usd("m", &caps, &request).unwrap()
 }
 
 #[tokio::test]

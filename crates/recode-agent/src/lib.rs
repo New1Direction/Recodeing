@@ -2153,7 +2153,7 @@ impl Agent {
                 Some(budget) => {
                     let worst_case = recode_llm::worst_case::worst_case_cost_micro_usd(
                         &request.model,
-                        self.provider.caps(&request.model).price,
+                        &self.provider.caps(&request.model),
                         &request,
                     );
                     let permit = budget

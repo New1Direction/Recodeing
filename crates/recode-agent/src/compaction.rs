@@ -185,9 +185,9 @@ pub(crate) async fn summarize(
     let tempo = request.tempo;
     let mut permit = match budget {
         Some(budget) => {
-            let price = provider.caps(model).price;
+            let caps = provider.caps(model);
             let worst_case =
-                recode_llm::worst_case::worst_case_cost_micro_usd(model, price, &request);
+                recode_llm::worst_case::worst_case_cost_micro_usd(model, &caps, &request);
             Some(budget.admit_summary(worst_case, target).await?)
         }
         None => None,

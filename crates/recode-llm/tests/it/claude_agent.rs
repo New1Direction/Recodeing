@@ -104,6 +104,10 @@ async fn text_and_thinking_stream_and_alias_does_not_trigger_served_by() {
     assert_eq!(provider.family(), "claude-agent");
     assert_eq!(provider.connection(), "claude-agent");
     assert_eq!(provider.caps("sonnet").price, None);
+    assert!(
+        provider.caps("sonnet").ignores_output_cap,
+        "the connection does not send max_output_tokens"
+    );
     assert!(provider.caps("sonnet").tools);
 
     let req = ModelRequest::simple(
