@@ -7,6 +7,7 @@ import os
 import queue
 import random
 import shutil
+import shlex
 import signal
 import subprocess
 import sys
@@ -15,7 +16,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import IO
@@ -75,6 +76,7 @@ class ConfigSpec:
     name: str
     kind: str  # "recode" | "claude_code" | "codex_cli"
     target: str  # binary path or CLI executable
+    extra_args: tuple[str, ...] = ()  # recode flags for this arm only, from --config-args
 
 
 def parse_config_spec(spec: str) -> ConfigSpec:
@@ -89,6 +91,50 @@ def parse_config_spec(spec: str) -> ConfigSpec:
     if "/" in target and not Path(target).is_absolute():
         target = str((Path.cwd() / target).resolve())
     return ConfigSpec(name=name.strip(), kind=kind, target=target)
+
+
+def apply_config_args(configs: list[ConfigSpec], specs: list[str]) -> list[ConfigSpec]:
+    """Give named recode arms the extra flags in `specs`: `NAME=ARGS`, split like a shell.
+
+    Two arms can then run the same binary and differ only in these flags.
+    """
+    by_name = {cfg.name: cfg for cfg in configs}
+    extra: dict[str, list[str]] = {}
+    for spec in specs:
+        if "=" not in spec:
+            raise ValueError(f"Invalid --config-args '{spec}'. Expected NAME=ARGS")
+        name, flags = spec.split("=", 1)
+        name = name.strip()
+        cfg = by_name.get(name)
+        if cfg is None:
+            raise ValueError(f"--config-args names no configured arm: '{name}'")
+        if cfg.kind != "recode":
+            raise ValueError(f"--config-args applies only to recode arms, not '{name}' ({cfg.kind})")
+        extra.setdefault(name, []).extend(shlex.split(flags))
+    return [
+        replace(cfg, extra_args=cfg.extra_args + tuple(extra.get(cfg.name, [])))
+        for cfg in configs
+    ]
+
+
+def recode_command(cfg: ConfigSpec, model_id: str, max_requests: int, prompt: str) -> list[str]:
+    """The command line for one recode trial, with the arm's own flags before the prompt."""
+    extra = list(cfg.extra_args)
+    return [
+        cfg.target,
+        "--provider",
+        "claude-agent",
+        "--model",
+        model_id,
+        "--no-save",
+        "--stream-json",
+        "--max-requests",
+        str(max_requests),
+        *permission_args(extra),
+        *extra,
+        "-x",
+        prompt,
+    ]
 
 
 def cli_version_of(exe: str) -> str:
@@ -205,20 +251,7 @@ def _run_recode_trial(
     stream_log: Path | None = None,
 ) -> dict:
     model_id = MODEL_MAP[model_alias]["recode"]
-    cmd = [
-        cfg.target,
-        "--provider",
-        "claude-agent",
-        "--model",
-        model_id,
-        "--no-save",
-        "--stream-json",
-        "--max-requests",
-        str(max_requests),
-        *permission_args([]),
-        "-x",
-        task.prompt,
-    ]
+    cmd = recode_command(cfg, model_id, max_requests, task.prompt)
     env = trial_cargo_env(os.environ, workdir)
     for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):
         env.pop(k, None)
@@ -1078,6 +1111,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Resumable interleaved V2 evaluation matrix runner")
     parser.add_argument("--out-dir", required=True, help="Output directory (stores trials.jsonl)")
     parser.add_argument("--configs", nargs="+", required=True, help="name=kind:target entries")
+    parser.add_argument(
+        "--config-args",
+        action="append",
+        default=[],
+        metavar="NAME=ARGS",
+        help="Extra recode flags for one arm, split like a shell; repeatable. "
+        "Example: bg='--delegate-readonly --delegate-background'",
+    )
     parser.add_argument("--models", nargs="+", default=["sonnet"], choices=["sonnet", "haiku"])
     parser.add_argument("--suite", default="all", choices=["floor", "hard", "all"])
     parser.add_argument("--tasks", default="", help="Optional comma-separated task ID filter")
@@ -1095,7 +1136,7 @@ def main() -> int:
     args = parser.parse_args()
 
     repos = json.loads(REPOS_FILE.read_text(encoding="utf-8"))
-    configs = [parse_config_spec(c) for c in args.configs]
+    configs = apply_config_args([parse_config_spec(c) for c in args.configs], args.config_args)
     cli_versions = {c.name: cli_version_of(c.target) for c in configs}
 
     task_entries: list[tuple[str, TaskSpec]] = []
