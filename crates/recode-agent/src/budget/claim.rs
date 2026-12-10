@@ -8,6 +8,9 @@
 //! - settled ([`OpenClaim::settle`]) for a request journaled nowhere else, such as a helper's or a
 //!   summary: the claim keeps its cost, which counts toward the take's spend from then on.
 //!
+//! With no ceiling, a request journaled nowhere else still opens a claim, of nothing
+//! ([`track`]), and settles it, so a resumed take counts what it cost.
+//!
 //! # Limits
 //!
 //! - A claim dropped without being ended, because a turn returned early or was cancelled, is
@@ -77,6 +80,27 @@ pub(crate) async fn claim(
         ClaimRefused::Reached { .. } => BudgetError::SpendExhausted { limit: ceiling },
         ClaimRefused::Unknown => BudgetError::SpendUnknown,
     })
+}
+
+/// Open a claim of nothing on `target`'s take for a request journaled nowhere else and sent with
+/// no ceiling: it holds no room, and settling it keeps what the request cost with the take, so a
+/// resumed take counts it.
+pub(crate) async fn track(target: &SpendTarget) -> Result<OpenClaim, BudgetError> {
+    let store = target.store.clone();
+    let take = target.take.clone();
+    // Made on the blocking thread for the same reason as a claim under a ceiling.
+    tokio::task::spawn_blocking(move || {
+        let id = store.track_spend(&take).map_err(shared_meter)?;
+        Ok(OpenClaim {
+            store,
+            id,
+            sent: false,
+            ending: None,
+            ended: false,
+        })
+    })
+    .await
+    .map_err(|_| worker_stopped())?
 }
 
 impl OpenClaim {

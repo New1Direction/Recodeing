@@ -11,6 +11,9 @@
 //! - [`Store::settle_claim`] for a request journaled nowhere else, such as a helper's: the claim
 //!   keeps what the request cost, and that cost counts toward the take's spend from then on.
 //!
+//! A request journaled nowhere else that is sent with no ceiling opens a claim of nothing
+//! ([`Store::track_spend`]) and settles it the same way, so the take keeps what it cost.
+//!
 //! # Limits
 //!
 //! - The take's known spend is its own totals, its overdubs' totals and its settled claims. A
@@ -58,6 +61,15 @@ pub enum ClaimRefused {
     },
     /// Some of the take's spend is unknown, so the ceiling cannot be checked.
     Unknown,
+}
+
+/// What a take's requests journaled nowhere else cost, kept in its settled claims.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SettledSpend {
+    /// The sum of the costs that are known, in micro-dollars.
+    pub known_cost_micro_usd: u64,
+    /// How many settled at an unknown cost.
+    pub unknown_costs: u64,
 }
 
 /// What counts against a take's ceiling right now.
@@ -140,6 +152,33 @@ impl Store {
         })
     }
 
+    /// Open a claim of nothing for a request to `take` that is journaled nowhere else and sent
+    /// with no ceiling: it holds no room, and once settled it keeps what the request cost with
+    /// the take, as a claim under a ceiling does. Fails with [`StoreError::NoSuchTake`] when the
+    /// take does not exist.
+    pub fn track_spend(&self, take: &TakeId) -> Result<SpendClaimId> {
+        let now = self.now_ms();
+        self.write(|tx| {
+            require_take_exists(tx, take)?;
+            let id: i64 = tx.query_row(
+                "INSERT INTO spend_claims (take_id, owner, journaled, worst_case_micro_usd, \
+                   state, opened_ms) \
+                 VALUES (?1, ?2, 0, 0, 'open', ?3) RETURNING id",
+                params![take.as_str(), self.owner(), now],
+                |row| row.get(0),
+            )?;
+            Ok(SpendClaimId(id))
+        })
+    }
+
+    /// What `take`'s requests journaled nowhere else cost: its settled claims.
+    pub fn settled_spend(&self, take: &TakeId) -> Result<SettledSpend> {
+        self.read(|conn| {
+            require_take_exists(conn, take)?;
+            settled_spend_in(conn, take)
+        })
+    }
+
     /// What counts against `take`'s ceiling right now.
     pub fn ceiling_spend(&self, take: &TakeId) -> Result<CeilingSpend> {
         self.read(|conn| {
@@ -182,12 +221,10 @@ fn ceiling_spend_in(conn: &Connection, take: &TakeId) -> Result<CeilingSpend> {
             [take.as_str()],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?,
-        conn.query_row(
-            "SELECT SUM(cost_micro_usd), COUNT(*) - COUNT(cost_micro_usd) \
-             FROM spend_claims WHERE take_id = ?1 AND state = 'settled'",
-            [take.as_str()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?,
+        {
+            let settled = settled_spend_in(conn, take)?;
+            (Some(settled.known_cost_micro_usd), settled.unknown_costs)
+        },
     ];
     let spent = costs.into_iter().try_fold(0u64, |total, (cost, unknown)| {
         if unknown > 0 {
@@ -203,6 +240,20 @@ fn ceiling_spend_in(conn: &Connection, take: &TakeId) -> Result<CeilingSpend> {
     Ok(CeilingSpend {
         spent_micro_usd: spent,
         claimed_micro_usd: claimed.unwrap_or(0),
+    })
+}
+
+/// The take's settled claims, read in the caller's transaction.
+fn settled_spend_in(conn: &Connection, take: &TakeId) -> Result<SettledSpend> {
+    let (known, unknown): (Option<u64>, u64) = conn.query_row(
+        "SELECT SUM(cost_micro_usd), COUNT(*) - COUNT(cost_micro_usd) \
+         FROM spend_claims WHERE take_id = ?1 AND state = 'settled'",
+        [take.as_str()],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    Ok(SettledSpend {
+        known_cost_micro_usd: known.unwrap_or(0),
+        unknown_costs: unknown,
     })
 }
 

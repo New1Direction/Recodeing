@@ -760,3 +760,55 @@ async fn after_a_handoff_what_the_oracle_spent_for_either_take_is_counted_in_ful
     assert_eq!(provider.request_count(), 4);
     assert_eq!(budget.usage().unwrap().spent_micro_usd, Some(1_450));
 }
+
+#[tokio::test]
+async fn a_resumed_take_counts_what_its_second_ear_spent_before_with_or_without_a_ceiling() {
+    for limit in [None, Some(1_000_000)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (lead, root) = free_lead(dir.path());
+        let ear = ear(MockStep::text(READY).with_usage(recode_core::Usage {
+            input: Some(50),
+            output: Some(200),
+            ..recode_core::Usage::default()
+        }));
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let spend_limit = || {
+            Arc::new(
+                RunBudget::new(RunLimits {
+                    max_requests: 10,
+                    output_per_request: 100,
+                    max_requested_output: None,
+                })
+                .unwrap()
+                .with_spend_limit(limit)
+                .unwrap(),
+            )
+        };
+        let mut agent = Agent::new(lead, "lead-model", &root, dir.path()).unwrap();
+        agent.set_second_ear_backend(ear.clone(), "ear-model");
+        agent.set_budget(spend_limit());
+        let take = agent.attach_store(store.clone(), None).await.unwrap();
+        agent.turn("Add ok()", |_| {}).await.unwrap();
+        assert_eq!(ear.request_count(), 1, "{limit:?}");
+        drop(agent);
+
+        // A new process resumes the take; its lead costs nothing.
+        let (next, _) = free_lead(dir.path());
+        let budget = spend_limit();
+        let mut resumed = Agent::new(next, "lead-model", &root, dir.path()).unwrap();
+        resumed.set_budget(budget.clone());
+        resumed
+            .attach_store(store.clone(), Some(take.to_string()))
+            .await
+            .unwrap();
+        resumed.turn("Add ok() again", |_| {}).await.unwrap();
+
+        // The first process's review cost 200; the resumed turn's lead is free and has no
+        // Second Ear.
+        assert_eq!(
+            budget.usage().unwrap().spent_micro_usd,
+            Some(200),
+            "{limit:?}"
+        );
+    }
+}

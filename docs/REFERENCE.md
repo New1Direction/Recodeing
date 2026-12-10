@@ -1806,7 +1806,7 @@ the `input` rate when left out. A price of zero says the requests cost nothing, 
 your own machine: do not declare it for a server that bills you, such as a proxy to a paid
 service. Only your own settings file can declare a price, since a project's
 `routing.connections` is never applied. The cost is saved with the request, so a resumed take counts what
-it spent before. To go on after the ceiling, raise it and resume. Summaries written for automatic
+it spent before, its helpers', summaries' and Second Ear reviews' too, with or without a ceiling. To go on after the ceiling, raise it and resume. Summaries written for automatic
 compaction and `/handoff`, and Second Ear reviews (`--pair`), count the same way, though they do
 not count toward `--max-requests`: a review whose worst case does not fit is not sent, and the
 turn stops with `spend_limit` after the lead's work. Helpers that run through an external CLI worker
@@ -1851,9 +1851,10 @@ refused that you expect to fit. An image counts as 5,000 tokens and a document b
 covers most PDFs but not every one, and server tools that bill per use, such as web search, are
 not in the worst case: with those, the total can pass the ceiling. List prices can be out of date
 and leave out taxes, fees and discounts, so the total is not your provider's bill; set a
-provider-side spending limit where you need a hard cap. With a saved take, what helpers and
-summaries cost is kept in its database with their claims, so a resumed take counts it; it is not
-exported with the take. A claim ends in the same write that saves its request, so a turn
+provider-side spending limit where you need a hard cap. With a saved take, what helpers,
+summaries and Second Ear reviews cost is kept in its database with their claims, with or without a
+ceiling, so a resumed take counts it at the start of its first turn: its cost only, as with the
+take's own earlier requests, not its tokens. It is not exported with the take. A claim ends in the same write that saves its request, so a turn
 cancelled while that is saved still counts the request at its cost. A claim whose end cannot be
 written is tried once more; a process that stops in the middle of a request, or a claim that
 still cannot be ended, keeps counting until Recodeing next opens the database. The ChatGPT plan,

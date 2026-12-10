@@ -134,7 +134,9 @@ process that sends requests for the take counts them together.
 | `claim_spend(&SpendClaim { take, ceiling_micro_usd, worst_case_micro_usd, journaled })` | `Result<SpendClaimId, ClaimRefused>` | Granted only when the take's known spend and open claims are below the ceiling and this worst case still fits. One `BEGIN IMMEDIATE` write. `ClaimRefused::Reached { .. }` or `Unknown` writes nothing. `no_such_take` |
 | `release_claim(id)` | `()` | The request was never sent, or it is journaled as a model call and its cost is in the totals |
 | `settle_claim(id, Option<u64>)` | `()` | The request is journaled nowhere else, such as a helper's: the claim keeps its cost, `None` when unknown |
+| `track_spend(&take)` | `SpendClaimId` | A claim of nothing for a request journaled nowhere else and sent with no ceiling; settled like any claim, so the take keeps its cost |
 | `ceiling_spend(&take)` | `CeilingSpend { spent_micro_usd, claimed_micro_usd }` | Spent: the take's totals, its overdubs' totals and its settled claims, `None` if any is unknown |
+| `settled_spend(&take)` | `SettledSpend { known_cost_micro_usd, unknown_costs }` | What the take's settled claims cost: its requests journaled nowhere else |
 
 Ending a claim that is not open fails with `claim_not_open`. A request for an overdub claims
 against the take above it.

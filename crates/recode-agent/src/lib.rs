@@ -1551,12 +1551,16 @@ impl Agent {
             return Ok(());
         };
         let take = session.take.clone();
-        let (own, overdubs) = blocking(session.store.clone(), move |db| {
-            Ok((db.take(&take)?.totals, db.overdub_totals(&take)?))
+        let (own, overdubs, settled) = blocking(session.store.clone(), move |db| {
+            Ok((
+                db.take(&take)?.totals,
+                db.overdub_totals(&take)?,
+                db.settled_spend(&take)?,
+            ))
         })
         .await?;
         let (usage, cost) =
-            budget::uncounted_spend(&own, &overdubs, self.overdubs_counted.as_ref());
+            budget::uncounted_spend(&own, &overdubs, &settled, self.overdubs_counted.as_ref());
         budget.record_elsewhere(usage.as_ref(), cost)?;
         self.overdubs_counted = Some(overdubs);
         Ok(())

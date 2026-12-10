@@ -95,7 +95,7 @@ mod store;
 mod takes;
 mod time;
 
-pub use claims::{CeilingSpend, ClaimRefused, SpendClaim, SpendClaimId};
+pub use claims::{CeilingSpend, ClaimRefused, SettledSpend, SpendClaim, SpendClaimId};
 pub use compaction::{
     CompactionSnapshot, CompactionSource, CompactionSourcePage, ContextRevision,
     MAX_COMPACTION_GUIDANCE_BYTES, MAX_COMPACTION_GUIDANCE_MESSAGES, MAX_COMPACTION_SUMMARY_BYTES,

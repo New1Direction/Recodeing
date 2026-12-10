@@ -367,6 +367,7 @@ impl RunBudget {
             (Some(ceiling), Some(target)) => {
                 Some(claim::claim(target, ceiling, worst_case, journaled).await?)
             }
+            (None, Some(target)) if !journaled => Some(claim::track(target).await?),
             _ => None,
         };
         let mut permit = match self.admit(worst_case) {
@@ -398,7 +399,8 @@ impl RunBudget {
             (Some(ceiling), Some(target)) => {
                 Some(claim::claim(target, ceiling, worst_case, false).await?)
             }
-            _ => None,
+            (None, Some(target)) => Some(claim::track(target).await?),
+            (_, None) => None,
         };
         let worst_case = match ceiling {
             Some(_) => worst_case.ok_or(BudgetError::SpendUnpriced)?,
@@ -526,23 +528,28 @@ fn add_reported(total: Option<u64>, more: Option<u64>) -> Option<u64> {
 }
 
 /// What the take spent that the budget has not counted yet, given the take's own totals, its
-/// overdubs' totals, and the overdub totals counted last time (`None` on a resumed take's first
-/// turn). Returns the tokens to add and the cost, each `None` when some of it is unknown.
+/// overdubs' totals, what its requests journaled nowhere else cost (its settled claims), and the
+/// overdub totals counted last time (`None` on a resumed take's first turn). Returns the tokens
+/// to add and the cost, each `None` when some of it is unknown.
 ///
 /// On a resumed take's first turn this is everything spent before this process, cost only, as
 /// the budget's token totals cover this process's requests. After that it is what the overdubs
-/// added since the last look: the take's own requests are this process's, counted as they finish.
+/// added since the last look: the take's own requests, and its settled claims, are this
+/// process's, counted as they finish.
 pub(crate) fn uncounted_spend(
     own: &recode_store::Totals,
     overdubs: &recode_store::Totals,
+    settled: &recode_store::SettledSpend,
     counted: Option<&recode_store::Totals>,
 ) -> (Option<Usage>, Option<u64>) {
     let Some(counted) = counted else {
-        let known = own.unpriced_calls == 0 && overdubs.unpriced_calls == 0;
+        let known =
+            own.unpriced_calls == 0 && overdubs.unpriced_calls == 0 && settled.unknown_costs == 0;
         let cost = known.then(|| {
             own.known_cost_micro_usd
                 .unwrap_or(0)
                 .saturating_add(overdubs.known_cost_micro_usd.unwrap_or(0))
+                .saturating_add(settled.known_cost_micro_usd)
         });
         return (Some(Usage::default()), cost);
     };

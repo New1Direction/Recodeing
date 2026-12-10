@@ -212,3 +212,34 @@ fn a_claim_on_a_take_that_does_not_exist_is_refused() {
         "no_such_take"
     );
 }
+
+#[test]
+fn a_request_sent_with_no_ceiling_keeps_its_cost_with_the_take_once_settled() {
+    let store = memory();
+    let take = new_take(&store).id;
+
+    let tracked = store.track_spend(&take).unwrap();
+    assert_eq!(
+        store.ceiling_spend(&take).unwrap().claimed_micro_usd,
+        0,
+        "it holds no room"
+    );
+    store.settle_claim(tracked, Some(120)).unwrap();
+    let unknown = store.track_spend(&take).unwrap();
+    assert_eq!(store.settled_spend(&take).unwrap().unknown_costs, 0);
+    store.settle_claim(unknown, None).unwrap();
+
+    let settled = store.settled_spend(&take).unwrap();
+    assert_eq!(
+        (settled.known_cost_micro_usd, settled.unknown_costs),
+        (120, 1)
+    );
+    assert_eq!(store.ceiling_spend(&take).unwrap().spent_micro_usd, None);
+    assert_eq!(
+        store
+            .track_spend(&crate::common::take_id(9))
+            .unwrap_err()
+            .code(),
+        "no_such_take"
+    );
+}

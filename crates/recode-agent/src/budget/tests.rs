@@ -541,7 +541,12 @@ fn spent(known: u64, unpriced: u64, input: Option<u64>) -> recode_store::Totals 
 
 #[test]
 fn a_resumed_take_counts_its_own_and_its_overdubs_earlier_cost_once_without_tokens() {
-    let (usage, cost) = uncounted_spend(&spent(400, 0, Some(90)), &spent(30, 0, Some(9)), None);
+    let (usage, cost) = uncounted_spend(
+        &spent(400, 0, Some(90)),
+        &spent(30, 0, Some(9)),
+        &recode_store::SettledSpend::default(),
+        None,
+    );
     assert_eq!(cost, Some(430));
     assert_eq!(
         usage,
@@ -549,8 +554,37 @@ fn a_resumed_take_counts_its_own_and_its_overdubs_earlier_cost_once_without_toke
         "earlier tokens are not this process's"
     );
 
-    let (_, cost) = uncounted_spend(&spent(400, 0, None), &spent(30, 1, None), None);
+    let (_, cost) = uncounted_spend(
+        &spent(400, 0, None),
+        &spent(30, 1, None),
+        &recode_store::SettledSpend::default(),
+        None,
+    );
     assert_eq!(cost, None, "an earlier overdub of unknown cost");
+}
+
+#[test]
+fn a_resumed_take_counts_what_its_helpers_and_summaries_spent_before_on_its_first_look_only() {
+    let helpers = recode_store::SettledSpend {
+        known_cost_micro_usd: 70,
+        unknown_costs: 0,
+    };
+    let none = spent(0, 0, None);
+    assert_eq!(uncounted_spend(&none, &none, &helpers, None).1, Some(70));
+    assert_eq!(
+        uncounted_spend(&none, &none, &helpers, Some(&none)).1,
+        Some(0),
+        "after the first look they are this process's, counted as they finish"
+    );
+    let lost = recode_store::SettledSpend {
+        known_cost_micro_usd: 70,
+        unknown_costs: 1,
+    };
+    assert_eq!(
+        uncounted_spend(&none, &none, &lost, None).1,
+        None,
+        "an earlier helper request of unknown cost"
+    );
 }
 
 #[test]
@@ -581,6 +615,7 @@ fn later_turns_count_only_what_the_overdubs_added() {
     let (usage, cost) = uncounted_spend(
         &spent(9_999, 0, None),
         &spent(45, 0, Some(12)),
+        &recode_store::SettledSpend::default(),
         Some(&before),
     );
     assert_eq!(
@@ -590,14 +625,24 @@ fn later_turns_count_only_what_the_overdubs_added() {
     );
     assert_eq!(usage.and_then(|usage| usage.input), Some(3));
 
-    let (usage, cost) = uncounted_spend(&spent(0, 0, None), &spent(45, 1, Some(12)), Some(&before));
+    let (usage, cost) = uncounted_spend(
+        &spent(0, 0, None),
+        &spent(45, 1, Some(12)),
+        &recode_store::SettledSpend::default(),
+        Some(&before),
+    );
     assert_eq!(cost, None, "a new overdub request of unknown cost");
     assert_eq!(
         usage, None,
         "a failed or lost request's tokens are unknown too"
     );
     let after = spent(45, 1, None);
-    let (_, cost) = uncounted_spend(&spent(0, 0, None), &spent(45, 1, None), Some(&after));
+    let (_, cost) = uncounted_spend(
+        &spent(0, 0, None),
+        &spent(45, 1, None),
+        &recode_store::SettledSpend::default(),
+        Some(&after),
+    );
     assert_eq!(
         cost,
         Some(0),
