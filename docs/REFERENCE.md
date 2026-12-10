@@ -1848,8 +1848,12 @@ not in the worst case: with those, the total can pass the ceiling. List prices c
 and leave out taxes, fees and discounts, so the total is not your provider's bill; set a
 provider-side spending limit where you need a hard cap. With a saved take, what helpers and
 summaries cost is kept in its database with their claims, so a resumed take counts it; it is not
-exported with the take. A process that stops in the middle of a request leaves its claim counting
-until Recodeing next opens the database. Agents that share one ceiling (helpers, swarm roles,
+exported with the take. A claim ends in the same write that saves its request, so a turn
+cancelled while that is saved still counts the request at its cost. A claim whose end cannot be
+written is tried once more; a process that stops in the middle of a request, or a claim that
+still cannot be ended, keeps counting until Recodeing next opens the database. The ChatGPT plan
+and Claude Code connections do not send the output cap, so on them a reply can cost more than its
+worst case and the total can pass the ceiling. Agents that share one ceiling (helpers, swarm roles,
 worktree tasks) also share its unknown costs: one agent's interrupted request stops them all.
 
 ## Local swarm

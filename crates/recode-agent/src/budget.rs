@@ -36,7 +36,7 @@
 
 mod claim;
 
-pub(crate) use claim::{OpenClaim, SpendTarget, end_claim};
+pub(crate) use claim::{OpenClaim, SpendTarget, end_claim, end_journaled_claim};
 use recode_core::{Coded, Usage};
 use recode_kernel::budget::{
     Budget, FinishRefusal, Limits, NothingInFlight, Refusal, Reply, Report, Reservation,
@@ -74,7 +74,7 @@ pub enum BudgetError {
     #[error("the run's model usage meter is unavailable")]
     Unavailable,
     #[error(
-        "this take has reached its spend ceiling of {limit} micro-dollars (limits.max_cost_micro_usd)"
+        "the next request could cost more than is left under this take's spend ceiling of {limit} micro-dollars (limits.max_cost_micro_usd)"
     )]
     SpendExhausted { limit: u64 },
     #[error(
@@ -354,7 +354,7 @@ impl RunBudget {
     /// Admit a request as [`RunBudget::admit`] does, after claiming `worst_case` on `target`'s
     /// take when there is a spend ceiling, so the requests every process makes for the take count
     /// against it together. `journaled` says whether the request is journaled as a model call:
-    /// see [`end_claim`]. A refusal claims nothing and counts nothing.
+    /// see [`end_claim`]. A refusal leaves nothing claimed or counted once it returns.
     pub(crate) async fn admit_claimed(
         self: &Arc<Self>,
         worst_case: Option<u64>,
@@ -367,7 +367,17 @@ impl RunBudget {
             }
             _ => None,
         };
-        let mut permit = self.admit(worst_case)?;
+        let mut permit = match self.admit(worst_case) {
+            Ok(permit) => permit,
+            Err(refused) => {
+                if let Some(claim) = claim {
+                    // The refusal is what the caller needs; a release that fails is written again
+                    // as the claim drops.
+                    claim.release().await.ok();
+                }
+                return Err(refused);
+            }
+        };
         permit.claim = claim;
         Ok(permit)
     }

@@ -13,8 +13,11 @@
 //! - A claim dropped without being ended, because a turn returned early or was cancelled, is
 //!   released when the request was never sent and settled at an unknown cost once it may have
 //!   been. That write goes to the store on a blocking thread after the drop, so for a moment the
-//!   claim still counts; if it fails, the claim counts until the process ends and the next
-//!   [`recode_store::Store::recover`] ends it.
+//!   claim still counts.
+//! - Every ending is written on a blocking thread that owns the claim, so a turn cancelled while
+//!   it waits cannot stop or change the ending. When the write fails, the claim is ended the same
+//!   way once more as it drops; if that fails too, the claim counts until the process ends and the
+//!   next [`recode_store::Store::recover`] ends it.
 
 use super::BudgetError;
 use recode_core::TakeId;
@@ -34,6 +37,8 @@ pub(crate) struct OpenClaim {
     store: Arc<Store>,
     id: SpendClaimId,
     sent: bool,
+    /// How the claim was meant to end, once ending it was tried: the drop tries it again.
+    ending: Option<Ending>,
     ended: bool,
 }
 
@@ -62,6 +67,7 @@ pub(crate) async fn claim(
             store,
             id,
             sent: false,
+            ending: None,
             ended: false,
         }))
     })
@@ -90,12 +96,29 @@ impl OpenClaim {
         self.end(Ending::Settle(cost_micro_usd)).await
     }
 
-    async fn end(mut self, ending: Ending) -> Result<(), BudgetError> {
-        self.ended = true;
-        let (store, id) = (self.store.clone(), self.id);
-        tokio::task::spawn_blocking(move || ending.apply(&store, id))
+    /// End the claim of a request journaled as a model call, on the blocking thread that wrote its
+    /// outcome: released when `journaled` says the outcome and cost are in the take's totals, and
+    /// otherwise settled at an unknown cost, as the call stays open in the journal.
+    pub(crate) fn end_journaled(self, journaled: bool) -> Result<(), BudgetError> {
+        self.end_now(if journaled {
+            Ending::Release
+        } else {
+            Ending::Settle(None)
+        })
+    }
+
+    async fn end(self, ending: Ending) -> Result<(), BudgetError> {
+        tokio::task::spawn_blocking(move || self.end_now(ending))
             .await
             .map_err(|_| worker_stopped())?
+    }
+
+    /// Write `ending`. On failure the claim drops still open and the drop writes it again.
+    fn end_now(mut self, ending: Ending) -> Result<(), BudgetError> {
+        self.ending = Some(ending);
+        ending.apply(&self.store, self.id)?;
+        self.ended = true;
+        Ok(())
     }
 }
 
@@ -104,10 +127,10 @@ impl Drop for OpenClaim {
         if self.ended {
             return;
         }
-        let ending = if self.sent {
-            Ending::Settle(None)
-        } else {
-            Ending::Release
+        let ending = match self.ending {
+            Some(ending) => ending,
+            None if self.sent => Ending::Settle(None),
+            None => Ending::Release,
         };
         let (store, id) = (self.store.clone(), self.id);
         // Nothing to report to from a drop; a claim left open counts until recovery ends it.
@@ -140,7 +163,8 @@ impl Ending {
 }
 
 /// End `claim`, if there is one: release it when the request is `journaled` as a model call, and
-/// otherwise settle it at `cost_micro_usd`.
+/// otherwise settle it at `cost_micro_usd`. A journaled request's claim is better ended with
+/// [`OpenClaim::end_journaled`] in the write that journals it.
 pub(crate) async fn end_claim(
     claim: Option<OpenClaim>,
     journaled: bool,
@@ -151,6 +175,15 @@ pub(crate) async fn end_claim(
         Some(claim) if journaled => claim.release().await,
         Some(claim) => claim.settle(cost_micro_usd).await,
     }
+}
+
+/// End the claim, if there is one, of a request journaled as a model call, on the blocking thread
+/// that journaled its outcome: see [`OpenClaim::end_journaled`].
+pub(crate) fn end_journaled_claim(
+    claim: Option<OpenClaim>,
+    journaled: bool,
+) -> Result<(), BudgetError> {
+    claim.map_or(Ok(()), |claim| claim.end_journaled(journaled))
 }
 
 fn shared_meter(error: recode_store::StoreError) -> BudgetError {

@@ -275,3 +275,105 @@ async fn without_a_ceiling_nothing_is_claimed_and_a_request_needs_no_price() {
     assert_eq!(store.ceiling_spend(&take).unwrap().claimed_micro_usd, 0);
     drop((permit, summary));
 }
+
+#[tokio::test]
+async fn a_journaled_claim_ends_with_the_write_that_journals_its_request() {
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let take = take_in(&store);
+    let budget = ceiling(1_000);
+    let here = target(&store, &take);
+    let ended = |journaled: bool| {
+        let budget = budget.clone();
+        let here = here.clone();
+        async move {
+            let mut permit = budget
+                .admit_claimed(Some(300), Some(&here), true)
+                .await
+                .unwrap();
+            permit.mark_sent();
+            let claim = permit.settle(None, Some(10)).unwrap().unwrap();
+            // Called on the blocking thread that writes the journal, so a turn dropped while it
+            // waits for that write cannot end the claim any other way.
+            tokio::task::spawn_blocking(move || claim.end_journaled(journaled))
+                .await
+                .unwrap()
+                .unwrap();
+        }
+    };
+
+    ended(true).await;
+    let spend = store.ceiling_spend(&take).unwrap();
+    assert_eq!(spend.claimed_micro_usd, 0);
+    assert_eq!(
+        spend.spent_micro_usd,
+        Some(0),
+        "its cost is in the journal, not here"
+    );
+
+    ended(false).await;
+    let spend = store.ceiling_spend(&take).unwrap();
+    assert_eq!(spend.claimed_micro_usd, 0);
+    assert_eq!(
+        spend.spent_micro_usd, None,
+        "not journaled, so it may have been billed"
+    );
+}
+
+#[tokio::test]
+async fn a_request_refused_here_after_claiming_leaves_nothing_claimed() {
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let take = take_in(&store);
+    let budget = Arc::new(
+        RunBudget::new(RunLimits {
+            max_requests: 1,
+            output_per_request: 1024,
+            max_requested_output: None,
+        })
+        .unwrap()
+        .with_spend_limit(Some(1_000))
+        .unwrap(),
+    );
+    budget.reserve().unwrap();
+
+    let refused = budget
+        .admit_claimed(Some(300), Some(&target(&store, &take)), false)
+        .await
+        .err()
+        .unwrap();
+
+    assert_eq!(refused.code(), "request_limit");
+    assert_eq!(
+        store.ceiling_spend(&take).unwrap().claimed_micro_usd,
+        0,
+        "released before the refusal comes back"
+    );
+}
+
+/// Takes the store's busy timeout, ten seconds: another connection holds the write lock that long.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claim_whose_end_cannot_be_written_is_ended_again_when_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("recode.db");
+    let store = Arc::new(Store::open(&path).unwrap());
+    let take = take_in(&store);
+    let budget = ceiling(1_000);
+    let mut permit = budget
+        .admit_claimed(Some(300), Some(&target(&store, &take)), false)
+        .await
+        .unwrap();
+    permit.mark_sent();
+    let claim = permit.settle(None, Some(40)).unwrap().unwrap();
+    let lock = rusqlite::Connection::open(&path).unwrap();
+    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+    let failed = claim.settle(Some(40)).await.err().unwrap();
+    assert_eq!(failed.code(), "spend_meter_unavailable");
+    lock.execute_batch("COMMIT").unwrap();
+
+    until(&store, &take, |spend| spend.claimed_micro_usd == 0).await;
+    assert_eq!(
+        store.ceiling_spend(&take).unwrap().spent_micro_usd,
+        Some(40),
+        "ended again as it was meant to end"
+    );
+}

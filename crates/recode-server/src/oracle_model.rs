@@ -65,7 +65,10 @@ pub(crate) enum AskError {
     Settings,
     #[error("{0}")]
     Connect(#[from] ConnectError),
-    #[error("the conversation has reached its spend ceiling of {}", usd(*limit))]
+    #[error(
+        "the next answer could cost more than is left under the conversation's spend ceiling of {}",
+        usd(*limit)
+    )]
     SpendLimit { limit: u64 },
     #[error("the conversation's spend cannot be checked against its ceiling: {0}")]
     SpendUnknown(&'static str),

@@ -2354,13 +2354,19 @@ impl Agent {
                     if let (Some(session), Some(call_id)) = (&self.session, call_id) {
                         let mut failure = ModelCallFailure::from_error(&error);
                         failure.message = "model request failed".into();
+                        // The claim ends in the same blocking write, so a turn cancelled while it
+                        // waits still ends the claim by what the journal holds.
                         blocking(session.store.clone(), move |db| {
-                            db.model_call_failed(call_id, &failure)?;
+                            let journaled = db.model_call_failed(call_id, &failure);
+                            let ended = budget::end_journaled_claim(claim, journaled.is_ok());
+                            journaled?;
+                            ended?;
                             Ok(())
                         })
                         .await?;
+                    } else {
+                        budget::end_claim(claim, journaled, cost).await?;
                     }
-                    budget::end_claim(claim, journaled, cost).await?;
                     // The provider refused a request built from the model's edited context. It
                     // did no work (rule 7), so the context from before the edit comes back and the
                     // model is told why. This happens at most once per edit.
@@ -2429,12 +2435,16 @@ impl Agent {
                 }
                 let message = (reply_clean && !different_model).then(|| completion.message.clone());
                 blocking(session.store.clone(), move |db| {
-                    db.model_call_completed(call_id, &done, message.as_ref())?;
+                    let journaled = db.model_call_completed(call_id, &done, message.as_ref());
+                    let ended = budget::end_journaled_claim(claim, journaled.is_ok());
+                    journaled?;
+                    ended?;
                     Ok(())
                 })
                 .await?;
+            } else {
+                budget::end_claim(claim, journaled, cost).await?;
             }
-            budget::end_claim(claim, journaled, cost).await?;
             if reply_clean && !different_model && !cancel.is_cancelled() {
                 on_observation(TurnObservation::AssistantMessage(&completion.message));
             }

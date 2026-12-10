@@ -513,3 +513,47 @@ async fn a_rate_limited_request_does_not_stop_others_sharing_the_spend_ceiling()
     second.turn("Hi", |_| {}).await.unwrap();
     assert_eq!(other.request_count(), 1);
 }
+
+#[tokio::test]
+async fn a_turn_cancelled_while_its_reply_is_journaled_keeps_the_take_spend_known() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("recode.db");
+    let store = Arc::new(Store::open(&path).unwrap());
+    let provider = priced(vec![costs_200(MockStep::text("Done.")).after_ms(300)]);
+    let mut agent = Agent::new(provider.clone(), "model", dir.path(), dir.path()).unwrap();
+    agent.set_budget(ceiling(1_000));
+    let take = agent.attach_store(store.clone(), None).await.unwrap();
+    let mut turn = Box::pin(agent.turn("Hi", |_| {}));
+
+    // Once the request is sent, another connection holds the write lock, so the reply's journal
+    // write waits for it.
+    let lock = tokio::select! {
+        _ = &mut turn => panic!("the turn ended before its reply"),
+        lock = async {
+            while provider.request_count() == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            let lock = rusqlite::Connection::open(&path).unwrap();
+            lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+            lock
+        } => lock,
+    };
+    let waiting = tokio::time::timeout(std::time::Duration::from_millis(1_000), &mut turn).await;
+    assert!(waiting.is_err(), "the turn waits on its journal write");
+    drop(turn);
+    lock.execute_batch("COMMIT").unwrap();
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while store.ceiling_spend(&take).unwrap().claimed_micro_usd != 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the claim never ended"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        store.ceiling_spend(&take).unwrap().spent_micro_usd,
+        Some(200),
+        "the reply is journaled with its cost, so the claim is released, not settled unknown"
+    );
+}

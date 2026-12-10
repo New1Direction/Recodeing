@@ -604,3 +604,16 @@ fn later_turns_count_only_what_the_overdubs_added() {
         "the same unknown request is not counted twice"
     );
 }
+
+#[test]
+fn a_refusal_at_the_ceiling_says_the_request_could_cost_more_than_is_left() {
+    let message = BudgetError::SpendExhausted { limit: 500 }.to_string();
+    assert!(
+        message.contains("could cost more than is left"),
+        "{message}"
+    );
+    assert!(
+        message.contains("spend ceiling of 500 micro-dollars"),
+        "{message}"
+    );
+}

@@ -2932,6 +2932,7 @@ dependencies = [
  "recode-store",
  "recode-tape",
  "recode-tools",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",

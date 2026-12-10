@@ -437,6 +437,7 @@ fn a_small_ceiling_is_shown_to_the_micro_dollar() {
     use super::AskError;
     let small = AskError::SpendLimit { limit: 15 }.to_string();
     assert!(small.ends_with("of $0.000015"), "{small}");
+    assert!(small.contains("could cost more than is left"), "{small}");
     let usual = AskError::SpendLimit { limit: 2_000_000 }.to_string();
     assert!(usual.ends_with("of $2.00"), "{usual}");
 }
