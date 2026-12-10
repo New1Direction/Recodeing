@@ -6,7 +6,11 @@ and board commands.
 
 A pedal is any executable, in any language. Recodeing starts it as a child process and talks to
 it in JSON-RPC 2.0, one message per line, over the pedal's stdin and stdout. The pedal's stderr
-goes to the log.
+goes to the log, each line marked with the pedal's name.
+
+A pedal never replaces the sandbox or the log. No answer changes where or how a command is
+confined, and a pedal cannot write, replace or remove log entries, the tape or stored history:
+it can only add its own marked stderr lines.
 
 Pedals run with your user's full permissions. Only install pedals you trust.
 
@@ -104,6 +108,11 @@ Result, exactly one of:
 
 Pedals are consulted in name order. `modify` passes the changed call to the next pedal. Any other
 answer except `allow` ends the chain.
+
+A `modify` may not change which sandbox a call runs in or whether it has network: one that
+changes a call's `preset` or `network` field, adds either, or removes either is refused. The call
+does not run, the model is told the pedal's change was refused, and the person sees a notice
+naming the pedal.
 
 ### `tool.result` (request)
 
