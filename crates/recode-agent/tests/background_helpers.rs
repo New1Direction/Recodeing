@@ -693,3 +693,37 @@ async fn helper_ids_start_again_each_turn() {
     }
     assert_eq!(ids, ["bg1", "bg1"]);
 }
+
+/// A helper's report is not cleaned again on its way to the front ends; it needs no second pass
+/// because a reply holding a secret stops the helper before any report exists.
+#[tokio::test]
+async fn a_helper_reply_with_a_secret_stops_without_showing_it() {
+    let token = format!("ghp_{}", "a".repeat(36));
+    let (fx, mut agent) = fixture(
+        script(vec![start("Find the token"), MockStep::text("Done.")]),
+        vec![MockStep::text(format!("Evidence: the token is {token}."))],
+        budget(12),
+    );
+    agent.enable_background_helpers();
+    let mut shown = Vec::new();
+    let result = agent
+        .turn_asking_observed_with_cancel(
+            "Look around",
+            |update| match update {
+                Update::Notice(text) if text.starts_with("waiting for background helper") => {
+                    fx.release(1);
+                }
+                Update::HelperReport { output, .. } => shown.push(output.text()),
+                _ => {}
+            },
+            |_| {},
+            false,
+            |_| recode_core::Answer::Unavailable,
+            CancellationToken::new(),
+        )
+        .await;
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("did not finish"), "{error}");
+    assert!(!error.contains(&token), "{error}");
+    assert!(shown.is_empty(), "{shown:?}");
+}
