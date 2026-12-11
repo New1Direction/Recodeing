@@ -6,7 +6,7 @@
 
 Give it a task and walk away. Its commands run in your operating system's sandbox with the network off, it can't push to your remote, and a spend ceiling you set stops it once it has spent that much. It works with Claude, GPT, Gemini and OpenRouter keys, your Claude, Gemini or ChatGPT plan, or a local model through Ollama or LM Studio.
 
-[![Release v1.5.5](https://img.shields.io/badge/Release-v1.5.5-10b981?style=flat-square)](https://github.com/New1Direction/Recodeing/releases/tag/v1.5.5)
+[![Release v1.6.0](https://img.shields.io/badge/Release-v1.6.0-10b981?style=flat-square)](https://github.com/New1Direction/Recodeing/releases/tag/v1.6.0)
 [![Rust 1.92+](https://img.shields.io/badge/Rust-1.92%2B-orange?style=flat-square&logo=rust)](Cargo.toml)
 [![Unsafe Forbidden](https://img.shields.io/badge/unsafe-denied-brightgreen?style=flat-square)](Cargo.toml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue?style=flat-square)](LICENSE-MIT)
@@ -78,7 +78,7 @@ Put a setting before `sh`, for example `curl -fsSL … | RECODE_NO_APP=1 sh`.
 
 | Setting | What it does |
 | --- | --- |
-| `RECODE_VERSION=v1.5.5` | Install that release instead of the latest. |
+| `RECODE_VERSION=v1.6.0` | Install that release instead of the latest. |
 | `RECODE_INSTALL_DIR=~/bin` | Put `recode` in another folder. |
 | `RECODE_NO_MODIFY_PATH=1` | Leave your shell's startup files alone. |
 | `RECODE_NO_APP=1` | On a Mac, install only the command. |
@@ -195,7 +195,7 @@ Pair two models so one leads, the other helps and takes over when needed, and ev
 
 ## What's new in v1.5
 
-Recodeing **`v1.5.5`** is the latest release. New in v1.5: a redesigned terminal UI with the near-black **Studio Black** theme, network access for sandboxed commands when you ask for it (`--booth-network deny|loopback|allow`), and extra writable folders (`booth.writable`). See [CHANGELOG.md](CHANGELOG.md) for every release and [the v1.0 notes](docs/V1_RELEASE.md) for the baseline.
+Recodeing **`v1.6.0`** is the latest release. New in v1.5: a redesigned terminal UI with the near-black **Studio Black** theme, network access for sandboxed commands when you ask for it (`--booth-network deny|loopback|allow`), and extra writable folders (`booth.writable`). See [CHANGELOG.md](CHANGELOG.md) for every release and [the v1.0 notes](docs/V1_RELEASE.md) for the baseline.
 
 | Area | What you get |
 | --- | --- |
@@ -375,7 +375,7 @@ Evaluated on the frozen **62-task V2 suite** (`30` regression floor + `32` hard 
 
 | Category | Guides |
 | --- | --- |
-| **Start Here** | [**Changelog (v1.5.5)**](CHANGELOG.md) · [**v1.0 Notes**](docs/V1_RELEASE.md) · [**Try it in 5 Minutes**](docs/TRY_IT.md) · [**Getting Started**](docs/GETTING_STARTED.md) · [**Explained**](docs/EXPLAINED.md) · [**FAQ**](docs/FAQ.md) |
+| **Start Here** | [**Changelog (v1.6.0)**](CHANGELOG.md) · [**v1.0 Notes**](docs/V1_RELEASE.md) · [**Try it in 5 Minutes**](docs/TRY_IT.md) · [**Getting Started**](docs/GETTING_STARTED.md) · [**Explained**](docs/EXPLAINED.md) · [**FAQ**](docs/FAQ.md) |
 | **Subscriptions & Plans** | [**Use a Claude plan (`claude-agent`)**](docs/CLAUDE_AGENT.md) · [**Use a Gemini plan (`gemini-agent`)**](docs/GEMINI_AGENT.md) · [**Use a ChatGPT plan**](docs/CHATGPT_PLAN.md) |
 | **Multi-Agent & Workflows** | [**Swarm Guide (`/swarm` & `--swarm`)**](docs/SWARM_GUIDE.md) · [**Bots**](docs/BOTS.md) · [**Workspace Goals**](docs/IMORB.md) · [**MCP Guide**](docs/MCP_GUIDE.md) · [**ACP Editors**](docs/ACP.md) |
 | **App & Customization** | [**Dashboard & Mac App**](docs/DASHBOARD.md) · [**Pressings**](docs/PRESSINGS.md) · [**Looks & Materials**](docs/MATERIALS.md) · [**Wallpapers**](docs/WALLPAPERS.md) · [**Themes & Mods**](docs/THEMES_AND_MODS.md) |

@@ -210,9 +210,9 @@ Passing tests does not prove a model response is correct or make untrusted code 
 provider-backed evaluations have separate prerequisites and limits; the scripted examples do not
 measure model quality. See [safety and boundaries](SAFETY.md) and the [CLI reference](REFERENCE.md).
 
-The `eval-signatures` check stops a merge only when main requires it to pass, and main has no
-required checks. A direct push to main is checked after it lands, by the copy of the workflow it
-pushed. A signature shows that the key signed the commit, not that its owner read it: keep the
+Main requires the `eval-signatures` check to pass (the repository ruleset "Require
+eval-signatures"), so every change reaches main through a pull request and a direct push to main
+is refused. A signature shows that the key signed the commit, not that its owner read it: keep the
 key where agents on the same machine cannot use it, such as a security key that needs a touch or
 an SSH agent that asks before each use.
 
