@@ -3,6 +3,8 @@
 //! Host project files are staged into an owner-only temporary copy with `.git`, `.env`, keys,
 //! and sensitive paths excluded before mounting read/write inside the guest at `/work`.
 
+mod engine;
+
 use crate::{private_tempdir, redact_complete_output};
 use ignore::WalkBuilder;
 use recode_core::ToolOutput;
@@ -765,51 +767,7 @@ fn ensure_runtime_with_script(script_override: Option<&Path>) -> Result<RuntimeT
     let worker_script = runtime_dir.join(format!("{WORKER_VERSION}.mjs"));
     write_if_changed(&worker_script, WORKER_JS)?;
 
-    let installed_pkg = runtime_dir
-        .join("node_modules")
-        .join("unkernel")
-        .join("package.json");
-    if !installed_pkg.exists() {
-        static INSTALL_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        let _guard = INSTALL_LOCK
-            .get_or_init(|| Mutex::new(()))
-            .lock()
-            .map_err(|_| "Sandbox setup lock interrupted.".to_string())?;
-
-        if !installed_pkg.exists() {
-            let mut cmd = Command::new(&npm_bin);
-            cmd.args([
-                "install",
-                "--no-audit",
-                "--no-fund",
-                "--loglevel=error",
-                "unkernel",
-            ])
-            .current_dir(&runtime_dir)
-            .stdin(Stdio::null());
-
-            if let Some(node_dir) = node_bin.parent() {
-                let mut paths: Vec<PathBuf> = vec![node_dir.to_path_buf()];
-                if let Some(existing) = std::env::var_os("PATH") {
-                    paths.extend(std::env::split_paths(&existing));
-                }
-                if let Ok(joined) = std::env::join_paths(paths) {
-                    cmd.env("PATH", joined);
-                }
-            }
-
-            let out = cmd
-                .output()
-                .map_err(|err| format!("Failed to install sandbox engine (`unkernel`): {err}"))?;
-            if !out.status.success() {
-                let stderr = String::from_utf8_lossy(&out.stderr);
-                return Err(format!(
-                    "Could not set up the Linux sandbox engine (internet needed on first setup): {}",
-                    stderr.trim()
-                ));
-            }
-        }
-    }
+    engine::ensure_installed(&npm_bin, &node_bin, &runtime_dir)?;
 
     Ok(RuntimeTarget::UnkernelManaged {
         node_bin,

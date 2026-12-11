@@ -6,6 +6,7 @@ All notable changes to **Recodeing** are documented in this file.
 
 ### Fixed
 - **On Linux, commands run in a git repository again.** The booth's default was to keep the project's `.git` folder read-only, which Landlock cannot do inside a writable project, so under the default `--booth required` every command in a git repository was refused (`native jail setup failed (status -4)`), and under `--booth auto` every one ran with no sandbox. On Linux `booth.protect_git_dir` is now off by default, and a run in a git repository says at the start that `.git is not protected`. A settings file that sets it to `true` on Linux stops the run before anything runs, naming the setting. macOS is unchanged: its booth keeps `.git` read-only.
+- **`vm_exec` follows the run's network rule.** The model chose the VM's network with `"network": true`, and nothing checked it against the run, so under `--full-auto` a model could reach the network through `vm_exec` with no question asked, though its commands had none. Now a `vm_exec` call that asks for the network is refused (`vm_network_refused`) unless commands in the run may use it: with `--booth off`, or with `--booth-network allow` or `booth.network: allow`. The sandbox engine, `unkernel`, is now installed at a pinned version (`0.3.0-261129-61519ce`, the dashboard's), with npm told to run none of its install scripts; an engine installed by an earlier Recodeing is replaced on first use.
 
 ## [1.6.0] - 2026-12-11
 

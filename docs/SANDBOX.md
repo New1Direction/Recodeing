@@ -24,7 +24,7 @@ You don't need to know anything about kernels, VMs, or containers:
 
 - **Your real project files are never modified:** Recodeing stages an isolated `0700` temporary copy mounted at `/work`.
 - **Secrets are skipped automatically:** `.git`, `.env*`, `.ssh`, `.aws`, `.recode`, private keys, and sensitive credential paths are stripped before copying.
-- **Offline by default:** Enable internet access only when you toggle **Allow internet access**, pass `--net` in TUI (`/sandbox start quick --net`), or approve `network: true` in `vm_exec`.
+- **Offline by default:** Enable internet access only when you toggle **Allow internet access** or pass `--net` in TUI (`/sandbox start quick --net`). A `vm_exec` call with `network: true` is refused (`vm_network_refused`) unless the run's commands may use the network: with `--booth off`, or with `--booth-network allow` or `booth.network: allow`.
 
 ---
 

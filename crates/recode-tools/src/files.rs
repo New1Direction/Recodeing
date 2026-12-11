@@ -15,6 +15,7 @@ use std::path::{Component, Path, PathBuf};
 
 mod patch;
 mod project_path;
+mod vm_exec;
 
 use project_path::project_relative;
 
@@ -114,7 +115,7 @@ pub fn specs() -> Vec<ToolSpec> {
         ),
         ToolSpec::builtin(
             "vm_exec",
-            "Run a shell command inside a clean, isolated Linux sandbox with a safe copy of the project at /work. Safe for testing scripts, packages, and Linux behavior without modifying host project files. Offline by default; pass network=true only when internet access is needed.",
+            "Run a shell command inside a clean, isolated Linux sandbox with a safe copy of the project at /work. Safe for testing scripts, packages, and Linux behavior without modifying host project files. Offline by default; pass network=true only when internet access is needed. A call with network=true is refused unless this run's shell commands may use the network.",
             json!({"type":"object", "properties":{"command":{"type":"string"},"preset":{"type":"string"},"network":{"type":"boolean"},"timeout_ms":{"type":"integer","minimum":1000,"maximum":300000}}, "required":["command"], "additionalProperties":false}),
             Effect::NonIdempotentEffect,
         ),
@@ -262,13 +263,7 @@ impl PreparedCall {
             if let Err(error) = check_path(root, &self.path) {
                 return ToolOutput::error(error);
             }
-            return crate::sandbox::run_pooled_exec(
-                root,
-                self.content.as_deref().unwrap_or_default(),
-                self.sandbox_preset.as_deref(),
-                self.sandbox_network,
-                self.timeout_ms,
-            );
+            return vm_exec::run(root, self, options);
         }
         if let Some(search) = &self.search {
             if let Err(error) = check_path(root, &self.path) {
