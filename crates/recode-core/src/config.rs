@@ -874,10 +874,10 @@ mod tests {
     }
 
     #[test]
-    fn booth_settings_default_to_reporting_shell_changes_and_protecting_git_dir() {
+    fn booth_settings_default_to_reporting_shell_changes_and_protecting_git_dir_where_the_booth_can() {
         let defaults = Settings::default();
         assert!(defaults.booth.report_shell_changes);
-        assert!(defaults.booth.protect_git_dir);
+        assert_eq!(defaults.booth.protect_git_dir, cfg!(target_os = "macos"));
 
         let parsed = Settings::from_value(json!({
             "booth": {

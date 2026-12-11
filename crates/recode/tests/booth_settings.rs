@@ -1,4 +1,5 @@
-//! The booth settings a run chooses reach the sandbox: `--booth-network` and `booth.network`.
+//! The booth settings a run chooses reach the sandbox: `--booth-network`, `booth.network`,
+//! `booth.writable` and `booth.protect_git_dir`.
 //!
 //! These run the real booth, with this build of `recode` as its launcher, and skip on a host
 //! that cannot confine commands. No test leaves this machine: the DNS lookups go to a small
@@ -376,4 +377,78 @@ fn a_booth_writable_folder_that_does_not_exist_stops_the_run_before_anything_run
     );
     assert!(off.status.success(), "{}", stderr(&off));
     assert!(marker.exists());
+}
+
+/// A project `.git` folder: all `booth.protect_git_dir` looks for.
+fn make_git_dir(project: &Path) {
+    fs::create_dir(project.join(".git")).unwrap();
+    fs::write(project.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+}
+
+#[test]
+fn a_command_runs_in_a_git_repository_with_default_settings() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    make_git_dir(&fx.project());
+    let output = fx.run_command("printf ran > made.txt", &["--full-auto"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        fs::read_to_string(fx.project().join("made.txt")).unwrap_or_default(),
+        "ran",
+        "the command did not run: {}\n{}",
+        stdout(&output),
+        stderr(&output)
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_booth_keeps_git_read_only_by_default_on_macos() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    make_git_dir(&fx.project());
+    let output = fx.run_command("printf bad > .git/pwn", &["--full-auto"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(!fx.project().join(".git/pwn").exists());
+}
+
+/// Landlock only grants: it cannot keep `.git` read-only inside the writable project.
+#[cfg(target_os = "linux")]
+#[test]
+fn on_linux_a_run_in_a_git_repository_says_git_is_not_protected() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    make_git_dir(&fx.project());
+    let output = fx.run_command("true", &["--full-auto"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains(".git is not protected"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn on_linux_asking_to_protect_git_stops_the_run_before_anything_runs() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    make_git_dir(&fx.project());
+    fx.user_settings(&serde_json::json!({"booth": {"protect_git_dir": true}}));
+    let output = fx.run_command("printf ran > made.txt", &["--full-auto"]);
+    assert!(!output.status.success(), "{}", stdout(&output));
+    assert!(
+        stderr(&output).contains("booth.protect_git_dir"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(!fx.project().join("made.txt").exists());
 }
