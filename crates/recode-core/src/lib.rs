@@ -15,11 +15,12 @@
 //! | [`event`] | What the agent tells a front end, and what a front end tells the agent. |
 //! | [`gain`] | Gain and tempo. |
 //! | [`config`] | The typed settings tree. |
+//! | [`booth_platform`] | What this system's command booth can promise. |
 //! | [`paths`] | Where settings, data and cache live. |
 //! | [`error`] | Stable error codes. |
 
-pub mod checklist;
 pub mod booth_platform;
+pub mod checklist;
 pub mod config;
 pub mod content;
 pub mod decision;

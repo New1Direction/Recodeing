@@ -274,17 +274,18 @@ fn commands_under_the_default_booth_never_run_unconfined() {
     assert!(confined || refused, "{stderr}");
 }
 
-/// On Linux, Landlock cannot keep a `.git` folder read-only inside a temporary folder, so the
-/// booth cannot start for this project: a real host refusal, not a simulated one.
+/// On Linux, Landlock cannot keep a `.git` folder read-only inside the project, so the default
+/// booth does not try: a command in a git repository runs confined, and the run says `.git` is not
+/// protected. (Asking it to try refused every command in every git repository.)
 #[cfg(target_os = "linux")]
 #[test]
-fn a_default_booth_that_cannot_start_refuses_and_names_the_flag() {
+fn on_linux_the_default_booth_runs_commands_in_a_git_repository() {
     let fx = Fixture::new(RUN_ONLY);
     fs::create_dir(fx.project.join(".git")).unwrap();
     let output = fx.run(&["--gate", "free", "-x", "Run it"]);
     let stderr = text(&output.stderr);
-    assert!(!fx.changed("hi.txt"), "{stderr}");
-    assert!(stderr.contains("command did not run"), "{stderr}");
-    assert!(stderr.contains("--booth off"), "{stderr}");
+    assert!(fx.changed("hi.txt"), "{stderr}");
+    assert!(stderr.contains("sandbox requested"), "{stderr}");
+    assert!(stderr.contains(".git is not protected"), "{stderr}");
     assert!(!stderr.contains("unconfined"), "{stderr}");
 }

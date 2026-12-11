@@ -95,7 +95,7 @@
 859 crates/recode/src/mcp.rs
 826 crates/recode/src/permissions.rs
 1099 crates/recode/tests/capabilities.rs
-4683 crates/recode/tests/cli.rs
+4678 crates/recode/tests/cli.rs
 1014 crates/recode/tests/evaluation_cli.rs
 1211 crates/recode/tests/line_cli.rs
 1886 crates/recode/tests/live_cli.rs
