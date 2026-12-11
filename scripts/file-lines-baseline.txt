@@ -19,7 +19,7 @@
 1156 crates/recode-ext/tests/charts.rs
 883 crates/recode-ext/tests/riffs.rs
 1339 crates/recode-ext/tests/settings.rs
-1030 crates/recode-ffi/src/process.rs
+842 crates/recode-ffi/src/process.rs
 3575 crates/recode-gate/src/command.rs
 933 crates/recode-gate/src/command/tests.rs
 2054 crates/recode-gate/src/gate.rs
