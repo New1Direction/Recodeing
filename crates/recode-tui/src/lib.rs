@@ -2,6 +2,7 @@
 
 pub mod bridge;
 mod chrome;
+mod error;
 pub mod headless;
 mod markdown;
 pub mod monitor;

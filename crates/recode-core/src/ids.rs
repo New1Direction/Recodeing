@@ -20,6 +20,15 @@ pub enum IdError {
     Body,
 }
 
+impl crate::Coded for IdError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Prefix { .. } => "id_prefix_invalid",
+            Self::Body => "id_body_invalid",
+        }
+    }
+}
+
 /// Build a ULID body from a millisecond timestamp and ten random bytes.
 pub fn ulid_from_parts(unix_ms: u64, random: [u8; 10]) -> String {
     let mut value: u128 = ((unix_ms as u128) & 0xFFFF_FFFF_FFFF) << 80;

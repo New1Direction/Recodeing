@@ -65,6 +65,17 @@ pub enum WorktreeError {
     TaskJoin(String),
 }
 
+impl recode_core::Coded for WorktreeError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::NotAGitRepo(_) => "worktree_not_a_repo",
+            Self::Git { .. } => "worktree_git_failed",
+            Self::Io(_) => "worktree_io",
+            Self::TaskJoin(_) => "worktree_task_failed",
+        }
+    }
+}
+
 /// Summary of changed files and unified diff in a worktree relative to its branch base.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorktreeDiff {

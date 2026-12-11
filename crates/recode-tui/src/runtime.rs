@@ -29,13 +29,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
-#[derive(Debug, thiserror::Error)]
-pub enum TuiError {
-    #[error("terminal I/O failed: {0}")]
-    Io(#[from] io::Error),
-    #[error("agent failed: {0}")]
-    Agent(#[from] recode_agent::AgentError),
-}
+pub use crate::error::TuiError;
 
 enum AgentMsg {
     TextDelta(String),

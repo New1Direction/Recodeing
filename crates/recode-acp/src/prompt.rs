@@ -14,6 +14,15 @@ pub(crate) enum PromptError {
     Unsupported(&'static str),
 }
 
+impl recode_core::Coded for PromptError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Empty => "prompt_empty",
+            Self::Unsupported(_) => "prompt_content_unsupported",
+        }
+    }
+}
+
 /// The prompt as one text. Text blocks are kept as they are. A `file://` link to a file inside
 /// `root` becomes an `@path` mention, which the agent reads the same way as one typed in a
 /// terminal; any other link becomes a line naming it, and nothing is fetched.
