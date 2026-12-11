@@ -1350,7 +1350,7 @@ fn batch_review_applies_without_resending_edits_and_uses_compact_diff() {
         vec![root.join("a.txt"), root.join("b.txt"), root.join("c.txt")]
     );
     assert_eq!(
-        prepared.requires_prior_read_paths(),
+        prepared.requires_prior_read_paths(|_| false),
         vec![root.join("a.txt"), root.join("b.txt")]
     );
     let applied = prepared.run(&root);

@@ -1213,7 +1213,7 @@ async fn agent_enforces_read_before_edit_and_allows_creating_new_files() {
     let provider = Arc::new(MockProvider::with_steps(
         "mock",
         vec![
-            MockStep::tool("patch", json!({"dry_run":true, "edits":edits.clone()})),
+            MockStep::tool("patch", json!({"dry_run":false, "edits":edits.clone()})),
             MockStep::tool(
                 "write_file",
                 json!({"path":"existing.txt", "content":"overwritten\n"}),

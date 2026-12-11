@@ -184,10 +184,10 @@ pub struct PreparedCall {
 }
 
 impl PreparedCall {
-    /// Existing project paths that must have been read before this edit runs.
-    pub fn requires_prior_read_paths(&self) -> Vec<PathBuf> {
+    /// Existing project paths that must have been read before this edit runs (`patch::reads`).
+    pub fn requires_prior_read_paths(&self, previewed: impl Fn(&str) -> bool) -> Vec<PathBuf> {
         if let Some(patch) = &self.patch {
-            patch.update_or_delete_paths()
+            patch.requires_prior_read_paths(previewed)
         } else if self.name == "write_file" && self.path.exists() {
             vec![self.path.clone()]
         } else {

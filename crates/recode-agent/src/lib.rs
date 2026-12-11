@@ -417,6 +417,9 @@ pub struct Agent {
     chart_omitted_reported: usize,
     read_files: std::sync::Mutex<std::collections::HashSet<PathBuf>>,
     read_file_hashes: std::sync::Mutex<HashMap<PathBuf, [u8; 32]>>,
+    /// The `review_id` of every patch preview this agent made. An apply by one of them needs no
+    /// read of the files it replaces text in (`recode_tools` `files::patch::reads`).
+    previewed_reviews: std::sync::Mutex<std::collections::HashSet<String>>,
     hydrated_mcp_tools: std::sync::Mutex<std::collections::HashSet<String>>,
     notes: std::sync::Mutex<String>,
     checkpoints: std::sync::Mutex<checkpoint::CheckpointStore>,
