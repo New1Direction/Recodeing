@@ -1338,10 +1338,29 @@ static void chatter_while_pumping(bool use_pty) {
     CHECK_EQ_INT(r.out.len, CHATTER_LINES * 10);
     CHECK(r.out.len >= 10 && memcmp(r.out.ptr + r.out.len - 10, "line 0299\n", 10) == 0);
   } else {
-    /* The terminal echoes each line as it is typed and cat prints it again when it reads it; the
-     * two are not in step, so count them. */
-    CHECK_EQ_INT(count_of(text(&r.out), "line 0000\r\n"), 2);
-    CHECK_EQ_INT(count_of(text(&r.out), "line 0299\r\n"), 2);
+    /* The terminal echoes each line as it is typed and cat prints it again when it reads it. The two
+     * are not in step, and on Linux they interleave at any byte: CI once read
+     * "liline 0292\r\nne 0299", the echo of line 299 cut by cat's copy of line 292. So check what
+     * arrived, not where: every byte of the lines, twice over. */
+    size_t want[256] = {0}, got[256] = {0};
+    size_t want_len = 0;
+    for (int i = 0; i < CHATTER_LINES; i++) {
+      char line[32];
+      int len = snprintf(line, sizeof line, "line %04d\r\n", i);
+      for (int k = 0; k < len; k++) want[(unsigned char)line[k]] += 2;
+      want_len += 2 * (size_t)len;
+    }
+    /* The terminal may also echo the two end-of-file characters close_stdin sends: macOS shows
+     * each as "^D" and two backspaces, Linux shows nothing. */
+    static const char eof_echo[] = "^D\b\b";
+    size_t eof_len = sizeof eof_echo - 1;
+    size_t eofs = r.out.len > want_len ? (r.out.len - want_len) / eof_len : 0;
+    CHECK(eofs <= 2 && r.out.len == want_len + eofs * eof_len);
+    for (size_t e = 0; e < eofs; e++) {
+      for (size_t k = 0; k < eof_len; k++) want[(unsigned char)eof_echo[k]]++;
+    }
+    for (size_t k = 0; k < r.out.len; k++) got[(unsigned char)r.out.ptr[k]]++;
+    CHECK(memcmp(got, want, sizeof want) == 0);
   }
   rcn_proc_free(p);
   result_free(&r);
