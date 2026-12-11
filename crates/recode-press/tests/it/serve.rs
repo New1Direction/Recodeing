@@ -471,3 +471,55 @@ async fn a_page_may_connect_only_to_its_own_files() {
     assert!(policy.contains(&format!("connect-src {own};")), "{policy}");
     assert!(!policy.contains("connect-src 'self'"), "{policy}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_under_p_ever_redirects() {
+    // A page's policy holds its loads to its own folder by path, and browsers stop matching the
+    // path after a redirect. So no answer under /p/ may be one.
+    let data = TempDir::new().unwrap();
+    let server = start(data.path()).await;
+    let press = server.press();
+    let id = press
+        .publish(first(
+            "Page",
+            vec![file("index.html", PAGE), file("sub/x.css", "p {}")],
+        ))
+        .unwrap()
+        .id
+        .to_string();
+    let paths = [
+        format!("/p/{id}/v/1"),
+        format!("/p/{id}/v/1/"),
+        format!("/p/{id}/v/1/index.html"),
+        format!("/p/{id}/v/1/sub"),
+        format!("/p/{id}/v/1/sub/"),
+        format!("/p/{id}/v/1/sub/x.css"),
+        format!("/p/{id}/v/1/missing.css"),
+        format!("/p/{id}/v/1/%2e%2e/"),
+        format!("/p/{id}/v/2/"),
+        format!("/p/{id}/v/01/"),
+        format!("/p/{id}/v/"),
+        format!("/p/{id}/v"),
+        format!("/p/{id}/"),
+        format!("/p/{id}"),
+        "/p//v/1/".to_owned(),
+        "/p/".to_owned(),
+        "/p".to_owned(),
+    ];
+    let host = format!("127.0.0.1:{}", server.port);
+    for path in &paths {
+        for method in ["GET", "HEAD", "POST"] {
+            let (status, head) = raw(server.port, method, path, &host).await;
+            assert!(
+                !(300..400).contains(&status),
+                "{method} {path} answered {status}:\n{head}"
+            );
+            assert!(
+                !head.to_ascii_lowercase().contains("\r\nlocation:"),
+                "{method} {path} sent a Location:\n{head}"
+            );
+        }
+    }
+    let (status, _) = raw(server.port, "GET", &format!("/p/{id}/v/1"), &host).await;
+    assert_eq!(status, 404, "the folder without its slash");
+}
