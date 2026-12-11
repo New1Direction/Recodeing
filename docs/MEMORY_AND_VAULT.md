@@ -1,92 +1,189 @@
-# Bitter-Lesson Memory, Verification Receipts & Trace Vault
+# Memory, receipts and the Trace Vault
 
-Recodeing replaces lossy LLM `/compact` summaries and disposable chats with **never-deleted append-only history**, **zero-LLM deterministic memory projection**, **verifiable execution receipts**, and **one-click market-ready `.zip` exports**.
+Recodeing keeps every conversation (a take) in its database, `recode.db`, and the database refuses
+to change or delete a message once it is written. From that history it builds three things:
 
----
+- **Memory:** a Markdown copy of each take that the model can search, so details survive
+  compaction without an LLM summary.
+- **Receipts:** an `rl_grade` that says whether a check such as `cargo test` ran and passed.
+- **The Trace Vault:** `.zip` bundles of your takes, scrubbed, for use as training data.
 
-## 1. Bitter-Lesson Memory Architecture
+## History
 
-Instead of trusting an LLM to summarize away file paths, compiler errors, and CLI flags—or maintaining fragile vector embeddings—Recodeing stores raw history verbatim and projects it deterministically for regex retrieval:
+`recode.db` lives in Recodeing's data folder, `~/.local/share/recode/` on every system (move it
+with `XDG_DATA_HOME` or `RECODE_HOME`). SQLite triggers abort any change to or deletion of a
+message or a compaction record. A take cannot be deleted from Recodeing; you can shelve it.
+
+## Memory
+
+After each turn that finishes, Recodeing writes the take to Markdown, with no model call:
 
 ```text
-recode.db (append-only SQLite, never deleted)
-   │
-   ├─► After every turn (zero LLM cost):
-   │     memory/projects/<repo-slug>/
-   │       ├── 2026-12-02_<take_id>.md   # Secret-redacted, repeated-tool-collapsed transcript
-   │       ├── INDEX.md                    # Chronological fact index with take#seq & rl_grade
-   │       └── index_manifest.json
-   │     memory/global_index.md            # Cross-project pointers
-   │
-   └─► Sandbox-safe agent tools:
-         ├── recall_search(query, scope="project"|"all", regex?, limit?)
-         └── recall_read(take, start_seq, end_seq?, limit?)
+<data>/memory/
+  projects/<folder name>-<8 hex>/     one folder for each project path
+    <YYYY-MM-DD>_<take id>.md         the take, redacted and trimmed
+    INDEX.md                          one line per take, newest first
+    index_manifest.json
+  global_index.md                     every project's takes
+  global_index_manifest.json
 ```
 
-### What the Projector Does Deterministically
-- **Zero-LLM & Atomic:** Pure Rust formatting (<5 ms per turn), written via `.tmp` + `rename`.
-- **Secret-Redacted:** Runs `korg-redact@v1` (`recode_tape::redact`) across all text, tool calls, and tool outputs before writing Markdown.
-- **Repeated-Tool Deduplication:** Collapses superseded bulky (>800 B) tool outputs with matching arguments into 1-line stubs pointing back to `take:<id>#<seq>` so search stays high-signal.
-- **Exact Pointers:** Every Markdown header (`### [take:tk_...#42 2026-12-02 14:05Z]`) embeds the exact SQLite coordinate for `recall_read`.
+The folder name is the project folder's name, up to 28 characters, then the first 8 hex digits of
+a SHA-256 of its absolute path. Each message gets a header with the take and sequence number the
+model can read it back by, `### [take:<id>#<seq> YYYY-MM-DD HH:MMZ] <role>`. Writing the Markdown:
 
-### Syncing Across Machines (NAS / Syncthing / iCloud)
-Point `RECODE_MEMORY_DIR` (or `--memory-dir <DIR>`) to any synced folder:
+- **redacts secrets** with `korg-redact@v1` in text, thinking, tool arguments, tool results, the
+  title, the project root and the model name;
+- **trims**: tool output to 4,000 characters, thinking to 1,200 and tool arguments to 600; images
+  and documents are left out, and so are Recodeing's own harness messages;
+- **collapses repeats**: when a later call has the same tool and the same arguments, an earlier
+  result over 800 bytes becomes one line pointing at it, `[collapsed repeated output (N bytes);
+  verbatim at take:<id>#<seq>]`;
+- writes each file to a temporary name and renames it into place.
 
-```sh
-export RECODE_MEMORY_DIR="$HOME/Syncthing/recode-memory"
-recode --provider anthropic --model claude-sonnet-5-5
-```
+`INDEX.md` lists a project's latest 120 takes, each with its pointer span, `rl_grade`, a preview
+and up to 4 changed files. `global_index.md` lists the latest 200 across projects.
 
-Because projected logs are plain append/overwrite Markdown files rather than a locked SQLite DB, they sync cleanly across machines and work directly with external `rg` workflows as well. To index historical `recode.db` sessions into `memory/`, click **Trace Vault → Sync Memory Index** (or call `POST /api/memory/backfill`).
+The model reads memory with two tools:
 
----
+- `recall_search(query, scope, regex, limit)`: `scope` is `project` (the default) or `all`;
+  `limit` defaults to 12, at most 25. When memory has no match, it searches the database instead.
+- `recall_read(take, start_seq, end_seq, limit)`: reads messages from the database itself,
+  10 by default and at most 20, up to 32 KiB.
 
-## 2. Zero-LLM Deterministic Compaction & Continuous Main Chat
+`--memory-dir DIR` or `RECODE_MEMORY_DIR` moves the memory folder; the dashboard and the ACP server
+read only the variable. To write memory for older takes, click **Trace Vault → Sync Memory Index**
+in the dashboard (or `POST /api/memory/backfill`): it covers your 500 most recent takes, pinned
+first, except shelved, on-hold and overdub takes.
 
-By default (`BounceMode::Deterministic`), automatic context compaction never calls an LLM:
+## Compaction
 
-1. Projects the active take into `memory/` so all earlier turns are immediately searchable.
-2. Generates a deterministic **Chapter Card** containing:
-   - Exact pointer span (`take:<id>#1..=N`) and projected Markdown path
-   - Verbatim user prompts (oldest → newest)
-   - Modified files extracted from edit tools
-   - Verification commands and exit codes
-   - Preserved session `/notes`
-3. Keeps your prompt-cache prefix stable between rollovers and gives the model explicit instructions to call `recall_search` / `recall_read` rather than guessing forgotten details.
+When a conversation fills the model's context, Recodeing compacts it. By default
+(`bounce.mode: "deterministic"`) no model is called. Recodeing writes the take to memory, then
+replaces the older messages with a **Chapter Card** of up to 56 KiB:
 
-To opt back into legacy LLM summarization, pass `--compact-mode llm` (or set `bounce.mode: "llm"` in `settings.json`).
+- the pointer span of what was compacted, and the Markdown file's path when memory is on;
+- your last 20 prompts, redacted and cut to 220 characters each;
+- up to 40 files changed by the edit tools;
+- the last 12 check or failed commands, with exit codes;
+- up to 400 characters of the model's latest state;
+- instructions to use `recall_search` and `recall_read` rather than guess.
 
-In the Dashboard UI, opening a workspace shows a **Continue Project Main Chat** card for the latest thread in that repo, with an optional **Auto-resume** toggle for continuous cross-day workflows. Use `/recall <query>` anytime in chat to search projected Markdown logs and jump directly into matching conversations.
+Your session `/notes` follow the card as a separate message. To have a model write the summary
+instead, pass `--compact-mode llm` or set `bounce.mode` to `"llm"` in `settings.json`; it uses the
+helper model when one is set.
 
----
+In the dashboard, a project shows a **Continue Project Main Chat** card for its latest take, with
+an **Auto-resume** switch. `/recall <query>` in the dashboard searches memory and opens a matching
+take.
 
-## 3. Verifiable Execution & In-Memory `checkpoint` Rollback
+## Checks after edits
 
-- **Auto-Verify on Edits:** Both `patch` and `write_file` automatically run syntax/compile checks after writing `.py` (`python3 ast.parse`), `.js`/`.mjs`/`.cjs` (`node --check`), and `.rs` (`cargo check -p <pkg> --offline`) files.
-- **In-Memory `checkpoint` Tool:** Normal agents can snapshot up to 8 named file sets (16 paths/checkpoint, 256 KiB/file, 2 MiB RAM cap) with `action="save"`, `"list"`, or `"restore"`—rolling back broken multi-file refactors without touching `.git` or bloating disk.
-- **`--verify-before-done`:** When passed on CLI, intercepts `EndTurn` if files were edited without a passing verification check, nudging the agent once with the exact modified file list and failure status.
-- **Turn Verification Receipts:** Every completed turn computes a deterministic `rl_grade`:
-  - `verified_pass` — at least one verification command (`cargo test/check/clippy/build`, `pytest`, `npm/pnpm/yarn/bun test`, `vitest`, `jest`, `go test`, `node --check`, `tsc`, `ruff`, `eslint`) ran and the latest check exited `0`.
-  - `verified_fail` — a verification check ran and failed, or reported no exit code (an unknown exit code is not a pass).
-  - `unverified` — no verification check ran.
+- **Auto-verify.** After `patch` or `write_file`, Recodeing checks what changed:
+  - `.py`: parses it with `python3`, then runs `ruff --select F821,F401`;
+  - `.js`, `.mjs`, `.cjs`: `node --check`;
+  - `.ts`, `.tsx`: `tsc --noEmit` when there is a `tsconfig.json`;
+  - `.go`: `go vet` when there is a `go.mod`;
+  - `.rs`: `cargo check --offline`, for the touched packages when the root `Cargo.toml` is a
+    workspace and 1 to 4 packages changed.
 
----
+  It checks at most 8 files a language and 4 Go folders, with an 8-second limit.
+- **`checkpoint`.** The model can save up to 8 named sets of files (16 paths each, 256 KiB a
+  file, 2 MiB in all) in memory, list them, and restore one, without touching `.git`.
+- **`--verify-before-done`.** When the model ends a turn that changed files without a passing
+  check, Recodeing sends it back once with the changed files and the check's status.
 
-## 4. One-Click Trace Vault (`.zip` Market Export)
+## Receipts: `rl_grade`
 
-Open **Trace Vault** from the left rail (or run `/vault`) to:
-- Toggle **Auto-Save for Market** (`1` Daily, `3` days default, or `7` Weekly background cadence).
-- Click **Export .zip Now** or **Export All Traces** for immediate download.
+`rl_grade` grades a take from its `execute_command` and `vm_exec` calls:
 
-Bundles are written atomically to `~/Documents/Recodeing-Traces/recode-traces-YYYYMMDD-HHMMSS-<hash>.zip` (incremental watermark prevents duplicating unchanged conversations unless **Export All Traces** is clicked).
+- `verified_pass`: a check command ran, and the latest one exited 0;
+- `verified_fail`: the latest check failed, or its exit code is unknown;
+- `unverified`: no check ran.
 
-### `.zip` Archive Contents
+A check command is one whose text contains, ignoring case, `cargo test`, `cargo check`,
+`cargo clippy`, `cargo build`, `pytest`, `python -m unittest`, `python3 -m unittest`, `npm test`,
+`npm run test`, `npm run lint`, `npm run build`, `pnpm test`, `yarn test`, `bun test`, `vitest`,
+`jest`, `go test`, `make test`, `node --check`, `tsc`, `ruff`, `eslint`, `mypy` or `pyright`. The
+grade is worked out when it is needed (writing memory, exporting, listing takes), not stored.
 
-| File | Description |
+## Trace Vault
+
+Open **Trace Vault** in the dashboard's left rail (or type `/vault`) to export your takes:
+
+- **Export .zip Now** exports the takes that changed since the last export, or every take with
+  **New traces only** unticked. **Export All Traces** exports every take.
+- **Auto-Save for Market** exports new takes every 1, 3 (the default) or 7 days. It is off until
+  you turn it on, and turning it on exports at once.
+
+Bundles go to `~/Documents/Recodeing-Traces/`, or to `<data>/trace-vault` when there is no
+`~/Documents`, as `recode-traces-YYYYMMDD-HHMMSS-<6 hex>.zip` (UTC), written to a temporary file
+and renamed. `vault_state.json` in that folder remembers which version of each take was exported;
+a take that changed is exported again in full.
+
+| File | What it holds |
 | --- | --- |
-| `trajectories.jsonl` | One `recode.trajectory.v1` JSON object per conversation: turns, reasoning, tool calls/results, token counts, hashed `project_id` (`proj_<sha256_12>`), and full `"verification"` receipt (`rl_grade`, `verified_pass`, scrubbed `files_modified`, `commands`, `shell_fallbacks`). |
-| `sft_messages.jsonl` | OpenAI/ShareGPT-compatible `{id, model, license, messages, metadata}` JSONL (`user`, `assistant` + `tool_calls`, `tool` roles) with `rl_grade` and token totals in `metadata`. |
-| `manifest.json` | Format version (`recode-trace-bundle@v1`), license tag, redaction counts, RL pass rate (`verified_pass_rate`), models represented, and SHA-256 checksums for every file. |
-| `DATASET_CARD.md` | Marketplace/lab-ready README summarizing dataset statistics, scrubbing rules, and schemas. |
+| `trajectories.jsonl` | One `recode.trajectory.v1` object per take: its turns, reasoning, tool calls and results, token usage, a hashed `project_id` (`proj_` and 12 hex digits) and its receipt (`rl_grade`, changed files, commands). |
+| `sft_messages.jsonl` | `{id, model, license, messages, metadata}` per take, in OpenAI chat form, without thinking. |
+| `preference_pairs.jsonl` | A chosen and a rejected attempt at one prompt, from cascade escalation, best-of-N runs or human review; the first 2,000. |
+| `manifest.json` | The format (`recode-trace-bundle@v1`), license tag, number of redactions, pass rate, models, and SHA-256 checksums of the other four files. |
+| `DATASET_CARD.md` | Counts, the scrub settings and the file list. |
 
-Every string passes through `ScrubContext`: API keys/tokens are redacted, project roots and home paths become `/workspace` and `<HOME>`, and emails/non-loopback IPv4 literals are replaced with `<EMAIL>` and `<IP>`.
+Every string is scrubbed: secrets are redacted, the take's project root becomes `/workspace`, your
+home folder and other `/Users/<name>` or `/home/<name>` paths become `<HOME>`, email addresses
+become `<EMAIL>`, and IPv4 addresses other than `127.0.0.1` and `0.0.0.0` become `<IP>`. Path and
+personal-data scrubbing are switches, on by default.
+
+## Limits
+
+- **Redaction finds patterns, not every secret.** A bare `PASSWORD=`, `TOKEN=` or `SECRET=`, a
+  lowercase `password=`, Stripe `sk_live_`, GitLab `glpat-`, npm `npm_` and Hugging Face `hf_`
+  tokens, a plain AWS secret key, Slack webhook URLs, `Authorization: Basic` and YAML `api_key:`
+  all get through. Secret-named keys are caught only in tool arguments, not in tool output.
+  `recode.db` itself is never redacted.
+- **History cannot be deleted, and it is not tamper-evident.** There is no way to delete a take
+  from Recodeing, so a conversation with a secret in it stays in `recode.db` until you delete the
+  whole file. The triggers stop Recodeing, not you: anyone can edit the file with `sqlite3`. No
+  hash chain or signature covers `recode.db`, memory or bundles; a bundle's checksums sit,
+  unsigned, inside the bundle. The `tape.*` settings are read but do nothing yet.
+- **Memory is lossy and not anonymised.** What a cut or a collapsed repeat removed cannot be found
+  by `recall_search`, which skips files over 16 MiB and returns at most 50 results. A collapse
+  compares the call, not the output, so an earlier read of a file that has since changed is
+  collapsed too. Paths, user names, email addresses and IP addresses stay in memory files.
+- **Memory can be missing without a word.** A turn that fails or is cancelled is not written, and a
+  write error is dropped. `--no-save` writes no memory. Backfill stops at its first error. Nothing
+  is ever removed from the memory folder.
+- **Memory does not sync safely.** Files are rewritten whole and the indexes have no lock, so two
+  machines, or two Recodeing windows, writing to one synced folder can lose index entries. The
+  same project at a different path gets a different folder, and `recall_read` reads only this
+  machine's `recode.db`. `recall_read` can read any take in the database, whatever the project.
+- **The Chapter Card counts what is in context.** After an earlier compaction, its pointer span
+  is wrong, and the earlier card's prompts, files and commands are not carried forward.
+- **`rl_grade` does not prove a change was checked.** The match is on text, so `cat
+  tsconfig.json` (it contains `tsc`) or `echo cargo test` counts as a check. Commands run without
+  `pipefail`, so `cargo test | tail` and `cargo test || true` pass. It does not ask whether the
+  check covered the change or ran after the last edit, it misses edits made by commands, MCP tools
+  or a checkpoint restore, and `cargo build` counts. The dashboard's list grades only a take's last
+  32 messages, so it can disagree with the bundle.
+- **`--verify-before-done` asks once and never blocks.** The model can end the turn anyway, and it
+  cannot see edits made by commands.
+- **Auto-verify is quiet when it cannot run.** A check that takes over 8 seconds, a missing tool or
+  an offline cache miss gives no result, so a cold `cargo check` on a large workspace usually says
+  nothing. It is off under the VM booth.
+- **Checkpoints live in memory.** They are lost when Recodeing exits, the ninth save drops the
+  oldest without saying so, and a restore writes files one by one, so a failure can leave it half
+  done.
+- **Scrubbing is best effort.** It misses names, git remotes, host names, IPv6 addresses, phone
+  numbers, `/root`, other users' Windows folders, and a working folder that is not the project
+  root. Source files in tool output are exported as they are. Anyone who guesses a project's path
+  can confirm its `project_id`, which is an unsalted hash. Preference pairs get no `/workspace`
+  replacement.
+- **A bundle carries no consent or licence check.** The license tag is free text (default
+  `commercial-lab`). Nothing checks your model provider's terms, the licences of code in your
+  takes, or anyone's consent.
+- **Sizes are capped.** A bundle covers your 500 most recent takes and is built in memory, with no
+  ZIP64, so it cannot pass 4 GiB. The dashboard lists 25 bundles.
+- **Most of this is in the dashboard only.** `/vault`, `/recall`, backfill, auto-save and the main
+  chat card are dashboard features, and auto-save runs only while the dashboard server does. On
+  macOS, `~/Documents` may be synced to iCloud. The data folder is `~/.local/share/recode` on macOS
+  too.

@@ -1,6 +1,6 @@
 # Live dashboard, Mac app, and editor launchers
 
-The dashboard (`recode dashboard`) and the **Recodeing** Mac app (`Recodeing.app` / `recode open`) provide the full local graphical workspace on `127.0.0.1`. Alongside single-agent chat conversations (with questions, approvals, worktree threads, inline/code-block copy controls, and verified receipts), it includes **Multi-Agent Swarms** (`/swarm`), **Bots**, **Pressings**, **Files** IDE, **Browser** (Field), **RL Studio**, **Climb** (Uphill score targets), **12 Looks**, and **24 live wallpapers**. Heavy panels such as **Swarms**, **Pressings**, and **Climb** lazy-load on first use to keep startup fast.
+The dashboard (`recode dashboard`) and the **Recodeing** Mac app (`Recodeing.app` / `recode open`) provide the full local graphical workspace on `127.0.0.1`. Alongside single-agent chat conversations (with questions, approvals, worktree threads, inline/code-block copy controls, and receipts), it includes **Multi-Agent Swarms** (`/swarm`), **Bots**, **Pressings**, **Files** IDE, **Browser** (Field), **RL Studio**, **Climb** (Uphill score targets), **12 Looks**, and **24 live wallpapers**. Heavy panels such as **Swarms**, **Pressings**, and **Climb** lazy-load on first use to keep startup fast.
 
 ![The Recodeing dashboard showing the workspace sidebar, looks/wallpaper surface, and structured turn view.](assets/live-dashboard.png)
 

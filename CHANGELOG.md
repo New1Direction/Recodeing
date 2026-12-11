@@ -2,6 +2,11 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [Unreleased]
+
+### Changed
+- **The sandbox, memory and themes docs say what each feature cannot do.** `docs/SANDBOX.md`, `docs/MEMORY_AND_VAULT.md` and `docs/THEMES_AND_MODS.md` were checked claim by claim against the code and each now ends with its limits. Gone are claims nothing backed: Windows support, a 0.3-second boot, image sizes, "under 5 ms", four files in a Trace Vault bundle (there are five), notes inside the Chapter Card, and `/recall` and `/vault` outside the dashboard. The landing page no longer says every finished turn gets a verified receipt: `rl_grade` says whether a take's last check command passed, matched by text.
+
 ## [1.6.1] - 2026-12-11
 
 ### Fixed
