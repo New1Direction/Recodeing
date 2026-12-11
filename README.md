@@ -4,7 +4,7 @@
 
 **A coding agent you can leave running.**
 
-Give it a task and walk away. Its commands run in your operating system's sandbox with the network off, it can't push to your remote, and a spend ceiling you set stops it once it has spent that much. It works with Claude, GPT, Gemini and OpenRouter keys, your Claude, Gemini or ChatGPT plan, or a local model through Ollama or LM Studio.
+Give it a task and walk away. Its commands run in your operating system's sandbox with the network off, it can't push to your remote, and a spend ceiling you set stops it once it has spent that much. Every action goes into a log the model can't rewrite, so when you come back you can trust the record of what it did. It works with Claude, GPT, Gemini and OpenRouter keys, your Claude, Gemini or ChatGPT plan, or a local model through Ollama or LM Studio.
 
 [![Release v1.6.0](https://img.shields.io/badge/Release-v1.6.0-10b981?style=flat-square)](https://github.com/New1Direction/Recodeing/releases/tag/v1.6.0)
 [![Rust 1.92+](https://img.shields.io/badge/Rust-1.92%2B-orange?style=flat-square&logo=rust)](Cargo.toml)
@@ -39,6 +39,7 @@ recode --full-auto -p "make the failing tests pass"
 | **Credential stores unreadable** | On macOS, commands can't read `~/.ssh`, `~/.aws`, `~/.config/gh`, Recodeing's saved keys and the other credential stores in your home folder. The file tools also refuse a project's `.env*` and key files, but a script can still read those. On Linux the sandbox can't hide a file at all, and with `--booth-network allow` a command can reach the keychain and your ssh agent ([details](docs/SAFETY.md#permissions-are-separate-from-isolation)). |
 | **No push** | `git push` is blocked, so nothing leaves your machine until you have looked at it. |
 | **A spend ceiling** | Set `limits.max_cost_micro_usd` and a request is sent only when the most it could cost still fits, with what the run has spent and what its other requests in flight could cost. The rule that decides is model-checked with Kani ([the claims and their evidence](docs/KERNEL.md)). |
+| **A log the model can't rewrite** | Every message, tool call and result goes into Recodeing's history, and its database refuses to change or delete any of them. The model's file tools can't write to Recodeing's data folder in any mode but the dashboard's Full Access, and its commands write only where the first row allows. The log is not tamper-evident: you can still edit the file, and so could a command run with `--booth off`. |
 
 Without `--full-auto`, Recodeing asks before each edit and command, and commands still run in the sandbox. The sandbox does not limit reads, and MCP servers run outside it; see [Safety and limits](#safety-and-limits).
 
