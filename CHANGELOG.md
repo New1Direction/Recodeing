@@ -2,6 +2,11 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **On Linux, commands run in a git repository again.** The booth's default was to keep the project's `.git` folder read-only, which Landlock cannot do inside a writable project, so under the default `--booth required` every command in a git repository was refused (`native jail setup failed (status -4)`), and under `--booth auto` every one ran with no sandbox. On Linux `booth.protect_git_dir` is now off by default, and a run in a git repository says at the start that `.git is not protected`. A settings file that sets it to `true` on Linux stops the run before anything runs, naming the setting. macOS is unchanged: its booth keeps `.git` read-only.
+
 ## [1.6.0] - 2026-12-11
 
 ### Added

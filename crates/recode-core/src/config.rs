@@ -322,8 +322,8 @@ pub struct BoothSettings {
     /// Report workspace file additions, modifications, and deletions after `execute_command`.
     #[serde(default = "default_true")]
     pub report_shell_changes: bool,
-    /// Protect `<project>/.git` from shell writes when sandbox confinement is enabled.
-    #[serde(default = "default_true")]
+    /// Keep `<project>/.git` read-only in the booth. Default: on where the booth can (macOS).
+    #[serde(default = "crate::booth_platform::can_keep_git_read_only")]
     pub protect_git_dir: bool,
 }
 
@@ -339,7 +339,7 @@ impl Default for BoothSettings {
             writable: Vec::new(),
             env_allow: Vec::new(),
             report_shell_changes: true,
-            protect_git_dir: true,
+            protect_git_dir: crate::booth_platform::can_keep_git_read_only(),
         }
     }
 }
@@ -874,7 +874,7 @@ mod tests {
     }
 
     #[test]
-    fn booth_settings_default_to_reporting_shell_changes_and_protecting_git_dir_where_the_booth_can() {
+    fn booth_defaults_report_shell_changes_and_protect_git_where_the_booth_can() {
         let defaults = Settings::default();
         assert!(defaults.booth.report_shell_changes);
         assert_eq!(defaults.booth.protect_git_dir, cfg!(target_os = "macos"));

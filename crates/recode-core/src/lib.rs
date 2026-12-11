@@ -19,6 +19,7 @@
 //! | [`error`] | Stable error codes. |
 
 pub mod checklist;
+pub mod booth_platform;
 pub mod config;
 pub mod content;
 pub mod decision;

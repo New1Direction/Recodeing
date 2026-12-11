@@ -10,8 +10,8 @@
 
 use super::permissions::{self, Permissions, UserChoice};
 use super::{
-    BoothArg, GateArg, ProviderArg, build_gate_settings, default_protected_paths,
-    make_provider_with_settings, press, project_notices, resolve_model, run_setup,
+    BoothArg, GateArg, ProviderArg, booth_git, build_gate_settings, make_provider_with_settings,
+    press, project_notices, resolve_model, run_setup,
 };
 use anyhow::Result;
 use clap::Args;
@@ -284,6 +284,8 @@ fn configure(
             format!("cannot find recode: {error}"),
         )
     })?;
+    booth_git::check(!matches!(perms.booth, BoothArg::Off), &settings.booth, root)
+        .map_err(|error| failed("booth_git_unkeepable", error.to_string()))?;
     agent.set_execution_options(ExecutionOptions {
         booth: match perms.booth {
             BoothArg::Off => Booth::Off,
@@ -291,7 +293,7 @@ fn configure(
             BoothArg::Required => Booth::Required,
         },
         launcher: Some(launcher),
-        protected_paths: default_protected_paths(root, settings.booth.protect_git_dir),
+        protected_paths: booth_git::protected_paths(root, settings.booth.protect_git_dir),
         network: perms.network,
         writable_roots,
         // The agent sets these for each command from the gate (`deny_secret_reads`).

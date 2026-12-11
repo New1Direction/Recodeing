@@ -160,7 +160,8 @@ fn a_project_may_make_switches_and_limits_stricter_but_not_looser() {
     let fx = Fixture::new();
     fx.user(&json!({
         "limits": {"max_steps": 100},
-        "gate": {"deny_secret_reads": true}
+        "gate": {"deny_secret_reads": true},
+        "booth": {"protect_git_dir": true}
     }));
     fx.project(&json!({
         "limits": {"max_steps": 500, "max_parallel_tools": 2, "max_cost_micro_usd": 1000},
