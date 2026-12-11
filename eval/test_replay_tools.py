@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -17,7 +18,8 @@ for _path in (str(ROOT_DIR), str(EVAL_DIR)):
         sys.path.insert(0, _path)
 
 from eval.replay_script import mock_script_from_stream, tool_results  # noqa: E402
-from eval.replay_tools import compare_results, summarize  # noqa: E402
+from eval.analyze_streams import MID_RUN_CHANGE_TASKS  # noqa: E402
+from eval.replay_tools import compare_results, stream_counts, summarize  # noqa: E402
 from eval.run_matrix import ConfigSpec, recode_command  # noqa: E402
 
 OLD_ROOT = "/private/var/folders/x1/T/v2-recode_a-task-r0-abc"
@@ -176,23 +178,61 @@ class CompareTest(unittest.TestCase):
 
 
 class SummaryTest(unittest.TestCase):
+    def test_right_refusals_are_left_out_and_cuts_are_the_harness_own(self) -> None:
+        rows = [{"passed": True, "edit_calls": 10, "failed_edits": 3, "expected_stale": 2, "tool_calls": 20, "cuts": 1}]
+        s = summarize(rows)
+        self.assertEqual((s["trials"], s["passed"], s["failed_edits"]), (1, 1, 1))
+        self.assertEqual(s["failed_edit_pct"], 12.5)
+        self.assertEqual(s["cut_pct"], 5.0)
+
     def test_unknown_counts_stay_unknown(self) -> None:
         rows = [
-            {"passed": True, "edit_calls": 4, "failed_edits": 1, "tool_calls": 10, "truncated_outputs": 0},
-            {"passed": False, "edit_calls": None, "failed_edits": None, "tool_calls": 5, "truncated_outputs": 1},
+            {"passed": True, "edit_calls": 4, "failed_edits": 1, "expected_stale": 0, "tool_calls": 10, "cuts": 0},
+            {"passed": False, "edit_calls": None, "failed_edits": None, "expected_stale": None, "tool_calls": None, "cuts": None},
         ]
         s = summarize(rows)
-        self.assertEqual(s["trials"], 2)
-        self.assertEqual(s["passed"], 1)
-        self.assertEqual(s["failed_edits"], 1)
-        self.assertEqual(s["failed_edits_unknown"], 1)
+        self.assertEqual((s["trials"], s["passed"], s["failed_edits"], s["unknown"]), (2, 1, 1, 1))
         self.assertEqual(s["failed_edit_pct"], 25.0)
-        self.assertEqual(s["truncated_pct"], round(100 / 15, 2))
+        self.assertEqual(s["cut_pct"], 0.0)
 
     def test_no_known_edits_gives_no_rate(self) -> None:
-        s = summarize([{"passed": True, "edit_calls": None, "failed_edits": None, "tool_calls": None, "truncated_outputs": None}])
+        unknown = {"passed": True, "edit_calls": None, "failed_edits": None, "expected_stale": None, "tool_calls": None, "cuts": None}
+        s = summarize([unknown])
         self.assertIsNone(s["failed_edit_pct"])
-        self.assertIsNone(s["truncated_pct"])
+        self.assertIsNone(s["cut_pct"])
+
+
+class StreamCountsTest(unittest.TestCase):
+    """Counts come from eval/analyze_streams.py's rules, the ones its paired CIs use."""
+
+    def counts(self, task_id: str) -> dict:
+        stale = "the reviewed target region changed before apply; current region text:\nx"
+        stream = [
+            INIT,
+            assistant(
+                [
+                    use("r1", "read_file", {"path": "a.py", "limit": 70}),
+                    use("s1", "search_code", {"pattern": "x"}),
+                    use("p1", "patch", {"dry_run": False, "edits": []}),
+                ]
+            ),
+            result("r1", "1: x\n[Showing lines 1-70 of 300 total. Continue with offset=71.]"),
+            result("s1", "a.py:1: x\n[search stopped after 200 results]"),
+            result("p1", stale, is_error=True),
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "s.jsonl"
+            path.write_text("\n".join(stream), encoding="utf-8")
+            return stream_counts(path, task_id)
+
+    def test_a_page_the_model_asked_for_is_not_a_cut_and_a_default_search_cap_is(self) -> None:
+        self.assertEqual(self.counts("any_task")["cuts"], 1)
+
+    def test_a_stale_refusal_is_right_only_where_the_task_changes_the_file(self) -> None:
+        changing = sorted(MID_RUN_CHANGE_TASKS)[0]
+        self.assertEqual(self.counts(changing)["expected_stale"], 1)
+        self.assertEqual(self.counts("any_task")["expected_stale"], 0)
+        self.assertEqual(self.counts("any_task")["failed_edits"], 1)
 
 
 class ReplayCommandTest(unittest.TestCase):

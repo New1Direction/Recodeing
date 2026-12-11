@@ -4,7 +4,10 @@
 Each saved trial's recorded replies become a recode-mock@v1 script (eval/replay_script.py). The
 trial then runs through run_matrix's own trial code, in a fresh copy of the task's repo with the
 same setup, mid-task change and grader. Only the model is replaced. The report compares each
-call's outcome with the recording, and the replay's numbers with the recorded ones.
+call's outcome with the recording, and the replay's numbers with the recorded ones. Failed edits
+and cut output are counted by eval/analyze_streams.py's rules, the ones its paired CIs use: a
+stale refusal on a task that changes its own file mid-run is right, not a failed edit, and a
+page or result limit the model asked for is not a cut.
 
     python3 eval/replay_tools.py --binary target/debug/recode \
         --run-dir ~/Documents/Projects/recodeing-eval-runs/phase2b-a183964-20261210 \
@@ -15,7 +18,10 @@ build", not "what would the model do now". Once a call's outcome differs from th
 recorded replies after it no longer follow from what the harness said; the report marks the
 first such call. Helper sessions, and applied patches whose dry run was not in the reply just
 before, cannot be replayed (the mock has no other way to learn a new review ID). Token counts
-of a replay are the mock's, not a model's: they are not reported.
+of a replay are the mock's, not a model's: they are not reported. Replay through a release build,
+as the eval runs do: in a slow build, tools with a time limit (search stops at 20 seconds) hit it
+where the recording did not, and the result changes without an error. Only the cut count shows
+that, so the report counts trials whose cuts differ.
 """
 
 from __future__ import annotations
@@ -31,13 +37,17 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
+from eval.analyze_streams import MID_RUN_CHANGE_TASKS, read_stream  # noqa: E402
+from eval.analyze_streams import summarize as summarize_calls  # noqa: E402
+from eval.analyze_streams import tool_calls as stream_calls  # noqa: E402
 from eval.replay_script import mock_script_from_stream, tool_results  # noqa: E402
 from eval.run_matrix import REPOS_FILE, ConfigSpec, cli_version_of, execute_one_trial  # noqa: E402
 from eval.tasks import TASKS, TaskSpec  # noqa: E402
 from eval.tasks_hard import TASKS_HARD  # noqa: E402
 
 Results = list[tuple[str, bool | None, int]]
-KEPT_FIELDS = ("passed", "edit_calls", "failed_edits", "tool_calls", "truncated_outputs", "runner_error", "verify_detail")
+KEPT_FIELDS = ("passed", "runner_error", "verify_detail")
+COUNT_FIELDS = ("tool_calls", "edit_calls", "failed_edits", "expected_stale", "cuts")
 
 
 def compare_results(before: Results, after: Results) -> dict:
@@ -62,21 +72,42 @@ def compare_results(before: Results, after: Results) -> dict:
     }
 
 
-def _known_rate(rows: list[dict], part: str, whole: str) -> float | None:
-    known = [r for r in rows if r.get(part) is not None and r.get(whole) is not None]
-    total = sum(r[whole] for r in known)
-    return round(100 * sum(r[part] for r in known) / total, 2) if total else None
+def stream_counts(path: Path, task_id: str) -> dict:
+    """A Recodeing stream's calls, edits, failed edits, right stale refusals and harness cuts.
+
+    `expected_stale`: failed edits that refused a stale file on a task that changes that file
+    mid-run, which is the right answer there.
+    """
+    changes_file = task_id in MID_RUN_CHANGE_TASKS
+    summary = summarize_calls("recode", list(stream_calls(read_stream(path))), changes_files_mid_run=changes_file)
+    return {
+        "tool_calls": summary["tool_calls"],
+        "edit_calls": summary["edit_calls"],
+        "failed_edits": summary["failed_edits"],
+        "expected_stale": summary["causes"].get("stale_file", 0) if changes_file else 0,
+        "cuts": summary["cut_by_harness"],
+    }
+
+
+def _pct(part: int, whole: int) -> float | None:
+    return round(100 * part / whole, 2) if whole else None
 
 
 def summarize(rows: list[dict]) -> dict:
-    """Pass count and failed-edit and truncation rates; trials with unknown counts are left out."""
+    """Pass count, and pooled failed-edit and cut rates over the trials whose counts are known.
+
+    Right stale refusals are left out of both the failed edits and the edits.
+    """
+    known = [r for r in rows if all(r.get(k) is not None for k in COUNT_FIELDS)]
+    failed = sum(r["failed_edits"] - r["expected_stale"] for r in known)
+    edits = sum(r["edit_calls"] - r["expected_stale"] for r in known)
     return {
         "trials": len(rows),
         "passed": sum(1 for r in rows if r.get("passed")),
-        "failed_edits": sum(r["failed_edits"] for r in rows if r.get("failed_edits") is not None),
-        "failed_edits_unknown": sum(1 for r in rows if r.get("failed_edits") is None),
-        "failed_edit_pct": _known_rate(rows, "failed_edits", "edit_calls"),
-        "truncated_pct": _known_rate(rows, "truncated_outputs", "tool_calls"),
+        "unknown": len(rows) - len(known),
+        "failed_edits": failed,
+        "failed_edit_pct": _pct(failed, edits),
+        "cut_pct": _pct(sum(r["cuts"] for r in known), sum(r["tool_calls"] for r in known)),
     }
 
 
@@ -114,8 +145,8 @@ def _replay_one(args: argparse.Namespace, tasks: dict[str, tuple[str, TaskSpec]]
     return {
         "task_id": task.id,
         "run_idx": row["run_idx"],
-        "recorded": {k: row.get(k) for k in KEPT_FIELDS},
-        "replay": {k: replay.get(k) for k in KEPT_FIELDS},
+        "recorded": {**{k: row.get(k) for k in KEPT_FIELDS}, **stream_counts(stream, task.id)},
+        "replay": {**{k: replay.get(k) for k in KEPT_FIELDS}, **stream_counts(new_stream, task.id)},
         "diff": diff,
         "script": script,
     }
@@ -142,7 +173,7 @@ def _report(records: list[dict]) -> None:
     before = summarize([r["recorded"] for r in records])
     after = summarize([r["replay"] for r in records])
     print(f"{'':24s} {'recorded':>10s} {'replay':>10s}")
-    for key in ("trials", "passed", "failed_edits", "failed_edit_pct", "truncated_pct"):
+    for key in ("trials", "passed", "unknown", "failed_edits", "failed_edit_pct", "cut_pct"):
         print(f"{key:24s} {str(before[key]):>10s} {str(after[key]):>10s}")
     chars = [(r["diff"]["chars_before"], r["diff"]["chars_after"]) for r in records]
     print(f"{'tool output chars':24s} {sum(b for b, _ in chars):>10d} {sum(a for _, a in chars):>10d}")
@@ -150,7 +181,8 @@ def _report(records: list[dict]) -> None:
     print(f"trials with a changed outcome {sum(1 for r in records if r['diff']['first_change'] is not None)}, "
           f"misaligned {sum(1 for r in records if r['diff']['misaligned_at'] is not None)}, "
           f"runner errors {sum(1 for r in records if r['replay']['runner_error'])}, "
-          f"pass changed {sum(1 for r in records if bool(r['recorded']['passed']) != bool(r['replay']['passed']))}")
+          f"pass changed {sum(1 for r in records if bool(r['recorded']['passed']) != bool(r['replay']['passed']))}, "
+          f"cuts changed {sum(1 for r in records if r['recorded']['cuts'] != r['replay']['cuts'])}")
     print(f"calls the mock cannot replay: stale review IDs {sum(r['script']['review_ids_stale'] for r in records)}, "
           f"scratch file calls {sum(r['script']['scratch_file_calls'] for r in records)}")
 
