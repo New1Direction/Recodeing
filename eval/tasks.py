@@ -87,6 +87,30 @@ def _run_py(workdir: Path, code: str, pythonpath: str = "src") -> tuple[bool, st
     return False, msg[-1][:180]
 
 
+# The line Node prints for an uncaught error, after its own location and source excerpt.
+NODE_ERROR_LINE = re.compile(r"^(?:[A-Za-z_$][\w$]*)?(?:Error|Exception)\b")
+NODE_DETAIL_CHARS = 300
+
+
+def node_error_detail(output: str) -> str:
+    """Node's error message and the lines after it up to the stack, on one line.
+
+    Node starts an uncaught error with the location of its own internal throw, the same line for
+    every failure, so the first line says nothing. Output with no error line is kept whole.
+    """
+    lines = [line.rstrip() for line in output.strip().splitlines()]
+    start = next((i for i, line in enumerate(lines) if NODE_ERROR_LINE.match(line)), None)
+    if start is None:
+        return " | ".join(line.strip() for line in lines if line.strip())[:NODE_DETAIL_CHARS]
+    kept: list[str] = []
+    for line in lines[start:]:
+        if line.lstrip().startswith("at ") or line == "}" or line.startswith("Node.js v"):
+            break
+        if line.strip():
+            kept.append(line.strip())
+    return " | ".join(kept)[:NODE_DETAIL_CHARS]
+
+
 def _run_node(workdir: Path, code: str) -> tuple[bool, str]:
     res = subprocess.run(
         ["node", "-e", code],
@@ -98,8 +122,7 @@ def _run_node(workdir: Path, code: str) -> tuple[bool, str]:
     )
     if res.returncode == 0:
         return True, (res.stdout.strip() or "ok")
-    msg = (res.stderr.strip() or res.stdout.strip() or f"exit {res.returncode}").splitlines()
-    return False, msg[0][:180]
+    return False, node_error_detail(res.stderr.strip() or res.stdout.strip() or f"exit {res.returncode}")
 
 
 CARGO_TEST_TIMEOUT_S = 90
