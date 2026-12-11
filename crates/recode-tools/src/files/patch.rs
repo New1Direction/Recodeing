@@ -483,146 +483,9 @@ fn parse_edits(entries: &[Value], root: &Path) -> Result<Vec<Edit>, String> {
         if unsafe_path_text(path) || contains_credential(path) {
             return Err("patch contains unsafe or credential-like text".into());
         }
-        let op = match object.get("op") {
-            None => None,
-            Some(value) => Some(
-                value
-                    .as_str()
-                    .ok_or("op must be update, create, or delete")?,
-            ),
-        };
-        let allowed_keys = match op {
-            Some("create") => &["path", "op", "content"][..],
-            Some("delete") => &["path", "op"][..],
-            Some("update") => &[
-                "path",
-                "op",
-                "old_text",
-                "new_text",
-                "replace_all",
-                "replacements",
-            ][..],
-            None if object.contains_key("content")
-                && !object.contains_key("old_text")
-                && !object.contains_key("new_text")
-                && !object.contains_key("replacements") =>
-            {
-                &["path", "content"][..]
-            }
-            None => &[
-                "path",
-                "old_text",
-                "new_text",
-                "replace_all",
-                "replacements",
-            ][..],
-            Some(_) => return Err("op must be update, create, or delete".into()),
-        };
-        let unexpected_edit: Vec<&str> = object
-            .keys()
-            .map(String::as_str)
-            .filter(|key| !allowed_keys.contains(key))
-            .collect();
-        if !unexpected_edit.is_empty() {
-            return Err(format!(
-                "unexpected patch edit field(s): {} (allowed fields for {}: {})",
-                unexpected_edit.join(", "),
-                op.unwrap_or("edit"),
-                allowed_keys.join(", ")
-            ));
-        }
-        let kind = if op == Some("create") || (op.is_none() && object.contains_key("content")) {
-            let content = object
-                .get("content")
-                .and_then(Value::as_str)
-                .ok_or("create edit needs a string content field")?;
-            if content.len() > PATCH_MAX_FILE_BYTES {
-                return Err(format!("created file exceeds {PATCH_MAX_FILE_BYTES} bytes"));
-            }
-            total = total
-                .checked_add(content.len())
-                .ok_or("patch input size overflowed")?;
-            if total > PATCH_MAX_INPUT_BYTES {
-                return Err(format!("patch input exceeds {PATCH_MAX_INPUT_BYTES} bytes"));
-            }
-            if content.contains('\0') {
-                return Err("binary edit text is not supported".into());
-            }
-            if contains_credential(content) {
-                return Err("patch contains unsafe or credential-like text".into());
-            }
-            EditKind::Create(content.to_owned())
-        } else if op == Some("delete") {
-            EditKind::Delete
-        } else {
-            let replacements = if object.contains_key("old_text")
-                && object.contains_key("new_text")
-                && !object.contains_key("replacements")
-            {
-                let replace_all = match object.get("replace_all") {
-                    None => false,
-                    Some(v) => v.as_bool().ok_or("replace_all must be a boolean")?,
-                };
-                vec![parse_replacement(
-                    &object["old_text"],
-                    &object["new_text"],
-                    replace_all,
-                    &mut total,
-                )?]
-            } else if object.contains_key("replacements")
-                && !object.contains_key("old_text")
-                && !object.contains_key("new_text")
-                && !object.contains_key("replace_all")
-            {
-                let entries = object["replacements"]
-                    .as_array()
-                    .ok_or("replacements must be an array")?;
-                if entries.is_empty() || entries.len() > PATCH_MAX_REPLACEMENTS {
-                    return Err(format!(
-                        "provide between 1 and {PATCH_MAX_REPLACEMENTS} replacements per file"
-                    ));
-                }
-                let mut replacements = Vec::with_capacity(entries.len());
-                for entry in entries {
-                    let replacement = entry
-                        .as_object()
-                        .ok_or("each replacement must be an object")?;
-                    if replacement
-                        .keys()
-                        .any(|k| !matches!(k.as_str(), "old_text" | "new_text" | "replace_all"))
-                        || !replacement.contains_key("old_text")
-                        || !replacement.contains_key("new_text")
-                    {
-                        return Err(
-                            "each replacement needs old_text and new_text (and optional replace_all)"
-                                .into(),
-                        );
-                    }
-                    let replace_all = match replacement.get("replace_all") {
-                        None => false,
-                        Some(v) => v.as_bool().ok_or("replace_all must be a boolean")?,
-                    };
-                    replacements.push(parse_replacement(
-                        &replacement["old_text"],
-                        &replacement["new_text"],
-                        replace_all,
-                        &mut total,
-                    )?);
-                }
-                replacements
-            } else {
-                return Err(
-                    "each edit needs path and either old_text and new_text or replacements".into(),
-                );
-            };
-            replacement_count += replacements.len();
-            if replacement_count > PATCH_MAX_REPLACEMENTS {
-                return Err(format!(
-                    "provide at most {PATCH_MAX_REPLACEMENTS} replacements in total"
-                ));
-            }
-            EditKind::Update(replacements)
-        };
+        // Every refusal of this edit names its file; the path was checked above, so it is safe to show.
+        let kind = parse_edit_kind(object, &mut total, &mut replacement_count)
+            .map_err(|error| format!("`{path}`, {error}"))?;
         // An absolute path, or one with `..` steps, that ends inside the project names the same
         // file, as in the other file tools; `check_path` still refuses links.
         let relative = normalized_file_path(&super::project_relative(root, Path::new(path))?)?;
@@ -649,6 +512,161 @@ fn parse_edits(entries: &[Value], root: &Path) -> Result<Vec<Edit>, String> {
         }
     }
     Ok(edits)
+}
+
+/// What one edit does, from its fields after `path`. Its errors leave out the path; the caller
+/// names it.
+fn parse_edit_kind(
+    object: &serde_json::Map<String, Value>,
+    total: &mut usize,
+    replacement_count: &mut usize,
+) -> Result<EditKind, String> {
+    let op = match object.get("op") {
+        None => None,
+        Some(value) => Some(
+            value
+                .as_str()
+                .ok_or("op must be update, create, or delete")?,
+        ),
+    };
+    let allowed_keys = match op {
+        Some("create") => &["path", "op", "content"][..],
+        Some("delete") => &["path", "op"][..],
+        Some("update") => &[
+            "path",
+            "op",
+            "old_text",
+            "new_text",
+            "replace_all",
+            "replacements",
+        ][..],
+        None if object.contains_key("content")
+            && !object.contains_key("old_text")
+            && !object.contains_key("new_text")
+            && !object.contains_key("replacements") =>
+        {
+            &["path", "content"][..]
+        }
+        None => &[
+            "path",
+            "old_text",
+            "new_text",
+            "replace_all",
+            "replacements",
+        ][..],
+        Some(_) => return Err("op must be update, create, or delete".into()),
+    };
+    let unexpected_edit: Vec<&str> = object
+        .keys()
+        .map(String::as_str)
+        .filter(|key| !allowed_keys.contains(key))
+        .collect();
+    if !unexpected_edit.is_empty() {
+        return Err(format!(
+            "unexpected patch edit field(s): {} (allowed fields for {}: {})",
+            unexpected_edit.join(", "),
+            op.unwrap_or("edit"),
+            allowed_keys.join(", ")
+        ));
+    }
+    let kind = if op == Some("create") || (op.is_none() && object.contains_key("content")) {
+        let content = object
+            .get("content")
+            .and_then(Value::as_str)
+            .ok_or("create edit needs a string content field")?;
+        if content.len() > PATCH_MAX_FILE_BYTES {
+            return Err(format!("created file exceeds {PATCH_MAX_FILE_BYTES} bytes"));
+        }
+        *total = total
+            .checked_add(content.len())
+            .ok_or("patch input size overflowed")?;
+        if *total > PATCH_MAX_INPUT_BYTES {
+            return Err(format!("patch input exceeds {PATCH_MAX_INPUT_BYTES} bytes"));
+        }
+        if content.contains('\0') {
+            return Err("binary edit text is not supported".into());
+        }
+        if contains_credential(content) {
+            return Err("patch contains unsafe or credential-like text".into());
+        }
+        EditKind::Create(content.to_owned())
+    } else if op == Some("delete") {
+        EditKind::Delete
+    } else {
+        let replacements = if object.contains_key("old_text")
+            && object.contains_key("new_text")
+            && !object.contains_key("replacements")
+        {
+            let replace_all = match object.get("replace_all") {
+                None => false,
+                Some(v) => v.as_bool().ok_or("replace_all must be a boolean")?,
+            };
+            vec![parse_replacement(
+                &object["old_text"],
+                &object["new_text"],
+                replace_all,
+                total,
+            )?]
+        } else if object.contains_key("replacements")
+            && !object.contains_key("old_text")
+            && !object.contains_key("new_text")
+            && !object.contains_key("replace_all")
+        {
+            let entries = object["replacements"]
+                .as_array()
+                .ok_or("replacements must be an array")?;
+            if entries.is_empty() || entries.len() > PATCH_MAX_REPLACEMENTS {
+                return Err(format!(
+                    "provide between 1 and {PATCH_MAX_REPLACEMENTS} replacements per file"
+                ));
+            }
+            let mut replacements = Vec::with_capacity(entries.len());
+            for (index, entry) in entries.iter().enumerate() {
+                let replacement = entry
+                    .as_object()
+                    .ok_or("each replacement must be an object")?;
+                if replacement
+                    .keys()
+                    .any(|k| !matches!(k.as_str(), "old_text" | "new_text" | "replace_all"))
+                    || !replacement.contains_key("old_text")
+                    || !replacement.contains_key("new_text")
+                {
+                    return Err(
+                        "each replacement needs old_text and new_text (and optional replace_all)"
+                            .into(),
+                    );
+                }
+                let replace_all = match replacement.get("replace_all") {
+                    None => false,
+                    Some(v) => v.as_bool().ok_or("replace_all must be a boolean")?,
+                };
+                replacements.push(
+                    parse_replacement(
+                        &replacement["old_text"],
+                        &replacement["new_text"],
+                        replace_all,
+                        total,
+                    )
+                    .map_err(|error| {
+                        format!("replacement {} of {}: {error}", index + 1, entries.len())
+                    })?,
+                );
+            }
+            replacements
+        } else {
+            return Err(
+                "each edit needs path and either old_text and new_text or replacements".into(),
+            );
+        };
+        *replacement_count += replacements.len();
+        if *replacement_count > PATCH_MAX_REPLACEMENTS {
+            return Err(format!(
+                "provide at most {PATCH_MAX_REPLACEMENTS} replacements in total"
+            ));
+        }
+        EditKind::Update(replacements)
+    };
+    Ok(kind)
 }
 
 fn compute_patches_sha256(edits: &[Edit]) -> Result<[u8; 32], String> {
@@ -832,35 +850,17 @@ impl PreparedPatch {
                     // edits and ensures the result does not change with the order of disjoint requests.
                     let mut spans: Vec<(usize, usize, String)> =
                         Vec::with_capacity(replacements.len());
-                    for replacement in replacements {
+                    for (index, replacement) in replacements.iter().enumerate() {
                         if cancelled(options) {
                             return Err("patch cancelled before writing".into());
                         }
-                        if replacement.replace_all {
-                            let mut count = 0usize;
-                            for (start, matched) in original.match_indices(&replacement.old) {
-                                count += 1;
-                                if count > 10_000 {
-                                    return Err(format!(
-                                        "replace_all exceeded 10000 matches in {label}; use more specific old_text"
-                                    ));
-                                }
-                                let adjusted = preserve_line_endings(&original, &replacement.new)?;
-                                spans.push((start, start + matched.len(), adjusted));
-                            }
-                            if count == 0 {
-                                return Err(no_match_error(
-                                    &original,
-                                    &replacement.old,
-                                    &label,
-                                    true,
-                                ));
-                            }
-                        } else {
-                            let (start, end, adjusted) =
-                                locate_single_replacement(&original, replacement, &label)?;
-                            spans.push((start, end, adjusted));
-                        }
+                        let found = locate_replacement(&original, replacement, &label).map_err(
+                            |error| match replacements.len() {
+                                1 => error,
+                                total => format!("replacement {} of {total}: {error}", index + 1),
+                            },
+                        )?;
+                        spans.extend(found);
                     }
                     spans.sort_by_key(|item| item.0);
                     if spans.windows(2).any(|pair| pair[0].1 > pair[1].0) {
@@ -2206,6 +2206,36 @@ fn unknown_error(written: usize) -> ToolOutput {
         .with_data(json!({"error":"patch_outcome_unknown", "files_confirmed_written":written, "outcome_unknown":true}))
 }
 
+/// Where one replacement applies in `original`: every match for `replace_all`, else the one
+/// region it names. Its errors leave out which replacement it was; the caller adds that.
+fn locate_replacement(
+    original: &str,
+    replacement: &Replacement,
+    label: &str,
+) -> Result<Vec<(usize, usize, String)>, String> {
+    if !replacement.replace_all {
+        return Ok(vec![locate_single_replacement(
+            original,
+            replacement,
+            label,
+        )?]);
+    }
+    let mut spans = Vec::new();
+    for (start, matched) in original.match_indices(&replacement.old) {
+        if spans.len() >= 10_000 {
+            return Err(format!(
+                "replace_all exceeded 10000 matches in {label}; use more specific old_text"
+            ));
+        }
+        let adjusted = preserve_line_endings(original, &replacement.new)?;
+        spans.push((start, start + matched.len(), adjusted));
+    }
+    if spans.is_empty() {
+        return Err(no_match_error(original, &replacement.old, label, true));
+    }
+    Ok(spans)
+}
+
 fn locate_single_replacement(
     original: &str,
     replacement: &Replacement,
@@ -2625,6 +2655,71 @@ mod tests {
         match prepare(input, root) {
             Ok(_) => panic!("expected {input} to be refused"),
             Err(error) => error,
+        }
+    }
+
+    #[test]
+    fn a_bad_replacement_is_named_by_its_file_and_number() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::write(root.join("a.js"), "one two").unwrap();
+        let input = json!({"edits":[{"path": "a.js", "replacements": [
+            {"old_text": "one", "new_text": "1"},
+            {"old_text": "two", "new_text": "two"},
+        ]}]});
+        let error = prepare_error(&input, &root);
+        assert_eq!(
+            error,
+            "`a.js`, replacement 2 of 2: old_text and new_text must differ"
+        );
+    }
+
+    #[test]
+    fn a_replacement_that_does_not_match_is_named_by_its_number_among_several() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::write(root.join("a.js"), "one\ntwo\nthree\n").unwrap();
+        let replacements = json!([
+            {"old_text": "one", "new_text": "1"},
+            {"old_text": "zwei", "new_text": "2"},
+            {"old_text": "three", "new_text": "3"},
+        ]);
+        let input = json!({"edits": [{"path": "a.js", "replacements": replacements}]});
+        let out = prepare(&input, &root)
+            .unwrap()
+            .preview(&root, &ExecutionOptions::default());
+        assert!(out.is_error, "{}", out.text());
+        assert!(
+            out.text()
+                .contains("replacement 2 of 3: old_text did not match"),
+            "{}",
+            out.text()
+        );
+
+        let single = json!({"edits": [{"path": "a.js", "old_text": "zwei", "new_text": "2"}]});
+        let out = prepare(&single, &root)
+            .unwrap()
+            .preview(&root, &ExecutionOptions::default());
+        assert!(out.is_error, "{}", out.text());
+        assert!(!out.text().contains("replacement 1 of 1"), "{}", out.text());
+    }
+
+    #[test]
+    fn every_refusal_of_one_edit_names_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::write(root.join("a.js"), "one").unwrap();
+        let refused = [
+            json!({"path": "a.js", "old_text": "one", "new_text": "one"}),
+            json!({"path": "a.js", "old_text": "", "new_text": "x"}),
+            json!({"path": "b.js", "content": "bad\u{0}byte"}),
+            json!({"path": "a.js", "op": "rename"}),
+            json!({"path": "a.js", "old_text": "one", "new_text": "1", "extra": true}),
+        ];
+        for edit in refused {
+            let error = prepare_error(&json!({"edits": [edit]}), &root);
+            let path = edit["path"].as_str().unwrap();
+            assert!(error.starts_with(&format!("`{path}`")), "{error}");
         }
     }
 
