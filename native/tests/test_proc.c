@@ -3,6 +3,7 @@
 #include "check.h"
 #include "proc_internal.h"
 #include "recode_native.h"
+#include "proc_helpers.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -21,191 +22,9 @@
 #include <libproc.h>
 #endif
 
-static const char *const BASE_ENV[] = {"PATH=/usr/bin:/bin", NULL};
 
 /* argv[0] of this test binary: one test runs it a second time as a host process to be killed. */
 static const char *self_path = NULL;
-
-/* ------------------------------------------------------------------------------------------------
- * Helpers
- * ---------------------------------------------------------------------------------------------- */
-
-typedef struct sh_cmd {
-  const char *argv[4];
-  rcn_spawn_opts opts;
-} sh_cmd;
-
-static void opts_init(rcn_spawn_opts *opts, const char *const *argv) {
-  memset(opts, 0, sizeof *opts);
-  opts->struct_size = sizeof *opts;
-  opts->argv = argv;
-  opts->envp = BASE_ENV;
-}
-
-static void sh_init(sh_cmd *cmd, const char *script) {
-  cmd->argv[0] = "/bin/sh";
-  cmd->argv[1] = "-c";
-  cmd->argv[2] = script;
-  cmd->argv[3] = NULL;
-  opts_init(&cmd->opts, cmd->argv);
-}
-
-typedef struct result {
-  rcn_buf out, err;           /* what the pump events delivered */
-  rcn_buf kept_out, kept_err; /* rcn_proc_retained after the exit */
-  rcn_exit_info info;
-  int out_events, err_events;
-  uint64_t elapsed_ms;
-  bool exited; /* RCN_EV_EXIT was seen */
-} result;
-
-static void result_free(result *r) {
-  rcn_buf_free(&r->out);
-  rcn_buf_free(&r->err);
-  rcn_buf_free(&r->kept_out);
-  rcn_buf_free(&r->kept_err);
-}
-
-static const char *text(const rcn_buf *buf) { return buf->ptr != NULL ? (const char *)buf->ptr : ""; }
-
-static int count_of(const char *haystack, const char *needle) {
-  int count = 0;
-  for (const char *at = strstr(haystack, needle); at != NULL; at = strstr(at + 1, needle)) count++;
-  return count;
-}
-
-static void sleep_ms(long ms) {
-  struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};
-  while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {
-  }
-}
-
-/* One pump call with the event folded into r. Returns the event kind, or -1 on a pump error. */
-static int pump_once(rcn_proc *p, result *r, int32_t wait_ms, size_t cap) {
-  uint8_t buf[4096];
-  rcn_pump_event ev;
-  if (cap > sizeof buf) cap = sizeof buf;
-  if (rcn_proc_pump(p, wait_ms, buf, cap, &ev) != RCN_OK) return -1;
-  if (ev.kind == RCN_EV_STDOUT) {
-    r->out_events++;
-    CHECK(ev.len > 0 && ev.len <= cap);
-    CHECK(rcn_buf_append(&r->out, buf, ev.len) == 0);
-  } else if (ev.kind == RCN_EV_STDERR) {
-    r->err_events++;
-    CHECK(ev.len > 0 && ev.len <= cap);
-    CHECK(rcn_buf_append(&r->err, buf, ev.len) == 0);
-  } else if (ev.kind == RCN_EV_EXIT) {
-    r->exited = true;
-  }
-  return ev.kind;
-}
-
-/* Pump until RCN_EV_EXIT. Gives up after 30 seconds so a bug shows as a failure, not a hang. */
-static bool pump_to_exit(rcn_proc *p, result *r) {
-  uint64_t give_up = rcn_now_ms() + 30000;
-  while (rcn_now_ms() < give_up) {
-    int kind = pump_once(p, r, 1000, 4096);
-    if (kind < 0) return false;
-    if (kind == RCN_EV_EXIT) return true;
-  }
-  return false;
-}
-
-/* Pump until `needle` has appeared on stdout. False when the child exits or 20 seconds pass first. */
-static bool pump_until_seen(rcn_proc *p, result *r, const char *needle) {
-  uint64_t give_up = rcn_now_ms() + 20000;
-  while (strstr(text(&r->out), needle) == NULL) {
-    if (rcn_now_ms() > give_up) return false;
-    int kind = pump_once(p, r, 1000, 4096);
-    if (kind < 0 || kind == RCN_EV_EXIT) return false;
-  }
-  return true;
-}
-
-static void collect(rcn_proc *p, result *r) {
-  CHECK_EQ_INT(rcn_proc_exit_info(p, &r->info), RCN_OK);
-  CHECK_EQ_INT(rcn_proc_retained(p, RCN_EV_STDOUT, &r->kept_out), RCN_OK);
-  CHECK_EQ_INT(rcn_proc_retained(p, RCN_EV_STDERR, &r->kept_err), RCN_OK);
-}
-
-/* Spawn, pump to the end, collect everything, free. Returns the spawn status. */
-static rcn_status run(const rcn_spawn_opts *opts, result *r) {
-  memset(r, 0, sizeof *r);
-  rcn_proc *p = NULL;
-  uint64_t start = rcn_now_ms();
-  rcn_status st = rcn_proc_spawn(opts, &p);
-  if (st != RCN_OK) {
-    CHECK(p == NULL);
-    return st;
-  }
-  CHECK(pump_to_exit(p, r));
-  r->elapsed_ms = rcn_now_ms() - start;
-  collect(p, r);
-  rcn_proc_free(p);
-  return RCN_OK;
-}
-
-static rcn_status run_sh(const char *script, result *r) {
-  sh_cmd cmd;
-  sh_init(&cmd, script);
-  return run(&cmd.opts, r);
-}
-
-/* True once no process has this pid any more. A killed grandchild is first inherited and reaped by
- * init, which takes a moment, so this waits up to five seconds. */
-static bool gone_soon(pid_t pid) {
-  for (int i = 0; i < 500; i++) {
-    if (kill(pid, 0) != 0 && errno == ESRCH) return true;
-    sleep_ms(10);
-  }
-  return false;
-}
-
-static int count_open_fds(void) {
-  int count = 0;
-  for (int fd = 0; fd < 4096; fd++) {
-    if (fcntl(fd, F_GETFD) != -1) count++;
-  }
-  return count;
-}
-
-static bool make_tmpdir(char *path, size_t size) {
-  const char *base = getenv("TMPDIR");
-  if (base == NULL || base[0] == '\0') base = "/tmp";
-  snprintf(path, size, "%s/rcn-proc-XXXXXX", base);
-  return mkdtemp(path) != NULL;
-}
-
-static void write_file(const char *dir, const char *name, const char *content, mode_t mode) {
-  char path[PATH_MAX];
-  snprintf(path, sizeof path, "%s/%s", dir, name);
-  FILE *f = fopen(path, "w");
-  CHECK(f != NULL);
-  if (f == NULL) return;
-  fputs(content, f);
-  fclose(f);
-  CHECK(chmod(path, mode) == 0);
-}
-
-static void remove_file(const char *dir, const char *name) {
-  char path[PATH_MAX];
-  snprintf(path, sizeof path, "%s/%s", dir, name);
-  CHECK(unlink(path) == 0);
-}
-
-/* The library reaps what it starts and never anything else. With every handle freed, this process
- * has no child left at all, neither running nor waiting to be collected. */
-static void check_no_children_left(void) {
-  int status;
-  pid_t got = waitpid(-1, &status, WNOHANG);
-  CHECK(got == -1 && errno == ECHILD);
-}
-
-static volatile sig_atomic_t sigpipe_seen = 0;
-static void on_sigpipe(int signo) {
-  (void)signo;
-  sigpipe_seen = 1;
-}
 
 /* ------------------------------------------------------------------------------------------------
  * How a child ends
@@ -1311,20 +1130,34 @@ static void *chatter_run(void *arg) {
   return NULL;
 }
 
+/* On a terminal, echo goes off before the first line is sent. The terminal's echo is not the
+ * library's to deliver, and it is not dependable: Linux interleaves it with cat's output at any
+ * byte (CI once read "liline 0292\r\nne 0299"), and macOS drops it when the output queue is full
+ * (59 of 600 runs on a Mac lost 1 to 54 echoed bytes). With echo off, what cat prints must arrive
+ * whole and in order, as it must through a pipe. */
 static void chatter_while_pumping(bool use_pty) {
-  const char *argv[] = {"cat", NULL};
+  const char *pipe_argv[] = {"cat", NULL};
+  const char *pty_argv[] = {"/bin/sh", "-c", "stty -echo && echo ready && exec cat", NULL};
   rcn_spawn_opts opts;
-  opts_init(&opts, argv);
+  opts_init(&opts, use_pty ? pty_argv : pipe_argv);
   opts.stdin_mode = RCN_STDIN_PIPE;
   opts.use_pty = use_pty;
   rcn_proc *p = NULL;
   CHECK_EQ_INT(rcn_proc_spawn(&opts, &p), RCN_OK);
   if (p == NULL) return;
+  result r;
+  memset(&r, 0, sizeof r);
+  const char *ready = use_pty ? "ready\r\n" : "";
+  bool is_ready = !use_pty || pump_until_seen(p, &r, ready); /* echo is off from here on */
+  CHECK(is_ready);
+  if (!is_ready) {
+    rcn_proc_free(p);
+    result_free(&r);
+    return;
+  }
   chatter c = {.proc = p, .resize = use_pty, .failed = false};
   pthread_t thread;
   CHECK(pthread_create(&thread, NULL, chatter_run, &c) == 0);
-  result r;
-  memset(&r, 0, sizeof r);
   while (!r.exited) {
     if (pump_once(p, &r, -1, 4096) < 0) break;
   }
@@ -1334,15 +1167,14 @@ static void chatter_while_pumping(bool use_pty) {
   collect(p, &r);
   CHECK_EQ_INT(r.info.exited, 1);
   CHECK_EQ_INT(r.info.exit_code, 0);
-  if (!use_pty) {
-    CHECK_EQ_INT(r.out.len, CHATTER_LINES * 10);
-    CHECK(r.out.len >= 10 && memcmp(r.out.ptr + r.out.len - 10, "line 0299\n", 10) == 0);
-  } else {
-    /* The terminal echoes each line as it is typed and cat prints it again when it reads it; the
-     * two are not in step, so count them. */
-    CHECK_EQ_INT(count_of(text(&r.out), "line 0000\r\n"), 2);
-    CHECK_EQ_INT(count_of(text(&r.out), "line 0299\r\n"), 2);
+  /* The terminal turns each "\n" cat prints into "\r\n". */
+  char expected[16 + CHATTER_LINES * 16];
+  size_t len = (size_t)snprintf(expected, sizeof expected, "%s", ready);
+  for (int i = 0; i < CHATTER_LINES; i++) {
+    len += (size_t)snprintf(expected + len, sizeof expected - len, "line %04d%s", i, use_pty ? "\r\n" : "\n");
   }
+  CHECK_EQ_INT(r.out.len, len);
+  CHECK(r.out.len == len && memcmp(r.out.ptr, expected, len) == 0);
   rcn_proc_free(p);
   result_free(&r);
 }

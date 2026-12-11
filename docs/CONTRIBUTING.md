@@ -66,6 +66,11 @@ make -C native test SAN=address,undefined WERROR=1
 make -C engine test SAN=address,undefined WERROR=1
 ```
 
+On macOS the `macos-native` workflow runs the same two suites. macOS runner minutes cost several
+times Linux's, so it runs only for a change to `native/`, `engine/` or `crates/recode-ffi/`, or to a
+Rust or Cargo file with macOS-only code, and nightly on main and for release tags;
+`scripts/macos_native_needed.py` decides.
+
 `tests/e2e` drives the built binaries through pipes and a terminal against mock model servers on
 127.0.0.1, with a temporary home folder for each test. It needs Node and Python 3. The workflow's
 `e2e` job runs it as:

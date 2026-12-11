@@ -1,0 +1,76 @@
+name: macos-native
+
+# native/ and engine/'s own test programs on macOS, with sanitizers and warnings as errors.
+# ci.yml's native-tests job runs them on Linux for every change. macOS runner minutes cost several
+# times Linux's, so here they run only for a change that could break macOS alone (decided by
+# scripts/macos_native_needed.py), nightly on main, and for release tags.
+on:
+  push:
+    branches: [main]
+    tags: ["v[0-9]+.*"]
+  pull_request:
+  schedule:
+    - cron: "17 7 * * *" # nightly, on main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  decide:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          BEFORE: ${{ github.event.before }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -uo pipefail
+          # The changed paths, or a failure when they cannot be listed.
+          changed() {
+            case "$EVENT" in
+              pull_request)
+                gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[].filename' ;;
+              push)
+                [ "$REF_TYPE" = branch ] && [ -n "$BEFORE" ] &&
+                  [ "$BEFORE" != 0000000000000000000000000000000000000000 ] &&
+                  git fetch -q --no-tags --depth=1 origin "$BEFORE" &&
+                  git diff --name-only "$BEFORE" "$GITHUB_SHA" ;;
+              *) return 1 ;;
+            esac
+          }
+          if files=$(changed); then
+            printf '%s\n' "$files" | python3 -I -B scripts/macos_native_needed.py >> "$GITHUB_OUTPUT"
+          else
+            # A schedule, a tag, a manual run, or a change whose paths could not be listed.
+            echo "macos-native: $EVENT ($REF_TYPE) runs the macOS tests"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  native-macos:
+    needs: decide
+    if: needs.decide.outputs.run == 'true'
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Native layer (C11)
+        run: make -C native test SAN=address,undefined WERROR=1
+      - name: Engine (C++20)
+        run: make -C engine test SAN=address,undefined WERROR=1

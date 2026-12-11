@@ -40,15 +40,15 @@ test-tape: $(BUILD)/test_tape
 test-files: $(BUILD)/test_files
 	./$(BUILD)/test_files
 
-$(BUILD)/test_proc: tests/test_proc.c $(PROC) $(COMMON) include/recode_native.h
+$(BUILD)/test_proc: tests/test_proc.c tests/proc_helpers.h $(PROC) $(COMMON) include/recode_native.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tests/test_proc.c $(PROC) $(COMMON) $(LDLIBS)
 
 # The jail test binary is its own launcher. It runs jailed commands with plain fork/exec so it
 # does not depend on the proc module.
-$(BUILD)/test_jail: tests/test_jail.c $(JAIL) $(COMMON) include/recode_native.h
+$(BUILD)/test_jail: tests/test_jail.c tests/jail_helper.c tests/jail_helper.h $(JAIL) $(COMMON) include/recode_native.h
 	@mkdir -p $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tests/test_jail.c $(JAIL) $(COMMON) $(LDLIBS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tests/test_jail.c tests/jail_helper.c $(JAIL) $(COMMON) $(LDLIBS)
 
 $(BUILD)/test_tape: tests/test_tape.c $(TAPE) $(COMMON) include/recode_native.h
 	@mkdir -p $(BUILD)
