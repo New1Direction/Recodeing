@@ -1,0 +1,4 @@
+# Keys whose signatures the eval-signatures check accepts, one per line:
+#   <principal> <key type> <public key>
+# Public keys only. scripts/eval_signatures.py says which commits need a signature.
+New1Direction ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGKnpbKhhpjK0BFC489+ewoh7yfRDa3gf4LsHF2AFcdB

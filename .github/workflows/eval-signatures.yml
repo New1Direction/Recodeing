@@ -1,0 +1,61 @@
+# A commit that changes what the eval suite measures must be signed by a key in
+# .github/allowed_signers: the suite manifest, every file it pins, eval/tasks*.py,
+# eval/references/, and this check's own files. scripts/eval_signatures.py has the rules.
+#
+# Pull requests run under pull_request_target, so this file and the script come from the base
+# branch: a pull request cannot change the check that judges it. The job never checks out or runs
+# a pull request's files. It fetches the commits and reads them with git. No secret and no
+# private key is needed: verifying uses only the public keys in the signers file.
+name: eval-signatures
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Trusted commit: its signers file and manifest are used"
+        required: true
+      head:
+        description: "Last commit to check"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eval-signatures-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  eval-signatures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch the pull request's commits, without checking them out
+        if: github.event_name == 'pull_request_target'
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: git fetch --no-tags origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pr-head"
+      - name: Check the signatures of commits that change the eval suite
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          INPUT_BASE: ${{ inputs.base }}
+          INPUT_HEAD: ${{ inputs.head }}
+        run: |
+          case "$EVENT" in
+            pull_request_target) base="$PR_BASE"; head="$PR_HEAD" ;;
+            push) base="$PUSH_BEFORE"; head="$GITHUB_SHA" ;;
+            workflow_dispatch) base="$INPUT_BASE"; head="$INPUT_HEAD" ;;
+            *) echo "eval-signatures: unexpected event $EVENT"; exit 2 ;;
+          esac
+          python3 -I -B scripts/eval_signatures.py "$base" "$head"

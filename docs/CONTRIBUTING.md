@@ -143,6 +143,33 @@ sanitized run. Tests must use temporary directories, a mock provider, or local t
 they must not use the real home directory, external network, or a real model. When a change
 alters a contract or an evaluation's scoring, update its documentation and version as needed.
 
+## Changes to the eval suite are signed
+
+A commit that changes what the eval suite measures must be signed with an SSH key listed in
+`.github/allowed_signers`. Those files are the suite manifest (`eval/suite_manifest.sha256`),
+every file it pins, `eval/tasks*.py`, everything under `eval/references/`, and the check's own
+files: the signers file, `.github/workflows/eval-signatures.yml` and
+`scripts/eval_signatures.py`. No other commit needs a signature, and the repository does not
+require signed commits in general.
+
+The `eval-signatures` workflow checks each pull request with the workflow and script from main
+(`pull_request_target`), so a pull request cannot change the check that judges it. It reads the
+signers file and the manifest from main, so a branch cannot add its own key. It reads the pull
+request's commits with git and runs none of its files. It needs no secret: verifying uses only
+the public keys. A merge commit needs no signature when each protected file in it matches one of
+its parents.
+
+When it refuses a commit, the key's owner signs the branch's commits and pushes again:
+
+```sh
+git config gpg.format ssh
+git config user.signingkey <the key, or its public half when an agent holds the key>
+git rebase --exec 'git commit --amend --no-edit -S' origin/main
+git push --force-with-lease
+```
+
+`python3 scripts/eval_signatures.py origin/main HEAD` runs the same check locally.
+
 ## Updating the guides
 
 Keep instructions executable from the stated directory. When changing the swarm, verify the
@@ -182,6 +209,12 @@ appearance changes; the screenshot represents the scripted mock, not a model-qua
 Passing tests does not prove a model response is correct or make untrusted code safe. The VM and
 provider-backed evaluations have separate prerequisites and limits; the scripted examples do not
 measure model quality. See [safety and boundaries](SAFETY.md) and the [CLI reference](REFERENCE.md).
+
+The `eval-signatures` check stops a merge only when main requires it to pass, and main has no
+required checks. A direct push to main is checked after it lands, by the copy of the workflow it
+pushed. A signature shows that the key signed the commit, not that its owner read it: keep the
+key where agents on the same machine cannot use it, such as a security key that needs a touch or
+an SSH agent that asks before each use.
 
 The 800-line check counts every line, tests and comments included, of files git tracks; an
 untracked file is checked once it is added. Its baseline lives in the repository, so a commit
