@@ -20,7 +20,9 @@ enum Target {
         version: u32,
         path: String,
     },
-    /// `/p/{id}/v/{n}` without the slash: relative links need it.
+    /// `/p/{id}/v/{n}` without the slash. Relative links need the slash, but the answer is not a
+    /// redirect: a page's policy holds it to its own folder by path, and a browser stops matching
+    /// the path once a load is redirected. Nothing under `/p/` ever redirects.
     Folder { id: PressingId, version: u32 },
 }
 
@@ -86,12 +88,9 @@ pub(super) async fn serve_file(
     };
     let (id, version, path) = match target {
         Target::Folder { id, version } => {
-            let location = format!("/p/{id}/v/{version}/");
-            return (
-                StatusCode::PERMANENT_REDIRECT,
-                [(header::LOCATION, location)],
-            )
-                .into_response();
+            let note =
+                format!("Not found. This page is at /p/{id}/v/{version}/, with the slash.\n");
+            return (StatusCode::NOT_FOUND, note).into_response();
         }
         Target::File { id, version, path } => (id, version, path),
     };
