@@ -6,6 +6,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# No source file passes 800 lines, and none already past it grows (scripts/file_lines.py).
+python3 -I -B scripts/file_lines.py
+
 fmt_packages=()
 for manifest in crates/*/Cargo.toml; do
   name=$(sed -n 's/^name = "\(.*\)"/\1/p' "$manifest" | head -1)

@@ -49,6 +49,12 @@ This checks compilation; the stable-toolchain test run is separate.
 `cargo test` otherwise; nextest runs each test as its own process, so a test must not depend on
 another test having run first in the same process.
 
+`scripts/lint.sh` runs rustfmt and clippy, and first `scripts/file_lines.py`: no source file git
+tracks may pass 800 lines, and a file already past it, listed in `scripts/file-lines-baseline.txt`,
+may not grow. To add to one, move code out of it first. When a listed file shrinks, the check
+fails until `scripts/file_lines.py --update` lowers its number; `--update` never raises a number
+or adds a file, so raising one is a hand edit that shows in the diff.
+
 `tests/e2e` drives the built binaries through pipes and a terminal against mock model servers on
 127.0.0.1, with a temporary home folder for each test. It needs Node and Python 3. The workflow's
 `e2e` job runs it as:
@@ -155,3 +161,7 @@ appearance changes; the screenshot represents the scripted mock, not a model-qua
 Passing tests does not prove a model response is correct or make untrusted code safe. The VM and
 provider-backed evaluations have separate prerequisites and limits; the scripted examples do not
 measure model quality. See [safety and boundaries](SAFETY.md) and the [CLI reference](REFERENCE.md).
+
+The 800-line check counts every line, tests and comments included, of files git tracks; an
+untracked file is checked once it is added. Its baseline lives in the repository, so a commit
+can still raise a number by hand: the check makes that visible, not impossible.
