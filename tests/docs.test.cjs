@@ -126,3 +126,39 @@ test("every command in the README's table of app slash commands is one the app k
   assert.ok(rows.length > 3, "the Slash commands table was not found");
   assert.deepEqual(unknown, []);
 });
+
+// Docs in docs/ that state no limits, each with why (AGENTS.md: every feature states its limits).
+// One leaves this list when it gains a Limits heading or a `**Limits:**` paragraph, and the test
+// fails until it does, so the list only shrinks.
+const WITHOUT_LIMITS = new Map([
+  ["NAMES.md", "the map of names and their status; each feature's doc states its limits"],
+  ["EXPLAINED.md", "the overview of the ideas; each feature's doc states its limits"],
+  ["MEMORY_AND_VAULT.md", "unfinished: a feature doc with no Limits yet"],
+  ["SANDBOX.md", "unfinished: a feature doc with no Limits yet"],
+  ["THEMES_AND_MODS.md", "unfinished: a feature doc with no Limits yet"],
+]);
+
+/** Whether a doc has a heading naming Limits, or a paragraph that starts `Limits:`. */
+function statesLimits(text) {
+  return proseLines(text).some(
+    ([, line]) => /^#+ .*\bLimits\b/i.test(line) || /\*\*Limits:?\*\*|(^|\s)Limits:/.test(line),
+  );
+}
+
+test("every doc in docs/ states its limits, or is listed with why it does not", () => {
+  const names = fs.readdirSync(path.join(ROOT, "docs")).filter((name) => name.endsWith(".md"));
+  const text = (name) => fs.readFileSync(path.join(ROOT, "docs", name), "utf8");
+  const missing = names.filter((name) => !WITHOUT_LIMITS.has(name) && !statesLimits(text(name)));
+  const stale = [...WITHOUT_LIMITS.keys()].filter(
+    (name) => !names.includes(name) || statesLimits(text(name)),
+  );
+  assert.deepEqual(missing, [], "add a ## Limits section or a **Limits:** paragraph");
+  assert.deepEqual(stale, [], "these now state limits or are gone: take them off WITHOUT_LIMITS");
+});
+
+test("a Limits heading or paragraph counts, and a word in passing does not", () => {
+  assert.ok(statesLimits("# A\n\n## Limits\n\nNone known.\n"));
+  assert.ok(statesLimits("Some text.\n\n**Limits:** only on macOS.\n"));
+  assert.ok(!statesLimits("It stays within its limits.\n"));
+  assert.ok(!statesLimits("```\n## Limits\n```\n"));
+});
