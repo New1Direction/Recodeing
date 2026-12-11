@@ -22,6 +22,16 @@ Rules every tool keeps:
   file there can be written again without being read first, since the session made everything in
   it. A refused path outside the project names the scratch folder. Limits: no other tool reaches
   it, helpers and swarm roles never do, and it is removed when the connection closes.
+- An existing file is read with `read_file` before `write_file` or `patch` changes it. A refused
+  call writes nothing and names every unread file in it, so one round of reads is enough. A patch
+  preview (`dry_run: true`) writes nothing, so it needs no read, and it is not a read either. An
+  apply by the `review_id` of a preview the same agent made needs no read for its replacements:
+  they are the regions the preview matched, and the apply is refused if a file changed since. It
+  unlocks nothing else. A delete by `review_id` still needs a read, and so does any later edit of
+  the file without a `review_id`, even after the apply. Limits: the agent keeps the previews it
+  made in memory for the session; a preview made by another agent, a helper or an earlier process
+  does not count, and the file must be read. A file the session created or wrote whole counts as
+  read.
 - Results are text the model reads, plus a `Display` for the screen and small `data` for the tape.
 - Text that came from outside (file contents, command output, web pages) is returned as is and is
   never interpreted as instructions. Tool descriptions say so where it applies.

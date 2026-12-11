@@ -772,14 +772,6 @@ impl PreparedPatch {
         }
     }
 
-    pub(super) fn update_or_delete_paths(&self) -> Vec<PathBuf> {
-        self.edits
-            .iter()
-            .filter(|edit| matches!(edit.kind, EditKind::Update(_) | EditKind::Delete))
-            .map(|edit| edit.path.clone())
-            .collect()
-    }
-
     fn candidates(
         &self,
         root: &Path,
@@ -2646,6 +2638,7 @@ fn stale_review_error_message(candidates: &[Candidate]) -> String {
 mod credential_tests;
 #[cfg(test)]
 mod direct_tests;
+mod reads;
 
 #[cfg(test)]
 mod tests {

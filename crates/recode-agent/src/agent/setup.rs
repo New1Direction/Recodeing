@@ -58,6 +58,7 @@ impl Agent {
             chart_omitted_reported: 0,
             read_files: std::sync::Mutex::new(std::collections::HashSet::new()),
             read_file_hashes: std::sync::Mutex::new(HashMap::new()),
+            previewed_reviews: std::sync::Mutex::new(std::collections::HashSet::new()),
             hydrated_mcp_tools: std::sync::Mutex::new(std::collections::HashSet::new()),
             notes: std::sync::Mutex::new(String::new()),
             checkpoints: std::sync::Mutex::new(checkpoint::CheckpointStore::default()),

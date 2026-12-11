@@ -1,11 +1,50 @@
 //! An edit of a file the model has not read is refused, and the refusal names every such file in
 //! the call, so one round of reads is enough before the same call is sent again.
+//!
+//! A patch preview (`dry_run`) needs no read: it writes nothing. An apply by the `review_id` of a
+//! preview this agent made needs no read either, for its replacements only: they are the regions
+//! the preview matched, in a file unchanged since. Nothing else counts a preview as a read.
 
 use recode_agent::Agent;
+use recode_llm::mock::REVIEW_ID_PLACEHOLDER;
 use recode_llm::{MockProvider, MockStep};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::fs;
+use std::path::Path;
 use std::sync::Arc;
+
+const FILE: &str = "keep\nold\nkeep\n";
+
+/// Run one turn of `steps` in a project holding `a.txt`, and return the tool results the model
+/// saw, one string per step after the first.
+async fn turn(dir: &Path, steps: Vec<MockStep>) -> Vec<String> {
+    fs::write(dir.join("a.txt"), FILE).unwrap();
+    let provider = Arc::new(MockProvider::with_steps("mock", steps));
+    let mut agent = Agent::new(provider.clone(), "mock", dir, dir).unwrap();
+    agent.turn("Change a.txt", |_| {}).await.unwrap();
+    provider
+        .requests()
+        .iter()
+        .skip(1)
+        .map(|request| format!("{:?}", request.messages.last().unwrap().blocks))
+        .collect()
+}
+
+fn preview(edits: Value) -> MockStep {
+    MockStep::tool("patch", json!({"dry_run": true, "edits": edits}))
+}
+
+/// Whether a tool result refuses to edit `a.txt` until it is read. A direct patch is refused by the
+/// patch tool's own check and anything else by the agent's; they word it differently.
+fn refused_until_read(result: &str) -> bool {
+    result.contains("a.txt")
+        && result.contains("with read_file before")
+        && result.contains("nothing was written")
+}
+
+fn change_old() -> Value {
+    json!([{"path": "a.txt", "old_text": "old", "new_text": "new"}])
+}
 
 #[tokio::test]
 async fn a_patch_of_unread_files_names_them_all_and_writes_nothing() {
@@ -21,7 +60,7 @@ async fn a_patch_of_unread_files_names_them_all_and_writes_nothing() {
         "mock",
         vec![
             MockStep::tool("read_file", json!({"path": "b.txt"})),
-            MockStep::tool("patch", json!({"dry_run": true, "edits": edits})),
+            MockStep::tool("patch", json!({"dry_run": false, "edits": edits})),
             MockStep::text("Finished."),
         ],
     ));
@@ -29,13 +68,116 @@ async fn a_patch_of_unread_files_names_them_all_and_writes_nothing() {
 
     agent.turn("Change the files", |_| {}).await.unwrap();
 
+    // A direct patch is refused by the patch tool's own check, which quotes names its own way.
     let requests = provider.requests();
     let result = format!("{:?}", requests[2].messages.last().unwrap().blocks);
-    assert!(result.contains("`a.txt`, `c.txt`"), "{result}");
+    assert!(
+        result.contains("a.txt") && result.contains("c.txt"),
+        "{result}"
+    );
     assert!(!result.contains("b.txt"), "{result}");
     assert!(result.contains("nothing was written"), "{result}");
-    assert!(result.contains("send the same call again"), "{result}");
+    assert!(result.contains("send the same"), "{result}");
     for name in ["a.txt", "b.txt", "c.txt"] {
         assert_eq!(fs::read_to_string(dir.path().join(name)).unwrap(), "old\n");
     }
+}
+
+#[tokio::test]
+async fn an_apply_by_the_review_id_of_its_own_dry_run_needs_no_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let afterwards = json!([{"path": "a.txt", "old_text": "new", "new_text": "newer"}]);
+    let results = turn(
+        dir.path(),
+        vec![
+            preview(change_old()),
+            MockStep::tool(
+                "patch",
+                json!({"dry_run": false, "review_id": REVIEW_ID_PLACEHOLDER}),
+            ),
+            MockStep::tool("patch", json!({"dry_run": false, "edits": afterwards})),
+            MockStep::text("Done."),
+        ],
+    )
+    .await;
+
+    assert!(results[0].contains("Review ID: "), "{}", results[0]);
+    assert!(results[1].contains("Applied 1 edit(s)"), "{}", results[1]);
+    // The apply is not a read either: a free edit of the same file still needs one.
+    assert!(refused_until_read(&results[2]), "{}", results[2]);
+    let after = fs::read_to_string(dir.path().join("a.txt")).unwrap();
+    assert_eq!(after, "keep\nnew\nkeep\n");
+}
+
+#[tokio::test]
+async fn a_free_edit_after_only_a_dry_run_is_refused_anywhere_in_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let elsewhere = json!([{"path": "a.txt", "old_text": "keep\nold", "new_text": "kept\nold"}]);
+    let results = turn(
+        dir.path(),
+        vec![
+            preview(change_old()),
+            MockStep::tool("patch", json!({"dry_run": false, "edits": change_old()})),
+            MockStep::tool("patch", json!({"dry_run": false, "edits": elsewhere})),
+            MockStep::text("Done."),
+        ],
+    )
+    .await;
+
+    assert!(results[0].contains("Review ID: "), "{}", results[0]);
+    for refused in &results[1..3] {
+        assert!(refused_until_read(refused), "{refused}");
+    }
+    assert_eq!(fs::read_to_string(dir.path().join("a.txt")).unwrap(), FILE);
+}
+
+#[tokio::test]
+async fn a_review_id_this_agent_did_not_preview_still_needs_a_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("a.txt"), FILE).unwrap();
+    // A preview made outside this agent, as another agent or a script could.
+    let call = recode_core::ToolCall {
+        id: "p".into(),
+        name: "patch".into(),
+        input: json!({"dry_run": true, "edits": change_old()}),
+    };
+    let elsewhere = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    let review_id = elsewhere.data["review_id"].as_str().unwrap().to_owned();
+    let results = turn(
+        &root,
+        vec![
+            MockStep::tool(
+                "patch",
+                json!({"dry_run": false, "review_id": review_id, "edits": change_old()}),
+            ),
+            MockStep::text("Done."),
+        ],
+    )
+    .await;
+
+    assert!(refused_until_read(&results[0]), "{}", results[0]);
+    assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), FILE);
+}
+
+#[tokio::test]
+async fn a_delete_by_review_id_still_needs_a_read() {
+    // A replacement's region is text the model wrote out; a deleted file's content is not.
+    let dir = tempfile::tempdir().unwrap();
+    let results = turn(
+        dir.path(),
+        vec![
+            preview(json!([{"path": "a.txt", "op": "delete"}])),
+            MockStep::tool(
+                "patch",
+                json!({"dry_run": false, "review_id": REVIEW_ID_PLACEHOLDER}),
+            ),
+            MockStep::text("Done."),
+        ],
+    )
+    .await;
+
+    assert!(results[0].contains("Review ID: "), "{}", results[0]);
+    assert!(refused_until_read(&results[1]), "{}", results[1]);
+    assert_eq!(fs::read_to_string(dir.path().join("a.txt")).unwrap(), FILE);
 }

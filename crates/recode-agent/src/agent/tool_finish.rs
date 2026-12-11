@@ -85,6 +85,7 @@ impl Agent {
             let mut seen = Vec::new();
             push_seen_paths_for_call(&call, &self.root, &mut seen);
             self.record_read_paths(seen);
+            self.record_preview(&call, &output);
         }
         Ok(Block::ToolResult {
             call_id: call.id,
@@ -340,6 +341,10 @@ impl Agent {
         }
     }
 
+    /// After a write, a file the model had read stays read, under its new hash, and a file that
+    /// is gone is forgotten. A write never makes an unread file read: an apply by a previewed
+    /// `review_id` changes a file the model saw only in part (`recode_tools` `patch::reads`).
+    /// A file the call created or wrote whole is recorded as read when the call finishes.
     pub(crate) fn refresh_post_write_paths(&self, writes: &[PathBuf]) {
         let updates: Vec<(PathBuf, Option<[u8; 32]>)> = writes
             .iter()
@@ -349,17 +354,19 @@ impl Agent {
                 (normal.lexical, hash)
             })
             .collect();
+        let mut known = Vec::new();
         if let Ok(mut read_guard) = self.read_files.lock() {
-            for (lexical, hash) in &updates {
-                if hash.is_some() {
-                    read_guard.insert(lexical.clone());
-                } else {
-                    read_guard.remove(lexical);
+            for (lexical, hash) in updates {
+                if hash.is_none() {
+                    read_guard.remove(&lexical);
+                    known.push((lexical, hash));
+                } else if read_guard.contains(&lexical) {
+                    known.push((lexical, hash));
                 }
             }
         }
         if let Ok(mut hash_guard) = self.read_file_hashes.lock() {
-            for (lexical, hash) in updates {
+            for (lexical, hash) in known {
                 match hash {
                     Some(digest) => {
                         hash_guard.insert(lexical, digest);
@@ -372,10 +379,27 @@ impl Agent {
         }
     }
 
+    /// Remember the `review_id` a successful patch preview handed out. It is not a read: only an
+    /// apply by that id, of the regions the preview matched, is spared one.
+    fn record_preview(&self, call: &ToolCall, output: &ToolOutput) {
+        let is_preview = call.name == "patch"
+            && call.input.get("dry_run").and_then(Value::as_bool) != Some(false);
+        let id = output.data.get("review_id").and_then(Value::as_str);
+        if let (true, Some(id)) = (is_preview, id)
+            && let Ok(mut previewed) = self.previewed_reviews.lock()
+        {
+            previewed.insert(id.to_owned());
+        }
+    }
+
     /// Every existing file this call would edit that the model has not read, in call order.
     /// When the read list cannot be checked, every such file counts as unread.
     fn unread_edit_paths(&self, prepared: &recode_tools::PreparedCall) -> Vec<PathBuf> {
-        let required = prepared.requires_prior_read_paths();
+        let required = prepared.requires_prior_read_paths(|id| {
+            self.previewed_reviews
+                .lock()
+                .is_ok_and(|previewed| previewed.contains(id))
+        });
         let Ok(guard) = self.read_files.lock() else {
             return required;
         };

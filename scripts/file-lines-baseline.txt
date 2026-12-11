@@ -78,7 +78,7 @@
 1409 crates/recode-store/tests/suite/review.rs
 1196 crates/recode-tools/src/command.rs
 1191 crates/recode-tools/src/files.rs
-3134 crates/recode-tools/src/files/patch.rs
+3127 crates/recode-tools/src/files/patch.rs
 851 crates/recode-tools/src/graph.rs
 853 crates/recode-tools/src/impact.rs
 1385 crates/recode-tools/src/sandbox.rs
