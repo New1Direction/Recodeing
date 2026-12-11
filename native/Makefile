@@ -2,6 +2,7 @@
 #   make test            every module
 #   make test-proc       one module (proc, jail, tape)
 #   make test SAN=address,undefined
+#   make test WERROR=1      warnings fail the build (CI sets it)
 
 CC ?= cc
 CFLAGS ?= -std=c11 -O2 -g -Wall -Wextra -Wno-deprecated-declarations
@@ -12,6 +13,9 @@ LDLIBS += -lutil -lpthread
 endif
 ifdef SAN
 CFLAGS += -fsanitize=$(SAN) -fno-omit-frame-pointer
+endif
+ifdef WERROR
+CFLAGS += -Werror
 endif
 
 BUILD := build

@@ -58,6 +58,14 @@ Last, `scripts/lint.sh` runs clippy again on the library and binary code of the 
 `crates/`, refusing `unwrap` and `expect` there; tests are not checked, and a build script, or a
 call that cannot fail, says so with `#[expect(clippy::expect_used, reason = "...")]`.
 
+The C native layer and the C++ engine have their own test programs, which the workflow's
+`native-tests` job runs with sanitizers and with warnings as errors:
+
+```sh
+make -C native test SAN=address,undefined WERROR=1
+make -C engine test SAN=address,undefined WERROR=1
+```
+
 `tests/e2e` drives the built binaries through pipes and a terminal against mock model servers on
 127.0.0.1, with a temporary home folder for each test. It needs Node and Python 3. The workflow's
 `e2e` job runs it as:

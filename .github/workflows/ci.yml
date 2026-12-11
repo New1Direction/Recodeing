@@ -154,6 +154,23 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: scripts/lint.sh
 
+  # The C native layer and the C++ engine run their own test programs, built with
+  # AddressSanitizer and UndefinedBehaviorSanitizer and with warnings as errors (AGENTS.md). Cargo
+  # compiles these sources too, but runs none of these tests and leaves some files out.
+  native-tests:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Native layer (C11)
+        run: make -C native test SAN=address,undefined WERROR=1
+      - name: Engine (C++20)
+        run: make -C engine test SAN=address,undefined WERROR=1
+
   # The network properties (crates/recode-llm/tests/it/net_properties.rs) again, with netem on the
   # loopback interface: the kernel delays, drops, reorders and duplicates packets under real TCP.
   # Linux only; see "Network properties" in docs/CONTRIBUTING.md.

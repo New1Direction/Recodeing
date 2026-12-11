@@ -2,6 +2,7 @@
 #   make test              every module
 #   make test-regex        one module (regex, glob, fuzzy, diff, html, search)
 #   make test SAN=address,undefined
+#   make test WERROR=1      warnings fail the build (CI sets it)
 
 CXX ?= c++
 CXXFLAGS ?= -std=c++20 -O2 -g -Wall -Wextra -fno-rtti
@@ -12,6 +13,9 @@ LDLIBS += -lpthread
 endif
 ifdef SAN
 CXXFLAGS += -fsanitize=$(SAN) -fno-omit-frame-pointer
+endif
+ifdef WERROR
+CXXFLAGS += -Werror
 endif
 
 BUILD := build
