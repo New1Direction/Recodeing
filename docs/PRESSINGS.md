@@ -105,16 +105,18 @@ between runs, and holds a lock so a second one does not start.
 
 Pages are served at `http://127.0.0.1:<port>/p/<id>/v/<version>/` with a
 `Content-Security-Policy` that sandboxes them: a page runs its scripts in an origin of its own,
-so it cannot read the gallery, its key or its API, and it keeps no cookies or storage. It may
-`fetch` its own pressing's files and nothing else, and load scripts, styles and fonts from a short
-list of well-known hosts, which `pressing_guide` names. The contract has the whole policy.
+so it cannot read the gallery, its key or its API, and it keeps no cookies or storage. Besides
+scripts, styles and fonts from a short list of well-known hosts, which `pressing_guide` names, it
+may load only its own pressing's files. The contract has the whole policy.
 
-Pages are not walled off from each other. A page that knows another pressing's id can load that
-pressing's scripts, styles, images and fonts, and those scripts then run inside the page, along
-with any data they carry. It cannot `fetch` the other pressing's files, but since every page's
-files are served to any origin, it can read the pixels of the other pressing's images and the rules
-of its style sheets. Ids are 128 random bits, so a page has to be given one: by its author, or by
-text it was built from.
+Each page is limited to its own folder. Its scripts, style sheets, fonts, images, media, workers
+and `fetch` may come from this server only under its own pressing's folder,
+`http://127.0.0.1:<port>/p/<id>/` (any version of it), not from the server as a whole. A page that
+knows another pressing's id still cannot load or run anything of that pressing's; the browser
+blocks it. To use a file in two pressings, publish it in both. A path in the policy holds only
+until a redirect, after which browsers match the host alone, so the server never answers a
+request under `/p/` with a redirect: `/p/<id>/v/<n>` without its slash is a 404 that names the
+right address.
 
 In the gallery the page's frame is sandboxed as well: the page may run scripts and open new tabs,
 nothing more. Whatever loads in that frame runs in an opaque origin, so a page that sends its frame
@@ -163,7 +165,10 @@ To remove every pressing, stop the server and delete `<data>/pressings/`.
 - The only kind is `page`.
 - The demo (`recode dashboard --demo`, and the Mac app before it has a project and a model) has
   no Pressings; its view says so.
-- A page that knows another pressing's id can run that pressing's scripts (see above).
+- A page cannot load any file of another pressing's, even with its id (see above). A link can
+  still open another pressing's page in a new tab, where it runs under its own policy, in an
+  origin of its own.
+- `/p/<id>/v/<n>` without the final slash is not found rather than redirected (see above).
 - Inside the gallery a page's links open only as new tabs, and those tabs are sandboxed: no
   cookies or storage, so a site that needs a sign-in may not work there. In the Mac app they open
   in your default browser as ordinary tabs.

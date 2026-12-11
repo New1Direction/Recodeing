@@ -49,6 +49,11 @@ This checks compilation; the stable-toolchain test run is separate.
 `cargo test` otherwise; nextest runs each test as its own process, so a test must not depend on
 another test having run first in the same process.
 
+One Rust test starts a headless Chrome: recode-press's
+`a_page_cannot_load_another_pressings_script_style_image_or_font`, which checks a page's policy in
+a real browser. It finds Chrome from `CHROME_BIN` or the usual install places and fails when there
+is none; `RECODE_TEST_NO_BROWSER=1` skips it and says so.
+
 `scripts/lint.sh` runs rustfmt and clippy, and first `scripts/file_lines.py`: no source file git
 tracks may pass 800 lines, and a file already past it, listed in `scripts/file-lines-baseline.txt`,
 may not grow. To add to one, move code out of it first. When a listed file shrinks, the check

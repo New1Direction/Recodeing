@@ -121,7 +121,8 @@ No result or error contains the gallery's token.
 ## Content URLs
 
 A version's files are served at `http://127.0.0.1:<port>/p/<id>/v/<version>/<path>`, and
-`index.html` at the folder itself. A version's files never change, so these responses are cached
+`index.html` at the folder itself. The folder's address ends in `/`: without it the answer is
+404, never a redirect (see below). A version's files never change, so these responses are cached
 for a year. They need no token: the id is 128 random bits.
 
 ## The page sandbox
@@ -130,10 +131,10 @@ Every file is served with this `Content-Security-Policy`:
 
 ```
 sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; default-src 'none';
-script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: <script hosts>;
-style-src 'self' 'unsafe-inline' <style hosts>; font-src 'self' data: <font hosts>;
-img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src <own files>;
-worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none';
+script-src <own files> 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: <script hosts>;
+style-src <own files> 'unsafe-inline' <style hosts>; font-src <own files> data: <font hosts>;
+img-src <own files> data: blob:; media-src <own files> data: blob:; connect-src <own files>;
+worker-src <own files> blob:; frame-src 'none'; object-src 'none'; base-uri 'none';
 form-action 'none'; frame-ancestors 'self' http://127.0.0.1:*
 ```
 
@@ -143,18 +144,18 @@ form-action 'none'; frame-ancestors 'self' http://127.0.0.1:*
 | Style hosts | `https://fonts.googleapis.com`, `https://cdnjs.cloudflare.com`, `https://cdn.jsdelivr.net/npm/`, `https://unpkg.com` |
 | Font hosts | `https://fonts.gstatic.com`, `https://cdnjs.cloudflare.com`, `https://cdn.jsdelivr.net/npm/`, `https://unpkg.com` |
 
-`<own files>` is the pressing's folder, `http://127.0.0.1:<port>/p/<id>/`: a page may `fetch`
-any version's files of its own pressing and nothing else. It is named rather than written
-`'self'` because WebKit matches `'self'` in `connect-src` against nothing for a sandboxed page.
+`<own files>` is the pressing's folder, `http://127.0.0.1:<port>/p/<id>/`. Everything a page
+loads from this server, in every directive, comes from there: any version's files of its own
+pressing and nothing else. It is named rather than written `'self'`: `'self'` would be the whole
+server, and WebKit matches `'self'` in `connect-src` against nothing for a sandboxed page.
+
+A path in a source holds only until a redirect: browsers match the URL a redirect leads to by its
+host alone. So the server never answers a request under `/p/` with a redirect.
 
 Without `allow-same-origin` the page has an opaque origin. It cannot read the gallery or its
-API, and it keeps no cookies or storage. It is not walled off from other pressings: `'self'` in
-`script-src`, `style-src`, `img-src`, `font-src`, `media-src` and `worker-src` is the whole server,
-so a page that knows another pressing's id can load that pressing's scripts, styles, images and
-fonts, and the scripts run inside the page. With `Access-Control-Allow-Origin: *` it can also
-read the other pressing's images and style sheets it loads with `crossorigin`. Only `fetch` is held
-to the page's own files. Its own files are served with
-`Access-Control-Allow-Origin: *`, so its `fetch` calls can read them.
+API, and it keeps no cookies or storage. It cannot load, run or read anything of another
+pressing's, even knowing its id. Its own files are served with `Access-Control-Allow-Origin: *`,
+so its `fetch` calls can read them.
 
 A gallery that shows a page in a frame gives the frame `sandbox="allow-scripts allow-popups"`
 and nothing more: never `allow-same-origin`, `allow-popups-to-escape-sandbox` or
