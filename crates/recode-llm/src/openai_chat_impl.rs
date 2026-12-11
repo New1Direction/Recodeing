@@ -15,6 +15,7 @@ use recode_core::{
 };
 use reqwest::header::{CONTENT_TYPE, HeaderMap};
 use serde_json::{Value, json};
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashSet};
 
 const MAX_RESPONSE: usize = 16 * 1024 * 1024;
@@ -480,8 +481,17 @@ enum ActiveBlock {
     Text { index: u32, text: String },
 }
 
+/// The block index after `next`, which it advances.
+fn next_index(next: &mut u32) -> Result<u32, LlmError> {
+    let index = *next;
+    *next = next
+        .checked_add(1)
+        .ok_or_else(|| invalid_reply("exceeded maximum block index"))?;
+    Ok(index)
+}
+
 struct PartialToolCall {
-    block_index: Option<u32>,
+    block_index: u32,
     id: String,
     name: String,
     args: ToolInputBuffer,
@@ -489,9 +499,9 @@ struct PartialToolCall {
 }
 
 impl PartialToolCall {
-    fn new() -> Self {
+    fn new(block_index: u32) -> Self {
         Self {
-            block_index: None,
+            block_index,
             id: String::new(),
             name: String::new(),
             args: ToolInputBuffer::new(),
@@ -581,7 +591,7 @@ impl OpenAiChatDecoder {
             }
             _ => {
                 self.close_active_block(out);
-                let index = self.alloc_index()?;
+                let index = next_index(&mut self.next_block_index)?;
                 self.active_block = Some(ActiveBlock::Thinking {
                     index,
                     text: delta.to_owned(),
@@ -608,7 +618,7 @@ impl OpenAiChatDecoder {
             }
             _ => {
                 self.close_active_block(out);
-                let index = self.alloc_index()?;
+                let index = next_index(&mut self.next_block_index)?;
                 self.active_block = Some(ActiveBlock::Text {
                     index,
                     text: delta.to_owned(),
@@ -621,15 +631,6 @@ impl OpenAiChatDecoder {
             delta: delta.to_owned(),
         });
         Ok(())
-    }
-
-    fn alloc_index(&mut self) -> Result<u32, LlmError> {
-        let index = self.next_block_index;
-        self.next_block_index = self
-            .next_block_index
-            .checked_add(1)
-            .ok_or_else(|| invalid_reply("exceeded maximum block index"))?;
-        Ok(index)
     }
 
     fn finish(&mut self, out: &mut Vec<StreamEvent>) -> Result<(), LlmError> {
@@ -652,10 +653,7 @@ impl OpenAiChatDecoder {
             if call.name.is_empty() {
                 return Err(invalid_reply("has a streamed tool call without a name"));
             }
-            let block_index = match call.block_index {
-                Some(idx) => idx,
-                None => self.alloc_index()?,
-            };
+            let block_index = call.block_index;
             if !call.started {
                 out.push(StreamEvent::ToolCallStart {
                     index: block_index,
@@ -830,13 +828,12 @@ impl FrameDecoder for OpenAiChatDecoder {
                     let tc_idx =
                         usize::try_from(tc.get("index").and_then(Value::as_u64).unwrap_or(0))
                             .map_err(|_| invalid_reply("has invalid tool call index"))?;
-                    if !self.tool_calls.contains_key(&tc_idx) {
-                        let block_index = self.alloc_index()?;
-                        let mut partial = PartialToolCall::new();
-                        partial.block_index = Some(block_index);
-                        self.tool_calls.insert(tc_idx, partial);
-                    }
-                    let partial = self.tool_calls.get_mut(&tc_idx).expect("just inserted");
+                    let partial = match self.tool_calls.entry(tc_idx) {
+                        Entry::Occupied(entry) => entry.into_mut(),
+                        Entry::Vacant(entry) => entry.insert(PartialToolCall::new(next_index(
+                            &mut self.next_block_index,
+                        )?)),
+                    };
                     if let Some(ty) = tc.get("type").and_then(Value::as_str)
                         && ty != "function"
                     {
@@ -857,7 +854,7 @@ impl FrameDecoder for OpenAiChatDecoder {
                         .and_then(Value::as_str)
                         .unwrap_or("");
                     if !partial.started && !partial.id.is_empty() && !partial.name.is_empty() {
-                        let idx = partial.block_index.expect("assigned");
+                        let idx = partial.block_index;
                         out.push(StreamEvent::ToolCallStart {
                             index: idx,
                             id: partial.id.clone(),
@@ -874,7 +871,7 @@ impl FrameDecoder for OpenAiChatDecoder {
                     if !arg_fragment.is_empty() {
                         partial.args.push(arg_fragment);
                         if partial.started {
-                            let idx = partial.block_index.expect("assigned");
+                            let idx = partial.block_index;
                             out.push(StreamEvent::ToolCallInput {
                                 index: idx,
                                 delta: arg_fragment.to_owned(),

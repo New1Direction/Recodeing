@@ -227,7 +227,7 @@ async fn health() -> Response {
 }
 
 fn gallery_file(name: &str) -> Response {
-    let (bytes, media_type): (&'static [u8], &str) = match name {
+    let (bytes, media_type): (&'static [u8], &'static str) = match name {
         "index.html" => (
             include_bytes!("../../gallery/index.html"),
             "text/html; charset=utf-8",
@@ -254,10 +254,7 @@ fn gallery_file(name: &str) -> Response {
     };
     let mut response = bytes.into_response();
     let headers = response.headers_mut();
-    headers.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_str(media_type).expect("a media type"),
-    );
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(media_type));
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(GALLERY_POLICY),

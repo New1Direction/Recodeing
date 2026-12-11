@@ -21,3 +21,7 @@ else
   cargo fmt --check "${fmt_packages[@]}"
 fi
 cargo clippy --locked --workspace --all-targets -- -D warnings
+# No unwrap or expect outside tests and build scripts (AGENTS.md). Only the library and binary
+# targets of the crates under crates/ are checked, so test code is left out; a build.rs, and a
+# rare call that cannot fail, says so with `#[expect(clippy::expect_used, reason = "...")]`.
+cargo clippy --locked "${fmt_packages[@]}" --lib --bins -- -D clippy::unwrap_used -D clippy::expect_used

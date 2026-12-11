@@ -38,7 +38,7 @@
 1073 crates/recode-llm/src/claude_agent/provider.rs
 1008 crates/recode-llm/src/http.rs
 1630 crates/recode-llm/src/mock.rs
-1071 crates/recode-llm/src/openai_chat_impl.rs
+1068 crates/recode-llm/src/openai_chat_impl.rs
 1190 crates/recode-llm/src/openai_responses_impl.rs
 1716 crates/recode-llm/src/routing.rs
 957 crates/recode-llm/src/sse.rs

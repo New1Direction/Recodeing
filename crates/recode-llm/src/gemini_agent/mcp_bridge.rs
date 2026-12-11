@@ -468,7 +468,10 @@ async fn read_chunked_body(stream: &mut TcpStream, initial: Vec<u8>) -> std::io:
     let mut pos = 0usize;
 
     loop {
-        while find_crlf(&raw[pos..]).is_none() {
+        let line_end = loop {
+            if let Some(offset) = find_crlf(&raw[pos..]) {
+                break pos + offset;
+            }
             let n = stream.read(&mut buf).await?;
             if n == 0 {
                 return Ok(decoded);
@@ -480,8 +483,7 @@ async fn read_chunked_body(stream: &mut TcpStream, initial: Vec<u8>) -> std::io:
                     "chunked body too large",
                 ));
             }
-        }
-        let line_end = pos + find_crlf(&raw[pos..]).unwrap();
+        };
         let size_line = String::from_utf8_lossy(&raw[pos..line_end]);
         let size_hex = size_line.split(';').next().unwrap_or("").trim();
         let chunk_size = usize::from_str_radix(size_hex, 16).unwrap_or(0);
@@ -538,4 +540,27 @@ async fn write_http_response(
         stream.write_all(body).await?;
     }
     stream.flush().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_chunked_body_split_inside_its_size_lines_decodes_whole() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let writer = tokio::spawn(async move {
+            let mut client = TcpStream::connect(addr).await.unwrap();
+            for piece in [&b"\r\nhello\r\n"[..], b"6", b"\r\n world\r\n0\r\n\r\n"] {
+                client.write_all(piece).await.unwrap();
+                client.flush().await.unwrap();
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        });
+        let (mut server, _) = listener.accept().await.unwrap();
+        let body = read_chunked_body(&mut server, b"5".to_vec()).await.unwrap();
+        writer.await.unwrap();
+        assert_eq!(body, b"hello world");
+    }
 }

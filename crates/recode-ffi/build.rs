@@ -3,6 +3,10 @@
 //! Every `.c` file under `native/src` and every `.cpp` file under `engine/src` is compiled; adding
 //! a file needs no change here. Set `RECODE_NATIVE_SANITIZE=address,undefined` to build both with
 //! sanitizers (the test binary then links the matching runtime).
+#![expect(
+    clippy::expect_used,
+    reason = "a build script that cannot find its own folders should stop the build (AGENTS.md)"
+)]
 
 use std::path::{Path, PathBuf};
 

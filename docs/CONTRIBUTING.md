@@ -54,6 +54,9 @@ tracks may pass 800 lines, and a file already past it, listed in `scripts/file-l
 may not grow. To add to one, move code out of it first. When a listed file shrinks, the check
 fails until `scripts/file_lines.py --update` lowers its number; `--update` never raises a number
 or adds a file, so raising one is a hand edit that shows in the diff.
+Last, `scripts/lint.sh` runs clippy again on the library and binary code of the crates under
+`crates/`, refusing `unwrap` and `expect` there; tests are not checked, and a build script, or a
+call that cannot fail, says so with `#[expect(clippy::expect_used, reason = "...")]`.
 
 `tests/e2e` drives the built binaries through pipes and a terminal against mock model servers on
 127.0.0.1, with a temporary home folder for each test. It needs Node and Python 3. The workflow's

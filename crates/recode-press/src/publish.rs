@@ -187,7 +187,7 @@ fn create(
     req: &PublishRequest,
     stored: FileSet,
 ) -> Result<Published, PressError> {
-    let id = PressingId::new();
+    let id = PressingId::new()?;
     let title = req.title.clone().unwrap_or_default().trim().to_owned();
     let now = now_ms();
     tx.execute(

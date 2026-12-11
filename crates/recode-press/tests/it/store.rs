@@ -68,7 +68,7 @@ fn a_foreign_database_is_refused() {
 
 #[test]
 fn ids_are_26_lowercase_base32_and_round_trip() {
-    let ids: Vec<PressingId> = (0..1000).map(|_| PressingId::new()).collect();
+    let ids: Vec<PressingId> = (0..1000).map(|_| PressingId::new().unwrap()).collect();
     let distinct: std::collections::HashSet<&str> = ids.iter().map(PressingId::as_str).collect();
     assert_eq!(distinct.len(), 1000);
     for id in &ids {
@@ -86,7 +86,7 @@ fn ids_are_26_lowercase_base32_and_round_trip() {
 
 #[test]
 fn parse_rejects_anything_else() {
-    let good = PressingId::new().to_string();
+    let good = PressingId::new().unwrap().to_string();
     for bad in [
         "",
         "../x",

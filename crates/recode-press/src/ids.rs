@@ -12,14 +12,12 @@ const LEN: usize = 26;
 pub struct PressingId(String);
 
 impl PressingId {
-    /// A fresh random id.
-    ///
-    /// # Panics
-    /// If the operating system has no randomness to give, which no supported system lacks.
-    pub fn new() -> PressingId {
+    /// A fresh random id. Fails only if the operating system has no randomness to give.
+    pub fn new() -> Result<PressingId, PressError> {
         let mut bytes = [0_u8; 16];
-        getrandom::fill(&mut bytes).expect("the system random source failed");
-        PressingId(encode(&bytes))
+        getrandom::fill(&mut bytes)
+            .map_err(|error| PressError::Io(std::io::Error::other(error)))?;
+        Ok(PressingId(encode(&bytes)))
     }
 
     /// An id as it appears in a URL or a tool call.
@@ -37,12 +35,6 @@ impl PressingId {
 
     pub fn as_str(&self) -> &str {
         &self.0
-    }
-}
-
-impl Default for PressingId {
-    fn default() -> Self {
-        PressingId::new()
     }
 }
 

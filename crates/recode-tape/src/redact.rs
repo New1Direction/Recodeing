@@ -112,6 +112,10 @@ struct Rule {
 // re-emitted (the regex crate has no look-behind).
 const B: &str = r"(^|[^A-Za-z0-9_])";
 
+#[expect(
+    clippy::expect_used,
+    reason = "fixed literal patterns; the frozen-vector test compiles every one"
+)]
 fn rules() -> &'static [Rule] {
     static RULES: OnceLock<Vec<Rule>> = OnceLock::new();
     RULES.get_or_init(|| {
@@ -184,6 +188,10 @@ fn rules() -> &'static [Rule] {
     })
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "fixed literal patterns; the frozen-vector test compiles every one"
+)]
 fn rule_set() -> &'static RegexSet {
     static SET: OnceLock<RegexSet> = OnceLock::new();
     SET.get_or_init(|| {
@@ -192,6 +200,10 @@ fn rule_set() -> &'static RegexSet {
     })
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "fixed literal patterns; the frozen-vector test compiles every one"
+)]
 fn marker_re() -> &'static Regex {
     static M: OnceLock<Regex> = OnceLock::new();
     // The marker expression is a fixed literal and is exercised by the frozen-vector test.

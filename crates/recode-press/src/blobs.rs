@@ -8,8 +8,12 @@ use std::path::{Path, PathBuf};
 
 /// Where the blob with this hash lives. `dir` is the pressings folder.
 pub fn path(dir: &Path, sha256: &str) -> PathBuf {
-    let prefix = sha256.get(..2).unwrap_or("00");
-    dir.join("blobs").join(prefix).join(sha256)
+    folder(dir, sha256).join(sha256)
+}
+
+/// The folder that holds the blob with this hash.
+fn folder(dir: &Path, sha256: &str) -> PathBuf {
+    dir.join("blobs").join(sha256.get(..2).unwrap_or("00"))
 }
 
 /// Store `bytes` and return their SHA-256 in hex. Writing the same bytes again only refreshes the
@@ -17,7 +21,8 @@ pub fn path(dir: &Path, sha256: &str) -> PathBuf {
 /// The file appears whole or not at all: it is written beside its final name and renamed.
 pub fn put(dir: &Path, bytes: &[u8]) -> Result<String, PressError> {
     let hash = hex::encode(Sha256::digest(bytes));
-    let target = path(dir, &hash);
+    let folder = folder(dir, &hash);
+    let target = folder.join(&hash);
     if target.exists() {
         // Mark it written now, so a purge running before the caller commits the version that
         // names it spares it (see `delete::BLOB_GRACE_MS`).
@@ -27,9 +32,8 @@ pub fn put(dir: &Path, bytes: &[u8]) -> Result<String, PressError> {
             .set_modified(std::time::SystemTime::now())?;
         return Ok(hash);
     }
-    let parent = target.parent().expect("a blob path has a parent");
-    std::fs::create_dir_all(parent)?;
-    let mut temp = tempfile_in(parent)?;
+    std::fs::create_dir_all(&folder)?;
+    let mut temp = tempfile_in(&folder)?;
     temp.1.write_all(bytes)?;
     temp.1.sync_all()?;
     std::fs::rename(&temp.0, &target)?;
