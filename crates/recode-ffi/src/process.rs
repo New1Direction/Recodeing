@@ -165,8 +165,8 @@ fn checked(status: i32, operation: &'static str) -> Result<(), NativeError> {
     if status == OK {
         return Ok(());
     }
-    // SAFETY: the C API returns the most recent error for this same thread.
     let os_error = if status == SYSTEM_ERROR {
+        // SAFETY: the C API returns the most recent error for this same thread.
         unsafe { rcn_last_errno() }
     } else {
         0
@@ -293,8 +293,8 @@ pub fn can_hide_reads() -> bool {
 /// Restricted names may be hidden by the filesystem. Unsupported hosts return an error.
 pub fn file_has_visible_xattrs(file: &File) -> Result<bool, NativeError> {
     let mut has_attributes = 0i32;
-    // SAFETY: the borrowed file keeps its descriptor open, and the output pointer is valid.
     checked(
+        // SAFETY: the borrowed file keeps its descriptor open, and the output pointer is valid.
         unsafe { rcn_file_has_xattrs(file.as_raw_fd(), &mut has_attributes) },
         "file attribute query",
     )?;
@@ -305,8 +305,8 @@ pub fn file_has_visible_xattrs(file: &File) -> Result<bool, NativeError> {
 /// Unsupported hosts return an error.
 pub fn file_has_acls(file: &File) -> Result<bool, NativeError> {
     let mut has_acls = 0i32;
-    // SAFETY: the borrowed file keeps its descriptor open, and the output pointer is valid.
     checked(
+        // SAFETY: the borrowed file keeps its descriptor open, and the output pointer is valid.
         unsafe { rcn_file_has_acls(file.as_raw_fd(), &mut has_acls) },
         "file ACL query",
     )?;
@@ -319,8 +319,8 @@ pub fn file_has_acls(file: &File) -> Result<bool, NativeError> {
 pub fn open_directory(path: &Path) -> Result<File, NativeError> {
     let path = c_string(path.as_os_str(), "directory path")?;
     let mut fd = -1;
-    // SAFETY: the C string and output pointer remain valid during this call.
     checked(
+        // SAFETY: the C string and output pointer remain valid during this call.
         unsafe { rcn_open_directory(path.as_ptr(), &mut fd) },
         "open directory",
     )?;
@@ -333,8 +333,8 @@ pub fn open_directory(path: &Path) -> Result<File, NativeError> {
 pub fn open_regular_beneath(root: &File, relative: &Path) -> Result<File, NativeError> {
     let path = c_string(relative.as_os_str(), "relative file path")?;
     let mut fd = -1;
-    // SAFETY: the root descriptor remains open and the C string and output pointer are valid.
     checked(
+        // SAFETY: the root descriptor remains open and the C string and output pointer are valid.
         unsafe { rcn_open_regular_beneath(root.as_raw_fd(), path.as_ptr(), &mut fd) },
         "open file beneath root",
     )?;
@@ -370,8 +370,8 @@ pub struct DirectoryEntry {
 pub fn open_child_directory(parent: &File, name: &OsStr) -> Result<File, NativeError> {
     let name = c_string(name, "child directory name")?;
     let mut fd = -1;
-    // SAFETY: parent stays open, and the C string and output pointer are valid for this call.
     checked(
+        // SAFETY: parent stays open, and the C string and output pointer are valid for this call.
         unsafe { rcn_open_child_directory(parent.as_raw_fd(), name.as_ptr(), &mut fd) },
         "open child directory",
     )?;
@@ -390,8 +390,8 @@ pub fn list_directory(
         len: 0,
         cap: 0,
     });
-    // SAFETY: directory remains open, and the zeroed buffer is writable and freed on return.
     checked(
+        // SAFETY: directory remains open, and the zeroed buffer is writable and freed on return.
         unsafe { rcn_list_directory(directory.as_raw_fd(), max_entries, max_bytes, &mut buf.0) },
         "list directory",
     )?;
@@ -411,8 +411,8 @@ pub fn list_directory_prefix(
         cap: 0,
     });
     let mut truncated = 0;
-    // SAFETY: directory remains open; both output pointers are writable and the buffer is freed.
     checked(
+        // SAFETY: directory remains open; both output pointers are writable and the buffer is freed.
         unsafe {
             rcn_list_directory_prefix(
                 directory.as_raw_fd(),
@@ -571,8 +571,8 @@ fn run_inner(
             termination_requested = true;
         }
         let mut event = PumpEvent::default();
-        // SAFETY: proc is live, chunk is writable, and only this thread pumps the handle.
         checked(
+            // SAFETY: proc is live, chunk is writable, and only this thread pumps the handle.
             unsafe {
                 rcn_proc_pump(
                     proc.0.as_ptr(),
@@ -590,8 +590,8 @@ fn run_inner(
         }
     }
     let mut info = ExitInfo::default();
-    // SAFETY: proc is live, the exit event was observed, and info is writable.
     checked(
+        // SAFETY: proc is live, the exit event was observed, and info is writable.
         unsafe { rcn_proc_exit_info(proc.0.as_ptr(), &mut info) },
         "exit status",
     )
@@ -617,8 +617,8 @@ fn retained(proc: &Process, stream: i32) -> Result<String, NativeError> {
         len: 0,
         cap: 0,
     });
-    // SAFETY: proc is live and buf is a zeroed output buffer owned by this function.
     checked(
+        // SAFETY: proc is live and buf is a zeroed output buffer owned by this function.
         unsafe { rcn_proc_retained(proc.0.as_ptr(), stream, &mut buf.0) },
         "capture",
     )?;
@@ -734,8 +734,8 @@ pub fn wrap_jail_with_policy(
         },
     };
     let mut raw = ptr::null_mut();
-    // SAFETY: all pointers refer to live NUL-terminated inputs and raw is a writable out-pointer.
     checked(
+        // SAFETY: all pointers refer to live NUL-terminated inputs and raw is a writable out-pointer.
         unsafe { rcn_jail_wrap(exe.as_ptr(), &opts, args_ptrs.as_ptr(), &mut raw) },
         "jail setup",
     )?;

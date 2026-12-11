@@ -105,6 +105,10 @@ similar = "3.2"
 [workspace.lints.rust]
 unsafe_code = "deny"
 
+# A crate that allows unsafe code anyway still says why each block is sound.
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
 # Redaction runs eleven regexes over each command's output and each file a patch touches. With
 # regex and memchr built unoptimized, a test that patches an 8 MB file took 17 s; optimized, under
 # 3 s. These crates rarely change, so the cost is one slower first build.

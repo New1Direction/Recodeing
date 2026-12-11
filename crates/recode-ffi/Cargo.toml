@@ -21,3 +21,8 @@ cc.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+# This crate holds the project's unsafe code, so it does not take the workspace lints, which deny
+# it. Every unsafe block says why it is sound, in a `// SAFETY:` comment directly above it.
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
