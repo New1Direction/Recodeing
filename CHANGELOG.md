@@ -2,7 +2,7 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
-## [Unreleased]
+## [1.6.0] - 2026-12-11
 
 ### Added
 - **Helpers can run in the background with `--delegate-background`.** With `--delegate-readonly` or `--delegate-edit` as well, the agent can pass `"background": true` to `delegate_investigation` or `delegate_edit`: the call returns at once and the agent keeps working while the helper runs on its own copy. Its report, the text the blocking call would have returned, is added to the conversation after the next batch of tool results or when the model ends its reply; if the model ends its reply first, Recodeing waits for the report and asks the model again, so no turn ends with a report undelivered. Cancelling, an error or the request limit stops running helpers, waits for their copies to be removed and saves a note naming each one. The terminal, the TUI and line out (a new `helper_report` line) show a report as they show a blocking helper's result. Refused under a spend ceiling; up to three helpers per turn, sharing the request limit; a helper never outlives its turn. Off by default and not measured yet. For that measurement, `eval/run_matrix.py --config-args NAME=ARGS` gives one arm extra flags, so two arms of the same binary can differ by one flag.

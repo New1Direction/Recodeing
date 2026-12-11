@@ -10,13 +10,16 @@ those six, `SHA256SUMS`, and `recode-provenance.sigstore.json`, the signed build
 1. As you work, write each change under `## [Unreleased]` at the top of `CHANGELOG.md`.
 2. Run `node scripts/version.cjs set 1.6.0`. It writes the version everywhere it appears, renames
    the Unreleased section to `## [1.6.0] - <today>`, and updates both `Cargo.lock` files.
-3. Commit (`chore: release v1.6.0`), push to main, and wait for combined-checks.
-4. Tag it: `git tag -a v1.6.0 -m "Recodeing v1.6.0" && git push origin v1.6.0`.
+3. Commit (`chore: release v1.6.0`) on a branch, open a pull request, and merge it once its
+   checks pass. Main takes changes only through pull requests: it requires the `eval-signatures`
+   check, which runs on pull requests, so a direct push to main is refused.
+4. Tag the merge on main: `git fetch origin && git tag -a v1.6.0 -m "Recodeing v1.6.0" origin/main`,
+   then `git push origin v1.6.0`.
 5. The Release workflow takes about 20 minutes, longer when GitHub is short of Mac runners. Until it finishes there is no new release, so
    `install.sh` keeps installing the previous one. The notes are the CHANGELOG section and the
    install lines; edit them on GitHub to say more.
 6. Copy the four `sha256` lines of `packaging/homebrew/recode.rb` from the release's `SHA256SUMS`,
-   and push.
+   and merge that in a pull request too.
 
 `node scripts/version.cjs` with no arguments lists its commands: `print`, `check`, `set` and
 `notes`. CI runs `check` on every push, so a version left behind in one file fails there, with
