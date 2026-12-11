@@ -95,10 +95,11 @@ ask, so with no chosen mode they stop before any model request.
 
 **Permission default limits:** A project's gate rules still apply: an `allow` rule in a cloned
 project's `.recode/settings.json` skips the question for that tool, even under the default. The
-booth still confines commands such a rule allows. On Linux the booth cannot keep a `.git` folder
-read-only when the project sits inside a temporary folder, so under the default booth every
-command there is refused until you pass `--booth off` or move the project. A run that cannot ask
-counts its refusals but cannot tell which ones you would have allowed.
+booth still confines commands such a rule allows. On Linux the booth cannot keep a project's
+`.git` folder read-only, so there `booth.protect_git_dir` is off by default and a run in a git
+repository says `.git is not protected` at the start. Setting it to `true` on Linux stops the run
+before anything runs. A run that cannot ask counts its refusals but cannot tell which ones you
+would have allowed.
 
 The first line on stderr says which mode and booth a run uses and where each came from: `flag`,
 `full-auto`, `your settings` or `default`. The order is: `--full-auto`, then `--gate` and

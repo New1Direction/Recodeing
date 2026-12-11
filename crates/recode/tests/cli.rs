@@ -4446,17 +4446,12 @@ fn execute_command_reports_changed_files_and_protects_git_dir_in_booth() {
     });
     fs::write(&script, serde_json::to_string(&mock).unwrap()).unwrap();
 
-    let booth_arg = if cfg!(target_os = "macos") {
-        "required"
-    } else {
-        "auto"
-    };
     let output = run(
         temp.path(),
         &project,
         &[
             "--booth",
-            booth_arg,
+            "required",
             "--mock",
             script.to_str().unwrap(),
             "--stream-json",
@@ -4476,12 +4471,12 @@ fn execute_command_reports_changed_files_and_protects_git_dir_in_booth() {
         fs::read_to_string(project.join("added.txt")).unwrap(),
         "added"
     );
-    if cfg!(target_os = "macos") {
-        assert!(
-            !project.join(".git/pwn").exists(),
-            "Seatbelt booth must block writes into .git/"
-        );
-    }
+    // Seatbelt keeps `.git` read-only; Landlock cannot, so on Linux the guard is off by default.
+    assert_eq!(
+        project.join(".git/pwn").exists(),
+        !cfg!(target_os = "macos"),
+        "only the macOS booth blocks writes into .git/"
+    );
 }
 
 /// A settings file with a spend ceiling of 500 micro-dollars, and a mock script whose input is free

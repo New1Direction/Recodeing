@@ -47,7 +47,9 @@ refuses the command if it cannot be applied (`booth_unavailable`). It never fall
 unconfined command. When the booth is on only by default, the refusal says that nothing ran
 outside the sandbox and names `--booth off`, and a run on a machine that cannot confine commands
 says so at the start. The sandbox restricts writes and network, and temporary locations remain
-writable. It restricts reads in one case: with `gate.deny_secret_reads`, which `--full-auto` and
+writable. On macOS it also keeps the project's `.git` folder read-only (`booth.protect_git_dir`).
+On Linux it cannot, so commands there can change `.git`, and a run in a git repository says so at
+the start. It restricts reads in one case: with `gate.deny_secret_reads`, which `--full-auto` and
 `--gate dev` turn on, the macOS sandbox keeps these credential stores unreadable to commands, and
 keeps them from being changed or moved: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.config/gcloud`, `~/.docker/config.json`, `~/.config/gh`, `~/.config/glab-cli`, `~/.git-credentials`, `~/.netrc`, `~/.pypirc`, `~/.cargo/credentials` and `credentials.toml`, `~/.gem/credentials`, `~/.dockercfg`, and Recodeing's saved keys and sign-ins (`secrets.json`, `chatgpt-auth.json`, `mcp-logins`). Where a link inside one of those stores leads elsewhere (a key file a dotfiles manager keeps in another folder), that place is hidden too, and so is a copy of the saved keys that an unfinished save left behind. A store you lift with `gate.unguarded_files`
 stays readable. Commands may still read `~/.gitconfig`, `~/.npmrc` and a project's `.env` and

@@ -24,6 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 mod acp;
+mod booth_git;
 mod compact_batch;
 mod compact_draft;
 mod compact_page;
@@ -601,18 +602,6 @@ enum BoothNetworkArg {
     Deny,
     Loopback,
     Allow,
-}
-
-fn default_protected_paths(root: &Path, protect_git_dir: bool) -> Vec<PathBuf> {
-    if !protect_git_dir {
-        return Vec::new();
-    }
-    let git_path = root.join(".git");
-    if git_path.exists() {
-        vec![git_path]
-    } else {
-        Vec::new()
-    }
 }
 
 /// The settings a run acts on: the person's trust in the project's settings file is checked
@@ -2442,7 +2431,7 @@ async fn run_cli() -> Result<()> {
                     agent.set_execution_options(ExecutionOptions {
                         booth: wt_booth,
                         launcher: launcher_clone,
-                        protected_paths: default_protected_paths(
+                        protected_paths: booth_git::protected_paths(
                             &wt_path,
                             settings_clone.booth.protect_git_dir,
                         ),
@@ -2946,10 +2935,12 @@ async fn run_cli() -> Result<()> {
         BoothArg::Auto => Booth::Auto,
         BoothArg::Required => Booth::Required,
     };
+    let booth_on = !matches!(effective_booth, BoothArg::Off);
+    booth_git::check(booth_on, &settings.booth, &cwd)?;
     agent.set_execution_options(ExecutionOptions {
         booth,
         launcher: Some(std::env::current_exe()?),
-        protected_paths: default_protected_paths(&cwd, settings.booth.protect_git_dir),
+        protected_paths: booth_git::protected_paths(&cwd, settings.booth.protect_git_dir),
         network: perms.network,
         writable_roots: booth_writable,
         // The agent sets these for each command from the gate (`deny_secret_reads`).
@@ -3058,6 +3049,7 @@ async fn run_cli() -> Result<()> {
     for notice in [
         perms.cannot_ask_notice(run_can_ask),
         perms.host_booth_notice(),
+        booth_git::notice(booth_on, &settings.booth, &cwd),
         mcp_notice,
     ]
     .into_iter()
