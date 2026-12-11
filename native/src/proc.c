@@ -45,6 +45,11 @@
 /* How long a write waits for room in a full pipe before reporting that nothing was written. */
 #define WRITE_WAIT_MS 20
 
+/* How long the timeout waits, once, when it falls due while output is waiting to be read. On macOS
+ * a child on a terminal is not announced as exited until its last output has been read, so a
+ * caller that comes back late would otherwise see a child that finished in time as still running. */
+#define LATE_OUTPUT_WAIT_MS 250u
+
 typedef struct pr_stream {
   int fd;        /* read end; -1 once closed */
   int ready_bit; /* PR_READY_OUT or PR_READY_ERR */
@@ -76,6 +81,7 @@ struct rcn_proc {
   bool term_sent;    /* a stop is under way: TERM went out and kill_deadline is set */
   bool kill_sent;
   bool timed_out;
+  bool timeout_waited; /* the timeout has used its one wait for output to be read */
   bool cancelled;
   bool status_known; /* false when the host's SIGCHLD handling took the status from us */
   int wait_status;
@@ -441,8 +447,14 @@ static bool timeout_applies(const rcn_proc *p) {
   return !p->reaped && !p->exit_announced && !p->term_sent && p->timeout_deadline != 0;
 }
 
-static void run_timers(rcn_proc *p, uint64_t now) {
+static void run_timers(rcn_proc *p, int ready, uint64_t now) {
   pthread_mutex_lock(&p->state_mu);
+  bool output_waiting = (ready & (PR_READY_OUT | PR_READY_ERR)) != 0;
+  if (timeout_applies(p) && now >= p->timeout_deadline && output_waiting && !p->timeout_waited) {
+    /* Read what is waiting and look for the exit once more before calling it a timeout. */
+    p->timeout_waited = true;
+    p->timeout_deadline = add_ms(now, LATE_OUTPUT_WAIT_MS);
+  }
   if (timeout_applies(p) && now >= p->timeout_deadline) {
     p->timed_out = true;
     begin_stop(p, now);
@@ -566,7 +578,7 @@ rcn_status rcn_proc_pump(rcn_proc *p, int32_t max_wait_ms, uint8_t *buf, size_t 
     /* The exit is collected before the timers run, so a child that finished in time is never
      * reported as timed out just because the caller came back late. */
     collect_exit(p, ready, now);
-    run_timers(p, now);
+    run_timers(p, ready, now);
     if (p->reaped && now >= p->drain_deadline) {
       end_drain(p, &p->out);
       end_drain(p, &p->err);

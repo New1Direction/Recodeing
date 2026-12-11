@@ -114,6 +114,10 @@ Run a shell command and return its output.
   refuses to run when the booth cannot be applied. `auto` runs unconfined in that case and the
   result says so in its first line.
 - Commands run in the foreground. Background jobs are not supported.
+- If `timeout_ms` runs out while the command's output is waiting to be read, the runner reads it
+  and waits up to 250 ms more, once, for the command to exit: on macOS a command on a terminal is
+  not seen to exit until its output is read. A command still running after that is timed out, so
+  a command that times out while printing is stopped up to 250 ms late.
 - Ctrl-C in a normal agent turn requests termination of the command's process group and waits for
   cleanup. Effects already made are not undone, and descendants that leave the group can survive.
 - The process runner retains up to 64 KiB per stream. If either stream was cut, or the process was

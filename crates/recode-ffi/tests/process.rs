@@ -40,6 +40,20 @@ fn process_timeout_stops_the_command() {
 }
 
 #[test]
+fn a_command_that_never_stops_printing_still_times_out() {
+    // At the deadline the pump may wait once for waiting output to be read (a child on a terminal
+    // is not announced as exited before that), but only once: endless output cannot hold it off.
+    let dir = tempfile::tempdir().unwrap();
+    let mut opts = options(dir.path(), "while :; do echo x; done");
+    opts.timeout_ms = 100;
+    let started = std::time::Instant::now();
+    let result = run(&opts).unwrap();
+    assert!(result.timed_out);
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_secs(5), "took {took:?}");
+}
+
+#[test]
 fn cancelling_a_started_process_stops_its_group_without_repeating_it() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
