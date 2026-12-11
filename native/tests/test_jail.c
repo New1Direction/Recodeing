@@ -165,9 +165,14 @@ static int helper_socketpair(void) {
 }
 
 /* Print the numbers of the descriptors above stderr that this process was started with. */
+/* The descriptors this process inherited: open and without FD_CLOEXEC. One with FD_CLOEXEC was
+ * opened by this process itself, since exec closes every descriptor that has the flag. On the
+ * GitHub macOS runner each process opens such a socket at startup, but not inside Seatbelt, so
+ * counting it would make a confined run look different for a reason that is not the launcher's. */
 static int helper_fds(void) {
   for (int fd = 3; fd < 256; fd++) {
-    if (fcntl(fd, F_GETFD) != -1) printf("%d ", fd);
+    int flags = fcntl(fd, F_GETFD);
+    if (flags != -1 && (flags & FD_CLOEXEC) == 0) printf("%d ", fd);
   }
   printf("\n");
   return WORKED;
@@ -415,6 +420,7 @@ static void run(const char *cwd, const char *const *argv, outcome *out) {
   if (pid == 0) {
     int null_fd = open("/dev/null", O_RDONLY);
     if (null_fd >= 0) dup2(null_fd, 0);
+    if (null_fd > 2) close(null_fd); /* otherwise every command inherits a spare /dev/null */
     dup2(fds[1], 1);
     dup2(fds[1], 2);
     close(fds[0]);
