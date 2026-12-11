@@ -133,9 +133,6 @@ test("every command in the README's table of app slash commands is one the app k
 const WITHOUT_LIMITS = new Map([
   ["NAMES.md", "the map of names and their status; each feature's doc states its limits"],
   ["EXPLAINED.md", "the overview of the ideas; each feature's doc states its limits"],
-  ["MEMORY_AND_VAULT.md", "unfinished: a feature doc with no Limits yet"],
-  ["SANDBOX.md", "unfinished: a feature doc with no Limits yet"],
-  ["THEMES_AND_MODS.md", "unfinished: a feature doc with no Limits yet"],
 ]);
 
 /** Whether a doc has a heading naming Limits, or a paragraph that starts `Limits:`. */

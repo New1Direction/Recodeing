@@ -1,9 +1,10 @@
 /*
  * The booth on Linux: Landlock confines writes, a seccomp-BPF filter turns the network off.
  *
- * NOT VERIFIED. This file was written against the kernel's documented interfaces
- * (Documentation/userspace-api/landlock.rst, include/uapi/linux/landlock.h, seccomp(2)) on a macOS
- * machine. It has never been compiled or run.
+ * Written against the kernel's documented interfaces (Documentation/userspace-api/landlock.rst,
+ * include/uapi/linux/landlock.h, seccomp(2)). CI runs it on ubuntu-24.04: native/tests/test_jail.c
+ * in native-tests, and real confined commands in crates/recode/tests/booth_settings.rs and
+ * safe_default.rs. Kernels older than that runner's, and CPUs other than x86_64, are not tested.
  *
  * What Linux can and cannot do here:
  *   - Landlock only grants. It cannot take a path back out of a directory it has made writable,
