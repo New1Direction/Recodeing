@@ -1266,7 +1266,11 @@ setup commands wait for trust, and `notices` for project presets that were skipp
 whose id is taken by a built-in preset or one of yours, or one that links outside the project
 (`sandbox_outside_project`). Starting a held-back preset returns a
 `notice`. The terminal UI prints the same notice when it starts such a preset. `vm_exec` never
-runs a project preset's setup commands and says so in its result.
+runs a project preset's setup commands and says so in its result. A `vm_exec` call with
+`network: true` follows the run's network rule for commands: it is refused
+(`vm_network_refused`) unless commands may use the network, which they may with `--booth off` or
+with `--booth-network allow` (or `booth.network: allow` in your settings). The sandbox engine,
+`unkernel`, is installed at a pinned version, with npm told to run none of its install scripts.
 
 **Limits:** A trusted script runs with your permissions, outside the gate and the booth; trust
 does not cover what it runs or reads. `$0` is the private copy's path, so a script that looks

@@ -77,11 +77,11 @@
 1057 crates/recode-store/tests/suite/reel.rs
 1409 crates/recode-store/tests/suite/review.rs
 1196 crates/recode-tools/src/command.rs
-1191 crates/recode-tools/src/files.rs
+1186 crates/recode-tools/src/files.rs
 3127 crates/recode-tools/src/files/patch.rs
 851 crates/recode-tools/src/graph.rs
 853 crates/recode-tools/src/impact.rs
-1385 crates/recode-tools/src/sandbox.rs
+1343 crates/recode-tools/src/sandbox.rs
 1073 crates/recode-tools/src/vm.rs
 1917 crates/recode-tools/tests/file_tools.rs
 1509 crates/recode-tools/tests/patch_files.rs
