@@ -1130,20 +1130,34 @@ static void *chatter_run(void *arg) {
   return NULL;
 }
 
+/* On a terminal, echo goes off before the first line is sent. The terminal's echo is not the
+ * library's to deliver, and it is not dependable: Linux interleaves it with cat's output at any
+ * byte (CI once read "liline 0292\r\nne 0299"), and macOS drops it when the output queue is full
+ * (59 of 600 runs on a Mac lost 1 to 54 echoed bytes). With echo off, what cat prints must arrive
+ * whole and in order, as it must through a pipe. */
 static void chatter_while_pumping(bool use_pty) {
-  const char *argv[] = {"cat", NULL};
+  const char *pipe_argv[] = {"cat", NULL};
+  const char *pty_argv[] = {"/bin/sh", "-c", "stty -echo && echo ready && exec cat", NULL};
   rcn_spawn_opts opts;
-  opts_init(&opts, argv);
+  opts_init(&opts, use_pty ? pty_argv : pipe_argv);
   opts.stdin_mode = RCN_STDIN_PIPE;
   opts.use_pty = use_pty;
   rcn_proc *p = NULL;
   CHECK_EQ_INT(rcn_proc_spawn(&opts, &p), RCN_OK);
   if (p == NULL) return;
+  result r;
+  memset(&r, 0, sizeof r);
+  const char *ready = use_pty ? "ready\r\n" : "";
+  bool is_ready = !use_pty || pump_until_seen(p, &r, ready); /* echo is off from here on */
+  CHECK(is_ready);
+  if (!is_ready) {
+    rcn_proc_free(p);
+    result_free(&r);
+    return;
+  }
   chatter c = {.proc = p, .resize = use_pty, .failed = false};
   pthread_t thread;
   CHECK(pthread_create(&thread, NULL, chatter_run, &c) == 0);
-  result r;
-  memset(&r, 0, sizeof r);
   while (!r.exited) {
     if (pump_once(p, &r, -1, 4096) < 0) break;
   }
@@ -1153,34 +1167,14 @@ static void chatter_while_pumping(bool use_pty) {
   collect(p, &r);
   CHECK_EQ_INT(r.info.exited, 1);
   CHECK_EQ_INT(r.info.exit_code, 0);
-  if (!use_pty) {
-    CHECK_EQ_INT(r.out.len, CHATTER_LINES * 10);
-    CHECK(r.out.len >= 10 && memcmp(r.out.ptr + r.out.len - 10, "line 0299\n", 10) == 0);
-  } else {
-    /* The terminal echoes each line as it is typed and cat prints it again when it reads it. The two
-     * are not in step, and on Linux they interleave at any byte: CI once read
-     * "liline 0292\r\nne 0299", the echo of line 299 cut by cat's copy of line 292. So check what
-     * arrived, not where: every byte of the lines, twice over. */
-    size_t want[256] = {0}, got[256] = {0};
-    size_t want_len = 0;
-    for (int i = 0; i < CHATTER_LINES; i++) {
-      char line[32];
-      int len = snprintf(line, sizeof line, "line %04d\r\n", i);
-      for (int k = 0; k < len; k++) want[(unsigned char)line[k]] += 2;
-      want_len += 2 * (size_t)len;
-    }
-    /* The terminal may also echo the two end-of-file characters close_stdin sends: macOS shows
-     * each as "^D" and two backspaces, Linux shows nothing. */
-    static const char eof_echo[] = "^D\b\b";
-    size_t eof_len = sizeof eof_echo - 1;
-    size_t eofs = r.out.len > want_len ? (r.out.len - want_len) / eof_len : 0;
-    CHECK(eofs <= 2 && r.out.len == want_len + eofs * eof_len);
-    for (size_t e = 0; e < eofs; e++) {
-      for (size_t k = 0; k < eof_len; k++) want[(unsigned char)eof_echo[k]]++;
-    }
-    for (size_t k = 0; k < r.out.len; k++) got[(unsigned char)r.out.ptr[k]]++;
-    CHECK(memcmp(got, want, sizeof want) == 0);
+  /* The terminal turns each "\n" cat prints into "\r\n". */
+  char expected[16 + CHATTER_LINES * 16];
+  size_t len = (size_t)snprintf(expected, sizeof expected, "%s", ready);
+  for (int i = 0; i < CHATTER_LINES; i++) {
+    len += (size_t)snprintf(expected + len, sizeof expected - len, "line %04d%s", i, use_pty ? "\r\n" : "\n");
   }
+  CHECK_EQ_INT(r.out.len, len);
+  CHECK(r.out.len == len && memcmp(r.out.ptr, expected, len) == 0);
   rcn_proc_free(p);
   result_free(&r);
 }

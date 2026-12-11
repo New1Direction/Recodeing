@@ -113,7 +113,7 @@
 975 examples/live_console.py
 1005 examples/test_live_console.py
 1527 native/tests/test_jail.c
-1870 native/tests/test_proc.c
+1864 native/tests/test_proc.c
 1956 native/tests/test_tape.c
 4832 orbd/src/coder.rs
 1134 orbd/src/engine.rs
