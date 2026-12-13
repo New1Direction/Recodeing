@@ -1,6 +1,6 @@
 "use strict";
-// Pressings Proof Card, Climb Race Comparison, Retina PNG Clipboard Export,
-// Virtualized Inline Diff Viewer, and One-Button Commit -> Push -> Open PR Finish Line.
+// Pressings Proof Card, Inspector Header, Embedded Diff + Retina PNG Preview,
+// Climb Race Comparison, Virtualized Diff/Stream Viewer, and One-Button Finish Line.
 
 (function (root, factory) {
   const api = factory();
@@ -29,6 +29,67 @@
     return `$${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
   }
 
+  function renderInspectorHtml(run, activeTab, transcriptCount) {
+    const drawer = window.RecodeWalkAwayDrawer;
+    const fuse = run.fuse || {};
+    const pct = drawer.spendPct(fuse);
+    const tripped = run.state === "FUSE_BLOWN" || fuse.tripped;
+    const alertEgress = (run.egress_blocked || 0) > 0 || (run.gate_blocked || 0) > 0;
+    const diffLabel = run.proof_card ? ` (+${run.proof_card.diff_added} / -${run.proof_card.diff_removed})` : "";
+    return `
+      <header class="wa-inspector-head">
+        <div>
+          <div class="wa-row">
+            <button type="button" class="wa-btn ghost sm" id="wa-back-fleet">← Fleet</button>
+            <span class="wa-status ${esc(run.state)}" data-role="insp-state">${esc(run.state.replace("_", " "))}</span>
+            <span class="wa-muted wa-mono">${esc(run.provider)}/${esc(run.model)}</span>
+          </div>
+          <h2 class="wa-inspector-title">${esc(run.title)}</h2>
+          <div class="wa-muted wa-mono">${esc(run.branch)}</div>
+        </div>
+        <div class="wa-row">
+          <button type="button" class="wa-egress-pill ${alertEgress ? "alert" : ""}" id="wa-open-audit" data-role="insp-egress">
+            ${esc(drawer.formatEgressPill(run))}
+          </button>
+          <button type="button" class="wa-btn danger-ghost sm" id="wa-archive-run">Archive &amp; Prune</button>
+        </div>
+      </header>
+
+      <div class="wa-fuse-hero ${tripped ? "tripped" : ""}" data-role="insp-fuse-hero">
+        <span class="wa-fuse-num" data-role="insp-fuse-text">${esc(drawer.formatFuseHeader(fuse))}</span>
+        <progress class="wa-fuse-progress" data-role="insp-fuse-bar" max="100" value="${pct}" aria-label="Spend cap utilization"></progress>
+        <span data-role="insp-fuse-spark">${drawer.renderSparklineSvg(fuse.spend_ticks_micro_usd, fuse.cap_micro_usd, tripped)}</span>
+      </div>
+
+      ${
+        tripped
+          ? `<div class="wa-fuse-alert" role="alert">
+              <div>
+                <h3>SPEND FUSE TRIPPED — CLEAN KERNEL HALT</h3>
+                <p>Stopped at <strong>${esc(formatMicroUsd(fuse.spent_micro_usd))}</strong> / ${esc(formatMicroUsd(fuse.cap_micro_usd))} · Last tool: <span class="wa-mono">${esc(run.last_tool_call || "none")}</span> · Checkpoint persisted.</p>
+              </div>
+              <div class="wa-row">
+                <button type="button" class="wa-btn warn sm" data-bump-usd="2">+$2 &amp; Resume</button>
+                <button type="button" class="wa-btn warn sm" data-bump-usd="5">+$5 &amp; Resume</button>
+                <input class="wa-input wa-input-cap" id="wa-custom-bump" type="number" step="0.05" min="0.05" placeholder="New $" />
+                <button type="button" class="wa-btn primary sm" id="wa-custom-bump-btn">Resume</button>
+              </div>
+            </div>`
+          : ""
+      }
+
+      <div class="wa-tabs">
+        <div class="wa-tab-list">
+          <button type="button" class="wa-tab-btn ${activeTab === "proof" ? "active" : ""}" data-tab="proof">Proof Card</button>
+          <button type="button" class="wa-tab-btn ${activeTab === "diff" ? "active" : ""}" data-tab="diff">Inline Diff${esc(diffLabel)}</button>
+          <button type="button" class="wa-tab-btn ${activeTab === "logs" ? "active" : ""}" data-tab="logs">Live Stream (${transcriptCount})</button>
+        </div>
+      </div>
+
+      <div id="wa-tab-body"></div>
+    `;
+  }
+
   async function arrayBufferToBase64(buf) {
     const bytes = new Uint8Array(buf);
     let binary = "";
@@ -39,10 +100,8 @@
     return btoa(binary);
   }
 
-  /** Fetch secret-scrubbed retina PNG and copy to macOS native pasteboard (or Web Clipboard / download). */
-  async function copyProofCardPng(runId, authHeaders, saveToDisk, statusEl) {
+  async function copyProofCardPng(runId, authHeaders, saveToDisk, notify) {
     try {
-      if (statusEl) statusEl.textContent = "Rendering secret-scrubbed PNG…";
       const resp = await fetch(`/api/walkaway/runs/${encodeURIComponent(runId)}/proof-card.png`, {
         headers: authHeaders,
       });
@@ -50,7 +109,6 @@
       const buf = await resp.arrayBuffer();
       const filename = `recode-proof-${runId}.png`;
 
-      // Prefer native macOS WKWebView pasteboard/save bridge when running inside Field.
       const handlers = window.webkit && window.webkit.messageHandlers;
       const nativeBridge = handlers && (handlers.recodeWindow || handlers.recodeShell);
       if (nativeBridge && typeof nativeBridge.postMessage === "function") {
@@ -60,18 +118,14 @@
           base64,
           filename,
         });
-        if (statusEl) {
-          statusEl.textContent = saveToDisk
-            ? `Saved ${filename}`
-            : "Copied retina Proof Card PNG to macOS clipboard";
-        }
+        if (notify) notify(saveToDisk ? `Saved ${filename}` : "Copied retina Proof Card PNG to clipboard");
         return true;
       }
 
       const blob = new Blob([buf], { type: "image/png" });
       if (!saveToDisk && navigator.clipboard && window.ClipboardItem) {
         await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-        if (statusEl) statusEl.textContent = "Copied retina Proof Card PNG to clipboard";
+        if (notify) notify("Copied 1200×675 Proof Card PNG to clipboard");
         return true;
       }
 
@@ -83,10 +137,10 @@
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 4000);
-      if (statusEl) statusEl.textContent = `Downloaded ${filename}`;
+      if (notify) notify(`Downloaded ${filename}`);
       return true;
     } catch (err) {
-      if (statusEl) statusEl.textContent = `Export failed: ${err.message || err}`;
+      if (notify) notify(`Export failed: ${err.message || err}`);
       return false;
     }
   }
@@ -94,59 +148,107 @@
   function renderProofCardPanel(container, run, authHeaders, callbacks) {
     const card = run && run.proof_card;
     if (!card) {
-      container.innerHTML = `<div class="wa-muted">Proof Card will auto-assemble in Pressings when this run finishes or trips its spend fuse.</div>`;
+      container.innerHTML = `<div class="wa-empty">
+        <strong>Proof Card Pending</strong>
+        <span>Auto-assembles in Pressings once this worktree finishes or trips its spend fuse.</span>
+      </div>`;
       return;
     }
 
     const spend = `${formatMicroUsd(card.spent_micro_usd)} / ${formatMicroUsd(card.cap_micro_usd)}`;
-    const egress = `${card.egress_allowed} allowed · ${card.egress_blocked} blocked`;
-    const tests = `${card.tests_status} (${card.tests_passed} pass / ${card.tests_failed} fail)`;
+    const egress = `${card.egress_allowed} ok · ${card.egress_blocked} blocked`;
+    const tests = `${card.tests_passed} pass · ${card.tests_failed} fail`;
     const raceHtml = card.race ? renderRaceComparison(card.race) : "";
+    const diffLines = (card.diff_excerpt || "").split("\n").filter(Boolean).slice(0, 14);
+    const diffHtml = diffLines.length
+      ? diffLines
+          .map((line) => {
+            const cls =
+              line.startsWith("+") && !line.startsWith("+++")
+                ? "diff-add"
+                : line.startsWith("-") && !line.startsWith("---")
+                ? "diff-del"
+                : line.startsWith("@@")
+                ? "diff-hunk"
+                : "";
+            return `<div class="wa-diff-line ${cls}">${esc(line)}</div>`;
+          })
+          .join("")
+      : `<div class="wa-muted">No diff excerpt recorded.</div>`;
 
     container.innerHTML = `
-      <div class="wa-proof-card">
-        <div class="wa-header-top">
+      <div class="wa-proof-surface">
+        <div class="wa-card-top">
           <div>
-            <div class="wa-label wa-label-accent">Pressings Verified Proof Card</div>
-            <strong class="wa-heading-md">${esc(card.title)}</strong>
-            <div class="wa-muted">Branch <code>${esc(card.branch)}</code> · ${esc(card.provider)}/${esc(card.model)}${card.pressing_id ? ` · Pressing <code>${esc(card.pressing_id)}</code>` : ""}</div>
+            <div class="wa-section-label">Verified Pressings Receipt${card.pressing_id ? ` · ${esc(card.pressing_id)}` : ""}</div>
+            <div class="wa-muted">${(card.changed_files || []).length} changed file(s) · +${card.diff_added} / -${card.diff_removed} lines · secret-scrubbed</div>
           </div>
           <div class="wa-row">
-            <button type="button" class="wa-btn primary" data-action="copy-png">Copy Proof Card</button>
-            <button type="button" class="wa-btn" data-action="save-png">Save PNG</button>
+            <button type="button" class="wa-btn sm" data-action="preview-png">Preview PNG</button>
+            <button type="button" class="wa-btn mint sm" data-action="copy-png">Copy Proof Card</button>
+            <button type="button" class="wa-btn sm" data-action="save-png">Save PNG</button>
           </div>
         </div>
-        <div class="wa-muted" data-role="copy-status"></div>
-        <div class="wa-receipt-strip">
-          <div class="wa-receipt-tile"><small>Spend (Kernel Cap)</small><strong>${esc(spend)}</strong></div>
-          <div class="wa-receipt-tile"><small>Duration</small><strong>${esc(formatDuration(card.duration_ms))}</strong></div>
-          <div class="wa-receipt-tile"><small>Tests</small><strong>${esc(tests)}</strong></div>
-          <div class="wa-receipt-tile"><small>Egress (orbd)</small><strong>${esc(egress)}</strong></div>
+
+        <div class="wa-receipt-grid">
+          <div class="wa-metric"><span class="wa-metric-k">Spend</span><span class="wa-metric-v">${esc(spend)}</span></div>
+          <div class="wa-metric"><span class="wa-metric-k">Duration</span><span class="wa-metric-v">${esc(formatDuration(card.duration_ms))}</span></div>
+          <div class="wa-metric"><span class="wa-metric-k">Tests</span><span class="wa-metric-v">${esc(tests)}</span></div>
+          <div class="wa-metric"><span class="wa-metric-k">Egress (orbd)</span><span class="wa-metric-v">${esc(egress)}</span></div>
         </div>
+
+        <div class="wa-png-preview-wrap" data-role="png-preview" hidden></div>
+
         ${raceHtml}
+
         <div>
-          <div class="wa-label wa-label-spaced">Changed Files (${(card.changed_files || []).length}) · +${card.diff_added} / -${card.diff_removed}</div>
-          <div class="wa-pills">
-            ${(card.changed_files || []).map((f) => `<span class="wa-chip"><code>${esc(f)}</code></span>`).join("") || `<span class="wa-muted">No files modified</span>`}
-          </div>
+          <div class="wa-section-label">Worktree Changes · ${(card.changed_files || []).map((f) => esc(f)).join(", ") || "none"}</div>
+          <div class="wa-diff-preview">${diffHtml}</div>
         </div>
-        <div class="wa-finish-section">
-          <div class="wa-label wa-label-spaced">One-Button Finish Line</div>
+
+        <div class="wa-finish-bar">
           <div class="wa-row">
             <button type="button" class="wa-btn primary" data-finish="pr">Commit → Push → Open PR</button>
             <button type="button" class="wa-btn" data-finish="local">Commit Locally</button>
-            <button type="button" class="wa-btn" data-finish="dry">Dry-Run Receipt</button>
+            <button type="button" class="wa-btn ghost" data-finish="dry">Preview Receipt</button>
           </div>
-          <pre class="wa-muted wa-finish-status" data-role="finish-status"></pre>
+          <span class="wa-muted">Isolated branch <span class="wa-mono">${esc(card.branch)}</span></span>
         </div>
+        <pre class="wa-finish-log" data-role="finish-status"></pre>
       </div>
     `;
 
-    const statusEl = container.querySelector('[data-role="copy-status"]');
-    const copyBtn = container.querySelector('[data-action="copy-png"]');
-    if (copyBtn) copyBtn.addEventListener("click", () => copyProofCardPng(run.id, authHeaders, false, statusEl));
-    const saveBtn = container.querySelector('[data-action="save-png"]');
-    if (saveBtn) saveBtn.addEventListener("click", () => copyProofCardPng(run.id, authHeaders, true, statusEl));
+    container.querySelector('[data-action="copy-png"]').addEventListener("click", () => {
+      copyProofCardPng(run.id, authHeaders, false, callbacks.onToast);
+    });
+    container.querySelector('[data-action="save-png"]').addEventListener("click", () => {
+      copyProofCardPng(run.id, authHeaders, true, callbacks.onToast);
+    });
+    container.querySelector('[data-action="preview-png"]').addEventListener("click", async (ev) => {
+      const btn = ev.currentTarget;
+      const wrap = container.querySelector('[data-role="png-preview"]');
+      if (!wrap.hidden) {
+        wrap.hidden = true;
+        btn.textContent = "Preview PNG";
+        return;
+      }
+      btn.textContent = "Loading…";
+      try {
+        const resp = await fetch(`/api/walkaway/runs/${encodeURIComponent(run.id)}/proof-card.png`, {
+          headers: authHeaders,
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const buf = await resp.arrayBuffer();
+        const b64 = await arrayBufferToBase64(buf);
+        wrap.innerHTML = `<img class="wa-png-preview-img" alt="Shareable 1200x675 Proof Card PNG" />`;
+        wrap.querySelector("img").src = `data:image/png;base64,${b64}`;
+        wrap.hidden = false;
+        btn.textContent = "Hide PNG";
+      } catch (err) {
+        btn.textContent = "Preview PNG";
+        if (callbacks.onToast) callbacks.onToast(`Preview failed: ${err.message || err}`);
+      }
+    });
 
     container.querySelectorAll("[data-pick-winner]").forEach((btn) => {
       btn.addEventListener("click", () => callbacks.onPickWinner(btn.getAttribute("data-pick-winner")));
@@ -156,16 +258,14 @@
     container.querySelectorAll("[data-finish]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const mode = btn.getAttribute("data-finish");
-        if (finishEl) finishEl.textContent = "Running finish line…";
+        finishEl.textContent = "Running finish line…";
         const res = await callbacks.onFinish(run.id, {
           dry_run: mode === "dry",
           local_commit_only: mode === "local",
         });
-        if (finishEl) {
-          finishEl.textContent = res.error
-            ? `Error: ${res.error}`
-            : `${res.status_message}${res.pr_url ? `\nPR: ${res.pr_url}` : ""}`;
-        }
+        finishEl.textContent = res.error
+          ? `Error: ${res.error}`
+          : `${res.status_message}${res.commit_sha ? ` (${res.commit_sha})` : ""}${res.pr_url ? `\nPR: ${res.pr_url}` : ""}`;
       });
     });
   }
@@ -176,22 +276,33 @@
         ? `${race.cost_delta_micro_usd < 0 ? "-" : "+"}${formatMicroUsd(Math.abs(race.cost_delta_micro_usd))}`
         : "n/a";
     const latDelta =
-      typeof race.latency_delta_ms === "number" ? `${race.latency_delta_ms >= 0 ? "+" : ""}${race.latency_delta_ms}ms` : "n/a";
+      typeof race.latency_delta_ms === "number"
+        ? `${race.latency_delta_ms >= 0 ? "+" : ""}${race.latency_delta_ms}ms`
+        : "n/a";
     return `
       <div>
-        <div class="wa-label wa-label-accent">Climb Race Comparison · Cost Δ ${esc(costDelta)} · Latency Δ ${esc(latDelta)}</div>
+        <div class="wa-section-label">Climb Race Comparison · Cost Δ ${esc(costDelta)} · Latency Δ ${esc(latDelta)}</div>
         <div class="wa-race-grid">
           ${(race.arms || [])
             .map((arm) => {
-              const score = typeof arm.climb_score === "number" ? `${arm.climb_score.toFixed(1)}/100` : "pending";
+              const score = typeof arm.climb_score === "number" ? `${arm.climb_score.toFixed(1)}` : "–";
+              const btnLabel = arm.winner ? "Keep Winner & Prune Loser" : "Pick This Arm Instead";
+              const btnClass = arm.winner ? "wa-btn mint sm" : "wa-btn sm";
               return `<div class="wa-race-arm ${arm.winner ? "winner" : ""}">
-                <div class="wa-run-item-top">
-                  <strong>${esc(arm.provider)}/${esc(arm.model)}</strong>
-                  <span class="wa-state-tag ${arm.winner ? "COMPLETED" : "RUNNING"}">${arm.winner ? "WINNER" : score}</span>
+                <div class="wa-card-top">
+                  <div>
+                    <strong>${esc(arm.provider)} / ${esc(arm.model)}</strong>
+                    <div class="wa-muted">${esc(formatMicroUsd(arm.spent_micro_usd))} · ${esc(formatDuration(arm.duration_ms))} · +${arm.diff_added}/-${arm.diff_removed}</div>
+                  </div>
+                  <div class="wa-row">
+                    <span class="wa-score-big">${esc(score)}</span>
+                    ${arm.winner ? `<span class="wa-status COMPLETED">Winner</span>` : ""}
+                  </div>
                 </div>
-                <div class="wa-muted">Climb: <strong>${esc(score)}</strong> · Spend: ${esc(formatMicroUsd(arm.spent_micro_usd))} · ${esc(formatDuration(arm.duration_ms))}</div>
-                <div class="wa-muted">Tests: ${arm.tests_passed} pass / ${arm.tests_failed} fail · Diff: +${arm.diff_added} / -${arm.diff_removed}</div>
-                <button type="button" class="wa-btn primary" data-pick-winner="${esc(arm.run_id)}">Pick Winner &amp; Discard Loser Worktree</button>
+                <div class="wa-card-foot">
+                  <span class="wa-muted">${arm.tests_passed} pass · ${arm.tests_failed} fail</span>
+                  <button type="button" class="${btnClass}" data-pick-winner="${esc(arm.run_id)}">${btnLabel}</button>
+                </div>
               </div>`;
             })
             .join("")}
@@ -200,7 +311,7 @@
     `;
   }
 
-  /** Virtualized inline diff renderer for P4 smoothness on large worktree diffs (CSP-safe CSSOM). */
+  /** Virtualized inline diff/transcript renderer for P4 smoothness on 10+ streams (CSP-safe CSSOM). */
   function mountVirtualizedLines(container, lines, classifyLine) {
     const drawer = window.RecodeWalkAwayDrawer;
     const rowHeight = 20;
@@ -214,7 +325,7 @@
       const win = drawer.computeVirtualWindow(
         lines.length,
         viewport.scrollTop,
-        viewport.clientHeight || 400,
+        viewport.clientHeight || 460,
         rowHeight,
         12
       );
@@ -243,9 +354,5 @@
     paint();
   }
 
-  return {
-    copyProofCardPng,
-    renderProofCardPanel,
-    mountVirtualizedLines,
-  };
+  return { renderInspectorHtml, copyProofCardPng, renderProofCardPanel, mountVirtualizedLines };
 });

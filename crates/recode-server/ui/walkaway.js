@@ -5,6 +5,8 @@
 (function () {
   let loaded = false;
   let loading = null;
+  let layoutGuard = null;
+  let enforcing = false;
 
   function token() {
     try {
@@ -50,27 +52,56 @@
     return loading;
   }
 
+  function enforceExclusiveWalkAway(view, nav) {
+    if (enforcing) return;
+    enforcing = true;
+    try {
+      document.querySelectorAll(".rail-nav .rail-item").forEach((el) => {
+        const isWa = el === nav;
+        if (el.classList.contains("active") !== isWa) el.classList.toggle("active", isWa);
+        const sel = isWa ? "true" : "false";
+        if (el.getAttribute("aria-selected") !== sel) el.setAttribute("aria-selected", sel);
+      });
+      const parent = view.parentElement;
+      if (parent) {
+        if (!parent.classList.contains("wa-active")) parent.classList.add("wa-active");
+        Array.from(parent.children).forEach((child) => {
+          const wantHidden = child !== view;
+          if (child.hidden !== wantHidden) child.hidden = wantHidden;
+        });
+      }
+      if (view.hidden) view.hidden = false;
+    } finally {
+      enforcing = false;
+    }
+  }
+
   function activateWalkAway() {
     const view = document.getElementById("walkaway-view");
     const nav = document.getElementById("nav-walkaway");
     if (!view || !nav) return;
 
-    document.querySelectorAll(".rail-nav .rail-item").forEach((el) => {
-      el.classList.remove("active");
-      el.setAttribute("aria-selected", "false");
-    });
-    nav.classList.add("active");
-    nav.setAttribute("aria-selected", "true");
+    loadCss("/walkaway.css");
+    document.body.classList.add("wa-view-open");
+    enforceExclusiveWalkAway(view, nav);
+    window.scrollTo(0, 0);
 
+    if (layoutGuard) layoutGuard.disconnect();
     const parent = view.parentElement;
-    if (parent) {
+    if (parent && typeof MutationObserver !== "undefined") {
+      layoutGuard = new MutationObserver(() => {
+        if (!enforcing && document.body.classList.contains("wa-view-open")) {
+          enforceExclusiveWalkAway(view, nav);
+        }
+      });
+      layoutGuard.observe(parent, { attributes: true, attributeFilter: ["class"] });
       Array.from(parent.children).forEach((child) => {
-        if (child.getAttribute && (child.getAttribute("role") === "tabpanel" || (child.id && child.id.endsWith("-view")))) {
-          child.hidden = child !== view;
+        if (child !== view) {
+          layoutGuard.observe(child, { attributes: true, attributeFilter: ["hidden", "class"] });
         }
       });
     }
-    view.hidden = false;
+
     const crumb = document.getElementById("breadcrumb-view");
     if (crumb) crumb.textContent = "Walk Away";
 
@@ -79,13 +110,28 @@
     });
   }
 
-  function hideWalkAway() {
+  function hideWalkAway(targetBtn) {
+    if (layoutGuard) {
+      layoutGuard.disconnect();
+      layoutGuard = null;
+    }
+    document.body.classList.remove("wa-view-open");
     const view = document.getElementById("walkaway-view");
     const nav = document.getElementById("nav-walkaway");
-    if (view) view.hidden = true;
+    if (view) {
+      view.hidden = true;
+      if (view.parentElement) view.parentElement.classList.remove("wa-active");
+    }
     if (nav) {
       nav.classList.remove("active");
       nav.setAttribute("aria-selected", "false");
+    }
+    if (targetBtn) {
+      targetBtn.classList.add("active");
+      targetBtn.setAttribute("aria-selected", "true");
+      const ctrlId = targetBtn.getAttribute("aria-controls");
+      const panel = ctrlId && document.getElementById(ctrlId);
+      if (panel) panel.hidden = false;
     }
   }
 
@@ -99,7 +145,7 @@
     });
     document.querySelectorAll(".rail-nav .rail-item").forEach((btn) => {
       if (btn.id !== "nav-walkaway") {
-        btn.addEventListener("click", () => hideWalkAway());
+        btn.addEventListener("click", () => hideWalkAway(btn), { capture: true });
       }
     });
     const hud = document.getElementById("wa-topbar-hud");

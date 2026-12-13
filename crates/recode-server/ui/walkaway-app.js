@@ -1,14 +1,17 @@
 "use strict";
-// Recodeing "Walk Away" Edition — Hero Control Plane UI.
-// P0: Zero-config CLI detection + worktree lifecycle + 1-click Finish Line
-// P1: Walk Away Composer (single/batch/race) + Hard Spend Cap + Egress Profile + Fuse Banner & Resume
-// P2: Live orbd/gate telemetry pill + Inspectable Audit Drawer + Scoped Overrides
-// P3: Pressings Proof Cards + Climb Race comparison + Copy Retina PNG
-// P4: Frame-paced rAF SSE batch coalescing + bounded client ring buffers + virtualized views
+// Recodeing "Walk Away" Edition — Fleet Grid, Glass Composer & Run Inspector Controller.
+// Zero inline style attributes (strict style-src 'self' CSP), DOM-preserving SSE updates,
+// ⌘⏎ launch shortcut, and 16ms rAF frame-paced coalescing across 10+ concurrent streams.
 
 (function (root) {
   const MAX_CLIENT_LINES = 2000;
   const CAP_PRESETS = [1, 5, 10, 25];
+  const EGRESS_PROFILES = [
+    { id: "offline", label: "Offline" },
+    { id: "docs_registries", label: "Docs & Regs" },
+    { id: "project_allowlist", label: "Project" },
+    { id: "custom", label: "Custom" },
+  ];
 
   const state = {
     rootEl: null,
@@ -18,6 +21,8 @@
     transcripts: new Map(),
     audits: new Map(),
     diffs: new Map(),
+    viewMode: "fleet",
+    fleetFilter: "all",
     selectedRunId: null,
     activeTab: "proof",
     drawerOpen: false,
@@ -29,12 +34,16 @@
     provider: "",
     model: "",
     raceMode: false,
-    raceProviderB: "codex",
     raceModelB: "gpt-5.2-codex",
     pendingEvents: [],
     rafPending: false,
     sseAbort: null,
+    toastTimer: 0,
   };
+
+  const D = () => window.RecodeWalkAwayDrawer;
+  const P = () => window.RecodeWalkAwayProof;
+  const q = (sel) => state.rootEl && state.rootEl.querySelector(sel);
 
   function authHeaders(json) {
     const h = { Authorization: `Bearer ${state.getToken()}` };
@@ -52,12 +61,24 @@
     return data;
   }
 
-  function esc(s) {
-    return String(s == null ? "" : s)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+  function showToast(msg) {
+    const el = q("#wa-toast");
+    if (!el) return;
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => {
+      el.hidden = true;
+    }, 2800);
+  }
+
+  function updateLaunchButtonLabel() {
+    const promptEl = q("#wa-prompt");
+    const launchBtn = q("#wa-launch-btn");
+    if (!promptEl || !launchBtn) return;
+    const n = promptEl.value.split("\n").map((s) => s.trim()).filter(Boolean).length;
+    const suffix = state.raceMode ? " (2× Race)" : n > 1 ? ` ${n} Worktrees` : "";
+    launchBtn.innerHTML = `Launch${suffix} <span class="wa-kbd">⌘⏎</span>`;
   }
 
   async function refreshProviders(force) {
@@ -68,8 +89,9 @@
       state.providers = data;
       if (!state.provider) state.provider = data.recommended_provider || "claude";
       if (!state.model) state.model = data.recommended_model || "claude-sonnet-4-5";
-      renderProviderStrip();
-      renderComposerSelectors();
+      renderCliDots();
+      renderProviderSelect();
+      if (force) showToast("Refreshed local CLI detection");
     }
   }
 
@@ -77,19 +99,21 @@
     const data = await apiJson("/api/walkaway/runs", { method: "GET" });
     if (!data || !Array.isArray(data.runs)) return;
     state.runs.clear();
-    for (const run of data.runs) state.runs.set(run.id, run);
-    if (!state.selectedRunId && data.runs.length > 0) {
-      state.selectedRunId = data.runs[0].id;
-    }
+    for (const r of data.runs) state.runs.set(r.id, r);
+    if (!state.selectedRunId && data.runs.length > 0) state.selectedRunId = data.runs[0].id;
     updateGlobalBadges();
-    renderRunsList();
-    if (state.selectedRunId) await selectRun(state.selectedRunId);
-    else renderSelectedRun();
+    renderCommandBarState();
+    if (state.viewMode === "fleet") renderFleetGrid();
+    else if (state.selectedRunId && state.runs.has(state.selectedRunId)) await selectRun(state.selectedRunId, false);
+    else setViewMode("fleet");
   }
 
-  async function selectRun(runId) {
+  async function selectRun(runId, switchToInspector) {
     state.selectedRunId = runId;
-    renderRunsList();
+    if (switchToInspector !== false) {
+      state.viewMode = "inspector";
+      renderViewVisibility();
+    }
     const detail = await apiJson(`/api/walkaway/runs/${encodeURIComponent(runId)}`, { method: "GET" });
     if (detail && detail.run) {
       state.runs.set(runId, detail.run);
@@ -100,14 +124,20 @@
       const diff = await apiJson(`/api/walkaway/runs/${encodeURIComponent(runId)}/diff`, { method: "GET" });
       if (diff && !diff.error) state.diffs.set(runId, diff);
     }
-    renderSelectedRun();
+    renderCommandBarState();
+    renderInspector();
+  }
+
+  function setViewMode(mode) {
+    state.viewMode = mode;
+    renderViewVisibility();
+    if (mode === "fleet") renderFleetGrid();
   }
 
   function startSseStream() {
     if (state.sseAbort) state.sseAbort.abort();
     const ctrl = new AbortController();
     state.sseAbort = ctrl;
-
     (async () => {
       try {
         const resp = await fetch("/api/walkaway/stream", {
@@ -117,20 +147,18 @@
         if (!resp.ok || !resp.body) return;
         const reader = resp.body.getReader();
         const decoder = new TextDecoder();
-        let buffer = "";
+        let buf = "";
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const frames = buffer.split("\n\n");
-          buffer = frames.pop() || "";
+          buf += decoder.decode(value, { stream: true });
+          const frames = buf.split("\n\n");
+          buf = frames.pop() || "";
           for (const frame of frames) {
-            const dataLine = frame
-              .split("\n")
-              .find((l) => l.startsWith("data:"));
-            if (!dataLine) continue;
+            const line = frame.split("\n").find((l) => l.startsWith("data:"));
+            if (!line) continue;
             try {
-              const payload = JSON.parse(dataLine.slice(5).trim());
+              const payload = JSON.parse(line.slice(5).trim());
               if (payload.resync) loadRuns();
               if (Array.isArray(payload.events)) {
                 state.pendingEvents.push(...payload.events);
@@ -143,7 +171,7 @@
     })();
   }
 
-  /** P4 frame-paced UI state coalescing (16ms rAF batching) for 10+ concurrent streams. */
+  /** P4 frame-paced UI state coalescing (16ms rAF batching) with targeted DOM patching. */
   function scheduleFrameFlush() {
     if (state.rafPending) return;
     state.rafPending = true;
@@ -151,17 +179,16 @@
       state.rafPending = false;
       const batch = state.pendingEvents.splice(0, state.pendingEvents.length);
       if (batch.length === 0) return;
-      const drawer = window.RecodeWalkAwayDrawer;
-      const coalesced = drawer.coalesceEventBatch(batch);
-      let listDirty = false;
-      let selectedDirty = false;
+      const coalesced = D().coalesceEventBatch(batch);
+      let structuralChange = false;
+      let metricsChanged = false;
+      let logsChanged = false;
 
       for (const ev of coalesced.spendTicks) {
         const run = state.runs.get(ev.run_id);
         if (run) {
           run.fuse = ev.fuse;
-          listDirty = true;
-          if (ev.run_id === state.selectedRunId) selectedDirty = true;
+          metricsChanged = true;
         }
       }
 
@@ -171,13 +198,11 @@
           lines = [];
           state.transcripts.set(runId, lines);
         }
-        for (const c of chunks) {
-          lines.push({ seq: c.seq, timestamp_ms: c.timestamp_ms, stream: c.stream, text: c.text });
+        for (const c of chunks) lines.push({ seq: c.seq, timestamp_ms: c.timestamp_ms, stream: c.stream, text: c.text });
+        if (lines.length > MAX_CLIENT_LINES) lines.splice(0, lines.length - MAX_CLIENT_LINES);
+        if (runId === state.selectedRunId && state.viewMode === "inspector" && state.activeTab === "logs") {
+          logsChanged = true;
         }
-        if (lines.length > MAX_CLIENT_LINES) {
-          lines.splice(0, lines.length - MAX_CLIENT_LINES);
-        }
-        if (runId === state.selectedRunId && state.activeTab === "logs") selectedDirty = true;
       }
 
       for (const ev of coalesced.critical) {
@@ -188,41 +213,61 @@
         }
         if (ev.type === "state_changed") {
           run.state = ev.to;
-          listDirty = true;
+          structuralChange = true;
         } else if (ev.type === "fuse_tripped") {
           run.state = "FUSE_BLOWN";
           run.fuse = ev.fuse;
           run.checkpoint = ev.checkpoint;
-          listDirty = true;
+          structuralChange = true;
         } else if (ev.type === "cap_bumped") {
+          const prevSpent = (run.fuse && run.fuse.spent_micro_usd) || 0;
           run.fuse = ev.fuse;
-          listDirty = true;
-        } else if (ev.type === "egress_event") {
-          run.egress_allowed = ev.allowed_total;
-          run.egress_blocked = ev.blocked_total;
+          if (run.fuse && prevSpent > (run.fuse.spent_micro_usd || 0)) {
+            run.fuse.spent_micro_usd = prevSpent;
+          }
+          structuralChange = true;
+        } else if (ev.type === "egress_event" || ev.type === "gate_event") {
+          if (ev.type === "egress_event") {
+            run.egress_allowed = ev.allowed_total;
+            run.egress_blocked = ev.blocked_total;
+          } else {
+            run.gate_blocked = ev.gate_blocked_total;
+          }
           const arr = state.audits.get(ev.run_id) || [];
           arr.push(ev.entry);
           state.audits.set(ev.run_id, arr.slice(-2000));
-          listDirty = true;
-        } else if (ev.type === "gate_event") {
-          run.gate_blocked = ev.gate_blocked_total;
-          const arr = state.audits.get(ev.run_id) || [];
-          arr.push(ev.entry);
-          state.audits.set(ev.run_id, arr.slice(-2000));
-          listDirty = true;
+          metricsChanged = true;
         } else if (ev.type === "proof_card_ready") {
           run.proof_card = ev.proof_card;
+          if (run.fuse && ev.proof_card) {
+            if (typeof ev.proof_card.spent_micro_usd === "number") {
+              run.fuse.spent_micro_usd = Math.max(run.fuse.spent_micro_usd || 0, ev.proof_card.spent_micro_usd);
+            }
+            if (typeof ev.proof_card.cap_micro_usd === "number") {
+              run.fuse.cap_micro_usd = Math.max(run.fuse.cap_micro_usd || 0, ev.proof_card.cap_micro_usd);
+            }
+          }
+          structuralChange = true;
         } else if (ev.type === "race_scored") {
           run.race = ev.race;
+          structuralChange = true;
         }
-        if (ev.run_id === state.selectedRunId) selectedDirty = true;
       }
 
-      if (listDirty) {
+      if (structuralChange || metricsChanged) {
         updateGlobalBadges();
-        renderRunsList();
+        renderCommandBarState();
       }
-      if (selectedDirty) renderSelectedRun();
+      if (state.viewMode === "fleet" && (structuralChange || metricsChanged)) {
+        renderFleetGrid();
+      } else if (state.viewMode === "inspector") {
+        if (structuralChange) renderInspector();
+        else if (metricsChanged) patchInspectorLiveChrome();
+        else if (logsChanged) renderInspectorTabBody();
+      }
+      if (state.drawerOpen && state.selectedRunId) {
+        renderAuditDrawer(state.runs.get(state.selectedRunId));
+      }
     });
   }
 
@@ -239,265 +284,184 @@
     if (hud) {
       hud.hidden = active.length === 0;
       hud.classList.toggle("tripped", blown.length > 0);
-      hud.textContent = blown.length > 0
-        ? `⚡ ${blown.length} SPEND FUSE TRIPPED`
-        : `⚡ Walk Away: ${active.length} bounded`;
+      hud.textContent = blown.length > 0 ? `⚡ ${blown.length} Fuse Tripped` : `⚡ ${active.length} Running`;
     }
   }
 
-  function renderShell() {
-    state.rootEl.innerHTML = `
-      <div class="wa-root">
-        <div class="wa-provider-strip" id="wa-provider-strip"></div>
-        <div class="wa-workspace">
-          <aside class="wa-left">
-            <form class="wa-composer" id="wa-composer">
-              <div class="wa-composer-title">
-                <span>Walk Away Composer</span>
-                <label class="wa-race-toggle-label">
-                  <input type="checkbox" id="wa-race-toggle" /> Race Mode (2x Climb)
-                </label>
-              </div>
-              <textarea class="wa-textarea" id="wa-prompt" placeholder="Enter one task — or one task per line to launch parallel isolated Git worktrees…"></textarea>
-              <div class="wa-control-group">
-                <span class="wa-label">Hard Spend Cap (recode-kernel)</span>
-                <div class="wa-pills" id="wa-cap-pills">
-                  ${CAP_PRESETS.map((v) => `<button type="button" class="wa-pill-btn ${v === state.capUsd ? "selected" : ""}" data-cap="${v}">$${v}</button>`).join("")}
-                  <input class="wa-input wa-cap-custom" id="wa-cap-custom" type="number" step="0.05" min="0.05" placeholder="Custom $" />
-                </div>
-              </div>
-              <div class="wa-control-group">
-                <span class="wa-label">Egress Profile (orbd)</span>
-                <select class="wa-select" id="wa-egress-select">
-                  <option value="offline">Offline (Zero Egress)</option>
-                  <option value="docs_registries">Docs &amp; Registries</option>
-                  <option value="project_allowlist">Project Allowlist</option>
-                  <option value="custom">Custom Allowlist</option>
-                </select>
-                <input class="wa-input" id="wa-custom-hosts" type="text" placeholder="Custom hosts (comma-separated, e.g. api.stripe.com)" hidden />
-              </div>
-              <div class="wa-row" id="wa-model-row"></div>
-              <div class="wa-row" id="wa-race-arm-b" hidden>
-                <span class="wa-label">Arm B:</span>
-                <select class="wa-select" id="wa-race-provider-b">
-                  <option value="codex">codex</option>
-                  <option value="claude">claude</option>
-                  <option value="opencode">opencode</option>
-                </select>
-                <input class="wa-input wa-flex-1" id="wa-race-model-b" value="${esc(state.raceModelB)}" />
-              </div>
-              <button type="submit" class="wa-launch-btn" id="wa-launch-btn">Launch Bounded Worktree Run</button>
-              <details class="wa-muted wa-demo-details">
-                <summary class="wa-demo-summary">Quick Demo Presets (offline fixtures)</summary>
-                <div class="wa-pills wa-demo-pills">
-                  <button type="button" class="wa-btn warn" data-demo="fuse">Fuse Trip ($0.10)</button>
-                  <button type="button" class="wa-btn" data-demo="egress">orbd Block + Gate</button>
-                  <button type="button" class="wa-btn primary" data-demo="race">2x Climb Race</button>
-                  <button type="button" class="wa-btn" data-demo="load">10-Stream Load</button>
-                </div>
-              </details>
-              <div class="wa-muted wa-error-text" id="wa-launch-error"></div>
-            </form>
-            <div class="wa-runs-list" id="wa-runs-list"></div>
-          </aside>
-          <section class="wa-main">
-            <div id="wa-detail-host" class="wa-detail-host"></div>
-            <aside class="wa-drawer" id="wa-audit-drawer" hidden></aside>
-          </section>
-        </div>
-      </div>
-    `;
+  function bindShellEvents() {
+    q("#wa-mode-fleet").addEventListener("click", () => setViewMode("fleet"));
+    q("#wa-mode-inspector").addEventListener("click", () => {
+      if (!state.selectedRunId && state.runs.size > 0) state.selectedRunId = state.runs.keys().next().value;
+      if (state.selectedRunId) selectRun(state.selectedRunId, true);
+      else showToast("Launch a run first to inspect it");
+    });
+    q("#wa-refresh-cli").addEventListener("click", () => refreshProviders(true));
 
-    const capCustom = state.rootEl.querySelector("#wa-cap-custom");
+    const demoMenu = q("#wa-demo-menu");
+    q("#wa-demo-trigger").addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      demoMenu.hidden = !demoMenu.hidden;
+    });
+    document.addEventListener("click", () => {
+      if (demoMenu) demoMenu.hidden = true;
+    });
+    demoMenu.querySelectorAll("[data-demo]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        demoMenu.hidden = true;
+        launchDemoPreset(btn.getAttribute("data-demo"));
+      });
+    });
+
+    q("#wa-toggle-composer").addEventListener("click", () => {
+      setViewMode("fleet");
+      const canvas = q("#wa-canvas");
+      if (canvas) canvas.scrollTop = 0;
+      const prompt = q("#wa-prompt");
+      if (prompt) prompt.focus();
+    });
+
+    const promptEl = q("#wa-prompt");
+    promptEl.addEventListener("input", updateLaunchButtonLabel);
+    promptEl.addEventListener("keydown", (ev) => {
+      if ((ev.metaKey || ev.ctrlKey) && ev.key === "Enter") {
+        ev.preventDefault();
+        submitLaunch();
+      }
+    });
+
+    const capCustom = q("#wa-cap-custom");
     state.rootEl.querySelectorAll("[data-cap]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.capUsd = Number(btn.getAttribute("data-cap"));
         capCustom.value = "";
-        state.rootEl.querySelectorAll("[data-cap]").forEach((b) => b.classList.toggle("selected", b === btn));
+        state.rootEl.querySelectorAll("[data-cap]").forEach((b) => b.classList.toggle("active", b === btn));
       });
     });
     capCustom.addEventListener("input", () => {
       const val = parseFloat(capCustom.value);
       if (Number.isFinite(val) && val > 0) {
         state.capUsd = val;
-        state.rootEl.querySelectorAll("[data-cap]").forEach((b) => b.classList.remove("selected"));
+        state.rootEl.querySelectorAll("[data-cap]").forEach((b) => b.classList.remove("active"));
       }
     });
 
-    const egressSel = state.rootEl.querySelector("#wa-egress-select");
-    const customHosts = state.rootEl.querySelector("#wa-custom-hosts");
-    egressSel.addEventListener("change", () => {
-      state.egressProfile = egressSel.value;
-      customHosts.hidden = state.egressProfile !== "custom" && state.egressProfile !== "project_allowlist";
+    state.rootEl.querySelectorAll("[data-egress]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.egressProfile = btn.getAttribute("data-egress");
+        state.rootEl.querySelectorAll("[data-egress]").forEach((b) => b.classList.toggle("active", b === btn));
+        q("#wa-extra-hosts").hidden =
+          state.egressProfile !== "custom" && state.egressProfile !== "project_allowlist";
+      });
     });
-    customHosts.addEventListener("input", () => {
-      state.customAllowlist = customHosts.value;
-    });
-
-    const raceToggle = state.rootEl.querySelector("#wa-race-toggle");
-    const raceArmB = state.rootEl.querySelector("#wa-race-arm-b");
-    raceToggle.addEventListener("change", () => {
-      state.raceMode = raceToggle.checked;
-      raceArmB.hidden = !state.raceMode;
+    q("#wa-custom-hosts").addEventListener("input", (ev) => {
+      state.customAllowlist = ev.target.value;
     });
 
-    const form = state.rootEl.querySelector("#wa-composer");
-    form.addEventListener("submit", async (ev) => {
+    const racePill = q("#wa-race-pill");
+    racePill.addEventListener("click", () => {
+      state.raceMode = !state.raceMode;
+      racePill.classList.toggle("active", state.raceMode);
+      q("#wa-extra-race").hidden = !state.raceMode;
+      updateLaunchButtonLabel();
+    });
+    q("#wa-model-input").addEventListener("input", (ev) => {
+      state.model = ev.target.value;
+    });
+    q("#wa-composer").addEventListener("submit", (ev) => {
       ev.preventDefault();
-      await submitLaunch();
+      submitLaunch();
     });
-    state.rootEl.querySelectorAll("[data-demo]").forEach((btn) => {
-      btn.addEventListener("click", () => launchDemoPreset(btn.getAttribute("data-demo")));
+
+    q("#wa-fleet-filters").querySelectorAll("[data-ff]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.fleetFilter = btn.getAttribute("data-ff");
+        q("#wa-fleet-filters")
+          .querySelectorAll("[data-ff]")
+          .forEach((b) => b.classList.toggle("active", b === btn));
+        renderFleetGrid();
+      });
+    });
+
+    q("#wa-drawer-backdrop").addEventListener("click", () => {
+      state.drawerOpen = false;
+      renderAuditDrawer(state.runs.get(state.selectedRunId));
+    });
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Escape") return;
+      if (demoMenu && !demoMenu.hidden) demoMenu.hidden = true;
+      if (state.drawerOpen) {
+        state.drawerOpen = false;
+        renderAuditDrawer(state.runs.get(state.selectedRunId));
+      }
     });
   }
 
-  async function launchDemoPreset(kind) {
-    const errEl = state.rootEl.querySelector("#wa-launch-error");
-    errEl.textContent = "";
-    const payloads = {
-      fuse: {
-        prompt: "Refactor retry middleware safely",
-        spend_cap_usd: 0.1,
-        egress_profile: "offline",
-        provider: "fixture",
-        model: "demo-loop",
-        fixture: { scenario: "runaway_loop", total_steps: 5, step_cost_micro_usd: 30000, step_delay_ms: 420 },
-      },
-      egress: {
-        prompt: "Audit dependencies with strict orbd containment",
-        spend_cap_usd: 1.0,
-        egress_profile: "docs_registries",
-        provider: "fixture",
-        model: "demo-egress",
-        fixture: {
-          scenario: "egress_probe",
-          total_steps: 2,
-          step_cost_micro_usd: 10000,
-          step_delay_ms: 350,
-          probe_urls: ["https://docs.rs", "https://blocked-tracker.invalid/ping"],
-          gated_command: "rm -rf /tmp/recode-demo-blocked",
-        },
-      },
-      race: {
-        prompt: "Implement token-bucket rate limiter",
-        spend_cap_usd: 2.0,
-        egress_profile: "offline",
-        race_mode: true,
-        race_arms: [
-          {
-            provider: "claude",
-            model: "claude-sonnet-4-5",
-            fixture: { scenario: "race_arm", total_steps: 3, step_cost_micro_usd: 25000, step_delay_ms: 280, climb_score_hint: 95.5 },
-          },
-          {
-            provider: "codex",
-            model: "gpt-5.2-codex",
-            fixture: { scenario: "race_arm", total_steps: 3, step_cost_micro_usd: 40000, step_delay_ms: 420, climb_score_hint: 83.0 },
-          },
-        ],
-      },
-      load: {
-        tasks: Array.from({ length: 10 }, (_, i) => `Parallel bounded stream #${i + 1}`),
-        spend_cap_usd: 5.0,
-        egress_profile: "offline",
-        provider: "fixture",
-        model: "demo-load",
-        fixture: { scenario: "stream_load", total_steps: 4, step_cost_micro_usd: 5000, step_delay_ms: 120, stream_chunks: 160 },
-      },
-    };
-    const body = payloads[kind];
-    if (!body) return;
-    const res = await apiJson("/api/walkaway/launch", { method: "POST", body: JSON.stringify(body) });
-    if (res.error) {
-      errEl.textContent = res.error;
-      return;
-    }
-    if (Array.isArray(res.runs) && res.runs.length > 0) {
-      for (const r of res.runs) state.runs.set(r.id, r);
-      state.selectedRunId = res.runs[0].id;
-      updateGlobalBadges();
-      renderRunsList();
-      await selectRun(state.selectedRunId);
-    }
+  function renderViewVisibility() {
+    const fleetPane = q("#wa-fleet-pane");
+    const inspPane = q("#wa-inspector-pane");
+    if (fleetPane) fleetPane.hidden = state.viewMode !== "fleet";
+    if (inspPane) inspPane.hidden = state.viewMode !== "inspector";
+    renderCommandBarState();
   }
 
-  function renderProviderStrip() {
-    const el = state.rootEl && state.rootEl.querySelector("#wa-provider-strip");
-    if (!el) return;
-    const report = state.providers;
-    if (!report) {
-      el.innerHTML = `<span class="wa-muted">Detecting local claude / codex / opencode CLIs…</span>`;
-      return;
+  function renderCommandBarState() {
+    const fleetBtn = q("#wa-mode-fleet");
+    const inspBtn = q("#wa-mode-inspector");
+    if (fleetBtn) {
+      fleetBtn.textContent = state.runs.size ? `Fleet (${state.runs.size})` : "Fleet";
+      fleetBtn.classList.toggle("active", state.viewMode === "fleet");
     }
-    el.innerHTML = `
-      <div class="wa-provider-chips">
-        <span class="wa-label">Zero-Config Local CLIs:</span>
-        ${report.providers
-          .map(
-            (p) =>
-              `<span class="wa-chip ${p.ready ? "ready" : ""}" title="${esc(p.binary_path || "not installed")} · ${esc(p.auth_source)}">
-                <span class="wa-chip-dot"></span>${esc(p.label)} ${p.ready ? "Ready" : p.installed ? "Installed" : "Missing"}
-              </span>`
-          )
-          .join("")}
-        <span class="wa-chip ${report.gh_authenticated ? "ready" : ""}">
-          <span class="wa-chip-dot"></span>git/gh ${report.gh_authenticated ? "PR Ready" : report.git_available ? "Local Commit" : "Missing"}
-        </span>
-      </div>
-      <button type="button" class="wa-btn" id="wa-refresh-detect">Refresh Detection</button>
-    `;
-    const btn = el.querySelector("#wa-refresh-detect");
-    if (btn) btn.addEventListener("click", () => refreshProviders(true));
+    if (inspBtn) inspBtn.classList.toggle("active", state.viewMode === "inspector");
   }
 
-  function renderComposerSelectors() {
-    const row = state.rootEl && state.rootEl.querySelector("#wa-model-row");
-    if (!row) return;
-    const providers = (state.providers && state.providers.providers) || [
+  function renderCliDots() {
+    const el = q("#wa-cli-dots");
+    if (!el || !state.providers) return;
+    const esc = D().esc;
+    const pills = state.providers.providers.map(
+      (p) =>
+        `<span class="wa-cli-pill ${p.ready ? "ready" : ""}" title="${esc(p.binary_path || "not installed")} · ${esc(p.auth_source)}"><span class="wa-dot"></span>${esc(p.id)}</span>`
+    );
+    pills.push(
+      `<span class="wa-cli-pill ${state.providers.gh_authenticated ? "ready" : ""}" title="Local git/gh auth"><span class="wa-dot"></span>gh</span>`
+    );
+    el.innerHTML = pills.join("");
+  }
+
+  function renderProviderSelect() {
+    const sel = q("#wa-provider-sel");
+    const modelInput = q("#wa-model-input");
+    if (!sel) return;
+    const esc = D().esc;
+    const list = (state.providers && state.providers.providers) || [
       { id: "claude", default_model: "claude-sonnet-4-5" },
       { id: "codex", default_model: "gpt-5.2-codex" },
       { id: "opencode", default_model: "opencode/default" },
     ];
-    row.innerHTML = `
-      <select class="wa-select" id="wa-provider-sel">
-        ${providers.map((p) => `<option value="${esc(p.id)}" ${p.id === state.provider ? "selected" : ""}>${esc(p.id)}</option>`).join("")}
-      </select>
-      <input class="wa-input wa-flex-1" id="wa-model-input" value="${esc(state.model)}" placeholder="Model ID" />
-    `;
-    const ps = row.querySelector("#wa-provider-sel");
-    const mi = row.querySelector("#wa-model-input");
-    ps.addEventListener("change", () => {
-      state.provider = ps.value;
-      const found = providers.find((p) => p.id === state.provider);
+    sel.innerHTML = list
+      .map((p) => `<option value="${esc(p.id)}" ${p.id === state.provider ? "selected" : ""}>${esc(p.id)}</option>`)
+      .join("");
+    if (modelInput && !modelInput.value) modelInput.value = state.model;
+    sel.onchange = () => {
+      state.provider = sel.value;
+      const found = list.find((p) => p.id === state.provider);
       if (found) {
         state.model = found.default_model;
-        mi.value = state.model;
+        if (modelInput) modelInput.value = state.model;
       }
-    });
-    mi.addEventListener("input", () => {
-      state.model = mi.value;
-    });
+    };
   }
 
   async function submitLaunch() {
-    const errEl = state.rootEl.querySelector("#wa-launch-error");
-    const promptEl = state.rootEl.querySelector("#wa-prompt");
-    const lines = (promptEl.value || "")
-      .split("\n")
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const errEl = q("#wa-launch-error");
+    const promptEl = q("#wa-prompt");
+    const lines = (promptEl.value || "").split("\n").map((s) => s.trim()).filter(Boolean);
     if (lines.length === 0) {
-      errEl.textContent = "Enter at least one task prompt.";
+      errEl.textContent = "Enter at least one task prompt to spawn an isolated worktree.";
       return;
     }
     errEl.textContent = "";
-    const customHosts = (state.customAllowlist || "")
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-
-    const raceArmBProvider = state.rootEl.querySelector("#wa-race-provider-b");
-    const raceArmBModel = state.rootEl.querySelector("#wa-race-model-b");
+    const customHosts = (state.customAllowlist || "").split(",").map((s) => s.trim()).filter(Boolean);
     const body = {
       tasks: lines,
       spend_cap_usd: state.capUsd,
@@ -509,185 +473,196 @@
       race_arms: state.raceMode
         ? [
             { provider: state.provider, model: state.model },
-            {
-              provider: raceArmBProvider ? raceArmBProvider.value : state.raceProviderB,
-              model: raceArmBModel ? raceArmBModel.value : state.raceModelB,
-            },
+            { provider: q("#wa-race-provider-b").value, model: q("#wa-race-model-b").value },
           ]
         : [],
     };
-    const res = await apiJson("/api/walkaway/launch", {
-      method: "POST",
-      body: JSON.stringify(body),
-    });
+    const res = await apiJson("/api/walkaway/launch", { method: "POST", body: JSON.stringify(body) });
     if (res.error) {
       errEl.textContent = res.error;
       return;
     }
     promptEl.value = "";
+    updateLaunchButtonLabel();
     if (Array.isArray(res.runs) && res.runs.length > 0) {
       for (const r of res.runs) state.runs.set(r.id, r);
-      state.selectedRunId = res.runs[0].id;
       updateGlobalBadges();
-      renderRunsList();
-      await selectRun(state.selectedRunId);
+      renderCommandBarState();
+      showToast(`Launched ${res.runs.length} bounded worktree run${res.runs.length > 1 ? "s" : ""}`);
+      if (res.runs.length === 1) await selectRun(res.runs[0].id, true);
+      else renderFleetGrid();
     }
   }
 
-  function renderRunsList() {
-    const el = state.rootEl && state.rootEl.querySelector("#wa-runs-list");
-    if (!el) return;
-    const drawer = window.RecodeWalkAwayDrawer;
-    const runs = Array.from(state.runs.values()).sort((a, b) => (b.updated_ms || 0) - (a.updated_ms || 0));
-    if (runs.length === 0) {
-      el.innerHTML = `<div class="wa-muted wa-empty-pad">No Walk Away worktree runs yet. Set a hard spend cap, pick an orbd egress profile, and launch 1–10 parallel tasks.</div>`;
+  async function launchDemoPreset(kind) {
+    const body = D().DEMO_PRESETS[kind];
+    if (!body) return;
+    const res = await apiJson("/api/walkaway/launch", { method: "POST", body: JSON.stringify(body) });
+    if (res.error) return showToast(`Launch error: ${res.error}`);
+    if (Array.isArray(res.runs) && res.runs.length > 0) {
+      for (const r of res.runs) state.runs.set(r.id, r);
+      updateGlobalBadges();
+      renderCommandBarState();
+      if (kind === "load") {
+        setViewMode("fleet");
+        showToast("Launched 10 parallel worktree streams");
+      } else {
+        await selectRun(res.runs[0].id, true);
+      }
+    }
+  }
+
+  function renderFleetGrid() {
+    const statsEl = q("#wa-fleet-stats");
+    const gridEl = q("#wa-fleet-grid");
+    if (!gridEl) return;
+    const all = Array.from(state.runs.values()).sort((a, b) => (b.updated_ms || 0) - (a.updated_ms || 0));
+    if (statsEl) statsEl.innerHTML = D().renderFleetStatsHtml(all);
+
+    const filtered = all.filter((r) => {
+      if (state.fleetFilter === "attention") return r.state === "FUSE_BLOWN" || r.state === "FAILED";
+      if (state.fleetFilter === "running") return r.state === "RUNNING" || r.state === "RESUMED";
+      if (state.fleetFilter === "completed") return r.state === "COMPLETED";
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      gridEl.innerHTML = `<div class="wa-empty">
+        <strong>${all.length === 0 ? "Launch bounded agents and walk away" : "No runs match this filter"}</strong>
+        <span>${all.length === 0 ? "Each task gets an isolated Git worktree, a hard recode-kernel spend fuse, an orbd egress boundary, and a shareable Proof Card." : "Switch filters above or start a new run."}</span>
+      </div>`;
       return;
     }
-    el.innerHTML = runs
-      .map((r) => {
-        const selected = r.id === state.selectedRunId ? "selected" : "";
-        const blown = r.state === "FUSE_BLOWN" ? "blown" : "";
-        return `<button type="button" class="wa-run-item ${selected} ${blown}" data-run-id="${esc(r.id)}">
-          <div class="wa-run-item-top">
-            <span class="wa-run-title">${esc(r.title)}</span>
-            <span class="wa-state-tag ${esc(r.state)}">${esc(r.state)}</span>
-          </div>
-          <div class="wa-muted">${esc(drawer.formatFuseHeader(r.fuse))}</div>
-          <div class="wa-muted">${esc(drawer.formatEgressPill(r))} · ${esc(r.branch)}</div>
-        </button>`;
-      })
-      .join("");
-    el.querySelectorAll("[data-run-id]").forEach((btn) => {
-      btn.addEventListener("click", () => selectRun(btn.getAttribute("data-run-id")));
+
+    gridEl.innerHTML = filtered.map((r) => D().renderFleetCardHtml(r)).join("");
+    gridEl.querySelectorAll("[data-open-run]").forEach((card) => {
+      card.addEventListener("click", (ev) => {
+        if (ev.target.closest("button")) return;
+        selectRun(card.getAttribute("data-open-run"), true);
+      });
+    });
+    gridEl.querySelectorAll("[data-card-audit]").forEach((btn) => {
+      btn.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        state.drawerOpen = true;
+        await selectRun(btn.getAttribute("data-card-audit"), true);
+        renderAuditDrawer(state.runs.get(state.selectedRunId));
+      });
+    });
+    gridEl.querySelectorAll("[data-quick-bump]").forEach((btn) => {
+      btn.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        await bumpRun(btn.getAttribute("data-quick-bump"), { bump_delta_usd: 2 });
+      });
     });
   }
 
-  function renderSelectedRun() {
-    const host = state.rootEl && state.rootEl.querySelector("#wa-detail-host");
-    const drawerEl = state.rootEl && state.rootEl.querySelector("#wa-audit-drawer");
-    if (!host) return;
-    const drawer = window.RecodeWalkAwayDrawer;
-    const proof = window.RecodeWalkAwayProof;
-    const run = state.selectedRunId ? state.runs.get(state.selectedRunId) : null;
+  async function bumpRun(runId, payload) {
+    const res = await apiJson(`/api/walkaway/runs/${encodeURIComponent(runId)}/resume`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    if (res.error) return showToast(`Resume refused: ${res.error}`);
+    if (res.run) {
+      const prev = state.runs.get(runId);
+      if (prev && prev.fuse && res.run.fuse) {
+        if ((prev.fuse.spent_micro_usd || 0) > (res.run.fuse.spent_micro_usd || 0)) {
+          res.run.fuse.spent_micro_usd = prev.fuse.spent_micro_usd;
+        }
+        if ((prev.fuse.spend_ticks_micro_usd || []).length > (res.run.fuse.spend_ticks_micro_usd || []).length) {
+          res.run.fuse.spend_ticks_micro_usd = prev.fuse.spend_ticks_micro_usd;
+        }
+      }
+      if (prev && prev.state === "COMPLETED") {
+        res.run.state = "COMPLETED";
+        res.run.proof_card = prev.proof_card || res.run.proof_card;
+      }
+      state.runs.set(runId, res.run);
+      showToast("Hard cap raised — resuming worktree from checkpoint");
+      if (state.viewMode === "fleet") renderFleetGrid();
+      else renderInspector();
+    }
+  }
 
+  function renderInspector() {
+    const pane = q("#wa-inspector-pane");
+    if (!pane) return;
+    const run = state.selectedRunId ? state.runs.get(state.selectedRunId) : null;
     if (!run) {
-      host.innerHTML = `<div class="wa-muted wa-empty-main">Select a bounded Walk Away run or launch a new batch on the left.</div>`;
-      if (drawerEl) drawerEl.hidden = true;
+      pane.innerHTML = `<div class="wa-empty"><strong>No run selected</strong><button type="button" class="wa-btn" id="wa-empty-back">← Back to Fleet</button></div>`;
+      pane.querySelector("#wa-empty-back").addEventListener("click", () => setViewMode("fleet"));
       return;
     }
 
-    const fuse = run.fuse || {};
-    const pct = fuse.cap_micro_usd > 0 && typeof fuse.spent_micro_usd === "number"
-      ? Math.min(100, Math.round((fuse.spent_micro_usd / fuse.cap_micro_usd) * 100))
-      : 0;
-    const tripped = run.state === "FUSE_BLOWN" || fuse.tripped;
-
-    host.innerHTML = `
-      <header class="wa-run-header">
-        <div class="wa-header-top">
-          <div>
-            <div class="wa-row">
-              <strong class="wa-heading-md">${esc(run.title)}</strong>
-              <span class="wa-state-tag ${esc(run.state)}">${esc(run.state)}</span>
-            </div>
-            <div class="wa-muted">Worktree branch <code>${esc(run.branch)}</code> · ${esc(run.provider)}/${esc(run.model)}</div>
-          </div>
-          <div class="wa-row">
-            <button type="button" class="wa-egress-pill ${(run.egress_blocked || 0) > 0 || (run.gate_blocked || 0) > 0 ? "has-blocks" : ""}" id="wa-open-audit">
-              ${esc(drawer.formatEgressPill(run))}
-            </button>
-            <button type="button" class="wa-btn danger" id="wa-archive-run">Archive &amp; Prune</button>
-          </div>
-        </div>
-        <div class="wa-fuse-chrome ${tripped ? "tripped" : ""}">
-          <span class="wa-fuse-readout">${esc(drawer.formatFuseHeader(fuse))}</span>
-          <div class="wa-fuse-bar-wrap"><progress class="wa-fuse-progress" max="100" value="${pct}" aria-label="Spend cap utilization"></progress></div>
-          ${drawer.renderSparklineSvg(fuse.spend_ticks_micro_usd, fuse.cap_micro_usd, tripped)}
-        </div>
-      </header>
-      ${
-        tripped
-          ? `<div class="wa-fuse-banner" role="alert">
-              <div>
-                <h3>SPEND FUSE TRIPPED — CLEAN KERNEL HALT</h3>
-                <p>Exact spend: <strong>${esc(drawer.formatMicroUsd(fuse.spent_micro_usd))}</strong> / ${esc(drawer.formatMicroUsd(fuse.cap_micro_usd))} · Last tool call: <code>${esc(run.last_tool_call || "none")}</code> · Checkpoint saved in recode-store.</p>
-              </div>
-              <div class="wa-row">
-                <button type="button" class="wa-btn warn" data-bump-usd="2">Bump +$2 &amp; Resume</button>
-                <button type="button" class="wa-btn warn" data-bump-usd="5">Bump +$5 &amp; Resume</button>
-                <input class="wa-input wa-cap-custom" id="wa-custom-bump" type="number" step="0.05" min="0.05" placeholder="New cap $" />
-                <button type="button" class="wa-btn primary" id="wa-custom-bump-btn">Resume</button>
-              </div>
-            </div>`
-          : ""
-      }
-      <div class="wa-tabs">
-        <button type="button" class="wa-tab-btn ${state.activeTab === "proof" ? "active" : ""}" data-tab="proof">Proof Card &amp; Finish Line</button>
-        <button type="button" class="wa-tab-btn ${state.activeTab === "diff" ? "active" : ""}" data-tab="diff">Inline Diff</button>
-        <button type="button" class="wa-tab-btn ${state.activeTab === "logs" ? "active" : ""}" data-tab="logs">Live Stream (${(state.transcripts.get(run.id) || []).length})</button>
-      </div>
-      <div class="wa-body" id="wa-tab-body"></div>
-    `;
-
-    host.querySelector("#wa-open-audit").addEventListener("click", () => {
+    pane.innerHTML = P().renderInspectorHtml(run, state.activeTab, (state.transcripts.get(run.id) || []).length);
+    pane.querySelector("#wa-back-fleet").addEventListener("click", () => setViewMode("fleet"));
+    pane.querySelector("#wa-open-audit").addEventListener("click", () => {
       state.drawerOpen = !state.drawerOpen;
       renderAuditDrawer(run);
     });
-    host.querySelector("#wa-archive-run").addEventListener("click", async () => {
+    pane.querySelector("#wa-archive-run").addEventListener("click", async () => {
       await apiJson(`/api/walkaway/runs/${encodeURIComponent(run.id)}`, { method: "DELETE" });
       state.runs.delete(run.id);
       state.selectedRunId = state.runs.keys().next().value || null;
       updateGlobalBadges();
-      renderRunsList();
-      renderSelectedRun();
+      setViewMode("fleet");
+      showToast("Archived run & pruned isolated Git worktree");
     });
 
-    host.querySelectorAll("[data-bump-usd]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const delta = Number(btn.getAttribute("data-bump-usd"));
-        const res = await apiJson(`/api/walkaway/runs/${encodeURIComponent(run.id)}/resume`, {
-          method: "POST",
-          body: JSON.stringify({ bump_delta_usd: delta }),
-        });
-        if (res.run) {
-          state.runs.set(run.id, res.run);
-          renderRunsList();
-          renderSelectedRun();
-        }
-      });
+    pane.querySelectorAll("[data-bump-usd]").forEach((btn) => {
+      btn.addEventListener("click", () => bumpRun(run.id, { bump_delta_usd: Number(btn.getAttribute("data-bump-usd")) }));
     });
-
-    const customBumpBtn = host.querySelector("#wa-custom-bump-btn");
-    if (customBumpBtn) {
-      customBumpBtn.addEventListener("click", async () => {
-        const val = parseFloat((host.querySelector("#wa-custom-bump") || {}).value);
-        if (!Number.isFinite(val) || val <= 0) return;
-        const res = await apiJson(`/api/walkaway/runs/${encodeURIComponent(run.id)}/resume`, {
-          method: "POST",
-          body: JSON.stringify({ new_cap_usd: val }),
-        });
-        if (res.run) {
-          state.runs.set(run.id, res.run);
-          renderRunsList();
-          renderSelectedRun();
-        }
+    const customBtn = pane.querySelector("#wa-custom-bump-btn");
+    if (customBtn) {
+      customBtn.addEventListener("click", () => {
+        const val = parseFloat((pane.querySelector("#wa-custom-bump") || {}).value);
+        if (Number.isFinite(val) && val > 0) bumpRun(run.id, { new_cap_usd: val });
       });
     }
 
-    host.querySelectorAll("[data-tab]").forEach((btn) => {
+    pane.querySelectorAll("[data-tab]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         state.activeTab = btn.getAttribute("data-tab");
         if (state.activeTab === "diff") {
           const diff = await apiJson(`/api/walkaway/runs/${encodeURIComponent(run.id)}/diff`, { method: "GET" });
           if (diff && !diff.error) state.diffs.set(run.id, diff);
         }
-        renderSelectedRun();
+        pane.querySelectorAll("[data-tab]").forEach((b) => b.classList.toggle("active", b === btn));
+        renderInspectorTabBody();
       });
     });
 
-    const body = host.querySelector("#wa-tab-body");
+    renderInspectorTabBody();
+    renderAuditDrawer(run);
+  }
+
+  /** Targeted DOM patch on SSE ticks — preserves all input focus and scroll positions. */
+  function patchInspectorLiveChrome() {
+    const pane = q("#wa-inspector-pane");
+    const run = state.selectedRunId ? state.runs.get(state.selectedRunId) : null;
+    if (!pane || !run) return;
+    const fuse = run.fuse || {};
+    const tripped = run.state === "FUSE_BLOWN" || fuse.tripped;
+    const fuseText = pane.querySelector('[data-role="insp-fuse-text"]');
+    const fuseBar = pane.querySelector('[data-role="insp-fuse-bar"]');
+    const fuseSpark = pane.querySelector('[data-role="insp-fuse-spark"]');
+    const egressBtn = pane.querySelector('[data-role="insp-egress"]');
+    if (fuseText) fuseText.textContent = D().formatFuseHeader(fuse);
+    if (fuseBar) fuseBar.value = D().spendPct(fuse);
+    if (fuseSpark) fuseSpark.innerHTML = D().renderSparklineSvg(fuse.spend_ticks_micro_usd, fuse.cap_micro_usd, tripped);
+    if (egressBtn) {
+      egressBtn.textContent = D().formatEgressPill(run);
+      egressBtn.classList.toggle("alert", (run.egress_blocked || 0) > 0 || (run.gate_blocked || 0) > 0);
+    }
+  }
+
+  function renderInspectorTabBody() {
+    const body = q("#wa-tab-body");
+    const run = state.selectedRunId ? state.runs.get(state.selectedRunId) : null;
+    if (!body || !run) return;
     if (state.activeTab === "proof") {
-      proof.renderProofCardPanel(body, run, authHeaders(false), {
+      P().renderProofCardPanel(body, run, authHeaders(false), {
+        onToast: showToast,
         onFinish: (id, payload) =>
           apiJson(`/api/walkaway/runs/${encodeURIComponent(id)}/finish`, {
             method: "POST",
@@ -697,13 +672,16 @@
           const res = await apiJson(`/api/walkaway/runs/${encodeURIComponent(winnerId)}/pick-winner`, {
             method: "POST",
           });
-          if (res.run) await loadRuns();
+          if (res.run) {
+            showToast("Winner kept & losing worktree pruned");
+            await loadRuns();
+          }
         },
       });
     } else if (state.activeTab === "diff") {
       const diff = state.diffs.get(run.id);
       const lines = diff && diff.diff_text ? diff.diff_text.split("\n") : ["No worktree diff recorded yet."];
-      proof.mountVirtualizedLines(body, lines, (line) =>
+      P().mountVirtualizedLines(body, lines, (line) =>
         line.startsWith("+") && !line.startsWith("+++")
           ? "diff-add"
           : line.startsWith("-") && !line.startsWith("---")
@@ -713,22 +691,21 @@
           : ""
       );
     } else {
-      const lines = state.transcripts.get(run.id) || [];
-      proof.mountVirtualizedLines(body, lines, (l) => (l && l.stream ? l.stream : ""));
+      P().mountVirtualizedLines(body, state.transcripts.get(run.id) || [], (l) => (l && l.stream ? l.stream : ""));
     }
-
-    renderAuditDrawer(run);
   }
 
   function renderAuditDrawer(run) {
-    const drawerEl = state.rootEl && state.rootEl.querySelector("#wa-audit-drawer");
-    if (!drawerEl || !window.RecodeWalkAwayDrawer) return;
-    window.RecodeWalkAwayDrawer.renderDrawer(
+    const drawerEl = q("#wa-audit-drawer");
+    const backdrop = q("#wa-drawer-backdrop");
+    if (!drawerEl || !D()) return;
+    if (backdrop) backdrop.hidden = !state.drawerOpen || !run;
+    D().renderDrawer(
       drawerEl,
       {
         open: state.drawerOpen,
         run,
-        entries: state.audits.get(run.id) || [],
+        entries: (run && state.audits.get(run.id)) || [],
         filter: state.drawerFilter,
         query: state.drawerQuery,
       },
@@ -741,8 +718,8 @@
           state.drawerFilter = f;
           renderAuditDrawer(run);
         },
-        onQuery: (q) => {
-          state.drawerQuery = q;
+        onQuery: (qry) => {
+          state.drawerQuery = qry;
           renderAuditDrawer(run);
         },
         onOverride: async ({ source, target, scope }) => {
@@ -752,7 +729,8 @@
           });
           if (res.run) {
             state.runs.set(run.id, res.run);
-            await selectRun(run.id);
+            showToast(`Applied ${scope.replace(/_/g, " ")} override for ${target}`);
+            await selectRun(run.id, false);
           }
         },
       }
@@ -762,7 +740,14 @@
   function mount(rootEl, getToken) {
     state.rootEl = rootEl;
     state.getToken = getToken;
-    renderShell();
+    state.rootEl.innerHTML = D().renderShellHtml({
+      capPresets: CAP_PRESETS,
+      egressProfiles: EGRESS_PROFILES,
+      capUsd: state.capUsd,
+      egressProfile: state.egressProfile,
+      raceModelB: state.raceModelB,
+    });
+    bindShellEvents();
     refreshProviders(false);
     loadRuns();
     startSseStream();
