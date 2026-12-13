@@ -254,7 +254,7 @@
             <form class="wa-composer" id="wa-composer">
               <div class="wa-composer-title">
                 <span>Walk Away Composer</span>
-                <label style="display:inline-flex;align-items:center;gap:5px;font-size:11px;color:#e2e8f0;text-transform:none;">
+                <label class="wa-race-toggle-label">
                   <input type="checkbox" id="wa-race-toggle" /> Race Mode (2x Climb)
                 </label>
               </div>
@@ -263,7 +263,7 @@
                 <span class="wa-label">Hard Spend Cap (recode-kernel)</span>
                 <div class="wa-pills" id="wa-cap-pills">
                   ${CAP_PRESETS.map((v) => `<button type="button" class="wa-pill-btn ${v === state.capUsd ? "selected" : ""}" data-cap="${v}">$${v}</button>`).join("")}
-                  <input class="wa-input" id="wa-cap-custom" type="number" step="0.05" min="0.05" placeholder="Custom $" style="width:92px;" />
+                  <input class="wa-input wa-cap-custom" id="wa-cap-custom" type="number" step="0.05" min="0.05" placeholder="Custom $" />
                 </div>
               </div>
               <div class="wa-control-group">
@@ -284,24 +284,24 @@
                   <option value="claude">claude</option>
                   <option value="opencode">opencode</option>
                 </select>
-                <input class="wa-input" id="wa-race-model-b" value="${esc(state.raceModelB)}" style="flex:1;" />
+                <input class="wa-input wa-flex-1" id="wa-race-model-b" value="${esc(state.raceModelB)}" />
               </div>
               <button type="submit" class="wa-launch-btn" id="wa-launch-btn">Launch Bounded Worktree Run</button>
-              <details class="wa-muted" style="margin-top:2px;">
-                <summary style="cursor:pointer;user-select:none;">Quick Demo Presets (offline fixtures)</summary>
-                <div class="wa-pills" style="margin-top:6px;">
+              <details class="wa-muted wa-demo-details">
+                <summary class="wa-demo-summary">Quick Demo Presets (offline fixtures)</summary>
+                <div class="wa-pills wa-demo-pills">
                   <button type="button" class="wa-btn warn" data-demo="fuse">Fuse Trip ($0.10)</button>
                   <button type="button" class="wa-btn" data-demo="egress">orbd Block + Gate</button>
                   <button type="button" class="wa-btn primary" data-demo="race">2x Climb Race</button>
                   <button type="button" class="wa-btn" data-demo="load">10-Stream Load</button>
                 </div>
               </details>
-              <div class="wa-muted" id="wa-launch-error" style="color:#fca5a5;"></div>
+              <div class="wa-muted wa-error-text" id="wa-launch-error"></div>
             </form>
             <div class="wa-runs-list" id="wa-runs-list"></div>
           </aside>
           <section class="wa-main">
-            <div id="wa-detail-host" style="display:flex;flex-direction:column;height:100%;min-height:0;"></div>
+            <div id="wa-detail-host" class="wa-detail-host"></div>
             <aside class="wa-drawer" id="wa-audit-drawer" hidden></aside>
           </section>
         </div>
@@ -462,7 +462,7 @@
       <select class="wa-select" id="wa-provider-sel">
         ${providers.map((p) => `<option value="${esc(p.id)}" ${p.id === state.provider ? "selected" : ""}>${esc(p.id)}</option>`).join("")}
       </select>
-      <input class="wa-input" id="wa-model-input" value="${esc(state.model)}" style="flex:1;" placeholder="Model ID" />
+      <input class="wa-input wa-flex-1" id="wa-model-input" value="${esc(state.model)}" placeholder="Model ID" />
     `;
     const ps = row.querySelector("#wa-provider-sel");
     const mi = row.querySelector("#wa-model-input");
@@ -540,7 +540,7 @@
     const drawer = window.RecodeWalkAwayDrawer;
     const runs = Array.from(state.runs.values()).sort((a, b) => (b.updated_ms || 0) - (a.updated_ms || 0));
     if (runs.length === 0) {
-      el.innerHTML = `<div class="wa-muted" style="padding:12px;">No Walk Away worktree runs yet. Set a hard spend cap, pick an orbd egress profile, and launch 1–10 parallel tasks.</div>`;
+      el.innerHTML = `<div class="wa-muted wa-empty-pad">No Walk Away worktree runs yet. Set a hard spend cap, pick an orbd egress profile, and launch 1–10 parallel tasks.</div>`;
       return;
     }
     el.innerHTML = runs
@@ -571,7 +571,7 @@
     const run = state.selectedRunId ? state.runs.get(state.selectedRunId) : null;
 
     if (!run) {
-      host.innerHTML = `<div style="padding:32px;" class="wa-muted">Select a bounded Walk Away run or launch a new batch on the left.</div>`;
+      host.innerHTML = `<div class="wa-muted wa-empty-main">Select a bounded Walk Away run or launch a new batch on the left.</div>`;
       if (drawerEl) drawerEl.hidden = true;
       return;
     }
@@ -587,7 +587,7 @@
         <div class="wa-header-top">
           <div>
             <div class="wa-row">
-              <strong style="font-size:16px;">${esc(run.title)}</strong>
+              <strong class="wa-heading-md">${esc(run.title)}</strong>
               <span class="wa-state-tag ${esc(run.state)}">${esc(run.state)}</span>
             </div>
             <div class="wa-muted">Worktree branch <code>${esc(run.branch)}</code> · ${esc(run.provider)}/${esc(run.model)}</div>
@@ -601,7 +601,7 @@
         </div>
         <div class="wa-fuse-chrome ${tripped ? "tripped" : ""}">
           <span class="wa-fuse-readout">${esc(drawer.formatFuseHeader(fuse))}</span>
-          <div class="wa-fuse-bar-wrap"><div class="wa-fuse-bar-fill" style="width:${pct}%"></div></div>
+          <div class="wa-fuse-bar-wrap"><progress class="wa-fuse-progress" max="100" value="${pct}" aria-label="Spend cap utilization"></progress></div>
           ${drawer.renderSparklineSvg(fuse.spend_ticks_micro_usd, fuse.cap_micro_usd, tripped)}
         </div>
       </header>
@@ -615,7 +615,7 @@
               <div class="wa-row">
                 <button type="button" class="wa-btn warn" data-bump-usd="2">Bump +$2 &amp; Resume</button>
                 <button type="button" class="wa-btn warn" data-bump-usd="5">Bump +$5 &amp; Resume</button>
-                <input class="wa-input" id="wa-custom-bump" type="number" step="0.05" min="0.05" placeholder="New cap $" style="width:94px;" />
+                <input class="wa-input wa-cap-custom" id="wa-custom-bump" type="number" step="0.05" min="0.05" placeholder="New cap $" />
                 <button type="button" class="wa-btn primary" id="wa-custom-bump-btn">Resume</button>
               </div>
             </div>`

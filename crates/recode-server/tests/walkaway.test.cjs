@@ -18,6 +18,7 @@ test("Walk Away UI scripts parse cleanly with valid JS syntax", () => {
   ]) {
     const src = fs.readFileSync(path.join(uiDir, name), "utf8");
     assert.ok(src.length > 0 && src.length <= maxBytes, `${name} should stay under ${maxBytes} B (got ${src.length})`);
+    assert.ok(!src.includes('style="'), `${name} must not emit inline style="..." attributes (blocked by strict style-src 'self' CSP)`);
     // Compiling with vm.Script verifies exact syntax cleanly.
     new vm.Script(src, { filename: name });
   }

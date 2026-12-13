@@ -124,7 +124,7 @@
         </div>
         <button type="button" class="wa-btn" data-action="close-drawer">Close</button>
       </div>
-      <div style="padding:10px 16px;border-bottom:1px solid rgba(148,163,184,0.16);display:flex;flex-direction:column;gap:8px;">
+      <div class="wa-drawer-controls">
         <div class="wa-pills">
           ${filters
             .map(
@@ -133,7 +133,7 @@
             )
             .join("")}
         </div>
-        <input class="wa-input" type="search" placeholder="Filter host, method, command…" value="${esc(state.query)}" data-action="search-audit" />
+        <input class="wa-input wa-drawer-search" type="search" placeholder="Filter host, method, command…" value="${esc(state.query)}" data-action="search-audit" />
       </div>
       <div class="wa-drawer-list">
         ${

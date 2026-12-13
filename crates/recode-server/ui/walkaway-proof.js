@@ -107,8 +107,8 @@
       <div class="wa-proof-card">
         <div class="wa-header-top">
           <div>
-            <div class="wa-label" style="color:#38bdf8;">Pressings Verified Proof Card</div>
-            <strong style="font-size:16px;">${esc(card.title)}</strong>
+            <div class="wa-label wa-label-accent">Pressings Verified Proof Card</div>
+            <strong class="wa-heading-md">${esc(card.title)}</strong>
             <div class="wa-muted">Branch <code>${esc(card.branch)}</code> · ${esc(card.provider)}/${esc(card.model)}${card.pressing_id ? ` · Pressing <code>${esc(card.pressing_id)}</code>` : ""}</div>
           </div>
           <div class="wa-row">
@@ -125,19 +125,19 @@
         </div>
         ${raceHtml}
         <div>
-          <div class="wa-label" style="margin-bottom:6px;">Changed Files (${(card.changed_files || []).length}) · +${card.diff_added} / -${card.diff_removed}</div>
+          <div class="wa-label wa-label-spaced">Changed Files (${(card.changed_files || []).length}) · +${card.diff_added} / -${card.diff_removed}</div>
           <div class="wa-pills">
             ${(card.changed_files || []).map((f) => `<span class="wa-chip"><code>${esc(f)}</code></span>`).join("") || `<span class="wa-muted">No files modified</span>`}
           </div>
         </div>
-        <div style="border-top:1px solid rgba(148,163,184,0.16);padding-top:12px;">
-          <div class="wa-label" style="margin-bottom:6px;">One-Button Finish Line</div>
+        <div class="wa-finish-section">
+          <div class="wa-label wa-label-spaced">One-Button Finish Line</div>
           <div class="wa-row">
             <button type="button" class="wa-btn primary" data-finish="pr">Commit → Push → Open PR</button>
             <button type="button" class="wa-btn" data-finish="local">Commit Locally</button>
             <button type="button" class="wa-btn" data-finish="dry">Dry-Run Receipt</button>
           </div>
-          <pre class="wa-muted" data-role="finish-status" style="margin-top:8px;white-space:pre-wrap;"></pre>
+          <pre class="wa-muted wa-finish-status" data-role="finish-status"></pre>
         </div>
       </div>
     `;
@@ -179,7 +179,7 @@
       typeof race.latency_delta_ms === "number" ? `${race.latency_delta_ms >= 0 ? "+" : ""}${race.latency_delta_ms}ms` : "n/a";
     return `
       <div>
-        <div class="wa-label" style="margin-bottom:6px;color:#38bdf8;">Climb Race Comparison · Cost Δ ${esc(costDelta)} · Latency Δ ${esc(latDelta)}</div>
+        <div class="wa-label wa-label-accent">Climb Race Comparison · Cost Δ ${esc(costDelta)} · Latency Δ ${esc(latDelta)}</div>
         <div class="wa-race-grid">
           ${(race.arms || [])
             .map((arm) => {
@@ -200,14 +200,15 @@
     `;
   }
 
-  /** Virtualized inline diff renderer for P4 smoothness on large worktree diffs. */
+  /** Virtualized inline diff renderer for P4 smoothness on large worktree diffs (CSP-safe CSSOM). */
   function mountVirtualizedLines(container, lines, classifyLine) {
     const drawer = window.RecodeWalkAwayDrawer;
     const rowHeight = 20;
-    container.innerHTML = `<div class="wa-virtual-viewport"><div class="wa-virtual-spacer" style="position:relative;height:${lines.length * rowHeight}px;"></div></div>`;
+    container.innerHTML = `<div class="wa-virtual-viewport"><div class="wa-virtual-spacer"></div></div>`;
     const viewport = container.querySelector(".wa-virtual-viewport");
     const spacer = container.querySelector(".wa-virtual-spacer");
     if (!viewport || !spacer) return;
+    spacer.style.height = `${lines.length * rowHeight}px`;
 
     function paint() {
       const win = drawer.computeVirtualWindow(
@@ -217,14 +218,18 @@
         rowHeight,
         12
       );
-      let html = "";
+      const frag = document.createDocumentFragment();
       for (let i = win.start; i < win.end; i++) {
         const item = lines[i];
         const cls = classifyLine ? classifyLine(item) : "";
         const text = typeof item === "string" ? item : item.text || "";
-        html += `<div class="wa-virtual-line ${cls}" style="position:absolute;left:0;right:0;top:${i * rowHeight}px;">${esc(text)}</div>`;
+        const row = document.createElement("div");
+        row.className = cls ? `wa-virtual-line ${cls}` : "wa-virtual-line";
+        row.style.top = `${i * rowHeight}px`;
+        row.textContent = text;
+        frag.appendChild(row);
       }
-      spacer.innerHTML = html;
+      spacer.replaceChildren(frag);
     }
 
     let raf = 0;
