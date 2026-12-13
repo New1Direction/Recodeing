@@ -1,0 +1,143 @@
+"use strict";
+// Tiny lazy bootstrapper for Recodeing "Walk Away" Edition.
+// Keeps initial page payload minimal while registering the Walk Away hero tab and live topbar HUD.
+
+(function () {
+  let loaded = false;
+  let loading = null;
+
+  function token() {
+    try {
+      return sessionStorage.getItem("recode-session-token") || "";
+    } catch {
+      return "";
+    }
+  }
+
+  function loadCss(href) {
+    if (document.querySelector(`link[href="${href}"]`)) return;
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = href;
+    document.head.appendChild(link);
+  }
+
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      if (document.querySelector(`script[src="${src}"]`)) return resolve();
+      const s = document.createElement("script");
+      s.src = src;
+      s.async = false;
+      s.onload = () => resolve();
+      s.onerror = () => reject(new Error(`Failed to load ${src}`));
+      document.head.appendChild(s);
+    });
+  }
+
+  async function ensureLoaded() {
+    if (loaded) return;
+    if (loading) return loading;
+    loading = (async () => {
+      loadCss("/walkaway.css");
+      await loadScript("/walkaway-drawer.js");
+      await loadScript("/walkaway-proof.js");
+      await loadScript("/walkaway-app.js");
+      loaded = true;
+      if (window.RecodeWalkAwayApp) {
+        window.RecodeWalkAwayApp.mount(document.getElementById("walkaway-view"), token);
+      }
+    })();
+    return loading;
+  }
+
+  function activateWalkAway() {
+    const view = document.getElementById("walkaway-view");
+    const nav = document.getElementById("nav-walkaway");
+    if (!view || !nav) return;
+
+    document.querySelectorAll(".rail-nav .rail-item").forEach((el) => {
+      el.classList.remove("active");
+      el.setAttribute("aria-selected", "false");
+    });
+    nav.classList.add("active");
+    nav.setAttribute("aria-selected", "true");
+
+    const parent = view.parentElement;
+    if (parent) {
+      Array.from(parent.children).forEach((child) => {
+        if (child.getAttribute && (child.getAttribute("role") === "tabpanel" || (child.id && child.id.endsWith("-view")))) {
+          child.hidden = child !== view;
+        }
+      });
+    }
+    view.hidden = false;
+    const crumb = document.getElementById("breadcrumb-view");
+    if (crumb) crumb.textContent = "Walk Away";
+
+    ensureLoaded().then(() => {
+      if (window.RecodeWalkAwayApp) window.RecodeWalkAwayApp.onShow();
+    });
+  }
+
+  function hideWalkAway() {
+    const view = document.getElementById("walkaway-view");
+    const nav = document.getElementById("nav-walkaway");
+    if (view) view.hidden = true;
+    if (nav) {
+      nav.classList.remove("active");
+      nav.setAttribute("aria-selected", "false");
+    }
+  }
+
+  function init() {
+    const nav = document.getElementById("nav-walkaway");
+    if (!nav) return;
+    nav.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      activateWalkAway();
+    });
+    document.querySelectorAll(".rail-nav .rail-item").forEach((btn) => {
+      if (btn.id !== "nav-walkaway") {
+        btn.addEventListener("click", () => hideWalkAway());
+      }
+    });
+    const hud = document.getElementById("wa-topbar-hud");
+    if (hud) hud.addEventListener("click", () => activateWalkAway());
+
+    // Pre-fetch background run count for topbar HUD & rail badge without blocking first paint.
+    setTimeout(() => {
+      const t = token();
+      if (!t) return;
+      fetch("/api/walkaway/runs", { headers: { Authorization: `Bearer ${t}` } })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!data || !Array.isArray(data.runs)) return;
+          const active = data.runs.filter((r) => r.state === "RUNNING" || r.state === "RESUMED" || r.state === "FUSE_BLOWN");
+          const badge = document.getElementById("rail-walkaway-badge");
+          if (badge) {
+            badge.textContent = String(active.length || data.runs.length);
+            badge.hidden = data.runs.length === 0;
+          }
+          if (hud && active.length > 0) {
+            loadCss("/walkaway.css");
+            hud.hidden = false;
+            const blown = active.filter((r) => r.state === "FUSE_BLOWN").length;
+            hud.classList.toggle("tripped", blown > 0);
+            hud.textContent = blown > 0
+              ? `⚡ ${blown} FUSE TRIPPED · ${active.length} active`
+              : `⚡ Walk Away: ${active.length} running`;
+          }
+        })
+        .catch(() => {});
+    }, 350);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+
+  window.RecodeWalkAway = { open: activateWalkAway, ensureLoaded };
+})();

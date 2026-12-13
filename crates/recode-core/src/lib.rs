@@ -35,6 +35,7 @@ pub mod paths;
 pub mod sandbox;
 pub mod theme;
 pub mod tool;
+pub mod walkaway;
 
 pub use content::{Block, ImageSource, Message, MessageKind, MessageMeta, Origin, Part, Role};
 pub use decision::{

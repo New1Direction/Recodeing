@@ -32,6 +32,8 @@ pub mod ids;
 pub mod instance;
 pub mod mcp;
 pub mod ops;
+pub mod proof_card;
+pub mod proof_png;
 pub mod publish;
 pub mod read;
 pub mod serve;

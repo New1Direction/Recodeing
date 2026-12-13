@@ -262,4 +262,117 @@ fn without_a_ceiling_requests_need_no_estimate() {
     let (budget, _) = budget.admit().unwrap();
     assert_eq!(budget.usage().in_flight_estimate_micro_usd, 0);
     assert!(budget.within_limits());
+    assert_eq!(budget.fuse_status(), FuseStatus::Uncapped);
+}
+
+#[test]
+fn fuse_trips_at_ceiling_and_monotonic_cap_bump_rearms_preserving_spend() {
+    let budget = ceiling(5, 100_000);
+    assert_eq!(
+        budget.fuse_status(),
+        FuseStatus::Armed {
+            spent_micro_usd: 0,
+            ceiling_micro_usd: 100_000,
+            in_flight_estimate_micro_usd: 0,
+            remaining_micro_usd: 100_000,
+        }
+    );
+
+    let (inflight, _) = budget.admit_estimated(Some(60_000)).unwrap();
+    let settled = inflight
+        .finish_estimated(cost(100_000), Some(60_000))
+        .unwrap();
+    assert_eq!(
+        settled.fuse_status(),
+        FuseStatus::Tripped {
+            reason: FuseTripReason::CeilingReached,
+            spent_micro_usd: Some(100_000),
+            ceiling_micro_usd: 100_000,
+            in_flight_estimate_micro_usd: 0,
+        }
+    );
+    assert_eq!(
+        settled.admit_estimated(Some(1)),
+        Err(Refusal::SpendReached { ceiling: 100_000 })
+    );
+
+    // Lower or equal cap bumps are refused.
+    assert_eq!(settled.bump_spend_ceiling(0), Err(BumpRefusal::ZeroCeiling));
+    assert_eq!(
+        settled.bump_spend_ceiling(100_000),
+        Err(BumpRefusal::NotHigher {
+            current: 100_000,
+            requested: 100_000,
+        })
+    );
+    assert_eq!(
+        settled.bump_spend_ceiling(50_000),
+        Err(BumpRefusal::NotHigher {
+            current: 100_000,
+            requested: 50_000,
+        })
+    );
+
+    // Bumping to $0.25 re-arms the fuse while preserving exact spent_micro_usd.
+    let bumped = settled.bump_spend_ceiling(250_000).unwrap();
+    assert_eq!(bumped.limits().spend_ceiling(), Some(250_000));
+    assert_eq!(bumped.usage().spent_micro_usd, Some(100_000));
+    assert_eq!(
+        bumped.fuse_status(),
+        FuseStatus::Armed {
+            spent_micro_usd: 100_000,
+            ceiling_micro_usd: 250_000,
+            in_flight_estimate_micro_usd: 0,
+            remaining_micro_usd: 150_000,
+        }
+    );
+    assert!(bumped.admit_estimated(Some(50_000)).is_ok());
+
+    // Unknown spend trips the fuse and refuses cap bumps.
+    let unknown = bumped.record_spend(None);
+    assert_eq!(
+        unknown.fuse_status(),
+        FuseStatus::Tripped {
+            reason: FuseTripReason::SpendUnknown,
+            spent_micro_usd: None,
+            ceiling_micro_usd: 250_000,
+            in_flight_estimate_micro_usd: 0,
+        }
+    );
+    assert_eq!(
+        unknown.bump_spend_ceiling(500_000),
+        Err(BumpRefusal::SpendUnknown)
+    );
+}
+
+#[test]
+fn checkpoint_requires_settled_budget_and_roundtrips_cleanly() {
+    let budget = ceiling(5, 100_000);
+    let (inflight, _) = budget.admit_estimated(Some(40_000)).unwrap();
+    assert_eq!(
+        inflight.checkpoint(),
+        Err(CheckpointError::RequestsInFlight)
+    );
+
+    let settled = inflight
+        .finish_estimated(cost(100_000), Some(40_000))
+        .unwrap();
+    let cp = settled.checkpoint().unwrap();
+    let restored = Budget::restore_checkpoint(cp).unwrap();
+    assert_eq!(restored.usage().spent_micro_usd, Some(100_000));
+    assert_eq!(restored.limits(), settled.limits());
+    assert_eq!(restored.fuse_status(), settled.fuse_status());
+
+    // Bumping after restoring from checkpoint works seamlessly.
+    let resumed = restored.bump_spend_ceiling(250_000).unwrap();
+    assert_eq!(resumed.usage().spent_micro_usd, Some(100_000));
+    assert!(resumed.admit_estimated(Some(50_000)).is_ok());
+
+    // Corrupt checkpoint exceeding max_requests is rejected.
+    let mut bad = cp;
+    bad.completed = 10;
+    assert_eq!(
+        Budget::restore_checkpoint(bad),
+        Err(CheckpointError::InvalidState)
+    );
 }

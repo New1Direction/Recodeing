@@ -23,6 +23,13 @@ fn every_step() {
         if let Ok(finished) = admitted.finish(reply) {
             black_box(finished.usage());
             black_box(finished.within_limits());
+            black_box(finished.fuse_status());
+            if let Ok(bumped) = finished.bump_spend_ceiling(black_box(2_000)) {
+                black_box(bumped.fuse_status());
+            }
+            if let Ok(cp) = finished.checkpoint() {
+                let _ = black_box(Budget::restore_checkpoint(cp));
+            }
         }
     }
 }

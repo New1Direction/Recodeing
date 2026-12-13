@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 orbd-runner = { path = "runner" }
+recode-core = { workspace = true }
 anyhow = "1.0.104"
 base64 = "0.23"
 clap = { version = "4.6.7", features = ["derive", "env"] }

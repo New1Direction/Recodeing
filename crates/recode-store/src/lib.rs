@@ -94,6 +94,7 @@ mod schema;
 mod store;
 mod takes;
 mod time;
+mod walkaway;
 
 pub use claims::{
     CeilingSpend, ClaimRefused, SettledClaim, SettledSpend, SpendClaim, SpendClaimId,
@@ -123,3 +124,4 @@ pub use takes::{
     normalize_tag,
 };
 pub use time::rfc3339_utc;
+pub use walkaway::{StoredWalkAwayEvent, StoredWalkAwayRun};

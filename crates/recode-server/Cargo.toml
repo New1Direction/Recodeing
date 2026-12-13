@@ -12,6 +12,8 @@ workspace = true
 
 [dependencies]
 recode-core.workspace = true
+recode-kernel.workspace = true
+recode-gate.workspace = true
 recode-bots.workspace = true
 recode-ffi.workspace = true
 recode-ext.workspace = true
