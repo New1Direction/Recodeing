@@ -1,5 +1,6 @@
 //! Bot domain types. Stored as columns or JSON in `bots.db`.
 
+use crate::cloud_model::CloudConfig;
 use crate::error::{BotsError, Result};
 use serde::{Deserialize, Serialize};
 
@@ -193,6 +194,8 @@ pub struct Bot {
     pub model: BotModel,
     pub policy: BotPolicy,
     pub limits: BotLimits,
+    #[serde(default)]
+    pub cloud: CloudConfig,
     pub state: BotState,
     pub lead_cursor: i64,
     pub created_at_ms: i64,
@@ -216,6 +219,7 @@ pub struct NewBot {
     pub model: BotModel,
     pub policy: Option<BotPolicy>,
     pub limits: Option<BotLimits>,
+    pub cloud: Option<CloudConfig>,
 }
 
 /// State of one task. Names follow the controller's steps.
@@ -345,6 +349,20 @@ pub struct Outcomes {
     pub pr_url: Option<String>,
     /// GitHub reported the pull request as merged.
     pub merged: bool,
+    /// Authenticated preview URL (from an `orbd` Portal or staged production build).
+    pub preview_url: Option<String>,
+    /// Release record id in `bot_releases` when delivered through the release controller.
+    pub release_id: Option<String>,
+    /// Immutable staged deployment URL built before production promotion.
+    pub staged_url: Option<String>,
+    /// Verified live production URL after promotion and health checks.
+    pub production_url: Option<String>,
+    /// Integrated Git commit SHA promoted to production.
+    pub deployed_commit: Option<String>,
+    /// Real provider-metered spend recorded by an `orbd` worker, in micro-USD.
+    pub cost_micro_usd: Option<u64>,
+    /// Verified findings for read-only `investigate` tasks.
+    pub investigation_report: Option<String>,
 }
 
 /// One task as stored.
@@ -354,6 +372,9 @@ pub struct Task {
     pub bot_id: String,
     pub key: Option<String>,
     pub kind: String,
+    /// `change` (default: worker edits code) or `investigate` (read-only analysis + verified report).
+    #[serde(default = "default_task_mode")]
+    pub mode: String,
     pub origin: String,
     pub title: String,
     pub objective: String,
@@ -382,11 +403,17 @@ pub struct Task {
     pub updated_at_ms: i64,
 }
 
+fn default_task_mode() -> String {
+    "change".to_owned()
+}
+
 /// A task as the lead agent or a trigger asks for it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TaskSpec {
     pub key: Option<String>,
+    /// Optional task mode: `change` (default) or `investigate` (read-only).
+    pub mode: Option<String>,
     pub title: String,
     pub objective: String,
     pub acceptance: Vec<String>,
@@ -397,7 +424,7 @@ pub struct TaskSpec {
     pub max_requests: Option<u32>,
 }
 
-/// One process the controller started: a lead-agent wake, a worker attempt, or a verification.
+/// One process or cloud worker the controller started: lead wake, worker attempt, or verification.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Run {
     pub id: String,
@@ -419,6 +446,21 @@ pub struct Run {
     pub heartbeat_at_ms: i64,
     pub ended_at_ms: Option<i64>,
     pub note: Option<String>,
+    /// Execution backend (`local` or `orbd`).
+    #[serde(default = "default_backend")]
+    pub backend: String,
+    /// Remote run id on the backend (for example `orbd` run id).
+    pub external_id: Option<String>,
+    /// Deterministic idempotency key used to reattach after a crash without double-starting.
+    pub submission_key: Option<String>,
+    /// Real metered spend for this run, in micro-USD (when reported by `orbd`).
+    pub cost_micro_usd: Option<i64>,
+    /// Authenticated preview URL attached to this run (for example an `orbd` Portal URL).
+    pub preview_url: Option<String>,
+}
+
+fn default_backend() -> String {
+    "local".to_owned()
 }
 
 /// One conversation or activity event. `seq` is the durable cursor.
@@ -444,6 +486,8 @@ pub const WAKE_KINDS: &[&str] = &[
     "task_failed",
     "conflict",
     "publish_result",
+    "release_failed",
+    "release_rolled_back",
 ];
 
 /// A Needs-you item.

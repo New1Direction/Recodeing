@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex};
 
 mod acp;
 mod booth_git;
+mod cloud;
 mod compact_batch;
 mod compact_draft;
 mod compact_page;
@@ -551,6 +552,11 @@ enum Command {
         #[command(subcommand)]
         action: imorb::Action,
     },
+    /// Run headless cloud daemon (`serve`), inspect cloud readiness (`status`), or emit systemd units.
+    Cloud {
+        #[command(subcommand)]
+        action: cloud::Action,
+    },
     /// Watch active sessions, bots, live tool calls, repeat failures, and disk usage in one TUI.
     Top {
         /// Filter active agents and worktrees to a specific project folder.
@@ -968,7 +974,7 @@ async fn run_cli() -> Result<()> {
                         || port != 0
                         || exit_after_session;
                     if let Some(app_path) = find_installed_macos_app(home.as_deref()) {
-                        if desktop_should_handoff_to_mac_app(
+                        if dashboard::desktop_should_handoff_to_mac_app(
                             true,
                             browser_window,
                             has_session_overrides,
@@ -1354,6 +1360,7 @@ async fn run_cli() -> Result<()> {
                 dismiss,
             } => run_update(version, check, dismiss),
             Command::Imorb { action } => imorb::run(action),
+            Command::Cloud { action } => cloud::run(action).await,
             Command::Top {
                 project,
                 interval_ms,
@@ -5238,26 +5245,9 @@ fn find_installed_macos_app(home: Option<&Path>) -> Option<PathBuf> {
     find_installed_macos_app_in(&candidates)
 }
 
-fn desktop_should_handoff_to_mac_app(
-    is_macos: bool,
-    browser_window: bool,
-    has_session_overrides: bool,
-) -> bool {
-    is_macos && !browser_window && !has_session_overrides
-}
-
-fn read_plist_string(plist_xml: &str, key: &str) -> Option<String> {
-    let needle = format!("<key>{key}</key>");
-    let (_, after_key) = plist_xml.split_once(&needle)?;
-    let (_, after_open) = after_key.split_once("<string>")?;
-    let (value, _) = after_open.split_once("</string>")?;
-    let trimmed = value.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_string())
-}
-
 fn macos_app_version(app_path: &Path) -> Option<String> {
     let xml = std::fs::read_to_string(app_path.join("Contents/Info.plist")).ok()?;
-    read_plist_string(&xml, "CFBundleShortVersionString")
+    dashboard::read_plist_string(&xml, "CFBundleShortVersionString")
 }
 
 fn format_install_lines(
@@ -5643,10 +5633,18 @@ mod choice_tests {
 
     #[test]
     fn desktop_handoff_policy_only_triggers_without_overrides() {
-        assert!(desktop_should_handoff_to_mac_app(true, false, false));
-        assert!(!desktop_should_handoff_to_mac_app(false, false, false));
-        assert!(!desktop_should_handoff_to_mac_app(true, true, false));
-        assert!(!desktop_should_handoff_to_mac_app(true, false, true));
+        assert!(dashboard::desktop_should_handoff_to_mac_app(
+            true, false, false
+        ));
+        assert!(!dashboard::desktop_should_handoff_to_mac_app(
+            false, false, false
+        ));
+        assert!(!dashboard::desktop_should_handoff_to_mac_app(
+            true, true, false
+        ));
+        assert!(!dashboard::desktop_should_handoff_to_mac_app(
+            true, false, true
+        ));
     }
 
     #[test]
@@ -5663,11 +5661,11 @@ mod choice_tests {
 </dict>
 </plist>"#;
         assert_eq!(
-            read_plist_string(plist, "CFBundleShortVersionString").as_deref(),
+            dashboard::read_plist_string(plist, "CFBundleShortVersionString").as_deref(),
             Some("0.9.2")
         );
-        assert_eq!(read_plist_string(plist, "EmptyKey"), None);
-        assert_eq!(read_plist_string(plist, "MissingKey"), None);
+        assert_eq!(dashboard::read_plist_string(plist, "EmptyKey"), None);
+        assert_eq!(dashboard::read_plist_string(plist, "MissingKey"), None);
     }
 
     #[test]

@@ -3,9 +3,11 @@
 //! it on its next wake) and the rest of the block still applies.
 
 use crate::actions::{Actions, Ask, Integrate, Remember, Verdict};
+use crate::cloud_model::{DeliveryMode, effective_delivery_mode};
 use crate::error::{BotsError, Result};
 use crate::model::{Bot, Rule, Task, TaskSpec, TaskState};
 use crate::store::memory::{self, NewMemory};
+use crate::store::releases::{self, NewRelease};
 use crate::store::tasks::{self, TaskOrigin};
 use crate::store::{artifacts, events, inbox};
 use rusqlite::Connection;
@@ -276,18 +278,78 @@ pub(crate) fn publish_action(bot: &Bot, task: &Task) -> serde_json::Value {
 pub(crate) fn settle_review(tx: &Connection, bot: &Bot, task: &Task, why: &str) -> Result<()> {
     let id = Some(task.id.as_str());
     let branch = task.branch.as_deref().unwrap_or("(none)");
-    if !task.outcomes.patch_prepared {
+    if !task.outcomes.patch_prepared || task.mode == "investigate" {
         tasks::transition(tx, &task.id, TaskState::Reviewing, TaskState::Succeeded)?;
         return note(
             tx,
             bot,
             id,
             "task_accepted",
-            &format!(
-                "Accepted \"{}\". It made no changes to publish.",
-                task.title
-            ),
+            &if task.mode == "investigate" {
+                format!("Accepted investigation \"{}\".", task.title)
+            } else {
+                format!(
+                    "Accepted \"{}\". It made no changes to publish.",
+                    task.title
+                )
+            },
         );
+    }
+    let (delivery_mode, downgrade_reason) = effective_delivery_mode(bot, task)?;
+    if let Some(reason) = &downgrade_reason {
+        note(
+            tx,
+            bot,
+            id,
+            "delivery_downgraded",
+            &format!("Task \"{}\": {reason}.", task.title),
+        )?;
+    }
+    if delivery_mode != DeliveryMode::PrOnly
+        && task.outcomes.checks_passed == Some(true)
+        && let (Some(base_commit), Some(source_commit)) =
+            (task.base_commit.as_deref(), task.head_commit.as_deref())
+    {
+        let target = bot
+            .cloud
+            .delivery
+            .production_url
+            .as_deref()
+            .or(bot.cloud.delivery.vercel_project.as_deref())
+            .unwrap_or(bot.cloud.delivery.adapter.as_str());
+        let rel = releases::create_or_get(
+            tx,
+            &NewRelease {
+                bot_id: &bot.id,
+                task_id: &task.id,
+                delivery_mode,
+                target,
+                base_commit,
+                source_commit,
+                evidence: serde_json::json!({
+                    "files": task.changed_files,
+                    "patch_sha256": task.patch_sha256,
+                    "checks_passed": task.outcomes.checks_passed,
+                    "cost_micro_usd": task.outcomes.cost_micro_usd,
+                }),
+            },
+        )?;
+        let mut outcomes = task.outcomes.clone();
+        outcomes.release_id = Some(rel.id.clone());
+        tasks::set_outcomes(tx, &task.id, &outcomes)?;
+        tasks::transition(tx, &task.id, TaskState::Reviewing, TaskState::Publishing)?;
+        let msg = match delivery_mode {
+            DeliveryMode::AutoDeploy => format!(
+                "Accepted \"{}\". Queued release {} for automatic staging, health check, and promotion.",
+                task.title, rel.id
+            ),
+            DeliveryMode::StagedPromote => format!(
+                "Accepted \"{}\". Queued release {} to build a staged preview for your 1-tap promotion.",
+                task.title, rel.id
+            ),
+            DeliveryMode::PrOnly => String::new(),
+        };
+        return note(tx, bot, id, "task_accepted", &msg);
     }
     if bot.policy.publish_pr == Rule::Deny || bot.repos.is_empty() {
         tasks::transition(tx, &task.id, TaskState::Reviewing, TaskState::Succeeded)?;

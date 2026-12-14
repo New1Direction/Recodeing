@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// `PRAGMA application_id` of a bots database: the ASCII bytes `RBOT`.
 pub const APPLICATION_ID: i32 = 0x5242_4F54;
 /// The schema version this build writes.
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 const MIGRATION_1: &str = r#"
@@ -224,7 +224,68 @@ CREATE TABLE bot_deliveries (
 );
 "#;
 
-const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_1)];
+const MIGRATION_2: &str = r#"
+ALTER TABLE bots ADD COLUMN cloud_json TEXT NOT NULL DEFAULT '{}';
+
+ALTER TABLE bot_tasks ADD COLUMN mode TEXT NOT NULL DEFAULT 'change';
+
+ALTER TABLE bot_runs ADD COLUMN backend TEXT NOT NULL DEFAULT 'local';
+ALTER TABLE bot_runs ADD COLUMN external_id TEXT;
+ALTER TABLE bot_runs ADD COLUMN submission_key TEXT;
+ALTER TABLE bot_runs ADD COLUMN cost_micro_usd INTEGER;
+ALTER TABLE bot_runs ADD COLUMN preview_url TEXT;
+CREATE UNIQUE INDEX bot_runs_by_submission
+    ON bot_runs(submission_key) WHERE submission_key IS NOT NULL;
+
+CREATE TABLE bot_releases (
+    id                     TEXT PRIMARY KEY NOT NULL,
+    bot_id                 TEXT NOT NULL REFERENCES bots(id),
+    task_id                TEXT NOT NULL REFERENCES bot_tasks(id),
+    state                  TEXT NOT NULL CHECK (state IN (
+                             'queued', 'integrating', 'staging', 'awaiting_promote',
+                             'promoting', 'checking_health', 'live', 'rolling_back',
+                             'rolled_back', 'failed', 'cancelled'
+                           )),
+    delivery_mode          TEXT NOT NULL,
+    target                 TEXT NOT NULL,
+    base_commit            TEXT NOT NULL,
+    source_commit          TEXT NOT NULL,
+    integrated_commit      TEXT,
+    deployment_id          TEXT,
+    staged_url             TEXT,
+    production_url         TEXT,
+    previous_deployment_id TEXT,
+    health_json            TEXT NOT NULL DEFAULT '{}',
+    evidence_json          TEXT NOT NULL DEFAULT '{}',
+    failure                TEXT,
+    attempts               INTEGER NOT NULL DEFAULT 0,
+    created_at_ms          INTEGER NOT NULL,
+    updated_at_ms          INTEGER NOT NULL,
+    promoted_at_ms         INTEGER,
+    rolled_back_at_ms      INTEGER
+);
+CREATE INDEX bot_releases_by_bot ON bot_releases(bot_id, created_at_ms);
+CREATE UNIQUE INDEX bot_releases_by_task ON bot_releases(task_id);
+
+CREATE TABLE bot_notifications (
+    id            TEXT PRIMARY KEY NOT NULL,
+    bot_id        TEXT NOT NULL REFERENCES bots(id),
+    task_id       TEXT,
+    event_kind    TEXT NOT NULL,
+    dedupe_key    TEXT NOT NULL UNIQUE,
+    title         TEXT NOT NULL,
+    body          TEXT NOT NULL,
+    url           TEXT,
+    state         TEXT NOT NULL CHECK (state IN ('pending', 'sent', 'failed')),
+    attempts      INTEGER NOT NULL DEFAULT 0,
+    last_error    TEXT,
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);
+CREATE INDEX bot_notifications_pending ON bot_notifications(state, updated_at_ms);
+"#;
+
+const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_1), (2, MIGRATION_2)];
 
 /// Milliseconds since the Unix epoch.
 pub fn now_ms() -> i64 {

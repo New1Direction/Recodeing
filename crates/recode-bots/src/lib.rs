@@ -6,14 +6,19 @@
 
 pub mod actions;
 pub mod agent;
+pub mod backend;
+pub mod cloud_model;
 pub mod commands;
 pub mod controller;
 pub mod db;
+pub mod deploy;
 pub mod error;
 pub mod git;
 pub mod github;
 pub mod lead;
 pub mod model;
+pub mod notify;
+pub mod orbd_backend;
 pub mod proc;
 pub mod schedule;
 pub mod store;

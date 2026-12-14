@@ -1,12 +1,13 @@
 //! What you can do to a bot: create it, talk to it, pause it, cancel work, and answer Needs you.
 //! These write durable state; the controller acts on it at its next pass.
 
-use crate::controller::{publish_action, publish_op_id};
+use crate::cloud_model::{Release, ReleaseState};
+use crate::controller::{promote_action, publish_action, publish_op_id};
 use crate::db::{immediate, now_ms};
 use crate::error::{BotsError, Result};
 use crate::model::{Bot, BotState, InboxItem, NewBot, Rule, Task, TaskState};
 use crate::store::bots::{self, BotUpdate};
-use crate::store::{events, inbox, ops, tasks};
+use crate::store::{events, inbox, ops, releases, tasks};
 use rusqlite::Connection;
 use serde::Deserialize;
 
@@ -223,6 +224,7 @@ fn task_of(tx: &Connection, item: &InboxItem) -> Result<Task> {
 fn approve(tx: &Connection, bot: &Bot, item: &InboxItem, action: &str) -> Result<()> {
     match action {
         "publish_pr" => approve_publish(tx, bot, item),
+        "promote_release" => approve_promote(tx, bot, item),
         "start_task" => {
             let task = task_of(tx, item)?;
             tasks::transition(tx, &task.id, TaskState::Blocked, TaskState::Queued)?;
@@ -321,6 +323,138 @@ fn approve_publish(tx: &Connection, bot: &Bot, item: &InboxItem) -> Result<()> {
     Ok(())
 }
 
+/// Approve promoting the exact staged build bound to this Needs-you item.
+fn approve_promote(tx: &Connection, bot: &Bot, item: &InboxItem) -> Result<()> {
+    let release_id = item
+        .action
+        .get("release")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| BotsError::invalid("promote_release item missing release id"))?;
+    let rel = releases::get(tx, release_id)?;
+    if rel.bot_id != bot.id || rel.state != ReleaseState::AwaitingPromote {
+        return Err(BotsError::Conflict(format!(
+            "this approval is out of date: release {} is now {}",
+            rel.id,
+            rel.state.as_str()
+        )));
+    }
+    let current = inbox::action_hash(&promote_action(&rel));
+    let reviewed = item.action_hash.as_deref().unwrap_or_default();
+    if current != reviewed || inbox::action_hash(&item.action) != reviewed {
+        return Err(BotsError::Conflict(
+            "this approval is out of date: the staged commit or deployment changed".into(),
+        ));
+    }
+    releases::transition(
+        tx,
+        &rel.id,
+        ReleaseState::AwaitingPromote,
+        ReleaseState::Promoting,
+    )?;
+    if let Ok(task) = tasks::get(tx, &rel.task_id) {
+        let mut outcomes = task.outcomes;
+        outcomes.approved = true;
+        tasks::set_outcomes(tx, &task.id, &outcomes)?;
+    }
+    inbox::resolve(tx, &item.id, "approved", None)?;
+    note(
+        tx,
+        &bot.id,
+        Some(&rel.task_id),
+        "approved",
+        events::actor::USER,
+        &format!(
+            "You approved promoting release {} ({}) to production.",
+            rel.id,
+            rel.staged_url.as_deref().unwrap_or("staged build")
+        ),
+    )?;
+    Ok(())
+}
+
+/// Directly promote a release currently waiting in `awaiting_promote` (1-tap phone/API promote).
+pub fn promote_release(conn: &mut Connection, bot_id: &str, release_id: &str) -> Result<Release> {
+    immediate(conn, |tx| {
+        let rel = releases::get(tx, release_id)?;
+        if rel.bot_id != bot_id {
+            return Err(BotsError::not_found("release", release_id));
+        }
+        if rel.state != ReleaseState::AwaitingPromote {
+            return Err(BotsError::Conflict(format!(
+                "release {} is {}, not waiting to be promoted",
+                rel.id,
+                rel.state.as_str()
+            )));
+        }
+        releases::transition(
+            tx,
+            &rel.id,
+            ReleaseState::AwaitingPromote,
+            ReleaseState::Promoting,
+        )?;
+        inbox::close_for_task(tx, &rel.task_id, "approved", "promoted via release action")?;
+        if let Ok(task) = tasks::get(tx, &rel.task_id) {
+            let mut outcomes = task.outcomes;
+            outcomes.approved = true;
+            tasks::set_outcomes(tx, &task.id, &outcomes)?;
+        }
+        note(
+            tx,
+            bot_id,
+            Some(&rel.task_id),
+            "approved",
+            events::actor::USER,
+            &format!(
+                "You triggered promotion of release {} to production.",
+                rel.id
+            ),
+        )?;
+        releases::get(tx, release_id)
+    })
+}
+
+/// Request an ownership-checked rollback of a `live` release to its recorded `previous_deployment_id`.
+pub fn rollback_release(
+    conn: &mut Connection,
+    bot_id: &str,
+    release_id: &str,
+    reason: &str,
+) -> Result<Release> {
+    immediate(conn, |tx| {
+        let rel = releases::get(tx, release_id)?;
+        if rel.bot_id != bot_id {
+            return Err(BotsError::not_found("release", release_id));
+        }
+        if rel.state != ReleaseState::Live {
+            return Err(BotsError::Conflict(format!(
+                "release {} is {}, only a live release can be rolled back",
+                rel.id,
+                rel.state.as_str()
+            )));
+        }
+        if rel.previous_deployment_id.is_none() {
+            return Err(BotsError::Conflict(
+                "release has no previous deployment recorded to roll back to".into(),
+            ));
+        }
+        releases::transition(tx, &rel.id, ReleaseState::Live, ReleaseState::RollingBack)?;
+        let why = if reason.trim().is_empty() {
+            "manual rollback requested by operator"
+        } else {
+            reason.trim()
+        };
+        note(
+            tx,
+            bot_id,
+            Some(&rel.task_id),
+            "rollback_requested",
+            events::actor::USER,
+            &format!("You requested rollback of release {}: {why}.", rel.id),
+        )?;
+        releases::get(tx, release_id)
+    })
+}
+
 fn reject(tx: &Connection, bot: &Bot, item: &InboxItem, action: &str, text: &str) -> Result<()> {
     let why = if text.trim().is_empty() {
         "no reason given"
@@ -328,6 +462,38 @@ fn reject(tx: &Connection, bot: &Bot, item: &InboxItem, action: &str, text: &str
         text.trim()
     };
     match action {
+        "promote_release" => {
+            if let Some(rel_id) = item.action.get("release").and_then(|v| v.as_str())
+                && let Ok(rel) = releases::get(tx, rel_id)
+                && rel.state == ReleaseState::AwaitingPromote
+            {
+                releases::transition(
+                    tx,
+                    &rel.id,
+                    ReleaseState::AwaitingPromote,
+                    ReleaseState::Cancelled,
+                )?;
+            }
+            let task = task_of(tx, item)?;
+            inbox::resolve(tx, &item.id, "rejected", Some(why))?;
+            if !task.state.is_terminal() {
+                tasks::fail(
+                    tx,
+                    &task.id,
+                    task.state,
+                    &format!("promotion rejected: {why}"),
+                )?;
+            }
+            note(
+                tx,
+                &bot.id,
+                Some(&task.id),
+                "inbox_answer",
+                events::actor::USER,
+                &format!("You rejected promoting \"{}\": {why}", task.title),
+            )?;
+            Ok(())
+        }
         "publish_pr" | "start_task" | "retry_publish" => {
             let task = task_of(tx, item)?;
             inbox::resolve(tx, &item.id, "rejected", Some(why))?;

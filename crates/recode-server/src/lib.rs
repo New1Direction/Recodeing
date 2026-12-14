@@ -9,11 +9,13 @@ mod attachment_read;
 mod automations_api;
 mod bots_api;
 mod bots_assets;
+mod bots_cloud_api;
 mod bots_config_api;
 mod changes_api;
 mod chatgpt_api;
 mod claude_agent_api;
 mod cli_api;
+pub mod cloud_auth;
 mod field_api;
 mod files_api;
 mod gemini_agent_api;
@@ -63,9 +65,11 @@ use recode_core::Coded;
 use recode_line::{InBlock, InMessage};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+#[cfg(test)]
+use std::net::Ipv4Addr;
 use std::{
     ffi::OsString,
-    net::{Ipv4Addr, SocketAddr},
+    net::SocketAddr,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -281,6 +285,7 @@ pub(crate) struct RoutingSelectionState {
 pub(crate) struct Shared {
     pub(crate) host: String,
     pub(crate) origin: String,
+    pub(crate) cloud_access: cloud_auth::CloudAccess,
     pub(crate) token: String,
     pub(crate) protocol: String,
     pub(crate) config: DashboardConfig,
@@ -356,26 +361,26 @@ pub struct Dashboard {
 }
 
 impl Dashboard {
-    /// Bind only to IPv4 loopback and create a fresh, unpredictable single-session secret.
+    /// Bind loopback (or env-configured cloud options) and create a session secret.
     pub async fn bind(config: DashboardConfig) -> Result<Self, DashboardError> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, config.port))
-            .await
-            .map_err(DashboardError::Listener)?;
-        let address = listener.local_addr().map_err(DashboardError::Listener)?;
-        let mut secret = [0_u8; 32];
-        getrandom::fill(&mut secret).map_err(|_| DashboardError::Random)?;
-        let token = hex::encode(secret);
-        let host = format!("127.0.0.1:{}", address.port());
-        let live_manager = if config.intro.mode == "live" {
-            Some(Arc::new(session::LiveSessionManager::new(
+        Self::bind_with_cloud(config, cloud_auth::CloudBindOptions::from_env()).await
+    }
+
+    /// Bind with explicit cloud access, persistent token file, and bots policy.
+    pub async fn bind_with_cloud(
+        config: DashboardConfig,
+        cloud_opts: cloud_auth::CloudBindOptions,
+    ) -> Result<Self, DashboardError> {
+        let ep = cloud_auth::bind_endpoint(config.port, &cloud_opts).await?;
+        let token = ep.token;
+        let live_manager = (config.intro.mode == "live").then(|| {
+            Arc::new(session::LiveSessionManager::new(
                 config.intro.provider.clone(),
                 config.intro.model.clone(),
                 config.initial_subagent_provider.clone(),
                 config.initial_subagent_model.clone(),
-            )))
-        } else {
-            None
-        };
+            ))
+        });
         let initial_theme = config
             .initial_theme
             .clone()
@@ -394,7 +399,7 @@ impl Dashboard {
         };
         let initial_project = config.project.clone();
         let initial_perm = permissions_api::PermissionState::from_intro_gate(&config.intro.gate);
-        let live_session = config.intro.mode == "live";
+        let live_session = cloud_opts.force_bots || config.intro.mode == "live";
         let bots = bots_api::BotsRuntime::from_env(
             recode_core::paths::Dirs::from_env().ok().map(|d| d.data),
             config.executable.clone(),
@@ -402,8 +407,9 @@ impl Dashboard {
         )
         .map_err(DashboardError::Bots)?;
         let state = Arc::new(Shared {
-            origin: format!("http://{host}"),
-            host,
+            origin: ep.origin,
+            host: ep.host,
+            cloud_access: ep.access,
             protocol: format!("recode-v1.{token}"),
             token: token.clone(),
             config,
@@ -441,15 +447,19 @@ impl Dashboard {
             bots,
         });
         Ok(Self {
-            listener,
+            listener: ep.listener,
             state,
             token,
         })
     }
 
-    /// The private link. The fragment is kept out of ordinary HTTP requests.
+    /// The private link. Uses the primary configured cloud origin when present.
     pub fn url(&self) -> String {
-        format!("{}/#{}", self.state.origin, self.token)
+        format!(
+            "{}/#{}",
+            self.state.cloud_access.primary_origin(&self.state.origin),
+            self.token
+        )
     }
 
     /// Serve until interrupted.
@@ -822,78 +832,24 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/api/rl/step", post(rl_api::manual_step))
         .route("/api/rl/export-c", post(rl_api::export_c))
         .route("/api/rl/autotune", post(rl_api::autotune))
-        .route("/api/bots/status", get(bots_api::status))
-        .route("/api/bots", get(bots_api::list).post(bots_api::create))
-        .route("/api/bots/inbox", get(bots_api::list_inbox))
-        .route("/api/bots/inbox/{item}/answer", post(bots_api::answer))
-        .route(
-            "/api/bots/webhook/{trigger}",
-            post(bots_config_api::webhook),
-        )
-        .route(
-            "/api/bots/{id}",
-            get(bots_api::get_bot).post(bots_api::update),
-        )
-        .route(
-            "/api/bots/{id}/events",
-            get(bots_api::list_events).post(bots_api::send_message),
-        )
-        .route("/api/bots/{id}/work", get(bots_api::work))
-        .route(
-            "/api/bots/{id}/artifacts/{artifact}",
-            get(bots_api::artifact),
-        )
-        .route(
-            "/api/bots/{id}/tasks/{task}/cancel",
-            post(bots_api::cancel_task),
-        )
-        .route(
-            "/api/bots/{id}/memory",
-            get(bots_config_api::list_memory).post(bots_config_api::add_memory),
-        )
-        .route(
-            "/api/bots/{id}/memory/export",
-            get(bots_config_api::export_memory),
-        )
-        .route(
-            "/api/bots/{id}/memory/{mem}",
-            post(bots_config_api::change_memory),
-        )
-        .route(
-            "/api/bots/{id}/memory/{mem}/sources",
-            get(bots_config_api::memory_sources),
-        )
-        .route(
-            "/api/bots/{id}/automation",
-            get(bots_config_api::list_automation),
-        )
-        .route(
-            "/api/bots/{id}/schedules",
-            post(bots_config_api::add_schedule),
-        )
-        .route(
-            "/api/bots/{id}/schedules/{sched}",
-            post(bots_config_api::change_schedule),
-        )
-        .route(
-            "/api/bots/{id}/triggers",
-            post(bots_config_api::add_trigger),
-        )
-        .route(
-            "/api/bots/{id}/triggers/{trig}",
-            post(bots_config_api::change_trigger),
-        )
+        .merge(bots_cloud_api::routes())
         .merge(swarm_assets::swarm_routes())
         .merge(walkaway::router())
         .with_state(state)
 }
 
 pub(crate) fn host_matches(headers: &HeaderMap, state: &Shared) -> bool {
-    headers.get(header::HOST).and_then(|v| v.to_str().ok()) == Some(state.host.as_str())
+    headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|h| state.cloud_access.host_allowed(&state.host, h))
 }
 
 fn origin_matches(headers: &HeaderMap, state: &Shared) -> bool {
-    headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) == Some(state.origin.as_str())
+    headers
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|o| state.cloud_access.origin_allowed(&state.origin, o))
 }
 
 /// Compare two secrets without stopping at the first different byte.
@@ -1528,6 +1484,7 @@ mod tests {
         Arc::new(Shared {
             host: "127.0.0.1:1234".into(),
             origin: "http://127.0.0.1:1234".into(),
+            cloud_access: cloud_auth::CloudAccess::default(),
             token: "secret".into(),
             protocol: "recode-v1.secret".into(),
             config: DashboardConfig {

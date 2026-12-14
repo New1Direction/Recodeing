@@ -10,12 +10,17 @@ mod apply;
 mod collect;
 mod dispatch;
 mod publish;
+pub(crate) mod release;
 mod watch;
 
 use crate::agent::Isolation;
+use crate::backend::WorkerBackend;
+use crate::deploy::{CurlHealthChecker, DeployAdapter, HealthChecker, StandardDeployAdapter};
 use crate::error::{BotsError, Result};
 use crate::github::GitHub;
 use crate::model::{Bot, BotState};
+use crate::notify::{CurlNotifyTransport, NotifyTransport};
+use crate::orbd_backend::OrbdBackend;
 use crate::store::{bots, events, ops};
 use rusqlite::Connection;
 use std::collections::HashMap;
@@ -26,6 +31,7 @@ use std::sync::Arc;
 
 pub(crate) use apply::publish_action;
 pub use publish::{PUBLISH_OP, marker};
+pub(crate) use release::promote_action;
 
 /// The start of a bot's marker, for recognising its own pull requests and issues.
 pub fn marker_prefix(bot_id: &str) -> String {
@@ -104,6 +110,10 @@ pub struct Controller {
     pub(crate) conn: Connection,
     pub(crate) cfg: Config,
     pub(crate) github: Arc<dyn GitHub>,
+    pub(crate) orbd: Arc<dyn WorkerBackend>,
+    pub(crate) deployer: Arc<dyn DeployAdapter>,
+    pub(crate) health: Arc<dyn HealthChecker>,
+    pub(crate) notifier: Arc<dyn NotifyTransport>,
     pub(crate) children: HashMap<String, Child>,
     /// Process groups asked to stop: (pid, run token, when).
     pub(crate) stopping: Vec<(i64, String, i64)>,
@@ -115,10 +125,36 @@ pub struct Controller {
 
 impl Controller {
     pub fn new(conn: Connection, cfg: Config, github: Arc<dyn GitHub>) -> Self {
+        let orbd: Arc<dyn WorkerBackend> = Arc::new(OrbdBackend::from_agent_bin(&cfg.agent_bin));
+        Self::with_cloud(
+            conn,
+            cfg,
+            github,
+            orbd,
+            Arc::new(StandardDeployAdapter),
+            Arc::new(CurlHealthChecker),
+            Arc::new(CurlNotifyTransport),
+        )
+    }
+
+    /// Construct a controller with explicit cloud execution, deploy, health, and notify adapters.
+    pub fn with_cloud(
+        conn: Connection,
+        cfg: Config,
+        github: Arc<dyn GitHub>,
+        orbd: Arc<dyn WorkerBackend>,
+        deployer: Arc<dyn DeployAdapter>,
+        health: Arc<dyn HealthChecker>,
+        notifier: Arc<dyn NotifyTransport>,
+    ) -> Self {
         Self {
             conn,
             cfg,
             github,
+            orbd,
+            deployer,
+            health,
+            notifier,
             children: HashMap::new(),
             stopping: Vec::new(),
             epoch: 0,
@@ -170,6 +206,9 @@ impl Controller {
             let result = self.tick_bot(&bot, now);
             self.note_bot_result(&bot.id, result);
         }
+        if let Err(e) = crate::notify::flush_pending(&self.conn, self.notifier.as_ref(), now) {
+            self.report.errors.push(format!("notify: {e}"));
+        }
         Ok(std::mem::take(&mut self.report))
     }
 
@@ -179,6 +218,7 @@ impl Controller {
             crate::triggers::poll_due(&mut self.conn, self.github.as_ref(), bot, now)?;
             self.wake_lead(bot, now)?;
             self.dispatch(bot, now)?;
+            self.advance_releases(bot, now)?;
             self.publish(bot, now)?;
         }
         self.refresh_merged(bot, now)?;

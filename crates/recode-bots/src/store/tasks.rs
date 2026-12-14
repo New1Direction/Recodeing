@@ -7,7 +7,7 @@ use crate::error::{BotsError, Result};
 use crate::model::{BotLimits, Outcomes, Task, TaskSpec, TaskState, new_id};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-const COLUMNS: &str = "id, bot_id, key, kind, origin, title, objective, acceptance_json, context, \
+const COLUMNS: &str = "id, bot_id, key, kind, mode, origin, title, objective, acceptance_json, context, \
     evidence_json, write_scope_json, depends_json, inputs_json, state, outcomes_json, base_commit, \
     branch, head_commit, patch_sha256, changed_files_json, attempt, max_attempts, max_requests, \
     max_runtime_ms, next_attempt_at_ms, failure, correlation, created_at_ms, updated_at_ms";
@@ -25,42 +25,43 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<RawTask> {
             bot_id: row.get(1)?,
             key: row.get(2)?,
             kind: row.get(3)?,
-            origin: row.get(4)?,
-            title: row.get(5)?,
-            objective: row.get(6)?,
+            mode: row.get(4)?,
+            origin: row.get(5)?,
+            title: row.get(6)?,
+            objective: row.get(7)?,
             acceptance: Vec::new(),
-            context: row.get(8)?,
+            context: row.get(9)?,
             evidence: Vec::new(),
             write_scope: Vec::new(),
             depends_on: Vec::new(),
             inputs: Vec::new(),
             state: TaskState::Queued,
             outcomes: Outcomes::default(),
-            base_commit: row.get(15)?,
-            branch: row.get(16)?,
-            head_commit: row.get(17)?,
-            patch_sha256: row.get(18)?,
+            base_commit: row.get(16)?,
+            branch: row.get(17)?,
+            head_commit: row.get(18)?,
+            patch_sha256: row.get(19)?,
             changed_files: Vec::new(),
-            attempt: row.get(20)?,
-            max_attempts: row.get(21)?,
-            max_requests: row.get(22)?,
-            max_runtime_ms: row.get(23)?,
-            next_attempt_at_ms: row.get(24)?,
-            failure: row.get(25)?,
-            correlation: row.get(26)?,
-            created_at_ms: row.get(27)?,
-            updated_at_ms: row.get(28)?,
+            attempt: row.get(21)?,
+            max_attempts: row.get(22)?,
+            max_requests: row.get(23)?,
+            max_runtime_ms: row.get(24)?,
+            next_attempt_at_ms: row.get(25)?,
+            failure: row.get(26)?,
+            correlation: row.get(27)?,
+            created_at_ms: row.get(28)?,
+            updated_at_ms: row.get(29)?,
         },
         json: [
-            row.get(7)?,
-            row.get(9)?,
+            row.get(8)?,
             row.get(10)?,
             row.get(11)?,
             row.get(12)?,
-            row.get(14)?,
-            row.get(19)?,
+            row.get(13)?,
+            row.get(15)?,
+            row.get(20)?,
         ],
-        state: row.get(13)?,
+        state: row.get(14)?,
     })
 }
 
@@ -115,6 +116,12 @@ pub fn create(
     {
         return Ok(existing);
     }
+    let mode = spec.mode.as_deref().unwrap_or("change").trim();
+    if !matches!(mode, "change" | "investigate") {
+        return Err(BotsError::invalid(format!(
+            "unknown task mode `{mode}` (expected `change` or `investigate`)"
+        )));
+    }
     let max_requests = spec
         .max_requests
         .unwrap_or(limits.max_requests_per_task)
@@ -124,14 +131,15 @@ pub fn create(
     let evidence: Vec<serde_json::Value> = spec.evidence.iter().map(clean_json).collect();
     conn.execute(
         &format!(
-            "INSERT INTO bot_tasks ({COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,\
-             'queued','{{}}',NULL,NULL,NULL,NULL,'[]',0,?14,?15,?16,NULL,NULL,?17,?18,?18)"
+            "INSERT INTO bot_tasks ({COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,\
+             'queued','{{}}',NULL,NULL,NULL,NULL,'[]',0,?15,?16,?17,NULL,NULL,?18,?19,?19)"
         ),
         params![
             id,
             bot_id,
             spec.key,
             origin.kind,
+            mode,
             origin.origin,
             clean(spec.title.trim()),
             clean(&spec.objective),
