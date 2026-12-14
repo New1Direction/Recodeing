@@ -8,7 +8,8 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 const COLUMNS: &str = "id, bot_id, task_id, kind, attempt, dir, pid, state, exit_code, epoch, \
     cursor, reserved_requests, used_requests, usage_json, deadline_at_ms, started_at_ms, \
-    heartbeat_at_ms, ended_at_ms, note";
+    heartbeat_at_ms, ended_at_ms, note, backend, external_id, submission_key, cost_micro_usd, \
+    preview_url";
 
 fn from_row(row: &Row<'_>) -> rusqlite::Result<(Run, String)> {
     Ok((
@@ -32,6 +33,11 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<(Run, String)> {
             heartbeat_at_ms: row.get(16)?,
             ended_at_ms: row.get(17)?,
             note: row.get(18)?,
+            backend: row.get(19)?,
+            external_id: row.get(20)?,
+            submission_key: row.get(21)?,
+            cost_micro_usd: row.get(22)?,
+            preview_url: row.get(23)?,
         },
         row.get(13)?,
     ))
@@ -60,12 +66,23 @@ pub struct NewRun<'a> {
 
 /// Record a run in `starting` before its process exists, so a crash between the two is visible.
 pub fn create(conn: &Connection, new: &NewRun<'_>, id: Option<&str>) -> Result<Run> {
+    create_with_backend(conn, new, id, "local", None)
+}
+
+/// Record a run for a specific execution backend (`local` or `orbd`) with optional idempotency key.
+pub fn create_with_backend(
+    conn: &Connection,
+    new: &NewRun<'_>,
+    id: Option<&str>,
+    backend: &str,
+    submission_key: Option<&str>,
+) -> Result<Run> {
     let id = id.map_or_else(|| new_id(&format!("run_{}", new.kind)), str::to_owned);
     let now = now_ms();
     conn.execute(
         &format!(
             "INSERT INTO bot_runs ({COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,NULL,'starting',NULL,?7,?8,\
-             ?9,NULL,'{{}}',?10,?11,?11,NULL,NULL)"
+             ?9,NULL,'{{}}',?10,?11,?11,NULL,NULL,?12,NULL,?13,NULL,NULL)"
         ),
         params![
             id,
@@ -79,9 +96,57 @@ pub fn create(conn: &Connection, new: &NewRun<'_>, id: Option<&str>) -> Result<R
             new.reserved_requests,
             new.deadline_at_ms,
             now,
+            backend,
+            submission_key,
         ],
     )?;
     get(conn, &id)
+}
+
+/// Bind an `orbd` (or other remote backend) run id and transition `starting` -> `running`.
+pub fn mark_external_running(
+    conn: &Connection,
+    id: &str,
+    external_id: &str,
+    preview_url: Option<&str>,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE bot_runs SET state = 'running', external_id = ?2, preview_url = COALESCE(?3, preview_url), \
+         heartbeat_at_ms = ?4 WHERE id = ?1 AND state IN ('starting', 'running')",
+        params![id, clean(external_id), preview_url.map(clean), now_ms()],
+    )?;
+    Ok(())
+}
+
+/// Update metered USD spend and/or preview URL observed during a live or finishing backend poll.
+pub fn set_cloud_telemetry(
+    conn: &Connection,
+    id: &str,
+    cost_micro_usd: Option<i64>,
+    preview_url: Option<&str>,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE bot_runs SET cost_micro_usd = COALESCE(?2, cost_micro_usd), \
+         preview_url = COALESCE(?3, preview_url), heartbeat_at_ms = ?4 WHERE id = ?1",
+        params![
+            id,
+            opt_int(cost_micro_usd),
+            preview_url.map(clean),
+            now_ms()
+        ],
+    )?;
+    Ok(())
+}
+
+/// Total real metered spend recorded on `orbd` runs since `since_ms` (in micro-USD).
+pub fn cost_micro_usd_since(conn: &Connection, bot_id: &str, since_ms: i64) -> Result<u64> {
+    let total: i64 = conn.query_row(
+        "SELECT COALESCE(SUM(COALESCE(cost_micro_usd, 0)), 0) \
+         FROM bot_runs WHERE bot_id = ?1 AND started_at_ms >= ?2",
+        params![bot_id, since_ms],
+        |r| r.get(0),
+    )?;
+    Ok(u64::try_from(total.max(0)).unwrap_or(0))
 }
 
 pub fn get(conn: &Connection, id: &str) -> Result<Run> {

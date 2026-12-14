@@ -171,6 +171,41 @@ impl Controller {
             Some(_) if code != 0 => Some(format!("the worker exited with code {code}")),
             Some(_) => None,
         };
+        if task.mode == "investigate" {
+            let report = output.as_ref().map(|o| clean(&o.text)).unwrap_or_default();
+            let end = run_end(code, output.as_ref(), None);
+            return match failure {
+                Some(reason) => immediate(&mut self.conn, |tx| {
+                    if !runs::end(tx, &run.id, &end)? {
+                        return Ok(());
+                    }
+                    tasks::fail(tx, &task.id, TaskState::Running, &reason)?;
+                    let text = format!("Investigation \"{}\" failed: {reason}.", task.title);
+                    events::append(tx, &event(&bot.id, Some(&task.id), "task_failed", &text))?;
+                    Ok(())
+                }),
+                None => {
+                    let mut outcomes = task.outcomes.clone();
+                    outcomes.investigation_report = Some(report);
+                    immediate(&mut self.conn, |tx| {
+                        if !runs::end(tx, &run.id, &end)? {
+                            return Ok(());
+                        }
+                        tasks::set_outcomes(tx, &task.id, &outcomes)?;
+                        tasks::transition(tx, &task.id, TaskState::Running, TaskState::Reviewing)?;
+                        let text = format!(
+                            "Investigation \"{}\" finished with a read-only report ready for review.",
+                            task.title
+                        );
+                        events::append(
+                            tx,
+                            &event(&bot.id, Some(&task.id), "worker_result", &text),
+                        )?;
+                        Ok(())
+                    })
+                }
+            };
+        }
         let result = match failure {
             Some(reason) => Err(reason),
             None => self
@@ -441,6 +476,177 @@ impl Controller {
             )?;
             Ok(())
         })
+    }
+
+    /// Collect artifacts, verified diff, spend, and preview URL from a completed `orbd` worker.
+    pub(crate) fn finish_orbd_run(&mut self, run: &Run, bot: &Bot, now: i64) -> Result<()> {
+        self.report.collected += 1;
+        let task_id = run
+            .task_id
+            .clone()
+            .ok_or_else(|| BotsError::invalid("orbd worker run without task"))?;
+        let task = tasks::get(&self.conn, &task_id)?;
+        let outcome = self.orbd.collect(run, bot, &task)?;
+        runs::set_cloud_telemetry(
+            &self.conn,
+            &run.id,
+            outcome.cost_micro_usd,
+            outcome.preview_url.as_deref(),
+        )?;
+        let owner = Owner {
+            bot_id: &bot.id,
+            task_id: Some(&task.id),
+            run_id: Some(&run.id),
+        };
+        let art = self.task_dir(&bot.id, &task.id).join("artifacts");
+        if !outcome.summary.trim().is_empty() {
+            let path = art.join(format!("{}-summary.md", run.id));
+            let _ = artifacts::write(
+                &self.conn,
+                owner,
+                "summary",
+                "orbd worker summary",
+                &path,
+                &clean(&outcome.summary),
+            );
+        }
+        if let Some(receipt) = &outcome.receipt_json {
+            let path = art.join(format!("{}-receipt.json", run.id));
+            let _ = artifacts::write(
+                &self.conn,
+                owner,
+                "verification",
+                "orbd completion receipt",
+                &path,
+                &clean(receipt),
+            );
+        }
+        let end = runs::RunEnd {
+            state: "exited",
+            exit_code: Some(if outcome.ok { 0 } else { 1 }),
+            used_requests: outcome.used_requests,
+            usage: Some(outcome.usage.clone()),
+            note: outcome.error.as_deref(),
+        };
+        if task.state != TaskState::Running {
+            runs::end(&self.conn, &run.id, &end)?;
+            return Ok(());
+        }
+        if !outcome.ok {
+            let reason = outcome
+                .error
+                .clone()
+                .unwrap_or_else(|| "orbd worker failed".to_owned());
+            return immediate(&mut self.conn, |tx| {
+                if !runs::end(tx, &run.id, &end)? {
+                    return Ok(());
+                }
+                tasks::fail(tx, &task.id, TaskState::Running, &reason)?;
+                let text = format!("Cloud task \"{}\" failed: {reason}.", task.title);
+                events::append(tx, &event(&bot.id, Some(&task.id), "task_failed", &text))?;
+                Ok(())
+            });
+        }
+        if task.mode == "investigate" {
+            let mut outcomes = task.outcomes.clone();
+            outcomes.cost_micro_usd = outcome.cost_micro_usd.and_then(|c| u64::try_from(c).ok());
+            outcomes.preview_url = outcome.preview_url.clone().or(outcomes.preview_url);
+            outcomes.investigation_report = Some(clean(&outcome.summary));
+            return immediate(&mut self.conn, |tx| {
+                if !runs::end(tx, &run.id, &end)? {
+                    return Ok(());
+                }
+                tasks::set_outcomes(tx, &task.id, &outcomes)?;
+                tasks::transition(tx, &task.id, TaskState::Running, TaskState::Reviewing)?;
+                let text = format!(
+                    "Cloud investigation \"{}\" finished and is ready for review.",
+                    task.title
+                );
+                events::append(tx, &event(&bot.id, Some(&task.id), "worker_result", &text))?;
+                Ok(())
+            });
+        }
+        if let Some(diff) = &outcome.diff {
+            let worktree = self.worktree_dir(&bot.id, &task.id);
+            if let Err(e) = git::apply_patch(&worktree, diff) {
+                let reason = format!("could not apply orbd verified diff locally: {e}");
+                return immediate(&mut self.conn, |tx| {
+                    if !runs::end(tx, &run.id, &end)? {
+                        return Ok(());
+                    }
+                    tasks::fail(tx, &task.id, TaskState::Running, &reason)?;
+                    events::append(
+                        tx,
+                        &event(
+                            &bot.id,
+                            Some(&task.id),
+                            "task_failed",
+                            &format!("Cloud task \"{}\" failed: {reason}.", task.title),
+                        ),
+                    )?;
+                    Ok(())
+                });
+            }
+        }
+        let capture = match self.capture_patch(bot, &task, run) {
+            Ok(c) => c,
+            Err(e) => {
+                let reason = e.to_string();
+                return immediate(&mut self.conn, |tx| {
+                    if !runs::end(tx, &run.id, &end)? {
+                        return Ok(());
+                    }
+                    tasks::fail(tx, &task.id, TaskState::Running, &reason)?;
+                    events::append(
+                        tx,
+                        &event(
+                            &bot.id,
+                            Some(&task.id),
+                            "task_failed",
+                            &format!("Cloud task \"{}\" failed: {reason}.", task.title),
+                        ),
+                    )?;
+                    Ok(())
+                });
+            }
+        };
+        // `orbd` already ran independent fresh-sandbox verification when `checks_passed` is Some.
+        if outcome.checks_passed.is_some() {
+            let mut outcomes = task.outcomes.clone();
+            outcomes.patch_prepared = capture.head.is_some();
+            outcomes.checks_passed = outcome.checks_passed;
+            outcomes.reviewed = false;
+            outcomes.approved = false;
+            outcomes.cost_micro_usd = outcome.cost_micro_usd.and_then(|c| u64::try_from(c).ok());
+            outcomes.preview_url = outcome.preview_url.clone().or(outcomes.preview_url);
+            return immediate(&mut self.conn, |tx| {
+                if !runs::end(tx, &run.id, &end)? {
+                    return Ok(());
+                }
+                tasks::set_patch(
+                    tx,
+                    &task.id,
+                    capture.head.as_deref(),
+                    capture.sha256.as_deref(),
+                    &capture.files,
+                )?;
+                tasks::set_outcomes(tx, &task.id, &outcomes)?;
+                tasks::transition(tx, &task.id, TaskState::Running, TaskState::Reviewing)?;
+                let text = format!(
+                    "Cloud task \"{}\" is ready for review: {}, checks {}.",
+                    task.title,
+                    super::files_changed(capture.files.len()),
+                    if outcome.checks_passed == Some(true) {
+                        "passed in orbd"
+                    } else {
+                        "FAILED"
+                    }
+                );
+                events::append(tx, &event(&bot.id, Some(&task.id), "worker_result", &text))?;
+                Ok(())
+            });
+        }
+        self.record_capture(bot, &task, run, &end, capture, now)
     }
 }
 

@@ -245,6 +245,90 @@ pub fn push(worktree: &Path, branch: &str) -> Result<()> {
     Ok(())
 }
 
+/// Apply a unified diff returned by a cloud worker (`orbd`) cleanly inside `worktree`.
+pub fn apply_patch(worktree: &Path, patch_text: &str) -> Result<()> {
+    if patch_text.trim().is_empty() {
+        return Ok(());
+    }
+    let mut child = Command::new("git")
+        .args(["apply", "--whitespace=nowarn", "-"])
+        .current_dir(worktree)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| BotsError::Git(format!("could not spawn git apply: {e}")))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        use std::io::Write;
+        stdin
+            .write_all(patch_text.as_bytes())
+            .map_err(|e| BotsError::Git(format!("could not write patch to git apply: {e}")))?;
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| BotsError::Git(format!("git apply failed: {e}")))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(BotsError::Git(format!(
+            "git apply failed: {}",
+            stderr.trim()
+        )));
+    }
+    Ok(())
+}
+
+/// Whether `repo` has a configured remote named `remote` (for example `origin`).
+pub fn has_remote(repo: &Path, remote: &str) -> bool {
+    git(repo, &["remote", "get-url", remote]).is_ok()
+}
+
+/// Prepare a clean detached worktree at `commit` for release integration / staging.
+pub fn prepare_detached_worktree(repo: &Path, path: &Path, commit: &str) -> Result<()> {
+    if path.exists() {
+        remove_worktree(repo, path)?;
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    git(repo, &["worktree", "prune"])?;
+    let path_str = path.to_string_lossy();
+    git(repo, &["worktree", "add", "--detach", &path_str, commit])?;
+    Ok(())
+}
+
+/// Fast-forward or update `refs/heads/<base_branch>` and push `commit` to `origin/<base_branch>`
+/// when an `origin` remote is configured.
+pub fn advance_base_and_push(
+    worktree: &Path,
+    repo: &Path,
+    base_branch: &str,
+    commit: &str,
+) -> Result<()> {
+    if !valid_branch(base_branch) {
+        return Err(BotsError::Git(format!(
+            "unsafe base branch `{base_branch}`"
+        )));
+    }
+    // Update local branch ref safely if not checked out dirty in the main repo.
+    let _ = git(
+        repo,
+        &["update-ref", &format!("refs/heads/{base_branch}"), commit],
+    );
+    if has_remote(repo, "origin") {
+        git(
+            worktree,
+            &[
+                "push",
+                "--quiet",
+                "origin",
+                &format!("{commit}:refs/heads/{base_branch}"),
+            ],
+        )?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

@@ -34,6 +34,9 @@ impl Controller {
     }
 
     fn watch_run(&mut self, run: &Run, now: i64) -> Result<()> {
+        if run.backend == "orbd" {
+            return self.watch_orbd_run(run, now);
+        }
         let dir = PathBuf::from(&run.dir);
         if let Some(code) = proc::read_exit(&dir)? {
             return self.finish_run(run, code, now);
@@ -63,6 +66,61 @@ impl Controller {
             self.stop_run(run, pid, reason, now)?;
         }
         Ok(())
+    }
+
+    fn watch_orbd_run(&mut self, run: &Run, now: i64) -> Result<()> {
+        let bot = crate::store::bots::get(&self.conn, &run.bot_id)?;
+        if let Some(reason) = self.stop_reason(run, now)? {
+            let _ = self.orbd.cancel(run, &bot);
+            self.report.stopped += 1;
+            let ended = runs::end(
+                &self.conn,
+                &run.id,
+                &runs::RunEnd {
+                    state: "cancelled",
+                    note: Some(reason.note()),
+                    ..runs::RunEnd::default()
+                },
+            )?;
+            if ended && reason == StopReason::TimedOut {
+                self.after_timeout(run)?;
+            }
+            return Ok(());
+        }
+        if run.external_id.is_none() {
+            if now - run.started_at_ms < START_GRACE_MS {
+                return Ok(());
+            }
+            return self.lose_run(run, now);
+        }
+        match self.orbd.poll(run, &bot)? {
+            crate::backend::BackendStatus::Running {
+                cost_micro_usd,
+                preview_url,
+                ..
+            } => {
+                runs::set_cloud_telemetry(
+                    &self.conn,
+                    &run.id,
+                    cost_micro_usd,
+                    preview_url.as_deref(),
+                )?;
+                if let (Some(task_id), Some(url)) = (&run.task_id, &preview_url)
+                    && let Ok(task) = tasks::get(&self.conn, task_id)
+                    && task.outcomes.preview_url.as_deref() != Some(url.as_str())
+                {
+                    let mut outcomes = task.outcomes;
+                    outcomes.preview_url = Some(url.clone());
+                    let _ = tasks::set_outcomes(&self.conn, task_id, &outcomes);
+                }
+                Ok(())
+            }
+            crate::backend::BackendStatus::Finished { cost_micro_usd, .. } => {
+                runs::set_cloud_telemetry(&self.conn, &run.id, cost_micro_usd, None)?;
+                let refreshed = runs::get(&self.conn, &run.id)?;
+                self.finish_orbd_run(&refreshed, &bot, now)
+            }
+        }
     }
 
     fn stop_reason(&self, run: &Run, now: i64) -> Result<Option<StopReason>> {

@@ -27,11 +27,25 @@
   const RUN_KINDS = { lead: "Planning", worker: "Worker", verify: "Checks", integration: "Combine" };
   const INBOX_KINDS = {
     review_patch: "Review",
+    promote_release: "Promote",
     decision: "Decision",
     approval: "Approval",
     access: "Access",
     budget: "Budget",
     blocker: "Blocked",
+  };
+  const RELEASE_STATES = {
+    queued: ["Queued", null],
+    integrating: ["Integrating", "run"],
+    staging: ["Staging", "run"],
+    awaiting_promote: ["Ready to Ship", "wait"],
+    promoting: ["Promoting", "run"],
+    checking_health: ["Health Check", "run"],
+    live: ["Live", "ok"],
+    rolling_back: ["Rolling back", "wait"],
+    rolled_back: ["Rolled back", "bad"],
+    failed: ["Failed", "bad"],
+    cancelled: ["Cancelled", null],
   };
   const MEMORY_KINDS = ["preference", "constraint", "fact", "decision", "procedure", "question"];
   const MEMORY_STATUS = {
@@ -142,10 +156,14 @@
       (sum, entry) => sum + entry.runs.filter((run) => run.kind === "worker" && run.ended_at_ms == null).length,
       0,
     );
+    const metered =
+      data.metered_micro_usd_today > 0
+        ? ` $${(data.metered_micro_usd_today / MICRO).toFixed(4)} metered in orbd.`
+        : "";
     const cost =
       data.estimated_micro_usd_today == null
-        ? "Cost unknown: set a price per request in Settings."
-        : `About $${(data.estimated_micro_usd_today / MICRO).toFixed(2)} at your price estimate.`;
+        ? metered || "Cost unknown: set a price per request in Settings."
+        : `About $${(data.estimated_micro_usd_today / MICRO).toFixed(2)} estimated.${metered}`;
     card.append(
       meter,
       ctx.make(
@@ -189,6 +207,28 @@
       link.rel = "noopener noreferrer";
       pr.append(link);
       flags.append(pr);
+    }
+    const previewUrl = o.staged_url || o.preview_url;
+    if (previewUrl) {
+      const chip = flag(ctx, "", "run");
+      const link = ctx.make("a", null, "Preview ↗");
+      link.href = previewUrl;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      chip.append(link);
+      flags.append(chip);
+    }
+    if (o.production_url) {
+      const chip = flag(ctx, "", "ok");
+      const link = ctx.make("a", null, "Live ↗");
+      link.href = o.production_url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      chip.append(link);
+      flags.append(chip);
+    }
+    if (o.cost_micro_usd != null) {
+      flags.append(flag(ctx, `$${(o.cost_micro_usd / MICRO).toFixed(4)}`, null));
     }
     return flags;
   }
@@ -266,12 +306,88 @@
     return card;
   }
 
+  function releaseCard(ctx, rel) {
+    const [label, tone] = RELEASE_STATES[rel.state] || [rel.state, null];
+    const card = item(ctx, tone === "bad" ? "bad" : rel.state === "awaiting_promote" ? "wait" : null);
+    const shortCommit = (rel.integrated_commit || rel.source_commit || "").slice(0, 8);
+    card.append(top(ctx, `${rel.target || "Release"} · ${shortCommit}`, ctx.pill(label, tone)));
+    card.append(
+      ctx.make(
+        "div",
+        "bots-item-meta",
+        `${rel.delivery_mode.replace("_", " ")} · updated ${ctx.when(rel.updated_at_ms)}`,
+      ),
+    );
+    const links = ctx.make("div", "bots-chips");
+    if (rel.staged_url) {
+      const chip = flag(ctx, "", "run");
+      const a = ctx.make("a", null, "Staged preview ↗");
+      a.href = rel.staged_url;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      chip.append(a);
+      links.append(chip);
+    }
+    if (rel.production_url) {
+      const chip = flag(ctx, "", "ok");
+      const a = ctx.make("a", null, "Live production ↗");
+      a.href = rel.production_url;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      chip.append(a);
+      links.append(chip);
+    }
+    if (links.childNodes.length) card.append(links);
+    if (rel.failure) card.append(ctx.make("div", "bots-error", rel.failure));
+    if (rel.state === "awaiting_promote" || (rel.state === "live" && rel.previous_deployment_id)) {
+      const error = ctx.make("div", "bots-error");
+      const actions = ctx.make("div", "bots-actions");
+      if (rel.state === "awaiting_promote") {
+        const promote = ctx.button("Promote to Prod", "primary");
+        promote.addEventListener("click", () =>
+          ctx.act(
+            promote,
+            async () => {
+              await ctx.api("POST", `/api/bots/${ctx.enc(ctx.botId)}/releases/${ctx.enc(rel.id)}/promote`, {});
+              await ctx.refreshAll();
+            },
+            error,
+          ),
+        );
+        actions.append(promote);
+      }
+      if (rel.state === "live" && rel.previous_deployment_id) {
+        actions.append(
+          confirmButton(ctx, "Rollback", "Roll back live prod?", "bots-danger", (btn) =>
+            ctx.act(
+              btn,
+              async () => {
+                await ctx.api("POST", `/api/bots/${ctx.enc(ctx.botId)}/releases/${ctx.enc(rel.id)}/rollback`, {
+                  reason: "manual rollback from UI",
+                });
+                await ctx.refreshAll();
+              },
+              error,
+            ),
+          ),
+        );
+      }
+      card.append(actions, error);
+    }
+    return card;
+  }
+
   panels.work = {
     live: true,
     load: (ctx) => ctx.api("GET", `/api/bots/${ctx.enc(ctx.botId)}/work`),
     render(ctx, data) {
       const root = document.createDocumentFragment();
-      root.append(usageCard(ctx, data), section(ctx, "Tasks"));
+      root.append(usageCard(ctx, data));
+      if (Array.isArray(data.releases) && data.releases.length) {
+        root.append(section(ctx, "Releases"));
+        for (const rel of data.releases) root.append(releaseCard(ctx, rel));
+      }
+      root.append(section(ctx, "Tasks"));
       if (!data.tasks.length) {
         root.append(ctx.make("div", "bots-item-meta", "No tasks yet. Ask the bot for something in the chat."));
       }
@@ -315,6 +431,15 @@
       details.append(list);
       parts.push(details);
     }
+    if (ev.staged_url) {
+      const chip = flag(ctx, "", "run");
+      const a = ctx.make("a", null, "Open Staged Preview ↗");
+      a.href = ev.staged_url;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      chip.append(a);
+      parts.push(chip);
+    }
     if (ev.patch_artifact) {
       const link = ctx.make("button", "bots-link", "View the patch");
       link.type = "button";
@@ -352,7 +477,13 @@
       return btn;
     };
     const kind = it.action?.kind;
-    if (kind === "publish_pr") {
+    if (kind === "promote_release") {
+      note.placeholder = "Optional note";
+      actions.append(
+        send("approve", "Promote to Prod", "primary"),
+        send("reject", "Cancel release", "bots-danger"),
+      );
+    } else if (kind === "publish_pr") {
       note.placeholder = "What should change? (needed for Request changes)";
       actions.append(
         send("approve", "Approve and open PR", "primary"),

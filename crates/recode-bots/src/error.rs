@@ -38,6 +38,8 @@ pub enum BotsError {
     GitHub(String),
     #[error("worker environment failed: {0}")]
     Environment(String),
+    #[error("external process failed: {0}")]
+    Process(String),
 }
 
 impl Coded for BotsError {
@@ -57,6 +59,7 @@ impl Coded for BotsError {
             Self::Git(_) => "bots_git",
             Self::GitHub(_) => "bots_github",
             Self::Environment(_) => "bots_environment",
+            Self::Process(_) => "bots_process",
         }
     }
 }

@@ -410,9 +410,12 @@ pub(crate) async fn work(
         let totals = runs::requests_since(conn, &id, day)?;
         Ok(json!({
             "tasks": tasks,
+            "releases": recode_bots::store::releases::list(conn, &id)?,
             "lead_runs": runs::recent(conn, &id, 20)?.into_iter().filter(|r| r.kind == "lead").collect::<Vec<_>>(),
             "requests_today": totals,
+            "metered_micro_usd_today": runs::cost_micro_usd_since(conn, &id, day)?,
             "limits": bot.limits,
+            "cloud": bot.cloud,
             "estimated_micro_usd_today": bot.limits.estimated_micro_usd_per_request.map(|per| per.saturating_mul(totals.counted().max(0) as u64)),
         }))
     })

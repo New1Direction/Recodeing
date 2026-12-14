@@ -219,6 +219,185 @@
     return form;
   }
 
+  // ---- Cloud, Delivery & Push ----------------------------------------------------------------
+
+  function cloudForm(ctx, bot) {
+    const c = bot.cloud || {};
+    const orbd = c.orbd || {};
+    const del = c.delivery || {};
+    const ntf = c.notify || {};
+    const form = ctx.make("form", "bots-item bots-form");
+    const backend = select(
+      ctx,
+      [
+        ["local", "Local jail (existing CLIs/subscriptions)"],
+        ["orbd", "orbd Docker (hard USD cap + Portal preview)"],
+      ],
+      c.backend || "local",
+    );
+    const mode = select(
+      ctx,
+      [
+        ["pr_only", "Pull requests only"],
+        ["staged_promote", "No PR: Staged preview → 1-tap Promote"],
+        ["auto_deploy", "No PR: Auto-deploy + live health rollback"],
+      ],
+      del.mode || "pr_only",
+    );
+    const adapter = select(
+      ctx,
+      [
+        ["none", "None"],
+        ["vercel", "Vercel (--prod --skip-domain → promote)"],
+        ["command", "Custom deploy commands"],
+      ],
+      del.adapter || "none",
+    );
+    const notifyFmt = select(
+      ctx,
+      [
+        ["ntfy", "ntfy (phone push)"],
+        ["discord", "Discord webhook"],
+        ["slack", "Slack webhook"],
+        ["generic_json", "Generic JSON webhook"],
+      ],
+      ntf.format || "ntfy",
+    );
+    const f = {
+      orbdHome: input(ctx, orbd.home, { mono: true, placeholder: "~/.orbd" }),
+      orbdTaskUsd: input(
+        ctx,
+        orbd.max_micro_usd_per_task == null ? "" : orbd.max_micro_usd_per_task / MICRO,
+        { type: "number", min: "0.05", step: "0.25", placeholder: "2.00" },
+      ),
+      orbdDayUsd: input(
+        ctx,
+        orbd.max_micro_usd_per_day == null ? "" : orbd.max_micro_usd_per_day / MICRO,
+        { type: "number", min: "0.10", step: "1.00", placeholder: "10.00" },
+      ),
+      egress: input(ctx, (orbd.allow_egress || []).join(", "), {
+        mono: true,
+        placeholder: "registry.npmjs.org",
+      }),
+      portalService: input(ctx, orbd.portal_service, { mono: true, placeholder: "web" }),
+      portalBase: input(ctx, orbd.portal_base_url, {
+        mono: true,
+        placeholder: "https://box.tail.ts.net:7900",
+      }),
+      vercelProject: input(ctx, del.vercel_project, { mono: true, placeholder: "my-app" }),
+      tokenEnv: input(ctx, del.token_env, { mono: true, placeholder: "VERCEL_TOKEN" }),
+      prodUrl: input(ctx, del.production_url, { mono: true, placeholder: "https://myapp.com" }),
+      healthPath: input(ctx, del.health_path, { mono: true, placeholder: "/api/health" }),
+      protectedGlobs: input(ctx, (del.protected_globs || []).join(", "), {
+        mono: true,
+        placeholder: "migrations/**, solana/**, auth/**, payments/**",
+      }),
+      autoRollback: select(ctx, [["true", "Auto-rollback on failed health"], ["false", "Manual rollback"]], String(del.auto_rollback !== false)),
+      notifyUrlEnv: input(ctx, ntf.url_env, { mono: true, placeholder: "RECODE_NOTIFY_URL" }),
+      dashboardUrl: input(ctx, ntf.dashboard_url, { mono: true, placeholder: "https://box.tail.ts.net" }),
+    };
+    const row1 = ctx.make("div", "bots-row");
+    row1.append(field(ctx, "Worker backend", backend), field(ctx, "orbd home", f.orbdHome));
+    const row2 = ctx.make("div", "bots-row");
+    row2.append(
+      field(ctx, "orbd task cap ($)", f.orbdTaskUsd),
+      field(ctx, "orbd daily cap ($)", f.orbdDayUsd),
+      field(ctx, "orbd egress hosts", f.egress),
+    );
+    const row3 = ctx.make("div", "bots-row");
+    row3.append(
+      field(ctx, "Portal service", f.portalService),
+      field(ctx, "Portal base URL", f.portalBase),
+    );
+    const row4 = ctx.make("div", "bots-row");
+    row4.append(
+      field(ctx, "Delivery mode", mode),
+      field(ctx, "Deploy adapter", adapter),
+      field(ctx, "Rollback policy", f.autoRollback),
+    );
+    const row5 = ctx.make("div", "bots-row");
+    row5.append(
+      field(ctx, "Vercel project", f.vercelProject),
+      field(ctx, "Deploy token env var", f.tokenEnv, "Env var name only; never paste a secret."),
+    );
+    const row6 = ctx.make("div", "bots-row");
+    row6.append(
+      field(ctx, "Production URL", f.prodUrl),
+      field(ctx, "Health path", f.healthPath),
+    );
+    const row7 = ctx.make("div", "bots-row");
+    row7.append(
+      field(ctx, "Push alert format", notifyFmt),
+      field(ctx, "Push URL env var", f.notifyUrlEnv, "e.g. RECODE_NOTIFY_URL"),
+      field(ctx, "Dashboard link", f.dashboardUrl),
+    );
+    const error = ctx.make("div", "bots-error");
+    const ok = ctx.make("div", "bots-ok");
+    const save = ctx.make("button", "button primary", "Save cloud & delivery");
+    save.type = "submit";
+    form.append(
+      ctx.make("div", "bots-item-title", "Cloud execution, no-PR delivery & phone alerts"),
+      row1,
+      row2,
+      row3,
+      row4,
+      row5,
+      row6,
+      field(
+        ctx,
+        "Protected path globs (always force PR-only)",
+        f.protectedGlobs,
+        "Comma-separated globs; edits matching any glob never auto-deploy.",
+      ),
+      row7,
+      error,
+      ok,
+      save,
+    );
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      ok.textContent = "";
+      const splitList = (v) => v.split(",").map((s) => s.trim()).filter(Boolean);
+      const optStr = (v) => v.trim() || null;
+      const optMicro = (v) => (v.trim() === "" ? null : Math.round(Number(v) * MICRO));
+      const cloud = {
+        backend: backend.value,
+        orbd: {
+          ...orbd,
+          home: optStr(f.orbdHome.value),
+          max_micro_usd_per_task: optMicro(f.orbdTaskUsd.value),
+          max_micro_usd_per_day: optMicro(f.orbdDayUsd.value),
+          allow_egress: splitList(f.egress.value),
+          portal_service: optStr(f.portalService.value),
+          portal_base_url: optStr(f.portalBase.value),
+        },
+        delivery: {
+          ...del,
+          mode: mode.value,
+          adapter: adapter.value,
+          vercel_project: optStr(f.vercelProject.value),
+          token_env: optStr(f.tokenEnv.value),
+          production_url: optStr(f.prodUrl.value),
+          health_path: optStr(f.healthPath.value),
+          auto_rollback: f.autoRollback.value === "true",
+          protected_globs: splitList(f.protectedGlobs.value),
+        },
+        notify: {
+          ...ntf,
+          format: notifyFmt.value,
+          url_env: optStr(f.notifyUrlEnv.value),
+          dashboard_url: optStr(f.dashboardUrl.value),
+        },
+      };
+      const saved = await ctx.act(save, () => ctx.api("POST", botPath(ctx), { cloud }), error);
+      if (saved) {
+        ok.textContent = "Saved cloud settings.";
+        await ctx.refreshOthers();
+      }
+    });
+    return form;
+  }
+
   // ---- Schedules -----------------------------------------------------------------------------
 
   function toggleRow(ctx, path, paused, error) {
@@ -446,7 +625,7 @@
       const { bot, automation } = data;
       const root = document.createDocumentFragment();
       root.append(lifecycle(ctx, bot));
-      if (bot.state !== "archived") root.append(profileForm(ctx, bot));
+      if (bot.state !== "archived") root.append(profileForm(ctx, bot), cloudForm(ctx, bot));
       const schedules = card(ctx, "Schedules", "Wake the bot at set times. Times follow the zone you pick.");
       for (const sched of automation.schedules) schedules.append(scheduleItem(ctx, sched));
       if (bot.state !== "archived") schedules.append(scheduleForm(ctx));

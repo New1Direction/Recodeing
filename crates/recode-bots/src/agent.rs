@@ -23,6 +23,8 @@ pub enum Role {
     Lead,
     /// Edits inside its worktree (`--gate dev`), no push.
     Worker,
+    /// Read-only investigation worker (`--gate ask`): inspects code/logs, never edits files.
+    Investigate,
 }
 
 /// Build the argument list for one run.
@@ -46,7 +48,7 @@ pub fn argv(
         max_requests.to_string().into(),
     ];
     match role {
-        Role::Lead => args.extend(["--gate".into(), "ask".into()]),
+        Role::Lead | Role::Investigate => args.extend(["--gate".into(), "ask".into()]),
         Role::Worker => args.extend(["--gate".into(), "dev".into(), "--no-push".into()]),
     }
     // Both roles name their booth, so neither depends on `recode`'s default.
@@ -60,11 +62,11 @@ pub fn argv(
     }
     let mock = match role {
         Role::Lead => bot.model.lead_mock.as_deref(),
-        Role::Worker => bot.model.worker_mock.as_deref(),
+        Role::Worker | Role::Investigate => bot.model.worker_mock.as_deref(),
     };
     let (provider, model) = match role {
         Role::Lead => (bot.model.provider.as_deref(), bot.model.model.as_deref()),
-        Role::Worker => (
+        Role::Worker | Role::Investigate => (
             bot.model
                 .worker_provider
                 .as_deref()

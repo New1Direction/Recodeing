@@ -17,6 +17,7 @@ const COLUMNS: &str = "id, bot_id, task_id, kind, state, title, why, recommendat
 
 pub const KINDS: &[&str] = &[
     "review_patch",
+    "promote_release",
     "decision",
     "approval",
     "access",

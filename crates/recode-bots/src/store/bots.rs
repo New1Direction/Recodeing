@@ -1,6 +1,7 @@
 //! The `bots` table.
 
 use super::{clean, from_json, to_json};
+use crate::cloud_model::CloudConfig;
 use crate::db::now_ms;
 use crate::error::{BotsError, Result};
 use crate::model::{Bot, BotLimits, BotModel, BotPolicy, BotState, NewBot, new_id};
@@ -9,7 +10,7 @@ use std::path::Path;
 
 const COLUMNS: &str = "id, name, description, owner, responsibility, project_path, repos_json, \
     instructions, success_criteria, verify_command, base_branch, model_json, policy_json, \
-    limits_json, state, lead_cursor, created_at_ms, updated_at_ms";
+    limits_json, cloud_json, state, lead_cursor, created_at_ms, updated_at_ms";
 
 /// A row before its JSON columns and state are parsed.
 struct RawBot {
@@ -19,6 +20,7 @@ struct RawBot {
     model: String,
     policy: String,
     limits: String,
+    cloud: String,
 }
 
 fn from_row(row: &Row<'_>) -> rusqlite::Result<RawBot> {
@@ -38,16 +40,18 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<RawBot> {
             model: BotModel::default(),
             policy: BotPolicy::default(),
             limits: BotLimits::default(),
+            cloud: CloudConfig::default(),
             state: BotState::Active,
-            lead_cursor: row.get(15)?,
-            created_at_ms: row.get(16)?,
-            updated_at_ms: row.get(17)?,
+            lead_cursor: row.get(16)?,
+            created_at_ms: row.get(17)?,
+            updated_at_ms: row.get(18)?,
         },
-        state: row.get(14)?,
+        state: row.get(15)?,
         repos: row.get(6)?,
         model: row.get(11)?,
         policy: row.get(12)?,
         limits: row.get(13)?,
+        cloud: row.get(14)?,
     })
 }
 
@@ -58,6 +62,7 @@ fn finish(raw: RawBot) -> Result<Bot> {
         model: from_json(&raw.model)?,
         policy: from_json(&raw.policy)?,
         limits: from_json(&raw.limits)?,
+        cloud: from_json(&raw.cloud)?,
         ..raw.bot
     })
 }
@@ -105,6 +110,8 @@ pub fn create(conn: &Connection, new: &NewBot) -> Result<Bot> {
     let limits = new.limits.clone().unwrap_or_default();
     limits.validate()?;
     let policy = new.policy.clone().unwrap_or_default();
+    let cloud = new.cloud.clone().unwrap_or_default();
+    cloud.validate()?;
     let base_branch = new
         .base_branch
         .clone()
@@ -113,7 +120,7 @@ pub fn create(conn: &Connection, new: &NewBot) -> Result<Bot> {
     let now = now_ms();
     let id = new_id("bot");
     conn.execute(
-        &format!("INSERT INTO bots ({COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,'active',0,?15,?15)"),
+        &format!("INSERT INTO bots ({COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,'active',0,?16,?16)"),
         params![
             id,
             clean(name),
@@ -129,6 +136,7 @@ pub fn create(conn: &Connection, new: &NewBot) -> Result<Bot> {
             to_json(&new.model)?,
             to_json(&policy)?,
             to_json(&limits)?,
+            to_json(&cloud)?,
             now,
         ],
     )?;
@@ -177,6 +185,7 @@ pub struct BotUpdate {
     pub model: Option<BotModel>,
     pub policy: Option<BotPolicy>,
     pub limits: Option<BotLimits>,
+    pub cloud: Option<CloudConfig>,
     pub state: Option<BotState>,
 }
 
@@ -221,13 +230,17 @@ pub fn update(conn: &Connection, id: &str, change: &BotUpdate) -> Result<Bot> {
         limits.validate()?;
         bot.limits = limits.clone();
     }
+    if let Some(cloud) = &change.cloud {
+        cloud.validate()?;
+        bot.cloud = cloud.clone();
+    }
     if let Some(state) = change.state {
         bot.state = state;
     }
     conn.execute(
         "UPDATE bots SET name=?2, description=?3, responsibility=?4, instructions=?5, \
          success_criteria=?6, verify_command=?7, repos_json=?8, model_json=?9, policy_json=?10, \
-         limits_json=?11, state=?12, updated_at_ms=?13 WHERE id=?1",
+         limits_json=?11, cloud_json=?12, state=?13, updated_at_ms=?14 WHERE id=?1",
         params![
             id,
             bot.name,
@@ -240,6 +253,7 @@ pub fn update(conn: &Connection, id: &str, change: &BotUpdate) -> Result<Bot> {
             to_json(&bot.model)?,
             to_json(&bot.policy)?,
             to_json(&bot.limits)?,
+            to_json(&bot.cloud)?,
             bot.state.as_str(),
             now_ms(),
         ],
