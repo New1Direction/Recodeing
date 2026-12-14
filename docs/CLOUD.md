@@ -66,3 +66,12 @@ recode cloud serve --project /srv/app --port 7842 --allow-origin https://box.tai
 recode cloud status [--json]
 recode cloud init-systemd --project /srv/app --allow-origin https://box.tail.ts.net
 ```
+
+## Limits
+
+- **Single-operator private access, not multi-tenant SaaS.** `recode cloud serve` uses a single persistent `0600` bearer token and an explicit HTTPS origin allowlist designed for private Tailscale (`tailscale serve`) access. Do not expose it directly on the public internet without an authenticated proxy and per-user auth.
+- **Linux Docker + nftables required for `orbd`.** The `orbd` worker backend requires a Linux host with Docker, nftables, and bridge netfilter (`orbd/docs/security-limitations.md`); containers are not full VMs. On macOS or hosts without Docker, use the `local` worktree + sandbox jail backend.
+- **API keys required inside `orbd` Orbs.** Hardened `orbd` workers run through API-key model gateways (Anthropic API / OpenRouter) rather than local interactive CLI OAuth logins. To reuse local `claude`/`codex`/`opencode` CLI subscriptions, select the `local` worker backend.
+- **Code rollback does not reverse external state.** Automatic or manual rollback restores the previous deployment artifact only; database migrations, external webhooks, or onchain transactions are not undone. Always list migration, payment, auth, and chain paths in `protected_globs` so edits touching them stay PR-only.
+- **HTTP health checks are smoke checks, not exhaustive verification.** A 2xx response on `health_path` confirms the deployed service responds; it does not replace unit/integration tests (`verify_command`) or visual review of staged previews (`staged_promote`).
+
