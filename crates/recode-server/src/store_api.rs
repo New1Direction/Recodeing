@@ -13,10 +13,7 @@ use recode_tape::receipt::extract_receipt;
 use recode_tape::redact::{redact, redact_string};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{
-    path::Path,
-    sync::Arc,
-};
+use std::{path::Path, sync::Arc};
 
 const MAX_MODEL_BODY_BYTES: usize = 4096;
 const MAX_REPLAY_MESSAGES: u32 = 400;
