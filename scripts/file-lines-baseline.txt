@@ -1,6 +1,6 @@
 # Source files already over 800 lines, with their line counts. Checked by
 # scripts/file_lines.py: a listed file may not grow; lower a number with --update.
-1128 crates/recode-agent/src/delegate.rs
+1124 crates/recode-agent/src/delegate.rs
 1538 crates/recode-agent/src/eval.rs
 1663 crates/recode-agent/src/swarm.rs
 3008 crates/recode-agent/src/swarm/handoff.rs
@@ -33,14 +33,14 @@
 871 crates/recode-line/tests/common/mod.rs
 1373 crates/recode-line/tests/review.rs
 2508 crates/recode-llm/src/anthropic.rs
-885 crates/recode-llm/src/caps.rs
+884 crates/recode-llm/src/caps.rs
 897 crates/recode-llm/src/chatgpt/oauth.rs
 1073 crates/recode-llm/src/claude_agent/provider.rs
 1008 crates/recode-llm/src/http.rs
 1630 crates/recode-llm/src/mock.rs
-1068 crates/recode-llm/src/openai_chat_impl.rs
+1022 crates/recode-llm/src/openai_chat_impl.rs
 1190 crates/recode-llm/src/openai_responses_impl.rs
-1716 crates/recode-llm/src/routing.rs
+1613 crates/recode-llm/src/routing.rs
 957 crates/recode-llm/src/sse.rs
 807 crates/recode-llm/tests/it/anthropic_stream.rs
 1008 crates/recode-mcp/src/convert.rs
@@ -49,12 +49,12 @@
 931 crates/recode-mcp/tests/http.rs
 2151 crates/recode-mcp/tests/stdio.rs
 1847 crates/recode-server/src/changes_api.rs
-1344 crates/recode-server/src/chatgpt_api.rs
+1317 crates/recode-server/src/chatgpt_api.rs
 2854 crates/recode-server/src/field_api.rs
 5020 crates/recode-server/src/lib.rs
 825 crates/recode-server/src/live_ui_css.rs
 1133 crates/recode-server/src/protein_api.rs
-1065 crates/recode-server/src/providers_api.rs
+1047 crates/recode-server/src/providers_api.rs
 2121 crates/recode-server/src/rl_api.rs
 1174 crates/recode-server/src/session.rs
 1161 crates/recode-server/src/store_api.rs
@@ -64,7 +64,7 @@
 2646 crates/recode-server/src/worktree_api.rs
 866 crates/recode-server/ui/bots.js
 14424 crates/recode-server/ui/dashboard.js
-903 crates/recode-server/ui/models-panel.js
+894 crates/recode-server/ui/models-panel.js
 1464 crates/recode-server/ui/src/browser_os.ts
 1020 crates/recode-server/ui/src/webgpu.ts
 2474 crates/recode-server/ui/swarms.js
@@ -90,7 +90,7 @@
 1651 crates/recode-wasm/src/lib.rs
 932 crates/recode/src/evaluation.rs
 1879 crates/recode/src/line.rs
-5900 crates/recode/src/main.rs
+5854 crates/recode/src/main.rs
 859 crates/recode/src/mcp.rs
 826 crates/recode/src/permissions.rs
 1099 crates/recode/tests/capabilities.rs

@@ -280,14 +280,10 @@ async fn run_post_condition(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .env_remove("ANTHROPIC_API_KEY")
-        .env_remove("ANTHROPIC_AUTH_TOKEN")
-        .env_remove("OPENAI_API_KEY")
-        .env_remove("OPENROUTER_API_KEY")
-        .env_remove("LOCAL_API_KEY")
-        .env_remove("GEMINI_API_KEY")
-        .env_remove("GOOGLE_API_KEY");
+        .kill_on_drop(true);
+    for key in recode_ext::secrets::ALLOWED_SECRET_KEYS {
+        cmd.env_remove(key);
+    }
 
     let child = cmd
         .spawn()

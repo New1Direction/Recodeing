@@ -62,97 +62,42 @@ use std::fmt;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use crate::routing_tables::{BUILTINS, Builtin, Table, builtin};
+
 /// Default base URL of the built-in `openai` connection.
 pub const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 /// Default base URL of the built-in `google` connection.
 pub const GOOGLE_BASE_URL: &str = "https://generativelanguage.googleapis.com";
+/// Default base URL of the built-in `deepseek` connection.
+pub const DEEPSEEK_BASE_URL: &str = "https://api.deepseek.com/v1";
 /// Default base URL of the built-in `openrouter` connection.
 pub const OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
 /// Default base URL of the built-in `local` connection (Ollama's OpenAI-compatible endpoint).
 pub const LOCAL_BASE_URL: &str = "http://localhost:11434/v1";
 
 /// The order in which built-in connections are tried when picking the default.
-pub const DEFAULT_ORDER: [&str; 5] = ["anthropic", "openai", "google", "openrouter", "local"];
+pub const DEFAULT_ORDER: [&str; 6] = [
+    "anthropic",
+    "openai",
+    "google",
+    "deepseek",
+    "openrouter",
+    "local",
+];
 
 /// Set to `1`, `true`, `on` or `yes` to let Anthropic answer a declined request with its
 /// recommended fallback model. See [`AnthropicOptions::refusal_fallback`].
 pub const REFUSAL_FALLBACK_ENV: &str = "RECODE_ANTHROPIC_REFUSAL_FALLBACK";
 
-struct Row {
-    model: &'static str,
-    effort: Effort,
-}
-
-const fn row(model: &'static str, effort: Effort) -> Row {
-    Row { model, effort }
-}
-
-/// The models a built-in connection uses when settings name none.
-struct Table {
-    clean: Row,
-    warm: Row,
-    hot: Row,
-    overdrive: Row,
-    ear: Row,
-    needle: Row,
-}
-
-impl Table {
-    fn gain(&self, gain: Gain) -> &Row {
-        match gain {
-            Gain::Clean => &self.clean,
-            Gain::Warm => &self.warm,
-            Gain::Hot => &self.hot,
-            Gain::Overdrive => &self.overdrive,
-        }
-    }
-}
-
-static ANTHROPIC_TABLE: Table = Table {
-    // The four gain rows are fixed by the product brief.
-    clean: row("claude-haiku-5-5", Effort::Medium),
-    warm: row("claude-opus-5-5", Effort::High),
-    hot: row("claude-opus-5-5", Effort::Xhigh),
-    overdrive: row("claude-fable-5-2", Effort::High),
-    // Second Ear is asked for a second opinion: the strongest model.
-    ear: row("claude-fable-5-2", Effort::High),
-    // Needle is many small searches: the fast, cheap model, thinking little.
-    needle: row("claude-haiku-5-5", Effort::Low),
-};
-
-static OPENAI_TABLE: Table = Table {
-    // Cheapest tool-capable model on the Responses API: $0.10 in, $0.50 out.
-    clean: row("gpt-6-luna", Effort::Medium),
-    // The newest Sol: the general-purpose model at $2/$10. High, to match the Anthropic row.
-    warm: row("gpt-6.1-sol", Effort::High),
-    // The flagship. It is priced five times above Sol, so hot starts at high effort.
-    hot: row("gpt-6-astra", Effort::High),
-    // The flagship with everything it has.
-    overdrive: row("gpt-6-astra", Effort::Max),
-    ear: row("gpt-6-astra", Effort::High),
-    needle: row("gpt-6-luna", Effort::Low),
-};
-
-static GOOGLE_TABLE: Table = Table {
-    // Cheapest tool-capable model: $0.30 in, $2.50 out.
-    clean: row("gemini-3.5-flash-lite", Effort::Medium),
-    // Gemini 4 Neon at medium/high/xhigh gives the flagship coding & reasoning ladder.
-    warm: row("gemini-4-neon", Effort::Medium),
-    hot: row("gemini-4-neon", Effort::High),
-    overdrive: row("gemini-4-neon", Effort::Xhigh),
-    ear: row("gemini-4-neon", Effort::High),
-    needle: row("gemini-3.5-flash-lite", Effort::Low),
-};
-
 /// The built-in Needle model and effort for a session that connects with `choice`: the fast model
 /// of that connection's built-in table. Only the API connections (`anthropic`, `openai`,
-/// `gemini`) have one. The plan connections, `openrouter` and `local` have none, because which
-/// models they offer is not ours to guess.
+/// `gemini`, `deepseek`) have one. The plan connections, `openrouter` and `local` have none.
 pub fn builtin_needle(choice: Choice) -> Option<(&'static str, Effort)> {
     let name = match choice {
         Choice::Anthropic => "anthropic",
         Choice::Openai => "openai",
         Choice::Gemini => "google",
+        Choice::Deepseek => "deepseek",
         Choice::ClaudeAgent
         | Choice::Chatgpt
         | Choice::GeminiAgent
@@ -161,63 +106,6 @@ pub fn builtin_needle(choice: Choice) -> Option<(&'static str, Effort)> {
     };
     let table = builtin(name)?.table?;
     Some((table.needle.model, table.needle.effort))
-}
-
-struct Builtin {
-    name: &'static str,
-    kind: ConnectionKind,
-    base_url: &'static str,
-    /// A variable that overrides `base_url` when settings do not.
-    base_url_env: Option<&'static str>,
-    key_envs: &'static [&'static str],
-    table: Option<&'static Table>,
-}
-
-static BUILTINS: [Builtin; 5] = [
-    Builtin {
-        name: "anthropic",
-        kind: ConnectionKind::Anthropic,
-        base_url: anthropic::DEFAULT_BASE_URL,
-        base_url_env: Some("ANTHROPIC_BASE_URL"),
-        key_envs: &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
-        table: Some(&ANTHROPIC_TABLE),
-    },
-    Builtin {
-        name: "openai",
-        kind: ConnectionKind::OpenaiResponses,
-        base_url: OPENAI_BASE_URL,
-        base_url_env: None,
-        key_envs: &["OPENAI_API_KEY"],
-        table: Some(&OPENAI_TABLE),
-    },
-    Builtin {
-        name: "google",
-        kind: ConnectionKind::Gemini,
-        base_url: GOOGLE_BASE_URL,
-        base_url_env: None,
-        key_envs: &["GEMINI_API_KEY", "GOOGLE_API_KEY"],
-        table: Some(&GOOGLE_TABLE),
-    },
-    Builtin {
-        name: "openrouter",
-        kind: ConnectionKind::OpenaiChat,
-        base_url: OPENROUTER_BASE_URL,
-        base_url_env: None,
-        key_envs: &["OPENROUTER_API_KEY"],
-        table: None,
-    },
-    Builtin {
-        name: "local",
-        kind: ConnectionKind::OpenaiChat,
-        base_url: LOCAL_BASE_URL,
-        base_url_env: None,
-        key_envs: &[],
-        table: None,
-    },
-];
-
-fn builtin(name: &str) -> Option<&'static Builtin> {
-    BUILTINS.iter().find(|builtin| builtin.name == name)
 }
 
 fn kind_name(kind: ConnectionKind) -> &'static str {
@@ -1081,10 +969,12 @@ mod tests {
 
     #[test]
     fn every_built_in_table_row_names_a_known_model_that_fits_its_job() {
+        use crate::routing_tables::{ANTHROPIC_TABLE, DEEPSEEK_TABLE, GOOGLE_TABLE, OPENAI_TABLE};
         for (name, table) in [
             ("anthropic", &ANTHROPIC_TABLE),
             ("openai", &OPENAI_TABLE),
             ("google", &GOOGLE_TABLE),
+            ("deepseek", &DEEPSEEK_TABLE),
         ] {
             let rows = [
                 &table.clean,
@@ -1173,7 +1063,7 @@ mod tests {
         }
         assert_eq!(
             text,
-            "routing is not configured: no model is set for gain `warm`: the first connection with credentials is `local` (no key needed), which has no built-in models. Set ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, OPENAI_API_KEY, GEMINI_API_KEY or GOOGLE_API_KEY to use the built-in models, or name a model under gain.modes.warm in settings (for example `local/<model>`)"
+            "routing is not configured: no model is set for gain `warm`: the first connection with credentials is `local` (no key needed), which has no built-in models. Set ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, OPENAI_API_KEY, GEMINI_API_KEY, GOOGLE_API_KEY or DEEPSEEK_API_KEY to use the built-in models, or name a model under gain.modes.warm in settings (for example `local/<model>`)"
         );
 
         // OpenRouter has a key but no built-in table: same kind of error, different reason.
@@ -1348,7 +1238,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             unknown.to_string(),
-            "routing is not configured: there is no connection named `nowhere`; the connections are anthropic, google, local, openai, openrouter"
+            "routing is not configured: there is no connection named `nowhere`; the connections are anthropic, deepseek, google, local, openai, openrouter"
         );
         let no_key = router
             .for_model(&ModelRef::new("google", "gemini-4-argon"), None)
@@ -1533,7 +1423,7 @@ mod tests {
         assert_eq!(report.default_connection.as_deref(), Some("anthropic"));
         assert_eq!(
             report.default_reason,
-            "first of anthropic, openai, google, openrouter, local with credentials: ANTHROPIC_API_KEY is set; its built-in models fill in any gain that settings leave out"
+            "first of anthropic, openai, google, deepseek, openrouter, local with credentials: ANTHROPIC_API_KEY is set; its built-in models fill in any gain that settings leave out"
         );
 
         let names: Vec<&str> = report
@@ -1543,7 +1433,14 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            vec!["anthropic", "google", "local", "openai", "openrouter"]
+            vec![
+                "anthropic",
+                "deepseek",
+                "google",
+                "local",
+                "openai",
+                "openrouter"
+            ]
         );
         let anthropic = &report.connections[0];
         assert_eq!(anthropic.kind, "anthropic");
@@ -1551,13 +1448,13 @@ mod tests {
         assert_eq!(anthropic.credentials, "ANTHROPIC_API_KEY is set");
         assert_eq!(anthropic.source, "built in");
         assert!(anthropic.usable);
-        let google = &report.connections[1];
+        let google = &report.connections[2];
         assert!(!google.usable);
         assert_eq!(
             google.credentials,
             "GEMINI_API_KEY or GOOGLE_API_KEY not set"
         );
-        assert!(report.connections[2].usable, "local needs no key");
+        assert!(report.connections[3].usable, "local needs no key");
 
         let gains: Vec<(&str, Option<&str>, bool)> = report
             .gains

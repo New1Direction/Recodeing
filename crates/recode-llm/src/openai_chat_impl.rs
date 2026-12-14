@@ -180,10 +180,14 @@ fn input_messages(
                 continue;
             }
             let mut texts = Vec::new();
+            let mut reasonings = Vec::new();
             let mut calls = Vec::new();
             for block in &message.blocks {
                 match block {
                     Block::Text { text } => texts.push(text.as_str()),
+                    Block::Thinking { text } if !text.is_empty() => {
+                        reasonings.push(text.as_str());
+                    }
                     Block::Thinking { .. } => {}
                     Block::ToolCall { id, name, input } => {
                         let arguments = input
@@ -195,10 +199,13 @@ fn input_messages(
                     _ => return Err(unsupported("this assistant message")),
                 }
             }
-            if texts.is_empty() && calls.is_empty() {
+            if texts.is_empty() && calls.is_empty() && reasonings.is_empty() {
                 return Err(unsupported("an empty assistant message"));
             }
             let mut wire = json!({"role":"assistant", "content": if texts.is_empty() { Value::Null } else { json!(texts.join("\n")) }});
+            if !reasonings.is_empty() {
+                wire["reasoning_content"] = json!(reasonings.join("\n"));
+            }
             if !calls.is_empty() {
                 wire["tool_calls"] = Value::Array(calls);
             }
@@ -319,7 +326,12 @@ fn parse_usage(value: &Value) -> Result<Option<Usage>, LlmError> {
     let total = usage_obj.get("prompt_tokens").and_then(Value::as_u64);
     let cached = usage_obj
         .pointer("/prompt_tokens_details/cached_tokens")
-        .and_then(Value::as_u64);
+        .and_then(Value::as_u64)
+        .or_else(|| {
+            usage_obj
+                .get("prompt_cache_hit_tokens")
+                .and_then(Value::as_u64)
+        });
     let fresh = match (total, cached) {
         (Some(total), Some(cached)) => Some(
             total
@@ -518,6 +530,7 @@ struct OpenAiChatDecoder {
     next_block_index: u32,
     active_block: Option<ActiveBlock>,
     blocks: Vec<Block>,
+    reasoning_for_wire: String,
     text_for_wire: String,
     tool_calls: BTreeMap<usize, PartialToolCall>,
     refusal: Option<String>,
@@ -537,6 +550,7 @@ impl OpenAiChatDecoder {
             next_block_index: 0,
             active_block: None,
             blocks: Vec::new(),
+            reasoning_for_wire: String::new(),
             text_for_wire: String::new(),
             tool_calls: BTreeMap::new(),
             refusal: None,
@@ -565,6 +579,7 @@ impl OpenAiChatDecoder {
                 ActiveBlock::Thinking { index, text } => {
                     out.push(StreamEvent::BlockEnd { index });
                     if !text.is_empty() {
+                        self.reasoning_for_wire.push_str(&text);
                         self.blocks.push(Block::Thinking { text });
                     }
                 }
@@ -709,6 +724,9 @@ impl OpenAiChatDecoder {
             "role": "assistant",
             "content": if self.text_for_wire.is_empty() { Value::Null } else { json!(self.text_for_wire) },
         });
+        if !self.reasoning_for_wire.is_empty() {
+            wire["reasoning_content"] = json!(self.reasoning_for_wire);
+        }
         if !wire_calls.is_empty() {
             wire["tool_calls"] = Value::Array(wire_calls);
         }
@@ -1000,69 +1018,5 @@ pub(crate) async fn stream(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use recode_core::{Channel, SystemPart};
-
-    #[test]
-    fn only_a_server_on_this_machine_is_judged_for_a_cut_request() {
-        // Hosted services report their own counts (caching, compression) and error on overflow;
-        // the silent cut is a local server's.
-        for url in [
-            "http://localhost:11434/v1",
-            "http://LOCALHOST:11434",
-            "http://127.0.0.1:1234/v1",
-            "http://127.1.2.3:8080/v1",
-            "http://[::1]:8080/v1",
-        ] {
-            assert!(is_on_this_machine(url), "{url}");
-        }
-        for url in [
-            "https://openrouter.ai/api/v1",
-            "https://api.openai.com/v1",
-            "http://192.168.1.5:11434/v1",
-            "http://localhost.example.com/v1",
-            "not a url",
-        ] {
-            assert!(!is_on_this_machine(url), "{url}");
-        }
-        let cut = Usage {
-            input: Some(2_050),
-            ..Usage::default()
-        };
-        assert!(check_whole_request_read(Some(5_000), &cut).is_err());
-        assert!(check_whole_request_read(None, &cut).is_ok());
-    }
-
-    #[test]
-    fn openrouter_anthropic_preserves_coalesced_cache_control() {
-        let mut req = ModelRequest::simple(
-            "anthropic/claude-sonnet-4-5",
-            Channel::Main,
-            "base",
-            vec![Message::user("hi")],
-        );
-        req.system = vec![
-            SystemPart::stable("static-a"),
-            SystemPart::stable("static-b"),
-            SystemPart::volatile("dynamic"),
-        ];
-        assert!(is_openrouter_anthropic(
-            "https://openrouter.ai/api/v1",
-            &req.model
-        ));
-        let body = request_body(&req, true).unwrap();
-        let content = body["messages"][0]["content"].as_array().unwrap();
-        assert_eq!(content.len(), 2);
-        assert_eq!(content[0]["text"], "static-a\n\nstatic-b");
-        assert_eq!(content[0]["cache_control"], json!({"type": "ephemeral"}));
-        assert_eq!(content[1]["text"], "dynamic");
-        assert!(content[1].get("cache_control").is_none());
-
-        let plain = request_body(&req, false).unwrap();
-        assert_eq!(
-            plain["messages"][0]["content"],
-            "static-a\n\nstatic-b\n\ndynamic"
-        );
-    }
-}
+#[path = "openai_chat_tests.rs"]
+mod tests;

@@ -328,18 +328,9 @@
       idle: "Plus or Pro plan, no key needed",
       hint: "Uses the plan you already pay for. Your browser opens so you can sign in to ChatGPT and approve Recodeing.",
     },
-    openai: {
-      mark: "Op",
-      idle: "API key, billed per use",
-      placeholder: "sk-…",
-      hint: "Paste a key from platform.openai.com. This is billed per use and is separate from a ChatGPT plan.",
-    },
-    openrouter: {
-      mark: "Or",
-      idle: "One key for many models",
-      placeholder: "sk-or-…",
-      hint: "Paste a key from openrouter.ai/keys.",
-    },
+    openai: { mark: "Op", idle: "API key, billed per use", placeholder: "sk-…", hint: "Paste a key from platform.openai.com. This is billed per use and is separate from a ChatGPT plan." },
+    deepseek: { mark: "Ds", idle: "API key (V4.1 Flash 1214)", placeholder: "sk-…", hint: "Paste a key from platform.deepseek.com. Uses api.deepseek.com/v1 (`deepseek-flash`)." },
+    openrouter: { mark: "Or", idle: "One key for many models", placeholder: "sk-or-…", hint: "Paste a key from openrouter.ai/keys." },
     gemini: {
       mark: "Ge",
       idle: "API key",
