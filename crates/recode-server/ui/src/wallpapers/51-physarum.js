@@ -197,23 +197,18 @@
       for (const target of targets) { gl.deleteTexture(target.texture); gl.deleteFramebuffer(target.framebuffer); }
     }
 
+    const locCache = new Map();
+    const loc = (p, n) => { let m = locCache.get(p); if (!m) locCache.set(p, (m = new Map())); if (!m.has(n)) m.set(n, gl.getUniformLocation(p, n)); return m.get(n); };
     function use(program, frame) {
       gl.useProgram(program);
-      const at = (name) => gl.getUniformLocation(program, name);
+      const at = (name) => loc(program, name);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, agents[0].texture); gl.uniform1i(at("u_agents"), 0);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, trails[0].texture); gl.uniform1i(at("u_trail"), 1);
-      gl.uniform2f(at("u_res"), canvas.width, canvas.height);
-      gl.uniform2f(at("u_tpx"), 1 / trailWidth, 1 / trailHeight);
-      gl.uniform2f(at("u_mouse"), frame.pointer.x, frame.pointer.y);
-      gl.uniform1f(at("u_food"), frame.pointer.active);
-      gl.uniform1f(at("u_time"), frame.time);
-      gl.uniform1f(at("u_act"), frame.activity);
-      gl.uniform1f(at("u_pulse"), frame.pulse);
-      gl.uniform1f(at("u_frame"), frameCount % 4096);
-      gl.uniform1f(at("u_seed"), frame.seed);
-      gl.uniform3fv(at("u_bg"), frame.colors.bg);
-      gl.uniform3fv(at("u_a"), frame.colors.a);
-      gl.uniform3fv(at("u_b"), frame.colors.b);
+      gl.uniform2f(at("u_res"), canvas.width, canvas.height); gl.uniform2f(at("u_tpx"), 1 / trailWidth, 1 / trailHeight);
+      gl.uniform2f(at("u_mouse"), frame.pointer.x, frame.pointer.y); gl.uniform1f(at("u_food"), frame.pointer.active);
+      gl.uniform1f(at("u_time"), frame.time); gl.uniform1f(at("u_act"), frame.activity);
+      gl.uniform1f(at("u_pulse"), frame.pulse); gl.uniform1f(at("u_frame"), frameCount % 4096); gl.uniform1f(at("u_seed"), frame.seed);
+      gl.uniform3fv(at("u_bg"), frame.colors.bg); gl.uniform3fv(at("u_a"), frame.colors.a); gl.uniform3fv(at("u_b"), frame.colors.b);
     }
 
     return {
