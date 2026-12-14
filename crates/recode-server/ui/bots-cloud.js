@@ -93,7 +93,21 @@
   }
 
   function renderPuckCard(ctx, data) {
-    const card = makeCard(ctx, "Puck · What Needs Me?", `${data.counts?.needs_you || 0} waiting`, (data.counts?.needs_you || 0) > 0 ? "wait" : "ok");
+    const counts = data.counts || {};
+    const needsCount = (counts.needs_you || 0) + (counts.staged_promote || 0);
+    const card = makeCard(ctx, "Puck · What Needs Me?", `${needsCount} waiting`, needsCount > 0 ? "wait" : "ok");
+    const stats = ctx.make("div", "bots-cloud-stats");
+    const statItems = [
+      { label: "Needs you", value: needsCount, cls: needsCount > 0 ? "is-alert" : "" },
+      { label: "Working", value: counts.working || 0, cls: (counts.working || 0) > 0 ? "is-live" : "" },
+      { label: "Portals", value: counts.portals || 0, cls: (counts.portals || 0) > 0 ? "is-live" : "" },
+      { label: "Boxes", value: counts.boxes_running || 0, cls: (counts.boxes_running || 0) > 0 ? "is-live" : "" },
+    ];
+    for (const st of statItems) {
+      const box = ctx.make("div", `bots-cloud-stat${st.cls ? ` ${st.cls}` : ""}`);
+      box.append(ctx.make("strong", null, String(st.value)), ctx.make("span", null, st.label));
+      stats.append(box);
+    }
     const summary = ctx.make("div", "bots-item-body", data.summary || "All quiet.");
     const replyEl = ctx.make("div", "bots-item-meta");
     const form = ctx.make("form", "bots-puck-form");
@@ -122,7 +136,7 @@
       });
     });
     form.append(input, actions);
-    card.append(summary, form, replyEl);
+    card.append(stats, summary, form, replyEl);
     return card;
   }
 
