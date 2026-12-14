@@ -385,8 +385,11 @@ fn evaluate_policy(inner: &ProxyInner, host: &str) -> (bool, String, Option<Over
                 Some(OverrideScope::AllowOnce),
             );
         }
-        let run_patterns: Vec<String> = guard.allow_for_run.iter().cloned().collect();
-        if host_matches_allowlist(&run_patterns, &target) {
+        if guard
+            .allow_for_run
+            .iter()
+            .any(|pat| host_matches_allowlist(std::slice::from_ref(pat), &target))
+        {
             return (
                 true,
                 "allowed by run-scoped operator override".to_string(),

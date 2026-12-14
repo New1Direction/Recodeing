@@ -183,12 +183,15 @@
       let structuralChange = false;
       let metricsChanged = false;
       let logsChanged = false;
+      let needResync = false;
+      const dirtyMetricIds = new Set();
 
       for (const ev of coalesced.spendTicks) {
         const run = state.runs.get(ev.run_id);
         if (run) {
           run.fuse = ev.fuse;
           metricsChanged = true;
+          dirtyMetricIds.add(ev.run_id);
         }
       }
 
@@ -208,7 +211,7 @@
       for (const ev of coalesced.critical) {
         const run = state.runs.get(ev.run_id);
         if (!run) {
-          loadRuns();
+          needResync = true;
           continue;
         }
         if (ev.type === "state_changed") {
@@ -237,6 +240,7 @@
           arr.push(ev.entry);
           state.audits.set(ev.run_id, arr.slice(-2000));
           metricsChanged = true;
+          dirtyMetricIds.add(ev.run_id);
         } else if (ev.type === "proof_card_ready") {
           run.proof_card = ev.proof_card;
           if (run.fuse && ev.proof_card) {
@@ -254,12 +258,14 @@
         }
       }
 
+      if (needResync) loadRuns();
       if (structuralChange || metricsChanged) {
         updateGlobalBadges();
         renderCommandBarState();
       }
-      if (state.viewMode === "fleet" && (structuralChange || metricsChanged)) {
-        renderFleetGrid();
+      if (state.viewMode === "fleet") {
+        if (structuralChange) renderFleetGrid();
+        else if (metricsChanged) patchFleetGridMetrics(dirtyMetricIds);
       } else if (state.viewMode === "inspector") {
         if (structuralChange) renderInspector();
         else if (metricsChanged) patchInspectorLiveChrome();
@@ -555,6 +561,32 @@
         await bumpRun(btn.getAttribute("data-quick-bump"), { bump_delta_usd: 2 });
       });
     });
+  }
+
+  /** Targeted Fleet Card DOM patch on SSE ticks — avoids rebuilding the entire grid at 40Hz. */
+  function patchFleetGridMetrics(runIds) {
+    const gridEl = q("#wa-fleet-grid");
+    const statsEl = q("#wa-fleet-stats");
+    if (!gridEl) return;
+    if (statsEl) statsEl.innerHTML = D().renderFleetStatsHtml(Array.from(state.runs.values()));
+    for (const id of runIds) {
+      const run = state.runs.get(id);
+      const card = gridEl.querySelector(`[data-open-run="${CSS.escape(id)}"]`);
+      if (!run || !card) continue;
+      const fuse = run.fuse || {};
+      const blown = run.state === "FUSE_BLOWN";
+      const numEl = card.querySelector('[data-role="card-fuse-num"]');
+      const barEl = card.querySelector('[data-role="card-fuse-bar"]');
+      const sparkEl = card.querySelector('[data-role="card-fuse-spark"]');
+      const egrEl = card.querySelector('[data-role="card-egress"]');
+      if (numEl) numEl.innerHTML = `${D().esc(D().formatMicroUsd(fuse.spent_micro_usd))} <span class="wa-fuse-cap">/ ${D().esc(D().formatMicroUsd(fuse.cap_micro_usd))}</span>`;
+      if (barEl) barEl.value = D().spendPct(fuse);
+      if (sparkEl) sparkEl.innerHTML = D().renderSparklineSvg(fuse.spend_ticks_micro_usd, fuse.cap_micro_usd, blown);
+      if (egrEl) {
+        egrEl.textContent = D().formatEgressPill(run);
+        egrEl.classList.toggle("alert", (run.egress_blocked || 0) > 0 || (run.gate_blocked || 0) > 0);
+      }
+    }
   }
 
   async function bumpRun(runId, payload) {

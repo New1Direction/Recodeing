@@ -1,7 +1,9 @@
-//! Pure-Rust retina PNG renderer for shareable Pressings Proof Cards (`1200x675`, RGBA8).
+//! Pure-Rust retina PNG renderer for shareable Pressings Proof Cards (`1200x675`, 8-bit indexed PLTE).
 //!
-//! Renders a crisp, dark high-contrast social/PR proof card with zero external font files,
-//! zero `unsafe`, zero panicking unwraps, and guaranteed secret/path redaction before drawing.
+//! Renders a crisp, dark high-contrast social/PR proof card using an 11-color PNG palette with
+//! in-place scanline filter bytes (zero secondary buffer copy, 4x less memory & deflate input than
+//! RGBA8), slice-fill (`memset`) rects, compile-time CRC32 table, zero external font files,
+//! zero `unsafe`, and guaranteed secret/path redaction before drawing.
 
 use crate::proof_card::{format_duration_ms, format_signed_micro_usd, redact_proof_card};
 use flate2::Compression;
@@ -14,66 +16,78 @@ pub const CARD_WIDTH: u32 = 1200;
 /// Output PNG height in pixels (16:9 high-DPI card).
 pub const CARD_HEIGHT: u32 = 675;
 
-#[derive(Clone, Copy)]
-struct Rgba(u8, u8, u8, u8);
+// Palette indices into PALETTE_RGB (11 fixed UI colors).
+const BG: u8 = 0;
+const CARD_BG: u8 = 1;
+const PANEL_BG: u8 = 2;
+const CODE_BG: u8 = 3;
+const BORDER: u8 = 4;
+const FG: u8 = 5;
+const MUTED: u8 = 6;
+const CYAN: u8 = 7;
+const EMERALD: u8 = 8;
+const AMBER: u8 = 9;
+const CRIMSON: u8 = 10;
 
-const BG: Rgba = Rgba(11, 15, 23, 255);
-const CARD_BG: Rgba = Rgba(18, 25, 38, 255);
-const PANEL_BG: Rgba = Rgba(24, 34, 51, 255);
-const CODE_BG: Rgba = Rgba(9, 13, 20, 255);
-const BORDER: Rgba = Rgba(42, 58, 82, 255);
-const FG: Rgba = Rgba(248, 250, 252, 255);
-const MUTED: Rgba = Rgba(148, 163, 184, 255);
-const CYAN: Rgba = Rgba(56, 189, 248, 255);
-const EMERALD: Rgba = Rgba(16, 185, 129, 255);
-const AMBER: Rgba = Rgba(245, 158, 11, 255);
-const CRIMSON: Rgba = Rgba(239, 68, 68, 255);
+const PALETTE_RGB: [u8; 33] = [
+    11, 15, 23, // 0: BG
+    18, 25, 38, // 1: CARD_BG
+    24, 34, 51, // 2: PANEL_BG
+    9, 13, 20, // 3: CODE_BG
+    42, 58, 82, // 4: BORDER
+    248, 250, 252, // 5: FG
+    148, 163, 184, // 6: MUTED
+    56, 189, 248, // 7: CYAN
+    16, 185, 129, // 8: EMERALD
+    245, 158, 11, // 9: AMBER
+    239, 68, 68, // 10: CRIMSON
+];
 
+/// Pre-filtered 8-bit indexed scanline canvas: each row is `[filter=0, px0..px_{w-1}]`,
+/// so `buf` can be fed directly into `ZlibEncoder` with zero intermediate copy.
 struct Canvas {
     w: usize,
     h: usize,
-    pixels: Vec<u8>,
+    stride: usize,
+    buf: Vec<u8>,
 }
 
 impl Canvas {
-    fn new(w: u32, h: u32, fill: Rgba) -> Self {
+    fn new(w: u32, h: u32, fill: u8) -> Self {
         let w = w as usize;
         let h = h as usize;
-        let mut pixels = vec![0u8; w * h * 4];
-        for px in pixels.chunks_exact_mut(4) {
-            px[0] = fill.0;
-            px[1] = fill.1;
-            px[2] = fill.2;
-            px[3] = fill.3;
-        }
-        Self { w, h, pixels }
-    }
-
-    fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: Rgba) {
-        let x0 = x.max(0);
-        let y0 = y.max(0);
-        let x1 = (x + w).min(self.w as i32);
-        let y1 = (y + h).min(self.h as i32);
-        for py in y0..y1 {
-            let row_start = (py as usize) * self.w;
-            for px in x0..x1 {
-                let idx = (row_start + (px as usize)) * 4;
-                self.pixels[idx] = c.0;
-                self.pixels[idx + 1] = c.1;
-                self.pixels[idx + 2] = c.2;
-                self.pixels[idx + 3] = c.3;
+        let stride = w + 1;
+        let mut buf = vec![fill; stride * h];
+        if fill != 0 {
+            for row in 0..h {
+                buf[row * stride] = 0; // PNG filter type 0 (None)
             }
         }
+        Self { w, h, stride, buf }
     }
 
-    fn stroke_rect(&mut self, x: i32, y: i32, w: i32, h: i32, t: i32, c: Rgba) {
+    fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: u8) {
+        let x0 = x.max(0) as usize;
+        let y0 = y.max(0) as usize;
+        let x1 = (x + w).min(self.w as i32).max(0) as usize;
+        let y1 = (y + h).min(self.h as i32).max(0) as usize;
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        for py in y0..y1 {
+            let row_start = py * self.stride + 1;
+            self.buf[row_start + x0..row_start + x1].fill(c);
+        }
+    }
+
+    fn stroke_rect(&mut self, x: i32, y: i32, w: i32, h: i32, t: i32, c: u8) {
         self.fill_rect(x, y, w, t, c);
         self.fill_rect(x, y + h - t, w, t, c);
         self.fill_rect(x, y, t, h, c);
         self.fill_rect(x + w - t, y, t, h, c);
     }
 
-    fn draw_text(&mut self, x: i32, y: i32, text: &str, scale: i32, color: Rgba, max_chars: usize) {
+    fn draw_text(&mut self, x: i32, y: i32, text: &str, scale: i32, color: u8, max_chars: usize) {
         let mut cx = x;
         let step = 6 * scale;
         for (count, ch) in text.chars().enumerate() {
@@ -81,16 +95,14 @@ impl Canvas {
                 break;
             }
             let glyph = glyph_5x7(ch);
-            for (row_i, row_bits) in glyph.iter().enumerate() {
+            for (row_i, &row_bits) in glyph.iter().enumerate() {
+                if row_bits == 0 {
+                    continue;
+                }
+                let py = y + (row_i as i32) * scale;
                 for col_i in 0..5 {
                     if (row_bits >> (4 - col_i)) & 1 == 1 {
-                        self.fill_rect(
-                            cx + col_i * scale,
-                            y + (row_i as i32) * scale,
-                            scale,
-                            scale,
-                            color,
-                        );
+                        self.fill_rect(cx + col_i * scale, py, scale, scale, color);
                     }
                 }
             }
@@ -102,6 +114,11 @@ impl Canvas {
 /// Render a redacted, share-ready `1200x675` dark high-contrast retina PNG for a Proof Card.
 pub fn render_proof_card_png(card: &ProofCardPayload) -> Vec<u8> {
     let clean = redact_proof_card(card);
+    render_proof_card_png_pre_redacted(&clean)
+}
+
+/// Render PNG from a Proof Card that has already passed through [`redact_proof_card`].
+pub(crate) fn render_proof_card_png_pre_redacted(clean: &ProofCardPayload) -> Vec<u8> {
     let mut canvas = Canvas::new(CARD_WIDTH, CARD_HEIGHT, BG);
 
     // Outer card shell
@@ -306,11 +323,11 @@ pub fn render_proof_card_png(card: &ProofCardPayload) -> Vec<u8> {
         84,
     );
 
-    encode_rgba_png(CARD_WIDTH, CARD_HEIGHT, &canvas.pixels)
+    encode_indexed_png(CARD_WIDTH, CARD_HEIGHT, &canvas.buf)
 }
 
 fn truncate_ascii(s: &str, max: usize) -> String {
-    let mut out = String::new();
+    let mut out = String::with_capacity(s.len().min(max));
     for ch in s.chars() {
         if out.len() >= max {
             break;
@@ -331,32 +348,24 @@ fn truncate_ascii(s: &str, max: usize) -> String {
     out
 }
 
-fn encode_rgba_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(rgba.len() / 8 + 128);
+fn encode_indexed_png(width: u32, height: u32, filtered_indexed: &[u8]) -> Vec<u8> {
+    let mut encoder = ZlibEncoder::new(Vec::with_capacity(24 * 1024), Compression::fast());
+    let _ = encoder.write_all(filtered_indexed);
+    let compressed = encoder.finish().unwrap_or_default();
+
+    let mut out = Vec::with_capacity(compressed.len() + 128);
     out.extend_from_slice(b"\x89PNG\r\n\x1a\n");
 
-    let mut ihdr = Vec::with_capacity(13);
-    ihdr.extend_from_slice(&width.to_be_bytes());
-    ihdr.extend_from_slice(&height.to_be_bytes());
-    ihdr.push(8); // bit depth
-    ihdr.push(6); // RGBA
-    ihdr.push(0); // deflate compression
-    ihdr.push(0); // adaptive filter
-    ihdr.push(0); // no interlace
+    let mut ihdr = [0u8; 13];
+    ihdr[0..4].copy_from_slice(&width.to_be_bytes());
+    ihdr[4..8].copy_from_slice(&height.to_be_bytes());
+    ihdr[8] = 8; // bit depth = 8-bit palette index
+    ihdr[9] = 3; // color type = indexed-color (PLTE)
+    ihdr[10] = 0; // deflate compression
+    ihdr[11] = 0; // adaptive filter
+    ihdr[12] = 0; // no interlace
     write_png_chunk(&mut out, b"IHDR", &ihdr);
-
-    let stride = (width as usize) * 4;
-    let mut raw = Vec::with_capacity((stride + 1) * (height as usize));
-    for row in 0..(height as usize) {
-        raw.push(0); // filter type 0 (None)
-        let start = row * stride;
-        let end = (start + stride).min(rgba.len());
-        raw.extend_from_slice(&rgba[start..end]);
-    }
-
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
-    let _ = encoder.write_all(&raw);
-    let compressed = encoder.finish().unwrap_or_default();
+    write_png_chunk(&mut out, b"PLTE", &PALETTE_RGB);
     write_png_chunk(&mut out, b"IDAT", &compressed);
     write_png_chunk(&mut out, b"IEND", &[]);
     out
@@ -371,17 +380,33 @@ fn write_png_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&crc.to_be_bytes());
 }
 
-fn crc32_ieee(kind: &[u8; 4], data: &[u8]) -> u32 {
-    let mut crc: u32 = 0xFFFF_FFFF;
-    for &b in kind.iter().chain(data.iter()) {
-        crc ^= u32::from(b);
-        for _ in 0..8 {
+const CRC32_TABLE: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        let mut crc = i as u32;
+        let mut bit = 0;
+        while bit < 8 {
             if crc & 1 == 1 {
                 crc = (crc >> 1) ^ 0xEDB8_8320;
             } else {
                 crc >>= 1;
             }
+            bit += 1;
         }
+        table[i] = crc;
+        i += 1;
+    }
+    table
+};
+
+fn crc32_ieee(kind: &[u8; 4], data: &[u8]) -> u32 {
+    let mut crc: u32 = 0xFFFF_FFFF;
+    for &b in kind {
+        crc = CRC32_TABLE[((crc ^ u32::from(b)) & 0xFF) as usize] ^ (crc >> 8);
+    }
+    for &b in data {
+        crc = CRC32_TABLE[((crc ^ u32::from(b)) & 0xFF) as usize] ^ (crc >> 8);
     }
     !crc
 }

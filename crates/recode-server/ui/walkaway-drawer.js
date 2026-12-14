@@ -287,12 +287,12 @@
         ${diffStat ? `<span class="wa-mono">${esc(diffStat)}</span>` : ""}
       </div>
       <div class="wa-fuse-row">
-        <span class="wa-fuse-num">${esc(formatMicroUsd(fuse.spent_micro_usd))} <span class="wa-fuse-cap">/ ${esc(formatMicroUsd(fuse.cap_micro_usd))}</span></span>
-        <progress class="wa-fuse-progress" max="100" value="${pct}"></progress>
-        ${renderSparklineSvg(fuse.spend_ticks_micro_usd, fuse.cap_micro_usd, blown)}
+        <span class="wa-fuse-num" data-role="card-fuse-num">${esc(formatMicroUsd(fuse.spent_micro_usd))} <span class="wa-fuse-cap">/ ${esc(formatMicroUsd(fuse.cap_micro_usd))}</span></span>
+        <progress class="wa-fuse-progress" data-role="card-fuse-bar" max="100" value="${pct}"></progress>
+        <span data-role="card-fuse-spark">${renderSparklineSvg(fuse.spend_ticks_micro_usd, fuse.cap_micro_usd, blown)}</span>
       </div>
       <div class="wa-card-foot">
-        <button type="button" class="wa-egress-pill ${alertEgress ? "alert" : ""}" data-card-audit="${esc(r.id)}">${esc(formatEgressPill(r))}</button>
+        <button type="button" class="wa-egress-pill ${alertEgress ? "alert" : ""}" data-card-audit="${esc(r.id)}" data-role="card-egress">${esc(formatEgressPill(r))}</button>
         ${
           blown
             ? `<button type="button" class="wa-btn warn sm" data-quick-bump="${esc(r.id)}">+$2 &amp; Resume</button>`

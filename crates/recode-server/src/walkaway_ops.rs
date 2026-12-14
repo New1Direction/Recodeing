@@ -5,8 +5,8 @@
 use super::egress_proxy::EgressProxyHandle;
 use super::exec::FixtureConfig;
 use super::git::{
-    FinishLineRequest, FinishLineResult, build_finish_receipt, collect_worktree_diff,
-    execute_finish_line, prune_worktree,
+    FinishLineRequest, FinishLineResult, WorktreeDiffSummary, build_finish_receipt,
+    collect_worktree_diff, execute_finish_line, prune_worktree,
 };
 use super::handle::{
     MAX_AUDIT_ENTRIES, MAX_RING_BYTES, MAX_RING_LINES, TranscriptLine, WalkAwayRunHandle,
@@ -20,10 +20,89 @@ use recode_core::walkaway::{
 };
 use recode_gate::telemetry::apply_scoped_override;
 use recode_press::Press;
-use recode_press::proof_card::{publish_proof_card, redact_proof_card};
+use recode_press::proof_card::{publish_proof_card, redact_proof_card, render_proof_card_html};
+use recode_press::proof_png::render_proof_card_png;
 use std::sync::Arc;
 
 impl WalkAwayManager {
+    pub fn get_audit(
+        &self,
+        run_id: &str,
+        verdict_filter: Option<&str>,
+    ) -> Option<Vec<EgressAuditEntry>> {
+        let handle = self.find_handle(run_id)?;
+        let inner = handle
+            .inner
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let filter = verdict_filter.map(|s| s.trim().to_ascii_uppercase());
+        let out = inner
+            .audit
+            .iter()
+            .filter(|e| match filter.as_deref() {
+                None | Some("") | Some("ALL") => true,
+                Some("ALLOWED") => e.verdict == PolicyVerdict::Allowed,
+                Some("BLOCKED") => e.verdict == PolicyVerdict::Blocked,
+                Some("GATED") => e.verdict == PolicyVerdict::Gated,
+                _ => true,
+            })
+            .cloned()
+            .collect();
+        Some(out)
+    }
+
+    pub fn get_diff(&self, run_id: &str) -> Result<WorktreeDiffSummary, String> {
+        let handle = self
+            .find_handle(run_id)
+            .ok_or_else(|| format!("unknown run `{run_id}`"))?;
+        Ok(collect_worktree_diff(
+            &handle.worktree_path,
+            handle.base_commit.as_deref(),
+        ))
+    }
+
+    pub fn get_proof_card(&self, run_id: &str) -> Option<ProofCardPayload> {
+        let handle = self.find_handle(run_id)?;
+        let inner = handle
+            .inner
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        inner.proof_card.clone()
+    }
+
+    /// Return cached retina Proof Card PNG in <0.05ms when already rendered, else render & cache.
+    pub fn render_proof_png(&self, run_id: &str) -> Result<Vec<u8>, String> {
+        let handle = self
+            .find_handle(run_id)
+            .ok_or_else(|| format!("proof card not ready for `{run_id}`"))?;
+        let card = {
+            let inner = handle
+                .inner
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            if let Some(cached) = inner.cached_png.as_ref() {
+                return Ok(cached.clone());
+            }
+            inner
+                .proof_card
+                .clone()
+                .ok_or_else(|| format!("proof card not ready for `{run_id}`"))?
+        };
+        let png = render_proof_card_png(&card);
+        let mut inner = handle
+            .inner
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        inner.cached_png = Some(png.clone());
+        Ok(png)
+    }
+
+    pub fn render_proof_html(&self, run_id: &str) -> Result<String, String> {
+        let card = self
+            .get_proof_card(run_id)
+            .ok_or_else(|| format!("proof card not ready for `{run_id}`"))?;
+        Ok(render_proof_card_html(&card))
+    }
     /// Bump the authoritative `recode-kernel` hard cap and resume a `FUSE_BLOWN` run cleanly
     /// from its `recode-store` checkpoint in the exact same worktree.
     pub async fn bump_cap_and_resume(
@@ -119,6 +198,7 @@ impl WalkAwayManager {
             reason: Some("cap bumped and resumed from checkpoint".to_string()),
         });
         self.persist_run(&handle, false);
+        self.flush_persistence_async().await;
 
         let view = handle.view();
         self.spawn_execution_task(handle, proxy, fixture);
@@ -184,6 +264,7 @@ impl WalkAwayManager {
             scope,
         });
         self.persist_run(&handle, false);
+        self.flush_persistence_sync();
         Ok(handle.view())
     }
 
@@ -263,8 +344,9 @@ impl WalkAwayManager {
             inner.updated_ms = now_ms();
         }
 
-        self.assemble_and_publish_proof_card(&winner);
+        self.assemble_and_publish_proof_card_with_diff(&winner, None, None);
         self.persist_run(&winner, false);
+        self.flush_persistence_sync();
         Ok(winner.view())
     }
 
@@ -297,13 +379,8 @@ impl WalkAwayManager {
             true,
         );
         self.persist_run(&handle, true);
-        let guard = self
-            .store
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        if let Some(store) = guard.as_ref() {
-            let _ = store.archive_walkaway_run(run_id);
-        }
+        self.enqueue_archive(run_id.to_string());
+        self.flush_persistence_sync();
         Ok(true)
     }
 
@@ -440,7 +517,11 @@ impl WalkAwayManager {
         self.persist_run(handle, false);
     }
 
-    pub(crate) fn recompute_race_scores(&self, race_id: &str) {
+    pub(crate) fn recompute_race_scores(
+        &self,
+        race_id: &str,
+        precomputed: Option<(&str, &WorktreeDiffSummary)>,
+    ) {
         let siblings: Vec<Arc<WalkAwayRunHandle>> = {
             let guard = self
                 .runs
@@ -456,9 +537,13 @@ impl WalkAwayManager {
             return;
         }
 
-        let mut arms = Vec::new();
+        let mut arms = Vec::with_capacity(siblings.len());
+        let mut arm_diffs: Vec<WorktreeDiffSummary> = Vec::with_capacity(siblings.len());
         for arm in &siblings {
-            let diff = collect_worktree_diff(&arm.worktree_path, arm.base_commit.as_deref());
+            let diff = match precomputed {
+                Some((id, cached)) if id == arm.id => cached.clone(),
+                _ => collect_worktree_diff(&arm.worktree_path, arm.base_commit.as_deref()),
+            };
             let fuse = arm.snapshot_fuse(None);
             let inner = arm
                 .inner
@@ -483,6 +568,7 @@ impl WalkAwayManager {
                 egress_blocked: inner.egress_blocked,
                 winner: false,
             });
+            arm_diffs.push(diff);
         }
 
         arms.sort_by(|a, b| {
@@ -525,7 +611,7 @@ impl WalkAwayManager {
             discarded_run_ids: Vec::new(),
         };
 
-        for arm in &siblings {
+        for (arm, diff) in siblings.iter().zip(arm_diffs) {
             {
                 let mut inner = arm
                     .inner
@@ -540,16 +626,31 @@ impl WalkAwayManager {
                 timestamp_ms: now_ms(),
                 race: payload.clone(),
             });
-            self.assemble_and_publish_proof_card(arm);
-            self.persist_run(arm, false);
+            let override_state = precomputed
+                .and_then(|(id, _)| (id == arm.id).then_some(WalkAwayRunState::Completed));
+            self.assemble_and_publish_proof_card_with_diff(arm, Some(diff), override_state);
+            let mut stored = arm.to_stored(false);
+            if let Some(st) = override_state {
+                stored.state = st;
+            }
+            if let Some(persister) = self.persister.as_ref() {
+                persister.enqueue_upsert(stored);
+            }
         }
     }
 
-    pub(crate) fn assemble_and_publish_proof_card(&self, handle: &Arc<WalkAwayRunHandle>) {
-        let diff = collect_worktree_diff(&handle.worktree_path, handle.base_commit.as_deref());
+    pub(crate) fn assemble_and_publish_proof_card_with_diff(
+        &self,
+        handle: &Arc<WalkAwayRunHandle>,
+        precomputed_diff: Option<WorktreeDiffSummary>,
+        state_override: Option<WalkAwayRunState>,
+    ) {
+        let diff = precomputed_diff.unwrap_or_else(|| {
+            collect_worktree_diff(&handle.worktree_path, handle.base_commit.as_deref())
+        });
         let fuse = handle.snapshot_fuse(None);
         let (
-            state,
+            raw_state,
             tests_passed,
             tests_failed,
             tests_status,
@@ -573,6 +674,7 @@ impl WalkAwayManager {
                 inner.race.clone(),
             )
         };
+        let state = state_override.unwrap_or(raw_state);
         let duration_ms = now_ms().saturating_sub(handle.created_ms);
 
         let mut card = redact_proof_card(&ProofCardPayload {
@@ -608,13 +710,31 @@ impl WalkAwayManager {
             generated_ms: now_ms(),
         });
 
-        if let Some(dir) = self.data_dir.as_deref()
-            && let Ok(press) = Press::open(dir)
-            && let Ok((published, _png)) = publish_proof_card(&press, &card)
-        {
-            card.preview_kind = "ui_pressing".to_string();
-            card.pressing_id = Some(published.id.to_string());
-            card.pressing_url = Some(format!("/api/walkaway/runs/{}/proof-card.html", handle.id));
+        // Reuse ONE shared `Arc<Press>` connection; drop the manager lock before rendering HTML/PNG
+        // so 10 concurrent runs render in parallel across CPU cores.
+        let mut rendered_png: Option<Vec<u8>> = None;
+        if let Some(dir) = self.data_dir.as_deref() {
+            let press_arc = {
+                let mut press_guard = self
+                    .press
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner());
+                if press_guard.is_none()
+                    && let Ok(opened) = Press::open(dir)
+                {
+                    *press_guard = Some(Arc::new(opened));
+                }
+                press_guard.clone()
+            };
+            if let Some(press) = press_arc
+                && let Ok((published, png)) = publish_proof_card(&press, &card)
+            {
+                card.preview_kind = "ui_pressing".to_string();
+                card.pressing_id = Some(published.id.to_string());
+                card.pressing_url =
+                    Some(format!("/api/walkaway/runs/{}/proof-card.html", handle.id));
+                rendered_png = Some(png);
+            }
         }
 
         {
@@ -623,6 +743,7 @@ impl WalkAwayManager {
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
             inner.proof_card = Some(card.clone());
+            inner.cached_png = rendered_png;
             inner.updated_ms = now_ms();
         }
 

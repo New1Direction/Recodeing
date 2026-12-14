@@ -16,6 +16,8 @@ pub mod git;
 pub mod handle;
 #[path = "walkaway_ops.rs"]
 mod ops;
+#[path = "walkaway_persist.rs"]
+mod persist;
 #[path = "provider_detect.rs"]
 pub mod provider_detect;
 #[path = "walkaway_runtime.rs"]

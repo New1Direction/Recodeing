@@ -111,16 +111,30 @@ async fn detect_providers(State(state): State<Arc<Shared>>, headers: HeaderMap) 
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::UNAUTHORIZED);
     }
-    let report = state.walkaway_manager.detect_providers(false);
-    json_response(&state, StatusCode::OK, json!(report))
+    let mgr = state.walkaway_manager.clone();
+    match tokio::task::spawn_blocking(move || mgr.detect_providers(false)).await {
+        Ok(report) => json_response(&state, StatusCode::OK, json!(report)),
+        Err(e) => json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": e.to_string() }),
+        ),
+    }
 }
 
 async fn refresh_providers(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::UNAUTHORIZED);
     }
-    let report = state.walkaway_manager.detect_providers(true);
-    json_response(&state, StatusCode::OK, json!(report))
+    let mgr = state.walkaway_manager.clone();
+    match tokio::task::spawn_blocking(move || mgr.detect_providers(true)).await {
+        Ok(report) => json_response(&state, StatusCode::OK, json!(report)),
+        Err(e) => json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": e.to_string() }),
+        ),
+    }
 }
 
 async fn list_runs(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
@@ -190,18 +204,25 @@ async fn delete_run(
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::UNAUTHORIZED);
     }
-    match state.walkaway_manager.archive_and_prune(&id) {
-        Ok(true) => json_response(
+    let mgr = state.walkaway_manager.clone();
+    let id_for_task = id.clone();
+    match tokio::task::spawn_blocking(move || mgr.archive_and_prune(&id_for_task)).await {
+        Ok(Ok(true)) => json_response(
             &state,
             StatusCode::OK,
             json!({ "ok": true, "archived": id }),
         ),
-        Ok(false) => json_response(
+        Ok(Ok(false)) => json_response(
             &state,
             StatusCode::NOT_FOUND,
             json!({ "error": "run not found" }),
         ),
-        Err(err) => json_response(&state, StatusCode::BAD_REQUEST, json!({ "error": err })),
+        Ok(Err(err)) => json_response(&state, StatusCode::BAD_REQUEST, json!({ "error": err })),
+        Err(e) => json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": e.to_string() }),
+        ),
     }
 }
 
@@ -356,9 +377,15 @@ async fn get_diff(
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::UNAUTHORIZED);
     }
-    match state.walkaway_manager.get_diff(&id) {
-        Ok(diff) => json_response(&state, StatusCode::OK, json!(diff)),
-        Err(err) => json_response(&state, StatusCode::NOT_FOUND, json!({ "error": err })),
+    let mgr = state.walkaway_manager.clone();
+    match tokio::task::spawn_blocking(move || mgr.get_diff(&id)).await {
+        Ok(Ok(diff)) => json_response(&state, StatusCode::OK, json!(diff)),
+        Ok(Err(err)) => json_response(&state, StatusCode::NOT_FOUND, json!({ "error": err })),
+        Err(e) => json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": e.to_string() }),
+        ),
     }
 }
 
@@ -385,9 +412,15 @@ async fn finish_run(
             }
         }
     };
-    match state.walkaway_manager.finish_run(&id, &req) {
-        Ok(res) => json_response(&state, StatusCode::OK, json!(res)),
-        Err(err) => json_response(&state, StatusCode::BAD_REQUEST, json!({ "error": err })),
+    let mgr = state.walkaway_manager.clone();
+    match tokio::task::spawn_blocking(move || mgr.finish_run(&id, &req)).await {
+        Ok(Ok(res)) => json_response(&state, StatusCode::OK, json!(res)),
+        Ok(Err(err)) => json_response(&state, StatusCode::BAD_REQUEST, json!({ "error": err })),
+        Err(e) => json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": e.to_string() }),
+        ),
     }
 }
 
@@ -399,9 +432,15 @@ async fn pick_winner(
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::UNAUTHORIZED);
     }
-    match state.walkaway_manager.pick_race_winner(&id) {
-        Ok(run) => json_response(&state, StatusCode::OK, json!({ "run": run })),
-        Err(err) => json_response(&state, StatusCode::BAD_REQUEST, json!({ "error": err })),
+    let mgr = state.walkaway_manager.clone();
+    match tokio::task::spawn_blocking(move || mgr.pick_race_winner(&id)).await {
+        Ok(Ok(run)) => json_response(&state, StatusCode::OK, json!({ "run": run })),
+        Ok(Err(err)) => json_response(&state, StatusCode::BAD_REQUEST, json!({ "error": err })),
+        Err(e) => json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": e.to_string() }),
+        ),
     }
 }
 

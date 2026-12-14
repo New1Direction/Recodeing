@@ -6,8 +6,20 @@
 use recode_core::walkaway::{ProofCardPayload, format_micro_usd};
 use recode_press::proof_card::redact_proof_text;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex, OnceLock};
+
+fn repo_worktree_lock(git_root: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+    let map = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|p| p.into_inner());
+    guard
+        .entry(git_root.to_path_buf())
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone()
+}
 
 /// Provisioned isolated worktree metadata.
 #[derive(Clone, Debug)]
@@ -64,51 +76,124 @@ pub struct FinishLineResult {
     pub status_message: String,
 }
 
+/// Resolved repository metadata shared across all worktrees in a single batch launch.
+#[derive(Clone, Debug)]
+pub struct RepoContext {
+    pub git_root: PathBuf,
+    pub worktrees_dir: PathBuf,
+    pub base_commit: Option<String>,
+}
+
+/// Resolve Git root, base commit, and worktrees directory ONCE per batch launch.
+pub fn resolve_repo_context(repo_root: &Path) -> Result<RepoContext, String> {
+    let git_root = resolve_git_root(repo_root)?;
+    let base_commit = git_stdout(&git_root, &["rev-parse", "HEAD"])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let worktrees_dir = git_root.join(".recode").join("worktrees");
+    std::fs::create_dir_all(&worktrees_dir)
+        .map_err(|e| format!("failed to create worktrees dir: {e}"))?;
+    Ok(RepoContext {
+        git_root,
+        worktrees_dir,
+        base_commit,
+    })
+}
+
 /// Provision a clean isolated Git worktree and branch without touching the user's dirty checkout.
 pub fn provision_worktree(
     repo_root: &Path,
     branch: &str,
     run_id: &str,
 ) -> Result<ProvisionedWorktree, String> {
-    let git_root = resolve_git_root(repo_root)?;
-    let base_commit = git_stdout(&git_root, &["rev-parse", "HEAD"]).ok();
+    let ctx = resolve_repo_context(repo_root)?;
+    provision_worktree_in_repo(&ctx, branch, run_id)
+}
 
-    let worktrees_dir = git_root.join(".recode").join("worktrees");
-    std::fs::create_dir_all(&worktrees_dir)
-        .map_err(|e| format!("failed to create worktrees dir: {e}"))?;
-
+/// Two-phase fast path for parallel batch launches:
+/// 1. Under a tiny per-repo metadata lock, register `.git/worktrees/<id>` with `--no-checkout`
+///    (eliminates Git's `.git/worktrees/*/commondir` concurrent scan race completely).
+/// 2. Outside the lock, run `git reset --hard --quiet HEAD` in parallel across all CPU cores to
+///    populate each worktree's private index and working files concurrently.
+pub fn provision_worktree_in_repo(
+    ctx: &RepoContext,
+    branch: &str,
+    run_id: &str,
+) -> Result<ProvisionedWorktree, String> {
     let safe_id: String = run_id
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
         .take(48)
         .collect();
-    let wt_path = worktrees_dir.join(if safe_id.is_empty() { "run" } else { &safe_id });
-
-    if wt_path.exists() {
-        let _ = git_run(
-            &git_root,
-            &["worktree", "remove", "--force", &wt_path.to_string_lossy()],
-        );
-        let _ = std::fs::remove_dir_all(&wt_path);
-    }
-
-    // Ensure unique branch name if already taken.
-    let mut target_branch = branch.to_string();
-    if git_branch_exists(&git_root, &target_branch) {
-        target_branch = format!("{branch}-{}", &safe_id.chars().take(6).collect::<String>());
-    }
+    let wt_path = ctx
+        .worktrees_dir
+        .join(if safe_id.is_empty() { "run" } else { &safe_id });
 
     let wt_str = wt_path.to_string_lossy().to_string();
-    git_run(
-        &git_root,
-        &["worktree", "add", "-b", &target_branch, &wt_str, "HEAD"],
-    )
-    .map_err(|e| format!("failed to provision isolated worktree `{target_branch}`: {e}"))?;
+    let start_ref = ctx.base_commit.as_deref().unwrap_or("HEAD");
+    let mut target_branch = branch.to_string();
+
+    // Phase 1: serialize ONLY lightweight `--no-checkout` worktree registration (~3ms).
+    {
+        let repo_lock = repo_worktree_lock(&ctx.git_root);
+        let _guard = repo_lock.lock().unwrap_or_else(|p| p.into_inner());
+        if wt_path.exists() {
+            let _ = git_run(&ctx.git_root, &["worktree", "remove", "--force", &wt_str]);
+            let _ = std::fs::remove_dir_all(&wt_path);
+        }
+        let mut last_err = String::new();
+        let mut created = false;
+        for attempt in 0..3 {
+            match git_run(
+                &ctx.git_root,
+                &[
+                    "worktree",
+                    "add",
+                    "--no-checkout",
+                    "-b",
+                    &target_branch,
+                    &wt_str,
+                    start_ref,
+                ],
+            ) {
+                Ok(()) => {
+                    created = true;
+                    break;
+                }
+                Err(err) => {
+                    last_err = err;
+                    if last_err.contains("already exists") && attempt == 0 {
+                        let suffix: String = safe_id.chars().take(6).collect();
+                        target_branch = format!("{branch}-{suffix}");
+                        continue;
+                    }
+                    if last_err.contains("lock")
+                        || last_err.contains("commondir")
+                        || last_err.contains("Unable to create")
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(15 * (attempt + 1)));
+                        continue;
+                    }
+                    break;
+                }
+            }
+        }
+        if !created {
+            return Err(format!(
+                "failed to provision isolated worktree `{target_branch}`: {last_err}"
+            ));
+        }
+    }
+
+    // Phase 2: populate worktree files & private index 100% in parallel across CPU cores!
+    git_run(&wt_path, &["reset", "--hard", "--quiet", "HEAD"])
+        .map_err(|e| format!("failed to checkout isolated worktree `{target_branch}`: {e}"))?;
 
     Ok(ProvisionedWorktree {
         worktree_path: wt_path,
         branch: target_branch,
-        base_commit,
+        base_commit: ctx.base_commit.clone(),
     })
 }
 
@@ -129,6 +214,8 @@ pub fn prune_worktree(
         return Err("refusing to prune main repository checkout".to_string());
     }
 
+    let repo_lock = repo_worktree_lock(&git_root);
+    let _guard = repo_lock.lock().unwrap_or_else(|p| p.into_inner());
     let wt_str = worktree_path.to_string_lossy().to_string();
     let _ = git_run(&git_root, &["worktree", "remove", "--force", &wt_str]);
     if worktree_path.exists() {
@@ -156,33 +243,22 @@ pub fn collect_worktree_diff(
     let mut removed = 0u64;
     let mut combined_diff = String::new();
 
-    // 1. Tracked diff against base_commit (or HEAD).
+    // 1. Tracked diff against base_commit (or HEAD) in ONE git spawn — parse changed files and
+    //    +/- line counts straight from unified diff output (eliminates redundant `--numstat` spawn).
     let base_ref = base_commit.unwrap_or("HEAD");
-    if let Ok(numstat) = git_stdout(worktree_path, &["diff", "--numstat", base_ref]) {
-        for line in numstat.lines() {
-            let mut parts = line.split('\t');
-            let a = parts
-                .next()
-                .and_then(|s| s.parse::<u64>().ok())
-                .unwrap_or(0);
-            let r = parts
-                .next()
-                .and_then(|s| s.parse::<u64>().ok())
-                .unwrap_or(0);
-            if let Some(file) = parts.next()
-                && !file.is_empty()
-            {
-                added = added.saturating_add(a);
-                removed = removed.saturating_add(r);
-                let clean = redact_proof_text(file);
-                if !changed_files.contains(&clean) {
+    if let Ok(diff_out) = git_stdout(worktree_path, &["diff", "--unified=3", base_ref]) {
+        for line in diff_out.lines() {
+            if let Some(rest) = line.strip_prefix("+++ b/") {
+                let clean = redact_proof_text(rest.trim());
+                if !clean.is_empty() && !changed_files.contains(&clean) {
                     changed_files.push(clean);
                 }
+            } else if line.starts_with('+') && !line.starts_with("+++") {
+                added = added.saturating_add(1);
+            } else if line.starts_with('-') && !line.starts_with("---") {
+                removed = removed.saturating_add(1);
             }
         }
-    }
-
-    if let Ok(diff_out) = git_stdout(worktree_path, &["diff", "--unified=3", base_ref]) {
         combined_diff.push_str(&diff_out);
     }
 
@@ -418,20 +494,6 @@ pub fn execute_finish_line(
 fn resolve_git_root(dir: &Path) -> Result<PathBuf, String> {
     let out = git_stdout(dir, &["rev-parse", "--show-toplevel"])?;
     Ok(PathBuf::from(out.trim()))
-}
-
-fn git_branch_exists(repo: &Path, branch: &str) -> bool {
-    Command::new("git")
-        .args([
-            "show-ref",
-            "--verify",
-            "--quiet",
-            &format!("refs/heads/{branch}"),
-        ])
-        .current_dir(repo)
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
 }
 
 fn git_stdout(dir: &Path, args: &[&str]) -> Result<String, String> {

@@ -152,6 +152,7 @@ pub(crate) struct RunMutableState {
     pub(crate) egress_allowlist: Vec<String>,
     pub(crate) checkpoint: Option<RunCheckpoint>,
     pub(crate) proof_card: Option<ProofCardPayload>,
+    pub(crate) cached_png: Option<Vec<u8>>,
     pub(crate) race: Option<RaceComparisonPayload>,
     pub(crate) tests_passed: u32,
     pub(crate) tests_failed: u32,
@@ -217,19 +218,36 @@ impl WalkAwayRunHandle {
     }
 
     pub fn record_spend_tick(&self) -> SpendFuseState {
-        let fuse = self.snapshot_fuse(None);
-        if let Some(spent) = fuse.spent_micro_usd {
+        let (status, usage, ceiling) = {
+            let guard = self
+                .budget
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            (
+                guard.fuse_status(),
+                guard.usage(),
+                guard.limits().spend_ceiling().unwrap_or(0),
+            )
+        };
+        let now = now_ms();
+        let (last_tool_call, ticks) = {
             let mut inner = self
                 .inner
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
-            if inner.spend_ticks.len() >= MAX_SPEND_TICKS {
-                inner.spend_ticks.pop_front();
+            if let Some(spent) = usage.spent_micro_usd {
+                if inner.spend_ticks.len() >= MAX_SPEND_TICKS {
+                    inner.spend_ticks.pop_front();
+                }
+                inner.spend_ticks.push_back(spent);
+                inner.updated_ms = now;
             }
-            inner.spend_ticks.push_back(spent);
-            inner.updated_ms = now_ms();
-        }
-        self.snapshot_fuse(None)
+            (
+                inner.last_tool_call.clone(),
+                inner.spend_ticks.iter().copied().collect::<Vec<_>>(),
+            )
+        };
+        self.build_fuse_state(status, usage, ceiling, last_tool_call, ticks, None, now)
     }
 
     /// Derive `SpendFuseState` authoritatively from `recode-kernel::budget::Budget`.
@@ -255,7 +273,29 @@ impl WalkAwayRunHandle {
                 inner.spend_ticks.iter().copied().collect::<Vec<_>>(),
             )
         };
-        let elapsed_ms = now_ms().saturating_sub(self.created_ms).max(1_000);
+        self.build_fuse_state(
+            status,
+            usage,
+            ceiling,
+            last_tool_call,
+            ticks,
+            explicit_reason,
+            now_ms(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_fuse_state(
+        &self,
+        status: FuseStatus,
+        usage: recode_kernel::budget::Usage,
+        ceiling: u64,
+        last_tool_call: Option<String>,
+        ticks: Vec<u64>,
+        explicit_reason: Option<&str>,
+        now: u64,
+    ) -> SpendFuseState {
+        let elapsed_ms = now.saturating_sub(self.created_ms).max(1_000);
         let burn_rate = usage.spent_micro_usd.map(|spent| {
             let per_min = (u128::from(spent) * 60_000) / u128::from(elapsed_ms);
             u64::try_from(per_min).unwrap_or(u64::MAX)
@@ -578,6 +618,7 @@ pub(crate) fn hydrate_handle_from_stored(
             egress_allowlist: run.egress_allowlist,
             checkpoint: run.checkpoint,
             proof_card: run.proof_card,
+            cached_png: None,
             race: run.race,
             tests_passed: 0,
             tests_failed: 0,

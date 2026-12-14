@@ -3,18 +3,24 @@
 //! Every Proof Card is scrubbed of API keys, auth headers, and local user home paths before
 //! being serialized to HTML, JSON, or PNG.
 
-use crate::proof_png::render_proof_card_png;
+use crate::proof_png::render_proof_card_png_pre_redacted;
 use crate::{Kind, NewFile, Press, PressError, PublishRequest, Published};
 use recode_core::walkaway::{
     ClimbArmScore, ProofCardPayload, RaceComparisonPayload, WalkAwayRunState, format_micro_usd,
 };
+use std::borrow::Cow;
 
 /// Scrub API keys, bearer tokens, private key headers, and local user home paths from text.
 pub fn redact_proof_text(input: &str) -> String {
-    let mut text = redact_user_paths(input);
-    text = redact_private_key_blocks(&text);
-    text = redact_bearer_and_kv_secrets(&text);
-    redact_known_token_prefixes(&text)
+    if input.is_empty() {
+        return String::new();
+    }
+    let mut cur: Cow<'_, str> = Cow::Borrowed(input);
+    cur = redact_user_paths_cow(cur);
+    cur = redact_private_key_blocks_cow(cur);
+    cur = redact_bearer_and_kv_secrets_cow(cur);
+    cur = redact_known_token_prefixes_cow(cur);
+    cur.into_owned()
 }
 
 /// Return a deep copy of `card` with every human-visible text field scrubbed of secrets and
@@ -49,8 +55,8 @@ pub fn publish_proof_card(
     card: &ProofCardPayload,
 ) -> Result<(Published, Vec<u8>), PressError> {
     let clean = redact_proof_card(card);
-    let html = render_proof_card_html(&clean);
-    let png = render_proof_card_png(&clean);
+    let html = render_proof_card_html_pre_redacted(&clean);
+    let png = render_proof_card_png_pre_redacted(&clean);
     let json = serde_json::to_vec_pretty(&clean)
         .map_err(|e| PressError::Invalid(format!("failed to serialize proof card json: {e}")))?;
 
@@ -97,6 +103,10 @@ pub fn publish_proof_card(
 /// Render a dark, high-contrast, CSP-safe Pressings HTML document for a verified Proof Card.
 pub fn render_proof_card_html(card: &ProofCardPayload) -> String {
     let clean = redact_proof_card(card);
+    render_proof_card_html_pre_redacted(&clean)
+}
+
+fn render_proof_card_html_pre_redacted(clean: &ProofCardPayload) -> String {
     let state_class = match clean.state {
         WalkAwayRunState::Completed => "ok",
         WalkAwayRunState::FuseBlown => "warn",
@@ -377,10 +387,17 @@ fn escape_html(s: &str) -> String {
     out
 }
 
-fn redact_user_paths(input: &str) -> String {
-    let mut out = replace_path_prefix(input, "/Users/", "~/");
-    out = replace_path_prefix(&out, "/home/", "~/");
-    replace_windows_user_path(&out)
+fn redact_user_paths_cow(mut cur: Cow<'_, str>) -> Cow<'_, str> {
+    if cur.contains("/Users/") {
+        cur = Cow::Owned(replace_path_prefix(&cur, "/Users/", "~/"));
+    }
+    if cur.contains("/home/") {
+        cur = Cow::Owned(replace_path_prefix(&cur, "/home/", "~/"));
+    }
+    if cur.contains("C:\\Users\\") {
+        cur = Cow::Owned(replace_windows_user_path(&cur));
+    }
+    cur
 }
 
 fn replace_path_prefix(input: &str, prefix: &str, replacement: &str) -> String {
@@ -460,7 +477,11 @@ fn replace_windows_user_path(input: &str) -> String {
     out
 }
 
-fn redact_private_key_blocks(input: &str) -> String {
+fn redact_private_key_blocks_cow(cur: Cow<'_, str>) -> Cow<'_, str> {
+    if !cur.contains("-----BEGIN ") {
+        return cur;
+    }
+    let input: &str = &cur;
     let mut out = String::with_capacity(input.len());
     let mut rest = input;
     while let Some(start) = rest.find("-----BEGIN ") {
@@ -474,45 +495,46 @@ fn redact_private_key_blocks(input: &str) -> String {
                 continue;
             }
             out.push_str("[REDACTED_PRIVATE_KEY]");
-            return out;
+            return Cow::Owned(out);
         }
         out.push_str("[REDACTED_PRIVATE_KEY]");
-        return out;
+        return Cow::Owned(out);
     }
     out.push_str(rest);
-    out
+    Cow::Owned(out)
 }
 
-fn redact_bearer_and_kv_secrets(input: &str) -> String {
-    let mut lines = Vec::new();
-    for line in input.split('\n') {
-        let mut s = line.to_string();
-        for marker in [
-            "Authorization: Bearer ",
-            "authorization: bearer ",
-            "Bearer ",
-            "x-api-key: ",
-            "X-Api-Key: ",
-            "ANTHROPIC_API_KEY=",
-            "OPENAI_API_KEY=",
-            "GEMINI_API_KEY=",
-            "GITHUB_TOKEN=",
-            "GH_TOKEN=",
-            "AWS_SECRET_ACCESS_KEY=",
-            "api_key=",
-            "token=",
-            "secret=",
-        ] {
-            s = redact_after_marker(&s, marker);
-        }
-        lines.push(s);
+fn redact_bearer_and_kv_secrets_cow(mut cur: Cow<'_, str>) -> Cow<'_, str> {
+    // Fast-path: none of these markers can match unless `:` or `=` or `Bearer ` appears.
+    if !cur.as_bytes().iter().any(|&b| b == b'=' || b == b' ') {
+        return cur;
     }
-    lines.join("\n")
+    for marker in [
+        "Authorization: Bearer ",
+        "authorization: bearer ",
+        "Bearer ",
+        "x-api-key: ",
+        "X-Api-Key: ",
+        "ANTHROPIC_API_KEY=",
+        "OPENAI_API_KEY=",
+        "GEMINI_API_KEY=",
+        "GITHUB_TOKEN=",
+        "GH_TOKEN=",
+        "AWS_SECRET_ACCESS_KEY=",
+        "api_key=",
+        "token=",
+        "secret=",
+    ] {
+        if cur.contains(marker) {
+            cur = Cow::Owned(redact_after_marker(&cur, marker));
+        }
+    }
+    cur
 }
 
-fn redact_after_marker(line: &str, marker: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut rest = line;
+fn redact_after_marker(input: &str, marker: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
     while let Some(idx) = rest.find(marker) {
         out.push_str(&rest[..idx + marker.len()]);
         let after = &rest[idx + marker.len()..];
@@ -536,8 +558,7 @@ fn redact_after_marker(line: &str, marker: &str) -> String {
     out
 }
 
-fn redact_known_token_prefixes(input: &str) -> String {
-    let mut s = input.to_string();
+fn redact_known_token_prefixes_cow(mut cur: Cow<'_, str>) -> Cow<'_, str> {
     for (prefix, min_tail) in [
         ("sk-ant-", 8_usize),
         ("sk-proj-", 8),
@@ -555,9 +576,11 @@ fn redact_known_token_prefixes(input: &str) -> String {
         ("xoxp-", 10),
         ("xoxa-", 10),
     ] {
-        s = replace_token_prefix(&s, prefix, min_tail);
+        if cur.contains(prefix) {
+            cur = Cow::Owned(replace_token_prefix(&cur, prefix, min_tail));
+        }
     }
-    s
+    cur
 }
 
 fn replace_token_prefix(input: &str, prefix: &str, min_tail: usize) -> String {

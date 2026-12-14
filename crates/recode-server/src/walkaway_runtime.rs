@@ -1,23 +1,27 @@
-//! Persistent Walk Away manager lifecycle: store hydration, queries, batch/race launch,
-//! and execution completion state transitions.
+//! Persistent Walk Away manager lifecycle: batch store hydration, parallel worktree launch,
+//! group-commit persistence, shared `Press` handle, and non-blocking execution completion.
 
 use super::egress_proxy::EgressProxyHandle;
 use super::exec::{FixtureConfig, compute_climb_score, execute_run};
-use super::git::{WorktreeDiffSummary, collect_worktree_diff, provision_worktree, prune_worktree};
+use super::git::{
+    RepoContext, collect_worktree_diff, provision_worktree_in_repo, prune_worktree,
+    resolve_repo_context,
+};
 use super::handle::{
     LaunchWalkAwayRequest, RaceArmSpec, RunExecutionOutcome, RunMutableState, WalkAwayRunDetail,
     WalkAwayRunHandle, WalkAwayRunView, build_effective_allowlist, hydrate_handle_from_stored,
     new_id, now_ms,
 };
+use super::persist::WalkAwayPersister;
 use super::provider_detect::{ProviderDetectionReport, detect_local_providers};
+use futures_util::future::try_join_all;
 use recode_core::walkaway::{
-    EgressAuditEntry, EgressProfile, PolicyVerdict, ProofCardPayload, RunEvent, WalkAwayRunState,
-    deterministic_branch_name, deterministic_run_title,
+    EgressAuditEntry, EgressProfile, RunEvent, WalkAwayRunState, deterministic_branch_name,
+    deterministic_run_title,
 };
 use recode_gate::Approvals;
 use recode_kernel::budget::{Budget, Limits};
-use recode_press::proof_card::render_proof_card_html;
-use recode_press::proof_png::render_proof_card_png;
+use recode_press::Press;
 use recode_store::Store;
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
@@ -26,10 +30,20 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, RwLock};
 use tokio::sync::broadcast;
 
-/// Central manager for Walk Away runs, persistent `recode-store` state, `Press`, and live SSE bus.
+struct LaunchSpec {
+    prompt: String,
+    provider: String,
+    model: String,
+    batch_id: Option<String>,
+    race_id: Option<String>,
+    fixture: Option<FixtureConfig>,
+}
+
+/// Central manager for Walk Away runs, group-committed `recode-store`, shared `Press`, and SSE bus.
 pub struct WalkAwayManager {
     pub(crate) data_dir: Option<PathBuf>,
-    pub(crate) store: Mutex<Option<Store>>,
+    pub(crate) persister: Option<WalkAwayPersister>,
+    pub(crate) press: Mutex<Option<Arc<Press>>>,
     pub(crate) runs: RwLock<HashMap<String, Arc<WalkAwayRunHandle>>>,
     pub(crate) events_tx: broadcast::Sender<RunEvent>,
     detection_cache: Mutex<Option<ProviderDetectionReport>>,
@@ -43,7 +57,8 @@ impl Default for WalkAwayManager {
 }
 
 impl WalkAwayManager {
-    /// Open a Walk Away manager backed by `<data_dir>/walkaway.db` and hydrate persisted runs.
+    /// Open a Walk Away manager backed by `<data_dir>/walkaway.db` and hydrate persisted runs
+    /// in a single batched snapshot read before handing `Store` to the group-commit writer.
     pub fn open(data_dir: Option<PathBuf>) -> Self {
         let (events_tx, _) = broadcast::channel(4_096);
         let store = data_dir.as_deref().and_then(|dir| {
@@ -51,15 +66,20 @@ impl WalkAwayManager {
             Store::open(dir.join("walkaway.db")).ok()
         });
 
-        let mgr = Self {
+        let hydrated = store
+            .as_ref()
+            .map(Self::hydrate_runs_from_store)
+            .unwrap_or_default();
+        let persister = store.map(WalkAwayPersister::start);
+
+        Self {
             data_dir,
-            store: Mutex::new(store),
-            runs: RwLock::new(HashMap::new()),
+            persister,
+            press: Mutex::new(None),
+            runs: RwLock::new(hydrated),
             events_tx,
             detection_cache: Mutex::new(None),
-        };
-        mgr.hydrate_from_store();
-        mgr
+        }
     }
 
     /// Subscribe to the live `RunEvent` broadcast stream.
@@ -87,42 +107,25 @@ impl WalkAwayManager {
         fresh
     }
 
-    /// Restore persisted runs, checkpoints, audit history, and kernel budgets after relaunch.
-    fn hydrate_from_store(&self) {
-        let stored_runs = {
-            let guard = self
-                .store
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-            let Some(store) = guard.as_ref() else {
-                return;
-            };
-            store
-                .list_walkaway_runs(None, false, 200)
-                .unwrap_or_default()
-        };
-
-        let mut hydrated = HashMap::new();
+    /// Restore persisted runs, checkpoints, audit history, and kernel budgets in ONE batch query.
+    fn hydrate_runs_from_store(store: &Store) -> HashMap<String, Arc<WalkAwayRunHandle>> {
+        let stored_runs = store
+            .list_walkaway_runs(None, false, 200)
+            .unwrap_or_default();
+        if stored_runs.is_empty() {
+            return HashMap::new();
+        }
+        let ids: Vec<String> = stored_runs.iter().map(|r| r.id.clone()).collect();
+        let mut events_by_run = store
+            .list_walkaway_events_batch(&ids, 1_000)
+            .unwrap_or_default();
+        let mut hydrated = HashMap::with_capacity(stored_runs.len());
         for run in stored_runs {
-            let events = {
-                let guard = self
-                    .store
-                    .lock()
-                    .unwrap_or_else(|poison| poison.into_inner());
-                guard
-                    .as_ref()
-                    .and_then(|s| s.list_walkaway_events(&run.id, 0, 1000).ok())
-                    .unwrap_or_default()
-            };
+            let events = events_by_run.remove(&run.id).unwrap_or_default();
             let handle = hydrate_handle_from_stored(run, &events);
             hydrated.insert(handle.id.clone(), Arc::new(handle));
         }
-
-        let mut map = self
-            .runs
-            .write()
-            .unwrap_or_else(|poison| poison.into_inner());
-        *map = hydrated;
+        hydrated
     }
 
     /// List all active/recent Walk Away runs (most recently updated first).
@@ -145,66 +148,8 @@ impl WalkAwayManager {
         Some(handle.detail())
     }
 
-    pub fn get_audit(
-        &self,
-        run_id: &str,
-        verdict_filter: Option<&str>,
-    ) -> Option<Vec<EgressAuditEntry>> {
-        let handle = self.find_handle(run_id)?;
-        let inner = handle
-            .inner
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        let filter = verdict_filter.map(|s| s.trim().to_ascii_uppercase());
-        let out = inner
-            .audit
-            .iter()
-            .filter(|e| match filter.as_deref() {
-                None | Some("") | Some("ALL") => true,
-                Some("ALLOWED") => e.verdict == PolicyVerdict::Allowed,
-                Some("BLOCKED") => e.verdict == PolicyVerdict::Blocked,
-                Some("GATED") => e.verdict == PolicyVerdict::Gated,
-                _ => true,
-            })
-            .cloned()
-            .collect();
-        Some(out)
-    }
-
-    pub fn get_diff(&self, run_id: &str) -> Result<WorktreeDiffSummary, String> {
-        let handle = self
-            .find_handle(run_id)
-            .ok_or_else(|| format!("unknown run `{run_id}`"))?;
-        Ok(collect_worktree_diff(
-            &handle.worktree_path,
-            handle.base_commit.as_deref(),
-        ))
-    }
-
-    pub fn get_proof_card(&self, run_id: &str) -> Option<ProofCardPayload> {
-        let handle = self.find_handle(run_id)?;
-        let inner = handle
-            .inner
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        inner.proof_card.clone()
-    }
-
-    pub fn render_proof_png(&self, run_id: &str) -> Result<Vec<u8>, String> {
-        let card = self
-            .get_proof_card(run_id)
-            .ok_or_else(|| format!("proof card not ready for `{run_id}`"))?;
-        Ok(render_proof_card_png(&card))
-    }
-
-    pub fn render_proof_html(&self, run_id: &str) -> Result<String, String> {
-        let card = self
-            .get_proof_card(run_id)
-            .ok_or_else(|| format!("proof card not ready for `{run_id}`"))?;
-        Ok(render_proof_card_html(&card))
-    }
-
-    /// Launch a single task, multi-task batch, or 2-model Climb Race Mode across isolated worktrees.
+    /// Launch a single task, multi-task batch, or 2-model Climb Race Mode across isolated
+    /// worktrees provisioned in parallel with a single batched SQLite commit.
     pub async fn launch(
         self: &Arc<Self>,
         default_project_root: &Path,
@@ -248,7 +193,10 @@ impl WalkAwayManager {
             return Err("provide at least one task prompt to launch".to_string());
         }
 
-        let detected = self.detect_providers(false);
+        let mgr_detect = self.clone();
+        let detected = tokio::task::spawn_blocking(move || mgr_detect.detect_providers(false))
+            .await
+            .map_err(|e| format!("provider detection task failed: {e}"))?;
         let default_provider = req
             .provider
             .clone()
@@ -268,9 +216,17 @@ impl WalkAwayManager {
             })
             .collect();
 
-        let batch_id = (tasks.len() > 1).then(|| new_id("batch"));
-        let mut launched = Vec::new();
+        // Resolve repo root & base HEAD ONCE for the entire batch off the Tokio worker thread.
+        let repo_root_for_ctx = project_root.clone();
+        let repo_ctx = Arc::new(
+            tokio::task::spawn_blocking(move || resolve_repo_context(&repo_root_for_ctx))
+                .await
+                .map_err(|e| format!("resolve repo task failed: {e}"))??,
+        );
 
+        let batch_id = (tasks.len() > 1).then(|| new_id("batch"));
+        let mut specs: Vec<LaunchSpec> =
+            Vec::with_capacity(tasks.len() * if req.race_mode { 2 } else { 1 });
         for task_prompt in tasks {
             if req.race_mode {
                 let race_id = new_id("race");
@@ -299,81 +255,104 @@ impl WalkAwayManager {
                     ]
                 };
                 for arm in arms {
-                    let view = self
-                        .spawn_single_run(
-                            &project_root,
-                            task_prompt.clone(),
-                            arm.provider,
-                            arm.model,
-                            cap_micro_usd,
-                            profile,
-                            req.custom_allowlist.clone(),
-                            batch_id.clone(),
-                            Some(race_id.clone()),
-                            arm.fixture,
-                            parsed_upstreams.clone(),
-                        )
-                        .await?;
-                    launched.push(view);
+                    specs.push(LaunchSpec {
+                        prompt: task_prompt.clone(),
+                        provider: arm.provider,
+                        model: arm.model,
+                        batch_id: batch_id.clone(),
+                        race_id: Some(race_id.clone()),
+                        fixture: arm.fixture,
+                    });
                 }
             } else {
-                let view = self
-                    .spawn_single_run(
-                        &project_root,
-                        task_prompt,
-                        default_provider.clone(),
-                        default_model.clone(),
-                        cap_micro_usd,
-                        profile,
-                        req.custom_allowlist.clone(),
-                        batch_id.clone(),
-                        None,
-                        req.fixture.clone(),
-                        parsed_upstreams.clone(),
-                    )
-                    .await?;
-                launched.push(view);
+                specs.push(LaunchSpec {
+                    prompt: task_prompt,
+                    provider: default_provider.clone(),
+                    model: default_model.clone(),
+                    batch_id: batch_id.clone(),
+                    race_id: None,
+                    fixture: req.fixture.clone(),
+                });
             }
+        }
+
+        // Provision all worktrees concurrently in blocking pool (1 git spawn each, in parallel!).
+        let custom_allowlist = Arc::new(req.custom_allowlist);
+        let test_upstreams = Arc::new(parsed_upstreams);
+        let futures = specs.into_iter().map(|spec| {
+            let mgr = self.clone();
+            let root = project_root.clone();
+            let ctx = repo_ctx.clone();
+            let allow = custom_allowlist.clone();
+            let upstreams = test_upstreams.clone();
+            async move {
+                mgr.prepare_single_run(&root, ctx, spec, cap_micro_usd, profile, &allow, &upstreams)
+                    .await
+            }
+        });
+        let prepared = try_join_all(futures).await?;
+
+        // Single durability barrier commit for the entire launched batch (1 fsync for 10 runs!).
+        self.flush_persistence_async().await;
+
+        let mut launched = Vec::with_capacity(prepared.len());
+        for (handle, proxy, fixture, start_event, view) in prepared {
+            let _ = self.events_tx.send(start_event);
+            self.spawn_execution_task(handle, proxy, fixture);
+            launched.push(view);
         }
         Ok(launched)
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn spawn_single_run(
+    async fn prepare_single_run(
         self: &Arc<Self>,
         project_root: &Path,
-        prompt: String,
-        provider: String,
-        model: String,
+        repo_ctx: Arc<RepoContext>,
+        spec: LaunchSpec,
         cap_micro_usd: u64,
         profile: EgressProfile,
-        custom_allowlist: Vec<String>,
-        batch_id: Option<String>,
-        race_id: Option<String>,
-        fixture: Option<FixtureConfig>,
-        test_upstreams: HashMap<String, SocketAddr>,
-    ) -> Result<WalkAwayRunView, String> {
+        custom_allowlist: &[String],
+        test_upstreams: &HashMap<String, SocketAddr>,
+    ) -> Result<
+        (
+            Arc<WalkAwayRunHandle>,
+            EgressProxyHandle,
+            Option<FixtureConfig>,
+            RunEvent,
+            WalkAwayRunView,
+        ),
+        String,
+    > {
         let run_id = new_id("wa");
-        let title = deterministic_run_title(&prompt);
-        let branch_hint = deterministic_branch_name(&prompt, &run_id);
+        let title = deterministic_run_title(&spec.prompt);
+        let branch_hint = deterministic_branch_name(&spec.prompt, &run_id);
 
         let limits = Limits::new(10_000, 16_384)
             .and_then(|l| l.with_spend_ceiling(Some(cap_micro_usd)))
             .map_err(|_| "recode-kernel refused invalid spend cap limits".to_string())?;
         let budget = Budget::new(limits);
-        let provisioned = provision_worktree(project_root, &branch_hint, &run_id)?;
+
+        let run_id_for_git = run_id.clone();
+        let branch_for_git = branch_hint.clone();
+        let provisioned = tokio::task::spawn_blocking(move || {
+            provision_worktree_in_repo(&repo_ctx, &branch_for_git, &run_id_for_git)
+        })
+        .await
+        .map_err(|e| format!("worktree task failed: {e}"))??;
+
         let now = now_ms();
-        let initial_allowlist = build_effective_allowlist(profile, &custom_allowlist);
+        let initial_allowlist = build_effective_allowlist(profile, custom_allowlist);
 
         let handle = Arc::new(WalkAwayRunHandle {
             id: run_id.clone(),
-            batch_id,
-            race_id,
+            batch_id: spec.batch_id,
+            race_id: spec.race_id,
             project_root: project_root.to_path_buf(),
             title,
-            prompt,
-            provider,
-            model,
+            prompt: spec.prompt,
+            provider: spec.provider,
+            model: spec.model,
             branch: provisioned.branch.clone(),
             worktree_path: provisioned.worktree_path.clone(),
             base_commit: provisioned.base_commit.clone(),
@@ -396,6 +375,7 @@ impl WalkAwayManager {
                 egress_allowlist: initial_allowlist,
                 checkpoint: None,
                 proof_card: None,
+                cached_png: None,
                 race: None,
                 tests_passed: 0,
                 tests_failed: 0,
@@ -404,23 +384,24 @@ impl WalkAwayManager {
                 error_message: None,
                 updated_ms: now,
                 proxy: None,
-                fixture: fixture.clone(),
+                fixture: spec.fixture.clone(),
                 test_upstreams: test_upstreams.clone(),
             }),
         });
 
         let proxy = match self
-            .start_proxy_for_handle(&handle, &custom_allowlist, &[], &test_upstreams)
+            .start_proxy_for_handle(&handle, custom_allowlist, &[], test_upstreams)
             .await
         {
             Ok(p) => p,
             Err(err) => {
-                let _ = prune_worktree(
-                    project_root,
-                    &provisioned.worktree_path,
-                    &provisioned.branch,
-                    true,
-                );
+                let root_c = project_root.to_path_buf();
+                let wt_c = provisioned.worktree_path.clone();
+                let br_c = provisioned.branch.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    prune_worktree(&root_c, &wt_c, &br_c, true)
+                })
+                .await;
                 return Err(format!(
                     "fail-closed: could not start orbd egress proxy: {err}"
                 ));
@@ -443,18 +424,17 @@ impl WalkAwayManager {
         }
 
         self.persist_run(&handle, false);
-        self.record_and_emit(RunEvent::StateChanged {
+        let start_event = RunEvent::StateChanged {
             run_id,
             seq: handle.next_seq(),
             timestamp_ms: now,
             from: None,
             to: WalkAwayRunState::Running,
             reason: None,
-        });
-
+        };
+        self.enqueue_event(start_event.clone());
         let view = handle.view();
-        self.spawn_execution_task(handle, proxy, fixture);
-        Ok(view)
+        Ok((handle, proxy, spec.fixture, start_event, view))
     }
 
     pub(crate) async fn start_proxy_for_handle(
@@ -494,7 +474,11 @@ impl WalkAwayManager {
         let mgr = self.clone();
         tokio::spawn(async move {
             let outcome = execute_run(mgr.clone(), handle.clone(), proxy, fixture).await;
-            mgr.finish_execution(&handle, outcome);
+            let mgr_finish = mgr.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                mgr_finish.finish_execution(&handle, outcome);
+            })
+            .await;
         });
     }
 
@@ -524,33 +508,57 @@ impl WalkAwayManager {
                         .inner
                         .lock()
                         .unwrap_or_else(|poison| poison.into_inner());
-                    inner.state = WalkAwayRunState::FuseBlown;
                     inner.checkpoint = Some(checkpoint.clone());
                     inner.updated_ms = now_ms();
                 }
-                self.record_and_emit(RunEvent::CheckpointSaved {
+                let ev_cp = RunEvent::CheckpointSaved {
                     run_id: handle.id.clone(),
                     seq: handle.next_seq(),
                     timestamp_ms: now_ms(),
                     checkpoint: checkpoint.clone(),
-                });
-                self.record_and_emit(RunEvent::FuseTripped {
+                };
+                let ev_fuse = RunEvent::FuseTripped {
                     run_id: handle.id.clone(),
                     seq: handle.next_seq(),
                     timestamp_ms: now_ms(),
                     fuse,
                     checkpoint,
-                });
-                self.record_and_emit(RunEvent::StateChanged {
+                };
+                let ev_state = RunEvent::StateChanged {
                     run_id: handle.id.clone(),
                     seq: handle.next_seq(),
                     timestamp_ms: now_ms(),
                     from: Some(prev_state),
                     to: WalkAwayRunState::FuseBlown,
                     reason: Some(reason),
-                });
-                self.assemble_and_publish_proof_card(handle);
-                self.persist_run(handle, false);
+                };
+                self.enqueue_event(ev_cp.clone());
+                self.enqueue_event(ev_fuse.clone());
+                self.enqueue_event(ev_state.clone());
+                self.assemble_and_publish_proof_card_with_diff(
+                    handle,
+                    None,
+                    Some(WalkAwayRunState::FuseBlown),
+                );
+                let mut stored = handle.to_stored(false);
+                stored.state = WalkAwayRunState::FuseBlown;
+                if let Some(persister) = self.persister.as_ref() {
+                    persister.enqueue_upsert(stored);
+                }
+                // Durability barrier BEFORE flipping visible in-memory state so polling/shutdown
+                // callers always observe the checkpoint & FuseBlown state already on disk.
+                self.flush_persistence_sync();
+                {
+                    let mut inner = handle
+                        .inner
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner());
+                    inner.state = WalkAwayRunState::FuseBlown;
+                    inner.updated_ms = now_ms();
+                }
+                let _ = self.events_tx.send(ev_cp);
+                let _ = self.events_tx.send(ev_fuse);
+                let _ = self.events_tx.send(ev_state);
             }
             RunExecutionOutcome::Completed {
                 tests_passed,
@@ -585,7 +593,6 @@ impl WalkAwayManager {
                         .inner
                         .lock()
                         .unwrap_or_else(|poison| poison.into_inner());
-                    inner.state = WalkAwayRunState::Completed;
                     inner.tests_passed = tests_passed;
                     inner.tests_failed = tests_failed;
                     inner.tests_status = tests_status;
@@ -593,18 +600,38 @@ impl WalkAwayManager {
                     inner.updated_ms = now_ms();
                 }
                 if let Some(rid) = race_id {
-                    self.recompute_race_scores(&rid);
+                    self.recompute_race_scores(&rid, Some((handle.id.as_str(), &diff)));
+                } else {
+                    self.assemble_and_publish_proof_card_with_diff(
+                        handle,
+                        Some(diff),
+                        Some(WalkAwayRunState::Completed),
+                    );
                 }
-                self.assemble_and_publish_proof_card(handle);
-                self.record_and_emit(RunEvent::StateChanged {
+                let ev_state = RunEvent::StateChanged {
                     run_id: handle.id.clone(),
                     seq: handle.next_seq(),
                     timestamp_ms: now_ms(),
                     from: Some(prev_state),
                     to: WalkAwayRunState::Completed,
                     reason: None,
-                });
-                self.persist_run(handle, false);
+                };
+                self.enqueue_event(ev_state.clone());
+                let mut stored = handle.to_stored(false);
+                stored.state = WalkAwayRunState::Completed;
+                if let Some(persister) = self.persister.as_ref() {
+                    persister.enqueue_upsert(stored);
+                }
+                self.flush_persistence_sync();
+                {
+                    let mut inner = handle
+                        .inner
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner());
+                    inner.state = WalkAwayRunState::Completed;
+                    inner.updated_ms = now_ms();
+                }
+                let _ = self.events_tx.send(ev_state);
             }
             RunExecutionOutcome::Failed(err) => {
                 {
@@ -612,23 +639,41 @@ impl WalkAwayManager {
                         .inner
                         .lock()
                         .unwrap_or_else(|poison| poison.into_inner());
-                    inner.state = WalkAwayRunState::Failed;
                     inner.error_message = Some(err.clone());
                     inner.updated_ms = now_ms();
                     if let Some(proxy) = inner.proxy.take() {
                         proxy.shutdown();
                     }
                 }
-                self.assemble_and_publish_proof_card(handle);
-                self.record_and_emit(RunEvent::StateChanged {
+                self.assemble_and_publish_proof_card_with_diff(
+                    handle,
+                    None,
+                    Some(WalkAwayRunState::Failed),
+                );
+                let ev_state = RunEvent::StateChanged {
                     run_id: handle.id.clone(),
                     seq: handle.next_seq(),
                     timestamp_ms: now_ms(),
                     from: Some(prev_state),
                     to: WalkAwayRunState::Failed,
                     reason: Some(err),
-                });
-                self.persist_run(handle, false);
+                };
+                self.enqueue_event(ev_state.clone());
+                let mut stored = handle.to_stored(false);
+                stored.state = WalkAwayRunState::Failed;
+                if let Some(persister) = self.persister.as_ref() {
+                    persister.enqueue_upsert(stored);
+                }
+                self.flush_persistence_sync();
+                {
+                    let mut inner = handle
+                        .inner
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner());
+                    inner.state = WalkAwayRunState::Failed;
+                    inner.updated_ms = now_ms();
+                }
+                let _ = self.events_tx.send(ev_state);
             }
             RunExecutionOutcome::Cancelled => {
                 {
@@ -636,46 +681,73 @@ impl WalkAwayManager {
                         .inner
                         .lock()
                         .unwrap_or_else(|poison| poison.into_inner());
-                    inner.state = WalkAwayRunState::Cancelled;
                     inner.updated_ms = now_ms();
                     if let Some(proxy) = inner.proxy.take() {
                         proxy.shutdown();
                     }
                 }
-                self.record_and_emit(RunEvent::StateChanged {
+                let ev_state = RunEvent::StateChanged {
                     run_id: handle.id.clone(),
                     seq: handle.next_seq(),
                     timestamp_ms: now_ms(),
                     from: Some(prev_state),
                     to: WalkAwayRunState::Cancelled,
                     reason: Some("cancelled by operator".to_string()),
-                });
-                self.persist_run(handle, false);
+                };
+                self.enqueue_event(ev_state.clone());
+                let mut stored = handle.to_stored(false);
+                stored.state = WalkAwayRunState::Cancelled;
+                if let Some(persister) = self.persister.as_ref() {
+                    persister.enqueue_upsert(stored);
+                }
+                self.flush_persistence_sync();
+                {
+                    let mut inner = handle
+                        .inner
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner());
+                    inner.state = WalkAwayRunState::Cancelled;
+                    inner.updated_ms = now_ms();
+                }
+                let _ = self.events_tx.send(ev_state);
             }
         }
     }
 
+    pub(crate) fn enqueue_event(&self, event: RunEvent) {
+        if let Some(persister) = self.persister.as_ref() {
+            persister.enqueue_event(event);
+        }
+    }
+
     pub(crate) fn record_and_emit(&self, event: RunEvent) {
-        {
-            let guard = self
-                .store
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-            if let Some(store) = guard.as_ref() {
-                let _ = store.append_walkaway_event(&event);
-            }
+        if let Some(persister) = self.persister.as_ref() {
+            persister.enqueue_event(event.clone());
         }
         let _ = self.events_tx.send(event);
     }
 
     pub(crate) fn persist_run(&self, handle: &WalkAwayRunHandle, archived: bool) {
-        let stored = handle.to_stored(archived);
-        let guard = self
-            .store
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        if let Some(store) = guard.as_ref() {
-            let _ = store.upsert_walkaway_run(&stored);
+        if let Some(persister) = self.persister.as_ref() {
+            persister.enqueue_upsert(handle.to_stored(archived));
+        }
+    }
+
+    pub(crate) fn enqueue_archive(&self, run_id: String) {
+        if let Some(persister) = self.persister.as_ref() {
+            persister.enqueue_archive(run_id);
+        }
+    }
+
+    pub(crate) fn flush_persistence_sync(&self) {
+        if let Some(persister) = self.persister.as_ref() {
+            persister.flush_sync();
+        }
+    }
+
+    pub(crate) async fn flush_persistence_async(&self) {
+        if let Some(persister) = self.persister.as_ref() {
+            persister.flush_async().await;
         }
     }
 
@@ -687,7 +759,7 @@ impl WalkAwayManager {
         guard.get(run_id).cloned()
     }
 
-    /// Cleanly shut down all active egress proxies on server shutdown.
+    /// Cleanly shut down all active egress proxies and flush/close the persistence writer.
     pub fn shutdown_all(&self) {
         let guard = self
             .runs
@@ -702,6 +774,10 @@ impl WalkAwayManager {
             if let Some(proxy) = inner.proxy.take() {
                 proxy.shutdown();
             }
+        }
+        drop(guard);
+        if let Some(persister) = self.persister.as_ref() {
+            persister.shutdown();
         }
     }
 }

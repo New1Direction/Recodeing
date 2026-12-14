@@ -689,6 +689,9 @@ fn build_provider_command(provider: &str, model: &str, prompt: &str) -> (String,
 }
 
 fn extract_cost_micro_usd_from_stream_line(line: &str) -> Option<u64> {
+    if !line.contains("cost") {
+        return None;
+    }
     let val: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
     if let Some(micro) = val.get("cost_micro_usd").and_then(|v| v.as_u64()) {
         return Some(micro);

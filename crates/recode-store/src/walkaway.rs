@@ -13,6 +13,7 @@ use recode_core::walkaway::{
 };
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 /// Persisted snapshot of one unattended Walk Away run.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -174,6 +175,47 @@ const SELECT_RUN_COLUMNS: &str = "id, batch_id, race_id, take_id, project_root, 
     egress_allowlist_json, egress_allowed, egress_blocked, gate_blocked, last_tool_call, \
     checkpoint_json, proof_card_json, race_json, error_message, archived, created_ms, updated_ms";
 
+const UPSERT_RUN_SQL: &str = "INSERT INTO walkaway_runs (
+    id, batch_id, race_id, take_id, project_root, title, prompt,
+    provider, model, branch, worktree_path, base_commit, isolated_worktree,
+    state, spend_cap_micro_usd, spent_micro_usd, in_flight_estimate_micro_usd,
+    egress_profile, egress_allowlist_json, egress_allowed, egress_blocked,
+    gate_blocked, last_tool_call, checkpoint_json, proof_card_json, race_json,
+    error_message, archived, created_ms, updated_ms
+) VALUES (
+    ?1, ?2, ?3, ?4, ?5, ?6, ?7,
+    ?8, ?9, ?10, ?11, ?12, ?13,
+    ?14, ?15, ?16, ?17,
+    ?18, ?19, ?20, ?21,
+    ?22, ?23, ?24, ?25, ?26,
+    ?27, ?28, ?29, ?30
+)
+ON CONFLICT(id) DO UPDATE SET
+    batch_id = excluded.batch_id,
+    race_id = excluded.race_id,
+    take_id = excluded.take_id,
+    title = excluded.title,
+    branch = excluded.branch,
+    worktree_path = excluded.worktree_path,
+    base_commit = excluded.base_commit,
+    isolated_worktree = excluded.isolated_worktree,
+    state = excluded.state,
+    spend_cap_micro_usd = excluded.spend_cap_micro_usd,
+    spent_micro_usd = excluded.spent_micro_usd,
+    in_flight_estimate_micro_usd = excluded.in_flight_estimate_micro_usd,
+    egress_profile = excluded.egress_profile,
+    egress_allowlist_json = excluded.egress_allowlist_json,
+    egress_allowed = excluded.egress_allowed,
+    egress_blocked = excluded.egress_blocked,
+    gate_blocked = excluded.gate_blocked,
+    last_tool_call = excluded.last_tool_call,
+    checkpoint_json = excluded.checkpoint_json,
+    proof_card_json = excluded.proof_card_json,
+    race_json = excluded.race_json,
+    error_message = excluded.error_message,
+    archived = excluded.archived,
+    updated_ms = excluded.updated_ms";
+
 impl Store {
     /// Insert or update a Walk Away run snapshot in one atomic write transaction.
     pub fn upsert_walkaway_run(&self, run: &StoredWalkAwayRun) -> Result<()> {
@@ -199,46 +241,7 @@ impl Store {
             .map_err(|err| StoreError::Corrupt(err.to_string()))?;
         self.write(|tx| {
             tx.execute(
-                "INSERT INTO walkaway_runs (
-                    id, batch_id, race_id, take_id, project_root, title, prompt,
-                    provider, model, branch, worktree_path, base_commit, isolated_worktree,
-                    state, spend_cap_micro_usd, spent_micro_usd, in_flight_estimate_micro_usd,
-                    egress_profile, egress_allowlist_json, egress_allowed, egress_blocked,
-                    gate_blocked, last_tool_call, checkpoint_json, proof_card_json, race_json,
-                    error_message, archived, created_ms, updated_ms
-                ) VALUES (
-                    ?1, ?2, ?3, ?4, ?5, ?6, ?7,
-                    ?8, ?9, ?10, ?11, ?12, ?13,
-                    ?14, ?15, ?16, ?17,
-                    ?18, ?19, ?20, ?21,
-                    ?22, ?23, ?24, ?25, ?26,
-                    ?27, ?28, ?29, ?30
-                )
-                ON CONFLICT(id) DO UPDATE SET
-                    batch_id = excluded.batch_id,
-                    race_id = excluded.race_id,
-                    take_id = excluded.take_id,
-                    title = excluded.title,
-                    branch = excluded.branch,
-                    worktree_path = excluded.worktree_path,
-                    base_commit = excluded.base_commit,
-                    isolated_worktree = excluded.isolated_worktree,
-                    state = excluded.state,
-                    spend_cap_micro_usd = excluded.spend_cap_micro_usd,
-                    spent_micro_usd = excluded.spent_micro_usd,
-                    in_flight_estimate_micro_usd = excluded.in_flight_estimate_micro_usd,
-                    egress_profile = excluded.egress_profile,
-                    egress_allowlist_json = excluded.egress_allowlist_json,
-                    egress_allowed = excluded.egress_allowed,
-                    egress_blocked = excluded.egress_blocked,
-                    gate_blocked = excluded.gate_blocked,
-                    last_tool_call = excluded.last_tool_call,
-                    checkpoint_json = excluded.checkpoint_json,
-                    proof_card_json = excluded.proof_card_json,
-                    race_json = excluded.race_json,
-                    error_message = excluded.error_message,
-                    archived = excluded.archived,
-                    updated_ms = excluded.updated_ms",
+                UPSERT_RUN_SQL,
                 params![
                     run.id,
                     run.batch_id,
@@ -377,6 +380,188 @@ impl Store {
                     created_ms,
                     event,
                 });
+            }
+            Ok(out)
+        })
+    }
+
+    /// Atomically persist a coalesced batch of run snapshots, append-only events, and archive
+    /// flags inside ONE `BEGIN IMMEDIATE` transaction (1 fsync instead of `N` sequential fsyncs).
+    pub fn record_walkaway_batch(
+        &self,
+        runs: &[StoredWalkAwayRun],
+        events: &[RunEvent],
+        archive_ids: &[String],
+    ) -> Result<()> {
+        if runs.is_empty() && events.is_empty() && archive_ids.is_empty() {
+            return Ok(());
+        }
+        // Keep only the latest snapshot per run_id in this batch to avoid redundant upserts.
+        let mut latest_runs: HashMap<&str, &StoredWalkAwayRun> = HashMap::with_capacity(runs.len());
+        for run in runs {
+            latest_runs.insert(run.id.as_str(), run);
+        }
+        let mut encoded_runs = Vec::with_capacity(latest_runs.len());
+        for run in latest_runs.into_values() {
+            let allowlist_json = serde_json::to_string(&run.egress_allowlist)
+                .map_err(|err| StoreError::Corrupt(err.to_string()))?;
+            let checkpoint_json = run
+                .checkpoint
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()
+                .map_err(|err| StoreError::Corrupt(err.to_string()))?;
+            let proof_card_json = run
+                .proof_card
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()
+                .map_err(|err| StoreError::Corrupt(err.to_string()))?;
+            let race_json = run
+                .race
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()
+                .map_err(|err| StoreError::Corrupt(err.to_string()))?;
+            encoded_runs.push((
+                run,
+                allowlist_json,
+                checkpoint_json,
+                proof_card_json,
+                race_json,
+            ));
+        }
+
+        let mut encoded_events = Vec::with_capacity(events.len());
+        for ev in events {
+            let payload =
+                serde_json::to_string(ev).map_err(|err| StoreError::Corrupt(err.to_string()))?;
+            encoded_events.push((ev.run_id(), ev.kind(), ev.timestamp_ms(), payload));
+        }
+        let now = self.now_ms();
+
+        self.write(|tx| {
+            if !encoded_runs.is_empty() {
+                let mut upsert_stmt = tx.prepare_cached(UPSERT_RUN_SQL)?;
+                for (run, allowlist_json, checkpoint_json, proof_card_json, race_json) in
+                    &encoded_runs
+                {
+                    upsert_stmt.execute(params![
+                        run.id,
+                        run.batch_id,
+                        run.race_id,
+                        run.take_id,
+                        run.project_root,
+                        run.title,
+                        run.prompt,
+                        run.provider,
+                        run.model,
+                        run.branch,
+                        run.worktree_path,
+                        run.base_commit,
+                        i64::from(run.isolated_worktree),
+                        run.state.as_str(),
+                        run.spend_cap_micro_usd,
+                        run.spent_micro_usd,
+                        run.in_flight_estimate_micro_usd,
+                        run.egress_profile.as_str(),
+                        allowlist_json,
+                        run.egress_allowed,
+                        run.egress_blocked,
+                        run.gate_blocked,
+                        run.last_tool_call,
+                        checkpoint_json,
+                        proof_card_json,
+                        race_json,
+                        run.error_message,
+                        i64::from(run.archived),
+                        run.created_ms,
+                        run.updated_ms,
+                    ])?;
+                }
+            }
+
+            if !encoded_events.is_empty() {
+                let mut max_seq_stmt = tx.prepare_cached(
+                    "SELECT COALESCE(MAX(seq), 0) FROM walkaway_events WHERE run_id = ?1",
+                )?;
+                let mut insert_ev_stmt = tx.prepare_cached(
+                    "INSERT INTO walkaway_events (run_id, seq, kind, created_ms, payload)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                )?;
+                let mut next_seq_by_run: HashMap<&str, u64> = HashMap::new();
+                for (run_id, kind, ts, payload) in &encoded_events {
+                    let seq_entry = match next_seq_by_run.get_mut(*run_id) {
+                        Some(v) => v,
+                        None => {
+                            let cur: u64 = max_seq_stmt.query_row([*run_id], |r| r.get(0))?;
+                            next_seq_by_run.entry(*run_id).or_insert(cur)
+                        }
+                    };
+                    *seq_entry += 1;
+                    let seq = *seq_entry;
+                    insert_ev_stmt.execute(params![run_id, seq, kind, ts, payload])?;
+                }
+            }
+
+            if !archive_ids.is_empty() {
+                let mut arch_stmt = tx.prepare_cached(
+                    "UPDATE walkaway_runs SET archived = 1, updated_ms = ?2 WHERE id = ?1",
+                )?;
+                for run_id in archive_ids {
+                    arch_stmt.execute(params![run_id, now])?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Read append-only Walk Away events for a set of runs inside ONE snapshot transaction
+    /// (eliminates startup N+1 queries during crash/relaunch hydration).
+    pub fn list_walkaway_events_batch(
+        &self,
+        run_ids: &[String],
+        per_run_limit: usize,
+    ) -> Result<HashMap<String, Vec<StoredWalkAwayEvent>>> {
+        let mut out: HashMap<String, Vec<StoredWalkAwayEvent>> =
+            HashMap::with_capacity(run_ids.len());
+        if run_ids.is_empty() {
+            return Ok(out);
+        }
+        let cap = i64::try_from(per_run_limit.clamp(1, 2000)).unwrap_or(1000);
+        self.read(|conn| {
+            let mut stmt = conn.prepare_cached(
+                "SELECT run_id, seq, kind, created_ms, payload
+                 FROM walkaway_events
+                 WHERE run_id = ?1
+                 ORDER BY seq ASC
+                 LIMIT ?2",
+            )?;
+            for id in run_ids {
+                let rows = stmt.query_map(params![id, cap], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, u64>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, u64>(3)?,
+                        row.get::<_, String>(4)?,
+                    ))
+                })?;
+                let mut vec = Vec::new();
+                for item in rows {
+                    let (run_id, seq, kind, created_ms, payload_str) = item?;
+                    let event: RunEvent = serde_json::from_str(&payload_str).map_err(|err| {
+                        StoreError::Corrupt(format!("corrupt walkaway event: {err}"))
+                    })?;
+                    vec.push(StoredWalkAwayEvent {
+                        run_id,
+                        seq,
+                        kind,
+                        created_ms,
+                        event,
+                    });
+                }
+                out.insert(id.clone(), vec);
             }
             Ok(out)
         })
@@ -535,5 +720,49 @@ mod tests {
                 .len(),
             3
         );
+    }
+
+    #[test]
+    fn batch_commit_and_batch_hydration_preserve_monotonic_seq_across_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("batch.db")).unwrap();
+        let r1 = sample_run("wa-b1");
+        let r2 = sample_run("wa-b2");
+        let events = vec![
+            RunEvent::StateChanged {
+                run_id: "wa-b1".into(),
+                seq: 1,
+                timestamp_ms: 100,
+                from: None,
+                to: WalkAwayRunState::Running,
+                reason: None,
+            },
+            RunEvent::StateChanged {
+                run_id: "wa-b2".into(),
+                seq: 1,
+                timestamp_ms: 101,
+                from: None,
+                to: WalkAwayRunState::Running,
+                reason: None,
+            },
+            RunEvent::StateChanged {
+                run_id: "wa-b1".into(),
+                seq: 2,
+                timestamp_ms: 102,
+                from: Some(WalkAwayRunState::Running),
+                to: WalkAwayRunState::Completed,
+                reason: None,
+            },
+        ];
+        store
+            .record_walkaway_batch(&[r1.clone(), r1, r2], &events, &[])
+            .unwrap();
+        let map = store
+            .list_walkaway_events_batch(&["wa-b1".into(), "wa-b2".into()], 100)
+            .unwrap();
+        assert_eq!(map["wa-b1"].len(), 2);
+        assert_eq!((map["wa-b1"][0].seq, map["wa-b1"][1].seq), (1, 2));
+        assert_eq!(map["wa-b2"].len(), 1);
+        assert_eq!(map["wa-b2"][0].seq, 1);
     }
 }
