@@ -64,9 +64,11 @@ async fn portals_tap_to_comment_puck_home_and_boxes_work_end_to_end() {
         ui_dir: None,
         pressings_origin: None,
     };
-    let mut cloud = CloudBindOptions::default();
-    cloud.force_bots = true;
-    cloud.token_file = Some(tmp.path().join("cloud.token"));
+    let cloud = CloudBindOptions {
+        force_bots: true,
+        token_file: Some(tmp.path().join("cloud.token")),
+        ..CloudBindOptions::default()
+    };
 
     let dash = Dashboard::bind_with_cloud(cfg, cloud).await.unwrap();
     let url = dash.url();
