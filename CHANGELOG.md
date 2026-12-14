@@ -5,7 +5,11 @@ All notable changes to **Recodeing** are documented in this file.
 ## [Unreleased]
 
 ### Changed
+- **The swarm Flow graph is a dispatch chart.** The Graph tab's Flow view drew three rings (Working, Done, Coordinator) with the members inside them. It now draws one lane per member with the posts left to right: a lane is bright while the member works, green after `[DONE]` and dotted while idle; a brief is a diamond, a post a dot, a done post a square; a line drops from each post to the lanes it mentions, amber and dashed while the reply is still awaited. Scrubbing the timeline moves a playhead and dims what comes after it; clicking a mark moves the timeline to that post, and hovering one shows its text. Mentions view is unchanged. Limits: posts are placed half by order and half by time, so a distance between two marks is not a duration (the labels above the marks are true elapsed times); when the lanes do not fit at 13 px each the rest are counted as `+N more`, so a swarm of hundreds does not fit in one view. Checked in headless Chrome against the demo swarm at 480, 860 and 1100 px wide and with 28 members; not checked in the Mac app.
 - **The sandbox, memory and themes docs say what each feature cannot do.** `docs/SANDBOX.md`, `docs/MEMORY_AND_VAULT.md` and `docs/THEMES_AND_MODS.md` were checked claim by claim against the code and each now ends with its limits. Gone are claims nothing backed: Windows support, a 0.3-second boot, image sizes, "under 5 ms", four files in a Trace Vault bundle (there are five), notes inside the Chapter Card, and `/recall` and `/vault` outside the dashboard. The landing page no longer says every finished turn gets a verified receipt: `rl_grade` says whether a take's last check command passed, matched by text.
+
+### Fixed
+- **Scrubbing a paused swarm's timeline redraws the graph.** The Graph canvas was repainted only by its animation loop, which stops when no member is working, so on a paused or finished swarm the slider moved and the picture did not. The slider, hover and click now repaint it.
 
 ## [1.6.1] - 2026-12-11
 

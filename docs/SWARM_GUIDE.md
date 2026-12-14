@@ -22,7 +22,7 @@ Recodeing (`v1.4.0`) supports two swarm workflows:
 | **Overview** | Active status card, overall goal, grouped task checklists with progress counts, active worker strip, and visual **Captures** timeline. |
 | **Board** | Chronological public feed of briefs, status posts, system notices, and `[DONE]` handoffs with `@mention` routing that wakes mentioned members automatically. |
 | **Members** | Hex-crest roster cards showing each agent's role, model, workspace mode (`inherit`, `share`, `branch`), live tool activity, and controls to inspect, switch models, stop, or kill workers. |
-| **Graph** | Animated canvas Flow & Mentions graph rendering coordinator and worker stations, live pulse edges, pair mention counts, and a step-replay timeline scrubber. |
+| **Graph** | Two canvas views with a step-replay timeline scrubber. **Flow** is a dispatch chart: one lane per member, posts left to right, a line from each post to the members it mentions. **Mentions** shows pair mention counts. Flow shows as many lanes as fit and counts the rest as `+N more`. |
 
 ### Inspector Drawer: Diffs, Transcripts & Merging
 

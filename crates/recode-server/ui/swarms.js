@@ -258,6 +258,10 @@
     expandedFullscreen: false,
     hoveredNode: null,
     hoveredPos: null,
+    hoveredPost: null,
+    flowHits: null,
+    flowHeadX: null,
+    flowLoad: null, // null | "loading" | "failed"
     nodePositions: new Map(),
     particleClock: 0,
     rafId: null,
@@ -1572,13 +1576,25 @@
       const rect = canvas.getBoundingClientRect();
       s.hoveredPos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
       updateCanvasTooltip(swarm);
+      redrawGraphIfIdle();
     });
     canvas.addEventListener("mouseleave", () => {
       s.hoveredPos = null;
       s.hoveredNode = null;
+      s.hoveredPost = null;
       tooltip.hidden = true;
+      redrawGraphIfIdle();
     });
     canvas.addEventListener("click", () => {
+      if (s.graphMode === "flow" && s.hoveredPost !== null) {
+        // Clicking a post mark scrubs the timeline to it.
+        const total = (s.detail?.swarm?.posts || []).length;
+        stopPlayback();
+        s.timelineStep = s.hoveredPost + 1 >= total ? null : s.hoveredPost + 1;
+        if (s.els.timelineBar) renderGraphControlsAndTimeline();
+        else redrawGraphIfIdle();
+        return;
+      }
       if (s.hoveredNode) {
         s.inspectMember = s.hoveredNode;
         s.inspectTab = "transcript";
@@ -1587,16 +1603,20 @@
       }
     });
 
+
     const legend = el("div", "sw-graph-legend");
     if (s.graphMode === "flow") {
       const items = [
-        ["is-done", "Task done"],
-        ["is-msg", "Message just sent"],
-        ["is-wait", "Waiting on"],
+        ["sw-legend-mark is-brief", "Brief"],
+        ["sw-legend-mark is-post", "Post"],
+        ["sw-legend-mark is-done", "Done"],
+        ["sw-legend-line is-msg", "Message"],
+        ["sw-legend-line is-done", "Hand-off"],
+        ["sw-legend-line is-wait", "Waiting on"],
       ];
       for (const [cls, txt] of items) {
         const li = el("span", "sw-legend-item");
-        li.appendChild(el("span", `sw-legend-line ${cls}`));
+        li.appendChild(el("span", cls));
         li.appendChild(document.createTextNode(txt));
         legend.appendChild(li);
       }
@@ -1677,6 +1697,13 @@
       ? `#${activePost.seq} @${activePost.author}: ${activePost.body.replace(/\s+/g, " ").slice(0, 96)}`
       : "Initial swarm state (no posts yet)";
     tl.appendChild(el("div", "sw-timeline-caption", preview));
+    redrawGraphIfIdle();
+  }
+
+  // The rAF loop only runs while a swarm is active; paused swarms need an explicit repaint.
+  function redrawGraphIfIdle() {
+    const swarm = s.detail?.swarm;
+    if (s.rafId === null && s.els.graphCanvas && swarm && s.tab === "graph") drawGraphCanvas(s.els.graphCanvas, swarm);
   }
 
   function stopAnimation() {
@@ -1702,6 +1729,44 @@
       if (tooltip) tooltip.hidden = true;
       return;
     }
+    const place = (text) => {
+      tooltip.textContent = text;
+      tooltip.hidden = false;
+      const tw = tooltip.offsetWidth || 220;
+      const th = tooltip.offsetHeight || 30;
+      tooltip.style.left = `${Math.min(canvas.clientWidth - tw - 8, Math.max(8, s.hoveredPos.x + 14))}px`;
+      const above = s.hoveredPos.y - th - 12;
+      tooltip.style.top = `${above < 8 ? s.hoveredPos.y + 16 : above}px`;
+    };
+
+    if (s.graphMode === "flow") {
+      const hits = s.flowHits;
+      s.hoveredPost = null;
+      s.hoveredNode = null;
+      if (!hits) { tooltip.hidden = true; return; }
+      let best = 11;
+      for (const hit of hits.posts) {
+        const d = Math.hypot(s.hoveredPos.x - hit.x, s.hoveredPos.y - hit.y);
+        if (d < best) { best = d; s.hoveredPost = hit.i; }
+      }
+      for (const row of hits.rows) {
+        if (s.hoveredPos.y >= row.y0 && s.hoveredPos.y < row.y1) s.hoveredNode = row.name;
+      }
+      canvas.style.cursor = s.hoveredPost !== null || s.hoveredNode ? "pointer" : "default";
+      const posts = swarm.posts || [];
+      if (s.hoveredPost !== null && posts[s.hoveredPost]) {
+        const p = posts[s.hoveredPost];
+        const to = (p.mentions || []).filter((t) => t !== p.author).map((t) => `@${t}`).join(" ");
+        const body = String(p.body || "").replace(/\s+/g, " ");
+        place(`#${p.seq} @${p.author}${to ? ` → ${to}` : ""} · ${globalThis.RecodeSwarmsFlow.formatElapsed(p.created_at_ms - posts[0].created_at_ms)}\n${body.length > 170 ? `${body.slice(0, 170)}…` : body}`);
+        return;
+      }
+      const member = s.hoveredNode && s.hoveredPos.x < hits.gutterX ? (swarm.members || []).find((m) => m.name === s.hoveredNode) : null;
+      if (member) place(`@${member.name} · ${member.role} (${member.state})\nclick to inspect`);
+      else tooltip.hidden = true;
+      return;
+    }
+
     let nearest = null;
     let bestDist = 26;
     for (const [name, pos] of s.nodePositions.entries()) {
@@ -1715,20 +1780,14 @@
     }
     s.hoveredNode = nearest;
     canvas.style.cursor = nearest ? "pointer" : "default";
-    if (!nearest) {
-      tooltip.hidden = true;
-      return;
-    }
-    const member = (swarm.members || []).find((m) => m.name === nearest);
+    const member = nearest ? (swarm.members || []).find((m) => m.name === nearest) : null;
     if (!member) {
       tooltip.hidden = true;
       return;
     }
-    tooltip.textContent = `@${member.name} · ${member.role} (${member.state}) — click to inspect`;
-    tooltip.style.left = `${Math.min(canvas.clientWidth - 200, Math.max(8, s.hoveredPos.x + 12))}px`;
-    tooltip.style.top = `${Math.max(8, s.hoveredPos.y - 34)}px`;
-    tooltip.hidden = false;
+    place(`@${member.name} · ${member.role} (${member.state}) — click to inspect`);
   }
+
 
   function drawGraphCanvas(canvas, swarm) {
     const stage = s.els.graphStage;
@@ -1754,38 +1813,34 @@
       const tctx = tile.getContext?.("2d");
       if (tctx) { tctx.fillStyle = "rgba(255, 255, 255, 0.055)"; tctx.fillRect(16, 16, 1.2, 1.2); s.dotPattern = ctx.createPattern?.(tile, "repeat"); }
     }
-    if (s.dotPattern) { ctx.fillStyle = s.dotPattern; ctx.fillRect(0, 0, w, h); }
+    if (s.dotPattern && s.graphMode !== "flow") { ctx.fillStyle = s.dotPattern; ctx.fillRect(0, 0, w, h); }
 
     if (s.graphMode === "flow") {
-      drawFlowGraph(ctx, w, h, swarm);
+      const flow = globalThis.RecodeSwarmsFlow;
+      if (flow) flow.draw(ctx, w, h, swarm, { s, stage, avatarPalette, reconstructGraphAtStep });
+      else loadFlowChart(ctx, w, h);
     } else {
       drawMentionsGraph(ctx, w, h, swarm);
     }
     ctx.restore();
   }
 
-  function drawStationCircle(ctx, x, y, r, stroke, glow, label, sublabel) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(12, 18, 28, 0.72)";
-    ctx.fill();
-    ctx.lineWidth = 1.6;
-    ctx.strokeStyle = stroke;
-    ctx.shadowColor = glow;
-    ctx.shadowBlur = 16;
-    ctx.stroke();
-    ctx.restore();
-
-    ctx.fillStyle = "rgba(241, 245, 249, 0.9)";
-    ctx.font = "600 11.5px -apple-system, BlinkMacSystemFont, sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText(label, x, y + r + 15);
-    if (sublabel) {
-      ctx.fillStyle = "rgba(148, 163, 184, 0.8)";
-      ctx.font = "500 10px ui-monospace, monospace";
-      ctx.fillText(sublabel, x, y + r + 28);
+  // The Flow chart lives in ui/swarms-flow.js and loads the first time the Graph tab draws it.
+  // If it does not load, the canvas says so: there is no other Flow view to fall back to.
+  function loadFlowChart(ctx, w, h) {
+    if (!s.flowLoad) {
+      s.flowLoad = "loading";
+      const script = document.createElement("script");
+      script.src = "./swarms-flow.js";
+      script.onload = () => { s.flowLoad = null; startAnimation(); };
+      script.onerror = () => { s.flowLoad = "failed"; script.remove(); startAnimation(); };
+      document.head.append(script);
     }
+    if (s.flowLoad !== "failed") return;
+    ctx.fillStyle = "rgba(251, 113, 133, 0.9)";
+    ctx.font = "500 12px ui-monospace, monospace";
+    ctx.textAlign = "center";
+    ctx.fillText("Flow view did not load (swarms-flow.js). Reload the page to try again.", w / 2, h / 2);
   }
 
   function drawCurvedArc(ctx, p1, p2, color, dashed, particleT, width = 2, pad = 18) {
@@ -1860,114 +1915,6 @@
     ctx.textBaseline = "top";
     ctx.fillText(member.name, x, ly + 1.5);
     ctx.restore();
-  }
-
-  function drawFlowGraph(ctx, w, h, swarm) {
-    const snap = reconstructGraphAtStep(swarm, s.timelineStep);
-    const activeMembers = (swarm.members || []).filter((m) => m.state !== "killed");
-
-    const stationR = Math.min(w, h) * 0.172;
-    const workStation = { x: w * 0.27, y: h * 0.3 };
-    const doneStation = { x: w * 0.73, y: h * 0.3 };
-    const coordStation = { x: w * 0.5, y: h * 0.72 };
-
-    const workingMembers = [];
-    const doneMembers = [];
-    let coordinator = null;
-
-    for (const m of activeMembers) {
-      if (m.name === "coordinator") {
-        coordinator = m;
-        continue;
-      }
-      const st = snap.states.get(m.name) || m.state;
-      if (st === "done") doneMembers.push(m);
-      else workingMembers.push(m);
-    }
-
-    drawStationCircle(
-      ctx,
-      workStation.x,
-      workStation.y,
-      stationR,
-      "rgba(251, 191, 36, 0.55)",
-      "rgba(251, 191, 36, 0.35)",
-      "Working",
-      `${workingMembers.length} active`,
-    );
-    drawStationCircle(
-      ctx,
-      doneStation.x,
-      doneStation.y,
-      stationR,
-      "rgba(52, 211, 153, 0.65)",
-      "rgba(52, 211, 153, 0.45)",
-      "Done",
-      `${doneMembers.length} settled`,
-    );
-    drawStationCircle(
-      ctx,
-      coordStation.x,
-      coordStation.y,
-      stationR * 0.92,
-      "rgba(56, 189, 248, 0.55)",
-      "rgba(56, 189, 248, 0.35)",
-      "Coordinator",
-      `${snap.cursor}/${snap.total} · ${activeMembers.length} members`,
-    );
-
-    const targets = new Map();
-    if (coordinator) targets.set(coordinator.name, { x: coordStation.x, y: coordStation.y - 2, m: coordinator });
-
-    const placeCluster = (list, center) => {
-      const count = list.length;
-      if (count === 0) return;
-      const spreadR = count === 1 ? 0 : Math.min(stationR * 0.56, Math.max(20, stationR - 22));
-      const horizFactor = count >= 3 ? 1.12 : 1;
-      list.forEach((m, idx) => {
-        const angle = -Math.PI / 2 + (idx * Math.PI * 2) / Math.max(1, count);
-        const dist = count === 1 ? 0 : spreadR;
-        targets.set(m.name, {
-          x: center.x + Math.cos(angle) * dist * horizFactor,
-          y: center.y + Math.sin(angle) * dist,
-          m,
-        });
-      });
-    };
-    placeCluster(workingMembers, workStation);
-    placeCluster(doneMembers, doneStation);
-
-    // Smooth spring interpolation toward target positions
-    for (const [name, tgt] of targets.entries()) {
-      const cur = s.nodePositions.get(name) || { x: tgt.x, y: tgt.y };
-      const nx = cur.x + (tgt.x - cur.x) * 0.16;
-      const ny = cur.y + (tgt.y - cur.y) * 0.16;
-      s.nodePositions.set(name, { x: nx, y: ny });
-    }
-
-    // Waiting dashed amber edges
-    for (const e of snap.waitingEdges) {
-      const p1 = s.nodePositions.get(e.from);
-      const p2 = s.nodePositions.get(e.to);
-      if (p1 && p2) drawCurvedArc(ctx, p1, p2, "rgba(251, 191, 36, 0.72)", true, null, 1.5);
-    }
-
-    // Active message / done energy arcs with animated pulse particle
-    for (const e of snap.recentEdges) {
-      const p1 = s.nodePositions.get(e.from);
-      const p2 = s.nodePositions.get(e.to);
-      if (p1 && p2) {
-        const color = e.kind === "done" ? "#34d399" : "#38bdf8";
-        drawCurvedArc(ctx, p1, p2, color, false, s.particleClock, 2.2);
-      }
-    }
-
-    for (const [name, tgt] of targets.entries()) {
-      const pos = s.nodePositions.get(name);
-      if (pos) {
-        drawMemberNode(ctx, pos.x, pos.y, name === "coordinator" ? 17 : 15, tgt.m, s.hoveredNode === name);
-      }
-    }
   }
 
   function drawMentionsGraph(ctx, w, h, swarm) {
