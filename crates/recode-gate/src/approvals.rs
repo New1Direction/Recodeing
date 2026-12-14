@@ -17,7 +17,7 @@
 //! same handle to keep approvals across a change of mode, or to share them with overdubs.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -36,6 +36,8 @@ pub struct CommandKey {
 struct State {
     commands: BTreeSet<CommandKey>,
     tools: BTreeSet<String>,
+    once_commands: BTreeMap<CommandKey, u32>,
+    once_tools: BTreeMap<String, u32>,
 }
 
 /// The approvals remembered for one take. Clones share the same list.
@@ -68,6 +70,48 @@ impl Approvals {
         self.lock().tools.insert(tool.to_string());
     }
 
+    /// Permit this exact command one additional time (consumed on next matching check).
+    pub fn allow_command_once(&self, key: CommandKey) {
+        let mut state = self.lock();
+        let entry = state.once_commands.entry(key).or_insert(0);
+        *entry = entry.saturating_add(1);
+    }
+
+    /// Permit this tool one additional time (consumed on next matching check).
+    pub fn allow_tool_once(&self, tool: &str) {
+        let mut state = self.lock();
+        let entry = state.once_tools.entry(tool.to_string()).or_insert(0);
+        *entry = entry.saturating_add(1);
+    }
+
+    /// Consume one single-use command approval if present.
+    pub fn take_command_once(&self, key: &CommandKey) -> bool {
+        let mut state = self.lock();
+        let Some(remaining) = state.once_commands.get_mut(key) else {
+            return false;
+        };
+        if *remaining <= 1 {
+            state.once_commands.remove(key);
+        } else {
+            *remaining -= 1;
+        }
+        true
+    }
+
+    /// Consume one single-use tool approval if present.
+    pub fn take_tool_once(&self, tool: &str) -> bool {
+        let mut state = self.lock();
+        let Some(remaining) = state.once_tools.get_mut(tool) else {
+            return false;
+        };
+        if *remaining <= 1 {
+            state.once_tools.remove(tool);
+        } else {
+            *remaining -= 1;
+        }
+        true
+    }
+
     /// Whether this exact command was approved.
     pub fn has_command(&self, key: &CommandKey) -> bool {
         self.lock().commands.contains(key)
@@ -93,6 +137,8 @@ impl Approvals {
         let mut state = self.lock();
         state.commands.clear();
         state.tools.clear();
+        state.once_commands.clear();
+        state.once_tools.clear();
     }
 }
 

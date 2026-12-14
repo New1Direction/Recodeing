@@ -22,7 +22,7 @@ use std::time::Duration;
 pub const APPLICATION_ID: i32 = 0x5243_4F44;
 
 /// The schema version this build reads and writes: the number of the last migration.
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 7;
 
 /// One migration that has been applied to a database.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -279,6 +279,66 @@ CREATE INDEX spend_claims_by_take ON spend_claims (take_id, state);
 CREATE INDEX spend_claims_open ON spend_claims (owner) WHERE state = 'open';
 "#,
     },
+    Migration {
+        version: 7,
+        name: "walk away runs and append-only audit log",
+        sql: r#"
+CREATE TABLE walkaway_runs (
+    id                           TEXT PRIMARY KEY NOT NULL,
+    batch_id                     TEXT,
+    race_id                      TEXT,
+    take_id                      TEXT,
+    project_root                 TEXT NOT NULL,
+    title                        TEXT NOT NULL,
+    prompt                       TEXT NOT NULL,
+    provider                     TEXT NOT NULL,
+    model                        TEXT NOT NULL,
+    branch                       TEXT NOT NULL,
+    worktree_path                TEXT NOT NULL,
+    base_commit                  TEXT,
+    isolated_worktree            INTEGER NOT NULL DEFAULT 1 CHECK (isolated_worktree IN (0, 1)),
+    state                        TEXT NOT NULL
+                                 CHECK (state IN ('RUNNING', 'FUSE_BLOWN', 'RESUMED', 'COMPLETED', 'FAILED', 'CANCELLED')),
+    spend_cap_micro_usd          INTEGER NOT NULL CHECK (spend_cap_micro_usd > 0),
+    spent_micro_usd              INTEGER CHECK (spent_micro_usd >= 0),
+    in_flight_estimate_micro_usd INTEGER NOT NULL DEFAULT 0 CHECK (in_flight_estimate_micro_usd >= 0),
+    egress_profile               TEXT NOT NULL,
+    egress_allowlist_json        TEXT NOT NULL DEFAULT '[]',
+    egress_allowed               INTEGER NOT NULL DEFAULT 0 CHECK (egress_allowed >= 0),
+    egress_blocked               INTEGER NOT NULL DEFAULT 0 CHECK (egress_blocked >= 0),
+    gate_blocked                 INTEGER NOT NULL DEFAULT 0 CHECK (gate_blocked >= 0),
+    last_tool_call               TEXT,
+    checkpoint_json              TEXT,
+    proof_card_json              TEXT,
+    race_json                    TEXT,
+    error_message                TEXT,
+    archived                     INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
+    created_ms                   INTEGER NOT NULL,
+    updated_ms                   INTEGER NOT NULL
+) STRICT;
+
+CREATE INDEX walkaway_runs_by_project ON walkaway_runs (project_root, archived, updated_ms DESC);
+
+CREATE TABLE walkaway_events (
+    run_id     TEXT NOT NULL REFERENCES walkaway_runs (id),
+    seq        INTEGER NOT NULL CHECK (seq >= 1),
+    kind       TEXT NOT NULL,
+    created_ms INTEGER NOT NULL,
+    payload    TEXT NOT NULL,
+    PRIMARY KEY (run_id, seq)
+) STRICT;
+
+CREATE TRIGGER walkaway_events_are_never_changed BEFORE UPDATE ON walkaway_events
+BEGIN
+    SELECT RAISE(ABORT, 'walkaway events are append-only');
+END;
+
+CREATE TRIGGER walkaway_events_are_never_deleted BEFORE DELETE ON walkaway_events
+BEGIN
+    SELECT RAISE(ABORT, 'walkaway events are append-only');
+END;
+"#,
+    },
 ];
 
 const MIGRATIONS_TABLE: &str = "
@@ -507,6 +567,10 @@ mod tests {
                 "take_tags",
                 "takes",
                 "tool_calls",
+                "walkaway_events",
+                "walkaway_events_are_never_changed",
+                "walkaway_events_are_never_deleted",
+                "walkaway_runs",
             ]
         );
         let foreign_keys: i64 = conn

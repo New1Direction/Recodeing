@@ -43,7 +43,8 @@ mod claim;
 pub(crate) use claim::{OpenClaim, SpendTarget, end_claim, end_journaled_claim};
 use recode_core::{Coded, ServerTool, Usage};
 use recode_kernel::budget::{
-    Budget, FinishRefusal, Limits, NothingInFlight, Refusal, Reply, Report, Reservation,
+    Budget, BumpRefusal, FinishRefusal, FuseStatus, Limits, NothingInFlight, Refusal, Reply,
+    Report, Reservation,
 };
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
@@ -340,6 +341,28 @@ impl RunBudget {
     pub fn spend_ceiling(&self) -> Result<Option<u64>, BudgetError> {
         let state = self.state.lock().map_err(|_| BudgetError::Unavailable)?;
         Ok(state.limits().spend_ceiling())
+    }
+
+    /// Authoritative live spend-fuse status from `recode-kernel`.
+    pub fn fuse_status(&self) -> Result<FuseStatus, BudgetError> {
+        let state = self.state.lock().map_err(|_| BudgetError::Unavailable)?;
+        Ok(state.fuse_status())
+    }
+
+    /// Monotonically raise the hard spend ceiling through `recode-kernel`.
+    pub fn bump_spend_limit(&self, new_limit: u64) -> Result<FuseStatus, BudgetError> {
+        let mut state = self.state.lock().map_err(|_| BudgetError::Unavailable)?;
+        let next = state
+            .bump_spend_ceiling(new_limit)
+            .map_err(|err| match err {
+                BumpRefusal::ZeroCeiling | BumpRefusal::NotHigher { .. } => BudgetError::Invalid,
+                BumpRefusal::SpendUnknown => BudgetError::SpendUnknown,
+                BumpRefusal::BelowCommittedSpend { requested, .. } => {
+                    BudgetError::SpendExhausted { limit: requested }
+                }
+            })?;
+        *state = next;
+        Ok(state.fuse_status())
     }
 
     /// The most output tokens one request may ask for, before what is left of the run's output

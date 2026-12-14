@@ -60,6 +60,7 @@ pub mod record;
 pub mod rules;
 pub mod runner;
 pub mod shell;
+pub mod telemetry;
 
 pub use approvals::{Approvals, CommandKey};
 pub use command::{

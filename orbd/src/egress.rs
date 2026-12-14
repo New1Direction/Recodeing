@@ -129,7 +129,13 @@ impl Proxy {
         let port: u16 = port.parse().unwrap_or(0);
         let Some(orb) = orb else {
             self.log(None, host, port, "deny", None, 0, 0);
-            let _ = client.write_all(b"HTTP/1.1 403 Unknown orb\r\nContent-Length: 0\r\n\r\n");
+            let resp = crate::egress_policy::structured_denial_http_response(
+                None,
+                host,
+                port,
+                "unknown orb endpoint",
+            );
+            let _ = client.write_all(&resp);
             return;
         };
         let auth: Vec<_> = headers
@@ -153,9 +159,13 @@ impl Proxy {
         };
         let Some(gid) = gid else {
             self.log(Some(&orb), host, port, "deny", None, 0, 0);
-            let _ = client.write_all(
-                b"HTTP/1.1 403 Invalid credential or grant\r\nContent-Length: 0\r\n\r\n",
+            let resp = crate::egress_policy::structured_denial_http_response(
+                Some(&orb),
+                host,
+                port,
+                "invalid credential or no active egress grant for host",
             );
+            let _ = client.write_all(&resp);
             return;
         };
         // Pin the checked numeric addresses; do not resolve again when connecting.

@@ -1,14 +1,41 @@
 //! Static UI assets (`swarms.js`, `swarms.css`) served via `asset_cached` so live UI edits
 //! under `RECODE_UI_DIR` also apply automatically on page reload.
 
-use crate::{CachedAsset, Shared, asset_cached};
+use crate::{CachedAsset, Shared, asset_cached, swarm_api};
+use axum::Router;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::Response;
+use axum::routing::{get, post};
 use std::sync::Arc;
 
 static SWARMS_JS: CachedAsset = CachedAsset::new("swarms.js", include_bytes!("../ui/swarms.js"));
 static SWARMS_CSS: CachedAsset = CachedAsset::new("swarms.css", include_bytes!("../ui/swarms.css"));
+
+pub(crate) fn swarm_routes() -> Router<Arc<Shared>> {
+    Router::new()
+        .route(
+            "/api/swarms",
+            get(swarm_api::list_swarms).post(swarm_api::create_swarm),
+        )
+        .route(
+            "/api/swarms/{id}",
+            get(swarm_api::get_swarm).delete(swarm_api::delete_swarm),
+        )
+        .route("/api/swarms/{id}/action", post(swarm_api::swarm_action))
+        .route(
+            "/api/swarms/{id}/members/{name}/diff",
+            get(swarm_api::get_member_diff),
+        )
+        .route(
+            "/api/swarms/{id}/members/{name}/merge",
+            post(swarm_api::merge_member),
+        )
+        .route(
+            "/api/swarms/{id}/captures/{cap_id}",
+            get(swarm_api::get_capture),
+        )
+}
 
 pub(crate) async fn swarms_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(

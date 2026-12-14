@@ -47,6 +47,7 @@
     <script src="/chat-activity.js" defer></script>
     <script src="/chat-images.js" defer></script>
     <script src="/dashboard.js" defer></script>
+    <script src="/walkaway.js" defer></script>
   </head>
   <body>
     <div class="backdrop-layer" id="backdrop-layer" aria-hidden="true" hidden></div>
@@ -87,6 +88,21 @@
 
         <nav class="rail-nav" role="tablist" aria-label="Dashboard views">
           <div class="rail-group-label">Workspace</div>
+          <button
+            type="button"
+            class="rail-item"
+            id="nav-walkaway"
+            role="tab"
+            aria-selected="false"
+            aria-controls="walkaway-view"
+            aria-label="Walk Away"
+            title="Walk Away: bounded parallel worktrees with hard spend fuse, orbd egress &amp; Proof Cards"
+          >
+            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 7.8-7 9.5-4-1.7-7-5-7-9.5V6l7-3z"/><path d="M13 8l-3 4h4l-3 4"/></svg>
+            <span>Walk Away</span>
+            <span class="rail-count-badge" id="rail-walkaway-badge" hidden>0</span>
+          </button>
+
           <button
             type="button"
             class="rail-item active"
@@ -376,6 +392,7 @@
             </button>
             <span class="orch-pill" id="top-orch-pill" hidden>Fast</span>
             <span class="session-state" id="state">Starting</span>
+            <button type="button" class="wa-topbar-hud" id="wa-topbar-hud" hidden title="Open Walk Away bounded worktree runs">⚡ Walk Away</button>
                 <span
                   class="session-state live-ui-pill"
                   id="live-ui-pill"
@@ -1167,6 +1184,14 @@
               id="swarms-view"
               role="tabpanel"
               aria-labelledby="nav-swarms"
+              hidden
+            ></section>
+
+            <section
+              class="walkaway-view"
+              id="walkaway-view"
+              role="tabpanel"
+              aria-labelledby="nav-walkaway"
               hidden
             ></section>
 

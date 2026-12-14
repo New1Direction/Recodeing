@@ -329,3 +329,75 @@ fn estimated_requests_are_admitted_only_while_the_estimates_in_flight_fit(tc: Te
         );
     }
 }
+
+#[hegel::test(test_cases = 1000)]
+fn cap_bumps_are_monotonic_and_checkpoints_preserve_spend(tc: TestCase) {
+    use recode_kernel::budget::{CheckpointError, FuseStatus};
+
+    let drawn = draw_limits(&tc);
+    let mut budget = drawn.kernel();
+    let count = tc.draw(gs::integers::<usize>().max_value(25));
+    for _ in 0..count {
+        match tc.draw(gs::integers::<u8>().max_value(3)) {
+            0 => {
+                let est = tc.draw(gs::integers::<u64>().max_value(6));
+                if let Ok((next, _)) = budget.admit_estimated(Some(est)) {
+                    let cost = draw_value(&tc);
+                    budget = next
+                        .finish_estimated(
+                            Reply::Completed(Report {
+                                cost_micro_usd: cost,
+                                ..Report::default()
+                            }),
+                            Some(est),
+                        )
+                        .unwrap();
+                }
+            }
+            1 => {
+                let requested = tc.draw(gs::integers::<u64>().max_value(40));
+                let before_spent = budget.usage().spent_micro_usd;
+                let before_ceiling = budget.limits().spend_ceiling();
+                if let Ok(next) = budget.bump_spend_ceiling(requested) {
+                    assert!(next.within_limits());
+                    assert_eq!(next.usage().spent_micro_usd, before_spent);
+                    assert_eq!(next.limits().spend_ceiling(), Some(requested));
+                    if let Some(prev) = before_ceiling {
+                        assert!(requested > prev);
+                    }
+                    assert!(matches!(next.fuse_status(), FuseStatus::Armed { .. }));
+                    budget = next;
+                }
+            }
+            2 => {
+                let cp = budget.checkpoint().expect("settled budget checkpoints");
+                let restored = Budget::restore_checkpoint(cp).expect("checkpoint restores");
+                assert_eq!(restored.limits(), budget.limits());
+                assert_eq!(
+                    restored.usage().spent_micro_usd,
+                    budget.usage().spent_micro_usd
+                );
+                assert_eq!(restored.fuse_status(), budget.fuse_status());
+                budget = restored;
+            }
+            _ => {
+                // In-flight requests must refuse checkpointing.
+                let est = tc.draw(gs::integers::<u64>().max_value(4));
+                if let Ok((inflight, _)) = budget.admit_estimated(Some(est)) {
+                    assert_eq!(
+                        inflight.checkpoint(),
+                        Err(CheckpointError::RequestsInFlight)
+                    );
+                    budget = inflight
+                        .finish_estimated(
+                            Reply::Failed {
+                                cost_micro_usd: Some(0),
+                            },
+                            Some(est),
+                        )
+                        .unwrap();
+                }
+            }
+        }
+    }
+}

@@ -564,7 +564,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     private func recodeEnvironment(_ launch: Launch) -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let extraPaths = "\(home)/.local/bin:/opt/homebrew/bin:/usr/local/bin"
+        let extraPaths = RecodeingWalkAwayBridge.expandedSearchPath(home: home)
         if let existing = env["PATH"], !existing.isEmpty {
             env["PATH"] = "\(extraPaths):\(existing)"
         } else {
@@ -776,7 +776,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             else { return }
             Launch.writeModel(provider: provider, model: model)
         default:
-            break
+            RecodeingWalkAwayBridge.handleAction(action, payload: payload, window: window)
         }
     }
 
@@ -944,9 +944,3 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         }
     }
 }
-
-let app = NSApplication.shared
-let delegate = AppDelegate()
-app.delegate = delegate
-app.setActivationPolicy(.regular)
-app.run()

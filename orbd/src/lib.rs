@@ -6,6 +6,7 @@ pub mod crash;
 pub mod db;
 pub mod docker;
 pub mod egress;
+pub mod egress_policy;
 pub mod goals;
 pub mod hooks;
 pub mod host;

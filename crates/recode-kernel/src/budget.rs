@@ -153,6 +153,69 @@ pub enum FinishRefusal {
     EstimateNotHeld,
 }
 
+/// Why [`Budget::bump_spend_ceiling`] refused to raise the hard spend cap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BumpRefusal {
+    /// A spend ceiling must be greater than zero.
+    ZeroCeiling,
+    /// The requested ceiling does not strictly raise the existing ceiling.
+    NotHigher { current: u64, requested: u64 },
+    /// Earlier spend is unknown, so a spend ceiling cannot be safely checked or re-armed.
+    SpendUnknown,
+    /// Committed spend (measured plus in-flight estimates) already meets or exceeds `requested`.
+    BelowCommittedSpend { committed: u64, requested: u64 },
+}
+
+/// Why the kernel spend fuse is tripped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FuseTripReason {
+    /// Measured spend plus in-flight estimates reached or exceeded the hard ceiling.
+    CeilingReached,
+    /// Measured spend became unknown while a hard ceiling is active.
+    SpendUnknown,
+}
+
+/// Live spend-fuse state computed authoritatively by the kernel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FuseStatus {
+    /// No spend ceiling is configured on this budget.
+    Uncapped,
+    /// Hard spend ceiling is active and has headroom for more work.
+    Armed {
+        spent_micro_usd: u64,
+        ceiling_micro_usd: u64,
+        in_flight_estimate_micro_usd: u64,
+        remaining_micro_usd: u64,
+    },
+    /// Hard spend ceiling has tripped; no further requests may be admitted until cap is bumped.
+    Tripped {
+        reason: FuseTripReason,
+        spent_micro_usd: Option<u64>,
+        ceiling_micro_usd: u64,
+        in_flight_estimate_micro_usd: u64,
+    },
+}
+
+/// Why a checkpoint could not be taken or restored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckpointError {
+    /// Requests or worst-case estimates are still in flight; settle them before checkpointing.
+    RequestsInFlight,
+    /// The checkpoint violates budget limits or consistency invariants.
+    InvalidState,
+}
+
+/// Deterministic, settled budget snapshot suitable for persistence across halt/resume.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BudgetCheckpoint {
+    pub limits: Limits,
+    pub completed: u32,
+    pub failed: u32,
+    pub requested_output: u64,
+    pub reserved_micro_usd: u64,
+    pub spent_micro_usd: Option<u64>,
+}
+
 /// What a completed request reported. `None` means the provider did not report that count, or
 /// the cost cannot be known.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -284,6 +347,126 @@ impl Budget {
             Ok(limits) => Ok(Self { limits, ..self }),
             Err(error) => Err(error),
         }
+    }
+
+    /// Monotonically raise the hard spend ceiling to `new_ceiling` micro-dollars while keeping
+    /// every measured spend and request counter intact. Never lowers or clears an active ceiling,
+    /// refuses unknown spend, and requires strictly positive remaining headroom after the bump.
+    pub const fn bump_spend_ceiling(&self, new_ceiling: u64) -> Result<Self, BumpRefusal> {
+        if new_ceiling == 0 {
+            return Err(BumpRefusal::ZeroCeiling);
+        }
+        if let Some(current) = self.limits.spend_ceiling
+            && new_ceiling <= current
+        {
+            return Err(BumpRefusal::NotHigher {
+                current,
+                requested: new_ceiling,
+            });
+        }
+        let Some(spent) = self.spent.known() else {
+            return Err(BumpRefusal::SpendUnknown);
+        };
+        let committed = match spent.checked_add(self.in_flight_estimate) {
+            Some(total) => total,
+            None => {
+                return Err(BumpRefusal::BelowCommittedSpend {
+                    committed: u64::MAX,
+                    requested: new_ceiling,
+                });
+            }
+        };
+        if committed >= new_ceiling {
+            return Err(BumpRefusal::BelowCommittedSpend {
+                committed,
+                requested: new_ceiling,
+            });
+        }
+        let Ok(limits) = self.limits.with_spend_ceiling(Some(new_ceiling)) else {
+            return Err(BumpRefusal::ZeroCeiling);
+        };
+        Ok(Self { limits, ..*self })
+    }
+
+    /// Authoritative live spend-fuse status derived purely from kernel state.
+    pub const fn fuse_status(&self) -> FuseStatus {
+        let Some(ceiling_micro_usd) = self.limits.spend_ceiling else {
+            return FuseStatus::Uncapped;
+        };
+        let Some(spent_micro_usd) = self.spent.known() else {
+            return FuseStatus::Tripped {
+                reason: FuseTripReason::SpendUnknown,
+                spent_micro_usd: None,
+                ceiling_micro_usd,
+                in_flight_estimate_micro_usd: self.in_flight_estimate,
+            };
+        };
+        match spent_micro_usd.checked_add(self.in_flight_estimate) {
+            Some(committed) if committed < ceiling_micro_usd => FuseStatus::Armed {
+                spent_micro_usd,
+                ceiling_micro_usd,
+                in_flight_estimate_micro_usd: self.in_flight_estimate,
+                remaining_micro_usd: ceiling_micro_usd - committed,
+            },
+            _ => FuseStatus::Tripped {
+                reason: FuseTripReason::CeilingReached,
+                spent_micro_usd: Some(spent_micro_usd),
+                ceiling_micro_usd,
+                in_flight_estimate_micro_usd: self.in_flight_estimate,
+            },
+        }
+    }
+
+    /// Produce a deterministic checkpoint once no requests or estimates remain in flight.
+    pub const fn checkpoint(&self) -> Result<BudgetCheckpoint, CheckpointError> {
+        if self.in_flight() != 0 || self.in_flight_estimate != 0 {
+            return Err(CheckpointError::RequestsInFlight);
+        }
+        Ok(BudgetCheckpoint {
+            limits: self.limits,
+            completed: self.completed,
+            failed: self.failed,
+            requested_output: self.requested_output,
+            reserved_micro_usd: self.reserved_micro_usd,
+            spent_micro_usd: self.spent.known(),
+        })
+    }
+
+    /// Re-hydrate a settled [`Budget`] from a persisted [`BudgetCheckpoint`], verifying every
+    /// kernel invariant before returning.
+    pub fn restore_checkpoint(cp: BudgetCheckpoint) -> Result<Self, CheckpointError> {
+        let Some(admitted) = cp.completed.checked_add(cp.failed) else {
+            return Err(CheckpointError::InvalidState);
+        };
+        let spent = match cp.spent_micro_usd {
+            Some(sum) => Total {
+                sum,
+                unknown: false,
+            },
+            None => Total {
+                sum: 0,
+                unknown: true,
+            },
+        };
+        let budget = Self {
+            limits: cp.limits,
+            admitted,
+            completed: cp.completed,
+            failed: cp.failed,
+            requested_output: cp.requested_output,
+            reserved_micro_usd: cp.reserved_micro_usd,
+            input: Total::ZERO,
+            output: Total::ZERO,
+            cache_read: Total::ZERO,
+            cache_write: Total::ZERO,
+            reasoning: Total::ZERO,
+            spent,
+            in_flight_estimate: 0,
+        };
+        if !budget.within_limits() {
+            return Err(CheckpointError::InvalidState);
+        }
+        Ok(budget)
     }
 
     /// Admit one request with no estimate of its cost: the budget after it, and the most output
@@ -540,132 +723,4 @@ const fn reported(total: Total, complete: bool) -> Option<u64> {
 mod tests;
 
 #[cfg(kani)]
-mod proofs {
-    use super::*;
-
-    /// One step of a run.
-    #[derive(kani::Arbitrary)]
-    enum Step {
-        Admit,
-        AdmitEstimated(Option<u64>),
-        Finish(Reply),
-        FinishEstimated(Reply, Option<u64>),
-        Spend(Option<u64>),
-    }
-
-    /// Any valid limits.
-    fn any_limits() -> Limits {
-        let limits = Limits::new(kani::any(), kani::any())
-            .and_then(|limits| limits.with_requested_output(kani::any()))
-            .and_then(|limits| limits.with_reservation(kani::any()))
-            .and_then(|limits| limits.with_spend_ceiling(kani::any()));
-        kani::assume(limits.is_ok());
-        match limits {
-            Ok(limits) => limits,
-            Err(_) => unreachable!("assumed valid"),
-        }
-    }
-
-    /// Any budget within its limits: every budget the steps can reach, and more.
-    fn any_budget() -> Budget {
-        let budget = Budget {
-            limits: any_limits(),
-            admitted: kani::any(),
-            completed: kani::any(),
-            failed: kani::any(),
-            requested_output: kani::any(),
-            reserved_micro_usd: kani::any(),
-            input: kani::any(),
-            output: kani::any(),
-            cache_read: kani::any(),
-            cache_write: kani::any(),
-            reasoning: kani::any(),
-            spent: kani::any(),
-            in_flight_estimate: kani::any(),
-        };
-        kani::assume(budget.within_limits());
-        budget
-    }
-
-    /// What an admission must hold: one more request, between one token and the per-request cap,
-    /// admitted only while the measured spend and the estimates already held are known and below
-    /// the ceiling, and, under a ceiling, only with an estimate that still fits, so what is held
-    /// never passes it; holding its own estimate, or nothing more when it has none.
-    fn check_admission(budget: &Budget, next: &Budget, output: u32, estimate: Option<u64>) {
-        assert!(output >= 1 && output <= budget.limits.output_per_request);
-        assert!(next.admitted == budget.admitted + 1);
-        match estimate {
-            Some(estimate) => {
-                assert!(next.in_flight_estimate == budget.in_flight_estimate + estimate)
-            }
-            None => assert!(next.in_flight_estimate == budget.in_flight_estimate),
-        }
-        if let Some(ceiling) = budget.limits.spend_ceiling {
-            let spent = budget.spent.known();
-            assert!(estimate.is_some());
-            assert!(matches!(spent, Some(spent) if spent < ceiling));
-            assert!(
-                matches!(spent, Some(spent) if (spent as u128) + (budget.in_flight_estimate as u128) < ceiling as u128)
-            );
-            assert!(
-                matches!(spent, Some(spent) if (spent as u128) + (next.in_flight_estimate as u128) <= ceiling as u128)
-            );
-        }
-    }
-
-    /// From any budget within its limits, any step keeps it within its limits, and no step can
-    /// panic or overflow (Kani checks every arithmetic operation). Admissions hold what
-    /// `check_admission` says. A finish never takes back more estimate than is held, and releases
-    /// all of it with the last request in flight. Spend is never forgotten: its sum only grows,
-    /// and once unknown it stays unknown. The limits never change.
-    #[kani::proof]
-    fn every_step_keeps_the_limits() {
-        let budget = any_budget();
-        let next = match kani::any::<Step>() {
-            Step::Admit => match budget.admit() {
-                Ok((next, output)) => {
-                    check_admission(&budget, &next, output, None);
-                    next
-                }
-                Err(_) => return,
-            },
-            Step::AdmitEstimated(estimate) => match budget.admit_estimated(estimate) {
-                Ok((next, output)) => {
-                    check_admission(&budget, &next, output, estimate);
-                    next
-                }
-                Err(_) => return,
-            },
-            Step::Finish(reply) => match budget.finish(reply) {
-                Ok(next) => {
-                    assert!(next.in_flight_estimate == budget.in_flight_estimate);
-                    next
-                }
-                Err(NothingInFlight) => {
-                    assert!(budget.in_flight() == 0 || budget.in_flight_estimate != 0);
-                    return;
-                }
-            },
-            Step::FinishEstimated(reply, estimate) => {
-                match budget.finish_estimated(reply, estimate) {
-                    Ok(next) => {
-                        let released = estimate.unwrap_or(0);
-                        assert!(released <= budget.in_flight_estimate);
-                        assert!(next.in_flight_estimate == budget.in_flight_estimate - released);
-                        next
-                    }
-                    Err(FinishRefusal::NothingInFlight) => {
-                        assert!(budget.in_flight() == 0);
-                        return;
-                    }
-                    Err(FinishRefusal::EstimateNotHeld) => return,
-                }
-            }
-            Step::Spend(cost) => budget.record_spend(cost),
-        };
-        assert!(next.within_limits());
-        assert!(next.limits == budget.limits);
-        assert!(next.spent.sum >= budget.spent.sum);
-        assert!(!budget.spent.unknown || next.spent.unknown);
-    }
-}
+mod proofs;

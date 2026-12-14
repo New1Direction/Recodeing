@@ -41,7 +41,8 @@ case "$BIN_ARCH" in
 esac
 if command -v swiftc >/dev/null 2>&1 &&
   swiftc -O ${SWIFT_TARGET:+-target "$SWIFT_TARGET"} -o "$BUNDLE_DIR/Contents/MacOS/Recodeing" \
-    "$ROOT_DIR/packaging/macos/RecodeingApp.swift" -framework Cocoa -framework WebKit; then
+    "$ROOT_DIR/packaging/macos/RecodeingApp.swift" "$ROOT_DIR/packaging/macos/RecodeingWalkAway.swift" \
+    -framework Cocoa -framework WebKit; then
   NATIVE_WINDOW=1
 else
   echo "Swift compiler not available; building the browser launcher instead." >&2
