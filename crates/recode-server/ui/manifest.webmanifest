@@ -4,8 +4,8 @@
   "description": "In-browser and local AI coding workspace with an instant Linux sandbox",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#111018",
-  "theme_color": "#111018",
+  "background_color": "#0b0c10",
+  "theme_color": "#0b0c10",
   "icons": [
     {
       "src": "./orb.png",

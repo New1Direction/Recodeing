@@ -20,6 +20,8 @@ static PORTAL_OVERLAY_JS: CachedAsset = CachedAsset::new(
     include_bytes!("../ui/portal-overlay.js"),
 );
 static BOTS_CSS: CachedAsset = CachedAsset::new("bots.css", include_bytes!("../ui/bots.css"));
+static MOBILE_CSS: CachedAsset = CachedAsset::new("mobile.css", include_bytes!("../ui/mobile.css"));
+static MOBILE_JS: CachedAsset = CachedAsset::new("mobile.js", include_bytes!("../ui/mobile.js"));
 
 pub(crate) async fn bots_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(&headers, &state, JS, &BOTS_JS)
@@ -55,4 +57,12 @@ pub(crate) async fn portal_overlay_js(
 
 pub(crate) async fn bots_css(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(&headers, &state, "text/css; charset=utf-8", &BOTS_CSS)
+}
+
+pub(crate) async fn mobile_css(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, "text/css; charset=utf-8", &MOBILE_CSS)
+}
+
+pub(crate) async fn mobile_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, JS, &MOBILE_JS)
 }

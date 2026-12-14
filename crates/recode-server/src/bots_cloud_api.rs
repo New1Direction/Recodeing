@@ -33,6 +33,8 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
     Router::new()
         .route("/bots-cloud.js", get(bots_assets::bots_cloud_js))
         .route("/portal-overlay.js", get(bots_assets::portal_overlay_js))
+        .route("/mobile.css", get(bots_assets::mobile_css))
+        .route("/mobile.js", get(bots_assets::mobile_js))
         .route("/portal/{id}", any(portal_proxy::proxy_portal_root))
         .route("/portal/{id}/", any(portal_proxy::proxy_portal_root))
         .route("/portal/{id}/{*rest}", any(portal_proxy::proxy_portal_path))
