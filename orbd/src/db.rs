@@ -77,20 +77,26 @@ pub fn migrate(conn: &Connection) -> Result<()> {
 /// Safe against concurrent first opens by several processes: each migration
 /// takes the write lock (BEGIN IMMEDIATE) and re-reads the version under it.
 pub fn migrate_with(conn: &Connection, migrations: &[(&str, &str)]) -> Result<()> {
+    let mut applied: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if applied >= migrations.len() as i64 {
+        return Ok(());
+    }
     for (i, (name, sql)) in migrations.iter().enumerate() {
-        let applied: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if applied > i as i64 {
             continue;
         }
         conn.execute_batch("BEGIN IMMEDIATE")?;
         let res = (|| -> Result<()> {
-            let applied: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-            if applied > i as i64 {
+            let current: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+            if current > i as i64 {
+                applied = current;
                 return Ok(()); // another process got there first
             }
             conn.execute_batch(sql)
                 .with_context(|| format!("migration {name}"))?;
-            conn.pragma_update(None, "user_version", (i + 1) as i64)?;
+            let next = (i + 1) as i64;
+            conn.pragma_update(None, "user_version", next)?;
+            applied = next;
             Ok(())
         })();
         match res {

@@ -130,6 +130,76 @@ pub(crate) fn create_new_project_file(
     Ok(true)
 }
 
+pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
+    let trimmed = text.trim();
+    let mut out = String::new();
+    for (idx, ch) in trimmed.chars().enumerate() {
+        if idx >= max_chars {
+            out.push('…');
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Match a saved take's `project_root` or `cwd` against a pre-canonicalized target path,
+/// avoiding redundant `fs::canonicalize` syscalls via string fast-path and per-request cache.
+pub(crate) fn project_matches_canonical(
+    project_root: &str,
+    cwd: &str,
+    target: &Path,
+    canon_cache: &mut std::collections::HashMap<String, PathBuf>,
+) -> bool {
+    let target_str = target.to_str();
+    for candidate in [project_root, cwd] {
+        if target_str.is_some_and(|s| s == candidate) {
+            return true;
+        }
+        let resolved = canon_cache.entry(candidate.to_owned()).or_insert_with(|| {
+            let p = PathBuf::from(candidate);
+            std::fs::canonicalize(&p).unwrap_or(p)
+        });
+        if resolved.as_path() == target {
+            return true;
+        }
+    }
+    false
+}
+
+/// Cache `extract_receipt(messages).verified_pass` per `(take_id, updated_ms)` so polling
+/// `GET /api/traces/vault` never deserializes 500 unchanged conversation histories on every tick.
+pub(crate) fn cached_take_verified_pass(
+    store: &recode_store::Store,
+    take: &recode_store::Take,
+) -> bool {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    const MAX_ENTRIES: usize = 2_048;
+    static CACHE: OnceLock<Mutex<HashMap<String, (u64, bool)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some(&(cached_updated, verified)) = guard.get(take.id.as_str())
+        && cached_updated == take.updated_ms
+    {
+        return verified;
+    }
+    let verified = store
+        .messages(&take.id)
+        .map(|msgs| {
+            let raw: Vec<recode_core::Message> = msgs.into_iter().map(|s| s.message).collect();
+            recode_tape::receipt::extract_receipt(&raw).verified_pass
+        })
+        .unwrap_or(false);
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= MAX_ENTRIES && !guard.contains_key(take.id.as_str()) {
+            guard.clear();
+        }
+        guard.insert(take.id.as_str().to_owned(), (take.updated_ms, verified));
+    }
+    verified
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;

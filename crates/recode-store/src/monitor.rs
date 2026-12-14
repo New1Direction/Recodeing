@@ -173,7 +173,24 @@ pub fn monitor_snapshot(path: &Path, limit: usize) -> Result<Option<StoreMonitor
     )?;
 
     let mut agents_stmt = conn.prepare(
-        "SELECT
+        "WITH top_takes AS (
+             SELECT
+                 id, title, project_root, model, state, updated_ms,
+                 input_tokens, output_tokens, known_cost_micro_usd
+             FROM takes
+             ORDER BY (CASE WHEN state IN ('running', 'waiting') THEN 0 ELSE 1 END), updated_ms DESC
+             LIMIT ?1
+         ),
+         call_cache AS (
+             SELECT
+                 take_id,
+                 SUM(cache_read_tokens) AS cache_read_tokens,
+                 SUM(cache_write_tokens) AS cache_write_tokens
+             FROM model_calls
+             WHERE take_id IN (SELECT id FROM top_takes)
+             GROUP BY take_id
+         )
+         SELECT
              t.id,
              t.title,
              t.project_root,
@@ -186,11 +203,11 @@ pub fn monitor_snapshot(path: &Path, limit: usize) -> Result<Option<StoreMonitor
              t.input_tokens,
              t.output_tokens,
              t.known_cost_micro_usd,
-             (SELECT SUM(mc.cache_read_tokens) FROM model_calls mc WHERE mc.take_id = t.id) AS cache_read_tokens,
-             (SELECT SUM(mc.cache_write_tokens) FROM model_calls mc WHERE mc.take_id = t.id) AS cache_write_tokens
-         FROM takes t
-         ORDER BY (CASE WHEN t.state IN ('running', 'waiting') THEN 0 ELSE 1 END), t.updated_ms DESC
-         LIMIT ?1",
+             cc.cache_read_tokens,
+             cc.cache_write_tokens
+         FROM top_takes t
+         LEFT JOIN call_cache cc ON cc.take_id = t.id
+         ORDER BY (CASE WHEN t.state IN ('running', 'waiting') THEN 0 ELSE 1 END), t.updated_ms DESC",
     )?;
     let agents = agents_stmt
         .query_map([row_limit], |r| {

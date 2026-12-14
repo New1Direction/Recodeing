@@ -184,26 +184,33 @@ pub fn list(conn: &Connection, bot_id: &str) -> Result<Vec<Task>> {
 
 /// Tasks of a bot in one of `states`, in the order they were created.
 pub fn list_in(conn: &Connection, bot_id: &str, states: &[TaskState]) -> Result<Vec<Task>> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {COLUMNS} FROM bot_tasks WHERE bot_id = ?1 ORDER BY created_at_ms, rowid"
-    ))?;
-    let rows = stmt.query_map([bot_id], from_row)?;
-    let mut out = Vec::new();
-    for row in rows {
-        let task = finish(row?)?;
-        if states.contains(&task.state) {
-            out.push(task);
-        }
+    if states.is_empty() {
+        return Ok(Vec::new());
     }
-    Ok(out)
+    let placeholders: Vec<String> = (0..states.len()).map(|i| format!("?{}", i + 2)).collect();
+    let sql = format!(
+        "SELECT {COLUMNS} FROM bot_tasks WHERE bot_id = ?1 AND state IN ({}) ORDER BY created_at_ms, rowid",
+        placeholders.join(", ")
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let mut values: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(states.len() + 1);
+    values.push(&bot_id);
+    let state_strs: Vec<&'static str> = states.iter().map(|s| s.as_str()).collect();
+    for s in &state_strs {
+        values.push(s);
+    }
+    let rows = stmt.query_map(rusqlite::params_from_iter(values), from_row)?;
+    rows.map(|row| finish(row?)).collect()
 }
 
 /// Tasks that are not finished.
 pub fn count_open(conn: &Connection, bot_id: &str) -> Result<u32> {
-    Ok(list(conn, bot_id)?
-        .iter()
-        .filter(|task| !task.state.is_terminal())
-        .count() as u32)
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM bot_tasks WHERE bot_id = ?1 AND state NOT IN ('succeeded', 'failed', 'cancelled')",
+        [bot_id],
+        |row| row.get(0),
+    )?;
+    Ok(u32::try_from(count).unwrap_or(u32::MAX))
 }
 
 /// Move a task from `from` to `to`. Fails when the move is not allowed or when the task is no
