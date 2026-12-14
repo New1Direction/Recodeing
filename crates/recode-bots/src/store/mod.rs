@@ -4,11 +4,13 @@
 
 pub mod artifacts;
 pub mod bots;
+pub mod boxes;
 pub mod events;
 pub mod inbox;
 pub mod memory;
 pub mod notifications;
 pub mod ops;
+pub mod portals;
 pub mod releases;
 pub mod runs;
 pub mod tasks;

@@ -4,6 +4,7 @@
 //! host cloud capability probes (`orbd`, `vercel`, allowed remote origins).
 
 use crate::bots_api::{self, blocking, guard, parse, read_allowed};
+use crate::bots_assets;
 use crate::bots_config_api;
 use crate::{Shared, json_response};
 use axum::Router;
@@ -11,18 +12,79 @@ use axum::body::Bytes;
 use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use axum::routing::{get, post};
+use axum::routing::{any, delete, get, post};
 use recode_bots::commands;
-use recode_bots::store::{bots, notifications, releases};
+use recode_bots::store::{bots, boxes, notifications, portals, releases};
 use serde::Deserialize;
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+#[path = "boxes_api.rs"]
+pub(crate) mod boxes_api;
+#[path = "portal_proxy.rs"]
+pub(crate) mod portal_proxy;
+#[path = "puck_api.rs"]
+pub(crate) mod puck_api;
+#[path = "satellites_api.rs"]
+pub(crate) mod satellites_api;
+
 pub(crate) fn routes() -> Router<Arc<Shared>> {
     Router::new()
+        .route("/bots-cloud.js", get(bots_assets::bots_cloud_js))
+        .route("/portal-overlay.js", get(bots_assets::portal_overlay_js))
+        .route("/portal/{id}", any(portal_proxy::proxy_portal_root))
+        .route("/portal/{id}/", any(portal_proxy::proxy_portal_root))
+        .route("/portal/{id}/{*rest}", any(portal_proxy::proxy_portal_path))
+        .route("/box/{slug}", any(portal_proxy::proxy_box_root))
+        .route("/box/{slug}/", any(portal_proxy::proxy_box_root))
+        .route("/box/{slug}/{*rest}", any(portal_proxy::proxy_box_path))
         .route("/api/bots/status", get(bots_api::status))
         .route("/api/bots/cloud/status", get(cloud_status))
+        .route("/api/bots/cloud/home", get(puck_api::cloud_home))
+        .route("/api/bots/cloud/puck", post(puck_api::puck_command))
+        .route("/api/bots/cloud/ports", get(portal_proxy::discover_ports))
+        .route("/api/bots/cloud/boxes", get(boxes_api::list_all_boxes))
+        .route(
+            "/api/bots/cloud/boxes/{slug}",
+            delete(boxes_api::delete_box),
+        )
+        .route(
+            "/api/bots/cloud/boxes/{slug}/start",
+            post(boxes_api::start_box),
+        )
+        .route(
+            "/api/bots/cloud/boxes/{slug}/stop",
+            post(boxes_api::stop_box),
+        )
+        .route(
+            "/api/bots/cloud/boxes/{slug}/restart",
+            post(boxes_api::restart_box),
+        )
+        .route(
+            "/api/bots/cloud/boxes/{slug}/health",
+            post(boxes_api::check_box_health),
+        )
+        .route(
+            "/api/bots/cloud/boxes/{slug}/logs",
+            get(boxes_api::get_box_logs),
+        )
+        .route(
+            "/api/bots/cloud/boxes/{slug}/edit",
+            post(boxes_api::edit_box),
+        )
+        .route(
+            "/api/bots/cloud/satellites",
+            get(satellites_api::list_satellites),
+        )
+        .route(
+            "/api/bots/cloud/satellites/token",
+            post(satellites_api::mint_satellite_token),
+        )
+        .route(
+            "/api/bots/cloud/satellites/{runner}/revoke",
+            post(satellites_api::revoke_satellite),
+        )
         .route("/api/bots", get(bots_api::list).post(bots_api::create))
         .route("/api/bots/inbox", get(bots_api::list_inbox))
         .route("/api/bots/inbox/{item}/answer", post(bots_api::answer))
@@ -93,9 +155,29 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
             post(rollback_release),
         )
         .route("/api/bots/{id}/notifications", get(list_notifications))
+        .route(
+            "/api/bots/{id}/portals",
+            get(portal_proxy::list_portals).post(portal_proxy::create_portal),
+        )
+        .route(
+            "/api/bots/{id}/portals/{portal_id}/stop",
+            post(portal_proxy::stop_portal),
+        )
+        .route(
+            "/api/bots/{id}/portals/{portal_id}",
+            delete(portal_proxy::delete_portal),
+        )
+        .route(
+            "/api/bots/{id}/portal-feedback",
+            post(portal_proxy::submit_portal_feedback),
+        )
+        .route(
+            "/api/bots/{id}/boxes",
+            get(boxes_api::list_bot_boxes).post(boxes_api::create_box),
+        )
 }
 
-fn detect_orbd_home() -> Option<PathBuf> {
+pub(crate) fn detect_orbd_home() -> Option<PathBuf> {
     if let Some(env_home) = std::env::var_os("ORBD_HOME").filter(|v| !v.is_empty()) {
         let p = PathBuf::from(env_home);
         if p.join("host.db").is_file() {
@@ -143,6 +225,8 @@ async fn cloud_status(State(state): State<Arc<Shared>>, headers: HeaderMap) -> R
     blocking(&state, move |conn| {
         let active_releases = releases::count_active(conn)?;
         let pending_notifications = notifications::count_pending(conn)?;
+        let active_portals = portals::count_active(conn)?;
+        let running_boxes = boxes::count_running(conn)?;
         Ok(json!({
             "bots_enabled": true,
             "orbd_available": orbd_bin.is_some(),
@@ -152,6 +236,8 @@ async fn cloud_status(State(state): State<Arc<Shared>>, headers: HeaderMap) -> R
             "allowed_origins": allowed_origins,
             "active_releases": active_releases,
             "pending_notifications": pending_notifications,
+            "active_portals": active_portals,
+            "running_boxes": running_boxes,
         }))
     })
     .await

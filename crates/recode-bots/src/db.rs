@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// `PRAGMA application_id` of a bots database: the ASCII bytes `RBOT`.
 pub const APPLICATION_ID: i32 = 0x5242_4F54;
 /// The schema version this build writes.
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 const MIGRATION_1: &str = r#"
@@ -285,7 +285,45 @@ CREATE TABLE bot_notifications (
 CREATE INDEX bot_notifications_pending ON bot_notifications(state, updated_at_ms);
 "#;
 
-const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_1), (2, MIGRATION_2)];
+const MIGRATION_3: &str = r#"
+CREATE TABLE bot_portals (
+    id            TEXT PRIMARY KEY NOT NULL,
+    bot_id        TEXT NOT NULL REFERENCES bots(id),
+    task_id       TEXT,
+    name          TEXT NOT NULL,
+    target_host   TEXT NOT NULL DEFAULT '127.0.0.1',
+    target_port   INTEGER NOT NULL,
+    state         TEXT NOT NULL CHECK (state IN ('active', 'stopped')),
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);
+CREATE INDEX bot_portals_by_bot ON bot_portals(bot_id, created_at_ms);
+CREATE INDEX bot_portals_active ON bot_portals(state, updated_at_ms);
+
+CREATE TABLE bot_boxes (
+    id                TEXT PRIMARY KEY NOT NULL,
+    slug              TEXT NOT NULL UNIQUE,
+    bot_id            TEXT NOT NULL REFERENCES bots(id),
+    name              TEXT NOT NULL,
+    runtime           TEXT NOT NULL CHECK (runtime IN ('process', 'docker')),
+    workdir           TEXT NOT NULL,
+    command           TEXT NOT NULL,
+    port              INTEGER NOT NULL,
+    health_path       TEXT NOT NULL DEFAULT '/',
+    state             TEXT NOT NULL CHECK (state IN ('starting', 'running', 'stopped', 'failed')),
+    pid               INTEGER,
+    unit_name         TEXT,
+    last_health_ok    INTEGER,
+    last_health_at_ms INTEGER,
+    last_error        TEXT,
+    created_at_ms     INTEGER NOT NULL,
+    updated_at_ms     INTEGER NOT NULL
+);
+CREATE INDEX bot_boxes_by_bot ON bot_boxes(bot_id, created_at_ms);
+CREATE INDEX bot_boxes_state ON bot_boxes(state, updated_at_ms);
+"#;
+
+const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_1), (2, MIGRATION_2), (3, MIGRATION_3)];
 
 /// Milliseconds since the Unix epoch.
 pub fn now_ms() -> i64 {

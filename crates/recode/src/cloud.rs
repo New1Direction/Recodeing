@@ -63,6 +63,37 @@ pub enum Action {
         /// ImOrb host home directory (default: `~/.orbd`).
         #[arg(long)]
         orbd_home: Option<PathBuf>,
+        /// Optional private bind address for `orbd-runnerd.service` (e.g. `100.89.94.117:7700`
+        /// for Mac Mini / remote Tailscale satellites). Auto-detected from `tailscale ip -4` when omitted.
+        #[arg(long)]
+        runnerd_bind: Option<String>,
+    },
+    /// Manage remote Mac/Linux build satellites (`orbd-runner` over Tailscale).
+    Satellite {
+        #[command(subcommand)]
+        op: SatelliteAction,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum SatelliteAction {
+    /// Mint a one-time enrollment token and print the copy-paste Mac Mini setup command.
+    Token {
+        /// Friendly name for the satellite (e.g. `mac-mini`).
+        #[arg(long, default_value = "mac-mini")]
+        name: String,
+        /// Token lifetime in seconds (default: 1800).
+        #[arg(long, default_value_t = 1800)]
+        ttl_secs: i64,
+        /// ImOrb host home directory (default: `~/.orbd`).
+        #[arg(long)]
+        orbd_home: Option<PathBuf>,
+    },
+    /// List enrolled satellites and their live online status / toolchains.
+    List {
+        /// ImOrb host home directory (default: `~/.orbd`).
+        #[arg(long)]
+        orbd_home: Option<PathBuf>,
     },
 }
 
@@ -95,7 +126,9 @@ pub async fn run(action: Action) -> Result<()> {
             port,
             allow_origin,
             orbd_home,
-        } => init_systemd(out, project, port, allow_origin, orbd_home),
+            runnerd_bind,
+        } => init_systemd(out, project, port, allow_origin, orbd_home, runnerd_bind),
+        Action::Satellite { op } => satellite(op),
     }
 }
 
@@ -285,6 +318,7 @@ pub fn render_systemd_units(
     orbd_home: &Path,
     port: u16,
     allow_origin: Option<&str>,
+    runnerd_bind: Option<&str>,
 ) -> Vec<(&'static str, String)> {
     let origin_flag = allow_origin
         .map(str::trim)
@@ -344,11 +378,48 @@ pub fn render_systemd_units(
         orbd_bin.display(),
         orbd_home.display()
     );
-    vec![
+    let mut units = vec![
         ("recode-cloud.service", recode_unit),
         ("orbd-egress.service", egress_unit),
         ("orbd-agentd.service", agentd_unit),
-    ]
+    ];
+    if let Some(bind) = runnerd_bind.map(str::trim).filter(|s| !s.is_empty()) {
+        let runnerd_unit = format!(
+            "[Unit]\n\
+             Description=ImOrb Remote Satellite Control Service (orbd-runnerd)\n\
+             After=network-online.target tailscaled.service\n\n\
+             [Service]\n\
+             Type=simple\n\
+             Environment=ORBD_HOME={}\n\
+             ExecStart={} host --home {} runnerd --bind {bind}\n\
+             Restart=always\n\
+             RestartSec=3\n\n\
+             [Install]\n\
+             WantedBy=default.target\n",
+            orbd_home.display(),
+            orbd_bin.display(),
+            orbd_home.display()
+        );
+        units.push(("orbd-runnerd.service", runnerd_unit));
+    }
+    units
+}
+
+fn detect_tailscale_runnerd_bind() -> Option<String> {
+    let out = std::process::Command::new("tailscale")
+        .args(["ip", "-4"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let ip = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .next()
+        .map(str::trim)
+        .unwrap_or("")
+        .to_owned();
+    (!ip.is_empty()).then(|| format!("{ip}:7700"))
 }
 
 fn init_systemd(
@@ -357,6 +428,7 @@ fn init_systemd(
     port: u16,
     allow_origin: Option<String>,
     orbd_home: Option<PathBuf>,
+    runnerd_bind: Option<String>,
 ) -> Result<()> {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -370,17 +442,21 @@ fn init_systemd(
         .parent()
         .map(|d| d.join("orbd"))
         .unwrap_or_else(|| PathBuf::from("orbd"));
+    let bind = runnerd_bind.or_else(detect_tailscale_runnerd_bind);
 
     std::fs::create_dir_all(&out_dir)
         .with_context(|| format!("cannot create {}", out_dir.display()))?;
-    for (name, body) in render_systemd_units(
+    let units = render_systemd_units(
         &recode_bin,
         &orbd_bin,
         &project_dir,
         &orbd_dir,
         port,
         allow_origin.as_deref(),
-    ) {
+        bind.as_deref(),
+    );
+    let has_runnerd = units.iter().any(|(n, _)| *n == "orbd-runnerd.service");
+    for (name, body) in units {
         let dest = out_dir.join(name);
         std::fs::write(&dest, body).with_context(|| format!("cannot write {}", dest.display()))?;
         println!("Wrote {}", dest.display());
@@ -388,10 +464,83 @@ fn init_systemd(
     println!("\nNext steps on your Linux cloud host:");
     println!("  1. Put provider/deploy/push tokens in ~/.config/recode/cloud.env (chmod 600)");
     println!("  2. systemctl --user daemon-reload");
-    println!("  3. systemctl --user enable --now orbd-egress orbd-agentd recode-cloud");
+    if has_runnerd {
+        println!(
+            "  3. systemctl --user enable --now orbd-egress orbd-agentd orbd-runnerd recode-cloud"
+        );
+    } else {
+        println!("  3. systemctl --user enable --now orbd-egress orbd-agentd recode-cloud");
+    }
     println!("  4. sudo loginctl enable-linger $USER");
     println!("  5. tailscale serve --bg {port}");
     Ok(())
+}
+
+fn satellite(op: SatelliteAction) -> Result<()> {
+    let recode_bin = std::env::current_exe().context("cannot locate recode binary")?;
+    let orbd_bin = recode_bin
+        .parent()
+        .map(|d| d.join("orbd"))
+        .filter(|p| p.is_file())
+        .or_else(|| command_exists("orbd").then(|| PathBuf::from("orbd")))
+        .context("orbd binary not found")?;
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .context("HOME environment variable is not set")?;
+    match op {
+        SatelliteAction::Token {
+            name,
+            ttl_secs,
+            orbd_home,
+        } => {
+            let dir = orbd_home.unwrap_or_else(|| home.join(".orbd"));
+            let out = std::process::Command::new(&orbd_bin)
+                .args([
+                    "host",
+                    "--home",
+                    &dir.display().to_string(),
+                    "runner",
+                    "token",
+                    "--name",
+                    &name,
+                    "--ttl-secs",
+                    &ttl_secs.to_string(),
+                ])
+                .output()
+                .context("failed to run orbd runner token")?;
+            if !out.status.success() {
+                bail!(
+                    "orbd runner token failed: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                );
+            }
+            let token = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            let bind = detect_tailscale_runnerd_bind().unwrap_or_else(|| "127.0.0.1:7700".into());
+            println!("One-time satellite token ({ttl_secs}s): {token}");
+            println!("\nRun on your Mac Mini (connected to Tailscale):");
+            println!(
+                "  bash scripts/mac-satellite.sh --control http://{bind} --name {name} --token {token}"
+            );
+            Ok(())
+        }
+        SatelliteAction::List { orbd_home } => {
+            let dir = orbd_home.unwrap_or_else(|| home.join(".orbd"));
+            let status = std::process::Command::new(&orbd_bin)
+                .args([
+                    "host",
+                    "--home",
+                    &dir.display().to_string(),
+                    "runner",
+                    "list",
+                ])
+                .status()
+                .context("failed to run orbd runner list")?;
+            if !status.success() {
+                bail!("orbd runner list exited with {status}");
+            }
+            Ok(())
+        }
+    }
 }
 
 #[cfg(test)]
@@ -407,8 +556,9 @@ mod tests {
             Path::new("/home/dev/.orbd"),
             7842,
             Some("https://box.tail123.ts.net"),
+            Some("100.89.94.117:7700"),
         );
-        assert_eq!(units.len(), 3);
+        assert_eq!(units.len(), 4);
         assert!(
             units[0]
                 .1
@@ -417,5 +567,6 @@ mod tests {
         assert!(units[0].1.contains("Environment=RECODE_BOTS=1"));
         assert!(units[1].1.contains("egress serve"));
         assert!(units[2].1.contains("agentd"));
+        assert!(units[3].1.contains("runnerd --bind 100.89.94.117:7700"));
     }
 }

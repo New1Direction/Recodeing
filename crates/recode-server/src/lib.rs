@@ -845,7 +845,7 @@ pub(crate) fn host_matches(headers: &HeaderMap, state: &Shared) -> bool {
         .is_some_and(|h| state.cloud_access.host_allowed(&state.host, h))
 }
 
-fn origin_matches(headers: &HeaderMap, state: &Shared) -> bool {
+pub(crate) fn origin_matches(headers: &HeaderMap, state: &Shared) -> bool {
     headers
         .get(header::ORIGIN)
         .and_then(|v| v.to_str().ok())
@@ -853,7 +853,7 @@ fn origin_matches(headers: &HeaderMap, state: &Shared) -> bool {
 }
 
 /// Compare two secrets without stopping at the first different byte.
-fn secret_eq(candidate: &str, secret: &str) -> bool {
+pub(crate) fn secret_eq(candidate: &str, secret: &str) -> bool {
     let (a, b) = (candidate.as_bytes(), secret.as_bytes());
     if a.len() != b.len() {
         return false;

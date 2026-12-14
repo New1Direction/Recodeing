@@ -1,0 +1,229 @@
+"use strict";
+// Injected into authenticated Live Portals (/portal/{id}/*) and Always-On Boxes (/box/{slug}/*).
+// Lets you tap any UI element on your phone or desktop and send structured feedback (selector,
+// element text, path, viewport, voice or typed comment) straight back to the owning Bot thread.
+(() => {
+  if (window.__recodePortalOverlayLoaded) return;
+  window.__recodePortalOverlayLoaded = true;
+
+  const script = document.currentScript || document.querySelector('script[src="/portal-overlay.js"]');
+  if (!script) return;
+  const cfg = {
+    kind: script.dataset.kind || "portal",
+    targetId: script.dataset.targetId || "",
+    botId: script.dataset.botId || "",
+    name: script.dataset.name || "Preview",
+    prefix: script.dataset.prefix || "",
+  };
+  if (!cfg.botId) return;
+
+  const host = document.createElement("div");
+  host.id = "recode-portal-overlay-host";
+  host.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483646;";
+  const shadow = host.attachShadow({ mode: "open" });
+
+  const style = document.createElement("style");
+  style.textContent = [
+    ":host{font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',system-ui,sans-serif}",
+    ".bar{position:fixed;right:14px;bottom:14px;display:flex;gap:8px;align-items:center;pointer-events:auto}",
+    ".pill{border:1px solid rgba(255,255,255,.18);background:rgba(15,18,24,.92);color:#f3f4f6;border-radius:999px;padding:9px 14px;font-size:13px;font-weight:600;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.35);backdrop-filter:blur(10px);text-decoration:none}",
+    ".pill.active{background:#2563eb;border-color:#60a5fa;color:#fff}",
+    ".ring{position:fixed;pointer-events:none;border:2px solid #3b82f6;background:rgba(59,130,246,.14);border-radius:6px;display:none;transition:all 60ms ease}",
+    ".sheet{position:fixed;left:12px;right:12px;bottom:64px;max-width:440px;margin:0 auto;background:rgba(15,18,24,.97);color:#f3f4f6;border:1px solid rgba(255,255,255,.16);border-radius:16px;padding:14px;box-shadow:0 16px 48px rgba(0,0,0,.5);pointer-events:auto;display:none}",
+    ".meta{font-size:12px;color:#93c5fd;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all;margin-bottom:8px}",
+    ".txt{width:100%;box-sizing:border-box;min-height:72px;border-radius:10px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:#fff;padding:10px;font-size:14px;resize:vertical}",
+    ".row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px;align-items:center}",
+    ".status{font-size:12px;color:#86efac;margin-right:auto}",
+    ".status.err{color:#fca5a5}",
+    ".btn{border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);color:#fff;border-radius:10px;padding:8px 12px;font-size:13px;font-weight:600;cursor:pointer}",
+    ".btn.primary{background:#2563eb;border-color:#3b82f6}",
+  ].join("");
+
+  const ring = document.createElement("div");
+  ring.className = "ring";
+  const bar = document.createElement("div");
+  bar.className = "bar";
+  const backLink = document.createElement("a");
+  backLink.className = "pill";
+  backLink.href = "/";
+  backLink.textContent = "Recodeing";
+  const pickBtn = document.createElement("button");
+  pickBtn.type = "button";
+  pickBtn.className = "pill";
+  pickBtn.textContent = "Comment";
+  bar.append(backLink, pickBtn);
+
+  const sheet = document.createElement("div");
+  sheet.className = "sheet";
+  const meta = document.createElement("div");
+  meta.className = "meta";
+  const input = document.createElement("textarea");
+  input.className = "txt";
+  input.placeholder = "Describe what to change on this element...";
+  const row = document.createElement("div");
+  row.className = "row";
+  const statusEl = document.createElement("span");
+  statusEl.className = "status";
+  const voiceBtn = document.createElement("button");
+  voiceBtn.type = "button";
+  voiceBtn.className = "btn";
+  voiceBtn.textContent = "Voice";
+  const cancelBtn = document.createElement("button");
+  cancelBtn.type = "button";
+  cancelBtn.className = "btn";
+  cancelBtn.textContent = "Cancel";
+  const sendBtn = document.createElement("button");
+  sendBtn.type = "button";
+  sendBtn.className = "btn primary";
+  sendBtn.textContent = "Send to Bot";
+  row.append(statusEl, voiceBtn, cancelBtn, sendBtn);
+  sheet.append(meta, input, row);
+  shadow.append(style, ring, sheet, bar);
+
+  let picking = false;
+  let picked = null;
+
+  function cssSelector(el) {
+    if (!el || el.nodeType !== 1) return "";
+    if (el.id) return `#${CSS.escape(el.id)}`;
+    const parts = [];
+    let cur = el;
+    for (let depth = 0; cur && cur.nodeType === 1 && depth < 5; depth += 1) {
+      let seg = cur.tagName.toLowerCase();
+      if (cur.id) {
+        parts.unshift(`#${CSS.escape(cur.id)}`);
+        break;
+      }
+      const cls = Array.from(cur.classList || []).slice(0, 2);
+      if (cls.length) seg += "." + cls.map((c) => CSS.escape(c)).join(".");
+      const parent = cur.parentElement;
+      if (parent) {
+        const same = Array.from(parent.children).filter((n) => n.tagName === cur.tagName);
+        if (same.length > 1) seg += `:nth-of-type(${same.indexOf(cur) + 1})`;
+      }
+      parts.unshift(seg);
+      cur = parent;
+    }
+    return parts.join(" > ");
+  }
+
+  function showRing(el) {
+    if (!el || el === host || host.contains(el)) {
+      ring.style.display = "none";
+      return;
+    }
+    const r = el.getBoundingClientRect();
+    ring.style.display = "block";
+    ring.style.left = `${Math.max(0, r.left)}px`;
+    ring.style.top = `${Math.max(0, r.top)}px`;
+    ring.style.width = `${Math.max(4, r.width)}px`;
+    ring.style.height = `${Math.max(4, r.height)}px`;
+  }
+
+  function setPicking(on) {
+    picking = on;
+    pickBtn.classList.toggle("active", on);
+    pickBtn.textContent = on ? "Tap any element..." : "Comment";
+    if (!on) ring.style.display = "none";
+  }
+
+  function openSheet(el) {
+    const tag = (el.tagName || "element").toLowerCase();
+    const sel = cssSelector(el);
+    const snippet = String(el.innerText || el.getAttribute("aria-label") || el.getAttribute("placeholder") || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 100);
+    picked = { tag, selector: sel, text: snippet };
+    meta.textContent = `<${tag}> ${sel}${snippet ? ` · "${snippet}"` : ""}`;
+    statusEl.textContent = "";
+    statusEl.className = "status";
+    sheet.style.display = "block";
+    input.focus();
+  }
+
+  pickBtn.addEventListener("click", () => {
+    sheet.style.display = "none";
+    setPicking(!picking);
+  });
+
+  cancelBtn.addEventListener("click", () => {
+    sheet.style.display = "none";
+    setPicking(false);
+  });
+
+  document.addEventListener("pointermove", (ev) => {
+    if (!picking) return;
+    showRing(ev.target);
+  }, true);
+
+  document.addEventListener("click", (ev) => {
+    if (!picking) return;
+    if (ev.target === host || host.contains(ev.target)) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    setPicking(false);
+    showRing(ev.target);
+    openSheet(ev.target);
+  }, true);
+
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRec) {
+    voiceBtn.style.display = "none";
+  } else {
+    voiceBtn.addEventListener("click", () => {
+      const rec = new SpeechRec();
+      rec.lang = navigator.language || "en-US";
+      rec.interimResults = false;
+      voiceBtn.textContent = "Listening...";
+      rec.onresult = (e) => {
+        const heard = e.results?.[0]?.[0]?.transcript || "";
+        if (heard) input.value = (input.value ? `${input.value} ` : "") + heard;
+      };
+      rec.onend = () => { voiceBtn.textContent = "Voice"; };
+      rec.onerror = () => { voiceBtn.textContent = "Voice"; };
+      try { rec.start(); } catch { voiceBtn.textContent = "Voice"; }
+    });
+  }
+
+  sendBtn.addEventListener("click", async () => {
+    const comment = input.value.trim();
+    if (!comment || !picked) return;
+    sendBtn.disabled = true;
+    statusEl.textContent = "Sending...";
+    statusEl.className = "status";
+    try {
+      const res = await fetch(`/api/bots/${encodeURIComponent(cfg.botId)}/portal-feedback`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: cfg.kind,
+          target_id: cfg.targetId,
+          name: cfg.name,
+          path: location.pathname + location.search,
+          viewport: `${window.innerWidth}x${window.innerHeight}`,
+          selector: picked.selector,
+          tag: picked.tag,
+          text: picked.text,
+          comment,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      input.value = "";
+      statusEl.textContent = "Sent to Bot!";
+      setTimeout(() => {
+        sheet.style.display = "none";
+        ring.style.display = "none";
+      }, 900);
+    } catch (err) {
+      statusEl.textContent = err.message || "Failed to send";
+      statusEl.className = "status err";
+    } finally {
+      sendBtn.disabled = false;
+    }
+  });
+
+  (document.body || document.documentElement).append(host);
+})();

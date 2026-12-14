@@ -7,6 +7,7 @@
 pub mod actions;
 pub mod agent;
 pub mod backend;
+pub mod boxes;
 pub mod cloud_model;
 pub mod commands;
 pub mod controller;
