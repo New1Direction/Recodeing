@@ -2,9 +2,9 @@
 //! lockbox), the ChatGPT plan sign-in's place in the list, custom model IDs, and the lead and
 //! sub-agent model choice.
 //!
-//! Providers are listed in a fixed order: `anthropic`, `chatgpt`, `openai`, `openrouter`,
-//! `gemini`, `local`. `chatgpt` (a ChatGPT plan, connected by signing in) and `openai` (an API
-//! key) are separate providers. One never stands in for the other.
+//! Providers are listed in a fixed order: `anthropic`, `chatgpt`, `openai`, `deepseek`,
+//! `openrouter`, `gemini`, `local`. `chatgpt` (a ChatGPT plan, connected by signing in) and
+//! `openai` (an API key) are separate providers. One never stands in for the other.
 //!
 //! # Limits
 //!
@@ -94,6 +94,7 @@ pub(crate) fn valid_provider(raw: &str) -> Option<&'static str> {
         "claude-agent" => Some("claude-agent"),
         "chatgpt" => Some("chatgpt"),
         "openai" => Some("openai"),
+        "deepseek" => Some("deepseek"),
         "openrouter" => Some("openrouter"),
         "gemini" => Some("gemini"),
         "gemini-agent" | "gemini_agent" | "gemini-plan" => Some("gemini-agent"),
@@ -136,31 +137,9 @@ fn default_connection_kind(provider: &str) -> &'static str {
     }
 }
 
-fn built_in_catalog() -> Vec<(&'static str, &'static str, &'static str)> {
-    vec![
-        ("anthropic", "claude-opus-5-5", "Claude Opus 5.5"),
-        ("anthropic", "claude-sonnet-5-5", "Claude Sonnet 5.5"),
-        ("anthropic", "claude-haiku-5-5", "Claude Haiku 5.5"),
-        ("openai", "gpt-5", "GPT-5"),
-        ("openai", "gpt-5-mini", "GPT-5 Mini"),
-        ("openai", "o3", "OpenAI o3"),
-        (
-            "openrouter",
-            "anthropic/claude-sonnet-4",
-            "Claude Sonnet 4 (OpenRouter)",
-        ),
-        ("openrouter", "openai/gpt-5", "GPT-5 (OpenRouter)"),
-        (
-            "openrouter",
-            "deepseek/deepseek-r1",
-            "DeepSeek R1 (OpenRouter)",
-        ),
-        ("gemini", "gemini-4-neon", "Gemini 4 Neon"),
-        ("gemini", "gemini-4-hydrogen", "Gemini 4 Hydrogen"),
-        ("gemini", "gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"),
-        ("local", "qwen2.5-coder:14b", "Local Qwen 2.5 Coder 14B"),
-    ]
-}
+#[path = "providers_catalog.rs"]
+mod catalog;
+use catalog::built_in_catalog;
 
 struct RosterSnapshot {
     providers: Vec<ProviderStatusView>,
@@ -179,6 +158,7 @@ fn build_roster_sync(project: &std::path::Path, dirs: Option<&Dirs>) -> RosterSn
     // A key first; a token from the environment (or one stored by an older version) second.
     let anthropic = key("ANTHROPIC_API_KEY").or_else(|| key("ANTHROPIC_AUTH_TOKEN"));
     let openai = key("OPENAI_API_KEY");
+    let deepseek = key("DEEPSEEK_API_KEY");
     let openrouter = key("OPENROUTER_API_KEY");
     let gemini = key("GEMINI_API_KEY").or_else(|| key("GOOGLE_API_KEY"));
     let local_key = key("LOCAL_API_KEY");
@@ -260,6 +240,7 @@ fn build_roster_sync(project: &std::path::Path, dirs: Option<&Dirs>) -> RosterSn
             base_url: None,
         },
         with_key("openai", "OpenAI API", openai),
+        with_key("deepseek", "DeepSeek", deepseek),
         with_key("openrouter", "OpenRouter", openrouter),
         with_key("gemini", "Gemini", gemini),
         ProviderStatusView {
@@ -752,6 +733,7 @@ pub(crate) async fn connect_provider(
         let key_names: &[&str] = match provider {
             "anthropic" => &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
             "openai" => &["OPENAI_API_KEY"],
+            "deepseek" => &["DEEPSEEK_API_KEY"],
             "openrouter" => &["OPENROUTER_API_KEY"],
             "gemini" => &["GEMINI_API_KEY", "GOOGLE_API_KEY"],
             "local" => &["LOCAL_API_KEY"],

@@ -28,7 +28,7 @@
     gemini: "Gemini",
     "gemini-agent": "Gemini plan",
     openai: "OpenAI",
-    chatgpt: "ChatGPT",
+    chatgpt: "ChatGPT", deepseek: "DeepSeek",
     openrouter: "OpenRouter",
     local: "Local",
   };

@@ -410,9 +410,9 @@ pub(crate) fn thread_permission_args(gate_mode: &str, booth: &str) -> [&'static 
 }
 
 fn has_live_api_key() -> bool {
-    ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"]
+    recode_ext::secrets::ALLOWED_SECRET_KEYS
         .iter()
-        .any(|k| std::env::var(k).is_ok_and(|v| !v.trim().is_empty()))
+        .any(|k| *k != "LOCAL_API_KEY" && std::env::var(k).is_ok_and(|v| !v.trim().is_empty()))
 }
 
 fn update_thread_record(

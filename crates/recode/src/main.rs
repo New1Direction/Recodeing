@@ -46,6 +46,7 @@ mod patch_review;
 mod permissions;
 mod press;
 mod project_files;
+mod setup_cli;
 mod skill_inventory;
 mod skill_review;
 mod update_check;
@@ -114,6 +115,7 @@ fn provider_arg_name(provider: ProviderArg) -> &'static str {
         ProviderArg::Openai => "openai",
         ProviderArg::Gemini => "gemini",
         ProviderArg::GeminiAgent => "gemini-agent",
+        ProviderArg::Deepseek => "deepseek",
         ProviderArg::Openrouter => "openrouter",
         ProviderArg::Local => "local",
     }
@@ -691,6 +693,7 @@ enum ProviderArg {
     /// A Google / Gemini plan via the local `gemini` CLI harness. Never an API key.
     #[value(name = "gemini-agent")]
     GeminiAgent,
+    Deepseek,
     Local,
     Openrouter,
 }
@@ -709,6 +712,7 @@ impl ProviderArg {
             Self::Openai => Choice::Openai,
             Self::Gemini => Choice::Gemini,
             Self::GeminiAgent => Choice::GeminiAgent,
+            Self::Deepseek => Choice::Deepseek,
             Self::Local => Choice::Local,
             Self::Openrouter => Choice::Openrouter,
         }
@@ -724,6 +728,7 @@ impl From<Choice> for ProviderArg {
             Choice::Openai => Self::Openai,
             Choice::Gemini => Self::Gemini,
             Choice::GeminiAgent => Self::GeminiAgent,
+            Choice::Deepseek => Self::Deepseek,
             Choice::Local => Self::Local,
             Choice::Openrouter => Self::Openrouter,
         }
@@ -752,6 +757,7 @@ fn resolve_model(model: Option<String>, provider: ProviderArg, mock: bool) -> Re
             ProviderArg::Anthropic => "claude-sonnet-5-5".into(),
             ProviderArg::Openai => "gpt-6-sol".into(),
             ProviderArg::Gemini => "gemini-4-hydrogen".into(),
+            ProviderArg::Deepseek => "deepseek-flash".into(),
             ProviderArg::Local
             | ProviderArg::Openrouter
             | ProviderArg::Chatgpt
@@ -1171,8 +1177,14 @@ async fn run_cli() -> Result<()> {
                         push_model("gemini", "gemini-4-hydrogen");
                         push_model("gemini", "gemini-3.5-flash-lite");
                     }
+                    if resolve_credential("DEEPSEEK_API_KEY").is_some() {
+                        push_model("deepseek", "deepseek-flash");
+                        push_model("deepseek", "deepseek-chat");
+                        push_model("deepseek", "deepseek-reasoner");
+                    }
                     if resolve_credential("OPENROUTER_API_KEY").is_some() {
                         push_model("openrouter", "anthropic/claude-sonnet-4");
+                        push_model("openrouter", "deepseek/deepseek-v4.1-flash-1214");
                     }
                     if let Some(loaded) = &loaded_dash_settings {
                         for entry in &loaded.ui.custom_models {
@@ -3744,6 +3756,17 @@ fn print_local_readiness(args: &Args) {
                     println!("Local chat endpoint: invalid RECODE_LOCAL_CHAT_URL.");
                 }
             }
+            ProviderArg::Deepseek => {
+                println!("Provider: DeepSeek (https://api.deepseek.com/v1)");
+                println!(
+                    "DEEPSEEK_API_KEY: {}.",
+                    if env_has_value("DEEPSEEK_API_KEY") {
+                        "configured (value not shown)"
+                    } else {
+                        "missing; set it to use DeepSeek"
+                    }
+                );
+            }
             ProviderArg::Openrouter => {
                 println!("Provider: OpenRouter");
                 if env_has_value("OPENROUTER_API_KEY") {
@@ -3774,6 +3797,9 @@ fn print_local_readiness(args: &Args) {
             ProviderArg::GeminiAgent => {
                 println!("Model: repository default gemini-4-neon; availability was not verified.")
             }
+            ProviderArg::Deepseek => println!(
+                "Model: repository default deepseek-flash (DeepSeek-V4.1-Flash-1214); availability was not verified."
+            ),
             ProviderArg::Local
             | ProviderArg::Openrouter
             | ProviderArg::Chatgpt
@@ -3927,6 +3953,7 @@ fn format_setup_report(
         ),
         ("OpenAI", &["OPENAI_API_KEY"][..]),
         ("Google Gemini", &["GEMINI_API_KEY", "GOOGLE_API_KEY"][..]),
+        ("DeepSeek", &["DEEPSEEK_API_KEY"][..]),
         ("OpenRouter", &["OPENROUTER_API_KEY"][..]),
     ];
     let mut lines = Vec::new();
@@ -3997,32 +4024,6 @@ fn format_setup_report(
     lines.join("\n")
 }
 
-async fn prompt_and_store_secret(dirs: &Dirs, key_name: &str) -> Result<bool> {
-    let prompt = format!("Paste {key_name} (hidden, press Enter to skip): ");
-    let secret = match hidden_input::read_hidden_line(&prompt, key_name).await? {
-        hidden_input::HiddenLine::Entered(line) => line,
-        hidden_input::HiddenLine::Interrupted => {
-            println!();
-            std::process::exit(130);
-        }
-    };
-    if !secret.ends_with('\n') {
-        println!();
-    }
-    let trimmed = secret.trim();
-    if trimmed.is_empty() {
-        println!("Skipped {key_name} (empty input).");
-        return Ok(false);
-    }
-    recode_ext::secrets::set(dirs, key_name, Some(trimmed)).map_err(anyhow::Error::msg)?;
-    println!(
-        "Saved {key_name} ({} characters) to {}.",
-        trimmed.chars().count(),
-        dirs.secrets_file().display()
-    );
-    Ok(true)
-}
-
 async fn run_setup(check: bool) -> Result<()> {
     let dirs = Dirs::from_env().ok();
     let (ollama, lmstudio) = tokio::join!(
@@ -4042,54 +4043,7 @@ async fn run_setup(check: bool) -> Result<()> {
         println!("\nCould not resolve user config directory; set environment variables directly.");
         return Ok(());
     };
-    println!();
-    println!(
-        "Save API key(s) to your 0600 lockbox ({}):",
-        dirs.secrets_file().display()
-    );
-    println!("  1) Anthropic (ANTHROPIC_API_KEY)");
-    println!("  2) OpenAI (OPENAI_API_KEY)");
-    println!("  3) Google Gemini (GEMINI_API_KEY)");
-    println!("  4) OpenRouter (OPENROUTER_API_KEY)");
-    println!("  5) SOTA Dual-Model Setup: Claude + Google Gemini (Opus 5.5 + Gemini 4 Neon)");
-    println!(
-        "  (Subscriptions: connect Claude plan (`claude auth login`), Gemini plan (`gemini`), or ChatGPT plan in `recode open` -> Models)"
-    );
-    print!("Select 1-5 to save keys (or press Enter to finish): ");
-    io::stdout().flush()?;
-
-    let mut choice = String::new();
-    io::stdin().lock().read_line(&mut choice)?;
-    if choice.trim() == "5" {
-        let saved_claude = prompt_and_store_secret(&dirs, "ANTHROPIC_API_KEY").await?;
-        let saved_gemini = prompt_and_store_secret(&dirs, "GEMINI_API_KEY").await?;
-        if saved_claude || saved_gemini {
-            println!(
-                "Next: run `recode --pair opus+neon` (terminal) or `recode open --pair opus+neon` (desktop app)."
-            );
-        }
-        return Ok(());
-    }
-    let key_name = match choice.trim() {
-        "1" => "ANTHROPIC_API_KEY",
-        "2" => "OPENAI_API_KEY",
-        "3" => "GEMINI_API_KEY",
-        "4" => "OPENROUTER_API_KEY",
-        _ => return Ok(()),
-    };
-
-    if !prompt_and_store_secret(&dirs, key_name).await? {
-        return Ok(());
-    }
-    let next_hint = match key_name {
-        "ANTHROPIC_API_KEY" => "Next: run `recode` (terminal) or `recode open` (desktop app).",
-        "OPENAI_API_KEY" => "Next: run `recode --provider openai` in your project.",
-        "GEMINI_API_KEY" => "Next: run `recode --provider gemini` in your project.",
-        "OPENROUTER_API_KEY" => "Next: run `recode --provider openrouter --model <model-id>`.",
-        _ => "Next: run `recode` in your project.",
-    };
-    println!("{next_hint}");
-    Ok(())
+    setup_cli::run_interactive_key_setup(&dirs).await
 }
 
 const INSTALLER_URL: &str =

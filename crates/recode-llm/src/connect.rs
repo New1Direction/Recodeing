@@ -40,19 +40,21 @@ pub enum Choice {
     Gemini,
     /// A Google plan through the local `gemini` CLI. Never an API key.
     GeminiAgent,
+    Deepseek,
     Openrouter,
     Local,
 }
 
 impl Choice {
     /// Every choice, in the order settings and menus list them.
-    pub const ALL: [Choice; 8] = [
+    pub const ALL: [Choice; 9] = [
         Choice::Anthropic,
         Choice::ClaudeAgent,
         Choice::Chatgpt,
         Choice::Openai,
         Choice::Gemini,
         Choice::GeminiAgent,
+        Choice::Deepseek,
         Choice::Openrouter,
         Choice::Local,
     ];
@@ -67,6 +69,7 @@ impl Choice {
             "openai" => Some(Self::Openai),
             "gemini" | "google" => Some(Self::Gemini),
             "gemini-agent" | "gemini_agent" | "gemini-plan" => Some(Self::GeminiAgent),
+            "deepseek" => Some(Self::Deepseek),
             "openrouter" => Some(Self::Openrouter),
             "local" => Some(Self::Local),
             _ => None,
@@ -82,6 +85,7 @@ impl Choice {
             Self::Openai => "openai",
             Self::Gemini => "gemini",
             Self::GeminiAgent => "gemini-agent",
+            Self::Deepseek => "deepseek",
             Self::Openrouter => "openrouter",
             Self::Local => "local",
         }
@@ -151,6 +155,10 @@ pub fn connect(choice: Choice, settings: &Settings, lookups: &Lookups<'_>) -> Bu
         }
         Choice::Openrouter => {
             let spec = openrouter_spec(settings, lookups)?;
+            Ok(Arc::new(OpenAiChatProvider::new(spec, &http)?))
+        }
+        Choice::Deepseek => {
+            let spec = deepseek_spec(settings, lookups)?;
             Ok(Arc::new(OpenAiChatProvider::new(spec, &http)?))
         }
     }
@@ -288,6 +296,28 @@ fn openrouter_spec(
     }
     let spec = ConnectionSpec::new("openrouter", ConnectionKind::OpenaiChat, base_url)
         .with_key("OPENROUTER_API_KEY", key.as_deref());
+    apply_connection_headers(spec, conn, lookups)
+}
+
+fn deepseek_spec(
+    settings: &Settings,
+    lookups: &Lookups<'_>,
+) -> Result<ConnectionSpec, ConnectError> {
+    let conn = settings.routing.connections.get("deepseek");
+    let base_url = base_url(
+        Some("DEEPSEEK_BASE_URL"),
+        conn,
+        crate::routing::DEEPSEEK_BASE_URL,
+    );
+    let key = (lookups.credential)("DEEPSEEK_API_KEY");
+    let spec = ConnectionSpec::new("deepseek", ConnectionKind::OpenaiChat, base_url)
+        .with_key("DEEPSEEK_API_KEY", key.as_deref());
+    let (spec, conn_key) = with_connection_key(spec, conn, lookups);
+    if key.is_none() && !conn_key {
+        return Err(ConnectError::NoCredentials(
+            "set DEEPSEEK_API_KEY (or connect DeepSeek in Dashboard -> Models)".into(),
+        ));
+    }
     apply_connection_headers(spec, conn, lookups)
 }
 
@@ -526,6 +556,7 @@ mod tests {
             (Choice::Anthropic, "ANTHROPIC_API_KEY"),
             (Choice::Openai, "OPENAI_API_KEY"),
             (Choice::Gemini, "GEMINI_API_KEY"),
+            (Choice::Deepseek, "DEEPSEEK_API_KEY"),
             (Choice::Openrouter, "OPENROUTER_API_KEY"),
         ] {
             let error = connect(choice, &Settings::default(), &lookups(&none))
@@ -559,6 +590,15 @@ mod tests {
             "the declared price travels with the spec"
         );
         assert!(connect(Choice::Openrouter, &settings, &lookups(&key)).is_ok());
+
+        let ds_key = |name: &str| (name == "DEEPSEEK_API_KEY").then(|| "sk-ds-test".to_owned());
+        let provider = connect(Choice::Deepseek, &Settings::default(), &lookups(&ds_key))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(provider.connection(), "deepseek");
+        let flash_caps = provider.caps("deepseek-flash");
+        assert_eq!(flash_caps.context_window, Some(1_048_576));
+        assert!(flash_caps.tools);
+        assert!(flash_caps.price.is_some());
     }
 
     #[test]

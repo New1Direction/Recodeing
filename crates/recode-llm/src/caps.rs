@@ -40,6 +40,8 @@ pub enum Vendor {
     Google,
     /// Grok models.
     Xai,
+    /// DeepSeek models.
+    DeepSeek,
 }
 
 /// What a model produces.
@@ -56,17 +58,11 @@ pub enum ModelKind {
 pub struct ModelInfo {
     /// The provider's model id.
     pub id: &'static str,
-    /// Who makes it.
     pub vendor: Vendor,
-    /// Chat or image generation.
     pub kind: ModelKind,
-    /// Tokens the model can read and write in one request, when known.
     pub context_window: Option<u64>,
-    /// Most tokens one reply can hold, when known.
     pub max_output_tokens: Option<u32>,
-    /// Whether it reads images.
     pub vision: bool,
-    /// Whether it can call tools.
     pub tools: bool,
     /// Efforts the model accepts, lowest first. Empty when it has none or the research did not
     /// list them.
@@ -543,7 +539,10 @@ pub const MODELS: &[ModelInfo] = &[
 
 /// The table row for `model`, matched on the exact id.
 pub fn lookup(model: &str) -> Option<&'static ModelInfo> {
-    MODELS.iter().find(|info| info.id == model)
+    MODELS
+        .iter()
+        .find(|info| info.id == model)
+        .or_else(|| crate::caps_deepseek::lookup(model))
 }
 
 /// The table row for `model` when it belongs to `vendor`.

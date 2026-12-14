@@ -31,6 +31,7 @@
 
 pub mod anthropic;
 pub mod caps;
+mod caps_deepseek;
 pub mod chatgpt;
 pub mod claude_agent;
 pub mod conn;
@@ -45,6 +46,7 @@ mod openai_chat_impl;
 pub mod openai_responses;
 mod openai_responses_impl;
 pub mod routing;
+mod routing_tables;
 mod sent_history;
 pub mod sse;
 pub mod worst_case;

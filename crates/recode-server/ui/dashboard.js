@@ -2441,7 +2441,7 @@ const PROVIDER_NAMES = {
   anthropic: "Claude",
   "claude-agent": "Claude plan",
   chatgpt: "ChatGPT plan",
-  openai: "OpenAI API",
+  openai: "OpenAI API", deepseek: "DeepSeek",
   openrouter: "OpenRouter",
   gemini: "Gemini",
   "gemini-agent": "Gemini plan",
@@ -4826,7 +4826,7 @@ async function applyOrchestratorModels() {
   const subRaw = ui["orch-sub-select"]?.value || "";
   const [provider, model] = leadRaw.includes("::") ? leadRaw.split("::") : ["", ""];
   const [subagent_provider, subagent_model] = subRaw.includes("::") ? subRaw.split("::") : ["", ""];
-  const validProviders = new Set(["anthropic", "claude-agent", "chatgpt", "openai", "openrouter", "gemini", "gemini-agent", "local"]);
+  const validProviders = new Set(["anthropic", "claude-agent", "chatgpt", "openai", "deepseek", "openrouter", "gemini", "gemini-agent", "local"]);
   const body = {};
   if (validProviders.has(provider) && model) {
     body.provider = provider;
