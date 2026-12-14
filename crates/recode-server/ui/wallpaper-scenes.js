@@ -343,14 +343,18 @@
       warmed: false,
     };
 
+    let canvasBox = null, sizeDirty = true, lastQuality = state.quality;
+    function markSizeDirty() { sizeDirty = true; }
     function fit() {
+      if (!sizeDirty && canvasBox && state.quality === lastQuality) return;
+      sizeDirty = false;
+      lastQuality = state.quality;
       const box = canvas.getBoundingClientRect();
+      canvasBox = box;
       const cssWidth = Math.max(2, box.width || canvas.clientWidth || 2);
       const cssHeight = Math.max(2, box.height || canvas.clientHeight || 2);
-      let width;
-      let height;
+      let width, height;
       if (scene.fixedHeight) {
-        // Pixel-art scenes draw on a fixed grid and are scaled up crisply.
         height = scene.fixedHeight;
         width = Math.max(2, Math.round((height * cssWidth) / cssHeight));
       } else {
@@ -358,10 +362,7 @@
         width = Math.max(2, Math.round(cssWidth * ratio));
         height = Math.max(2, Math.round(cssHeight * ratio));
       }
-      if (canvas.width !== width || canvas.height !== height) {
-        canvas.width = width;
-        canvas.height = height;
-      }
+      if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
     }
 
     function buildFrame(dt, still) {
@@ -403,14 +404,16 @@
       state.frames += 1;
     }
 
-    /** Simulations need some history before they look like anything. */
+    /** Simulations need some history before they look like anything (time-budgeted to <=16ms). */
     function warmUp() {
       if (state.warmed) return;
       state.warmed = true;
-      const frames = scene.warmup || 0;
+      const frames = Math.min(scene.warmup || 0, 24);
+      const t0 = typeof performance !== "undefined" ? performance.now() : 0;
       for (let index = 0; index < frames; index++) {
         advance(1 / 30);
         drawOnce(1 / 30, true);
+        if (index >= 2 && typeof performance !== "undefined" && performance.now() - t0 > 16) break;
       }
     }
 
@@ -467,7 +470,7 @@
     }
 
     function onPointer(event) {
-      const box = canvas.getBoundingClientRect();
+      const box = canvasBox || (canvasBox = canvas.getBoundingClientRect());
       if (!box.width || !box.height) return;
       state.pointer.tx = clamp((event.clientX - box.left) / box.width, 0, 1);
       state.pointer.ty = clamp(1 - (event.clientY - box.top) / box.height, 0, 1);
@@ -476,6 +479,7 @@
 
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     window.addEventListener("pointermove", onPointer, { passive: true });
+    window.addEventListener("resize", markSizeDirty, { passive: true });
     document.addEventListener("visibilitychange", sync);
     motionQuery.addEventListener("change", sync);
     sync();
@@ -502,6 +506,7 @@
         state.disposed = true;
         if (state.raf) cancelAnimationFrame(state.raf);
         window.removeEventListener("pointermove", onPointer);
+        window.removeEventListener("resize", markSizeDirty);
         document.removeEventListener("visibilitychange", sync);
         motionQuery.removeEventListener("change", sync);
         surface.dispose(true);
@@ -4077,23 +4082,18 @@
       for (const target of targets) { gl.deleteTexture(target.texture); gl.deleteFramebuffer(target.framebuffer); }
     }
 
+    const locCache = new Map();
+    const loc = (p, n) => { let m = locCache.get(p); if (!m) locCache.set(p, (m = new Map())); if (!m.has(n)) m.set(n, gl.getUniformLocation(p, n)); return m.get(n); };
     function use(program, frame) {
       gl.useProgram(program);
-      const at = (name) => gl.getUniformLocation(program, name);
+      const at = (name) => loc(program, name);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, agents[0].texture); gl.uniform1i(at("u_agents"), 0);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, trails[0].texture); gl.uniform1i(at("u_trail"), 1);
-      gl.uniform2f(at("u_res"), canvas.width, canvas.height);
-      gl.uniform2f(at("u_tpx"), 1 / trailWidth, 1 / trailHeight);
-      gl.uniform2f(at("u_mouse"), frame.pointer.x, frame.pointer.y);
-      gl.uniform1f(at("u_food"), frame.pointer.active);
-      gl.uniform1f(at("u_time"), frame.time);
-      gl.uniform1f(at("u_act"), frame.activity);
-      gl.uniform1f(at("u_pulse"), frame.pulse);
-      gl.uniform1f(at("u_frame"), frameCount % 4096);
-      gl.uniform1f(at("u_seed"), frame.seed);
-      gl.uniform3fv(at("u_bg"), frame.colors.bg);
-      gl.uniform3fv(at("u_a"), frame.colors.a);
-      gl.uniform3fv(at("u_b"), frame.colors.b);
+      gl.uniform2f(at("u_res"), canvas.width, canvas.height); gl.uniform2f(at("u_tpx"), 1 / trailWidth, 1 / trailHeight);
+      gl.uniform2f(at("u_mouse"), frame.pointer.x, frame.pointer.y); gl.uniform1f(at("u_food"), frame.pointer.active);
+      gl.uniform1f(at("u_time"), frame.time); gl.uniform1f(at("u_act"), frame.activity);
+      gl.uniform1f(at("u_pulse"), frame.pulse); gl.uniform1f(at("u_frame"), frameCount % 4096); gl.uniform1f(at("u_seed"), frame.seed);
+      gl.uniform3fv(at("u_bg"), frame.colors.bg); gl.uniform3fv(at("u_a"), frame.colors.a); gl.uniform3fv(at("u_b"), frame.colors.b);
     }
 
     return {

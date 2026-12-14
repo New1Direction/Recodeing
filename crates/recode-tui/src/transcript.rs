@@ -6,12 +6,15 @@ use crate::chrome::welcome_header;
 use crate::markdown::markdown_lines;
 use crate::palette::Palette;
 use crate::sanitize::sanitize_terminal_text;
-use crate::state::{AppState, DiffView, EntryKind, ToolStatus};
+use crate::state::{AppState, DiffView, EntryKind, ToolStatus, TranscriptEntry};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState};
+use std::cell::RefCell;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -28,6 +31,7 @@ const OUTPUT_MARK: &str = "  ⎿ ";
 const OUTPUT_CONTINUATION: &str = "    ";
 
 /// Every row of the conversation, before wrapping.
+#[cfg(test)]
 pub(crate) fn transcript_lines(state: &AppState, p: &Palette) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     let mut previous: Option<&EntryKind> = None;
@@ -332,6 +336,187 @@ fn spans_of(row: &[Cell], spans: &[(String, Style)]) -> Vec<Span<'static>> {
     out
 }
 
+struct CachedEntryRows {
+    fingerprint: u64,
+    rows: Vec<Line<'static>>,
+}
+
+#[derive(Default)]
+struct TranscriptWrapCache {
+    width: u16,
+    show_thinking: bool,
+    palette: Option<Palette>,
+    entries: Vec<CachedEntryRows>,
+}
+
+thread_local! {
+    static WRAP_CACHE: RefCell<TranscriptWrapCache> = RefCell::new(TranscriptWrapCache::default());
+}
+
+fn entry_fingerprint(entry: &TranscriptEntry, spaced: bool) -> u64 {
+    let mut h = DefaultHasher::new();
+    spaced.hash(&mut h);
+    entry.text.hash(&mut h);
+    match &entry.kind {
+        EntryKind::User => 1u8.hash(&mut h),
+        EntryKind::Thinking => 2u8.hash(&mut h),
+        EntryKind::Assistant => 3u8.hash(&mut h),
+        EntryKind::ToolCall {
+            name,
+            status,
+            detail,
+            diff,
+        } => {
+            4u8.hash(&mut h);
+            name.hash(&mut h);
+            let status_code: u8 = match status {
+                ToolStatus::Running => 0,
+                ToolStatus::Done => 1,
+                ToolStatus::Error => 2,
+            };
+            status_code.hash(&mut h);
+            detail.hash(&mut h);
+            if let Some(d) = diff {
+                true.hash(&mut h);
+                d.path.hash(&mut h);
+                d.added.hash(&mut h);
+                d.removed.hash(&mut h);
+                d.lines.hash(&mut h);
+            } else {
+                false.hash(&mut h);
+            }
+        }
+        EntryKind::Notice { is_error } => {
+            5u8.hash(&mut h);
+            is_error.hash(&mut h);
+        }
+        EntryKind::Meter => 6u8.hash(&mut h),
+    }
+    h.finish()
+}
+
+fn render_single_entry_wrapped(
+    entry: &TranscriptEntry,
+    spaced: bool,
+    width: u16,
+    p: &Palette,
+) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    if spaced {
+        lines.push(Line::default());
+    }
+    let text = sanitize_terminal_text(&entry.text);
+    match &entry.kind {
+        EntryKind::User => push_user(&mut lines, &text, p),
+        EntryKind::Thinking => push_thinking(&mut lines, &text, p),
+        EntryKind::Assistant => lines.extend(markdown_lines(&text, p)),
+        EntryKind::ToolCall {
+            name,
+            status,
+            detail,
+            diff,
+        } => {
+            push_tool(&mut lines, name, *status, detail.as_deref(), p);
+            push_output(&mut lines, &text, p);
+            if let Some(diff) = diff {
+                push_diff(&mut lines, diff, p);
+            }
+        }
+        EntryKind::Notice { is_error } => push_notice(&mut lines, &text, *is_error, p),
+        EntryKind::Meter => push_meter(&mut lines, &text, p),
+    }
+    wrap_lines(lines, width)
+}
+
+/// Update the thread-local per-entry wrap cache and return only the visible viewport rows plus
+/// total wrapped row count, avoiding O(H) markdown/grapheme re-wrapping and full-history clones.
+fn visible_transcript_rows(
+    state: &AppState,
+    p: &Palette,
+    width: u16,
+    height: u16,
+) -> (Vec<Line<'static>>, usize, usize, usize) {
+    let header_rows = if state.has_conversation() {
+        Vec::new()
+    } else {
+        wrap_lines(welcome_header(state, p, width, height), width)
+    };
+    let mut visible_entries: Vec<(usize, bool, u64)> = Vec::with_capacity(state.entries.len());
+    let mut previous: Option<&EntryKind> = None;
+    let mut has_prior_lines = !header_rows.is_empty();
+    for (idx, entry) in state.entries.iter().enumerate() {
+        if matches!(entry.kind, EntryKind::Thinking) && !state.status.show_thinking {
+            continue;
+        }
+        let spaced = has_prior_lines
+            && match entry.kind {
+                EntryKind::User | EntryKind::Thinking => true,
+                EntryKind::Assistant => !matches!(previous, Some(EntryKind::Assistant)),
+                EntryKind::ToolCall { .. } | EntryKind::Notice { .. } | EntryKind::Meter => false,
+            };
+        let fp = entry_fingerprint(entry, spaced);
+        visible_entries.push((idx, spaced, fp));
+        has_prior_lines = true;
+        previous = Some(&entry.kind);
+    }
+
+    WRAP_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if cache.width != width
+            || cache.show_thinking != state.status.show_thinking
+            || cache.palette != Some(*p)
+        {
+            cache.width = width;
+            cache.show_thinking = state.status.show_thinking;
+            cache.palette = Some(*p);
+            cache.entries.clear();
+        }
+        cache.entries.truncate(visible_entries.len());
+        let mut total = header_rows.len();
+        for (pos, &(entry_idx, spaced, fp)) in visible_entries.iter().enumerate() {
+            let hit = cache.entries.get(pos).is_some_and(|c| c.fingerprint == fp);
+            if !hit {
+                let rows = render_single_entry_wrapped(&state.entries[entry_idx], spaced, width, p);
+                if pos < cache.entries.len() {
+                    cache.entries[pos] = CachedEntryRows {
+                        fingerprint: fp,
+                        rows,
+                    };
+                } else {
+                    cache.entries.push(CachedEntryRows {
+                        fingerprint: fp,
+                        rows,
+                    });
+                }
+            }
+            total += cache.entries[pos].rows.len();
+        }
+
+        let viewport = usize::from(height);
+        let max_scroll = total.saturating_sub(viewport);
+        let scroll = max_scroll.saturating_sub(usize::from(state.scroll_from_bottom));
+        let end = (scroll + viewport).min(total);
+
+        let mut window = Vec::with_capacity(end.saturating_sub(scroll));
+        let mut cursor = 0usize;
+        for slice in std::iter::once(header_rows.as_slice())
+            .chain(cache.entries.iter().map(|c| c.rows.as_slice()))
+        {
+            let slice_end = cursor + slice.len();
+            if slice_end > scroll && cursor < end {
+                let lo = scroll.saturating_sub(cursor);
+                let hi = (end - cursor).min(slice.len());
+                window.extend(slice[lo..hi].iter().cloned());
+            }
+            cursor = slice_end;
+            if cursor >= end {
+                break;
+            }
+        }
+        (window, total, max_scroll, scroll)
+    })
+}
+
 /// The conversation, scrolled to the bottom unless the person scrolled up.
 pub(crate) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &AppState, p: &Palette) {
     let inner = Rect {
@@ -342,18 +527,9 @@ pub(crate) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &AppStat
     if inner.width == 0 || inner.height == 0 {
         return;
     }
-    let mut lines = if state.has_conversation() {
-        Vec::new()
-    } else {
-        welcome_header(state, p, inner.width, inner.height)
-    };
-    lines.extend(transcript_lines(state, p));
-    let rows = wrap_lines(lines, inner.width);
-    let total = rows.len();
-    let max_scroll = total.saturating_sub(usize::from(inner.height));
-    let scroll = max_scroll.saturating_sub(usize::from(state.scroll_from_bottom));
-    let scroll_y = u16::try_from(scroll).unwrap_or(u16::MAX);
-    frame.render_widget(Paragraph::new(rows).scroll((scroll_y, 0)), inner);
+    let (visible_rows, _total, max_scroll, scroll) =
+        visible_transcript_rows(state, p, inner.width, inner.height);
+    frame.render_widget(Paragraph::new(visible_rows), inner);
 
     if max_scroll > 0 {
         let mut scrollbar = ScrollbarState::new(max_scroll).position(scroll);
@@ -365,6 +541,78 @@ pub(crate) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &AppStat
                 .thumb_style(Style::default().fg(p.dim)),
             area,
             &mut scrollbar,
+        );
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+    use crate::state::StatusInfo;
+
+    #[test]
+    fn cached_viewport_rows_match_full_wrap_and_speed_up_redraws() {
+        let status = StatusInfo {
+            model: "test-model".into(),
+            provider: "mock".into(),
+            mode: "smart".into(),
+            gate_mode: "ask".into(),
+            take_id: "tk_01".into(),
+            context_used: None,
+            context_window: None,
+            total_input_tokens: 0,
+            total_output_tokens: 0,
+            running: true,
+            show_thinking: false,
+            spinner_tick: 0,
+            project: None,
+            booth: None,
+            network: None,
+            unplugged: false,
+        };
+        let mut state = AppState::new(status, Vec::new());
+        for i in 0..120 {
+            state.entries.push(TranscriptEntry {
+                kind: EntryKind::User,
+                text: format!(
+                    "Question {i}: check performance of wrapping long lines in transcript"
+                ),
+            });
+            state.entries.push(TranscriptEntry {
+                kind: EntryKind::Assistant,
+                text: format!(
+                    "Answer {i}: **bold** and `inline_code` with unicode café — line wrapping across columns for cache verification."
+                ),
+            });
+        }
+        let palette = Palette::from_theme(&state.theme);
+        let width = 64u16;
+        let height = 24u16;
+
+        let t0 = std::time::Instant::now();
+        let full = wrap_lines(transcript_lines(&state, &palette), width);
+        let full_us = t0.elapsed().as_micros();
+
+        let (first_window, total, max_scroll, scroll) =
+            visible_transcript_rows(&state, &palette, width, height);
+        assert_eq!(total, full.len());
+        assert_eq!(first_window, full[scroll..scroll + usize::from(height)]);
+
+        // Streaming append to last entry should hit cache on all 239 prior entries.
+        if let Some(last) = state.entries.last_mut() {
+            last.text.push_str(" more streamed text.");
+        }
+        let t1 = std::time::Instant::now();
+        let (second_window, total2, _, scroll2) =
+            visible_transcript_rows(&state, &palette, width, height);
+        let cached_us = t1.elapsed().as_micros();
+        let full2 = wrap_lines(transcript_lines(&state, &palette), width);
+        assert_eq!(total2, full2.len());
+        assert_eq!(second_window, full2[scroll2..scroll2 + usize::from(height)]);
+        assert!(max_scroll > 0);
+        eprintln!(
+            "TUI transcript wrap cache (240 entries): uncached={full_us}us cached_stream_delta={cached_us}us speedup={:.2}x",
+            full_us as f64 / cached_us.max(1) as f64
         );
     }
 }
