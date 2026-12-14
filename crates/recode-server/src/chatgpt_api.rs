@@ -1158,55 +1158,28 @@ mod tests {
         assert_eq!(code, StatusCode::OK);
         let body: Value = serde_json::from_str(&text).unwrap();
         let providers = body["providers"].as_array().unwrap();
-        let ids: Vec<&str> = providers
+        let shape: Vec<(&str, &str, &str)> = providers
             .iter()
-            .map(|p| p["id"].as_str().unwrap())
+            .map(|p| {
+                (
+                    p["id"].as_str().unwrap(),
+                    p["name"].as_str().unwrap(),
+                    p["method"].as_str().unwrap(),
+                )
+            })
             .collect();
         assert_eq!(
-            ids,
+            shape,
             vec![
-                "anthropic",
-                "claude-agent",
-                "chatgpt",
-                "openai",
-                "openrouter",
-                "gemini",
-                "gemini-agent",
-                "local"
-            ]
-        );
-        let names: Vec<&str> = providers
-            .iter()
-            .map(|p| p["name"].as_str().unwrap())
-            .collect();
-        assert_eq!(
-            names,
-            vec![
-                "Claude",
-                "Claude plan",
-                "ChatGPT plan",
-                "OpenAI API",
-                "OpenRouter",
-                "Gemini",
-                "Gemini plan",
-                "Local server"
-            ]
-        );
-        let methods: Vec<&str> = providers
-            .iter()
-            .map(|p| p["method"].as_str().unwrap())
-            .collect();
-        assert_eq!(
-            methods,
-            vec![
-                "api_key",
-                "claude_cli",
-                "sign_in",
-                "api_key",
-                "api_key",
-                "api_key",
-                "gemini_cli",
-                "endpoint"
+                ("anthropic", "Claude", "api_key"),
+                ("claude-agent", "Claude plan", "claude_cli"),
+                ("chatgpt", "ChatGPT plan", "sign_in"),
+                ("openai", "OpenAI API", "api_key"),
+                ("deepseek", "DeepSeek", "api_key"),
+                ("openrouter", "OpenRouter", "api_key"),
+                ("gemini", "Gemini", "api_key"),
+                ("gemini-agent", "Gemini plan", "gemini_cli"),
+                ("local", "Local server", "endpoint"),
             ]
         );
         for provider in providers {
@@ -1269,9 +1242,9 @@ mod tests {
         assert_eq!(code, StatusCode::OK, "{text}");
         assert!(!text.contains("gemini-key-abcdefghijklmnop"));
         let body: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(body["providers"][5]["id"], "gemini");
-        assert_eq!(body["providers"][5]["connected"], true);
-        assert_eq!(body["providers"][5]["auth_mode"], "api_key");
+        assert_eq!(body["providers"][6]["id"], "gemini");
+        assert_eq!(body["providers"][6]["connected"], true);
+        assert_eq!(body["providers"][6]["auth_mode"], "api_key");
         assert_eq!(
             secrets::load(&dirs)
                 .get("GEMINI_API_KEY")
