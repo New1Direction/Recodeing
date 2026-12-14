@@ -70,7 +70,7 @@ impl WalkAwayManager {
             .as_ref()
             .map(Self::hydrate_runs_from_store)
             .unwrap_or_default();
-        let persister = store.map(WalkAwayPersister::start);
+        let persister = store.and_then(WalkAwayPersister::start);
 
         Self {
             data_dir,

@@ -34,16 +34,16 @@ pub(crate) struct WalkAwayPersister {
 
 impl WalkAwayPersister {
     /// Start a dedicated persistence thread owning `store`.
-    pub(crate) fn start(store: Store) -> Self {
+    pub(crate) fn start(store: Store) -> Option<Self> {
         let (tx, rx) = mpsc::channel::<PersistMsg>();
         let handle = thread::Builder::new()
             .name("walkaway-persist".to_string())
             .spawn(move || run_writer_loop(store, rx))
-            .expect("spawn walkaway-persist thread");
-        Self {
+            .ok()?;
+        Some(Self {
             tx,
             worker: Mutex::new(Some(handle)),
-        }
+        })
     }
 
     pub(crate) fn enqueue_event(&self, event: RunEvent) {
