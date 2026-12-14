@@ -395,7 +395,7 @@ pub(crate) async fn run_tool_worker(
 }
 
 pub(crate) fn require_clean(value: &Value) -> Result<(), AgentError> {
-    if recode_tape::redact::scan(value).is_empty() {
+    if recode_tape::redact::is_clean(value) {
         Ok(())
     } else {
         Err(AgentError::Redaction)

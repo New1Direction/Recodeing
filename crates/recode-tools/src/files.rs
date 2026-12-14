@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
-
+mod auto_verify;
 mod patch;
 mod project_path;
 mod vm_exec;
@@ -321,7 +321,7 @@ impl PreparedCall {
                 .strip_prefix(root)
                 .unwrap_or(&self.path)
                 .to_path_buf();
-            let verify = patch::run_auto_verify_paths(root, &[rel], options);
+            let verify = auto_verify::run_auto_verify_paths(root, &[rel], options);
             let mut text = message;
             if let Some(summary) = &verify.text {
                 text.push_str("\n\n");

@@ -183,8 +183,26 @@ pub(crate) fn counted(request: &ModelRequest) -> (u64, u64) {
     (bytes, images)
 }
 
+struct ByteCounter(u64);
+
+impl std::io::Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(buf.len() as u64);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 fn json_len(value: &Value) -> u64 {
-    serde_json::to_vec(value).map_or(0, |bytes| bytes.len() as u64)
+    let mut counter = ByteCounter(0);
+    if serde_json::to_writer(&mut counter, value).is_ok() {
+        counter.0
+    } else {
+        0
+    }
 }
 
 fn count_blocks(message: &Message, bytes: &mut u64, images: &mut u64) {

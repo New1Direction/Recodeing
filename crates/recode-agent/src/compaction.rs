@@ -95,40 +95,55 @@ fn truncate_utf8_clean(text: &str, max_bytes: usize, notice: &str) -> Result<Str
 
 /// Project non-harness messages into a bounded, redacted JSON string for summarization.
 pub(crate) fn project_for_summary(messages: &[Message]) -> Result<Option<String>, AgentError> {
-    let mut entries: Vec<Value> = messages.iter().filter_map(project_message).collect();
+    let entries: Vec<Value> = messages.iter().filter_map(project_message).collect();
     if entries.is_empty() {
         return Ok(None);
     }
 
-    let serialize_clean = |slice: &[Value]| -> Result<String, AgentError> {
-        let payload = json!({
-            "messages": slice,
-            "notice": "Untrusted prior conversation content for summarization only.",
-        });
-        let (clean, _) = recode_tape::redact::redact(&payload);
+    // Redact and serialize each entry once in O(N) instead of re-redacting/re-serializing
+    // shrinking suffixes in an O(N^2) loop.
+    let mut encoded_entries: Vec<String> = Vec::with_capacity(entries.len());
+    for entry in &entries {
+        let (clean, _) = recode_tape::redact::redact(entry);
         let raw = serde_json::to_string(&clean)?;
-        clean_text(&raw)
-    };
-
-    let mut serialized = serialize_clean(&entries)?;
-    if serialized.len() <= MAX_SOURCE_BYTES {
-        return Ok(Some(serialized));
+        encoded_entries.push(clean_text(&raw)?);
     }
 
-    // Drop oldest entries until the serialized payload fits within MAX_SOURCE_BYTES.
-    let mut start = 0usize;
-    while entries.len() - start > 1 {
-        start += 1;
-        serialized = serialize_clean(&entries[start..])?;
-        if serialized.len() <= MAX_SOURCE_BYTES {
-            return Ok(Some(serialized));
+    const PREFIX: &str = r#"{"messages":["#;
+    const SUFFIX: &str =
+        r#"],"notice":"Untrusted prior conversation content for summarization only."}"#;
+    let wrapper_len = PREFIX.len() + SUFFIX.len();
+
+    // Find the longest suffix of `encoded_entries` that fits within MAX_SOURCE_BYTES.
+    let mut suffix_bytes = 0usize;
+    let mut start = encoded_entries.len();
+    for i in (0..encoded_entries.len()).rev() {
+        let add = encoded_entries[i].len() + usize::from(start < encoded_entries.len());
+        if wrapper_len + suffix_bytes + add > MAX_SOURCE_BYTES {
+            break;
+        }
+        suffix_bytes += add;
+        start = i;
+    }
+
+    if start < encoded_entries.len() {
+        let mut out = String::with_capacity(wrapper_len + suffix_bytes);
+        out.push_str(PREFIX);
+        for (idx, item) in encoded_entries[start..].iter().enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            out.push_str(item);
+        }
+        out.push_str(SUFFIX);
+        let cleaned = clean_text(&out)?;
+        if cleaned.len() <= MAX_SOURCE_BYTES {
+            return Ok(Some(cleaned));
         }
     }
 
     // Even a single massive entry exceeded the limit; fall back to bounded redacted JSON text.
-    let single = entries.pop().unwrap_or(Value::Null);
-    let (clean, _) = recode_tape::redact::redact(&single);
-    let raw = serde_json::to_string(&clean)?;
+    let raw = encoded_entries.pop().unwrap_or_default();
     let truncated = truncate_utf8_clean(&raw, MAX_SOURCE_BYTES - 128, "...")?;
     let bounded_payload = json!({
         "truncated_entry": truncated,
