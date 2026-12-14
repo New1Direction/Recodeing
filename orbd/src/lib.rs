@@ -1,5 +1,6 @@
 pub mod agent;
 pub mod coder;
+pub mod coder_rules;
 pub mod config;
 pub mod contract;
 pub mod crash;

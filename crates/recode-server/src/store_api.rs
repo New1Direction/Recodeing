@@ -14,7 +14,7 @@ use recode_tape::redact::{redact, redact_string};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     sync::Arc,
 };
 
@@ -75,27 +75,12 @@ struct ThemeSwitchRequest {
 
 fn project_matches(take: &Take, project: &Path) -> bool {
     let target = std::fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
-    for candidate in [&take.project_root, &take.cwd] {
-        let p = PathBuf::from(candidate);
-        let resolved = std::fs::canonicalize(&p).unwrap_or(p);
-        if resolved == target {
-            return true;
-        }
-    }
-    false
-}
-
-fn truncate_chars(text: &str, max_chars: usize) -> String {
-    let trimmed = text.trim();
-    let mut out = String::new();
-    for (idx, ch) in trimmed.chars().enumerate() {
-        if idx >= max_chars {
-            out.push('…');
-            break;
-        }
-        out.push(ch);
-    }
-    out
+    crate::project_fs::project_matches_canonical(
+        &take.project_root,
+        &take.cwd,
+        &target,
+        &mut std::collections::HashMap::new(),
+    )
 }
 
 fn first_user_preview(messages: &[recode_store::StoredMessage]) -> Option<String> {
@@ -106,7 +91,7 @@ fn first_user_preview(messages: &[recode_store::StoredMessage]) -> Option<String
                     let clean = redact_string(text).0;
                     let compact = clean.split_whitespace().collect::<Vec<_>>().join(" ");
                     if !compact.is_empty() {
-                        return Some(truncate_chars(&compact, 120));
+                        return Some(crate::project_fs::truncate_chars(&compact, 120));
                     }
                 }
             }
@@ -404,9 +389,16 @@ pub(crate) async fn list_takes(State(state): State<Arc<Shared>>, headers: Header
         let entries = store
             .reel(&ReelQuery::default(), &ReelPage::first(50))
             .map_err(|_| "store_reel_failed".to_string())?;
+        let target = std::fs::canonicalize(&project).unwrap_or(project);
+        let mut canon_cache = std::collections::HashMap::new();
         let mut summaries = Vec::new();
         for entry in entries {
-            if project_matches(&entry.take, &project) {
+            if crate::project_fs::project_matches_canonical(
+                &entry.take.project_root,
+                &entry.take.cwd,
+                &target,
+                &mut canon_cache,
+            ) {
                 summaries.push(take_to_summary(&store, &entry.take));
             }
         }
@@ -805,7 +797,7 @@ pub(crate) async fn fork_take(
             "assistant" => "Assistant",
             _ => "Context",
         };
-        let snippet = truncate_chars(&redact_string(&item.text).0, 320);
+        let snippet = crate::project_fs::truncate_chars(&redact_string(&item.text).0, 320);
         if !snippet.is_empty() {
             lines.push(format!("- {role}: {snippet}"));
         }

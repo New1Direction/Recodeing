@@ -208,27 +208,47 @@ impl Proxy {
             return;
         }
         let _ = client.set_read_timeout(None);
-        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let (p, finished, name, secret, destination) = (
+        let done_signal = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+        let (p, signal_w, name, secret, destination) = (
             self.clone(),
-            done.clone(),
+            done_signal.clone(),
             orb.clone(),
             token.to_string(),
             host.to_string(),
         );
         let (a, b) = (client.try_clone().unwrap(), upstream.try_clone().unwrap());
         let watchdog = std::thread::spawn(move || {
-            while !finished.load(std::sync::atomic::Ordering::SeqCst) {
+            let (lock, cvar) = &*signal_w;
+            let mut guard = match lock.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            while !*guard {
+                let (next_guard, _) = match cvar.wait_timeout(guard, Duration::from_millis(200)) {
+                    Ok(res) => res,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                guard = next_guard;
+                if *guard {
+                    break;
+                }
+                drop(guard);
                 if p.authorize(&name, &secret, &destination, port).is_none() {
                     let _ = a.shutdown(std::net::Shutdown::Both);
                     let _ = b.shutdown(std::net::Shutdown::Both);
                     break;
                 }
-                std::thread::sleep(Duration::from_millis(200));
+                guard = match lock.lock() {
+                    Ok(g) => g,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
             }
         });
         let (up, down) = splice(client, upstream);
-        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Ok(mut g) = done_signal.0.lock() {
+            *g = true;
+            done_signal.1.notify_all();
+        }
         let _ = watchdog.join();
         self.log(Some(&orb), host, port, "allow", Some(&gid), up, down);
     }
@@ -251,6 +271,15 @@ fn public_ip(ip: IpAddr) -> bool {
 
 #[cfg(target_os = "linux")]
 fn local_addresses() -> Result<Vec<IpAddr>> {
+    const TTL: Duration = Duration::from_secs(10);
+    static CACHE: OnceLock<RwLock<(Instant, Vec<IpAddr>)>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| RwLock::new((Instant::now() - TTL, Vec::new())));
+    if let Ok(guard) = cache.read()
+        && guard.0.elapsed() < TTL
+        && !guard.1.is_empty()
+    {
+        return Ok(guard.1.clone());
+    }
     let o = std::process::Command::new("ip")
         .args(["-j", "address", "show"])
         .output()?;
@@ -258,12 +287,17 @@ fn local_addresses() -> Result<Vec<IpAddr>> {
         bail!("cannot inspect host addresses");
     }
     let v: serde_json::Value = serde_json::from_slice(&o.stdout)?;
-    Ok(v.as_array()
+    let addrs: Vec<IpAddr> = v
+        .as_array()
         .context("host addresses")?
         .iter()
         .flat_map(|a| a["addr_info"].as_array().into_iter().flatten())
         .filter_map(|a| a["local"].as_str()?.parse().ok())
-        .collect())
+        .collect();
+    if let Ok(mut guard) = cache.write() {
+        *guard = (Instant::now(), addrs.clone());
+    }
+    Ok(addrs)
 }
 
 #[cfg(target_os = "macos")]

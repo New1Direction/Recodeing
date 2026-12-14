@@ -141,32 +141,9 @@ pub fn reindex(conn: &Connection, run_id: &str) -> Result<usize> {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
         })?
         .collect::<rusqlite::Result<_>>()?;
-    for (seq, role, content, tcs, tcid) in msgs {
-        let mut body = content.unwrap_or_default();
-        if let Some(t) = &tcs {
-            body.push_str("\ntool_calls: ");
-            body.push_str(t);
-        }
-        if !body.trim().is_empty() {
-            doc(
-                conn,
-                run_id,
-                &root,
-                &format!("message:{role}"),
-                Some(&seq.to_string()),
-                now_ms(),
-                &format!("{role} message"),
-                &body,
-                json!({ "table": "agent_messages", "run_id": run_id, "seq": seq, "role": role, "tool_call_id": tcid }),
-            )?;
-            n += 1;
-        }
-        imsg = imsg.max(seq);
-    }
     drop(st);
 
-    // Events: model responses (with engine), tool calls/results, diffs, tests,
-    // approvals, verifications, decisions, run lifecycle.
+    // Events: model responses, tool calls/results, diffs, tests, approvals, verifications, lifecycle.
     let mut st = conn.prepare(
         "SELECT seq, at, type, data FROM agent_events WHERE run_id = ?1 AND seq > ?2 ORDER BY seq",
     )?;
@@ -175,108 +152,71 @@ pub fn reindex(conn: &Connection, run_id: &str) -> Result<usize> {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
         })?
         .collect::<rusqlite::Result<_>>()?;
-    for (seq, at, ty, data) in evs {
-        let d: Value = serde_json::from_str(&data).unwrap_or(Value::Null);
-        let body = event_text(&ty, &d);
-        if let Some(body) = body {
-            doc(
-                conn,
-                run_id,
-                &root,
-                &format!("event:{ty}"),
-                Some(&seq.to_string()),
-                at,
-                &ty,
-                &body,
-                json!({ "table": "agent_events", "run_id": run_id, "seq": seq, "type": ty }),
-            )?;
-            n += 1;
-        }
-        iev = iev.max(seq);
-    }
     drop(st);
+    if msgs.is_empty() && evs.is_empty() {
+        return Ok(0);
+    }
 
-    // Engine identity + status for the thread title/context.
-    conn.execute(
-        "UPDATE threads SET indexed_event = ?1, indexed_msg = ?2, updated_at = ?3 WHERE id = ?4",
-        params![iev, imsg, now_ms(), run_id],
-    )?;
-    Ok(n)
-}
-
-/// Searchable text for an event type (None = not indexed, e.g. pure metadata).
-fn event_text(ty: &str, d: &Value) -> Option<String> {
-    let s = |v: &Value| v.as_str().unwrap_or("").to_string();
-    Some(match ty {
-        "run_started" => format!(
-            "goal: {}\nmodel: {} permissions: {}",
-            s(&d["goal"]),
-            s(&d["model"]),
-            s(&d["permissions"])
-        ),
-        "model_response" => {
-            let calls: Vec<String> = d["tool_calls"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
-                .iter()
-                .map(|c| format!("{}({})", s(&c["name"]), s(&c["arguments"])))
-                .collect();
-            format!(
-                "model turn {} engine {}\n{}\n{}",
-                d["turn"],
-                d["engine"].as_str().unwrap_or("bun/openrouter"),
-                s(&d["content"]),
-                calls.join("\n")
-            )
+    let own_tx = conn.is_autocommit();
+    if own_tx {
+        conn.execute_batch("BEGIN IMMEDIATE")?;
+    }
+    let batch = (|| -> Result<usize> {
+        for (seq, role, content, tcs, tcid) in msgs {
+            let mut body = content.unwrap_or_default();
+            if let Some(t) = &tcs {
+                body.push_str("\ntool_calls: ");
+                body.push_str(t);
+            }
+            if !body.trim().is_empty() {
+                doc(
+                    conn,
+                    run_id,
+                    &root,
+                    &format!("message:{role}"),
+                    Some(&seq.to_string()),
+                    now_ms(),
+                    &format!("{role} message"),
+                    &body,
+                    json!({ "table": "agent_messages", "run_id": run_id, "seq": seq, "role": role, "tool_call_id": tcid }),
+                )?;
+                n += 1;
+            }
+            imsg = imsg.max(seq);
         }
-        "tool_call" => format!(
-            "tool {} [{}] args {}",
-            s(&d["name"]),
-            s(&d["class"]),
-            d["args"]
-        ),
-        "tool_result" => format!(
-            "tool {} result {}: {}",
-            s(&d["name"]),
-            if d["is_error"] == true { "ERROR" } else { "ok" },
-            s(&d["output"])
-        ),
-        "diff" => format!("changed {} {}", s(&d["path"]), s(&d["patch"])),
-        "test_result" => format!(
-            "tests {} `{}` exit {} passed {} failed {}",
-            s(&d["phase"]),
-            s(&d["command"]),
-            d["exit_code"],
-            d["passed"],
-            d["failed"]
-        ),
-        "verification" => format!(
-            "verification #{} passed={} {}",
-            d["seq"], d["passed"], d["criteria"]
-        ),
-        "final_message" => format!("final: {}", s(&d["content"])),
-        "approval_requested" => {
-            format!("approval requested {} {}", s(&d["kind"]), s(&d["summary"]))
+        for (seq, at, ty, data) in evs {
+            let d: Value = serde_json::from_str(&data).unwrap_or(Value::Null);
+            if let Some(body) = crate::coder_rules::event_text(&ty, &d) {
+                doc(
+                    conn,
+                    run_id,
+                    &root,
+                    &format!("event:{ty}"),
+                    Some(&seq.to_string()),
+                    at,
+                    &ty,
+                    &body,
+                    json!({ "table": "agent_events", "run_id": run_id, "seq": seq, "type": ty }),
+                )?;
+                n += 1;
+            }
+            iev = iev.max(seq);
         }
-        "approval_decided" => format!(
-            "approval {} by {}: {}",
-            if d["approved"] == true {
-                "approved"
-            } else {
-                "denied"
-            },
-            s(&d["by"]),
-            s(&d["reason"])
-        ),
-        "decision_recorded" => format!("decision: {}\n{}", s(&d["summary"]), s(&d["rationale"])),
-        "run_paused" | "run_failed" | "run_completed" | "run_cancelled" => {
-            format!("{ty}: {}", s(&d["reason"]))
+        conn.execute(
+            "UPDATE threads SET indexed_event = ?1, indexed_msg = ?2, updated_at = ?3 WHERE id = ?4",
+            params![iev, imsg, now_ms(), run_id],
+        )?;
+        Ok(n)
+    })();
+    if own_tx {
+        match &batch {
+            Ok(_) => conn.execute_batch("COMMIT")?,
+            Err(_) => {
+                let _ = conn.execute_batch("ROLLBACK");
+            }
         }
-        "runner_event" => format!("runner {} {}", s(&d["type"]), d["data"]),
-        "network_restricted" | "network_restored" => format!("{ty} {}", s(&d["orb"])),
-        _ => return None,
-    })
+    }
+    batch
 }
 
 // ---------------------------------------------------------------------------

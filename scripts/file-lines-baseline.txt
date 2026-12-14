@@ -57,10 +57,10 @@
 1065 crates/recode-server/src/providers_api.rs
 2121 crates/recode-server/src/rl_api.rs
 1174 crates/recode-server/src/session.rs
-1172 crates/recode-server/src/store_api.rs
+1164 crates/recode-server/src/store_api.rs
 3477 crates/recode-server/src/swarm_runtime.rs
 1482 crates/recode-server/src/toolbox_api.rs
-2161 crates/recode-server/src/trace_vault_api.rs
+2152 crates/recode-server/src/trace_vault_api.rs
 2646 crates/recode-server/src/worktree_api.rs
 866 crates/recode-server/ui/bots.js
 14426 crates/recode-server/ui/dashboard.js
@@ -115,7 +115,7 @@
 1527 native/tests/test_jail.c
 1864 native/tests/test_proc.c
 1956 native/tests/test_tape.c
-4832 orbd/src/coder.rs
+4724 orbd/src/coder.rs
 1134 orbd/src/engine.rs
 933 orbd/src/goals.rs
 1314 orbd/src/host.rs
@@ -123,7 +123,6 @@
 1942 orbd/src/main.rs
 1274 orbd/src/runners.rs
 930 orbd/src/skills.rs
-853 orbd/src/threads.rs
 902 orbd/src/workbench/app.js
 7234 orbd/tests/agent.rs
 2951 orbd/tests/platform.rs

@@ -231,9 +231,8 @@ impl Press {
     ) -> Result<FileRef, PressError> {
         let conn = self.conn();
         alive(&conn, id)?;
-        let stored = publish::version_files(&conn, id, version)?
-            .remove(path)
-            .ok_or(PressError::NotFound)?;
+        let stored =
+            publish::version_file(&conn, id, version, path)?.ok_or(PressError::NotFound)?;
         Ok(FileRef {
             blob: blobs::path(self.dir(), &stored.sha256),
             media_type: stored.media_type,

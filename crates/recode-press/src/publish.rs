@@ -268,6 +268,29 @@ pub(crate) fn live_version(
     .ok_or(PressError::NotFound)
 }
 
+/// Single-row primary-key lookup of one file in a version (avoids loading all files of a version).
+pub(crate) fn version_file(
+    conn: &rusqlite::Connection,
+    id: &PressingId,
+    version: u32,
+    path: &str,
+) -> Result<Option<StoredFile>, PressError> {
+    conn.query_row(
+        "SELECT sha256, size, media_type FROM version_files
+         WHERE pressing_id = ?1 AND number = ?2 AND path = ?3",
+        (id.as_str(), version, path),
+        |r| {
+            Ok(StoredFile {
+                sha256: r.get(0)?,
+                size: r.get(1)?,
+                media_type: r.get(2)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(PressError::from)
+}
+
 pub(crate) fn version_files(
     conn: &rusqlite::Connection,
     id: &PressingId,

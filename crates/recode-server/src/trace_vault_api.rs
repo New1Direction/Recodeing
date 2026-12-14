@@ -1385,16 +1385,7 @@ fn compute_vault_snapshot(state: &Shared) -> Result<Value, String> {
                 .count();
             let verified = non_empty
                 .iter()
-                .filter(|t| {
-                    store
-                        .messages(&t.id)
-                        .map(|msgs| {
-                            let raw: Vec<recode_core::Message> =
-                                msgs.into_iter().map(|s| s.message).collect();
-                            extract_receipt(&raw).verified_pass
-                        })
-                        .unwrap_or(false)
-                })
+                .filter(|t| crate::project_fs::cached_take_verified_pass(&store, t))
                 .count();
             let msgs: u64 = non_empty.iter().map(|t| t.message_count).sum();
             (non_empty.len(), pending, verified, msgs)

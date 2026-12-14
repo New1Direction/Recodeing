@@ -375,7 +375,7 @@ fn save_swarm_to_disk(data_dir: &Path, record: &SwarmRecord) {
         return;
     }
     let path = dir.join(format!("{}.json", record.id));
-    let Ok(bytes) = serde_json::to_vec_pretty(record) else {
+    let Ok(bytes) = serde_json::to_vec(record) else {
         return;
     };
     if path.exists() {
