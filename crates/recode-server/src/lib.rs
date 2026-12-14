@@ -1695,7 +1695,7 @@ mod tests {
         assert!(paths.contains("/appearance-panel.css") && paths.contains("/hover.css"));
         // On-demand Swarms UI & wallpaper stills assets must also stay served cleanly.
         paths.insert("/swarms.js");
-        paths.insert("/swarms.css");
+        paths.extend(["/swarms.css", "/swarms-flow.js"]);
         paths.insert("/wallpaper-stills.js");
         let mut missing = Vec::new();
         for path in paths {

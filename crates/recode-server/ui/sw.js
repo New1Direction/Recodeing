@@ -42,6 +42,7 @@ const CORE_ASSETS = [
   "./climb.js",
   "./climb.css",
   "./swarms.js",
+  "./swarms-flow.js",
   "./swarms.css",
   "./walkaway.js",
   "./walkaway.css",

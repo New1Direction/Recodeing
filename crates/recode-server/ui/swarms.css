@@ -1054,10 +1054,7 @@
   position: relative;
   flex: 1 1 auto;
   min-height: 260px;
-  background:
-    radial-gradient(circle at 50% 45%, rgba(52, 211, 153, 0.05), transparent 62%),
-    radial-gradient(circle at 20% 25%, rgba(56, 189, 248, 0.04), transparent 48%),
-    #090d14;
+  background: #090d14;
   overflow: hidden;
 }
 
@@ -1077,7 +1074,9 @@
   background: rgba(11, 15, 23, 0.94);
   color: #f3f4f6;
   font-size: 11.5px;
-  max-width: 240px;
+  line-height: 1.45;
+  max-width: 320px;
+  white-space: pre-line;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
 }
 
@@ -1106,6 +1105,23 @@
   height: 2px;
   border-radius: 2px;
 }
+
+.sw-legend-mark {
+  width: 8px;
+  height: 8px;
+  flex: none;
+}
+.sw-legend-mark.is-brief {
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid #94a3b8;
+  transform: rotate(45deg);
+}
+.sw-legend-mark.is-post {
+  border-radius: 50%;
+  background: #94a3b8;
+}
+.sw-legend-mark.is-done { background: #34d399; }
 
 .sw-legend-line.is-done { background: #34d399; }
 .sw-legend-line.is-msg { background: #38bdf8; }

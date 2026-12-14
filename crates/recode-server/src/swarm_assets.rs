@@ -1,4 +1,4 @@
-//! Static UI assets (`swarms.js`, `swarms.css`) served via `asset_cached` so live UI edits
+//! Static UI assets (`swarms.js`, `swarms-flow.js`, `swarms.css`) served via `asset_cached` so live UI edits
 //! under `RECODE_UI_DIR` also apply automatically on page reload.
 
 use crate::{CachedAsset, Shared, asset_cached, swarm_api};
@@ -10,10 +10,13 @@ use axum::routing::{get, post};
 use std::sync::Arc;
 
 static SWARMS_JS: CachedAsset = CachedAsset::new("swarms.js", include_bytes!("../ui/swarms.js"));
+static SWARMS_FLOW_JS: CachedAsset =
+    CachedAsset::new("swarms-flow.js", include_bytes!("../ui/swarms-flow.js"));
 static SWARMS_CSS: CachedAsset = CachedAsset::new("swarms.css", include_bytes!("../ui/swarms.css"));
 
 pub(crate) fn swarm_routes() -> Router<Arc<Shared>> {
     Router::new()
+        .route("/swarms-flow.js", get(swarms_flow_js))
         .route(
             "/api/swarms",
             get(swarm_api::list_swarms).post(swarm_api::create_swarm),
@@ -43,6 +46,16 @@ pub(crate) async fn swarms_js(State(state): State<Arc<Shared>>, headers: HeaderM
         &state,
         "text/javascript; charset=utf-8",
         &SWARMS_JS,
+    )
+}
+
+/// The Flow chart, which `swarms.js` loads the first time the Graph tab draws it.
+async fn swarms_flow_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(
+        &headers,
+        &state,
+        "text/javascript; charset=utf-8",
+        &SWARMS_FLOW_JS,
     )
 }
 

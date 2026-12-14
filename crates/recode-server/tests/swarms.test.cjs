@@ -7,6 +7,7 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const swarms = require("../ui/swarms.js");
+const flow = require("../ui/swarms-flow.js");
 const COMMANDS_JS = path.join(__dirname, "..", "ui", "commands.js");
 const SWARMS_JS = path.join(__dirname, "..", "ui", "swarms.js");
 
@@ -130,4 +131,42 @@ test("cross-provider model encoding and Opus 5.5 + Gemini 4 Neon detection", () 
     swarms.detectFrontierPair([{ provider: "anthropic", model: "claude-opus-5-5" }]),
     null,
   );
+});
+
+test("buildFlowTracks orders lanes by first appearance and records each state change", () => {
+  const swarm = {
+    members: [
+      { name: "late", state: "waiting" },
+      { name: "vfx", state: "working" },
+      { name: "rigging", state: "done" },
+      { name: "gone", state: "killed" },
+      { name: "coordinator", state: "working" },
+    ],
+    posts: [
+      { seq: 1, author: "coordinator", kind: "brief", mentions: ["rigging"], waiting_on: [] },
+      { seq: 2, author: "coordinator", kind: "brief", mentions: ["vfx", "gone"], waiting_on: [] },
+      { seq: 3, author: "rigging", kind: "done", mentions: ["coordinator", "vfx"], waiting_on: [] },
+      { seq: 4, author: "vfx", kind: "post", mentions: ["rigging", "all"], waiting_on: [] },
+      { seq: 5, author: "stranger", kind: "post", mentions: ["coordinator"], waiting_on: [] },
+    ],
+  };
+  const rows = flow.buildFlowTracks(swarm);
+  assert.deepEqual(rows.map((r) => r.member.name), ["coordinator", "rigging", "vfx", "late"]);
+  assert.deepEqual(rows[0].changes, [{ i: -1, state: "working" }]);
+  // A mention after [DONE] does not put a finished member back to work.
+  assert.deepEqual(rows[1].changes, [{ i: 0, state: "working" }, { i: 2, state: "done" }]);
+  assert.deepEqual(rows[2].changes, [{ i: 1, state: "working" }]);
+  assert.equal(rows[3].first, null);
+  assert.deepEqual(rows[3].changes, []);
+  assert.deepEqual(flow.buildFlowTracks({}), []);
+  assert.equal(flow.formatElapsed(165000), "+2:45");
+  assert.equal(flow.formatElapsed(-5), "+0:00");
+});
+
+test("swarms.js loads the Flow chart from swarms-flow.js, which the service worker also lists", () => {
+  const src = fs.readFileSync(SWARMS_JS, "utf8");
+  assert.ok(src.includes('script.src = "./swarms-flow.js"'));
+  const sw = fs.readFileSync(path.join(__dirname, "..", "ui", "sw.js"), "utf8");
+  assert.ok(sw.includes('"./swarms-flow.js"'));
+  assert.equal(fs.readFileSync(path.join(__dirname, "..", "ui", "swarms-flow.js"), "utf8").includes("innerHTML"), false);
 });
