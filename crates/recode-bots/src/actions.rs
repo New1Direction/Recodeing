@@ -175,6 +175,13 @@ fn validate(actions: &Actions) -> Result<()> {
                 "every task needs a title and an objective",
             ));
         }
+        if let Some(mode) = &task.mode
+            && !matches!(mode.trim(), "change" | "investigate")
+        {
+            return Err(BotsError::invalid(format!(
+                "task mode `{mode}` must be `change` or `investigate`"
+            )));
+        }
         for scope in &task.write_scope {
             globset::Glob::new(scope)
                 .map_err(|e| BotsError::invalid(format!("write scope `{scope}`: {e}")))?;
@@ -202,7 +209,7 @@ pub const INSTRUCTIONS: &str = r#"End every reply with exactly one fenced block 
 ```json
 {"format": "recode-bot-actions@v1",
  "reply": "What you say to the user. Plain, short, specific.",
- "tasks": [{"key": "short-stable-key", "title": "...", "objective": "...", "acceptance": ["..."],
+ "tasks": [{"key": "short-stable-key", "mode": "change|investigate", "title": "...", "objective": "...", "acceptance": ["..."],
             "context": "what the worker needs to know", "write_scope": ["src/**"],
             "depends_on": ["other-key"], "evidence": [{"event": 12}]}],
  "integrate": [{"key": "...", "title": "...", "inputs": ["task-or-key", "task-or-key"]}],

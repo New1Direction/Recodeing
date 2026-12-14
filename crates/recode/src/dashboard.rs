@@ -84,6 +84,25 @@ struct EditorInput {
     unsaved: bool,
 }
 
+/// Whether `recode desktop` should hand off to the installed native macOS `.app` bundle.
+pub fn desktop_should_handoff_to_mac_app(
+    is_macos: bool,
+    browser_window: bool,
+    has_session_overrides: bool,
+) -> bool {
+    is_macos && !browser_window && !has_session_overrides
+}
+
+/// Extract a `<string>` value for `<key>` from a macOS `Info.plist`.
+pub fn read_plist_string(plist_xml: &str, key: &str) -> Option<String> {
+    let needle = format!("<key>{key}</key>");
+    let (_, after_key) = plist_xml.split_once(&needle)?;
+    let (_, after_open) = after_key.split_once("<string>")?;
+    let (value, _) = after_open.split_once("</string>")?;
+    let trimmed = value.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
 pub fn read_editor_selection(reader: impl Read) -> Result<EditorSelection> {
     let mut bytes = Vec::new();
     reader

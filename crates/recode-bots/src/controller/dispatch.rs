@@ -2,6 +2,8 @@
 
 use super::{Controller, backoff, day_start};
 use crate::agent::{self, Isolation, Role};
+use crate::backend::{WorkerRequest, submission_key};
+use crate::cloud_model::WorkerBackendKind;
 use crate::db::immediate;
 use crate::error::{BotsError, Result};
 use crate::git;
@@ -174,6 +176,15 @@ impl Controller {
             if !self.budget_allows(bot, task.max_requests, now)? {
                 return self.budget_blocked(bot);
             }
+            if bot.cloud.backend == WorkerBackendKind::Orbd
+                && let Some(day_cap) = bot.cloud.orbd.max_micro_usd_per_day
+            {
+                let spent = runs::cost_micro_usd_since(&self.conn, &bot.id, day_start(now))?;
+                let task_cap = bot.cloud.orbd.max_micro_usd_per_task.unwrap_or(2_000_000);
+                if spent.saturating_add(task_cap) > day_cap {
+                    return self.usd_budget_blocked(bot, spent, day_cap);
+                }
+            }
             self.start_task(bot, &task, now)?;
         }
         Ok(())
@@ -229,7 +240,32 @@ impl Controller {
         format!("recode-bot/{}/{}", bot.id, task.id)
     }
 
-    /// Provision a worktree and start the worker. Environment failures retry with backoff.
+    fn usd_budget_blocked(&self, bot: &Bot, spent: u64, day_cap: u64) -> Result<()> {
+        let title = "Daily cloud USD limit reached";
+        if inbox::has_pending(&self.conn, &bot.id, "budget", title)? {
+            return Ok(());
+        }
+        inbox::create(
+            &self.conn,
+            &inbox::NewItem {
+                bot_id: &bot.id,
+                kind: "budget",
+                title,
+                why: &format!(
+                    "The bot spent ${:.2} of its ${:.2} daily orbd USD cap (UTC). Raise the cap in Cloud Settings or wait until tomorrow.",
+                    (spent as f64) / 1_000_000.0,
+                    (day_cap as f64) / 1_000_000.0,
+                ),
+                recommendation: "Wait until UTC midnight or raise orbd.max_micro_usd_per_day.",
+                ..inbox::NewItem::default()
+            },
+        )?;
+        events::append(&self.conn, &note(&bot.id, None, "budget", title))?;
+        Ok(())
+    }
+
+    /// Provision a worktree and start the worker (local jail or colocated `orbd`). Environment
+    /// failures retry with backoff.
     fn start_task(&mut self, bot: &Bot, task: &Task, now: i64) -> Result<()> {
         tasks::transition(
             &self.conn,
@@ -258,10 +294,97 @@ impl Controller {
         let dir = self.task_dir(&bot.id, &task.id).join("runs").join(&run_id);
         std::fs::create_dir_all(&dir)?;
         let prompt = agent::worker_prompt(bot, &task);
+
+        if bot.cloud.backend == WorkerBackendKind::Orbd {
+            let key = submission_key(&bot.id, &task.id, attempt);
+            runs::create_with_backend(
+                &self.conn,
+                &runs::NewRun {
+                    bot_id: &bot.id,
+                    task_id: Some(&task.id),
+                    kind: "worker",
+                    attempt,
+                    dir: &dir.to_string_lossy(),
+                    epoch: self.epoch,
+                    cursor: 0,
+                    reserved_requests: i64::from(task.max_requests),
+                    deadline_at_ms: now + task.max_runtime_ms,
+                },
+                Some(&run_id),
+                "orbd",
+                Some(&key),
+            )?;
+            let req = WorkerRequest {
+                submission_key: key,
+                bot: bot.clone(),
+                task: task.clone(),
+                prompt,
+                base_commit: base,
+                branch: branch.clone(),
+                worktree,
+                run_dir: dir,
+            };
+            match self.orbd.submit(&req) {
+                Ok(sub) => {
+                    runs::mark_external_running(
+                        &self.conn,
+                        &run_id,
+                        &sub.external_id,
+                        sub.preview_url.as_deref(),
+                    )?;
+                    if let Some(url) = &sub.preview_url {
+                        let mut outcomes = task.outcomes.clone();
+                        outcomes.preview_url = Some(url.clone());
+                        tasks::set_outcomes(&self.conn, &task.id, &outcomes)?;
+                    }
+                    self.report.started += 1;
+                    tasks::transition(
+                        &self.conn,
+                        &task.id,
+                        TaskState::Provisioning,
+                        TaskState::Running,
+                    )?;
+                    let verb = if sub.reattached {
+                        "Reattached to"
+                    } else {
+                        "Started"
+                    };
+                    let text = format!(
+                        "{verb} orbd cloud worker {} for \"{}\" on branch {branch}.",
+                        sub.external_id, task.title
+                    );
+                    events::append(
+                        &self.conn,
+                        &note(&bot.id, Some(&task.id), "task_started", &text),
+                    )?;
+                    return Ok(());
+                }
+                Err(e) => {
+                    let msg = e.to_string();
+                    runs::end(
+                        &self.conn,
+                        &run_id,
+                        &runs::RunEnd {
+                            state: "lost",
+                            note: Some(&msg),
+                            used_requests: Some(0),
+                            ..runs::RunEnd::default()
+                        },
+                    )?;
+                    return self.provision_failed(bot, &task, attempt, &msg, now);
+                }
+            }
+        }
+
+        let role = if task.mode == "investigate" {
+            Role::Investigate
+        } else {
+            Role::Worker
+        };
         let argv = agent::argv(
             &self.cfg.agent_bin,
             bot,
-            Role::Worker,
+            role,
             self.cfg.isolation,
             &prompt,
             None,

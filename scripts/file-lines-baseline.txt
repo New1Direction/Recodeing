@@ -51,7 +51,7 @@
 1847 crates/recode-server/src/changes_api.rs
 1344 crates/recode-server/src/chatgpt_api.rs
 2854 crates/recode-server/src/field_api.rs
-5063 crates/recode-server/src/lib.rs
+5020 crates/recode-server/src/lib.rs
 825 crates/recode-server/src/live_ui_css.rs
 1133 crates/recode-server/src/protein_api.rs
 1065 crates/recode-server/src/providers_api.rs
@@ -90,7 +90,7 @@
 1651 crates/recode-wasm/src/lib.rs
 932 crates/recode/src/evaluation.rs
 1879 crates/recode/src/line.rs
-5902 crates/recode/src/main.rs
+5900 crates/recode/src/main.rs
 859 crates/recode/src/mcp.rs
 826 crates/recode/src/permissions.rs
 1099 crates/recode/tests/capabilities.rs

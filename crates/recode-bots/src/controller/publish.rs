@@ -41,6 +41,9 @@ fn note(conn: &Connection, bot: &Bot, task: &Task, kind: &str, text: &str) -> Re
 impl Controller {
     pub(crate) fn publish(&mut self, bot: &Bot, now: i64) -> Result<()> {
         for task in tasks::list_in(&self.conn, &bot.id, &[TaskState::Publishing])? {
+            if crate::store::releases::find_by_task(&self.conn, &task.id)?.is_some() {
+                continue;
+            }
             self.publish_task(bot, &task, now)?;
         }
         Ok(())
