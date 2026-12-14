@@ -245,18 +245,25 @@ impl Agent {
                         names.join(", ")
                     ))));
                 }
-                let root = self.root.clone();
                 let mut options = self.execution.clone();
                 if let Some(cancel) = cancel {
                     options.cancel = Some(cancel.clone());
                 }
-                // Asked for at each command, so a credential store made during the take counts.
-                options.unreadable_paths = self.gate.command_unreadable();
+                // Only tools that may spawn a sandboxed command need credential-store deny lists.
+                let needs_command_unreadable = match call.name.as_str() {
+                    "execute_command" | "write_file" => true,
+                    "patch" => call.input.get("dry_run").and_then(Value::as_bool) == Some(false),
+                    _ => false,
+                };
+                options.unreadable_paths = if needs_command_unreadable {
+                    self.gate.command_unreadable()
+                } else {
+                    Vec::new()
+                };
                 let guard = self.guarded.clone();
+                let normalizer = recode_gate::paths::PathNormalizer::new(&self.root);
                 options.read_allowed = Some(Arc::new(move |path| {
-                    guard
-                        .check(&recode_gate::paths::normalize(path, &root))
-                        .is_none()
+                    guard.check(&normalizer.normalize(path)).is_none()
                 }));
                 Ok(BuiltinPrepared::Run(Box::new(prepared), options, call_root))
             }

@@ -5,8 +5,8 @@
 //! `INDEX.md` timeline under `<memory_dir>/projects/<slug>/` so agents can search history with
 //! exact `take_id#seq` pointers in milliseconds without LLM summarization drift.
 
-use crate::receipt::extract_receipt;
-use crate::redact::{redact, redact_string};
+use crate::receipt::extract_receipt_iter;
+use crate::redact::{is_clean, redact, redact_string};
 use recode_core::{Block, Message, MessageKind, Part, Role};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
@@ -187,8 +187,7 @@ pub fn project_take_to_memory(
     memory_dir: &Path,
     input: &TakeProjectionInput<'_>,
 ) -> Result<PathBuf, String> {
-    let raw_msgs: Vec<Message> = input.messages.iter().map(|(_, m)| (*m).clone()).collect();
-    let receipt = extract_receipt(&raw_msgs);
+    let receipt = extract_receipt_iter(input.messages.iter().map(|(_, m)| *m));
 
     let slug = project_slug(input.project_root);
     let proj_dir = memory_dir.join("projects").join(&slug);
@@ -216,8 +215,12 @@ pub fn project_take_to_memory(
                     input: arg,
                 } = block
                 {
-                    let (clean_arg, _) = redact(arg);
-                    let sig_raw = format!("{name}:{}", clean_arg);
+                    let sig_raw = if is_clean(arg) {
+                        format!("{name}:{arg}")
+                    } else {
+                        let (clean_arg, _) = redact(arg);
+                        format!("{name}:{clean_arg}")
+                    };
                     let sig = hex::encode(Sha256::digest(sig_raw.as_bytes()));
                     call_signatures.insert(id.clone(), (name.clone(), sig.clone()));
                     last_seq_by_sig.insert(sig, *seq);
@@ -386,13 +389,24 @@ fn update_project_index(
     project_root: &str,
     new_entry: IndexEntry,
 ) -> Result<(), String> {
+    const MAX_PROJECT_MANIFEST_ENTRIES: usize = 240;
     let manifest_path = proj_dir.join("index_manifest.json");
     let mut entries: BTreeMap<String, IndexEntry> = fs::read_to_string(&manifest_path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
     entries.insert(new_entry.take_id.clone(), new_entry);
-    let manifest_json = serde_json::to_string_pretty(&entries)
+    if entries.len() > MAX_PROJECT_MANIFEST_ENTRIES {
+        let mut keys: Vec<(u64, String)> = entries
+            .iter()
+            .map(|(k, v)| (v.updated_ms, k.clone()))
+            .collect();
+        keys.sort_by_key(|b| std::cmp::Reverse(b.0));
+        for (_, old_key) in keys.into_iter().skip(MAX_PROJECT_MANIFEST_ENTRIES) {
+            entries.remove(&old_key);
+        }
+    }
+    let manifest_json = serde_json::to_string(&entries)
         .map_err(|err| format!("Failed serializing project index manifest: {err}"))?;
     write_json_atomic(&manifest_path, &manifest_json)?;
 
@@ -436,13 +450,24 @@ fn update_project_index(
 }
 
 fn update_global_index(memory_dir: &Path, slug: &str, new_entry: IndexEntry) -> Result<(), String> {
+    const MAX_GLOBAL_MANIFEST_ENTRIES: usize = 400;
     let manifest_path = memory_dir.join("global_index_manifest.json");
     let mut entries: BTreeMap<String, (String, IndexEntry)> = fs::read_to_string(&manifest_path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
     entries.insert(new_entry.take_id.clone(), (slug.to_string(), new_entry));
-    let manifest_json = serde_json::to_string_pretty(&entries)
+    if entries.len() > MAX_GLOBAL_MANIFEST_ENTRIES {
+        let mut keys: Vec<(u64, String)> = entries
+            .iter()
+            .map(|(k, (_, v))| (v.updated_ms, k.clone()))
+            .collect();
+        keys.sort_by_key(|b| std::cmp::Reverse(b.0));
+        for (_, old_key) in keys.into_iter().skip(MAX_GLOBAL_MANIFEST_ENTRIES) {
+            entries.remove(&old_key);
+        }
+    }
+    let manifest_json = serde_json::to_string(&entries)
         .map_err(|err| format!("Failed serializing global index manifest: {err}"))?;
     write_json_atomic(&manifest_path, &manifest_json)?;
 

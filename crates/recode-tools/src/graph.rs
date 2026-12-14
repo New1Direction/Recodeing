@@ -1,9 +1,9 @@
 use crate::command::ExecutionOptions;
+pub(crate) use crate::graph_cache::GraphOptions;
 use crate::redact_complete_output;
 use ignore::WalkBuilder;
 use recode_core::ToolOutput;
 use serde::Serialize;
-use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 use std::path::Path;
@@ -42,44 +42,8 @@ pub struct CodeGraph {
     pub truncated: bool,
 }
 
-/// Parameters for `code_graph`.
-pub(crate) struct GraphOptions {
-    query: Option<String>,
-    limit: usize,
-}
-
-impl GraphOptions {
-    pub fn parse(input: &Map<String, Value>) -> Result<Self, String> {
-        let query = match input.get("query") {
-            None => None,
-            Some(Value::String(raw)) => {
-                let trimmed = raw.trim();
-                if trimmed.is_empty() {
-                    return Err("`query` must be a non-empty string".into());
-                }
-                if trimmed.len() > 128 {
-                    return Err("`query` exceeds 128 bytes".into());
-                }
-                Some(trimmed.to_owned())
-            }
-            Some(_) => return Err("`query` must be a string".into()),
-        };
-
-        let limit = match input.get("limit") {
-            None => 120,
-            Some(value) => value
-                .as_u64()
-                .filter(|v| (1..=200).contains(v))
-                .ok_or("`limit` must be an integer between 1 and 200")?
-                as usize,
-        };
-
-        Ok(Self { query, limit })
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Lang {
+pub(crate) enum Lang {
     Rust,
     TsJs,
     Python,
@@ -97,7 +61,7 @@ impl Lang {
     }
 }
 
-fn detect_lang(path: &Path) -> Option<Lang> {
+pub(crate) fn detect_lang(path: &Path) -> Option<Lang> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     match ext.as_str() {
         "rs" => Some(Lang::Rust),
@@ -157,7 +121,8 @@ fn count_symbols_quick(text: &str, lang: Lang) -> usize {
     count
 }
 
-struct RawRef {
+#[derive(Clone)]
+pub(crate) struct RawRef {
     line: usize,
     spec: String,
     kind: &'static str,
@@ -502,36 +467,56 @@ pub fn build_code_graph(
     max_files: usize,
     exec: &ExecutionOptions,
 ) -> Result<CodeGraph, String> {
+    build_code_graph_inner(root, target, query, max_files, exec, None)
+}
+
+type FileVisitor<'a> = &'a mut dyn FnMut(&str, Lang, &str);
+
+pub(crate) fn build_code_graph_with_visitor(
+    root: &Path,
+    target: &Path,
+    query: Option<&str>,
+    max_files: usize,
+    exec: &ExecutionOptions,
+    visitor: FileVisitor<'_>,
+) -> Result<CodeGraph, String> {
+    build_code_graph_inner(root, target, query, max_files, exec, Some(visitor))
+}
+
+fn build_code_graph_inner(
+    root: &Path,
+    target: &Path,
+    query: Option<&str>,
+    max_files: usize,
+    exec: &ExecutionOptions,
+    mut visitor: Option<FileVisitor<'_>>,
+) -> Result<CodeGraph, String> {
     if !target.exists() {
         return Err("graph path does not exist".into());
     }
     let project = recode_ffi::open_directory(root)
         .map_err(|_| "cannot open the project directory without following links")?;
     let cap = max_files.clamp(1, MAX_IMPACT_GRAPH_FILES);
-
+    let now_nanos = crate::graph_cache::now_unix_nanos();
     let mut walk = WalkBuilder::new(target);
     walk.follow_links(false)
         .require_git(false)
         .max_depth(Some(32))
         .filter_entry(|entry| {
-            if entry.depth() == 0 {
-                return true;
-            }
-            if entry.file_type().is_some_and(|ft| ft.is_dir())
-                && let Some(name) = entry.file_name().to_str()
-            {
-                return !matches!(
-                    name,
-                    ".recode"
-                        | "node_modules"
-                        | "target"
-                        | "dist"
-                        | "build"
-                        | ".venv"
-                        | "__pycache__"
-                );
-            }
-            true
+            entry.depth() == 0
+                || !entry.file_type().is_some_and(|ft| ft.is_dir())
+                || entry.file_name().to_str().is_none_or(|n| {
+                    !matches!(
+                        n,
+                        ".recode"
+                            | "node_modules"
+                            | "target"
+                            | "dist"
+                            | "build"
+                            | ".venv"
+                            | "__pycache__"
+                    )
+                })
         })
         .sort_by_file_path(|left, right| left.cmp(right));
 
@@ -552,11 +537,7 @@ pub fn build_code_graph(
         let Some(lang) = detect_lang(entry.path()) else {
             continue;
         };
-        if exec
-            .read_allowed
-            .as_ref()
-            .is_some_and(|allowed| !allowed(entry.path()))
-        {
+        if exec.read_allowed.as_ref().is_some_and(|a| !a(entry.path())) {
             continue;
         }
         let Ok(relative) = entry.path().strip_prefix(root) else {
@@ -565,20 +546,28 @@ pub fn build_code_graph(
         let Some(relative_text) = relative.to_str() else {
             continue;
         };
-        if !recode_tape::redact::scan(&Value::String(relative_text.to_owned())).is_empty() {
+        if !recode_tape::redact::is_clean_str(relative_text) {
             continue;
         }
         if scanned_files >= cap {
             truncated = true;
             break;
         }
+        let rel_norm = relative_text.replace('\\', "/");
+        if visitor.is_none()
+            && let Ok(meta) = entry.metadata()
+            && let Some((syms, refs)) =
+                crate::graph_cache::get_cached(entry.path(), &meta, lang, now_nanos)
+        {
+            scanned_files += 1;
+            file_records.insert(rel_norm, (lang, syms, refs));
+            continue;
+        }
         let Ok(file) = crate::files::open_relative_file(&project, relative) else {
             continue;
         };
-        if file
-            .metadata()
-            .map_or(true, |m| !m.is_file() || m.len() > MAX_FILE_BYTES)
-        {
+        let Ok(meta) = file.metadata() else { continue };
+        if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
             continue;
         }
         let mut bytes = Vec::new();
@@ -598,9 +587,12 @@ pub fn build_code_graph(
             continue;
         };
         scanned_files += 1;
-        let rel_norm = relative_text.replace('\\', "/");
         let syms = count_symbols_quick(&redacted, lang);
         let refs = extract_refs(&redacted, lang);
+        crate::graph_cache::put_cached(entry.path(), &meta, lang, syms, &refs, now_nanos);
+        if let Some(visit) = visitor.as_mut() {
+            visit(&rel_norm, lang, &redacted);
+        }
         file_records.insert(rel_norm, (lang, syms, refs));
     }
 

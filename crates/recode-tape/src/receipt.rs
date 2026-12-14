@@ -149,6 +149,13 @@ fn truncate_command(cmd: &str) -> String {
 
 /// Deterministically extract a [`VerificationReceipt`] from raw stored messages.
 pub fn extract_receipt(messages: &[Message]) -> VerificationReceipt {
+    extract_receipt_iter(messages.iter())
+}
+
+/// Deterministically extract a [`VerificationReceipt`] from borrowed messages without cloning.
+pub fn extract_receipt_iter<'a>(
+    messages: impl IntoIterator<Item = &'a Message>,
+) -> VerificationReceipt {
     let mut files = BTreeSet::new();
     let mut cmd_calls: HashMap<String, (usize, bool)> = HashMap::new();
     let mut call_names: HashMap<String, String> = HashMap::new();

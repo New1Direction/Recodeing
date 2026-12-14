@@ -4,7 +4,6 @@ use recode_ffi::{NativeError, ProcessOptions};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -155,7 +154,11 @@ pub(crate) fn run_command(
     let before_snapshot = if options.skip_shell_change_report {
         None
     } else {
-        Some(snapshot_workspace(root, options.read_allowed.as_deref()))
+        Some(snapshot_workspace(
+            root,
+            options.read_allowed.as_deref(),
+            None,
+        ))
     };
     let process_options = ProcessOptions {
         argv,
@@ -190,7 +193,7 @@ pub(crate) fn run_command(
         );
     }
     let change_report = before_snapshot.map(|before| {
-        let after = snapshot_workspace(root, options.read_allowed.as_deref());
+        let after = snapshot_workspace(root, options.read_allowed.as_deref(), Some(&before));
         diff_snapshots(&before, &after)
     });
     let status = if let Some(errno) = result.spawn_errno {
@@ -694,12 +697,17 @@ impl ShellChangeReport {
     }
 }
 
-fn snapshot_workspace(root: &Path, read_allowed: Option<&ReadPolicy>) -> WorkspaceSnapshot {
+fn snapshot_workspace(
+    root: &Path,
+    read_allowed: Option<&ReadPolicy>,
+    previous: Option<&WorkspaceSnapshot>,
+) -> WorkspaceSnapshot {
     if !root.is_dir() {
         return WorkspaceSnapshot::default();
     }
     let start = Instant::now();
     let deadline = Duration::from_millis(MAX_SNAPSHOT_MS);
+    let now_nanos = crate::graph_cache::now_unix_nanos();
     let mut builder = ignore::WalkBuilder::new(root);
     builder
         .hidden(false)
@@ -708,19 +716,19 @@ fn snapshot_workspace(root: &Path, read_allowed: Option<&ReadPolicy>) -> Workspa
         .ignore(true)
         .follow_links(false)
         .filter_entry(|entry| {
-            if entry.depth() > 0 && entry.file_type().is_some_and(|ft| ft.is_dir()) {
-                return entry
+            entry.depth() == 0
+                || !entry.file_type().is_some_and(|ft| ft.is_dir())
+                || entry
                     .file_name()
                     .to_str()
-                    .is_none_or(|name| !SKIPPED_SNAPSHOT_DIRS.contains(&name));
-            }
-            true
+                    .is_none_or(|name| !SKIPPED_SNAPSHOT_DIRS.contains(&name))
         });
 
     let mut files = BTreeMap::new();
     let mut truncated = false;
     let mut hashed_files = 0usize;
     let mut hashed_bytes = 0u64;
+    let mut hash_buf = [0u8; 4096];
 
     for (idx, entry_res) in builder.build().enumerate() {
         if idx >= MAX_SNAPSHOT_ENTRIES || (idx > 0 && idx % 64 == 0 && start.elapsed() >= deadline)
@@ -728,9 +736,7 @@ fn snapshot_workspace(root: &Path, read_allowed: Option<&ReadPolicy>) -> Workspa
             truncated = true;
             break;
         }
-        let Ok(entry) = entry_res else {
-            continue;
-        };
+        let Ok(entry) = entry_res else { continue };
         if !entry.file_type().is_some_and(|ft| ft.is_file()) {
             continue;
         }
@@ -738,69 +744,51 @@ fn snapshot_workspace(root: &Path, read_allowed: Option<&ReadPolicy>) -> Workspa
         let Ok(rel) = path.strip_prefix(root) else {
             continue;
         };
-        let Ok(meta) = entry.metadata() else {
-            continue;
+        let Ok(meta) = entry.metadata() else { continue };
+        let stamp = crate::graph_cache::file_stamp(&meta);
+        let key = rel.to_string_lossy().into_owned();
+        // On Unix, kernel ctime changes on every write/truncate/utimes, so files untouched for
+        // >2s on sub-second filesystems never need content hashing before or after the command.
+        let needs_hash = match previous {
+            Some(before) => before.files.get(&key).is_some_and(|p| {
+                p.small_hash.is_some()
+                    && p.len == stamp.len
+                    && p.mtime_nanos == stamp.mtime_nanos
+                    && p.ctime_nanos == stamp.ctime_nanos
+                    && p.ino == stamp.ino
+            }),
+            None => !crate::graph_cache::is_cacheable(stamp, now_nanos),
         };
-        let len = meta.len();
-        let mtime_nanos = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_nanos() as i128);
-        #[cfg(unix)]
-        let (ctime_nanos, ino) = {
-            use std::os::unix::fs::MetadataExt;
-            let ctime = (meta.ctime() as i128) * 1_000_000_000 + (meta.ctime_nsec() as i128);
-            (Some(ctime), Some(meta.ino()))
-        };
-        #[cfg(not(unix))]
-        let (ctime_nanos, ino) = (None, None);
-
-        let small_hash = if len <= MAX_SMALL_HASH_BYTES
+        let small_hash = if needs_hash
+            && stamp.len <= MAX_SMALL_HASH_BYTES
             && hashed_files < MAX_SMALL_HASH_FILES
-            && hashed_bytes.saturating_add(len) <= MAX_SMALL_HASH_TOTAL_BYTES
+            && hashed_bytes.saturating_add(stamp.len) <= MAX_SMALL_HASH_TOTAL_BYTES
             && read_allowed.is_none_or(|allowed| allowed(path))
         {
-            let h = fnv1a_file(path, MAX_SMALL_HASH_BYTES as usize);
+            let h =
+                crate::graph_cache::fnv1a_file(path, MAX_SMALL_HASH_BYTES as usize, &mut hash_buf);
             if h.is_some() {
                 hashed_files += 1;
-                hashed_bytes = hashed_bytes.saturating_add(len);
+                hashed_bytes = hashed_bytes.saturating_add(stamp.len);
             }
             h
         } else {
             None
         };
 
-        let key = rel.to_string_lossy().into_owned();
         files.insert(
             key,
             FileFingerprint {
-                len,
-                mtime_nanos,
-                ctime_nanos,
-                ino,
+                len: stamp.len,
+                mtime_nanos: stamp.mtime_nanos,
+                ctime_nanos: stamp.ctime_nanos,
+                ino: stamp.ino,
                 small_hash,
             },
         );
     }
 
     WorkspaceSnapshot { files, truncated }
-}
-
-fn fnv1a_file(path: &Path, max_bytes: usize) -> Option<u64> {
-    let file = std::fs::File::open(path).ok()?;
-    let mut reader = file.take(max_bytes as u64 + 1);
-    let mut buf = Vec::new();
-    reader.read_to_end(&mut buf).ok()?;
-    if buf.len() > max_bytes {
-        return None;
-    }
-    let mut hash: u64 = 0xcbf29ce484222325;
-    for byte in buf {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    Some(hash)
 }
 
 fn diff_snapshots(before: &WorkspaceSnapshot, after: &WorkspaceSnapshot) -> ShellChangeReport {

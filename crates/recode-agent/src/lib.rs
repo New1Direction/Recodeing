@@ -50,6 +50,7 @@ mod swarm_tool;
 mod tests;
 mod tool_support;
 mod unplugged;
+mod unplugged_comp;
 pub mod worktree;
 
 use notes::*;
@@ -639,9 +640,23 @@ fn checked_request_hash(request: &ModelRequest) -> Result<String, AgentError> {
         return checked_hash(request);
     }
     let value = serde_json::to_value(request)?;
-    let mut scan_value = value.clone();
-    mcp::prepare_request_scan(&mut scan_value);
-    hash_after_scan(&value, &scan_value)
+    if let Value::Object(map) = &value {
+        for (key, field) in map {
+            if key == "tools" {
+                let mut tools_wrapper = serde_json::json!({ "tools": field.clone() });
+                mcp::prepare_request_scan(&mut tools_wrapper);
+                require_clean(&tools_wrapper)?;
+            } else if recode_tape::redact::is_sensitive_key(key)
+                || !recode_tape::redact::is_clean(field)
+            {
+                return Err(AgentError::Redaction);
+            }
+        }
+    } else {
+        require_clean(&value)?;
+    }
+    let encoded = serde_json::to_vec(&value)?;
+    Ok(hex::encode(recode_ffi::sha256(&encoded)))
 }
 
 fn hash_after_scan(value: &Value, scan_value: &Value) -> Result<String, AgentError> {
