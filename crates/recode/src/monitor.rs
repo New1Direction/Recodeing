@@ -12,11 +12,142 @@ use recode_tui::monitor::{
 };
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const TELEMETRY_STATUS: &str = "off (none built in)";
 const MAX_AGENTS_SHOW: usize = 20;
 const MAX_TOOLS_SHOW: usize = 20;
+const STORAGE_CACHE_TTL: Duration = Duration::from_secs(10);
+
+type StorageCachePayload = (Vec<MonitorStorageBucket>, Vec<MonitorWorktreeRow>, u64);
+
+struct CachedStorage {
+    key: (PathBuf, Option<PathBuf>),
+    captured_at: Instant,
+    payload: StorageCachePayload,
+}
+
+fn storage_cache() -> &'static Mutex<Option<CachedStorage>> {
+    static CACHE: OnceLock<Mutex<Option<CachedStorage>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn collect_storage_and_worktrees(
+    dirs: &Dirs,
+    project_filter: Option<&Path>,
+    recent_workspaces: &[String],
+    allow_cache: bool,
+) -> StorageCachePayload {
+    let key = (dirs.data.clone(), project_filter.map(|p| p.to_path_buf()));
+    if allow_cache
+        && let Ok(guard) = storage_cache().lock()
+        && let Some(cached) = guard.as_ref()
+        && cached.key == key
+        && cached.captured_at.elapsed() < STORAGE_CACHE_TTL
+    {
+        return cached.payload.clone();
+    }
+
+    let recode_db_bytes = sqlite_family_bytes(&dirs.db_file());
+    let data_split = worktrees::measure_data_dir_split(&dirs.data, worktrees::MAX_WALK_ENTRIES);
+    let sqlite_bytes = recode_db_bytes.saturating_add(data_split.bots.bytes);
+    let other_data_bytes = data_split
+        .total
+        .bytes
+        .saturating_sub(sqlite_bytes)
+        .saturating_sub(data_split.pressings.bytes);
+
+    let cache_measure = worktrees::measure_tree(&dirs.cache, worktrees::MAX_WALK_ENTRIES);
+    let mac_log_path = dirs.home.join("Library/Logs/Recodeing.log");
+    let mac_log_bytes = std::fs::symlink_metadata(&mac_log_path)
+        .ok()
+        .filter(|md| !md.file_type().is_symlink() && md.is_file())
+        .map_or(0, |md| md.len());
+    let cache_and_logs_bytes = cache_measure.bytes.saturating_add(mac_log_bytes);
+
+    let projects = project_candidates(project_filter, recent_workspaces);
+    let mut worktrees = Vec::new();
+    let mut worktrees_bytes = 0u64;
+    let mut worktrees_truncated = false;
+    for proj in &projects {
+        for wt in worktrees::scan_managed_worktrees(proj) {
+            worktrees_bytes = worktrees_bytes.saturating_add(wt.bytes);
+            worktrees_truncated |= wt.truncated;
+            worktrees.push(MonitorWorktreeRow {
+                name: wt.name,
+                project: wt.project,
+                branch: wt.branch.unwrap_or_else(|| "detached".to_string()),
+                bytes: wt.bytes,
+                truncated: wt.truncated,
+                age_days: wt.age_days,
+                dirty: wt.dirty,
+                merged: wt.merged,
+            });
+        }
+    }
+    worktrees.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
+
+    let pressings_dir = dirs.data.join("pressings");
+    let mut storage = vec![
+        MonitorStorageBucket {
+            label: "Worktrees".to_string(),
+            path: projects
+                .first()
+                .map(|p| p.join(".recode/worktrees").display().to_string())
+                .unwrap_or_else(|| ".recode/worktrees".to_string()),
+            bytes: worktrees_bytes,
+            truncated: worktrees_truncated,
+            note: format!(
+                "{} managed across {} repo(s)",
+                worktrees.len(),
+                projects.len()
+            ),
+        },
+        MonitorStorageBucket {
+            label: "SQLite DBs".to_string(),
+            path: dirs.db_file().display().to_string(),
+            bytes: sqlite_bytes,
+            truncated: data_split.bots.truncated,
+            note: "recode.db + bots.db (+WAL)".to_string(),
+        },
+        MonitorStorageBucket {
+            label: "Data & Tapes".to_string(),
+            path: dirs.data.display().to_string(),
+            bytes: other_data_bytes,
+            truncated: data_split.total.truncated,
+            note: "tapes, preferences, auth".to_string(),
+        },
+        MonitorStorageBucket {
+            label: "Pressings".to_string(),
+            path: pressings_dir.display().to_string(),
+            bytes: data_split.pressings.bytes,
+            truncated: data_split.pressings.truncated,
+            note: "published agent pages".to_string(),
+        },
+        MonitorStorageBucket {
+            label: "Cache & Logs".to_string(),
+            path: dirs.cache.display().to_string(),
+            bytes: cache_and_logs_bytes,
+            truncated: cache_measure.truncated,
+            note: "cache + desktop logs".to_string(),
+        },
+    ];
+    storage.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.label.cmp(&b.label)));
+    let total_storage_bytes = storage
+        .iter()
+        .fold(0u64, |acc, b| acc.saturating_add(b.bytes));
+
+    let payload = (storage, worktrees, total_storage_bytes);
+    if let Ok(mut guard) = storage_cache().lock() {
+        *guard = Some(CachedStorage {
+            key,
+            captured_at: Instant::now(),
+            payload: payload.clone(),
+        });
+    }
+    payload
+}
 
 fn now_ms() -> i64 {
     SystemTime::now()
@@ -124,11 +255,22 @@ fn project_candidates(project_filter: Option<&Path>, recent_workspaces: &[String
 }
 
 pub(crate) fn collect_monitor_view(project_filter: Option<&Path>) -> Result<MonitorView> {
-    let dirs = Dirs::from_env().context("cannot resolve Recodeing directories")?;
-    collect_monitor_view_for(&dirs, project_filter)
+    collect_monitor_view_inner(project_filter, false)
 }
 
-fn collect_monitor_view_for(dirs: &Dirs, project_filter: Option<&Path>) -> Result<MonitorView> {
+fn collect_monitor_view_inner(
+    project_filter: Option<&Path>,
+    allow_storage_cache: bool,
+) -> Result<MonitorView> {
+    let dirs = Dirs::from_env().context("cannot resolve Recodeing directories")?;
+    collect_monitor_view_for(&dirs, project_filter, allow_storage_cache)
+}
+
+fn collect_monitor_view_for(
+    dirs: &Dirs,
+    project_filter: Option<&Path>,
+    allow_storage_cache: bool,
+) -> Result<MonitorView> {
     let loaded_settings = settings::load(dirs, None, None).ok();
     let ui_settings = loaded_settings.as_ref().map(|l| &l.merged_untrusted().ui);
     let configured_theme = ui_settings.and_then(|ui| ui.theme.as_deref());
@@ -256,100 +398,9 @@ fn collect_monitor_view_for(dirs: &Dirs, project_filter: Option<&Path>) -> Resul
         }
     }
 
-    // Storage breakdown (symlink-safe, bounded, no double-counting)
-    let recode_db_bytes = sqlite_family_bytes(&dirs.db_file());
-    let bots_dir = dirs.data.join("bots");
-    let bots_dir_measure = worktrees::measure_tree(&bots_dir, worktrees::MAX_WALK_ENTRIES);
-    let sqlite_bytes = recode_db_bytes.saturating_add(bots_dir_measure.bytes);
-
-    let pressings_dir = dirs.data.join("pressings");
-    let pressings_measure = worktrees::measure_tree(&pressings_dir, worktrees::MAX_WALK_ENTRIES);
-
-    let data_total = worktrees::measure_tree(&dirs.data, worktrees::MAX_WALK_ENTRIES);
-    let other_data_bytes = data_total
-        .bytes
-        .saturating_sub(sqlite_bytes)
-        .saturating_sub(pressings_measure.bytes);
-
-    let cache_measure = worktrees::measure_tree(&dirs.cache, worktrees::MAX_WALK_ENTRIES);
-    let mac_log_path = dirs.home.join("Library/Logs/Recodeing.log");
-    let mac_log_bytes = std::fs::symlink_metadata(&mac_log_path)
-        .ok()
-        .filter(|md| !md.file_type().is_symlink() && md.is_file())
-        .map_or(0, |md| md.len());
-    let cache_and_logs_bytes = cache_measure.bytes.saturating_add(mac_log_bytes);
-
-    let projects = project_candidates(project_filter, recent_workspaces);
-    let mut worktrees = Vec::new();
-    let mut worktrees_bytes = 0u64;
-    let mut worktrees_truncated = false;
-    for proj in &projects {
-        for wt in worktrees::scan_managed_worktrees(proj) {
-            worktrees_bytes = worktrees_bytes.saturating_add(wt.bytes);
-            worktrees_truncated |= wt.truncated;
-            worktrees.push(MonitorWorktreeRow {
-                name: wt.name,
-                project: wt.project,
-                branch: wt.branch.unwrap_or_else(|| "detached".to_string()),
-                bytes: wt.bytes,
-                truncated: wt.truncated,
-                age_days: wt.age_days,
-                dirty: wt.dirty,
-                merged: wt.merged,
-            });
-        }
-    }
-    worktrees.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
-
-    let mut storage = vec![
-        MonitorStorageBucket {
-            label: "Worktrees".to_string(),
-            path: projects
-                .first()
-                .map(|p| p.join(".recode/worktrees").display().to_string())
-                .unwrap_or_else(|| ".recode/worktrees".to_string()),
-            bytes: worktrees_bytes,
-            truncated: worktrees_truncated,
-            note: format!(
-                "{} managed across {} repo(s)",
-                worktrees.len(),
-                projects.len()
-            ),
-        },
-        MonitorStorageBucket {
-            label: "SQLite DBs".to_string(),
-            path: dirs.db_file().display().to_string(),
-            bytes: sqlite_bytes,
-            truncated: bots_dir_measure.truncated,
-            note: "recode.db + bots.db (+WAL)".to_string(),
-        },
-        MonitorStorageBucket {
-            label: "Data & Tapes".to_string(),
-            path: dirs.data.display().to_string(),
-            bytes: other_data_bytes,
-            truncated: data_total.truncated,
-            note: "tapes, preferences, auth".to_string(),
-        },
-        MonitorStorageBucket {
-            label: "Pressings".to_string(),
-            path: pressings_dir.display().to_string(),
-            bytes: pressings_measure.bytes,
-            truncated: pressings_measure.truncated,
-            note: "published agent pages".to_string(),
-        },
-        MonitorStorageBucket {
-            label: "Cache & Logs".to_string(),
-            path: dirs.cache.display().to_string(),
-            bytes: cache_and_logs_bytes,
-            truncated: cache_measure.truncated,
-            note: "cache + desktop logs".to_string(),
-        },
-    ];
-    storage.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.label.cmp(&b.label)));
-
-    let total_storage_bytes = storage
-        .iter()
-        .fold(0u64, |acc, b| acc.saturating_add(b.bytes));
+    // Storage breakdown (single-pass data walk + cached in live mode so 1s polls don't re-walk disk)
+    let (storage, worktrees, total_storage_bytes) =
+        collect_storage_and_worktrees(dirs, project_filter, recent_workspaces, allow_storage_cache);
 
     Ok(MonitorView {
         generated_ms: now_ms(),
@@ -371,7 +422,7 @@ fn collect_monitor_view_for(dirs: &Dirs, project_filter: Option<&Path>) -> Resul
 }
 
 pub(crate) fn run_top(project: Option<PathBuf>, interval_ms: u64, once: bool) -> Result<()> {
-    let initial = collect_monitor_view(project.as_deref())?;
+    let initial = collect_monitor_view_inner(project.as_deref(), false)?;
     if once {
         print!("{}", render_plain_text(&initial));
         return Ok(());
@@ -385,8 +436,16 @@ pub(crate) fn run_top(project: Option<PathBuf>, interval_ms: u64, once: bool) ->
     let theme = resolve_monitor_theme(&dirs, project.as_deref(), configured_theme);
     let interval = Duration::from_millis(interval_ms.clamp(250, 30_000));
 
+    let fallback = initial.clone();
+    let mut initial_once = Some(initial);
     run_live(
-        || collect_monitor_view(project.as_deref()).unwrap_or_else(|_| initial.clone()),
+        || {
+            if let Some(first) = initial_once.take() {
+                return first;
+            }
+            collect_monitor_view_inner(project.as_deref(), true)
+                .unwrap_or_else(|_| fallback.clone())
+        },
         &theme,
         interval,
     )?;
@@ -424,7 +483,7 @@ mod tests {
         )
         .unwrap();
 
-        let view = collect_monitor_view_for(&dirs, Some(tmp.path())).unwrap();
+        let view = collect_monitor_view_for(&dirs, Some(tmp.path()), false).unwrap();
         assert_eq!(view.theme_id, "omarchy");
         assert_eq!(view.active_runs, 0);
         assert_eq!(view.active_bots, 0);

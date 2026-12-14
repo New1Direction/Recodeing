@@ -53,19 +53,20 @@ pub fn seed_demo_project(project: &Path) -> Result<()> {
         .current_dir(project)
         .status();
     let _ = std::process::Command::new(git)
-        .args(["config", "user.name", "Recodeing Demo"])
-        .current_dir(project)
-        .status();
-    let _ = std::process::Command::new(git)
-        .args(["config", "user.email", "demo@recodeing.local"])
-        .current_dir(project)
-        .status();
-    let _ = std::process::Command::new(git)
         .args(["add", "-A"])
         .current_dir(project)
         .status();
     let _ = std::process::Command::new(git)
-        .args(["commit", "-q", "-m", "Initial demo workspace"])
+        .args([
+            "-c",
+            "user.name=Recodeing Demo",
+            "-c",
+            "user.email=demo@recodeing.local",
+            "commit",
+            "-q",
+            "-m",
+            "Initial demo workspace",
+        ])
         .current_dir(project)
         .status();
 

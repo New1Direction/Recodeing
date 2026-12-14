@@ -35,10 +35,13 @@ class WorkReceipt {
   constructor() {
     this.current = null;
     this.last = null;
+    this._nextId = 1;
   }
 
   start() {
     this.current = {
+      _id: this._nextId++,
+      _ver: 1,
       status: "working",
       reason: null,
       tools: new Map(),
@@ -50,24 +53,37 @@ class WorkReceipt {
   tool(id, name) {
     if (typeof id !== "string" || !id || id.length > 256) {
       this.current.incomplete = true;
+      this.current._ver += 1;
       return null;
     }
     let item = this.current.tools.get(id);
     if (!item) {
       if (this.current.tools.size >= 64) {
         this.current.incomplete = true;
+        this.current._ver += 1;
         return null;
       }
       item = { name: "Unknown tool", status: "proposed", paths: [] };
       this.current.tools.set(id, item);
+      this.current._ver += 1;
     }
-    if (typeof name === "string" && name && name.length <= 256)
+    if (typeof name === "string" && name && name.length <= 256 && item.name !== name) {
       item.name = name;
+      this.current._ver += 1;
+    }
     return item;
   }
 
   observe(event) {
     if (!event || typeof event !== "object") return this.last;
+    if (
+      event.type === "stream_event" ||
+      event.type === "delta" ||
+      event.type === "thinking_delta" ||
+      event.type === "text_delta"
+    ) {
+      return this.last;
+    }
     const content =
       event.message && Array.isArray(event.message.content)
         ? event.message.content
@@ -164,6 +180,7 @@ class WorkReceipt {
       current.reason =
         typeof event.error_code === "string" ? event.error_code : null;
       current.done = true;
+      current._ver += 1;
       this.last = current;
     } else if (event.type === "system" && event.subtype === "turn_finished") {
       if (current.status !== "failed") {
@@ -173,6 +190,7 @@ class WorkReceipt {
           typeof event.stop_reason === "string" ? event.stop_reason : null;
       }
       current.done = true;
+      current._ver += 1;
       this.last = current;
     } else if (
       event.type === "system" &&
@@ -181,6 +199,7 @@ class WorkReceipt {
     ) {
       current.status = "unknown";
       current.done = true;
+      current._ver += 1;
       this.last = current;
     } else if (
       event.type === "dashboard" &&
@@ -189,6 +208,7 @@ class WorkReceipt {
     ) {
       current.status = "unknown";
       current.done = true;
+      current._ver += 1;
       this.last = current;
     } else if (event.type === "result" && event.is_error === true) {
       current.status =
@@ -196,6 +216,7 @@ class WorkReceipt {
       current.reason =
         typeof event.error_code === "string" ? event.error_code : null;
       current.done = true;
+      current._ver += 1;
       this.last = current;
     }
     return this.last;

@@ -587,8 +587,11 @@
       } else {
         s.detail = null;
       }
+      const prevDigest = s.lastDigest || "";
+      const nextDigest = JSON.stringify([s.activeId, s.list.map((x) => [x.id, x.status, x.member_count, x.working_count, x.post_count]), s.detail?.swarm?.status, s.detail?.swarm?.updated_at, s.detail?.swarm?.posts?.length, (s.detail?.swarm?.members || []).map((m) => [m.name, m.state, m.turns])]);
+      s.lastDigest = nextDigest;
       updateRailBadge();
-      if (isVisible()) render();
+      if (isVisible() && (!silent || nextDigest !== prevDigest)) render();
     } catch {
       // Non-fatal in background poll
     } finally {
@@ -1677,22 +1680,17 @@
   }
 
   function stopAnimation() {
-    if (s.rafId !== null) {
-      cancelAnimationFrame(s.rafId);
-      s.rafId = null;
-    }
+    if (s.rafId !== null) { cancelAnimationFrame(s.rafId); s.rafId = null; }
   }
-
   function startAnimation() {
     stopAnimation();
-    const frame = () => {
-      if (!isVisible() || s.tab !== "graph" || !s.els.graphCanvas || !s.detail?.swarm) {
-        s.rafId = null;
-        return;
-      }
-      s.particleClock += 0.025;
-      drawGraphCanvas(s.els.graphCanvas, s.detail.swarm);
-      s.rafId = requestAnimationFrame(frame);
+    let lastDraw = 0;
+    const frame = (now) => {
+      const swarm = s.detail?.swarm;
+      if (!isVisible() || s.tab !== "graph" || !s.els.graphCanvas || !swarm) { s.rafId = null; return; }
+      const active = swarm.status === "running" || s.playing || (swarm.members || []).some((m) => m.state === "working");
+      if (!lastDraw || now - lastDraw >= 32) { lastDraw = now || 1; if (active) s.particleClock += 0.05; drawGraphCanvas(s.els.graphCanvas, swarm); }
+      s.rafId = active ? requestAnimationFrame(frame) : null;
     };
     s.rafId = requestAnimationFrame(frame);
   }
@@ -1749,13 +1747,14 @@
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, w, h);
 
-    // Subtle dot grid matching Antigravity canvas aesthetic
-    ctx.fillStyle = "rgba(255, 255, 255, 0.055)";
-    for (let gx = 16; gx < w; gx += 24) {
-      for (let gy = 16; gy < h; gy += 24) {
-        ctx.fillRect(gx, gy, 1.2, 1.2);
-      }
+    // Cached 24x24 dot-grid pattern (1 fillRect instead of ~2,000 per frame)
+    if (!s.dotPattern && typeof document.createElement === "function") {
+      const tile = document.createElement("canvas");
+      tile.width = 24; tile.height = 24;
+      const tctx = tile.getContext?.("2d");
+      if (tctx) { tctx.fillStyle = "rgba(255, 255, 255, 0.055)"; tctx.fillRect(16, 16, 1.2, 1.2); s.dotPattern = ctx.createPattern?.(tile, "repeat"); }
     }
+    if (s.dotPattern) { ctx.fillStyle = s.dotPattern; ctx.fillRect(0, 0, w, h); }
 
     if (s.graphMode === "flow") {
       drawFlowGraph(ctx, w, h, swarm);

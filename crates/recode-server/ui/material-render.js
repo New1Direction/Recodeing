@@ -30,7 +30,7 @@
   // Surfaces made of many small pieces take a simpler material through root variables.
   const SIMPLE = { userMessage: "mu", code: "mc", popover: "mp" };
   const SVG_NS = "http://www.w3.org/2000/svg";
-  const AMBIENT_INTERVAL_MS = 1500;
+  const AMBIENT_INTERVAL_MS = 3000;
   const FALLBACK_FILL = 72; // percent, when blur is unavailable
   const TONE_MIN_OPACITY = 55; // percent of fill above which the surface sets the text contrast
   const LIGHT_SURFACE = 0.55;
@@ -324,9 +324,17 @@
     return Object.keys(HOSTS).some((surface) => resolve(state, surface)?.material.ambient);
   }
 
+  function colorClose(a, b) {
+    if (!a || !b || a.length !== 7 || b.length !== 7) return a === b;
+    const dr = Math.abs(parseInt(a.slice(1, 3), 16) - parseInt(b.slice(1, 3), 16));
+    const dg = Math.abs(parseInt(a.slice(3, 5), 16) - parseInt(b.slice(3, 5), 16));
+    const db = Math.abs(parseInt(a.slice(5, 7), 16) - parseInt(b.slice(5, 7), 16));
+    return dr + dg + db < 12;
+  }
+
   function ambientTick() {
     const sampled = sampleScene() || themeAccent();
-    if (sampled === ambientColor) return;
+    if (colorClose(sampled, ambientColor)) return;
     ambientColor = sampled;
     applyHosts(current);
   }

@@ -1223,19 +1223,18 @@ function scheduleIdle(fn) {
   }
 }
 
+const UNSAFE_CHAR_RE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u2028\u2029\p{Cf}\p{Cs}]/gu;
 function safe(value) {
-  return Array.from(String(value ?? ""), (ch) => {
-    const n = ch.codePointAt(0);
-    const unsafe =
-      (n !== 9 && n !== 10 && /[\p{Cc}\p{Cf}\p{Cs}]/u.test(ch)) ||
-      n === 0x2028 ||
-      n === 0x2029;
-    return unsafe ? `\\u{${n.toString(16).padStart(4, "0")}}` : ch;
-  }).join("");
+  const raw = String(value ?? "");
+  UNSAFE_CHAR_RE.lastIndex = 0;
+  if (!UNSAFE_CHAR_RE.test(raw)) return raw;
+  UNSAFE_CHAR_RE.lastIndex = 0;
+  return raw.replace(UNSAFE_CHAR_RE, (ch) => `\\u{${ch.codePointAt(0).toString(16).padStart(4, "0")}}`);
 }
 
 function displayText(value, limit = 32000) {
-  const text = safe(value);
+  const raw = String(value ?? "");
+  const text = safe(raw.length > limit ? raw.slice(0, limit + 1) : raw);
   return text.length > limit
     ? `${text.slice(0, limit)}\n\n[Display shortened; this is not a complete result.]`
     : text;
@@ -2930,15 +2929,18 @@ syncInspectorVisibility();
   controls();
 }
 
+let lastReceiptRenderKey = "";
 function renderReceipt(receipt) {
   if (!receipt) return;
+  const prior =
+    receiptTracker.current !== receipt &&
+    receiptTracker.current &&
+    !receiptTracker.current.done;
+  const renderKey = `${receipt._id || 0}:${receipt._ver || 0}:${receipt.status || ""}:${receipt.tools?.size || 0}:${prior ? 1 : 0}`;
+  if (renderKey === lastReceiptRenderKey && !ui.receipt.hidden) return;
+  lastReceiptRenderKey = renderKey;
   ui.receipt.hidden = false;
-  const labels = {
-    ended: "Agent turn ended",
-    failed: "Turn failed",
-    cancelled: "Turn cancelled",
-    unknown: "Outcome unknown",
-  };
+  const labels = { ended: "Agent turn ended", failed: "Turn failed", cancelled: "Turn cancelled", unknown: "Outcome unknown" };
   const ver =
     typeof receiptTracker.summarizeVerification === "function"
       ? receiptTracker.summarizeVerification(receipt)
@@ -2952,10 +2954,6 @@ function renderReceipt(receipt) {
     baseLabel += ` · ${ver.filesModified.length} file${ver.filesModified.length === 1 ? "" : "s"} edited`;
   }
   ui["receipt-status"].textContent = baseLabel;
-  const prior =
-    receiptTracker.current !== receipt &&
-    receiptTracker.current &&
-    !receiptTracker.current.done;
   ui["receipt-description"].textContent = prior
     ? "This is the previous turn; a new turn is in progress. An ended turn does not prove the task succeeded."
     : "This is a summary of reported tool activity. An ended turn does not prove the task succeeded.";

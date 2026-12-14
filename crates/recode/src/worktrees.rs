@@ -53,6 +53,61 @@ pub(crate) struct DiskMeasure {
     pub(crate) newest_mtime: Option<SystemTime>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DataDirSplitMeasure {
+    pub(crate) total: DiskMeasure,
+    pub(crate) bots: DiskMeasure,
+    pub(crate) pressings: DiskMeasure,
+}
+
+/// Walk `data_dir` once and split out `bots/` and `pressings/` without double-walking them.
+pub(crate) fn measure_data_dir_split(data_dir: &Path, max_entries: usize) -> DataDirSplitMeasure {
+    let mut out = DataDirSplitMeasure::default();
+    let Ok(meta) = std::fs::symlink_metadata(data_dir) else {
+        return out;
+    };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return out;
+    }
+    let bots_root = data_dir.join("bots");
+    let pressings_root = data_dir.join("pressings");
+    let mut stack = vec![data_dir.to_path_buf()];
+    let mut seen = 0usize;
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            seen += 1;
+            if seen > max_entries {
+                out.total.truncated = true;
+                out.bots.truncated = true;
+                out.pressings.truncated = true;
+                return out;
+            }
+            let path = entry.path();
+            let Ok(md) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if md.file_type().is_symlink() {
+                continue;
+            }
+            if md.is_dir() {
+                stack.push(path);
+            } else if md.is_file() {
+                let len = md.len();
+                out.total.bytes = out.total.bytes.saturating_add(len);
+                if path.starts_with(&bots_root) {
+                    out.bots.bytes = out.bots.bytes.saturating_add(len);
+                } else if path.starts_with(&pressings_root) {
+                    out.pressings.bytes = out.pressings.bytes.saturating_add(len);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Recursive symlink-safe disk usage and newest mtime walk bounded to `max_entries`.
 pub(crate) fn measure_tree(root: &Path, max_entries: usize) -> DiskMeasure {
     let mut measure = DiskMeasure::default();
@@ -159,42 +214,51 @@ fn is_strict_child_dir(parent_canon: &Path, candidate: &Path) -> Option<PathBuf>
     (canon.starts_with(parent_canon) && canon != parent_canon).then_some(canon)
 }
 
-fn git_branch_name(wt_dir: &Path) -> Option<String> {
-    let out = Command::new("git")
-        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+fn git_branch_and_dirty(wt_dir: &Path) -> (Option<String>, bool) {
+    let Ok(out) = Command::new("git")
+        .args(["status", "--porcelain=v2", "--branch"])
         .current_dir(wt_dir)
         .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if name.is_empty() || name == "HEAD" {
-        None
-    } else {
-        Some(name)
-    }
-}
-
-fn git_is_dirty(wt_dir: &Path) -> bool {
-    Command::new("git")
-        .args(["status", "--porcelain"])
-        .current_dir(wt_dir)
-        .output()
-        .ok()
-        .is_some_and(|out| out.status.success() && !out.stdout.is_empty())
-}
-
-fn git_is_merged(project_dir: &Path, branch: Option<&str>) -> bool {
-    let Some(branch) = branch else {
-        return false;
+    else {
+        return (None, false);
     };
-    Command::new("git")
-        .args(["merge-base", "--is-ancestor", branch, "HEAD"])
+    if !out.status.success() {
+        return (None, false);
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut branch = None;
+    let mut dirty = false;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("# branch.head ") {
+            let trimmed = rest.trim();
+            if !trimmed.is_empty() && trimmed != "(detached)" && trimmed != "HEAD" {
+                branch = Some(trimmed.to_string());
+            }
+        } else if !line.starts_with('#') && !line.trim().is_empty() {
+            dirty = true;
+        }
+    }
+    (branch, dirty)
+}
+
+fn git_merged_branches(project_dir: &Path) -> std::collections::HashSet<String> {
+    let mut merged = std::collections::HashSet::new();
+    let Ok(out) = Command::new("git")
+        .args(["branch", "--merged", "HEAD", "--format=%(refname:short)"])
         .current_dir(project_dir)
         .output()
-        .ok()
-        .is_some_and(|out| out.status.success())
+    else {
+        return merged;
+    };
+    if out.status.success() {
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                merged.insert(trimmed.to_string());
+            }
+        }
+    }
+    merged
 }
 
 /// Inspect all non-symlink directories directly inside `<project>/.recode/worktrees/`.
@@ -212,6 +276,7 @@ pub(crate) fn scan_managed_worktrees(project: &Path) -> Vec<ManagedWorktree> {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| project.display().to_string());
     let now = SystemTime::now();
+    let merged_set = git_merged_branches(project);
     let mut out = Vec::new();
 
     for entry in entries.flatten() {
@@ -225,9 +290,8 @@ pub(crate) fn scan_managed_worktrees(project: &Path) -> Vec<ManagedWorktree> {
             .newest_mtime
             .and_then(|mt| now.duration_since(mt).ok())
             .map(|d| d.as_secs() / 86_400);
-        let branch = git_branch_name(&wt_canon);
-        let dirty = git_is_dirty(&wt_canon);
-        let merged = git_is_merged(project, branch.as_deref());
+        let (branch, dirty) = git_branch_and_dirty(&wt_canon);
+        let merged = branch.as_deref().is_some_and(|b| merged_set.contains(b));
         out.push(ManagedWorktree {
             name,
             project: project_name.clone(),

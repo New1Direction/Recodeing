@@ -295,17 +295,13 @@
     enhance,
     // Every single-choice <select> in the app, now and when one is added later.
     enhanceEverywhere() {
-      const each = (root) => {
-        if (root.matches?.(SELECT_QUERY)) enhance(root);
-        for (const select of root.querySelectorAll?.(SELECT_QUERY) || []) enhance(select);
+      const each = (r) => {
+        if (r.tagName === "SELECT") { if (r.matches?.(SELECT_QUERY)) enhance(r); return; }
+        for (const s of r.getElementsByTagName?.("select") || []) if (s.matches?.(SELECT_QUERY)) enhance(s);
       };
       each(document);
-      new MutationObserver((records) => {
-        for (const record of records) {
-          for (const node of record.addedNodes) {
-            if (node.nodeType === Node.ELEMENT_NODE) each(node);
-          }
-        }
+      new MutationObserver((rs) => {
+        for (const r of rs) for (const n of r.addedNodes) if (n.nodeType === 1 && (n.tagName === "SELECT" || n.firstElementChild)) each(n);
       }).observe(document.body, { childList: true, subtree: true });
     },
     closeAll() {
