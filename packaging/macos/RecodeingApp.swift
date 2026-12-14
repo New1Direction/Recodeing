@@ -18,7 +18,7 @@ private let logURL = FileManager.default.homeDirectoryForCurrentUser
 private let supportURL = FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent("Library/Application Support/Recodeing")
 private let allowedProviders: Set<String> = [
-    "anthropic", "claude-agent", "chatgpt", "openai", "gemini", "openrouter", "local",
+    "anthropic", "claude-agent", "chatgpt", "openai", "deepseek", "gemini", "openrouter", "local",
 ]
 private let confTemplate = """
     # Recodeing desktop app settings. Lines are name=value; lines starting with # are ignored.
@@ -45,36 +45,6 @@ private let confTemplate = """
 private let backgroundColor = NSColor(red: 0.043, green: 0.047, blue: 0.063, alpha: 1)
 private let linkPattern = try! NSRegularExpression(  // A fixed pattern; it cannot fail to compile.
     pattern: "http://127\\.0\\.0\\.1:[0-9]+/#[0-9a-f]{64}")
-private let recentProjectsKey = "RecodeingRecentProjects"
-private let maxRecentProjects = 10
-
-private func loadRecentProjects() -> [URL] {
-    let paths = UserDefaults.standard.stringArray(forKey: recentProjectsKey) ?? []
-    let fm = FileManager.default
-    var out: [URL] = []
-    for path in paths {
-        var isDir: ObjCBool = false
-        if fm.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue {
-            out.append(URL(fileURLWithPath: path))
-        }
-    }
-    return out
-}
-
-private func recordRecentProject(_ url: URL) {
-    let standardized = url.standardizedFileURL.path
-    var paths = (UserDefaults.standard.stringArray(forKey: recentProjectsKey) ?? [])
-        .filter { $0 != standardized }
-    paths.insert(standardized, at: 0)
-    if paths.count > maxRecentProjects {
-        paths = Array(paths.prefix(maxRecentProjects))
-    }
-    UserDefaults.standard.set(paths, forKey: recentProjectsKey)
-}
-
-private func clearRecentProjects() {
-    UserDefaults.standard.removeObject(forKey: recentProjectsKey)
-}
 
 /// What to start, read from launch.conf as plain text. Nothing in the file is executed.
 struct Launch {
@@ -261,16 +231,16 @@ private let shellScript = """
 final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate,
     WKDownloadDelegate, WKScriptMessageHandler, NSWindowDelegate
 {
-    private var window: NSWindow!
-    private var webView: WKWebView!
-    private var status: NSTextField!
+    var window: NSWindow!
+    var webView: WKWebView!
+    var status: NSTextField!
     private var recentMenu: NSMenu!
-    private var server: Process?
-    private var serverGeneration = 0
-    private var origin: String?
-    private var pending = Data()
+    var server: Process?
+    var serverGeneration = 0
+    var origin: String?
+    var pending = Data()
     private var isQuitting = false
-    private var isRestarting = false
+    var isRestarting = false
     private var pendingLaunchProject: URL?
     private var minimizeAfterFullScreen = false
     private var log: FileHandle?
@@ -399,6 +369,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         recentItem.submenu = recentMenu
         fileMenu.addItem(recentItem)
         rebuildRecentMenu()
+        fileMenu.addItem(.separator())
+        let cloudItem = fileMenu.addItem(
+            withTitle: "Connect to Cloud Box…", action: #selector(connectCloudBox(_:)),
+            keyEquivalent: "K")
+        cloudItem.keyEquivalentModifierMask = [.command, .shift]
+        fileMenu.addItem(
+            withTitle: "Switch to Local Mac", action: #selector(switchToLocalMac(_:)),
+            keyEquivalent: "")
         fileItem.submenu = fileMenu
         main.addItem(fileItem)
 
@@ -508,11 +486,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         guard FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDir),
             isDir.boolValue
         else { return }
-
+        RecodeingCloud.clearURL()
         Launch.writeProject(directory)
         recordRecentProject(directory)
         rebuildRecentMenu()
-
         isRestarting = true
         serverGeneration += 1
         if let old = server {
@@ -616,7 +593,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         alert.beginSheetModal(for: window)
     }
 
-    private func startServer() {
+    func startServer() {
+        if let cloudURL = RecodeingCloud.loadURL() {
+            openCloud(url: cloudURL)
+            return
+        }
         guard let binary = bundledRecode() else {
             show(problem: "The recode program is missing from this app. Build the app again.")
             return
@@ -709,7 +690,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         )
     }
 
-    private func stopServer() {
+    func stopServer() {
         guard let process = server, process.isRunning else { return }
         process.terminate()
     }
@@ -913,8 +894,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
         decisionHandler: @escaping (WKPermissionDecision) -> Void
     ) {
-        let own = "\(securityOrigin.protocol)://\(securityOrigin.host):\(securityOrigin.port)"
-        decisionHandler(own == origin && type == .microphone ? .grant : .deny)
+        let allowed = RecodeingCloud.securityOriginMatches(securityOrigin, origin: origin)
+        decisionHandler(allowed && type == .microphone ? .grant : .deny)
     }
 
     // MARK: Downloads
