@@ -120,17 +120,27 @@
   function openCloudHomeSubtab() {
     if (window.innerWidth > 780) return;
     let attempts = 0;
-    const trySelect = () => {
+    const ensureCloud = () => {
       const btn = document.querySelector('#bots-view .bots-tab[data-tab="cloud"]');
       const grid = document.querySelector("#bots-view .bots-grid");
-      if (btn) {
-        if (!btn.classList.contains("is-active") || grid?.dataset.pane !== "side") btn.click();
-        return;
+      if (btn && grid) {
+        if (!btn.classList.contains("is-active") || grid.dataset.pane !== "side") btn.click();
+        return true;
       }
-      attempts += 1;
-      if (attempts < 20) setTimeout(trySelect, 80);
+      return false;
     };
-    setTimeout(trySelect, 30);
+    const poll = () => {
+      const hit = ensureCloud();
+      attempts += 1;
+      // Re-assert briefly after Bots finishes async initial load & bot auto-select.
+      if (!hit && attempts < 25) {
+        setTimeout(poll, 80);
+      } else if (hit) {
+        setTimeout(ensureCloud, 240);
+        setTimeout(ensureCloud, 650);
+      }
+    };
+    setTimeout(poll, 30);
   }
 
   function setupDrawerChrome(shell) {
