@@ -9,13 +9,13 @@
 //! bounce is: a marker message, a bounce point, then copies of the messages the context now
 //! holds, all appended in one transaction.
 
+use crate::unplugged_comp::Comp;
 use recode_core::config::BoothNetwork;
 use recode_core::{Block, Message, MessageKind, Part, Role, Usage};
 use recode_tools::Booth;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
 
 /// The format of the context file. Versioned because the model and scripts read and write it.
@@ -27,8 +27,6 @@ pub(crate) const COMP_MARKER: &str = "[Recodeing comp]";
 pub(crate) const TURN_REQUEST_LIMIT: usize = 400;
 /// The context share at which a last-resort bounce runs, so a full window does not end the turn.
 pub(crate) const LAST_RESORT_PERCENT: u64 = 95;
-const MAX_COMP_FILE_BYTES: u64 = 64 * 1024 * 1024;
-const FILE_NAME: &str = "context.json";
 
 const RULES: &str = "Delete items, or shorten the text inside items that are not pinned. Pinned items stay as they are. Keep each tool_call together with its tool_result: delete both or keep both. Two assistant items may not end up next to each other. Do not add items or blocks; a block of type \"kept\" stands for an image or provider data and may only be kept or deleted. Your version is what the next request sends.";
 
@@ -81,7 +79,7 @@ impl State {
             }
         }
         if let Some(comp) = self.comp.as_mut()
-            && let Err(error) = comp.write(view)
+            && let Err(error) = comp.write(view, |v| render(v).map_err(|e| e.to_string()))
         {
             self.comp = None;
             self.comp_unavailable = Some(format!("cannot write it: {error}"));
@@ -156,70 +154,6 @@ pub(crate) enum CompOutcome {
         notes: Vec<String>,
         change_bytes: i64,
     },
-}
-
-/// The context file: one owner-only file in its own owner-only folder under the temp folder,
-/// which the booth and the gate both treat as an ordinary place to write. Removed when dropped.
-struct Comp {
-    _dir: tempfile::TempDir,
-    path: PathBuf,
-    written: Option<Written>,
-}
-
-struct Written {
-    hash: [u8; 32],
-    view: Vec<Message>,
-}
-
-impl Comp {
-    fn create() -> std::io::Result<Self> {
-        let dir = tempfile::Builder::new().prefix("recode-comp-").tempdir()?;
-        let path = dir.path().join(FILE_NAME);
-        Ok(Self {
-            _dir: dir,
-            path,
-            written: None,
-        })
-    }
-
-    fn write(&mut self, view: &[Message]) -> Result<(), String> {
-        let bytes = render(view).map_err(|error| error.to_string())?;
-        let parent = self
-            .path
-            .parent()
-            .ok_or_else(|| "the context file has no folder".to_string())?;
-        let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-        file.write_all(&bytes).map_err(|e| e.to_string())?;
-        file.persist(&self.path).map_err(|e| e.error.to_string())?;
-        self.written = Some(Written {
-            hash: recode_ffi::sha256(&bytes),
-            view: view.to_vec(),
-        });
-        Ok(())
-    }
-
-    /// The file's bytes when they differ from what was last written.
-    fn read_if_changed(&self) -> Result<Option<Vec<u8>>, String> {
-        let Some(written) = &self.written else {
-            return Ok(None);
-        };
-        let meta = std::fs::symlink_metadata(&self.path)
-            .map_err(|_| "the context file is missing; it was written again".to_string())?;
-        if !meta.file_type().is_file() {
-            return Err("the context file is no longer a regular file".into());
-        }
-        if meta.len() > MAX_COMP_FILE_BYTES {
-            return Err(format!(
-                "the context file is larger than {MAX_COMP_FILE_BYTES} bytes"
-            ));
-        }
-        let bytes = std::fs::read(&self.path)
-            .map_err(|error| format!("cannot read the context file: {error}"))?;
-        if recode_ffi::sha256(&bytes) == written.hash {
-            return Ok(None);
-        }
-        Ok(Some(bytes))
-    }
 }
 
 // -- the system prompt ---------------------------------------------------------------------------
