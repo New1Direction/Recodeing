@@ -12,8 +12,8 @@
 pub mod handoff;
 pub mod progress;
 mod snapshot;
+mod worker_fingerprint;
 pub mod workers;
-
 use crate::{Agent, AgentError, AgentProfile, TurnObservation, Update, clean_text};
 use recode_core::config::GateMode;
 use recode_core::paths::Dirs;

@@ -15,6 +15,7 @@ mod command;
 mod files;
 mod find;
 mod graph;
+mod graph_cache;
 mod impact;
 pub mod sandbox;
 mod search;
@@ -95,9 +96,14 @@ pub(crate) fn encode_display_text(text: &str) -> Result<String, String> {
 }
 
 pub(crate) fn redact_complete_output(text: &str) -> Result<String, String> {
-    let (clean, _) = recode_tape::redact::redact_string(text);
-    if !recode_tape::redact::scan(&serde_json::Value::String(clean.clone())).is_empty() {
+    let (clean, findings) = recode_tape::redact::redact_string_cow(text);
+    if !findings.is_empty()
+        && recode_tape::redact::has_value_findings(clean.as_ref())
+        && !recode_tape::redact::redact_string_cow(clean.as_ref())
+            .1
+            .is_empty()
+    {
         return Err("output could not be safely redacted".into());
     }
-    Ok(clean)
+    Ok(clean.into_owned())
 }

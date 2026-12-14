@@ -222,20 +222,34 @@ pub fn has_value_findings(s: &str) -> bool {
 
 /// Borrow `s` directly when no rule matches; otherwise apply [`redact_string`].
 pub fn redact_string_cow<'a>(s: &'a str) -> (Cow<'a, str>, Vec<&'static str>) {
-    if !rule_set().is_match(s) {
+    let initial = rule_set().matches(s);
+    if !initial.matched_any() {
         return (Cow::Borrowed(s), Vec::new());
     }
-    let mut cur = s.to_string();
+    let all_rules = rules();
+    let mut cur: Cow<'a, str> = Cow::Borrowed(s);
     let mut fired: Vec<&'static str> = Vec::new();
-    for _ in 0..MAX_PASSES {
+    let mut matched_indices: Vec<usize> = initial.into_iter().collect();
+    for pass in 0..MAX_PASSES {
+        if pass > 0 {
+            let next = rule_set().matches(cur.as_ref());
+            if !next.matched_any() {
+                break;
+            }
+            matched_indices.clear();
+            matched_indices.extend(next);
+        }
         let mut changed = false;
-        for rule in rules() {
-            let new = rule.re.replace_all(&cur, |c: &Captures| (rule.repl)(c));
-            if new != cur {
+        for &idx in &matched_indices {
+            let rule = &all_rules[idx];
+            let new = rule
+                .re
+                .replace_all(cur.as_ref(), |c: &Captures| (rule.repl)(c));
+            if new.as_ref() != cur.as_ref() {
                 if !fired.contains(&rule.id) {
                     fired.push(rule.id);
                 }
-                cur = new.into_owned();
+                cur = Cow::Owned(new.into_owned());
                 changed = true;
             }
         }
@@ -245,7 +259,7 @@ pub fn redact_string_cow<'a>(s: &'a str) -> (Cow<'a, str>, Vec<&'static str>) {
     }
     let order = rule_ids();
     fired.sort_by_key(|r| order.iter().position(|x| x == r));
-    (Cow::Owned(cur), fired)
+    (cur, fired)
 }
 
 /// Apply the value-pattern rules, in order, repeatedly until the string stops
@@ -338,6 +352,24 @@ fn scan_inner(v: &Value, path: &str, findings: &mut Vec<Finding>) {
             }
         }
         _ => {}
+    }
+}
+
+/// Fast short-circuiting exact cleanliness check for a single string without allocations on clean input.
+pub fn is_clean_str(s: &str) -> bool {
+    !has_value_findings(s) || redact_string_cow(s).1.is_empty()
+}
+
+/// Fast short-circuiting exact cleanliness check (`is_clean(v) == scan(v).is_empty()`),
+/// without allocating JSON pointer paths or `Vec<Finding>`.
+pub fn is_clean(value: &Value) -> bool {
+    match value {
+        Value::String(s) => is_clean_str(s),
+        Value::Array(a) => a.iter().all(is_clean),
+        Value::Object(m) => m
+            .iter()
+            .all(|(k, x)| (!is_sensitive_key(k) || keeps_under_sensitive_key(x)) && is_clean(x)),
+        _ => true,
     }
 }
 

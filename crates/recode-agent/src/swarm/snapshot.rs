@@ -4,7 +4,6 @@ use ignore::WalkBuilder;
 use recode_core::config::GateSettings;
 use recode_core::paths::Dirs;
 use recode_gate::{GuardDirs, GuardedSet};
-use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -65,7 +64,7 @@ pub(super) fn safe_relative(path: &Path) -> Option<String> {
     if text.is_empty() || text.len() > 1024 || text.chars().any(char::is_control) {
         return None;
     }
-    crate::require_clean(&Value::String(text.to_string())).ok()?;
+    recode_tape::redact::is_clean_str(text).then_some(())?;
     Some(text.replace(std::path::MAIN_SEPARATOR, "/"))
 }
 
@@ -552,6 +551,7 @@ fn create_with_limit(
             allowed
         });
     let started = Instant::now();
+    let normalizer = recode_gate::paths::PathNormalizer::new(&project);
     let mut stats = SnapshotStats::default();
     let mut bytes_total = 0u64;
     let mut copied_dirs = BTreeSet::from([PathBuf::new()]);
@@ -605,8 +605,7 @@ fn create_with_limit(
             stats.protected_or_secret += 1;
             continue;
         }
-        let normal = recode_gate::paths::normalize(entry.path(), &project);
-        if guarded.check(&normal).is_some() {
+        if guarded.check(&normalizer.normalize(entry.path())).is_some() {
             stats.protected_or_secret += 1;
             continue;
         }
@@ -626,7 +625,7 @@ fn create_with_limit(
             stats.unsupported += 1;
             continue;
         }
-        if crate::require_clean(&Value::String(content.to_string())).is_err() {
+        if !recode_tape::redact::is_clean_str(content) {
             stats.protected_or_secret += 1;
             continue;
         }
@@ -672,8 +671,9 @@ fn create_with_limit(
         .path()
         .to_str()
         .ok_or("swarm workspace path is not UTF-8")?;
-    crate::require_clean(&Value::String(path.into()))
-        .map_err(|_| "swarm workspace path resembles a credential")?;
+    recode_tape::redact::is_clean_str(path)
+        .then_some(())
+        .ok_or("swarm workspace path resembles a credential")?;
     let root = temp.keep();
     Ok(Snapshot {
         base: root.join("base"),
@@ -1049,7 +1049,7 @@ fn copy_work(snapshot: &Snapshot, name: &str) -> Result<PathBuf, String> {
             return Err("the check copy exceeds its 64 MiB limit".into());
         }
         let text = String::from_utf8_lossy(&bytes);
-        if crate::require_clean(&Value::String(text.into_owned())).is_err() {
+        if !recode_tape::redact::is_clean_str(text.as_ref()) {
             return Err("the retained copy contains credential-like text".into());
         }
         let target = destination.join(name);

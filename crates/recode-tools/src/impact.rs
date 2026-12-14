@@ -1,18 +1,13 @@
 use crate::command::ExecutionOptions;
-use crate::graph::{MAX_IMPACT_GRAPH_FILES, build_code_graph};
-use crate::{encode_display_text, redact_complete_output};
-use ignore::WalkBuilder;
+use crate::encode_display_text;
+use crate::graph::{Lang, MAX_IMPACT_GRAPH_FILES, build_code_graph_with_visitor};
 use recode_core::ToolOutput;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fs;
-use std::io::Read;
 use std::path::Path;
-use std::time::{Duration, Instant};
 
-const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
-const DEADLINE: Duration = Duration::from_secs(10);
 const MAX_OUTPUT_BYTES: usize = 24 * 1024;
 
 #[derive(Clone, Debug, Serialize)]
@@ -98,25 +93,6 @@ impl ImpactOptions {
             depth,
             limit,
         })
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Lang {
-    Rust,
-    TsJs,
-    Python,
-    Go,
-}
-
-fn detect_lang(path: &Path) -> Option<Lang> {
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    match ext.as_str() {
-        "rs" => Some(Lang::Rust),
-        "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" => Some(Lang::TsJs),
-        "py" => Some(Lang::Python),
-        "go" => Some(Lang::Go),
-        _ => None,
     }
 }
 
@@ -375,105 +351,13 @@ pub fn analyze_impact(
         None
     };
 
-    let graph = build_code_graph(root, root, None, MAX_IMPACT_GRAPH_FILES, exec)?;
-    let project = recode_ffi::open_directory(root)
-        .map_err(|_| "cannot open the project directory without following links")?;
-
-    let mut walk = WalkBuilder::new(root);
-    walk.follow_links(false)
-        .require_git(false)
-        .max_depth(Some(32))
-        .filter_entry(|entry| {
-            if entry.depth() == 0 {
-                return true;
-            }
-            if entry.file_type().is_some_and(|ft| ft.is_dir())
-                && let Some(name) = entry.file_name().to_str()
-            {
-                return !matches!(
-                    name,
-                    ".recode"
-                        | "node_modules"
-                        | "target"
-                        | "dist"
-                        | "build"
-                        | ".venv"
-                        | "__pycache__"
-                );
-            }
-            true
-        })
-        .sort_by_file_path(|left, right| left.cmp(right));
-
-    let start = Instant::now();
     let mut definitions = Vec::new();
     let mut callers = Vec::new();
     let mut cfg_test_files = BTreeSet::new();
     let mut all_source_files = BTreeSet::new();
-    let mut scanned_files = 0usize;
-    let mut truncated = graph.truncated;
 
-    for item in walk.build() {
-        if start.elapsed() >= DEADLINE {
-            truncated = true;
-            break;
-        }
-        let Ok(entry) = item else { continue };
-        if !entry.file_type().is_some_and(|k| k.is_file()) {
-            continue;
-        }
-        let Some(lang) = detect_lang(entry.path()) else {
-            continue;
-        };
-        if exec
-            .read_allowed
-            .as_ref()
-            .is_some_and(|allowed| !allowed(entry.path()))
-        {
-            continue;
-        }
-        let Ok(relative) = entry.path().strip_prefix(root) else {
-            continue;
-        };
-        let Some(relative_text) = relative.to_str() else {
-            continue;
-        };
-        if !recode_tape::redact::scan(&Value::String(relative_text.to_owned())).is_empty() {
-            continue;
-        }
-        if scanned_files >= MAX_IMPACT_GRAPH_FILES {
-            truncated = true;
-            break;
-        }
-        let Ok(file) = crate::files::open_relative_file(&project, relative) else {
-            continue;
-        };
-        if file
-            .metadata()
-            .map_or(true, |m| !m.is_file() || m.len() > MAX_FILE_BYTES)
-        {
-            continue;
-        }
-        let mut bytes = Vec::new();
-        if file
-            .take(MAX_FILE_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .is_err()
-            || bytes.len() as u64 > MAX_FILE_BYTES
-            || bytes.contains(&0)
-        {
-            continue;
-        }
-        let Ok(original) = String::from_utf8(bytes) else {
-            continue;
-        };
-        let Ok(redacted) = redact_complete_output(&original) else {
-            continue;
-        };
-        scanned_files += 1;
-        let rel_norm = relative_text.replace('\\', "/");
-        all_source_files.insert(rel_norm.clone());
-
+    let mut visit_file = |rel_norm: &str, lang: Lang, redacted: &str| {
+        all_source_files.insert(rel_norm.to_owned());
         let scope_match = rel_target_norm
             .as_ref()
             .is_none_or(|tp| rel_norm == *tp || rel_norm.starts_with(&format!("{tp}/")));
@@ -481,7 +365,7 @@ pub fn analyze_impact(
         for (idx, line) in redacted.lines().enumerate() {
             let trimmed = line.trim();
             if lang == Lang::Rust && trimmed.contains("#[cfg(test)]") {
-                cfg_test_files.insert(rel_norm.clone());
+                cfg_test_files.insert(rel_norm.to_owned());
             }
             let Some(sym) = symbol else {
                 continue;
@@ -492,20 +376,31 @@ pub fn analyze_impact(
             if is_definition_line(trimmed, sym, lang) && scope_match {
                 if definitions.len() < limit {
                     definitions.push(SymbolLocation {
-                        path: rel_norm.clone(),
+                        path: rel_norm.to_owned(),
                         line: idx + 1,
                         snippet: clip_snippet(line),
                     });
                 }
             } else if callers.len() < limit {
                 callers.push(SymbolLocation {
-                    path: rel_norm.clone(),
+                    path: rel_norm.to_owned(),
                     line: idx + 1,
                     snippet: clip_snippet(line),
                 });
             }
         }
-    }
+    };
+
+    let graph = build_code_graph_with_visitor(
+        root,
+        root,
+        None,
+        MAX_IMPACT_GRAPH_FILES,
+        exec,
+        &mut visit_file,
+    )?;
+    let scanned_files = graph.scanned_files;
+    let truncated = graph.truncated;
 
     // Build reverse dependency map: target -> Vec<importer>
     let mut reverse_edges: HashMap<String, BTreeSet<String>> = HashMap::new();
