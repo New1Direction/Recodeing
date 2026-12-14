@@ -59,12 +59,23 @@ In **Bots → Settings → Cloud execution, no-PR delivery & phone alerts**:
 - **Protected path globs:** `migrations/**, solana/**, contracts/**, auth/**, payments/**, scripts/**` (any diff touching these automatically falls back to a reviewed PR).
 - **Push alerts:** `ntfy`, URL env var `RECODE_NOTIFY_URL`, dashboard link `https://cloudbox.tail1234.ts.net`.
 
+## Live Portals, Puck Mobile Home, Always-On Boxes & Mac Satellites
+
+Open **Bots → Cloud** from your phone or desktop for one unified control room:
+
+- **Puck ("What Needs Me?") & Voice:** Summarizes open approvals, staged previews ready to promote, active tasks, live portals, running Boxes, and online satellites across all Bots. Tap **Brief me** to hear the summary aloud, or **Voice** in Puck or any Bot composer to dictate instructions hands-free.
+- **Live Portals + Tap-to-Comment (`/portal/{id}/`):** Expose any listening dev server port on your cloud host over authenticated Tailscale HTTPS (strictly restricted to loopback and local Docker bridge targets). Proxied HTML pages automatically include a floating **Comment** pill — tap any element on your phone to send its CSS selector, text snippet, viewport size, and comment straight back to the owning Bot.
+- **1-Click Always-On Boxes (`/box/{slug}/`):** Host persistent internal tools (wikis, dashboards, APIs) on your cloud server backed by `systemd --user` (`Restart=always`, `PORT` + `HOST=127.0.0.1` injected automatically) with live HTTP health probes, log inspection, and **Edit by Chat** routed straight to the attached Bot.
+- **Mac Mini / Remote Satellites (`orbd-runner`):** `recode cloud init-systemd` writes `orbd-runnerd.service` bound strictly to your private Tailscale IP (`:7700`). Mint a one-time enrollment token from **Cloud → + Enroll Mac Mini** (or `recode cloud satellite token --name mac-mini`) and run `scripts/mac-satellite.sh` on your Mac to install a persistent macOS LaunchAgent for `swift`/`xcodebuild` jobs.
+
 ## CLI Reference
 
 ```bash
 recode cloud serve --project /srv/app --port 7842 --allow-origin https://box.tail.ts.net
 recode cloud status [--json]
-recode cloud init-systemd --project /srv/app --allow-origin https://box.tail.ts.net
+recode cloud init-systemd --project /srv/app --allow-origin https://box.tail.ts.net [--runnerd-bind 100.x.y.z:7700]
+recode cloud satellite token --name mac-mini
+recode cloud satellite list
 ```
 
 ## Limits

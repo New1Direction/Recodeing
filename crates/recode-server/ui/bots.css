@@ -601,3 +601,14 @@
 
 /* Memory evidence sheet */
 .bots-evidence { display: grid; gap: 8px; margin-top: 12px; }
+
+
+/* Cloud Control Room: Puck Home, Live Portals, Always-On Boxes, Satellites, Voice */
+.bots-cloud-view { display: flex; flex-direction: column; gap: 14px; }
+.bots-cloud-sec { display: flex; flex-direction: column; gap: 8px; }
+.bots-puck-form { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.bots-voice-btn.is-listening {
+  background: var(--danger, #dc2626);
+  color: #fff;
+  border-color: transparent;
+}

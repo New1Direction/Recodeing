@@ -12,6 +12,7 @@
   const SELECTED_KEY = "recode.bots.selected";
   const TABS = [
     ["chat", "Chat"],
+    ["cloud", "Cloud"],
     ["work", "Work"],
     ["inbox", "Needs you"],
     ["memory", "Memory"],
@@ -330,6 +331,7 @@
     const syncSend = () => {
       send.disabled = input.disabled || !input.value.trim();
     };
+    globalThis.RecodeBotsPanels?.enhanceComposer?.(actions, input, form, syncSend);
     input.addEventListener("input", () => {
       grow();
       syncSend();
@@ -687,18 +689,9 @@
     return {
       botId: s.selectedId,
       bot: selectedBot(),
-      api,
-      make,
-      button,
-      pill,
-      act,
-      enc,
-      clock,
-      when,
-      duration,
-      openSheet,
-      closeSheet,
-      showArtifact,
+      selectBot: select,
+      getToken: () => (s.headers(false)?.Authorization || "").replace(/^Bearer\s+/i, ""),
+      api, make, button, pill, act, enc, clock, when, duration, openSheet, closeSheet, showArtifact,
       refresh: () => refreshSide(true),
       refreshOthers: async () => {
         await refreshList(true);
@@ -717,7 +710,7 @@
   async function refreshSide(force) {
     const panel = globalThis.RecodeBotsPanels?.[s.tab];
     const id = s.selectedId;
-    if (!panel || !id) {
+    if (!panel || (!id && !panel.global)) {
       s.els.side.replaceChildren(make("div", "bots-empty", id ? "" : "Pick a bot to see its work."));
       return;
     }

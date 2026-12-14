@@ -51,6 +51,7 @@ const CORE_ASSETS = [
   "./bots.js",
   "./bots-panels.js",
   "./bots-settings.js",
+  "./bots-cloud.js",
   "./commands.js",
   "./webmcp.js",
   "./field.js",

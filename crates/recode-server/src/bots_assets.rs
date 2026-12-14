@@ -13,6 +13,12 @@ static BOTS_PANELS_JS: CachedAsset =
     CachedAsset::new("bots-panels.js", include_bytes!("../ui/bots-panels.js"));
 static BOTS_SETTINGS_JS: CachedAsset =
     CachedAsset::new("bots-settings.js", include_bytes!("../ui/bots-settings.js"));
+static BOTS_CLOUD_JS: CachedAsset =
+    CachedAsset::new("bots-cloud.js", include_bytes!("../ui/bots-cloud.js"));
+static PORTAL_OVERLAY_JS: CachedAsset = CachedAsset::new(
+    "portal-overlay.js",
+    include_bytes!("../ui/portal-overlay.js"),
+);
 static BOTS_CSS: CachedAsset = CachedAsset::new("bots.css", include_bytes!("../ui/bots.css"));
 
 pub(crate) async fn bots_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
@@ -31,6 +37,20 @@ pub(crate) async fn bots_settings_js(
     headers: HeaderMap,
 ) -> Response {
     asset_cached(&headers, &state, JS, &BOTS_SETTINGS_JS)
+}
+
+pub(crate) async fn bots_cloud_js(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+) -> Response {
+    asset_cached(&headers, &state, JS, &BOTS_CLOUD_JS)
+}
+
+pub(crate) async fn portal_overlay_js(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+) -> Response {
+    asset_cached(&headers, &state, JS, &PORTAL_OVERLAY_JS)
 }
 
 pub(crate) async fn bots_css(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
