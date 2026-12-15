@@ -31,7 +31,7 @@ pub(crate) fn resolve_output_options(
     (Some(head), Some(tail), log_dir)
 }
 
-pub(crate) fn eval_cost_label(costs: impl Iterator<Item = Option<u64>>) -> String {
+pub(crate) fn eval_cost_label(mut costs: impl Iterator<Item = Option<u64>>) -> String {
     costs
         .try_fold(0u64, |sum, c| sum.checked_add(c?))
         .map_or_else(

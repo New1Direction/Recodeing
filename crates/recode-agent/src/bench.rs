@@ -434,7 +434,7 @@ async fn run_one_task(
     };
 
     let mut agent = Agent::new(provider, &model_name, &root, &aux)?;
-    agent.set_gate_mode(GateMode::Free);
+    agent.set_gate_mode(GateMode::Free)?;
     agent.set_offer_choices(false);
     let mut exec_opts = ExecutionOptions {
         booth: Booth::Off,
