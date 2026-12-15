@@ -173,7 +173,7 @@ fn deepseek_stream_preserves_reasoning_content_parallel_tool_calls_and_cache_hit
         "sys",
         vec![
             Message::user("turn 1"),
-            Message::assistant_blocks(vec![
+            Message::assistant(vec![
                 Block::Thinking {
                     text: "old chain of thought".into(),
                 },
@@ -182,7 +182,7 @@ fn deepseek_stream_preserves_reasoning_content_parallel_tool_calls_and_cache_hit
                 },
             ]),
             Message::user("turn 2"),
-            Message::assistant_blocks(vec![
+            Message::assistant(vec![
                 Block::Thinking {
                     text: "active chain of thought".into(),
                 },
@@ -206,23 +206,25 @@ fn openrouter_anthropic_marks_last_tool_and_rolling_message_tail_for_caching() {
         "sys",
         vec![
             Message::user("fix bug"),
-            Message::assistant("checking"),
+            Message::assistant(vec![Block::Text {
+                text: "checking".into(),
+            }]),
             Message::user("continue"),
         ],
     );
     req.tools = vec![
-        recode_core::ToolSpec {
-            name: "read_file".into(),
-            description: "read".into(),
-            input_schema: json!({"type": "object"}),
-            deferred: false,
-        },
-        recode_core::ToolSpec {
-            name: "patch".into(),
-            description: "edit".into(),
-            input_schema: json!({"type": "object"}),
-            deferred: false,
-        },
+        recode_core::ToolSpec::builtin(
+            "read_file",
+            "read",
+            json!({"type": "object"}),
+            recode_core::Effect::ReadOnly,
+        ),
+        recode_core::ToolSpec::builtin(
+            "patch",
+            "edit",
+            json!({"type": "object"}),
+            recode_core::Effect::Write,
+        ),
     ];
     let body = request_body(&req, true).unwrap();
     let tools = body["tools"].as_array().unwrap();

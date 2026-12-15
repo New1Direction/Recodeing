@@ -709,10 +709,7 @@ pub async fn run(
                 .await;
                 let (outcome, detail) = match execution {
                     Ok(true) => (EvalOutcome::Passed, None),
-                    Ok(false) => (
-                        EvalOutcome::Failed,
-                        Some("fixture result did not match".into()),
-                    ),
+                    Ok(false) => (EvalOutcome::Failed, Some("fixture mismatch".into())),
                     Err(code) => (EvalOutcome::Errored, Some(code)),
                 };
                 let usage = budget.usage()?;
