@@ -715,6 +715,8 @@ pub async fn run(
                     ),
                     Err(code) => (EvalOutcome::Errored, Some(code)),
                 };
+                let usage = budget.usage()?;
+                let cost_micro_usd = usage.spent_micro_usd;
                 results.push(EvalAttempt {
                     case: case.id(),
                     arm,
@@ -722,8 +724,8 @@ pub async fn run(
                     outcome,
                     detail,
                     elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-                    usage: budget.usage()?,
-                    cost_micro_usd: None,
+                    usage,
+                    cost_micro_usd,
                 });
             }
         }

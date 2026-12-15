@@ -24,6 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 mod acp;
+mod bench_cli;
 mod booth_git;
 mod cloud;
 mod compact_batch;
@@ -579,6 +580,8 @@ enum Command {
     Team(team_cli::TeamArgs),
     /// Build a verified PR Proof Receipt (diff SHA-256, test pass/fail, spend, secret scan, `--pr`).
     Proof(proof_cli::ProofArgs),
+    /// Run the reproducible Cost & Token-Efficiency Benchmark (`--offline` or live `--provider`).
+    Bench(bench_cli::BenchArgs),
     /// Serve the Agent Client Protocol on stdin and stdout, for editors such as Zed and T3 Code.
     Acp(acp::AcpArgs),
 }
@@ -624,13 +627,13 @@ pub(crate) fn resolve_output_options(
     let mut effective = tools.clone();
     if let Some(cap) = cli_max_output_bytes {
         effective.max_command_output_bytes = Some(cap);
-    }
-    let defaults = recode_core::config::ToolSettings::default();
-    let active = effective.max_command_output_bytes.is_some()
-        || effective.output_head_bytes != defaults.output_head_bytes
-        || effective.output_tail_bytes != defaults.output_tail_bytes;
-    if !active {
-        return (None, None, None);
+    } else if effective.max_command_output_bytes.is_none() {
+        let defaults = recode_core::config::ToolSettings::default();
+        if effective.output_head_bytes == defaults.output_head_bytes
+            && effective.output_tail_bytes == defaults.output_tail_bytes
+        {
+            effective.max_command_output_bytes = Some(12 * 1024);
+        }
     }
     let (head, tail) = effective.effective_command_output_budget();
     let log_dir = Dirs::from_env().ok().map(|d| d.cache.join("cmd-logs"));
@@ -1365,6 +1368,7 @@ async fn run_cli() -> Result<()> {
             Command::Config { action } => config_sync::run(action),
             Command::Team(a) => team_cli::run(a),
             Command::Proof(a) => proof_cli::run(a),
+            Command::Bench(a) => bench_cli::run(a).await,
             Command::Acp(acp_args) => acp::run(acp_args).await,
         };
     }
@@ -2040,8 +2044,15 @@ async fn run_cli() -> Result<()> {
                         .try_fold(0u64, |sum, result| sum.checked_add(get(&result.usage)?))
                         .map_or_else(|| "unknown".into(), |n| n.to_string())
                 };
+                let cost_str = arm_results
+                    .iter()
+                    .try_fold(0u64, |sum, result| sum.checked_add(result.cost_micro_usd?))
+                    .map_or_else(
+                        || "cost unknown".into(),
+                        |micro| format!("cost ${:.4}", micro as f64 / 1_000_000.0),
+                    );
                 println!(
-                    "{arm}: {passed} passed, {failed} failed, {errored} errored; reported fresh input {}, cache read {}, cache write {}, output {}; cost unknown",
+                    "{arm}: {passed} passed, {failed} failed, {errored} errored; reported fresh input {}, cache read {}, cache write {}, output {}; {cost_str}",
                     total(|u| u.input_tokens),
                     total(|u| u.cache_read_tokens),
                     total(|u| u.cache_write_tokens),
@@ -4321,10 +4332,23 @@ async fn run_json_summary(
     let usage_json = budget
         .and_then(|b| b.usage().ok())
         .map(|u| {
+            let total_in = u.input_tokens.unwrap_or(0)
+                + u.cache_read_tokens.unwrap_or(0)
+                + u.cache_write_tokens.unwrap_or(0);
+            let cache_hit_pct = if total_in > 0 {
+                u.cache_read_tokens
+                    .map(|cr| ((cr as f64 / total_in as f64) * 1000.0).round() / 10.0)
+            } else {
+                None
+            };
             serde_json::json!({
                 "requests": u.completed_requests,
                 "input_tokens": u.input_tokens,
+                "cache_read_tokens": u.cache_read_tokens,
+                "cache_write_tokens": u.cache_write_tokens,
                 "output_tokens": u.output_tokens,
+                "cache_hit_pct": cache_hit_pct,
+                "spent_micro_usd": u.spent_micro_usd,
             })
         })
         .unwrap_or(serde_json::Value::Null);
@@ -5747,6 +5771,12 @@ mod choice_tests {
                 .unwrap()
                 .command,
             Some(Command::Proof(_))
+        ));
+        assert!(matches!(
+            Args::try_parse_from(["recode", "bench", "--offline", "--markdown"])
+                .unwrap()
+                .command,
+            Some(Command::Bench(_))
         ));
 
         assert!(Args::try_parse_from(["recode", "status", "--bar", "--json"]).is_err());

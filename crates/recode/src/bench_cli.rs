@@ -1,0 +1,136 @@
+//! CLI entrypoint for `recode bench` — reproducible Cost & Token-Efficiency Benchmark.
+
+use anyhow::{Context, Result, bail};
+use clap::Args;
+use recode_agent::bench::{LiveBenchTarget, format_markdown, run_benchmark};
+use recode_core::paths::Dirs;
+use recode_ext::settings;
+use recode_llm::connect::{Choice, Lookups, connect};
+
+#[derive(Args, Debug)]
+pub(crate) struct BenchArgs {
+    /// Run deterministic zero-API-cost wire-prefix simulation (default when no --provider is set).
+    #[arg(long)]
+    pub(crate) offline: bool,
+    /// Model rate card to price simulated tokens against in `--offline` mode
+    /// (e.g. `claude-sonnet-5-5`, `claude-opus-5-5`, `deepseek-flash`, `gpt-6-sol`).
+    #[arg(long, default_value = "claude-sonnet-5-5")]
+    pub(crate) price_as: String,
+    /// Optional live provider connection name (`anthropic`, `claude-agent`, `chatgpt`, `openai`,
+    /// `deepseek`, `gemini`, `openrouter`, `local`).
+    #[arg(long)]
+    pub(crate) provider: Option<String>,
+    /// Live model ID when `--provider` is specified.
+    #[arg(long)]
+    pub(crate) model: Option<String>,
+    /// Hard USD spend ceiling per task attempt when running against a live provider.
+    #[arg(long, default_value = "1.0")]
+    pub(crate) max_usd: f64,
+    /// Output copy-paste Markdown table for READMEs and PRs.
+    #[arg(long)]
+    pub(crate) markdown: bool,
+    /// Output machine-readable JSON receipt (`recode-bench@v1`).
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+fn default_model_for(choice: Choice) -> &'static str {
+    match choice {
+        Choice::Anthropic => "claude-sonnet-5-5",
+        Choice::ClaudeAgent => "sonnet",
+        Choice::Chatgpt => "gpt-6.3-astra",
+        Choice::Openai => "gpt-6-sol",
+        Choice::Deepseek => "deepseek-flash",
+        Choice::Gemini | Choice::GeminiAgent => "gemini-4-pro",
+        Choice::Openrouter => "anthropic/claude-sonnet-5-5",
+        Choice::Local => "local",
+    }
+}
+
+pub(crate) async fn run(args: BenchArgs) -> Result<()> {
+    let live_target = if let Some(provider_name) = args.provider.as_deref() {
+        if args.offline {
+            bail!("choose either --offline or --provider, not both");
+        }
+        let choice = Choice::parse(provider_name).ok_or_else(|| {
+            anyhow::anyhow!(
+                "unknown provider `{provider_name}`; expected one of {}",
+                Choice::ALL.map(Choice::as_str).join(", ")
+            )
+        })?;
+        let dirs = Dirs::from_env().ok();
+        let cwd = std::env::current_dir().ok();
+        let loaded = match (dirs.as_ref(), cwd.as_ref()) {
+            (Some(d), Some(c)) => {
+                settings::load(d, c)
+                    .context("cannot load settings")?
+                    .settings
+            }
+            _ => Default::default(),
+        };
+        let credential = |name: &str| recode_ext::secrets::resolve(dirs.as_ref(), name);
+        let expand_headers = |headers: &std::collections::BTreeMap<String, String>| {
+            settings::expand_env_map(headers, &|name| std::env::var(name).ok())
+                .map_err(|error| error.to_string())
+        };
+        let lookups = Lookups {
+            credential: &credential,
+            expand_headers: &expand_headers,
+            dirs: dirs.as_ref(),
+            cwd,
+        };
+        let provider = connect(choice, &loaded, &lookups)
+            .with_context(|| format!("cannot connect provider `{provider_name}`"))?;
+        let model = args
+            .model
+            .clone()
+            .unwrap_or_else(|| default_model_for(choice).to_owned());
+        let max_micro = if args.max_usd > 0.0 {
+            Some((args.max_usd * 1_000_000.0).round() as u64)
+        } else {
+            None
+        };
+        Some(LiveBenchTarget {
+            provider,
+            model,
+            max_cost_micro_usd: max_micro,
+        })
+    } else {
+        None
+    };
+
+    let price_model = live_target
+        .as_ref()
+        .map(|t| t.model.as_str())
+        .unwrap_or(args.price_as.as_str());
+    let report = run_benchmark(price_model, live_target.as_ref())
+        .await
+        .context("benchmark run failed")?;
+
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else if args.markdown {
+        print!("{}", format_markdown(&report));
+    } else {
+        print!("{}", format_markdown(&report));
+        println!("\nPer-task breakdown:");
+        for t in &report.tasks {
+            let cost = t
+                .cost_micro_usd
+                .map(|m| format!("${:.4}", m as f64 / 1_000_000.0))
+                .unwrap_or_else(|| "unpriced".into());
+            println!(
+                "  {:<24} {:<7} pass={} in={} cache={:.1}% busts={} tool_out={}B cost={}",
+                t.task,
+                t.arm,
+                t.passed,
+                t.total_input_tokens,
+                t.cache_hit_pct,
+                t.cache_busts,
+                t.tool_output_bytes,
+                cost,
+            );
+        }
+    }
+    Ok(())
+}

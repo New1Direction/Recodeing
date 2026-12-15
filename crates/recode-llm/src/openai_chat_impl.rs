@@ -155,6 +155,31 @@ fn system_content(request: &ModelRequest, openrouter_anthropic: bool) -> Option<
     (!system.is_empty()).then_some(Value::String(system))
 }
 
+fn attach_ephemeral_cache_control(message: &mut Value) {
+    let Some(obj) = message.as_object_mut() else {
+        return;
+    };
+    let Some(content) = obj.get_mut("content") else {
+        return;
+    };
+    match content {
+        Value::String(text) if !text.is_empty() => {
+            let owned = std::mem::take(text);
+            *content = json!([{
+                "type": "text",
+                "text": owned,
+                "cache_control": { "type": "ephemeral" },
+            }]);
+        }
+        Value::Array(parts) => {
+            if let Some(last) = parts.last_mut().and_then(Value::as_object_mut) {
+                last.insert("cache_control".into(), json!({ "type": "ephemeral" }));
+            }
+        }
+        _ => {}
+    }
+}
+
 fn input_messages(
     request: &ModelRequest,
     openrouter_anthropic: bool,
@@ -163,7 +188,16 @@ fn input_messages(
     if let Some(content) = system_content(request, openrouter_anthropic) {
         messages.push(json!({"role":"system", "content": content}));
     }
-    for message in &request.messages {
+    // Retain `reasoning_content` inside the current turn's tool-call loop (required by DeepSeek),
+    // but strip historical reasoning from assistant messages strictly prior to the latest user turn.
+    let last_user_turn_idx = request.messages.iter().rposition(|m| {
+        m.role == Role::User
+            && m.blocks
+                .iter()
+                .any(|b| matches!(b, Block::Text { .. } | Block::Image { .. }))
+    });
+    for (msg_idx, message) in request.messages.iter().enumerate() {
+        let strip_prior_reasoning = last_user_turn_idx.is_some_and(|latest| msg_idx < latest);
         if message.role == Role::Assistant {
             if let Some(origin) = &message.origin {
                 if origin.family != FAMILY {
@@ -176,7 +210,11 @@ fn input_messages(
                         "a stored assistant message with invalid wire data",
                     ));
                 }
-                messages.push(origin.wire.clone());
+                let mut wire = origin.wire.clone();
+                if strip_prior_reasoning && let Some(obj) = wire.as_object_mut() {
+                    obj.remove("reasoning_content");
+                }
+                messages.push(wire);
                 continue;
             }
             let mut texts = Vec::new();
@@ -185,7 +223,7 @@ fn input_messages(
             for block in &message.blocks {
                 match block {
                     Block::Text { text } => texts.push(text.as_str()),
-                    Block::Thinking { text } if !text.is_empty() => {
+                    Block::Thinking { text } if !text.is_empty() && !strip_prior_reasoning => {
                         reasonings.push(text.as_str());
                     }
                     Block::Thinking { .. } => {}
@@ -265,6 +303,14 @@ fn input_messages(
         }
         flush_user_parts(&mut messages, &mut user_parts);
     }
+    if openrouter_anthropic
+        && let Some(tail) = messages
+            .iter_mut()
+            .rev()
+            .find(|m| matches!(m.get("role").and_then(Value::as_str), Some("user" | "tool")))
+    {
+        attach_ephemeral_cache_control(tail);
+    }
     Ok(messages)
 }
 
@@ -288,7 +334,7 @@ fn request_body(request: &ModelRequest, openrouter_anthropic: bool) -> Result<Va
     if request.tempo != Tempo::Steady {
         return Err(unsupported("a non-default request tempo"));
     }
-    let tools: Vec<Value> = request
+    let mut tools: Vec<Value> = request
         .tools
         .iter()
         .filter(|tool| !tool.deferred)
@@ -303,6 +349,10 @@ fn request_body(request: &ModelRequest, openrouter_anthropic: bool) -> Result<Va
             })
         })
         .collect();
+    if openrouter_anthropic && let Some(last_tool) = tools.last_mut().and_then(Value::as_object_mut)
+    {
+        last_tool.insert("cache_control".into(), json!({ "type": "ephemeral" }));
+    }
     let mut body = json!({
         "model": request.model,
         "messages": input_messages(request, openrouter_anthropic)?,

@@ -314,6 +314,16 @@ pub(crate) fn request_body(request: &ModelRequest, shape: Shape) -> Result<Value
         hasher.update(request.model.as_bytes());
         hasher.update([0]);
         hasher.update(instructions.as_bytes());
+        hasher.update([0]);
+        for tool in &request.tools {
+            if !tool.deferred {
+                hasher.update(tool.name.as_bytes());
+                hasher.update([0]);
+            }
+        }
+        if let Some(take) = &request.take {
+            hasher.update(take.as_str().as_bytes());
+        }
         let digest = hasher.finalize();
         let mut hex = String::with_capacity(24);
         for byte in &digest[..12] {

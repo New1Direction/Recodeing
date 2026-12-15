@@ -86,6 +86,23 @@ impl Agent {
             push_seen_paths_for_call(&call, &self.root, &mut seen);
             self.record_read_paths(seen);
             self.record_preview(&call, &output);
+            if self.dedup_unchanged_reads
+                && call.name == "read_file"
+                && let Some(raw_path) = call.input.get("path").and_then(Value::as_str)
+            {
+                let lexical =
+                    recode_gate::paths::normalize(Path::new(raw_path), &self.root).lexical;
+                let sha = self
+                    .read_file_hashes
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.get(&lexical).copied());
+                if let Some(sha) = sha
+                    && let Ok(mut dedup) = self.read_dedup.lock()
+                {
+                    dedup.record_or_dedup(&self.root, &call, sha, &mut output);
+                }
+            }
         }
         Ok(Block::ToolResult {
             call_id: call.id,
@@ -370,6 +387,11 @@ impl Agent {
                 } else if read_guard.contains(&lexical) {
                     known.push((lexical, hash));
                 }
+            }
+        }
+        if let Ok(mut dedup) = self.read_dedup.lock() {
+            for (lexical, _) in &known {
+                dedup.invalidate_path(lexical);
             }
         }
         if let Ok(mut hash_guard) = self.read_file_hashes.lock() {

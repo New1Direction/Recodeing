@@ -15,6 +15,7 @@ mod ask_choice;
 mod background;
 pub use ask_choice::valid_choice_answer;
 mod batch_read;
+pub mod bench;
 pub mod budget;
 mod checklist;
 mod checkpoint;
@@ -34,6 +35,7 @@ pub use needle::Needle;
 mod agent;
 mod notes;
 mod pressings;
+mod read_dedup;
 mod recall;
 mod riff_command;
 pub use riff_command::RunnableRiff;
@@ -418,6 +420,9 @@ pub struct Agent {
     chart_omitted_reported: usize,
     read_files: std::sync::Mutex<std::collections::HashSet<PathBuf>>,
     read_file_hashes: std::sync::Mutex<HashMap<PathBuf, [u8; 32]>>,
+    read_dedup: std::sync::Mutex<read_dedup::ReadSliceCache>,
+    dedup_unchanged_reads: bool,
+    allow_followup_effort_shift: bool,
     /// The `review_id` of every patch preview this agent made. An apply by one of them needs no
     /// read of the files it replaces text in (`recode_tools` `files::patch::reads`).
     previewed_reviews: std::sync::Mutex<std::collections::HashSet<String>>,
