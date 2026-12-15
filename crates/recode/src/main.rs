@@ -620,25 +620,7 @@ fn project_notices(applied: &settings::AppliedSettings) -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn resolve_output_options(
-    tools: &recode_core::config::ToolSettings,
-    cli_max_output_bytes: Option<u64>,
-) -> (Option<usize>, Option<usize>, Option<PathBuf>) {
-    let mut effective = tools.clone();
-    if let Some(cap) = cli_max_output_bytes {
-        effective.max_command_output_bytes = Some(cap);
-    } else if effective.max_command_output_bytes.is_none() {
-        let defaults = recode_core::config::ToolSettings::default();
-        if effective.output_head_bytes == defaults.output_head_bytes
-            && effective.output_tail_bytes == defaults.output_tail_bytes
-        {
-            effective.max_command_output_bytes = Some(12 * 1024);
-        }
-    }
-    let (head, tail) = effective.effective_command_output_budget();
-    let log_dir = Dirs::from_env().ok().map(|d| d.cache.join("cmd-logs"));
-    (Some(head), Some(tail), log_dir)
-}
+pub(crate) use bench_cli::resolve_output_options;
 
 fn build_gate_settings(
     base: &recode_core::config::GateSettings,
@@ -2044,13 +2026,8 @@ async fn run_cli() -> Result<()> {
                         .try_fold(0u64, |sum, result| sum.checked_add(get(&result.usage)?))
                         .map_or_else(|| "unknown".into(), |n| n.to_string())
                 };
-                let cost_str = arm_results
-                    .iter()
-                    .try_fold(0u64, |sum, result| sum.checked_add(result.cost_micro_usd?))
-                    .map_or_else(
-                        || "cost unknown".into(),
-                        |micro| format!("cost ${:.4}", micro as f64 / 1_000_000.0),
-                    );
+                let cost_str =
+                    bench_cli::eval_cost_label(arm_results.iter().map(|r| r.cost_micro_usd));
                 println!(
                     "{arm}: {passed} passed, {failed} failed, {errored} errored; reported fresh input {}, cache read {}, cache write {}, output {}; {cost_str}",
                     total(|u| u.input_tokens),
@@ -4331,26 +4308,7 @@ async fn run_json_summary(
 
     let usage_json = budget
         .and_then(|b| b.usage().ok())
-        .map(|u| {
-            let total_in = u.input_tokens.unwrap_or(0)
-                + u.cache_read_tokens.unwrap_or(0)
-                + u.cache_write_tokens.unwrap_or(0);
-            let cache_hit_pct = if total_in > 0 {
-                u.cache_read_tokens
-                    .map(|cr| ((cr as f64 / total_in as f64) * 1000.0).round() / 10.0)
-            } else {
-                None
-            };
-            serde_json::json!({
-                "requests": u.completed_requests,
-                "input_tokens": u.input_tokens,
-                "cache_read_tokens": u.cache_read_tokens,
-                "cache_write_tokens": u.cache_write_tokens,
-                "output_tokens": u.output_tokens,
-                "cache_hit_pct": cache_hit_pct,
-                "spent_micro_usd": u.spent_micro_usd,
-            })
-        })
+        .map(bench_cli::usage_summary_json)
         .unwrap_or(serde_json::Value::Null);
 
     let refused = unasked.and_then(permissions::UnaskedRefusals::failure);

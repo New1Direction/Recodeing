@@ -3,9 +3,63 @@
 use anyhow::{Context, Result, bail};
 use clap::Args;
 use recode_agent::bench::{LiveBenchTarget, format_markdown, run_benchmark};
+use recode_agent::budget::RunUsage;
 use recode_core::paths::Dirs;
 use recode_ext::settings;
 use recode_llm::connect::{Choice, Lookups, connect};
+use std::path::PathBuf;
+
+/// Resolve command output head/tail budget and overflow log directory. Defaults to a 12 KiB
+/// inline cap (4 KiB head + 8 KiB tail) with redacted overflow logs when not explicitly overridden.
+pub(crate) fn resolve_output_options(
+    tools: &recode_core::config::ToolSettings,
+    cli_max_output_bytes: Option<u64>,
+) -> (Option<usize>, Option<usize>, Option<PathBuf>) {
+    let mut effective = tools.clone();
+    if let Some(cap) = cli_max_output_bytes {
+        effective.max_command_output_bytes = Some(cap);
+    } else if effective.max_command_output_bytes.is_none() {
+        let defaults = recode_core::config::ToolSettings::default();
+        if effective.output_head_bytes == defaults.output_head_bytes
+            && effective.output_tail_bytes == defaults.output_tail_bytes
+        {
+            effective.max_command_output_bytes = Some(12 * 1024);
+        }
+    }
+    let (head, tail) = effective.effective_command_output_budget();
+    let log_dir = Dirs::from_env().ok().map(|d| d.cache.join("cmd-logs"));
+    (Some(head), Some(tail), log_dir)
+}
+
+pub(crate) fn eval_cost_label(costs: impl Iterator<Item = Option<u64>>) -> String {
+    costs
+        .try_fold(0u64, |sum, c| sum.checked_add(c?))
+        .map_or_else(
+            || "cost unknown".into(),
+            |micro| format!("cost ${:.4}", micro as f64 / 1_000_000.0),
+        )
+}
+
+pub(crate) fn usage_summary_json(u: RunUsage) -> serde_json::Value {
+    let total_in = u.input_tokens.unwrap_or(0)
+        + u.cache_read_tokens.unwrap_or(0)
+        + u.cache_write_tokens.unwrap_or(0);
+    let cache_hit_pct = if total_in > 0 {
+        u.cache_read_tokens
+            .map(|cr| ((cr as f64 / total_in as f64) * 1000.0).round() / 10.0)
+    } else {
+        None
+    };
+    serde_json::json!({
+        "requests": u.completed_requests,
+        "input_tokens": u.input_tokens,
+        "cache_read_tokens": u.cache_read_tokens,
+        "cache_write_tokens": u.cache_write_tokens,
+        "output_tokens": u.output_tokens,
+        "cache_hit_pct": cache_hit_pct,
+        "spent_micro_usd": u.spent_micro_usd,
+    })
+}
 
 #[derive(Args, Debug)]
 pub(crate) struct BenchArgs {

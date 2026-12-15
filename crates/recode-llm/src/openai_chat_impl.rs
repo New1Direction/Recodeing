@@ -155,31 +155,6 @@ fn system_content(request: &ModelRequest, openrouter_anthropic: bool) -> Option<
     (!system.is_empty()).then_some(Value::String(system))
 }
 
-fn attach_ephemeral_cache_control(message: &mut Value) {
-    let Some(obj) = message.as_object_mut() else {
-        return;
-    };
-    let Some(content) = obj.get_mut("content") else {
-        return;
-    };
-    match content {
-        Value::String(text) if !text.is_empty() => {
-            let owned = std::mem::take(text);
-            *content = json!([{
-                "type": "text",
-                "text": owned,
-                "cache_control": { "type": "ephemeral" },
-            }]);
-        }
-        Value::Array(parts) => {
-            if let Some(last) = parts.last_mut().and_then(Value::as_object_mut) {
-                last.insert("cache_control".into(), json!({ "type": "ephemeral" }));
-            }
-        }
-        _ => {}
-    }
-}
-
 fn input_messages(
     request: &ModelRequest,
     openrouter_anthropic: bool,
@@ -188,16 +163,9 @@ fn input_messages(
     if let Some(content) = system_content(request, openrouter_anthropic) {
         messages.push(json!({"role":"system", "content": content}));
     }
-    // Retain `reasoning_content` inside the current turn's tool-call loop (required by DeepSeek),
-    // but strip historical reasoning from assistant messages strictly prior to the latest user turn.
-    let last_user_turn_idx = request.messages.iter().rposition(|m| {
-        m.role == Role::User
-            && m.blocks
-                .iter()
-                .any(|b| matches!(b, Block::Text { .. } | Block::Image { .. }))
-    });
+    let last_user_turn = crate::prefix_meter::last_user_turn_index(&request.messages);
     for (msg_idx, message) in request.messages.iter().enumerate() {
-        let strip_prior_reasoning = last_user_turn_idx.is_some_and(|latest| msg_idx < latest);
+        let strip_prior_reasoning = last_user_turn.is_some_and(|latest| msg_idx < latest);
         if message.role == Role::Assistant {
             if let Some(origin) = &message.origin {
                 if origin.family != FAMILY {
@@ -303,14 +271,6 @@ fn input_messages(
         }
         flush_user_parts(&mut messages, &mut user_parts);
     }
-    if openrouter_anthropic
-        && let Some(tail) = messages
-            .iter_mut()
-            .rev()
-            .find(|m| matches!(m.get("role").and_then(Value::as_str), Some("user" | "tool")))
-    {
-        attach_ephemeral_cache_control(tail);
-    }
     Ok(messages)
 }
 
@@ -334,6 +294,7 @@ fn request_body(request: &ModelRequest, openrouter_anthropic: bool) -> Result<Va
     if request.tempo != Tempo::Steady {
         return Err(unsupported("a non-default request tempo"));
     }
+    let mut messages = input_messages(request, openrouter_anthropic)?;
     let mut tools: Vec<Value> = request
         .tools
         .iter()
@@ -349,13 +310,12 @@ fn request_body(request: &ModelRequest, openrouter_anthropic: bool) -> Result<Va
             })
         })
         .collect();
-    if openrouter_anthropic && let Some(last_tool) = tools.last_mut().and_then(Value::as_object_mut)
-    {
-        last_tool.insert("cache_control".into(), json!({ "type": "ephemeral" }));
+    if openrouter_anthropic {
+        crate::prefix_meter::apply_openrouter_cache_control(&mut tools, &mut messages);
     }
     let mut body = json!({
         "model": request.model,
-        "messages": input_messages(request, openrouter_anthropic)?,
+        "messages": messages,
         "max_tokens": request.max_output_tokens,
         "stream": true,
         "stream_options": { "include_usage": true },

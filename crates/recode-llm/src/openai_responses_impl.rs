@@ -310,27 +310,10 @@ pub(crate) fn request_body(request: &ModelRequest, shape: Shape) -> Result<Value
         body["max_tool_calls"] = json!(most);
     }
     if shape == Shape::Api {
-        let mut hasher = Sha256::new();
-        hasher.update(request.model.as_bytes());
-        hasher.update([0]);
-        hasher.update(instructions.as_bytes());
-        hasher.update([0]);
-        for tool in &request.tools {
-            if !tool.deferred {
-                hasher.update(tool.name.as_bytes());
-                hasher.update([0]);
-            }
-        }
-        if let Some(take) = &request.take {
-            hasher.update(take.as_str().as_bytes());
-        }
-        let digest = hasher.finalize();
-        let mut hex = String::with_capacity(24);
-        for byte in &digest[..12] {
-            use std::fmt::Write as _;
-            let _ = write!(&mut hex, "{byte:02x}");
-        }
-        body["prompt_cache_key"] = json!(format!("recode:{hex}"));
+        body["prompt_cache_key"] = json!(crate::prefix_meter::prompt_cache_key(
+            request,
+            &instructions
+        ));
         body["prompt_cache_retention"] = json!("24h");
     }
     if shape == Shape::ChatGptPlan

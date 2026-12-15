@@ -6,7 +6,9 @@
 //! rate tables used in live runs.
 
 use crate::caps::{self, request_cost_micro_usd};
-use recode_core::{Block, Message, ModelRequest, Part, Tempo, Usage};
+use recode_core::{Block, Message, ModelRequest, Part, Role, Tempo, Usage};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 /// Cache block granularity (tokens) for simulated prefix matching (matches DeepSeek/OpenAI 64-tok blocks).
 const CACHE_BLOCK_TOKENS: u64 = 64;
@@ -93,11 +95,7 @@ fn append_message_bytes(out: &mut Vec<u8>, msg: &Message) {
                 }
             }
             Block::Image { .. } => out.extend_from_slice(b"[IMG]"),
-            Block::Document { title, .. } => {
-                out.extend_from_slice(b"[DOC:");
-                out.extend_from_slice(title.as_bytes());
-                out.push(b']');
-            }
+            Block::Document { .. } => out.extend_from_slice(b"[DOC]"),
         }
         out.push(0);
     }
@@ -124,8 +122,9 @@ pub struct PrefixMeter {
 impl PrefixMeter {
     pub fn new(price_model: impl Into<String>) -> Self {
         let price_model = price_model.into();
-        let uses_cache_write = caps::lookup(&price_model)
-            .and_then(|c| c.price.cache_write)
+        let uses_cache_write = caps::caps(&price_model)
+            .price
+            .and_then(|p| p.cache_write)
             .is_some();
         Self {
             price_model,
@@ -180,6 +179,75 @@ impl PrefixMeter {
 
 fn longest_common_prefix_len(a: &[u8], b: &[u8]) -> usize {
     a.iter().zip(b.iter()).take_while(|(x, y)| x == y).count()
+}
+
+/// Stable session-scoped `prompt_cache_key` for OpenAI Responses API (`Shape::Api`).
+pub(crate) fn prompt_cache_key(request: &ModelRequest, instructions: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(request.model.as_bytes());
+    hasher.update([0]);
+    hasher.update(instructions.as_bytes());
+    hasher.update([0]);
+    for tool in &request.tools {
+        if !tool.deferred {
+            hasher.update(tool.name.as_bytes());
+            hasher.update([0]);
+        }
+    }
+    if let Some(take) = &request.take {
+        hasher.update(take.as_str().as_bytes());
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(24);
+    for byte in &digest[..12] {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    format!("recode:{hex}")
+}
+
+/// Index of the most recent user message containing text or images (not purely tool results).
+pub(crate) fn last_user_turn_index(messages: &[Message]) -> Option<usize> {
+    messages.iter().rposition(|m| {
+        m.role == Role::User
+            && m.blocks
+                .iter()
+                .any(|b| matches!(b, Block::Text { .. } | Block::Image { .. }))
+    })
+}
+
+/// Place OpenRouter Anthropic ephemeral cache breakpoints on the final tool schema and the
+/// trailing user/tool message so `tools + system + history` clear Anthropic's minimum cache floor.
+pub(crate) fn apply_openrouter_cache_control(tools: &mut [Value], messages: &mut [Value]) {
+    if let Some(last_tool) = tools.last_mut().and_then(Value::as_object_mut) {
+        last_tool.insert("cache_control".into(), json!({ "type": "ephemeral" }));
+    }
+    let Some(tail) = messages
+        .iter_mut()
+        .rev()
+        .find(|m| matches!(m.get("role").and_then(Value::as_str), Some("user" | "tool")))
+    else {
+        return;
+    };
+    let Some(content) = tail.as_object_mut().and_then(|o| o.get_mut("content")) else {
+        return;
+    };
+    match content {
+        Value::String(text) if !text.is_empty() => {
+            let owned = std::mem::take(text);
+            *content = json!([{
+                "type": "text",
+                "text": owned,
+                "cache_control": { "type": "ephemeral" },
+            }]);
+        }
+        Value::Array(parts) => {
+            if let Some(last) = parts.last_mut().and_then(Value::as_object_mut) {
+                last.insert("cache_control".into(), json!({ "type": "ephemeral" }));
+            }
+        }
+        _ => {}
+    }
 }
 
 #[cfg(test)]
