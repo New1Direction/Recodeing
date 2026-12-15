@@ -35,6 +35,8 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route("/portal-overlay.js", get(bots_assets::portal_overlay_js))
         .route("/mobile.css", get(bots_assets::mobile_css))
         .route("/mobile.js", get(bots_assets::mobile_js))
+        .route("/rebot-home.css", get(bots_assets::rebot_home_css))
+        .route("/rebot-home.js", get(bots_assets::rebot_home_js))
         .route("/portal/{id}", any(portal_proxy::proxy_portal_root))
         .route("/portal/{id}/", any(portal_proxy::proxy_portal_root))
         .route("/portal/{id}/{*rest}", any(portal_proxy::proxy_portal_path))
@@ -44,7 +46,12 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route("/api/bots/status", get(bots_api::status))
         .route("/api/bots/cloud/status", get(cloud_status))
         .route("/api/bots/cloud/home", get(puck_api::cloud_home))
+        .route("/api/bots/cloud/rebot", post(puck_api::puck_command))
         .route("/api/bots/cloud/puck", post(puck_api::puck_command))
+        .route(
+            "/api/bots/cloud/ensure-bot",
+            post(puck_api::ensure_default_bot),
+        )
         .route("/api/bots/cloud/ports", get(portal_proxy::discover_ports))
         .route("/api/bots/cloud/boxes", get(boxes_api::list_all_boxes))
         .route(

@@ -22,6 +22,10 @@ static PORTAL_OVERLAY_JS: CachedAsset = CachedAsset::new(
 static BOTS_CSS: CachedAsset = CachedAsset::new("bots.css", include_bytes!("../ui/bots.css"));
 static MOBILE_CSS: CachedAsset = CachedAsset::new("mobile.css", include_bytes!("../ui/mobile.css"));
 static MOBILE_JS: CachedAsset = CachedAsset::new("mobile.js", include_bytes!("../ui/mobile.js"));
+static REBOT_HOME_CSS: CachedAsset =
+    CachedAsset::new("rebot-home.css", include_bytes!("../ui/rebot-home.css"));
+static REBOT_HOME_JS: CachedAsset =
+    CachedAsset::new("rebot-home.js", include_bytes!("../ui/rebot-home.js"));
 
 pub(crate) async fn bots_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(&headers, &state, JS, &BOTS_JS)
@@ -65,4 +69,18 @@ pub(crate) async fn mobile_css(State(state): State<Arc<Shared>>, headers: Header
 
 pub(crate) async fn mobile_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(&headers, &state, JS, &MOBILE_JS)
+}
+
+pub(crate) async fn rebot_home_css(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+) -> Response {
+    asset_cached(&headers, &state, "text/css; charset=utf-8", &REBOT_HOME_CSS)
+}
+
+pub(crate) async fn rebot_home_js(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+) -> Response {
+    asset_cached(&headers, &state, JS, &REBOT_HOME_JS)
 }

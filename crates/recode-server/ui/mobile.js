@@ -117,32 +117,6 @@
     }
   }
 
-  function openCloudHomeSubtab() {
-    if (window.innerWidth > 780) return;
-    let attempts = 0;
-    const ensureCloud = () => {
-      const btn = document.querySelector('#bots-view .bots-tab[data-tab="cloud"]');
-      const grid = document.querySelector("#bots-view .bots-grid");
-      if (btn && grid) {
-        if (!btn.classList.contains("is-active") || grid.dataset.pane !== "side") btn.click();
-        return true;
-      }
-      return false;
-    };
-    const poll = () => {
-      const hit = ensureCloud();
-      attempts += 1;
-      // Re-assert briefly after Bots finishes async initial load & bot auto-select.
-      if (!hit && attempts < 25) {
-        setTimeout(poll, 80);
-      } else if (hit) {
-        setTimeout(ensureCloud, 240);
-        setTimeout(ensureCloud, 650);
-      }
-    };
-    setTimeout(poll, 30);
-  }
-
   function setupDrawerChrome(shell) {
     const rail = shell.querySelector(".rail");
     if (!rail) return;
@@ -242,20 +216,20 @@
 
     const tabsSpec = [
       {
+        id: "home",
+        label: "Home",
+        navId: "nav-home",
+        badgeId: "rail-home-badge",
+        icon: [
+          { d: "M4.5 10.5L12 4.5l7.5 6v8a1.5 1.5 0 0 1-1.5 1.5H6a1.5 1.5 0 0 1-1.5-1.5z" },
+          { d: "M9.5 20v-6h5v6" },
+        ],
+      },
+      {
         id: "session",
         label: "Chat",
         navId: "nav-session",
         icon: [{ d: "M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7.5L7 20v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z" }],
-      },
-      {
-        id: "bots",
-        label: "Cloud",
-        navId: "nav-bots",
-        badgeId: "rail-bots-badge",
-        onTap: openCloudHomeSubtab,
-        icon: [
-          { d: "M6.5 17.5h11a4 4 0 0 0 .8-7.92A5.5 5.5 0 0 0 7.6 8.3 3.8 3.8 0 0 0 6.5 17.5z" },
-        ],
       },
       {
         id: "walkaway",

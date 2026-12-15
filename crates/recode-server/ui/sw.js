@@ -5,7 +5,7 @@
 // Every site on the same origin shares one set of caches (on GitHub Pages, that is every
 // project under the same account), so cleanup only ever touches caches with this prefix.
 const CACHE_PREFIX = "recodeing-browser-os-";
-const CACHE_NAME = "recodeing-browser-os-v26";
+const CACHE_NAME = "recodeing-browser-os-v27";
 const CORE_ASSETS = [
   "./",
   "./index.html",
@@ -38,6 +38,7 @@ const CORE_ASSETS = [
   "./bots.css",
   "./snow.css",
   "./pick.css",
+  "./rebot-home.css",
   "./mobile.css",
   // Loaded when Climb or Swarms first open, not with the page; cached so they open offline too.
   "./climb.js",
@@ -65,6 +66,7 @@ const CORE_ASSETS = [
   "./chat-images.js",
   "./mobile.js",
   "./dashboard.js",
+  "./rebot-home.js",
   "./wasm/recode_wasm.js",
   "./wasm/recode_wasm_bg.wasm",
 ];

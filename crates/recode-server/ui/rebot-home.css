@@ -1,0 +1,687 @@
+/* Recodeing Flagship Rebot Home, Calm 5-Tab Sidebar & Friendly Action Cards */
+
+/* ---- Calm Collapsible Tools Folder in Sidebar ---- */
+.rail-tools-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 8px;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--dim);
+  font: 600 11.5px/1.2 var(--font-ui);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+.rail-tools-toggle:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.rail-tools-chevron {
+  display: inline-block;
+  font-size: 10px;
+  transition: transform 160ms ease;
+}
+
+.rail-tools-toggle[aria-expanded="true"] .rail-tools-chevron {
+  transform: rotate(90deg);
+}
+
+.rail-tools-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 4px;
+  padding-left: 6px;
+}
+
+.rail-tools-list[hidden] {
+  display: none !important;
+}
+
+/* Calm Desktop Topbar: hide redundant ? shortcut button (⌘K is already in sidebar) and idle Changes button */
+@media (min-width: 781px) {
+  #shortcuts-trigger {
+    display: none;
+  }
+  #changes-trigger:not(:has(.changes-badge:not([hidden]))) {
+    opacity: 0.72;
+  }
+  .rail-tools-glyph {
+    display: none;
+  }
+}
+
+@media (min-width: 781px) and (max-width: 1100px) {
+  .rail-tools-toggle {
+    justify-content: center;
+    padding: 8px;
+  }
+  .rail-tools-toggle span:not(.rail-tools-glyph) {
+    display: none;
+  }
+  .rail-tools-glyph {
+    display: block;
+  }
+  .rail-tools-list {
+    padding-left: 0;
+  }
+}
+
+/* ---- Flagship Rebot Home View (#home-view) ---- */
+.workspace-views.rebot-home-active > :not(#home-view) {
+  display: none !important;
+}
+
+#home-view {
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  padding: 28px 28px 48px;
+  color: var(--text);
+  font-family: var(--font-ui);
+}
+
+#home-view[hidden] {
+  display: none !important;
+}
+
+.rebot-shell {
+  max-width: 920px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+/* Hero Command Deck */
+.rebot-hero {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px 24px 22px;
+  border-radius: 20px;
+  border: 1px solid color-mix(in srgb, var(--mint) 26%, var(--border));
+  background:
+    radial-gradient(640px 220px at 14% -20%, rgba(74, 222, 128, 0.11), transparent 70%),
+    color-mix(in srgb, var(--panel) 92%, transparent);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+}
+
+.rebot-hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.rebot-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.rebot-orb {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle, rgba(74, 222, 128, 0.22), transparent 70%);
+  flex-shrink: 0;
+}
+
+.rebot-orb img {
+  width: 34px;
+  height: 34px;
+  display: block;
+}
+
+.rebot-title-wrap h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: var(--display-tracking);
+  line-height: 1.1;
+}
+
+.rebot-title-wrap p {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.rebot-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--mint-border);
+  background: var(--mint-soft);
+  color: var(--mint);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.rebot-status-pill::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 8px currentColor;
+}
+
+.rebot-status-pill.is-alert {
+  border-color: rgba(251, 191, 36, 0.48);
+  background: rgba(251, 191, 36, 0.14);
+  color: #fbbf24;
+}
+
+/* Rebot Prompt + Voice Bar */
+.rebot-prompt-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px 10px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.rebot-prompt-form:focus-within {
+  border-color: var(--mint-border);
+  box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.1);
+}
+
+.rebot-prompt-input {
+  width: 100%;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: 15px/1.45 var(--font-ui);
+  padding: 2px 2px;
+}
+
+.rebot-prompt-input::placeholder {
+  color: var(--dim);
+}
+
+.rebot-prompt-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rebot-prompt-left,
+.rebot-prompt-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rebot-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font: 600 12.5px/1 var(--font-ui);
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 100ms ease;
+}
+
+.rebot-chip-btn:hover {
+  background: var(--surface-hover);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.rebot-chip-btn:active {
+  transform: scale(0.96);
+}
+
+.rebot-chip-btn.is-voice {
+  border-color: var(--mint-border);
+  background: var(--mint-soft);
+  color: var(--mint);
+}
+
+.rebot-chip-btn.is-listening {
+  background: #dc2626;
+  border-color: #ef4444;
+  color: #fff;
+}
+
+.rebot-send-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--mint);
+  color: var(--mint-ink);
+  font: 700 13px/1 var(--font-ui);
+  cursor: pointer;
+  transition: opacity 140ms ease, transform 100ms ease;
+}
+
+.rebot-send-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.rebot-reply {
+  padding: 10px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--border-soft);
+  background: color-mix(in srgb, var(--card) 85%, transparent);
+  font-size: 13px;
+  color: var(--text);
+  line-height: 1.45;
+}
+
+.rebot-reply[hidden] {
+  display: none;
+}
+
+/* 4-Tile Live Pulse Strip */
+.rebot-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.rebot-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border-soft);
+  background: color-mix(in srgb, var(--bg) 56%, var(--panel));
+  text-align: left;
+  cursor: pointer;
+  color: var(--text);
+  transition: border-color 140ms ease, background-color 140ms ease, transform 100ms ease;
+}
+
+.rebot-stat:hover {
+  border-color: var(--border);
+  background: var(--card);
+}
+
+.rebot-stat:active {
+  transform: scale(0.98);
+}
+
+.rebot-stat strong {
+  font-family: var(--font-display);
+  font-size: 22px;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+}
+
+.rebot-stat span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.rebot-stat.is-alert {
+  border-color: rgba(251, 191, 36, 0.44);
+  background: rgba(251, 191, 36, 0.1);
+}
+
+.rebot-stat.is-alert strong {
+  color: #fbbf24;
+}
+
+.rebot-stat.is-live {
+  border-color: var(--mint-border);
+  background: var(--mint-soft);
+}
+
+.rebot-stat.is-live strong {
+  color: var(--mint);
+}
+
+/* Model Connect Banner (only shown if 0 providers connected) */
+.rebot-connect-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 15px 18px;
+  border-radius: 16px;
+  border: 1px solid rgba(59, 130, 246, 0.36);
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.12), color-mix(in srgb, var(--panel) 92%, transparent));
+}
+
+.rebot-connect-banner strong {
+  display: block;
+  font-size: 14.5px;
+  margin-bottom: 2px;
+}
+
+.rebot-connect-banner span {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* 2-Column Bento Workspace Grid */
+.rebot-bento {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.rebot-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  border-radius: 18px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--panel) 90%, transparent);
+  min-width: 0;
+}
+
+.rebot-panel.is-full {
+  grid-column: span 2;
+}
+
+.rebot-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.rebot-panel-head h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 15.5px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+.rebot-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rebot-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 13px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border-soft);
+  background: color-mix(in srgb, var(--card) 86%, transparent);
+}
+
+.rebot-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rebot-card-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rebot-card-meta {
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.rebot-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rebot-card-actions a.button {
+  text-decoration: none;
+}
+
+.rebot-empty {
+  padding: 12px 2px 4px;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+/* Modal Sheet for + New Portal / + New Box / Enroll Mac */
+.rebot-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 970;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(4, 6, 10, 0.62);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.rebot-sheet-card {
+  width: min(460px, 100%);
+  max-height: 86dvh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+  border-radius: 18px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.56);
+}
+
+.rebot-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rebot-sheet-head h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.rebot-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rebot-input {
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.4 var(--font-ui);
+  outline: none;
+}
+
+.rebot-input:focus {
+  border-color: var(--mint-border);
+}
+
+.rebot-code {
+  margin: 0;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-soft);
+  background: var(--bg);
+  color: var(--text);
+  font: 12px/1.5 var(--font-mono);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* ---- Friendly Action Cards Replacing Raw CLI Errors in Chat ---- */
+.rebot-friendly-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  max-width: 560px;
+}
+
+.rebot-friendly-card.is-model {
+  border-color: rgba(59, 130, 246, 0.36);
+  background: linear-gradient(150deg, rgba(59, 130, 246, 0.1), color-mix(in srgb, var(--panel) 94%, transparent));
+}
+
+.rebot-friendly-card.is-perm {
+  border-color: rgba(251, 191, 36, 0.38);
+  background: linear-gradient(150deg, rgba(251, 191, 36, 0.1), color-mix(in srgb, var(--panel) 94%, transparent));
+}
+
+.rebot-friendly-title {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+  margin: 0;
+}
+
+.rebot-friendly-body {
+  font-size: 13.5px;
+  color: var(--muted);
+  line-height: 1.5;
+  margin: 0;
+}
+
+.rebot-friendly-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rebot-friendly-details {
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.rebot-friendly-details summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.rebot-friendly-details pre {
+  margin: 8px 0 0;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: var(--code-bg);
+  color: var(--muted);
+  font: 11.5px/1.45 var(--font-mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ---- Responsive Mobile Refinements for Rebot Home ---- */
+@media (max-width: 780px) {
+  #home-view {
+    padding: 10px 12px calc(var(--mobile-tabbar-h, 64px) + 16px) !important;
+    scrollbar-width: none;
+  }
+
+  #home-view::-webkit-scrollbar {
+    display: none;
+  }
+
+  .rebot-hero {
+    padding: 16px;
+    border-radius: 18px;
+    gap: 12px;
+  }
+
+  .rebot-title-wrap h1 {
+    font-size: 21px;
+  }
+
+  .rebot-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .rebot-bento {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .rebot-panel.is-full {
+    grid-column: span 1;
+  }
+
+  .rebot-panel {
+    padding: 15px;
+    border-radius: 16px;
+  }
+
+  .rebot-sheet {
+    padding: 0;
+    align-items: flex-end;
+  }
+
+  .rebot-sheet-card {
+    width: 100%;
+    max-width: 100%;
+    border-radius: 22px 22px 0 0;
+    padding: 18px 16px calc(22px + env(safe-area-inset-bottom, 0px));
+  }
+}

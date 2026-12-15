@@ -1,4 +1,4 @@
-//! Puck Mobile Home ("What Needs Me?") unified aggregator and voice/quick-command endpoints.
+//! Rebot Home ("What Needs Me?") unified aggregator, auto-bot provisioning, and voice/quick-command endpoints.
 
 use crate::bots_api::{blocking, guard, parse, read_allowed};
 use crate::bots_cloud_api::{detect_orbd_home, satellites_api};
@@ -8,11 +8,68 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use recode_bots::commands;
+use recode_bots::model::{Bot, NewBot};
 use recode_bots::store::{bots, boxes, inbox, portals, releases, tasks};
+use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
+
+/// Return the first configured Bot or silently provision a default project Rebot so Portals,
+/// Boxes, and Rebot quick-commands work in 1 tap with zero manual bot setup.
+pub(crate) fn ensure_default_bot_sync(
+    conn: &mut Connection,
+    project_path: &str,
+    default_provider: Option<String>,
+    default_model: Option<String>,
+) -> recode_bots::Result<Bot> {
+    if let Some(existing) = bots::list(conn)?.into_iter().next() {
+        return Ok(existing);
+    }
+    let name = std::path::Path::new(project_path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Rebot")
+        .to_owned();
+    let mut new = NewBot {
+        name,
+        responsibility: "Project Rebot: coordinate tasks, live portals, and always-on boxes."
+            .into(),
+        project_path: project_path.to_owned(),
+        ..NewBot::default()
+    };
+    new.model.provider = default_provider;
+    new.model.model = default_model;
+    commands::create_bot(conn, &new)
+}
+
+fn active_routing(state: &Shared) -> (String, Option<String>, Option<String>) {
+    let project_path = state.current_project().display().to_string();
+    let (provider, model) = state
+        .routing_state
+        .lock()
+        .map(|r| (r.provider.clone(), r.model.clone()))
+        .unwrap_or((None, None));
+    (project_path, provider, model)
+}
+
+/// `POST /api/bots/cloud/ensure-bot` — returns an existing Bot or creates the default project Rebot.
+pub(crate) async fn ensure_default_bot(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let _: Value = guard!(parse(&state, &headers, &body));
+    let (project_path, provider, model) = active_routing(&state);
+    blocking(&state, move |conn| {
+        let bot = ensure_default_bot_sync(conn, &project_path, provider, model)?;
+        Ok(json!({ "bot": bot }))
+    })
+    .await
+}
 
 fn build_briefing(
     needs_count: usize,
@@ -89,6 +146,7 @@ fn build_briefing(
 pub(crate) async fn cloud_home(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     guard!(read_allowed(&state, &headers));
     let orbd_home = detect_orbd_home();
+    let project_path = state.current_project().display().to_string();
     blocking(&state, move |conn| {
         let all_bots = bots::list(conn)?;
         let names: HashMap<String, String> = all_bots
@@ -216,8 +274,17 @@ pub(crate) async fn cloud_home(State(state): State<Arc<Shared>>, headers: Header
             satellites_online,
         );
 
+        let default_bot_id = all_bots.first().map(|b| b.id.clone());
+        let project_name = std::path::Path::new(&project_path)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Workspace")
+            .to_owned();
+
         Ok(json!({
             "summary": summary,
+            "project_name": project_name,
+            "default_bot_id": default_bot_id,
             "counts": {
                 "bots": all_bots.len(),
                 "needs_you": needs_you.len(),
@@ -245,8 +312,9 @@ struct PuckCommandBody {
     bot_id: Option<String>,
 }
 
-/// Instant Puck quick-command router: answers "what needs me?" / status locally from SQLite in
-/// <5ms, or routes actionable voice/text instructions directly to the target Bot.
+/// Instant Rebot quick-command router: answers "what needs me?" / status locally from SQLite in
+/// <5ms, or routes actionable voice/text instructions directly to the target Bot (auto-creating
+/// a default project Rebot transparently when none exists yet).
 pub(crate) async fn puck_command(
     State(state): State<Arc<Shared>>,
     headers: HeaderMap,
@@ -305,13 +373,12 @@ pub(crate) async fn puck_command(
         .await;
     }
 
+    let (project_path, provider, model) = active_routing(&state);
     blocking(&state, move |conn| {
         let target_bot = if let Some(id) = req.bot_id.as_deref().filter(|s| !s.is_empty()) {
             bots::get(conn, id)?
         } else {
-            bots::list(conn)?.into_iter().next().ok_or_else(|| {
-                recode_bots::BotsError::Invalid("create a bot first before sending tasks".into())
-            })?
+            ensure_default_bot_sync(conn, &project_path, provider, model)?
         };
         let seq = commands::send_message(conn, &target_bot.id, &trimmed)?;
         Ok(json!({
@@ -319,7 +386,7 @@ pub(crate) async fn puck_command(
             "bot_id": target_bot.id,
             "bot_name": target_bot.name,
             "seq": seq,
-            "reply": format!("Sent to {}: {}", target_bot.name, trimmed),
+            "reply": format!("Rebot ({}) is on it: {}", target_bot.name, trimmed),
         }))
     })
     .await

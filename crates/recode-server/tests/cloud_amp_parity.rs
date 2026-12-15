@@ -270,6 +270,38 @@ async fn portals_tap_to_comment_puck_home_and_boxes_work_end_to_end() {
             .contains("1 live portal")
     );
 
+    let rebot_res: Value = client
+        .post(format!("{origin}/api/bots/cloud/rebot"))
+        .bearer_auth(&token)
+        .header("Origin", &origin)
+        .json(&json!({ "text": "What needs me?" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(rebot_res["handled_locally"], true);
+    assert!(
+        rebot_res["reply"]
+            .as_str()
+            .unwrap()
+            .contains("1 live portal")
+    );
+
+    let ensured: Value = client
+        .post(format!("{origin}/api/bots/cloud/ensure-bot"))
+        .bearer_auth(&token)
+        .header("Origin", &origin)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(ensured["bot"]["id"].as_str().is_some());
+
     let del_box = client
         .delete(format!("{origin}/api/bots/cloud/boxes/oncall-wiki"))
         .bearer_auth(&token)
