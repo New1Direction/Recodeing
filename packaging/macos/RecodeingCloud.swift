@@ -123,6 +123,49 @@ extension AppDelegate {
         }
     }
 
+    func configureAgentAccessibility() {
+        window.setAccessibilityIdentifier("RecodeingMainWindow")
+        window.setAccessibilityLabel("Recodeing Workspace")
+        webView.setAccessibilityIdentifier("RecodeingWebView")
+        webView.setAccessibilityLabel("Recodeing Workspace View")
+    }
+
+    func addViewMenu(to main: NSMenu) {
+        let viewItem = NSMenuItem()
+        let viewMenu = NSMenu(title: "View")
+        viewMenu.addItem(
+            withTitle: "Reload Page", action: #selector(reloadPage(_:)), keyEquivalent: "r")
+        let clearLabelsItem = NSMenuItem(
+            title: "Clear Labels Mode", action: #selector(toggleClearLabelsMode(_:)),
+            keyEquivalent: "L")
+        clearLabelsItem.keyEquivalentModifierMask = [.command, .shift]
+        viewMenu.addItem(clearLabelsItem)
+        viewMenu.addItem(.separator())
+        viewMenu.addItem(
+            withTitle: "Actual Size", action: #selector(zoomReset(_:)), keyEquivalent: "0")
+        viewMenu.addItem(withTitle: "Zoom In", action: #selector(zoomIn(_:)), keyEquivalent: "+")
+        viewMenu.addItem(withTitle: "Zoom Out", action: #selector(zoomOut(_:)), keyEquivalent: "-")
+        viewMenu.addItem(.separator())
+        viewMenu.addItem(
+            withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)),
+            keyEquivalent: "f"
+        ).keyEquivalentModifierMask = [.command, .control]
+        viewItem.submenu = viewMenu
+        main.addItem(viewItem)
+    }
+
+    /// Reloads the page. It rejoins the running chat; with live UI on it also picks up edits.
+    @objc func reloadPage(_ sender: Any?) { webView.reload() }
+    @objc func zoomReset(_ sender: Any?) { webView.pageZoom = 1 }
+    @objc func zoomIn(_ sender: Any?) { webView.pageZoom = min(webView.pageZoom + 0.1, 2) }
+    @objc func zoomOut(_ sender: Any?) { webView.pageZoom = max(webView.pageZoom - 0.1, 0.6) }
+
+    @objc func toggleClearLabelsMode(_ sender: Any?) {
+        webView?.evaluateJavaScript(
+            "window.RecodeAgentReady?.setClearLabels(!window.RecodeAgentReady.isClearLabelsOn(), true)",
+            completionHandler: nil)
+    }
+
     @objc func switchToLocalMac(_ sender: Any?) {
         RecodeingCloud.clearURL()
         isRestarting = true

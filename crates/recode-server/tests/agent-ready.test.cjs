@@ -1,0 +1,100 @@
+"use strict";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const vm = require("node:vm");
+
+const UI_DIR = path.join(__dirname, "..", "ui");
+
+function makeStorage() {
+  const m = new Map();
+  return {
+    getItem: (k) => (m.has(k) ? m.get(k) : null),
+    setItem: (k, v) => m.set(k, String(v)),
+  };
+}
+
+function loadAgentReady() {
+  const src = fs.readFileSync(path.join(UI_DIR, "agent-ready.js"), "utf8");
+  const registered = [];
+  const docEl = { dataset: {} };
+  const sandbox = {
+    location: { protocol: "https:", origin: "https://box.tail.ts.net" },
+    localStorage: makeStorage(),
+    sessionStorage: makeStorage(),
+    navigator: { modelContext: { registerTool: (tool) => registered.push(tool) } },
+    CSS: { escape: (s) => s },
+    document: {
+      readyState: "complete",
+      documentElement: docEl,
+      body: null,
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener: () => {},
+      createElement: (tag) => ({
+        tagName: tag.toUpperCase(),
+        className: "",
+        attrs: {},
+        setAttribute(k, v) { this.attrs[k] = v; },
+        getAttribute(k) { return this.attrs[k] ?? null; },
+        append() {},
+        addEventListener() {},
+        classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
+        querySelector: () => null,
+      }),
+    },
+    window: {},
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(src, sandbox, { filename: "agent-ready.js" });
+  return { sandbox, registered, docEl };
+}
+
+test("agent-ready.js parses cleanly, uses zero innerHTML, and never mentions Puck", () => {
+  const src = fs.readFileSync(path.join(UI_DIR, "agent-ready.js"), "utf8");
+  new vm.Script(src, { filename: "agent-ready.js" });
+  assert.equal(src.includes("innerHTML"), false);
+  assert.equal(src.includes("outerHTML"), false);
+  assert.equal(/\bPuck\b/.test(src), false);
+});
+
+test("filterCmdk matches plain-English multi-word queries and ranks flagship actions first", () => {
+  const { sandbox } = loadAgentReady();
+  const { extraCmdkItems, filterCmdk } = sandbox.RecodeAgentReady;
+  const items = extraCmdkItems();
+  assert.ok(items.length >= 10);
+
+  const portalHits = filterCmdk(items, "create portal preview");
+  assert.match(portalHits[0].title, /Live Portal/i);
+
+  const boxHits = filterCmdk(items, "new box");
+  assert.match(boxHits[0].title, /Always-On Box/i);
+
+  const labelsHits = filterCmdk(items, "clear labels");
+  assert.match(labelsHits[0].title, /Clear Labels Mode/i);
+
+  const rebotHits = filterCmdk(items, "what needs me");
+  assert.match(rebotHits[0].title, /Ask Rebot: What Needs Me/i);
+});
+
+test("Clear Labels mode persists state and WebMCP registers Rebot & Walk Away tools", async () => {
+  const { sandbox, registered, docEl } = loadAgentReady();
+  assert.equal(sandbox.RecodeAgentReady.isClearLabelsOn(), false);
+  sandbox.RecodeAgentReady.setClearLabels(true, true);
+  assert.equal(docEl.dataset.clearLabels, "on");
+  assert.equal(sandbox.localStorage.getItem("recode.ux.clear_labels"), "1");
+
+  const names = registered.map((t) => t.name);
+  assert.ok(names.includes("recode.open_rebot_home"));
+  assert.ok(names.includes("recode.rebot_ask"));
+  assert.ok(names.includes("recode.open_walkaway"));
+  assert.ok(names.includes("recode.set_clear_labels"));
+  assert.ok(names.includes("recode.get_ui_state"));
+
+  const state = await sandbox.RecodeAgentTools.invoke("recode.get_ui_state");
+  assert.equal(state.clear_labels, true);
+});

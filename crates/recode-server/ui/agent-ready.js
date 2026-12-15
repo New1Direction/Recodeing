@@ -1,0 +1,552 @@
+"use strict";
+// Agent-Ready UX & Accessibility Layer:
+//  1) Plain-English ⌘K Command Palette items + tokenized ranking + live state context
+//  2) Single-layer Escape stack guard (eliminates double-Escape / multi-modal collisions)
+//  3) Clear Labels Mode ("Make Actions Visually Recognizable") + zero-shift Action Outcome HUD
+//  4) Continuous DOM/macOS Accessibility (AX) hardening + WebMCP Rebot/Walk Away tool registration
+// Pure DOM nodes only.
+(() => {
+  const CLEAR_LABELS_KEY = "recode.ux.clear_labels";
+  const OUTCOME_TTL_MS = 6000;
+
+  let outcomeTimer = null;
+  let lastOutcome = { title: "", detail: "", tone: "ok", at: 0 };
+  let outcomeHud = null;
+
+  function make(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  // ---- 1. Clear Labels Mode ("Make Actions Visually Recognizable") ----
+  function isClearLabelsOn() {
+    return document.documentElement?.dataset?.clearLabels === "on";
+  }
+
+  function setClearLabels(enabled, announce = true) {
+    const on = Boolean(enabled);
+    if (document.documentElement) {
+      document.documentElement.dataset.clearLabels = on ? "on" : "off";
+    }
+    try {
+      localStorage.setItem(CLEAR_LABELS_KEY, on ? "1" : "0");
+    } catch {}
+    document.querySelectorAll("[data-clear-labels-toggle]").forEach((btn) => {
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      btn.classList.toggle("is-clear-on", on);
+      btn.textContent = on ? "Labels: On" : "Clear Labels";
+    });
+    if (announce) {
+      showOutcome(
+        on ? "Clear Labels Mode enabled" : "Clear Labels Mode off",
+        on ? "Text labels and persistent controls are now visible on screen." : "Returned to compact icon layout.",
+        "ok",
+      );
+    }
+    return on;
+  }
+
+  function restoreClearLabels() {
+    let saved = false;
+    try {
+      saved = localStorage.getItem(CLEAR_LABELS_KEY) === "1";
+    } catch {}
+    setClearLabels(saved, false);
+  }
+
+  // ---- 2. Zero-Layout-Shift Persistent Action Outcome HUD ----
+  function ensureOutcomeHud() {
+    if (outcomeHud && outcomeHud.isConnected) return outcomeHud;
+    const hud = make("div", "ar-outcome-hud");
+    hud.id = "rebot-outcome-hud";
+    hud.setAttribute("role", "status");
+    hud.setAttribute("aria-live", "polite");
+    hud.setAttribute("aria-atomic", "true");
+    hud.hidden = true;
+
+    const dot = make("span", "ar-outcome-dot");
+    dot.setAttribute("aria-hidden", "true");
+    const textWrap = make("div", "ar-outcome-text");
+    const titleEl = make("span", "ar-outcome-title");
+    const detailEl = make("span", "ar-outcome-detail");
+    textWrap.append(titleEl, detailEl);
+    const closeBtn = make("button", "ar-outcome-close", "Dismiss");
+    closeBtn.type = "button";
+    closeBtn.setAttribute("aria-label", "Dismiss status message");
+    closeBtn.addEventListener("click", () => {
+      hud.hidden = true;
+      if (outcomeTimer) { clearTimeout(outcomeTimer); outcomeTimer = null; }
+    });
+    hud.append(dot, textWrap, closeBtn);
+    (document.body || document.documentElement)?.append(hud);
+    outcomeHud = hud;
+    return hud;
+  }
+
+  function showOutcome(title, detail = "", tone = "ok") {
+    lastOutcome = { title: String(title || ""), detail: String(detail || ""), tone, at: Date.now() };
+    if (typeof document === "undefined" || !document.body) return lastOutcome;
+    const hud = ensureOutcomeHud();
+    hud.classList.remove("is-warn", "is-error");
+    if (tone === "warn") hud.classList.add("is-warn");
+    if (tone === "error") hud.classList.add("is-error");
+    const titleEl = hud.querySelector(".ar-outcome-title");
+    const detailEl = hud.querySelector(".ar-outcome-detail");
+    if (titleEl) titleEl.textContent = lastOutcome.title;
+    if (detailEl) {
+      detailEl.textContent = lastOutcome.detail;
+      detailEl.hidden = !lastOutcome.detail;
+    }
+    hud.hidden = false;
+    if (outcomeTimer) clearTimeout(outcomeTimer);
+    outcomeTimer = setTimeout(() => {
+      hud.hidden = true;
+      outcomeTimer = null;
+    }, OUTCOME_TTL_MS);
+    return lastOutcome;
+  }
+
+  // ---- 3. Plain-English ⌘K Command Palette Items + Tokenized Ranking ----
+  function currentViewLabel() {
+    return (document.getElementById("breadcrumb-view")?.textContent || "Chat").trim();
+  }
+
+  function extraCmdkItems() {
+    const view = currentViewLabel();
+    const clearOn = isClearLabelsOn();
+    const toolsOpen = document.getElementById("rail-tools-toggle")?.getAttribute("aria-expanded") === "true";
+    const isRemoteHttps = (() => {
+      try { return location.protocol === "https:"; } catch { return false; }
+    })();
+
+    const items = [
+      {
+        title: view === "Home" ? "Rebot Home (Current)" : "Open Rebot Home",
+        desc: "View What Needs Me, active runs, Live Portals, Always-On Boxes & Mac Satellites",
+        cat: "Rebot",
+        keywords: "home rebot dashboard overview status what needs me cloud",
+        run: () => {
+          globalThis.RecodeRebotHome?.open?.();
+          showOutcome("Opened Rebot Home", "Showing What Needs Me, active work, portals, and boxes.");
+        },
+      },
+      {
+        title: "Ask Rebot: What Needs Me?",
+        desc: "Instant status briefing across waiting decisions, staged previews, portals, and boxes",
+        cat: "Rebot",
+        keywords: "rebot what needs me status briefing summary voice check",
+        run: async () => {
+          globalThis.RecodeRebotHome?.open?.();
+          try {
+            const tok = sessionStorage.getItem("recode-session-token") || "";
+            const headers = { "Content-Type": "application/json" };
+            if (tok) headers.Authorization = `Bearer ${tok}`;
+            const res = await fetch("/api/bots/cloud/rebot", {
+              method: "POST",
+              credentials: "same-origin",
+              headers,
+              body: JSON.stringify({ text: "What needs me?" }),
+            });
+            const data = await res.json().catch(() => ({}));
+            showOutcome("Rebot Briefing", data.reply || "All quiet — nothing is waiting on you.");
+          } catch {
+            showOutcome("Rebot Briefing", "Opened Rebot Home.");
+          }
+        },
+      },
+      {
+        title: view === "Walk Away" ? "Walk Away (Current)" : "Open Walk Away — Parallel Worktrees",
+        desc: "Launch 1–10 isolated Git worktrees with hard spend cap, orbd firewall & Proof Cards",
+        cat: "Walk Away",
+        keywords: "walk away parallel worktree spend fuse cap race proof card launch",
+        run: () => {
+          document.getElementById("nav-walkaway")?.click();
+          showOutcome("Opened Walk Away", "Ready to launch bounded parallel worktree runs.");
+        },
+      },
+      {
+        title: "Create New Live Portal (Tap-to-Comment Preview)",
+        desc: "Expose a dev server port over HTTPS with Tap-to-Comment feedback to Rebot",
+        cat: "Portals",
+        keywords: "new portal create live preview url dev port tap comment share",
+        run: () => {
+          globalThis.RecodeRebotHome?.openNewPortal?.();
+        },
+      },
+      {
+        title: "Create New Always-On Box",
+        desc: "Host a persistent web app, dashboard, or wiki on your cloud box managed by Rebot",
+        cat: "Boxes",
+        keywords: "new box create always on host service app dashboard wiki",
+        run: () => {
+          globalThis.RecodeRebotHome?.openNewBox?.();
+        },
+      },
+      {
+        title: "Connect Mac Build Satellite",
+        desc: "Mint a one-time enrollment command to link your Mac Mini for native macOS/iOS builds",
+        cat: "Satellites",
+        keywords: "connect mac mini satellite enroll ios xcode runner tailscale",
+        run: () => {
+          globalThis.RecodeRebotHome?.openEnrollMac?.();
+        },
+      },
+      {
+        title: clearOn ? "Turn Off Clear Labels Mode (Currently On)" : "Turn On Clear Labels Mode (Make Actions Visually Recognizable)",
+        desc: "Show explicit text labels on icon buttons and keep hover controls permanently visible",
+        cat: "Accessibility",
+        keywords: "clear labels accessible vision agent skydive readable text buttons hover",
+        run: () => setClearLabels(!isClearLabelsOn(), true),
+      },
+      {
+        title: "Connect or Switch AI Model (ChatGPT, Claude, DeepSeek)",
+        desc: "Open Models sheet to manage ChatGPT plan, Claude plan, DeepSeek V4.1 Flash, or API keys",
+        cat: "Models",
+        keywords: "models connect chatgpt claude deepseek openai gemini api key provider switch",
+        run: () => {
+          document.getElementById("models-trigger")?.click();
+          showOutcome("Opened Models", "Connect or switch your active AI provider.");
+        },
+      },
+      {
+        title: "Start New Conversation in Chat",
+        desc: "Open Chat and begin a fresh coding conversation",
+        cat: "Chat",
+        keywords: "new chat conversation fresh thread prompt message",
+        run: () => {
+          document.getElementById("rail-new-chat-btn")?.click();
+          showOutcome("Started new conversation", "Chat composer is ready.");
+        },
+      },
+      {
+        title: "Change Permission Mode (Ask / Dev Allowlist / Workspace Auto / Full)",
+        desc: "Open permission settings for file edits and shell commands",
+        cat: "Safety",
+        keywords: "permissions gate safety ask auto workspace full access allowlist",
+        run: () => {
+          document.getElementById("perm-trigger")?.click();
+          showOutcome("Opened Permissions", "Select how agents ask before editing or running commands.");
+        },
+      },
+      {
+        title: toolsOpen ? "Collapse Tools Folder in Sidebar" : "Expand Tools Folder in Sidebar",
+        desc: "Toggle visibility of Bots, Swarms, Pressings, Sandbox, Browser, CLI & Labs",
+        cat: "Layout",
+        keywords: "tools folder sidebar bots swarms pressings sandbox cli labs expand collapse",
+        run: () => {
+          document.getElementById("rail-tools-toggle")?.click();
+          showOutcome(toolsOpen ? "Collapsed Tools folder" : "Expanded Tools folder");
+        },
+      },
+    ];
+
+    if (isRemoteHttps) {
+      items.push({
+        title: "Copy Private Cloud Link",
+        desc: "Copy your private Tailscale HTTPS link (with token) for iPhone or Mac app sign-in",
+        cat: "Cloud",
+        keywords: "copy cloud link token iphone qr tailscale url",
+        run: async () => {
+          const tok = sessionStorage.getItem("recode-session-token") || "";
+          if (!tok) {
+            showOutcome("No cloud token loaded", "Sign in using your private link first.", "warn");
+            return;
+          }
+          try {
+            await navigator.clipboard.writeText(`${location.origin}/#${tok}`);
+            showOutcome("Copied private cloud link", "Paste into iPhone Safari or Mac app (⌘⇧K).");
+          } catch {
+            showOutcome("Clipboard blocked", "Open More → Copy Private Cloud Link.", "warn");
+          }
+        },
+      });
+    }
+    return items;
+  }
+
+  function filterCmdk(catalog, rawQuery) {
+    const q = String(rawQuery || "").trim().toLowerCase();
+    if (!q) return catalog;
+    const tokens = q.split(/\s+/).filter(Boolean);
+    const scored = [];
+    for (const item of catalog) {
+      const title = String(item.title || "").toLowerCase();
+      const desc = String(item.desc || "").toLowerCase();
+      const cat = String(item.cat || "").toLowerCase();
+      const kw = String(item.keywords || "").toLowerCase();
+      const haystack = `${title} ${desc} ${cat} ${kw}`;
+      if (!tokens.every((tok) => haystack.includes(tok))) continue;
+      let score = 0;
+      if (title === q) score += 100;
+      else if (title.startsWith(q)) score += 60;
+      else if (title.includes(q)) score += 40;
+      for (const tok of tokens) {
+        if (title.includes(tok)) score += 15;
+        if (cat.includes(tok)) score += 8;
+        if (kw.includes(tok)) score += 5;
+      }
+      scored.push({ item, score });
+    }
+    scored.sort((a, b) => b.score - a.score);
+    return scored.map((entry) => entry.item);
+  }
+
+  // ---- 4. Single-Layer Escape Stack Guard (No Double-Escape Collisions) ----
+  function handleEscape(event) {
+    const isVisible = (el) => Boolean(el && !el.hidden && el.offsetParent !== null);
+
+    // 1) Topmost Rebot sheet
+    const rebotSheet = document.querySelector(".rebot-sheet");
+    if (rebotSheet) {
+      event?.preventDefault?.();
+      rebotSheet.querySelector(".rebot-sheet-head button")?.click();
+      return true;
+    }
+    // 2) Bots sheet
+    const botsSheet = document.querySelector(".bots-sheet");
+    if (botsSheet) {
+      event?.preventDefault?.();
+      botsSheet.querySelector(".bots-sheet-close, button[aria-label='Close']")?.click();
+      return true;
+    }
+    // 3) ⌘K Command Palette
+    const cmdk = document.getElementById("cmdk-modal");
+    if (cmdk && !cmdk.hidden) {
+      event?.preventDefault?.();
+      cmdk.hidden = true;
+      document.getElementById("rail-cmdk-btn")?.focus();
+      return true;
+    }
+    // 4) Specific open modal/popover (close ONLY the single topmost one)
+    const closers = [
+      ["shortcuts-modal", "shortcuts-close-btn"],
+      ["models-modal", "models-close"],
+      ["changes-modal", "changes-close"],
+      ["handoff-modal", "handoff-close"],
+      ["workspace-popover", "workspace-close"],
+      ["theme-popover", "theme-close"],
+      ["perm-popover", "perm-close"],
+      ["vault-popover", "vault-close"],
+      ["memory-popover", "memory-close"],
+    ];
+    for (const [modalId, closeBtnId] of closers) {
+      const m = document.getElementById(modalId);
+      if (isVisible(m)) {
+        event?.preventDefault?.();
+        document.getElementById(closeBtnId)?.click();
+        return true;
+      }
+    }
+    // 5) Dropdown menus / mobile drawer
+    const shell = document.querySelector(".app-shell");
+    if (shell?.classList.contains("mobile-rail-open")) {
+      event?.preventDefault?.();
+      shell.classList.remove("mobile-rail-open");
+      return true;
+    }
+    return false;
+  }
+
+  // ---- 5. Accessibility (macOS AX / ARIA) Hardening + Live Audit ----
+  function readableFallbackName(el) {
+    const existing =
+      el.getAttribute("aria-label") ||
+      el.getAttribute("aria-labelledby") ||
+      (el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.textContent?.trim());
+    if (existing) return null;
+    if (el.closest("label")?.textContent?.trim()) return null;
+
+    const title = (el.getAttribute("title") || "").trim();
+    const ph = (el.getAttribute("placeholder") || "").trim();
+    if (title) return title;
+    if (ph) return ph.replace(/…+$/, "").slice(0, 80);
+
+    const id = (el.id || "").replace(/[-_]+/g, " ").trim();
+    if (id) return id.charAt(0).toUpperCase() + id.slice(1);
+    return null;
+  }
+
+  function hardenAccessibility(root = document) {
+    if (!root?.querySelectorAll) return 0;
+    let fixed = 0;
+    for (const el of root.querySelectorAll("input:not([type='hidden']), textarea, select")) {
+      const name = readableFallbackName(el);
+      if (name) {
+        el.setAttribute("aria-label", name);
+        fixed += 1;
+      }
+    }
+    for (const el of root.querySelectorAll("button")) {
+      const txt = (el.textContent || "").trim();
+      if (txt.length >= 2) continue;
+      const name = readableFallbackName(el);
+      if (name) {
+        el.setAttribute("aria-label", name);
+        fixed += 1;
+      }
+    }
+    return fixed;
+  }
+
+  function auditAccessibility() {
+    const unlabeled = [];
+    for (const el of document.querySelectorAll("input:not([type='hidden']), textarea, select, button")) {
+      if (el.hidden || el.closest("[hidden]")) continue;
+      const tag = el.tagName.toLowerCase();
+      const hasAria = Boolean(el.getAttribute("aria-label") || el.getAttribute("aria-labelledby"));
+      const hasForLabel = Boolean(el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`));
+      const hasWrapLabel = Boolean(el.closest("label")?.textContent?.trim());
+      const txt = tag === "button" ? (el.textContent || "").trim() : "";
+      const hasName = hasAria || hasForLabel || hasWrapLabel || txt.length >= 2;
+      if (!hasName) unlabeled.push({ tag, id: el.id || null, text: txt });
+    }
+    return { unlabeledCount: unlabeled.length, unlabeled };
+  }
+
+  // ---- 6. Extended WebMCP Registration (Rebot + Walk Away + Portals + Boxes) ----
+  function registerAgentTools() {
+    const tools = [
+      {
+        name: "recode.open_rebot_home",
+        description: "Open the flagship Rebot Home view showing What Needs Me, active runs, Live Portals, and Always-On Boxes.",
+        readOnlyHint: true,
+        inputSchema: { type: "object", properties: {} },
+        execute: async () => {
+          globalThis.RecodeRebotHome?.open?.();
+          showOutcome("Opened Rebot Home");
+          return { ok: true, view: "Home" };
+        },
+      },
+      {
+        name: "recode.rebot_ask",
+        description: "Send a plain-English question or coding task to Rebot (auto-creates a default project Rebot if needed).",
+        readOnlyHint: false,
+        inputSchema: {
+          type: "object",
+          properties: { text: { type: "string", description: "Prompt or status query such as 'What needs me?'" } },
+          required: ["text"],
+        },
+        execute: async (args) => {
+          const text = String(args?.text || "").trim();
+          if (!text) throw new Error("text is required");
+          const tok = sessionStorage.getItem("recode-session-token") || "";
+          const headers = { "Content-Type": "application/json" };
+          if (tok) headers.Authorization = `Bearer ${tok}`;
+          const res = await fetch("/api/bots/cloud/rebot", {
+            method: "POST",
+            credentials: "same-origin",
+            headers,
+            body: JSON.stringify({ text }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          showOutcome("Rebot", data.reply || "On it.");
+          return data;
+        },
+      },
+      {
+        name: "recode.open_walkaway",
+        description: "Open Walk Away to launch or inspect parallel isolated Git worktrees with hard spend caps and orbd egress firewall.",
+        readOnlyHint: true,
+        inputSchema: { type: "object", properties: {} },
+        execute: async () => {
+          document.getElementById("nav-walkaway")?.click();
+          showOutcome("Opened Walk Away");
+          return { ok: true, view: "Walk Away" };
+        },
+      },
+      {
+        name: "recode.set_clear_labels",
+        description: "Enable or disable Clear Labels Mode (adds text labels to icon buttons and keeps hover controls visible).",
+        readOnlyHint: false,
+        inputSchema: {
+          type: "object",
+          properties: { enabled: { type: "boolean" } },
+          required: ["enabled"],
+        },
+        execute: async (args) => ({ ok: true, clear_labels: setClearLabels(Boolean(args?.enabled), true) }),
+      },
+      {
+        name: "recode.get_ui_state",
+        description: "Inspect current Recodeing UI view, Clear Labels state, last action outcome, and accessibility health.",
+        readOnlyHint: true,
+        inputSchema: { type: "object", properties: {} },
+        execute: async () => ({
+          view: currentViewLabel(),
+          clear_labels: isClearLabelsOn(),
+          last_outcome: lastOutcome,
+          ax: auditAccessibility(),
+        }),
+      },
+    ];
+
+    const map = new Map();
+    for (const tool of tools) {
+      map.set(tool.name, tool);
+      if (navigator?.modelContext && typeof navigator.modelContext.registerTool === "function") {
+        try {
+          navigator.modelContext.registerTool({
+            name: tool.name,
+            description: tool.description,
+            inputSchema: tool.inputSchema,
+            annotations: { readOnlyHint: tool.readOnlyHint },
+            execute: tool.execute,
+          });
+        } catch {}
+      }
+    }
+    globalThis.RecodeAgentTools = {
+      list: () => tools.map(({ name, description, readOnlyHint, inputSchema }) => ({ name, description, readOnlyHint, inputSchema })),
+      invoke: async (name, args = {}) => {
+        const t = map.get(name);
+        if (!t) throw new Error(`Unknown tool: ${name}`);
+        return await t.execute(args);
+      },
+    };
+  }
+
+  function boot() {
+    restoreClearLabels();
+    hardenAccessibility(document);
+    registerAgentTools();
+
+    // Debounced AX pass when dynamic views (Walk Away, Rebot Home, Bots, Modals) render
+    let axTimer = null;
+    if (typeof MutationObserver !== "undefined" && document.body) {
+      const obs = new MutationObserver(() => {
+        if (axTimer) return;
+        axTimer = setTimeout(() => {
+          axTimer = null;
+          hardenAccessibility(document);
+        }, 180);
+      });
+      obs.observe(document.body, { childList: true, subtree: true });
+    }
+
+    // Native shortcut ⌘⇧L to toggle Clear Labels Mode from Mac app or browser
+    document.addEventListener("keydown", (ev) => {
+      if ((ev.metaKey || ev.ctrlKey) && ev.shiftKey && ev.key.toLowerCase() === "l") {
+        ev.preventDefault();
+        setClearLabels(!isClearLabelsOn(), true);
+      }
+    });
+  }
+
+  globalThis.RecodeAgentReady = {
+    isClearLabelsOn,
+    setClearLabels,
+    showOutcome,
+    extraCmdkItems,
+    filterCmdk,
+    handleEscape,
+    hardenAccessibility,
+    auditAccessibility,
+  };
+
+  if (typeof document !== "undefined") {
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot, { once: true });
+    else boot();
+  }
+})();

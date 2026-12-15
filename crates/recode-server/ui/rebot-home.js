@@ -45,20 +45,22 @@
     return node;
   }
 
-  function btn(label, cls, onClick) {
+  function btn(label, cls, onClick, ariaLabel) {
     const node = make("button", cls || "button quiet", label);
     node.type = "button";
+    if (ariaLabel) node.setAttribute("aria-label", ariaLabel);
     if (onClick) node.addEventListener("click", () => onClick(node));
     return node;
   }
 
   const pill = (text, tone) => make("span", `bots-pill${tone ? ` tone-${tone}` : ""}`, text);
 
-  function extLink(label, href, cls) {
+  function extLink(label, href, cls, ariaLabel) {
     const a = make("a", cls || "button primary", label);
     a.href = href;
     a.target = "_blank";
     a.rel = "noopener noreferrer";
+    if (ariaLabel) a.setAttribute("aria-label", ariaLabel);
     return a;
   }
 
@@ -70,6 +72,7 @@
     if (opts.max) input.max = opts.max;
     if (opts.required) input.required = true;
     input.placeholder = placeholder;
+    input.setAttribute("aria-label", opts.label || placeholder);
     return input;
   }
 
@@ -174,20 +177,23 @@
   }
 
   // ---- Zero-Friction Modals (Auto-Creates Default Rebot Invisibly) ----
-  function runSheetForm(form, submitBtn, errEl, work) {
+  function runSheetForm(form, submitBtn, errEl, work, successTitle) {
     form.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       errEl.hidden = true;
       submitBtn.disabled = true;
+      submitBtn.setAttribute("aria-busy", "true");
       try {
         await work();
         closeSheet();
+        if (successTitle) globalThis.RecodeAgentReady?.showOutcome?.(successTitle);
         await refreshHome();
       } catch (e) {
         errEl.textContent = e.message;
         errEl.hidden = false;
       } finally {
         submitBtn.disabled = false;
+        submitBtn.removeAttribute("aria-busy");
       }
     });
   }
@@ -215,7 +221,7 @@
         name: nameIn.value.trim(),
         target_port: Number(portIn.value),
       });
-    });
+    }, "Live Portal created");
     form.append(nameIn, portIn);
     if (pills.childNodes.length) form.append(make("div", "rebot-card-meta", "Detected listening ports:"), pills);
     form.append(err, submit);
@@ -241,7 +247,7 @@
         command: cmdIn.value.trim(),
         auto_start: true,
       });
-    });
+    }, "Always-On Box started");
     form.append(nameIn, slugIn, cmdIn, err, submit);
     openSheet("New Always-On Box", form);
   }
@@ -258,7 +264,7 @@
       const instruction = area.value.trim();
       if (!instruction) return;
       await api("POST", `/api/bots/cloud/boxes/${encodeURIComponent(box.slug)}/edit`, { instruction });
-    });
+    }, `Sent edit to Rebot (${box.name})`);
     form.append(area, err, submit);
     openSheet(`Edit ${box.name} with Rebot`, form);
   }
@@ -377,19 +383,35 @@
     const form = make("form", "rebot-prompt-form");
     const input = make("input", "rebot-prompt-input");
     input.type = "text";
+    input.setAttribute("aria-label", "Ask Rebot a question or give a coding task");
     input.placeholder = 'Ask Rebot to build, fix, or say "what needs me?"…';
     const reply = make("div", "rebot-reply");
+    reply.setAttribute("role", "status");
+    reply.setAttribute("aria-live", "polite");
     reply.hidden = true;
     const bar = make("div", "rebot-prompt-bar");
     const left = make("div", "rebot-prompt-left");
     const voiceBtn = buildVoiceButton(input, form);
     if (voiceBtn) left.append(voiceBtn);
+    const clearOn = Boolean(globalThis.RecodeAgentReady?.isClearLabelsOn?.());
+    const clearBtn = btn(
+      clearOn ? "Labels: On" : "Clear Labels",
+      `rebot-chip-btn rebot-prompt-shortcut${clearOn ? " is-clear-on" : ""}`,
+      () => globalThis.RecodeAgentReady?.setClearLabels?.(!globalThis.RecodeAgentReady.isClearLabelsOn(), true),
+      "Toggle Clear Labels Mode",
+    );
+    clearBtn.dataset.clearLabelsToggle = "1";
+    clearBtn.setAttribute("aria-pressed", clearOn ? "true" : "false");
     left.append(
-      btn("Brief me", "rebot-chip-btn", () => speak(home.summary || "All quiet.")),
+      btn("Brief me", "rebot-chip-btn", () => {
+        speak(home.summary || "All quiet.");
+        globalThis.RecodeAgentReady?.showOutcome?.("Rebot Briefing", home.summary || "All quiet.");
+      }, "Read status briefing aloud"),
+      clearBtn,
       btn("New Chat", "rebot-chip-btn rebot-prompt-shortcut", () => { jumpTo("nav-session"); document.getElementById("prompt")?.focus(); }),
       btn("Walk Away", "rebot-chip-btn rebot-prompt-shortcut", () => jumpTo("nav-walkaway")),
     );
-    const sendBtn = btn("Send", "rebot-send-btn");
+    const sendBtn = btn("Send", "rebot-send-btn", null, "Send message to Rebot");
     sendBtn.type = "submit";
     const right = make("div", "rebot-prompt-right");
     right.append(sendBtn);
@@ -400,17 +422,21 @@
       const text = input.value.trim();
       if (!text) return;
       sendBtn.disabled = true;
+      sendBtn.setAttribute("aria-busy", "true");
       try {
         const res = await api("POST", "/api/bots/cloud/rebot", { text });
         reply.textContent = res.reply || "On it.";
         reply.hidden = false;
+        globalThis.RecodeAgentReady?.showOutcome?.("Sent to Rebot", res.reply || text);
         input.value = "";
         void refreshHome();
       } catch (e) {
         reply.textContent = e.message;
         reply.hidden = false;
+        globalThis.RecodeAgentReady?.showOutcome?.("Rebot error", e.message, "error");
       } finally {
         sendBtn.disabled = false;
+        sendBtn.removeAttribute("aria-busy");
       }
     });
 
@@ -491,17 +517,19 @@
     }
     bento.append(work.sec);
 
-    const portals = makePanel("rebot-sec-portals", "Live Portals", btn("+ New Portal", "button quiet", () => openNewPortalModal(data.ports)));
+    const portals = makePanel("rebot-sec-portals", "Live Portals", btn("+ New Portal", "button quiet", () => openNewPortalModal(data.ports), "Create new Live Portal"));
     for (const p of home.portals || []) {
       portals.list.append(makeCard(`${p.name} (:${p.target_port})`, "Live", "ok", null, [
-        extLink("Open & Comment", withToken(p.url), "button primary"),
+        extLink("Open & Comment", withToken(p.url), "button primary", `Open and comment on ${p.name} portal`),
         btn("Stop", "button quiet", async (b) => {
           b.disabled = true;
+          b.setAttribute("aria-busy", "true");
           try {
             await api("POST", `/api/bots/${encodeURIComponent(p.bot_id)}/portals/${encodeURIComponent(p.id)}/stop`, {});
+            globalThis.RecodeAgentReady?.showOutcome?.("Portal stopped", p.name);
             await refreshHome();
-          } finally { b.disabled = false; }
-        }),
+          } finally { b.disabled = false; b.removeAttribute("aria-busy"); }
+        }, `Stop ${p.name} portal`),
       ]));
     }
     if (!portals.list.childNodes.length) {
@@ -509,20 +537,23 @@
     }
     bento.append(portals.sec);
 
-    const boxes = makePanel("rebot-sec-boxes", "Always-On Boxes", btn("+ New Box", "button quiet", openNewBoxModal));
+    const boxes = makePanel("rebot-sec-boxes", "Always-On Boxes", btn("+ New Box", "button quiet", openNewBoxModal, "Create new Always-On Box"));
     for (const b of home.boxes || []) {
       const tone = b.state === "running" ? "ok" : b.state === "failed" ? "bad" : "wait";
       const acts = [];
-      if (b.state === "running") acts.push(extLink("Open", withToken(b.url), "button primary"));
+      if (b.state === "running") acts.push(extLink("Open", withToken(b.url), "button primary", `Open ${b.name} box`));
+      const opLabel = b.state === "running" ? "Restart" : "Start";
       acts.push(
-        btn("Edit with Rebot", "button quiet", () => openBoxEditModal(b)),
-        btn(b.state === "running" ? "Restart" : "Start", "button quiet", async (el) => {
+        btn("Edit with Rebot", "button quiet", () => openBoxEditModal(b), `Edit ${b.name} box with Rebot`),
+        btn(opLabel, "button quiet", async (el) => {
           el.disabled = true;
+          el.setAttribute("aria-busy", "true");
           try {
             await api("POST", `/api/bots/cloud/boxes/${encodeURIComponent(b.slug)}/${b.state === "running" ? "restart" : "start"}`, {});
+            globalThis.RecodeAgentReady?.showOutcome?.(`Box ${b.state === "running" ? "restarted" : "started"}`, b.name);
             await refreshHome();
-          } finally { el.disabled = false; }
-        }),
+          } finally { el.disabled = false; el.removeAttribute("aria-busy"); }
+        }, `${opLabel} ${b.name} box`),
       );
       boxes.list.append(makeCard(b.name, b.state, tone, `/box/${b.slug}/ · :${b.port}`, acts));
     }
@@ -640,6 +671,19 @@
       close: () => setHomeActive(false),
       isOpen: () => homeOpen,
       refresh: refreshHome,
+      openNewPortal: async () => {
+        setHomeActive(true);
+        const portsRes = await api("GET", "/api/bots/cloud/ports").catch(() => ({ ports: [] }));
+        openNewPortalModal(portsRes?.ports || []);
+      },
+      openNewBox: () => {
+        setHomeActive(true);
+        openNewBoxModal();
+      },
+      openEnrollMac: () => {
+        setHomeActive(true);
+        void openEnrollMacModal();
+      },
       classifyRawError,
     };
   }

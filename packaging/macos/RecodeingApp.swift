@@ -315,6 +315,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         webView.navigationDelegate = self
         webView.setValue(false, forKey: "drawsBackground")
         webView.isHidden = true
+        configureAgentAccessibility()
 
         status = NSTextField(labelWithString: "Starting Recodeing…")
         status.textColor = NSColor(white: 1, alpha: 0.6)
@@ -395,22 +396,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         editItem.submenu = editMenu
         main.addItem(editItem)
 
-        let viewItem = NSMenuItem()
-        let viewMenu = NSMenu(title: "View")
-        viewMenu.addItem(
-            withTitle: "Reload Page", action: #selector(reloadPage(_:)), keyEquivalent: "r")
-        viewMenu.addItem(.separator())
-        viewMenu.addItem(
-            withTitle: "Actual Size", action: #selector(zoomReset(_:)), keyEquivalent: "0")
-        viewMenu.addItem(withTitle: "Zoom In", action: #selector(zoomIn(_:)), keyEquivalent: "+")
-        viewMenu.addItem(withTitle: "Zoom Out", action: #selector(zoomOut(_:)), keyEquivalent: "-")
-        viewMenu.addItem(.separator())
-        viewMenu.addItem(
-            withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)),
-            keyEquivalent: "f"
-        ).keyEquivalentModifierMask = [.command, .control]
-        viewItem.submenu = viewMenu
-        main.addItem(viewItem)
+        addViewMenu(to: main)
 
         let windowItem = NSMenuItem()
         let windowMenu = NSMenu(title: "Window")
@@ -424,14 +410,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         NSApp.windowsMenu = windowMenu
 
         NSApp.mainMenu = main
-    }
-
-    /// Reloads the page. It rejoins the running chat; with live UI on it also picks up edits.
-    @objc private func reloadPage(_ sender: Any?) { webView.reload() }
-    @objc private func zoomReset(_ sender: Any?) { webView.pageZoom = 1 }
-    @objc private func zoomIn(_ sender: Any?) { webView.pageZoom = min(webView.pageZoom + 0.1, 2) }
-    @objc private func zoomOut(_ sender: Any?) {
-        webView.pageZoom = max(webView.pageZoom - 0.1, 0.6)
     }
 
     @objc private func openProjectPanel(_ sender: Any?) {

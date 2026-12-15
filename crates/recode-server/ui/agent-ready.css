@@ -1,0 +1,246 @@
+/* Agent-Ready & Human-Clear UX Layer:
+ *  1) Clear Labels Mode ("Make Actions Visually Recognizable") — explicit labels on icon buttons,
+ *     persistent visibility for hover-only controls, and unmistakable focus/selection contrast.
+ *  2) High-contrast active row & Enter hint in the ⌘K Command Palette.
+ *  3) Calm, zero-layout-shift Action Outcome HUD (role="status") for unambiguous confirmation.
+ */
+
+/* ---- Unmistakable ⌘K Command Palette Active Row & Context ---- */
+#cmdk-modal .cmdk-dialog {
+  border: 1px solid color-mix(in srgb, var(--mint) 24%, var(--border));
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65);
+}
+
+#cmdk-modal .cmdk-item {
+  position: relative;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  border-left: 3px solid transparent;
+  transition: background-color 90ms ease, border-color 90ms ease;
+}
+
+#cmdk-modal .cmdk-item-main {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+#cmdk-modal .cmdk-cat {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+#cmdk-modal .cmdk-item.active,
+#cmdk-modal .cmdk-item[aria-selected="true"] {
+  border-left-color: var(--mint);
+  background: color-mix(in srgb, var(--mint) 14%, var(--card)) !important;
+  outline: 1px solid var(--mint-border);
+  outline-offset: -1px;
+}
+
+#cmdk-modal .cmdk-item.active::before,
+#cmdk-modal .cmdk-item[aria-selected="true"]::before {
+  content: "↵ Run";
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+  align-self: center;
+  width: max-content;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--mint);
+  color: var(--mint-ink);
+  font: 700 10.5px/1.3 var(--font-mono);
+  white-space: nowrap;
+}
+
+/* ---- Zero-Layout-Shift Persistent Action Outcome HUD ---- */
+.ar-outcome-hud {
+  position: fixed;
+  top: 58px;
+  right: 18px;
+  bottom: auto;
+  z-index: 985;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(420px, calc(100vw - 28px));
+  padding: 11px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--mint-border);
+  background: color-mix(in srgb, var(--panel) 96%, transparent);
+  backdrop-filter: blur(20px) saturate(170%);
+  -webkit-backdrop-filter: blur(20px) saturate(170%);
+  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.48);
+  color: var(--text);
+  font-family: var(--font-ui);
+}
+
+.ar-outcome-hud[hidden] {
+  display: none !important;
+}
+
+.ar-outcome-hud.is-warn {
+  border-color: rgba(251, 191, 36, 0.5);
+}
+
+.ar-outcome-hud.is-error {
+  border-color: rgba(248, 113, 113, 0.55);
+}
+
+.ar-outcome-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--mint);
+  box-shadow: 0 0 8px var(--mint);
+  flex: 0 0 auto;
+}
+
+.ar-outcome-hud.is-warn .ar-outcome-dot {
+  background: #fbbf24;
+  box-shadow: 0 0 8px #fbbf24;
+}
+
+.ar-outcome-hud.is-error .ar-outcome-dot {
+  background: var(--coral);
+  box-shadow: 0 0 8px var(--coral);
+}
+
+.ar-outcome-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ar-outcome-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.25;
+}
+
+.ar-outcome-detail {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ar-outcome-close {
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font: 600 11.5px/1 var(--font-ui);
+  cursor: pointer;
+}
+
+.ar-outcome-close:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+@media (max-width: 780px) {
+  .ar-outcome-hud {
+    top: auto;
+    left: 12px;
+    right: 12px;
+    bottom: calc(var(--mobile-tabbar-h, 64px) + 10px);
+    max-width: none;
+  }
+}
+
+/* ---- Clear Labels Mode ("Make Actions Visually Recognizable") ---- */
+:root[data-clear-labels="on"] button:focus-visible,
+:root[data-clear-labels="on"] a:focus-visible,
+:root[data-clear-labels="on"] input:focus-visible,
+:root[data-clear-labels="on"] textarea:focus-visible,
+:root[data-clear-labels="on"] select:focus-visible {
+  outline: 2px solid var(--mint) !important;
+  outline-offset: 2px !important;
+}
+
+/* Surface explicit text labels next to ambiguous icon-only buttons */
+:root[data-clear-labels="on"] #rail-toggle,
+:root[data-clear-labels="on"] #theme-trigger,
+:root[data-clear-labels="on"] #composer-attach-btn,
+:root[data-clear-labels="on"] #composer-mic-btn,
+:root[data-clear-labels="on"] #send,
+:root[data-clear-labels="on"] #notify-toggle-btn {
+  width: auto !important;
+  padding-inline: 10px !important;
+  gap: 6px !important;
+  border-radius: 999px !important;
+}
+
+:root[data-clear-labels="on"] #rail-toggle::after {
+  content: "Sidebar";
+  font: 600 12px/1 var(--font-ui);
+}
+
+:root[data-clear-labels="on"] #theme-trigger::after {
+  content: "Theme";
+  font: 600 12px/1 var(--font-ui);
+}
+
+:root[data-clear-labels="on"] #composer-attach-btn::after {
+  content: "Attach";
+  font: 600 12px/1 var(--font-ui);
+}
+
+:root[data-clear-labels="on"] #composer-mic-btn::after {
+  content: "Voice";
+  font: 600 12px/1 var(--font-ui);
+}
+
+:root[data-clear-labels="on"] #send::after {
+  content: "Send";
+  font: 700 12px/1 var(--font-ui);
+}
+
+:root[data-clear-labels="on"] #notify-toggle-btn::after {
+  content: "Alerts";
+  font: 600 12px/1 var(--font-ui);
+}
+
+:root[data-clear-labels="on"] #composer-at-btn::after {
+  content: " File";
+  font: 600 11.5px/1 var(--font-ui);
+}
+
+:root[data-clear-labels="on"] #composer-slash-btn::after {
+  content: " Cmd";
+  font: 600 11.5px/1 var(--font-ui);
+}
+
+:root[data-clear-labels="on"] .wa-refresh-btn::after {
+  content: " Refresh";
+  font: 600 11.5px/1 var(--font-ui);
+}
+
+/* Keep secondary / hover-only actions persistently visible in Clear Labels mode */
+:root[data-clear-labels="on"] .entry-footer,
+:root[data-clear-labels="on"] .entry-actions,
+:root[data-clear-labels="on"] .rail-conv-del,
+:root[data-clear-labels="on"] .wa-card-actions,
+:root[data-clear-labels="on"] #changes-trigger {
+  opacity: 1 !important;
+  visibility: visible !important;
+}
+
+/* Unmistakable active tab marker in Clear Labels mode */
+:root[data-clear-labels="on"] .rail-item.active {
+  box-shadow: inset 3px 0 0 var(--mint);
+}
+
+/* Subtle pill inside Rebot Home hero to toggle Clear Labels */
+.rebot-chip-btn.is-clear-on {
+  border-color: var(--mint-border);
+  background: var(--mint-soft);
+  color: var(--mint);
+}
