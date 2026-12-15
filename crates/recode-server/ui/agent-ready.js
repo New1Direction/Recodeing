@@ -167,6 +167,40 @@
         },
       },
       {
+        title: "Add Project or Clone GitHub Repo",
+        desc: "Clone a GitHub repository (owner/repo) onto this host and attach a Project Rebot in 1 tap",
+        cat: "Projects",
+        keywords: "add project clone github repo repository workspace switch",
+        run: () => {
+          globalThis.RecodeRebotHome?.open?.();
+          void globalThis.RecodeCloudOnboard?.openAddProject?.();
+        },
+      },
+      {
+        title: "Configure Phone Push Alerts (ntfy / Discord / Slack)",
+        desc: "Buzz your iPhone or Android when Rebot finishes a job, opens a Portal, or needs an answer",
+        cat: "Alerts",
+        keywords: "phone push alerts notifications ntfy discord slack ping iphone buzz",
+        run: () => {
+          globalThis.RecodeRebotHome?.open?.();
+          void globalThis.RecodeCloudOnboard?.openPhoneAlerts?.();
+        },
+      },
+      {
+        title: "Send Test Phone Push Ping",
+        desc: "Deliver an immediate test alert to your configured ntfy, Discord, or Slack channel",
+        cat: "Alerts",
+        keywords: "test ping push alert notification phone verify",
+        run: async () => {
+          try {
+            await globalThis.RecodeCloudOnboard?.sendTestPing?.();
+          } catch (e) {
+            showOutcome("Alert not configured yet", e.message, "warn");
+            void globalThis.RecodeCloudOnboard?.openPhoneAlerts?.();
+          }
+        },
+      },
+      {
         title: "Create New Live Portal (Tap-to-Comment Preview)",
         desc: "Expose a dev server port over HTTPS with Tap-to-Comment feedback to Rebot",
         cat: "Portals",
@@ -467,6 +501,28 @@
           required: ["enabled"],
         },
         execute: async (args) => ({ ok: true, clear_labels: setClearLabels(Boolean(args?.enabled), true) }),
+      },
+      {
+        name: "recode.open_add_project",
+        description: "Open the 1-click Add Project sheet to clone a GitHub repo or attach a folder.",
+        readOnlyHint: false,
+        inputSchema: { type: "object", properties: {} },
+        execute: async () => {
+          globalThis.RecodeRebotHome?.open?.();
+          await globalThis.RecodeCloudOnboard?.openAddProject?.();
+          return { ok: true, sheet: "Add Project" };
+        },
+      },
+      {
+        name: "recode.open_phone_alerts",
+        description: "Open the Phone Push Alerts configuration sheet (ntfy, Discord, Slack, Test Ping).",
+        readOnlyHint: false,
+        inputSchema: { type: "object", properties: {} },
+        execute: async () => {
+          globalThis.RecodeRebotHome?.open?.();
+          await globalThis.RecodeCloudOnboard?.openPhoneAlerts?.();
+          return { ok: true, sheet: "Phone Push Alerts" };
+        },
       },
       {
         name: "recode.get_ui_state",

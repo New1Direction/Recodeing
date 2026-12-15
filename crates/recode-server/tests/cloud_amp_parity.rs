@@ -311,6 +311,77 @@ async fn portals_tap_to_comment_puck_home_and_boxes_work_end_to_end() {
         .unwrap();
     assert_eq!(del_box.status(), 200);
 
+    // 1-click "+ Add Project" onboarding + project switch
+    let app2_dir = tmp.path().join("app2");
+    std::fs::create_dir_all(&app2_dir).unwrap();
+    let add_proj: Value = client
+        .post(format!("{origin}/api/bots/cloud/projects"))
+        .bearer_auth(&token)
+        .header("Origin", &origin)
+        .json(&json!({
+            "repo": app2_dir.to_string_lossy(),
+            "name": "AppTwo",
+            "spend_cap_usd": 10.0,
+            "delivery_mode": "staged_promote",
+            "switch_active": true
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(add_proj["project"]["name"], "AppTwo");
+    assert_eq!(add_proj["project"]["delivery_mode"], "staged_promote");
+    let app2_bot_id = add_proj["project"]["bot_id"].as_str().unwrap().to_owned();
+
+    let projects_list: Value = client
+        .get(format!("{origin}/api/bots/cloud/projects"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        projects_list["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "AppTwo" && p["active"] == true)
+    );
+
+    let act_res = client
+        .post(format!(
+            "{origin}/api/bots/cloud/projects/{app2_bot_id}/activate"
+        ))
+        .bearer_auth(&token)
+        .header("Origin", &origin)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(act_res.status(), 200);
+
+    // Phone Push Alerts endpoint status + strict HTTPS validation
+    let alerts_get = client
+        .get(format!("{origin}/api/bots/cloud/alerts"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(alerts_get.status(), 200);
+    let bad_alert = client
+        .post(format!("{origin}/api/bots/cloud/alerts"))
+        .bearer_auth(&token)
+        .header("Origin", &origin)
+        .json(&json!({ "format": "ntfy", "url": "ftp://evil.example/topic" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_alert.status(), 400);
+
     server.abort();
     upstream_handle.abort();
 }

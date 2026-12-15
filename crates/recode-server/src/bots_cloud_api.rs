@@ -22,6 +22,10 @@ use std::sync::Arc;
 
 #[path = "boxes_api.rs"]
 pub(crate) mod boxes_api;
+#[path = "cloud_alerts_api.rs"]
+pub(crate) mod cloud_alerts_api;
+#[path = "cloud_projects_api.rs"]
+pub(crate) mod cloud_projects_api;
 #[path = "portal_proxy.rs"]
 pub(crate) mod portal_proxy;
 #[path = "puck_api.rs"]
@@ -39,6 +43,7 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route("/rebot-home.js", get(bots_assets::rebot_home_js))
         .route("/agent-ready.css", get(bots_assets::agent_ready_css))
         .route("/agent-ready.js", get(bots_assets::agent_ready_js))
+        .route("/cloud-onboard.js", get(bots_assets::cloud_onboard_js))
         .route("/portal/{id}", any(portal_proxy::proxy_portal_root))
         .route("/portal/{id}/", any(portal_proxy::proxy_portal_root))
         .route("/portal/{id}/{*rest}", any(portal_proxy::proxy_portal_path))
@@ -53,6 +58,22 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route(
             "/api/bots/cloud/ensure-bot",
             post(puck_api::ensure_default_bot),
+        )
+        .route(
+            "/api/bots/cloud/projects",
+            get(cloud_projects_api::list_projects).post(cloud_projects_api::add_project),
+        )
+        .route(
+            "/api/bots/cloud/projects/{bot_id}/activate",
+            post(cloud_projects_api::activate_project),
+        )
+        .route(
+            "/api/bots/cloud/alerts",
+            get(cloud_alerts_api::get_alerts).post(cloud_alerts_api::save_alerts),
+        )
+        .route(
+            "/api/bots/cloud/alerts/test",
+            post(cloud_alerts_api::test_alerts),
         )
         .route("/api/bots/cloud/ports", get(portal_proxy::discover_ports))
         .route("/api/bots/cloud/boxes", get(boxes_api::list_all_boxes))

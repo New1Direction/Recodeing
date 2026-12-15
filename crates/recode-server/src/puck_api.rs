@@ -46,6 +46,10 @@ pub(crate) fn ensure_default_bot_sync(
     commands::create_bot(conn, &new)
 }
 
+pub(crate) fn active_routing_for(state: &Shared) -> (String, Option<String>, Option<String>) {
+    active_routing(state)
+}
+
 fn active_routing(state: &Shared) -> (String, Option<String>, Option<String>) {
     let project_path = state.current_project().display().to_string();
     let (provider, model) = state
