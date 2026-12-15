@@ -26,6 +26,10 @@ static REBOT_HOME_CSS: CachedAsset =
     CachedAsset::new("rebot-home.css", include_bytes!("../ui/rebot-home.css"));
 static REBOT_HOME_JS: CachedAsset =
     CachedAsset::new("rebot-home.js", include_bytes!("../ui/rebot-home.js"));
+static AGENT_READY_CSS: CachedAsset =
+    CachedAsset::new("agent-ready.css", include_bytes!("../ui/agent-ready.css"));
+static AGENT_READY_JS: CachedAsset =
+    CachedAsset::new("agent-ready.js", include_bytes!("../ui/agent-ready.js"));
 
 pub(crate) async fn bots_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(&headers, &state, JS, &BOTS_JS)
@@ -83,4 +87,23 @@ pub(crate) async fn rebot_home_js(
     headers: HeaderMap,
 ) -> Response {
     asset_cached(&headers, &state, JS, &REBOT_HOME_JS)
+}
+
+pub(crate) async fn agent_ready_css(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+) -> Response {
+    asset_cached(
+        &headers,
+        &state,
+        "text/css; charset=utf-8",
+        &AGENT_READY_CSS,
+    )
+}
+
+pub(crate) async fn agent_ready_js(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+) -> Response {
+    asset_cached(&headers, &state, JS, &AGENT_READY_JS)
 }

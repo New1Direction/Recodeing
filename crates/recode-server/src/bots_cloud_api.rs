@@ -37,6 +37,8 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route("/mobile.js", get(bots_assets::mobile_js))
         .route("/rebot-home.css", get(bots_assets::rebot_home_css))
         .route("/rebot-home.js", get(bots_assets::rebot_home_js))
+        .route("/agent-ready.css", get(bots_assets::agent_ready_css))
+        .route("/agent-ready.js", get(bots_assets::agent_ready_js))
         .route("/portal/{id}", any(portal_proxy::proxy_portal_root))
         .route("/portal/{id}/", any(portal_proxy::proxy_portal_root))
         .route("/portal/{id}/{*rest}", any(portal_proxy::proxy_portal_path))

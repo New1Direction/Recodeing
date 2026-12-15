@@ -4385,12 +4385,13 @@ document.addEventListener("keydown", (event) => {
     }
   }
   if (event.key === "Escape") {
+    if (globalThis.RecodeAgentReady?.handleEscape?.(event)) return;
     globalThis.RecodeClimb?.close?.();
     closeShortcutsModal();
     closeCmdk();
     closeSplitMenu();
     closeOrchestratorMenu();
-      closeThemePopover();
+    closeThemePopover();
     closeModelsModal();
     closeWorkspacePopover();
     closeChangesModal();
@@ -9599,6 +9600,7 @@ function attachSplitter({ el, onDrag, onReset, onNudge }) {
 
 function buildCmdkCatalog() {
   const items = [
+    ...(globalThis.RecodeAgentReady?.extraCmdkItems?.() || []),
     {
       title: layoutState.railCollapsed ? "Show Navigation Sidebar" : "Hide Navigation Sidebar",
       desc: "Toggle left navigation rail (⌘B)",
@@ -9751,14 +9753,14 @@ function buildCmdkCatalog() {
     {
       title: "Handoff Current Thread to Fresh Thread",
       desc: "Distill context & recent files into a new clean thread (/handoff)",
-      cat: "Amp",
+      cat: "Rebot",
       keywords: "handoff new thread compact carry branch",
       run: () => void performThreadHandoff(""),
     },
     {
       title: "Ask Oracle (Deep Reasoning)",
       desc: "Seed /oracle consultation prompt in composer (/oracle)",
-      cat: "Amp",
+      cat: "Rebot",
       keywords: "oracle deep reason architecture debug",
       run: () => void runOracleConsultation(""),
     },
@@ -9842,11 +9844,9 @@ function renderCmdkList() {
   if (!list) return;
   const q = safe(ui["cmdk-input"]?.value || "").trim().toLowerCase();
   const catalog = buildCmdkCatalog();
-  cmdkItems = q
-    ? catalog.filter((item) =>
-        `${item.title} ${item.desc} ${item.cat} ${item.keywords}`.toLowerCase().includes(q),
-      )
-    : catalog;
+  cmdkItems = globalThis.RecodeAgentReady?.filterCmdk
+    ? globalThis.RecodeAgentReady.filterCmdk(catalog, q)
+    : q ? catalog.filter((i) => `${i.title} ${i.desc} ${i.cat} ${i.keywords}`.toLowerCase().includes(q)) : catalog;
   if (cmdkActiveIndex >= cmdkItems.length) cmdkActiveIndex = 0;
   list.replaceChildren();
   if (cmdkItems.length === 0) {
@@ -9859,10 +9859,10 @@ function renderCmdkList() {
   cmdkItems.slice(0, 24).forEach((item, idx) => {
     const btn = document.createElement("button");
     btn.type = "button";
+    btn.id = `cmdk-opt-${idx}`;
     btn.className = `cmdk-item${idx === cmdkActiveIndex ? " active" : ""}`;
     btn.setAttribute("role", "option");
     btn.setAttribute("aria-selected", idx === cmdkActiveIndex ? "true" : "false");
-
     const main = document.createElement("div");
     main.className = "cmdk-item-main";
     const strong = document.createElement("strong");
@@ -9870,18 +9870,15 @@ function renderCmdkList() {
     const sub = document.createElement("span");
     sub.textContent = safe(item.desc);
     main.append(strong, sub);
-
     const cat = document.createElement("span");
     cat.className = "cmdk-cat";
     cat.textContent = safe(item.cat);
-
     btn.append(main, cat);
-    btn.addEventListener("click", () => {
-      closeCmdk();
-      item.run();
-    });
+    btn.addEventListener("click", () => { closeCmdk(); item.run(); });
     list.append(btn);
+    if (idx === cmdkActiveIndex) btn.scrollIntoView?.({ block: "nearest" });
   });
+  ui["cmdk-input"]?.setAttribute("aria-activedescendant", `cmdk-opt-${cmdkActiveIndex}`);
 }
 
 function openShortcutsModal() {
