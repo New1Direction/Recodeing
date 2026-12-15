@@ -408,6 +408,10 @@
         globalThis.RecodeAgentReady?.showOutcome?.("Rebot Briefing", home.summary || "All quiet.");
       }, "Read status briefing aloud"),
       clearBtn,
+    );
+    const alertsChip = globalThis.RecodeCloudOnboard?.buildAlertsChip?.(data.alerts, refreshHome);
+    if (alertsChip) left.append(alertsChip);
+    left.append(
       btn("New Chat", "rebot-chip-btn rebot-prompt-shortcut", () => { jumpTo("nav-session"); document.getElementById("prompt")?.focus(); }),
       btn("Walk Away", "rebot-chip-btn rebot-prompt-shortcut", () => jumpTo("nav-walkaway")),
     );
@@ -502,6 +506,9 @@
       bento.append(sec);
     }
 
+    const projSec = globalThis.RecodeCloudOnboard?.buildProjectsPanel?.(data.projects, refreshHome);
+    if (projSec) bento.append(projSec);
+
     const work = makePanel("rebot-sec-work", "Active Work", btn("+ Walk Away", "button quiet", () => jumpTo("nav-walkaway")));
     for (const r of runs.slice(0, 4)) {
       const tone = r.status === "COMPLETED" ? "ok" : r.status === "FUSE_BLOWN" ? "wait" : "run";
@@ -576,14 +583,25 @@
   }
 
   async function refreshHome() {
-    const [homeRes, portsRes, runsRes, providersRes] = await Promise.all([
+    const [homeRes, portsRes, runsRes, providersRes, projectsRes, alertsRes] = await Promise.all([
       api("GET", "/api/bots/cloud/home").catch(() => null),
       api("GET", "/api/bots/cloud/ports").catch(() => ({ ports: [] })),
       api("GET", "/api/walkaway/runs").catch(() => []),
       api("GET", "/api/providers").catch(() => null),
+      api("GET", "/api/bots/cloud/projects").catch(() => null),
+      api("GET", "/api/bots/cloud/alerts").catch(() => null),
     ]);
     const runs = Array.isArray(runsRes) ? runsRes : runsRes?.runs || [];
-    if (homeOpen) renderHome({ home: homeRes, ports: portsRes?.ports || [], runs, providers: providersRes });
+    if (homeOpen) {
+      renderHome({
+        home: homeRes,
+        ports: portsRes?.ports || [],
+        runs,
+        providers: providersRes,
+        projects: projectsRes,
+        alerts: alertsRes,
+      });
+    }
   }
 
   // ---- Replace Raw CLI Errors in Chat Timeline with Friendly 1-Click Action Cards ----

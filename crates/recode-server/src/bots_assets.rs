@@ -30,6 +30,8 @@ static AGENT_READY_CSS: CachedAsset =
     CachedAsset::new("agent-ready.css", include_bytes!("../ui/agent-ready.css"));
 static AGENT_READY_JS: CachedAsset =
     CachedAsset::new("agent-ready.js", include_bytes!("../ui/agent-ready.js"));
+static CLOUD_ONBOARD_JS: CachedAsset =
+    CachedAsset::new("cloud-onboard.js", include_bytes!("../ui/cloud-onboard.js"));
 
 pub(crate) async fn bots_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(&headers, &state, JS, &BOTS_JS)
@@ -106,4 +108,11 @@ pub(crate) async fn agent_ready_js(
     headers: HeaderMap,
 ) -> Response {
     asset_cached(&headers, &state, JS, &AGENT_READY_JS)
+}
+
+pub(crate) async fn cloud_onboard_js(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+) -> Response {
+    asset_cached(&headers, &state, JS, &CLOUD_ONBOARD_JS)
 }

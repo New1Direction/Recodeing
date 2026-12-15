@@ -57,6 +57,22 @@ for opt in docker nft tailscale gh vercel; do
   fi
 done
 
+if command -v gh >/dev/null 2>&1; then
+  if gh auth status >/dev/null 2>&1; then
+    echo "  [ok] GitHub CLI authenticated (private repos ready for 1-click + Add Project)"
+  else
+    echo "  [--] GitHub CLI not signed in yet — run 'gh auth login' once to clone/push private repos"
+  fi
+fi
+
+if [[ -z "$ORIGIN" ]] && command -v tailscale >/dev/null 2>&1; then
+  TS_DNS="$(tailscale status --json 2>/dev/null | sed -n 's/.*"DNSName"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 | sed 's/\.$//')"
+  if [[ -n "$TS_DNS" ]]; then
+    ORIGIN="https://${TS_DNS}"
+    echo "  [ok] Auto-detected Tailscale HTTPS origin: $ORIGIN"
+  fi
+fi
+
 if [[ "$SKIP_BUILD" != "1" ]]; then
   echo "==> Building release binaries (recode + orbd)..."
   (cd "$REPO_ROOT" && cargo build --locked --release -p recode -p orbd)
@@ -111,3 +127,13 @@ fi
 echo
 echo "==> Done! Verify readiness anytime with:"
 echo "    $BIN_DIR/recode cloud status"
+TOKEN_FILE="${XDG_DATA_HOME:-$HOME/.local/share}/recode/cloud.token"
+if [[ -n "$ORIGIN" ]] && [[ -f "$TOKEN_FILE" ]]; then
+  echo
+  echo "==> Open this private link on your iPhone, browser, or Mac app (⌘⇧K):"
+  echo "    ${ORIGIN}/#$(tr -d '\r\n' < "$TOKEN_FILE")"
+fi
+echo
+echo "==> Next in Rebot Home (zero SSH needed):"
+echo "    1. Tap '+ Add Project' to clone any GitHub repo with a hard spend cap"
+echo "    2. Tap 'Phone Alerts' to wire iPhone/Android push pings (ntfy, Discord, or Slack)"

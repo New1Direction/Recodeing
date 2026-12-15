@@ -7,10 +7,173 @@ use crate::cloud_model::{Notification, NotifyConfig, NotifyFormat, valid_http_ur
 use crate::error::{BotsError, Result};
 use crate::store::{bots, notifications};
 use rusqlite::Connection;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 pub const MAX_NOTIFY_ATTEMPTS: u32 = 3;
 const BATCH_LIMIT: u32 = 8;
+
+/// Default host config file holding cloud webhook/API secrets (`0600`, never in SQLite or Git).
+pub fn cloud_env_path() -> Option<PathBuf> {
+    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(xdg).join("recode").join("cloud.env"));
+    }
+    std::env::var_os("HOME").filter(|v| !v.is_empty()).map(|h| {
+        PathBuf::from(h)
+            .join(".config")
+            .join("recode")
+            .join("cloud.env")
+    })
+}
+
+fn parse_env_line(line: &str) -> Option<(&str, String)> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return None;
+    }
+    let body = trimmed.strip_prefix("export ").unwrap_or(trimmed).trim();
+    let (key, raw_val) = body.split_once('=')?;
+    let key = key.trim();
+    if key.is_empty() {
+        return None;
+    }
+    let val = raw_val.trim();
+    let unquoted = if (val.starts_with('"') && val.ends_with('"') && val.len() >= 2)
+        || (val.starts_with('\'') && val.ends_with('\'') && val.len() >= 2)
+    {
+        &val[1..val.len() - 1]
+    } else {
+        val
+    };
+    Some((key, unquoted.to_owned()))
+}
+
+/// Read one variable from `path` (if present and non-empty).
+pub fn read_env_var_from_file(path: &Path, name: &str) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut found = None;
+    for line in text.lines() {
+        if let Some((k, v)) = parse_env_line(line)
+            && k == name
+            && !v.trim().is_empty()
+        {
+            found = Some(v);
+        }
+    }
+    found
+}
+
+/// Read one variable from `~/.config/recode/cloud.env` so UI updates take effect without restart.
+pub fn read_cloud_env_var(name: &str) -> Option<String> {
+    let path = cloud_env_path()?;
+    read_env_var_from_file(&path, name)
+}
+
+/// Atomically upsert or remove key/value pairs in a `0600` env file while preserving other lines.
+pub fn upsert_env_file_vars(path: &Path, pairs: &[(&str, Option<&str>)]) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| BotsError::Process(format!("create config dir failed: {e}")))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+    let existing = std::fs::read_to_string(path).unwrap_or_default();
+    let mut out_lines: Vec<String> = Vec::new();
+    let mut seen: Vec<&str> = Vec::new();
+    for line in existing.lines() {
+        if let Some((k, _)) = parse_env_line(line)
+            && let Some((_, replacement)) = pairs.iter().find(|(name, _)| *name == k)
+        {
+            if !seen.contains(&k) {
+                seen.push(k);
+                if let Some(val) = replacement {
+                    let clean = val.replace(['\r', '\n'], "");
+                    out_lines.push(format!("{k}={clean}"));
+                }
+            }
+            continue;
+        }
+        out_lines.push(line.to_owned());
+    }
+    for (k, replacement) in pairs {
+        if !seen.contains(k)
+            && let Some(val) = replacement
+        {
+            let clean = val.replace(['\r', '\n'], "");
+            out_lines.push(format!("{k}={clean}"));
+        }
+    }
+    let mut body = out_lines.join("\n");
+    if !body.is_empty() {
+        body.push('\n');
+    }
+    let tmp = path.with_extension(format!("env.tmp.{}", std::process::id()));
+    std::fs::write(&tmp, body.as_bytes())
+        .map_err(|e| BotsError::Process(format!("write cloud.env failed: {e}")))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| BotsError::Process(format!("chmod cloud.env failed: {e}")))?;
+    }
+    std::fs::rename(&tmp, path)
+        .map_err(|e| BotsError::Process(format!("replace cloud.env failed: {e}")))?;
+    Ok(())
+}
+
+/// Upsert variables into `~/.config/recode/cloud.env` (`0600`).
+pub fn upsert_cloud_env_vars(pairs: &[(&str, Option<&str>)]) -> Result<PathBuf> {
+    let path = cloud_env_path()
+        .ok_or_else(|| BotsError::Process("HOME / XDG_CONFIG_HOME is not set".into()))?;
+    upsert_env_file_vars(&path, pairs)?;
+    Ok(path)
+}
+
+/// Mask a webhook or topic URL so secret path segments never leak in API GET responses.
+pub fn mask_url_for_display(url: &str) -> String {
+    let trimmed = url.trim();
+    if let Some((scheme, rest)) = trimmed.split_once("://") {
+        if let Some((host, path)) = rest.split_once('/') {
+            let tail: String = path
+                .chars()
+                .rev()
+                .take(4)
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect();
+            if tail.is_empty() {
+                return format!("{scheme}://{host}/");
+            }
+            return format!("{scheme}://{host}/••••{tail}");
+        }
+        return format!("{scheme}://{rest}");
+    }
+    "••••".into()
+}
+
+/// Send an immediate test push notification to verify phone/webhook connectivity end-to-end.
+pub fn send_test_notification(cfg: &NotifyConfig, project_name: &str) -> Result<()> {
+    let n = Notification {
+        id: "test_ping".into(),
+        bot_id: "rebot".into(),
+        task_id: None,
+        event_kind: "test_ping".into(),
+        dedupe_key: "test_ping".into(),
+        title: format!("Recodeing ({project_name}) — Phone Alerts Connected"),
+        body: "You will now be pinged here when Rebot finishes a job, opens a Live Portal, or needs your answer.".into(),
+        url: cfg.dashboard_url.clone(),
+        state: "pending".into(),
+        attempts: 0,
+        last_error: None,
+        created_at_ms: 0,
+        updated_at_ms: 0,
+    };
+    CurlNotifyTransport.send(cfg, &n)
+}
 
 /// Transport boundary for sending one push alert (injectable for deterministic tests).
 pub trait NotifyTransport: Send + Sync {
@@ -22,6 +185,14 @@ pub trait NotifyTransport: Send + Sync {
 pub struct CurlNotifyTransport;
 
 impl CurlNotifyTransport {
+    fn resolve_var(env_name: &str) -> Option<String> {
+        read_cloud_env_var(env_name).or_else(|| {
+            std::env::var(env_name)
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+        })
+    }
+
     fn resolve_url(cfg: &NotifyConfig) -> Result<Option<String>> {
         let Some(env_name) = cfg
             .url_env
@@ -31,7 +202,7 @@ impl CurlNotifyTransport {
         else {
             return Ok(None);
         };
-        let url = std::env::var(env_name).map_err(|_| {
+        let url = Self::resolve_var(env_name).ok_or_else(|| {
             BotsError::Denied(format!(
                 "notification URL env var `{env_name}` is not set on this host"
             ))
@@ -50,9 +221,7 @@ impl CurlNotifyTransport {
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())?;
-        std::env::var(env_name)
-            .ok()
-            .filter(|v| !v.trim().is_empty())
+        Self::resolve_var(env_name)
     }
 }
 
@@ -268,5 +437,37 @@ mod tests {
             &["Preview ready"]
         );
         assert_eq!(notifications::count_pending(&conn).unwrap(), 0);
+    }
+
+    #[test]
+    fn cloud_env_upsert_preserves_comments_and_masks_urls() {
+        let dir = tempfile::tempdir().unwrap();
+        let env_path = dir.path().join("cloud.env");
+        std::fs::write(&env_path, "# keep comment\nVERCEL_TOKEN=tok_keep\n").unwrap();
+        upsert_env_file_vars(
+            &env_path,
+            &[
+                (
+                    "RECODE_NOTIFY_URL",
+                    Some("https://ntfy.sh/recode-secret-9f2a"),
+                ),
+                ("RECODE_NOTIFY_TOKEN", Some("tk_123")),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            read_env_var_from_file(&env_path, "RECODE_NOTIFY_URL").as_deref(),
+            Some("https://ntfy.sh/recode-secret-9f2a")
+        );
+        assert_eq!(
+            read_env_var_from_file(&env_path, "VERCEL_TOKEN").as_deref(),
+            Some("tok_keep")
+        );
+        assert_eq!(
+            mask_url_for_display("https://ntfy.sh/recode-secret-9f2a"),
+            "https://ntfy.sh/••••9f2a"
+        );
+        upsert_env_file_vars(&env_path, &[("RECODE_NOTIFY_TOKEN", None)]).unwrap();
+        assert!(read_env_var_from_file(&env_path, "RECODE_NOTIFY_TOKEN").is_none());
     }
 }
