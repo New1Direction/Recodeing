@@ -311,7 +311,8 @@ pub(crate) async fn test_alerts(
     body: Bytes,
 ) -> Response {
     let req: TestAlertsBody = if body.is_empty() {
-        let _: Value = guard!(parse(&state, &headers, b"{}"));
+        let empty = Bytes::from_static(b"{}");
+        let _: Value = guard!(parse(&state, &headers, &empty));
         TestAlertsBody::default()
     } else {
         guard!(parse(&state, &headers, &body))
