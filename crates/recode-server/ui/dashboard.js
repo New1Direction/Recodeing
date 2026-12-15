@@ -5794,7 +5794,7 @@ ui["sandbox-quick-cmds"]?.addEventListener("click", (event) => {
 });
 
 function connectSocket(protocols) {
-  socket = new WebSocket(`ws://${location.host}/session`, protocols);
+  socket = new WebSocket(`${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/session`, protocols);
   socket.addEventListener("open", () => {
     ready = false;
     connected = true;

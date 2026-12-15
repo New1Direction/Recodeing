@@ -284,7 +284,35 @@ pub(crate) fn format_receipt_markdown(r: &ProofReceipt) -> String {
     )
 }
 
-fn stamp_github_pr(project: &Path, title: &str, body: &str) -> Result<String> {
+fn build_pr_create_args(branch: &str, base_ref: &str, title: &str) -> Vec<String> {
+    let mut args = vec!["pr".to_owned(), "create".to_owned()];
+    if !branch.is_empty() && branch != "detached" {
+        args.push("--head".to_owned());
+        args.push(branch.to_owned());
+    }
+    let clean_base = base_ref.strip_prefix("origin/").unwrap_or(base_ref);
+    if !clean_base.is_empty()
+        && clean_base != "HEAD"
+        && !clean_base.contains(['~', '^', ' '])
+        && clean_base != branch
+    {
+        args.push("--base".to_owned());
+        args.push(clean_base.to_owned());
+    }
+    args.push("--title".to_owned());
+    args.push(title.to_owned());
+    args.push("--body-file".to_owned());
+    args.push("-".to_owned());
+    args
+}
+
+fn stamp_github_pr(
+    project: &Path,
+    branch: &str,
+    base_ref: &str,
+    title: &str,
+    body: &str,
+) -> Result<String> {
     // Update an existing open PR for this branch if one exists; otherwise create a new PR.
     let existing = Command::new("gh")
         .args(["pr", "view", "--json", "url", "--jq", ".url"])
@@ -317,8 +345,9 @@ fn stamp_github_pr(project: &Path, title: &str, body: &str) -> Result<String> {
         }
     }
 
+    let create_args = build_pr_create_args(branch, base_ref, title);
     let mut child = Command::new("gh")
-        .args(["pr", "create", "--title", title, "--body-file", "-"])
+        .args(&create_args)
         .current_dir(project)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -430,6 +459,8 @@ pub(crate) fn run(args: ProofArgs) -> Result<()> {
             });
         receipt.pr_url = Some(stamp_github_pr(
             Path::new(&receipt.project),
+            &receipt.branch,
+            &receipt.base_ref,
             &pr_title,
             &markdown,
         )?);
@@ -528,5 +559,28 @@ mod tests {
         assert!(md.contains("Verified Recodeing Proof Receipt"));
         assert!(md.contains("PASS (`test -f hello.txt`"));
         assert!(md.contains("Clean (`0` secret patterns detected)"));
+    }
+
+    #[test]
+    fn pr_create_args_pass_explicit_head_and_clean_base() {
+        let args = build_pr_create_args("feat/demo", "origin/main", "My title");
+        assert_eq!(
+            args,
+            vec![
+                "pr",
+                "create",
+                "--head",
+                "feat/demo",
+                "--base",
+                "main",
+                "--title",
+                "My title",
+                "--body-file",
+                "-"
+            ]
+        );
+        let rel = build_pr_create_args("feat/demo", "HEAD~1", "My title");
+        assert!(!rel.iter().any(|a| a == "--base"));
+        assert!(rel.windows(2).any(|w| w == ["--head", "feat/demo"]));
     }
 }

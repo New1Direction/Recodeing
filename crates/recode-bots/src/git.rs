@@ -111,6 +111,18 @@ pub fn remove_worktree(repo: &Path, path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Discard uncommitted modifications and untracked files in an existing task worktree while
+/// keeping all committed worker changes on `HEAD`. Used after `verify_command` runs so temporary
+/// build outputs or dependency symlinks cannot bleed into a retry attempt's `git add -A`.
+pub fn clean_worktree(worktree: &Path) -> Result<()> {
+    if !worktree.join(".git").exists() {
+        return Ok(());
+    }
+    git(worktree, &["reset", "--hard", "HEAD"])?;
+    git(worktree, &["clean", "-fd"])?;
+    Ok(())
+}
+
 /// Commit everything the worker changed (respecting `.gitignore`). Returns the new head, or
 /// `None` when there was nothing to commit.
 pub fn commit_all(worktree: &Path, message: &str) -> Result<Option<String>> {
@@ -378,5 +390,29 @@ pub(crate) mod tests {
             assert!(!valid_branch(bad), "{bad}");
         }
         assert!(valid_branch("recode-bot/bot_1/task_2"));
+    }
+
+    #[test]
+    fn clean_worktree_removes_verify_side_effects_but_keeps_commits() {
+        let repo = repo();
+        let base = resolve_base(repo.path(), "main").unwrap();
+        let wt_root = tempfile::tempdir().unwrap();
+        let wt = wt_root.path().join("wt");
+        ensure_worktree(repo.path(), &wt, "recode-bot/x/clean", &base).unwrap();
+        std::fs::write(wt.join("feature.txt"), "committed\n").unwrap();
+        commit_all(&wt, "add feature").unwrap().unwrap();
+        std::fs::write(wt.join("verify_temp.log"), "junk\n").unwrap();
+        std::fs::write(wt.join("README.md"), "dirty\n").unwrap();
+        clean_worktree(&wt).unwrap();
+        assert!(!wt.join("verify_temp.log").exists());
+        assert_eq!(
+            std::fs::read_to_string(wt.join("README.md")).unwrap(),
+            "hello\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(wt.join("feature.txt")).unwrap(),
+            "committed\n"
+        );
+        assert_eq!(commit_all(&wt, "nothing").unwrap(), None);
     }
 }

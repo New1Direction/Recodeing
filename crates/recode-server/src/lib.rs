@@ -925,8 +925,8 @@ pub(crate) fn apply_security_headers(response: &mut Response, state: &Shared) {
         None => "'self'".to_owned(),
     };
     let csp = format!(
-        "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; connect-src 'self' ws://{}; img-src 'self' data:; media-src 'self'; frame-src {frames}; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-        state.host
+        "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; connect-src 'self' {}; img-src 'self' data:; media-src 'self'; frame-src {frames}; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        state.cloud_access.connect_src_tokens(&state.host)
     );
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
