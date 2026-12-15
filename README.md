@@ -389,6 +389,25 @@ Evaluated on the frozen **62-task V2 suite** (`30` regression floor + `32` hard 
 
 <sub>\*See [`RESULTS_V2.md`](RESULTS_V2.md) for runner caveats (`codex_cli` `0/24` mid-task mutation hook, `codex_cli` `0/25` rollback hook, and `baseline` vs `head` trade-offs prior to recent search/checkpoint fixes).</sub>
 
+### Reproducible Harness Cost & Cache Benchmark (`recode bench`)
+
+Every developer can reproduce Recodeing's harness efficiency locally in ~1 second (zero API spend) or live against their own model with `recode bench`:
+
+```sh
+recode bench --offline --price-as claude-sonnet-5-5 --markdown
+recode bench --provider deepseek --model deepseek-flash --max-usd 1.0 --markdown
+```
+
+| Metric (`3/3` on-disk graded multi-file tasks) | Naive Loop | Recodeing Stack | Delta |
+| --- | ---: | ---: | ---: |
+| **Total Input Tokens** (`offline_prefix_simulated`) | 489,868 | 323,045 | **-34.1%** |
+| **Prompt Cache Hit Rate** (64-tok LCP blocks) | 60.4% | 83.0% | **+22.6 pp** |
+| **Mid-Turn Cache Busts** (`effort` prefix drift) | 7 | 0 | **-7** |
+| **Tool Output Context Bytes** | 370,473 B | 272,522 B | **-26.4%** |
+| **Projected Spend (`claude-sonnet-5-5` / `opus-5-5` / `deepseek-flash`)** | `$0.5186` / `$1.0372` / `$0.0604` | `$0.1685` / `$0.3370` / `$0.0186` | **-67.5% / -67.5% / -69.2%** |
+
+<sub>See [Reproducible Cost & Token-Efficiency Benchmarks](docs/BENCHMARKS.md) for methodology, receipt SHA-256 digests, and offline-vs-live limits.</sub>
+
 ---
 
 ## Documentation
@@ -399,7 +418,7 @@ Evaluated on the frozen **62-task V2 suite** (`30` regression floor + `32` hard 
 | **Subscriptions & Plans** | [**Use a Claude plan (`claude-agent`)**](docs/CLAUDE_AGENT.md) · [**Use a Gemini plan (`gemini-agent`)**](docs/GEMINI_AGENT.md) · [**Use a ChatGPT plan**](docs/CHATGPT_PLAN.md) |
 | **Multi-Agent & Workflows** | [**Swarm Guide (`/swarm` & `--swarm`)**](docs/SWARM_GUIDE.md) · [**Bots**](docs/BOTS.md) · [**Workspace Goals**](docs/IMORB.md) · [**MCP Guide**](docs/MCP_GUIDE.md) · [**ACP Editors**](docs/ACP.md) |
 | **App & Customization** | [**Dashboard & Mac App**](docs/DASHBOARD.md) · [**Pressings**](docs/PRESSINGS.md) · [**Looks & Materials**](docs/MATERIALS.md) · [**Wallpapers**](docs/WALLPAPERS.md) · [**Themes & Mods**](docs/THEMES_AND_MODS.md) |
-| **Operations & Benchmarks** | [**Team Governance & Proof PRs**](docs/TEAM_AND_PROOF.md) · [**Safety & Boundaries**](docs/SAFETY.md) · [**Monitor & Worktrees (`recode top`)**](docs/MONITOR.md) · [**Harness Hygiene**](docs/HARNESS.md) · [**Memory & Trace Vault**](docs/MEMORY_AND_VAULT.md) · [**Uphill & Climb**](docs/UPHILL.md) · [**Benchmarks (V2)**](RESULTS_V2.md) |
+| **Operations & Benchmarks** | [**Team Governance & Proof PRs**](docs/TEAM_AND_PROOF.md) · [**Cost Benchmarks (`recode bench`)**](docs/BENCHMARKS.md) · [**Safety & Boundaries**](docs/SAFETY.md) · [**Monitor & Worktrees (`recode top`)**](docs/MONITOR.md) · [**Harness Hygiene**](docs/HARNESS.md) · [**Memory & Trace Vault**](docs/MEMORY_AND_VAULT.md) · [**Uphill & Climb**](docs/UPHILL.md) · [**Benchmarks (V2)**](RESULTS_V2.md) |
 | **Reference & Engineering** | [**CLI Reference**](docs/REFERENCE.md) · [**Architecture**](docs/ARCHITECTURE.md) · [**Tool Contracts**](docs/TOOLS.md) · [**QA TUI & `mcp serve`**](docs/AGENT_TUI.md) · [**Contributing**](docs/CONTRIBUTING.md) · [**Releasing**](docs/RELEASING.md) · [**Docs Index**](docs/README.md) |
 
 You can also browse the [hosted Fumadocs site](https://new1direction.github.io/Recodeing/docs) (or run it locally from [docs-site](docs-site/README.md)), inspect the [offline interactive field guide](docs/explorer.html), or check [launch readiness](docs/LAUNCH_CHECKLIST.md).
