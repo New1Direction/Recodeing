@@ -2,6 +2,21 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [1.6.3] - 2026-12-15
+
+### Added
+- **Reproducible Cost & Token-Efficiency Benchmark (`recode bench`).** Runs a self-contained 3-task multi-file coding suite through the real `Agent`, `recode-tools`, `RunBudget`, and on-disk shell verifiers comparing naive loops against Recodeing's efficiency stack (`recode bench --offline --price-as <model> --markdown|--json`, or live with `--provider <name> --model <id> --max-usd <cap>`). Verified offline wire-prefix receipts show `-34.1%` input tokens, `+22.6 pp` prompt cache hit rate (`0` mid-turn cache busts), and `-67.5%` to `-69.2%` projected spend across `claude-sonnet-5-5`, `claude-opus-5-5`, and `deepseek-flash` (see `docs/BENCHMARKS.md`).
+- **Cache-Safe Insertion-Time `read_file` Deduplication.** Tracks `(path, offset, limit, sha256)` within the active uncompacted window and replaces identical unchanged large re-reads (`>= 1 KiB`) with compact pointers without mutating earlier messages; invalidated on writes/deletes and cleared on compaction.
+
+### Changed
+- **Invariant Session `effort` & Provider Cache Hygiene.** Keeps top-level `request.effort` invariant across steps by default (stopping mid-turn Anthropic/OpenAI/Gemini KV cache invalidations and `claude-agent` subprocess kill/respawn cycles), places OpenRouter Anthropic `cache_control` breakpoints on the trailing tool schema and trailing user/tool message, strips historical DeepSeek `reasoning_content` prior to the latest user turn, scopes OpenAI Responses `prompt_cache_key` by `(model, instructions, tools, take_id)`, and enables a 12 KiB head+tail default command output cap with redacted overflow logs.
+- **Complete Token/Cache/Spend Metering.** Populates real `spent_micro_usd` in `--eval` reports and adds `cache_read_tokens`, `cache_write_tokens`, `cache_hit_pct`, and `spent_micro_usd` to `--output-format json`.
+
+### Fixed
+- **`recode proof --pr` Non-Interactive Creation.** Passes explicit `--head <branch>` and clean `--base <branch>` to `gh pr create` so piped-stdin runs never abort.
+- **Rebot Verification Tail Logs & Worktree Cleanup.** Preserves both the command/exit header and failing test tail (`read_head_and_tail`) in Rebot's Lead review prompt, and cleans untracked verification side effects (`git reset --hard HEAD && git clean -fd`) before retry attempts so temporary files/symlinks cannot trip write-scope guards.
+- **Cloud Dashboard HTTPS WebSockets (`wss://`).** Uses `wss://` automatically on HTTPS origins and includes configured `--allow-origin` `wss://` hosts in `connect-src` CSP headers.
+
 ## [1.6.2] - 2026-12-15
 
 ### Added
