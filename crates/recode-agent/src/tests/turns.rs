@@ -573,6 +573,7 @@ async fn cliff_aware_mid_turn_compaction_triggers_before_long_prompt_surcharge()
     assert!(mid_turn_bounced);
     let reqs = provider.requests();
     assert_eq!(reqs.len(), 3);
+    // Effort stays invariant across steps by default so upstream KV prompt caches stay warm.
     assert_eq!(reqs[0].effort, None);
-    assert_eq!(reqs[2].effort, Some(recode_core::Effort::Low));
+    assert_eq!(reqs[2].effort, None);
 }
