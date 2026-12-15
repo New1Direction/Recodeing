@@ -116,9 +116,11 @@ pub(crate) async fn run(args: BenchArgs) -> Result<()> {
         let cwd = std::env::current_dir().ok();
         let loaded = match (dirs.as_ref(), cwd.as_ref()) {
             (Some(d), Some(c)) => {
-                settings::load(d, c)
+                settings::load(d, Some(c.as_path()), None)
                     .context("cannot load settings")?
-                    .settings
+                    .without_project_authority()
+                    .context("cannot resolve trusted settings")?
+                    .0
             }
             _ => Default::default(),
         };
