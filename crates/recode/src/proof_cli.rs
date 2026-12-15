@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use clap::Args;
 use recode_core::paths::Dirs;
 use recode_ext::settings;
-use recode_store::monitor::monitor_snapshot;
+use recode_store::monitor_snapshot;
 use recode_tape::redact::redact_string;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -365,7 +365,7 @@ pub(crate) fn build_receipt(dirs: &Dirs, args: &ProofArgs) -> Result<ProofReceip
 
     let (spend_cap_micro_usd, sandbox_policy) = settings::load(dirs, Some(&project), None)
         .ok()
-        .and_then(|loaded| recode_mcp::trust::applied_settings(dirs, &project, loaded).ok())
+        .and_then(|loaded| recode_mcp::trust::applied_settings(dirs, &project, &loaded).ok())
         .map(|applied| {
             let s = applied.settings;
             (

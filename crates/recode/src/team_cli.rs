@@ -258,7 +258,7 @@ pub(crate) fn collect_status(dirs: &Dirs, project: &Path) -> Result<TeamStatusRe
     let review_id = loaded
         .project_text()
         .and_then(|text| ProjectTrust::settings_review_id(project, text.as_bytes()).ok());
-    let applied = recode_mcp::trust::applied_settings(dirs, project, loaded)
+    let applied = recode_mcp::trust::applied_settings(dirs, project, &loaded)
         .context("could not evaluate project settings trust")?;
     let s = &applied.settings;
     let effective = EffectiveTeamPolicy {
