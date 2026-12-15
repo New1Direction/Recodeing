@@ -453,6 +453,7 @@ impl Controller {
             &path,
             &clean(&log),
         )?;
+        let _ = git::clean_worktree(&self.worktree_dir(&bot.id, &task.id));
         let mut outcomes = task.outcomes.clone();
         outcomes.checks_passed = Some(passed);
         immediate(&mut self.conn, |tx| {

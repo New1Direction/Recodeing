@@ -204,8 +204,12 @@ fn task_entry(conn: &Connection, task: &Task, out: &mut String) -> Result<()> {
         );
         for kind in ["summary", "verification", "patch"] {
             if let Some(artifact) = artifacts::latest(conn, &task.id, kind)? {
-                let text = artifacts::read(&artifact, EXCERPT)
-                    .unwrap_or_else(|e| format!("(could not read: {e})"));
+                let text = if kind == "verification" {
+                    artifacts::read_head_and_tail(&artifact, EXCERPT)
+                } else {
+                    artifacts::read(&artifact, EXCERPT)
+                }
+                .unwrap_or_else(|e| format!("(could not read: {e})"));
                 out.push_str(&format!("--- {kind} ({}) ---\n{text}\n", artifact.id));
             }
         }

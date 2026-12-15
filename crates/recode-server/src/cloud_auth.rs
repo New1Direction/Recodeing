@@ -93,6 +93,25 @@ impl CloudAccess {
                 .any(|o| o.eq_ignore_ascii_case(candidate))
     }
 
+    /// WebSocket `connect-src` tokens for CSP: always permits local `ws://{default_host}`, plus
+    /// `wss://` (or `ws://` for explicit loopback `http://`) for every configured remote origin.
+    pub(crate) fn connect_src_tokens(&self, default_host: &str) -> String {
+        let mut tokens = vec![format!("ws://{default_host}")];
+        for origin in &self.allowed_origins {
+            let ws_origin = if let Some(rest) = origin.strip_prefix("https://") {
+                format!("wss://{rest}")
+            } else if let Some(rest) = origin.strip_prefix("http://") {
+                format!("ws://{rest}")
+            } else {
+                continue;
+            };
+            if !tokens.contains(&ws_origin) {
+                tokens.push(ws_origin);
+            }
+        }
+        tokens.join(" ")
+    }
+
     /// Primary public/Tailscale origin if configured, otherwise the local loopback origin.
     pub(crate) fn primary_origin<'a>(&'a self, default_origin: &'a str) -> &'a str {
         self.allowed_origins
@@ -260,5 +279,17 @@ mod tests {
         let b = load_or_create_token(&path).unwrap();
         assert_eq!(a.len(), 64);
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn connect_src_tokens_add_wss_for_https_origins_only() {
+        let local = CloudAccess::default();
+        assert_eq!(local.connect_src_tokens("127.0.0.1:7842"), "ws://127.0.0.1:7842");
+
+        let cloud = CloudAccess::from_origins(&["https://box.tail123.ts.net".into()]).unwrap();
+        assert_eq!(
+            cloud.connect_src_tokens("127.0.0.1:7842"),
+            "ws://127.0.0.1:7842 wss://box.tail123.ts.net"
+        );
     }
 }
