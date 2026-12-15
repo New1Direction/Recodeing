@@ -47,9 +47,11 @@ mod patch_review;
 mod permissions;
 mod press;
 mod project_files;
+mod proof_cli;
 mod setup_cli;
 mod skill_inventory;
 mod skill_review;
+mod team_cli;
 mod update_check;
 mod worktrees;
 
@@ -560,29 +562,9 @@ enum Command {
         action: cloud::Action,
     },
     /// Watch active sessions, bots, live tool calls, repeat failures, and disk usage in one TUI.
-    Top {
-        /// Filter active agents and worktrees to a specific project folder.
-        #[arg(long)]
-        project: Option<PathBuf>,
-        /// Refresh cadence in milliseconds.
-        #[arg(long, default_value_t = 1000)]
-        interval_ms: u64,
-        /// Print a single plain-text snapshot and exit without entering fullscreen TUI.
-        #[arg(long)]
-        once: bool,
-    },
+    Top(monitor::TopArgs),
     /// Print agent/tool status, Waybar JSON (`--bar`), or machine JSON (`--json`).
-    Status {
-        /// Filter active agents and worktrees to a specific project folder.
-        #[arg(long)]
-        project: Option<PathBuf>,
-        /// Output Waybar / Omarchy / SketchyBar custom module JSON.
-        #[arg(long, conflicts_with = "json")]
-        bar: bool,
-        /// Output full monitor snapshot as JSON.
-        #[arg(long, conflicts_with = "bar")]
-        json: bool,
-    },
+    Status(monitor::StatusArgs),
     /// List and prune managed `.recode/worktrees/` directories.
     Worktrees {
         #[command(subcommand)]
@@ -593,6 +575,10 @@ enum Command {
         #[command(subcommand)]
         action: config_sync::Action,
     },
+    /// Git-native team governance (`.recode/settings.json`, SHA-256 trust, checked-in skills).
+    Team(team_cli::TeamArgs),
+    /// Build a verified PR Proof Receipt (diff SHA-256, test pass/fail, spend, secret scan, `--pr`).
+    Proof(proof_cli::ProofArgs),
     /// Serve the Agent Client Protocol on stdin and stdout, for editors such as Zed and T3 Code.
     Acp(acp::AcpArgs),
 }
@@ -1373,14 +1359,12 @@ async fn run_cli() -> Result<()> {
             } => run_update(version, check, dismiss),
             Command::Imorb { action } => imorb::run(action),
             Command::Cloud { action } => cloud::run(action).await,
-            Command::Top {
-                project,
-                interval_ms,
-                once,
-            } => monitor::run_top(project, interval_ms, once),
-            Command::Status { project, bar, json } => monitor::run_status(project, bar, json),
+            Command::Top(a) => monitor::run_top(a.project, a.interval_ms, a.once),
+            Command::Status(a) => monitor::run_status(a.project, a.bar, a.json),
             Command::Worktrees { action } => worktrees::run(action),
             Command::Config { action } => config_sync::run(action),
+            Command::Team(a) => team_cli::run(a),
+            Command::Proof(a) => proof_cli::run(a),
             Command::Acp(acp_args) => acp::run(acp_args).await,
         };
     }
@@ -5749,19 +5733,20 @@ mod choice_tests {
     #[test]
     fn cli_accepts_top_status_and_worktrees_subcommands() {
         let top_once = Args::try_parse_from(["recode", "top", "--once"]).unwrap();
-        assert!(matches!(
-            top_once.command,
-            Some(Command::Top { once: true, .. })
-        ));
-
+        assert!(matches!(top_once.command, Some(Command::Top(a)) if a.once));
         let bar = Args::try_parse_from(["recode", "status", "--bar"]).unwrap();
+        assert!(matches!(bar.command, Some(Command::Status(a)) if a.bar && !a.json));
         assert!(matches!(
-            bar.command,
-            Some(Command::Status {
-                bar: true,
-                json: false,
-                ..
-            })
+            Args::try_parse_from(["recode", "team", "status", "--json"])
+                .unwrap()
+                .command,
+            Some(Command::Team(_))
+        ));
+        assert!(matches!(
+            Args::try_parse_from(["recode", "proof", "--verify", "auto", "--dry-run"])
+                .unwrap()
+                .command,
+            Some(Command::Proof(_))
         ));
 
         assert!(Args::try_parse_from(["recode", "status", "--bar", "--json"]).is_err());

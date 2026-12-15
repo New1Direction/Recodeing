@@ -1,0 +1,79 @@
+# Git-Native Team Governance & Proof-First PRs
+
+Recodeing is built so an individual developer or a 500-engineer organization owns the entire coding harness—with **zero tool-credit markup**, **zero paywalled governance**, and **verifiable proof on every PR**.
+
+---
+
+## 1. Zero Tool-Credit Tax & Open Governance
+
+- **No platform credits or utility markup:** Bring your own Claude plan, Gemini plan, ChatGPT plan, API keys, local Ollama/LM Studio models, search endpoints, browser, and MCP servers directly.
+- **Inspectable security in the open core:** OS sandboxing (Seatbelt on macOS, confinement + `orbd` nftables auditing proxy on Linux), Kani-proven `no_std` spend caps (`recode-kernel`), and append-only audit logs (`recode-tape` / `recode-store`) ship in the single `#![forbid(unsafe_code)]` Rust binary—no enterprise sales call required.
+
+---
+
+## 2. Git-Native Team Setup (`git pull` = Instant Guardrails)
+
+Instead of locking team workflows inside a vendor's proprietary cloud workspace, one staff engineer commits team guardrails and skills directly into the repository:
+
+```sh
+# 1. Initialize committed team policy + starter skill in your repo
+recode team init --max-usd 5 --gate dev --network deny
+
+# 2. Commit `.recode/settings.json`, `.recode/.gitignore`, and `.agents/skills/`
+git add .recode/settings.json .recode/.gitignore .agents/skills/
+git commit -m "chore: add Git-native Recodeing team policy and skills"
+```
+
+When the other 499 engineers run `git pull`:
+
+- **Stricter guardrails apply immediately** (hard spend ceiling, OS sandbox `required`, `network: deny`, secret-read blocks, and `block_git_push: true`).
+- **Any hooks, looser permissions, or higher limits stay held back** until an engineer explicitly inspects and approves the file's SHA-256 digest:
+
+```sh
+recode team status          # inspect active limits, held-back keys, skills, and SHA-256 ID
+recode team trust           # record SHA-256 approval for this exact `.recode/settings.json`
+recode team trust --revoke  # revoke approval anytime
+```
+
+---
+
+## 3. Proof-First PR Receipts (`recode proof`)
+
+Generating code is cheap; **reviewing and trusting it** is the bottleneck. Before opening a PR (or inside CI), run `recode proof` to stamp verifiable execution evidence directly onto the pull request:
+
+```sh
+# Run auto-detected tests (Cargo / npm / Go / pytest), scan the diff for secrets,
+# compute the SHA-256 patch digest, pull real spend/cache telemetry from recode.db,
+# and print a Markdown Proof Receipt:
+recode proof --verify auto
+
+# Run a custom check command and stamp the Verified Proof Receipt onto your GitHub PR:
+recode proof --verify "cargo test" --pr
+
+# Emit structured JSON for CI merge gates:
+recode proof --verify auto --json
+```
+
+`recode proof --pr` **fails closed** if verification exits non-zero or if `recode-tape` detects secret patterns in the diff—nothing ships with a faked green checkmark.
+
+---
+
+## 4. Optional Self-Hosted Cloud & Phone Control
+
+Need 24/7 unattended runs while your laptop is closed? Recodeing stays local-first and Git-native by default, and lets you bring your own Linux box + Tailscale whenever you want:
+
+```sh
+bash scripts/cloud-setup.sh --project /path/to/repo
+```
+
+Every feature—**Rebot Home**, **+ Add Project**, **Phone Push Alerts** (`ntfy` / Discord / Slack), **Walk Away** parallel worktrees, **Live Portals**, **Always-On Boxes**, and **Mac Satellites**—runs on your own compute with zero vendor lock-in.
+
+---
+
+## Limits
+
+- **Trust covers exact file bytes:** Editing `.recode/settings.json` changes its SHA-256 review ID and returns held-back keys (hooks, looser permissions, extra writable dirs) to untrusted until a teammate runs `recode team trust` again. Stricter limits (`max_cost_micro_usd`, `booth.mode = required`, `booth.network = deny`, `block_git_push = true`) apply automatically without trust.
+- **Verification commands run in your current shell:** `recode proof --verify` executes the verification command in the repository directory and records its real exit code and elapsed time; it does not isolate arbitrary test commands inside a container unless you run it inside `orbd` or CI.
+- **Secret scanning is pattern-based:** `recode proof` runs `recode-tape` redaction rules over the patch before stamping a PR; novel credential formats not matched by the rule set can still slip through, so always inspect diffs before pushing.
+- **Metered spend reflects local `recode.db` records:** If changes were written outside Recodeing (or with a flat-rate subscription plan without per-token pricing), the Proof Receipt explicitly prints `not recorded` or `plan / unpriced` rather than estimating costs.
+

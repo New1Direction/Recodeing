@@ -222,10 +222,29 @@ fn pr_body(bot: &Bot, task: &Task) -> String {
         Some(false) => format!("FAILED: `{}`", bot.verify_command),
         None => "Not run (no verification command).".to_owned(),
     };
+    let cap_str = bot
+        .cloud
+        .orbd
+        .max_micro_usd_per_task
+        .map(|m| format!("${:.2} hard cap", (m as f64) / 1_000_000.0))
+        .unwrap_or_else(|| "default policy".to_owned());
+    let backend = bot.cloud.backend.as_str();
+    let files = if task.changed_files.is_empty() {
+        "none recorded".to_owned()
+    } else {
+        task.changed_files.join(", ")
+    };
+    let base_sha = task.base_commit.as_deref().unwrap_or("head");
     format!(
-        "{}\n\n**Checks:** {checks}\n\n**Files:** {}\n\nPrepared by the Recodeing bot \"{}\" and approved before opening.\n\n{}\n",
+        "{}\n\n## Verified Recodeing Proof Receipt\n\n\
+| Check | Result |\n\
+| --- | --- |\n\
+| **Checks** | {checks} |\n\
+| **Files** | {files} |\n\
+| **Execution Policy** | `{backend}` · {cap_str} |\n\
+| **Base Commit** | `{base_sha}` |\n\n\
+Prepared by the Recodeing bot \"{}\" and approved before opening.\n\n{}\n",
         task.objective,
-        task.changed_files.join(", "),
         bot.name,
         marker(&bot.id, &task.id)
     )

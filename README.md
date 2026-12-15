@@ -353,6 +353,25 @@ Starting a durable goal requires an explicit `--confirm-spend`. See the [workspa
 
 ---
 
+## Git-native teams & Proof-first PRs
+
+No tool-credit tax, no paywalled governance, and no proprietary team cloud required. One engineer commits guardrails and skills into Git; every teammate inherits them on `git pull` with SHA-256 trust protection:
+
+```sh
+# Commit hard spend caps, OS sandbox defaults, secret guards, and .agents/skills/ into Git
+recode team init --max-usd 5 --gate dev --network deny
+recode team status --json          # inspect active limits, held-back keys & SHA-256 review ID
+recode team trust                  # explicitly approve hooks or elevated project settings
+
+# Run checks, scan the diff for secrets, compute SHA-256 patch digest + real spend/cache %,
+# and stamp a Verified Proof Receipt directly onto your GitHub PR (fails closed on errors):
+recode proof --verify auto --pr
+```
+
+Combine with **`--pair opus+neon`** (**Second Ear** cross-model diff review) and optional self-hosted cloud (`bash scripts/cloud-setup.sh`) when you want 24/7 unattended execution from your phone. See [Git-Native Team Governance & Proof-First PRs](docs/TEAM_AND_PROOF.md).
+
+---
+
 ## Benchmarks
 
 > [!NOTE]
@@ -380,7 +399,7 @@ Evaluated on the frozen **62-task V2 suite** (`30` regression floor + `32` hard 
 | **Subscriptions & Plans** | [**Use a Claude plan (`claude-agent`)**](docs/CLAUDE_AGENT.md) · [**Use a Gemini plan (`gemini-agent`)**](docs/GEMINI_AGENT.md) · [**Use a ChatGPT plan**](docs/CHATGPT_PLAN.md) |
 | **Multi-Agent & Workflows** | [**Swarm Guide (`/swarm` & `--swarm`)**](docs/SWARM_GUIDE.md) · [**Bots**](docs/BOTS.md) · [**Workspace Goals**](docs/IMORB.md) · [**MCP Guide**](docs/MCP_GUIDE.md) · [**ACP Editors**](docs/ACP.md) |
 | **App & Customization** | [**Dashboard & Mac App**](docs/DASHBOARD.md) · [**Pressings**](docs/PRESSINGS.md) · [**Looks & Materials**](docs/MATERIALS.md) · [**Wallpapers**](docs/WALLPAPERS.md) · [**Themes & Mods**](docs/THEMES_AND_MODS.md) |
-| **Operations & Benchmarks** | [**Safety & Boundaries**](docs/SAFETY.md) · [**Monitor & Worktrees (`recode top`)**](docs/MONITOR.md) · [**Harness Hygiene**](docs/HARNESS.md) · [**Memory & Trace Vault**](docs/MEMORY_AND_VAULT.md) · [**Uphill & Climb**](docs/UPHILL.md) · [**Benchmarks (V2)**](RESULTS_V2.md) |
+| **Operations & Benchmarks** | [**Team Governance & Proof PRs**](docs/TEAM_AND_PROOF.md) · [**Safety & Boundaries**](docs/SAFETY.md) · [**Monitor & Worktrees (`recode top`)**](docs/MONITOR.md) · [**Harness Hygiene**](docs/HARNESS.md) · [**Memory & Trace Vault**](docs/MEMORY_AND_VAULT.md) · [**Uphill & Climb**](docs/UPHILL.md) · [**Benchmarks (V2)**](RESULTS_V2.md) |
 | **Reference & Engineering** | [**CLI Reference**](docs/REFERENCE.md) · [**Architecture**](docs/ARCHITECTURE.md) · [**Tool Contracts**](docs/TOOLS.md) · [**QA TUI & `mcp serve`**](docs/AGENT_TUI.md) · [**Contributing**](docs/CONTRIBUTING.md) · [**Releasing**](docs/RELEASING.md) · [**Docs Index**](docs/README.md) |
 
 You can also browse the [hosted Fumadocs site](https://new1direction.github.io/Recodeing/docs) (or run it locally from [docs-site](docs-site/README.md)), inspect the [offline interactive field guide](docs/explorer.html), or check [launch readiness](docs/LAUNCH_CHECKLIST.md).
