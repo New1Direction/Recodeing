@@ -22,6 +22,7 @@
     <link rel="stylesheet" href="/bots.css" />
     <link rel="stylesheet" href="/snow.css" />
     <link rel="stylesheet" href="/pick.css" />
+    <link rel="stylesheet" href="/rebot-home.css" />
     <link rel="stylesheet" href="/mobile.css" />
     <script src="/receipt.js" defer></script>
     <script src="/backdrop.js" defer></script>
@@ -56,6 +57,7 @@
     <script src="/mobile.js" defer></script>
     <script src="/dashboard.js" defer></script>
     <script src="/walkaway.js" defer></script>
+    <script src="/rebot-home.js" defer></script>
   </head>
   <body>
     <div class="backdrop-layer" id="backdrop-layer" aria-hidden="true" hidden></div>
@@ -99,16 +101,16 @@
           <button
             type="button"
             class="rail-item"
-            id="nav-walkaway"
+            id="nav-home"
             role="tab"
             aria-selected="false"
-            aria-controls="walkaway-view"
-            aria-label="Walk Away"
-            title="Walk Away: bounded parallel worktrees with hard spend fuse, orbd egress &amp; Proof Cards"
+            aria-controls="home-view"
+            aria-label="Home"
+            title="Rebot Home: What needs you, live portals, always-on boxes &amp; active runs"
           >
-            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 7.8-7 9.5-4-1.7-7-5-7-9.5V6l7-3z"/><path d="M13 8l-3 4h4l-3 4"/></svg>
-            <span>Walk Away</span>
-            <span class="rail-count-badge" id="rail-walkaway-badge" hidden>0</span>
+            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10.5L12 4.5l7.5 6v8a1.5 1.5 0 0 1-1.5 1.5H6a1.5 1.5 0 0 1-1.5-1.5z"/><path d="M9.5 20v-6h5v6"/></svg>
+            <span>Home</span>
+            <span class="rail-count-badge" id="rail-home-badge" hidden>0</span>
           </button>
 
           <button
@@ -128,46 +130,16 @@
           <button
             type="button"
             class="rail-item"
-            id="nav-bots"
+            id="nav-walkaway"
             role="tab"
             aria-selected="false"
-            aria-controls="bots-view"
-            aria-label="Bots"
-            title="Bots"
-            hidden
+            aria-controls="walkaway-view"
+            aria-label="Walk Away"
+            title="Walk Away: bounded parallel worktrees with hard spend fuse, orbd egress &amp; Proof Cards"
           >
-            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V5"/><circle cx="12" cy="4" r="1"/><path d="M9.5 12.5v1.5M14.5 12.5v1.5M3 12.5v2.5M21 12.5v2.5"/></svg>
-            <span>Bots</span>
-            <span class="rail-count-badge" id="rail-bots-badge" hidden>0</span>
-          </button>
-
-          <button
-            type="button"
-            class="rail-item"
-            id="nav-swarms"
-            role="tab"
-            aria-selected="false"
-            aria-controls="swarms-view"
-            aria-label="Swarms"
-            title="Swarms: multi-agent board, roster &amp; live graph"
-          >
-            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12,4.4 15.6,6.5 15.6,10.7 12,12.8 8.4,10.7 8.4,6.5" fill="currentColor" fill-opacity="0.18"/><polygon points="8.4,10.7 12,12.8 12,17 8.4,19.1 4.8,17 4.8,12.8"/><polygon points="15.6,10.7 19.2,12.8 19.2,17 15.6,19.1 12,17 12,12.8"/><circle cx="12" cy="12.8" r="1.4" fill="currentColor" stroke="none"/></svg>
-            <span>Swarms</span>
-            <span class="rail-count-badge" id="rail-swarms-badge" hidden>0</span>
-          </button>
-
-          <button
-            type="button"
-            class="rail-item"
-            id="nav-pressings"
-            role="tab"
-            aria-selected="false"
-            aria-controls="pressings-view"
-            aria-label="Pressings"
-            title="Pressings: pages agents publish"
-          >
-            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="3" width="12" height="15" rx="2"/><path d="M9 7.5h6M9 11h6M9 14.5h3.5"/><path d="M4 7v12a2 2 0 0 0 2 2h10"/></svg>
-            <span>Pressings</span>
+            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 7.8-7 9.5-4-1.7-7-5-7-9.5V6l7-3z"/><path d="M13 8l-3 4h4l-3 4"/></svg>
+            <span>Walk Away</span>
+            <span class="rail-count-badge" id="rail-walkaway-badge" hidden>0</span>
           </button>
 
           <button
@@ -203,102 +175,160 @@
 
           <button
             type="button"
-            class="rail-item"
-            id="nav-swarm"
-            role="tab"
-            aria-selected="false"
-            aria-controls="swarm-view"
-            aria-label="Rules &amp; Tools (Swarm)"
-            title="Rules &amp; Tools"
-          >
-            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7.5h9.5M18.5 7.5H20M4 16.5h2.5M11.5 16.5H20"/><circle cx="16" cy="7.5" r="2.3"/><circle cx="9" cy="16.5" r="2.3"/></svg>
-            <span>Rules &amp; Tools</span>
-          </button>
-
-          <div class="rail-group-label">Environment</div>
-          <button
-            type="button"
-            class="rail-item"
-            id="nav-sandbox"
-            role="tab"
-            aria-selected="false"
-            aria-controls="sandbox-view"
-            aria-label="Sandbox"
-            title="Sandbox"
-          >
-            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l7.5 4.2v8.600L12 20.5l-7.5-4.2V7.700z"/><path d="M4.800 7.900L12 12l7.2-4.100M12 12v8.3"/></svg>
-            <span>Sandbox</span>
-          </button>
-
-          <button
-            type="button"
-            class="rail-item"
-            id="nav-field"
-            role="tab"
-            aria-selected="false"
-            aria-controls="field-view"
-            aria-label="Browser (Field)"
-            title="Browser"
-          >
-            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.800 2.600 2.800 14.400 0 17M12 3.5c-2.800 2.600-2.800 14.400 0 17"/></svg>
-            <span>Browser</span>
-          </button>
-
-          <button
-            type="button"
-            class="rail-item"
-            id="nav-cli"
-            role="tab"
-            aria-selected="false"
-            aria-controls="cli-view"
-            aria-label="Claude &amp; Codex CLI"
-            title="CLI"
-          >
-            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M7.5 9.5l3 2.5-3 2.5M13 14.5h3.5"/></svg>
-            <span>CLI</span>
-          </button>
-
-          <button
-            type="button"
-            class="rail-labs-toggle"
-            id="rail-labs-toggle"
+            class="rail-tools-toggle"
+            id="rail-tools-toggle"
             aria-expanded="false"
-            aria-controls="rail-labs-list"
+            aria-controls="rail-tools-list"
           >
-            <span class="rail-labs-chevron" aria-hidden="true">&#9656;</span>
-            <svg class="rail-glyph rail-labs-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3.5h6M10 3.5v5.800l-4.700 8.3A2 2 0 0 0 7 20.5h10a2 2 0 0 0 1.700-2.900L14 9.3V3.5"/><path d="M7.600 15h8.800"/></svg>
-            <span>Labs</span>
-            <span class="rail-unread-dot" id="rail-labs-unread" hidden></span>
+            <span class="rail-tools-chevron" aria-hidden="true">&#9656;</span>
+            <svg class="rail-glyph rail-tools-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0 3 6.7l-7.9 7.9a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9a4 4 0 0 0-.4-4.1z"/></svg>
+            <span>Tools</span>
           </button>
 
-          <div class="rail-labs-list" id="rail-labs-list" hidden>
+          <div class="rail-tools-list" id="rail-tools-list" hidden>
             <button
               type="button"
               class="rail-item"
-              id="nav-labs"
+              id="nav-bots"
               role="tab"
               aria-selected="false"
-              aria-controls="labs-view"
-              aria-label="Arena &amp; Auto-Tune"
-              title="Arena &amp; Auto-Tune"
+              aria-controls="bots-view"
+              aria-label="Bots"
+              title="Rebot Projects &amp; Settings"
+              hidden
             >
-              <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3.5h6M10 3.5v5.800l-4.700 8.3A2 2 0 0 0 7 20.5h10a2 2 0 0 0 1.700-2.900L14 9.3V3.5"/><path d="M7.600 15h8.800"/></svg>
-              <span>Arena &amp; Auto-Tune</span>
+              <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V5"/><circle cx="12" cy="4" r="1"/><path d="M9.5 12.5v1.5M14.5 12.5v1.5M3 12.5v2.5M21 12.5v2.5"/></svg>
+              <span>Bots</span>
+              <span class="rail-count-badge" id="rail-bots-badge" hidden>0</span>
             </button>
 
             <button
               type="button"
               class="rail-item"
-              id="nav-rl"
+              id="nav-swarms"
               role="tab"
               aria-selected="false"
-              aria-controls="rl-view"
-              aria-label="RL Studio"
-              title="RL Studio"
+              aria-controls="swarms-view"
+              aria-label="Swarms"
+              title="Swarms: multi-agent board, roster &amp; live graph"
             >
-              <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4.5v15h16"/><path d="M7.5 15l3.5-4.5 3 2.5 4.5-6"/></svg>
-              <span>RL Studio</span>
+              <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12,4.4 15.6,6.5 15.6,10.7 12,12.8 8.4,10.7 8.4,6.5" fill="currentColor" fill-opacity="0.18"/><polygon points="8.4,10.7 12,12.8 12,17 8.4,19.1 4.8,17 4.8,12.8"/><polygon points="15.6,10.7 19.2,12.8 19.2,17 15.6,19.1 12,17 12,12.8"/><circle cx="12" cy="12.8" r="1.4" fill="currentColor" stroke="none"/></svg>
+              <span>Swarms</span>
+              <span class="rail-count-badge" id="rail-swarms-badge" hidden>0</span>
             </button>
+
+            <button
+              type="button"
+              class="rail-item"
+              id="nav-pressings"
+              role="tab"
+              aria-selected="false"
+              aria-controls="pressings-view"
+              aria-label="Pressings"
+              title="Pressings: pages agents publish"
+            >
+              <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="3" width="12" height="15" rx="2"/><path d="M9 7.5h6M9 11h6M9 14.5h3.5"/><path d="M4 7v12a2 2 0 0 0 2 2h10"/></svg>
+              <span>Pressings</span>
+            </button>
+
+            <button
+              type="button"
+              class="rail-item"
+              id="nav-swarm"
+              role="tab"
+              aria-selected="false"
+              aria-controls="swarm-view"
+              aria-label="Rules &amp; Tools (Swarm)"
+              title="Rules &amp; Tools"
+            >
+              <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7.5h9.5M18.5 7.5H20M4 16.5h2.5M11.5 16.5H20"/><circle cx="16" cy="7.5" r="2.3"/><circle cx="9" cy="16.5" r="2.3"/></svg>
+              <span>Rules &amp; Tools</span>
+            </button>
+
+            <button
+              type="button"
+              class="rail-item"
+              id="nav-sandbox"
+              role="tab"
+              aria-selected="false"
+              aria-controls="sandbox-view"
+              aria-label="Sandbox"
+              title="Sandbox"
+            >
+              <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l7.5 4.2v8.600L12 20.5l-7.5-4.2V7.700z"/><path d="M4.800 7.900L12 12l7.2-4.100M12 12v8.3"/></svg>
+              <span>Sandbox</span>
+            </button>
+
+            <button
+              type="button"
+              class="rail-item"
+              id="nav-field"
+              role="tab"
+              aria-selected="false"
+              aria-controls="field-view"
+              aria-label="Browser (Field)"
+              title="Browser"
+            >
+              <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.800 2.600 2.800 14.400 0 17M12 3.5c-2.800 2.600-2.800 14.400 0 17"/></svg>
+              <span>Browser</span>
+            </button>
+
+            <button
+              type="button"
+              class="rail-item"
+              id="nav-cli"
+              role="tab"
+              aria-selected="false"
+              aria-controls="cli-view"
+              aria-label="Claude &amp; Codex CLI"
+              title="CLI"
+            >
+              <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M7.5 9.5l3 2.5-3 2.5M13 14.5h3.5"/></svg>
+              <span>CLI</span>
+            </button>
+
+            <button
+              type="button"
+              class="rail-labs-toggle"
+              id="rail-labs-toggle"
+              aria-expanded="false"
+              aria-controls="rail-labs-list"
+            >
+              <span class="rail-labs-chevron" aria-hidden="true">&#9656;</span>
+              <svg class="rail-glyph rail-labs-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3.5h6M10 3.5v5.800l-4.700 8.3A2 2 0 0 0 7 20.5h10a2 2 0 0 0 1.700-2.900L14 9.3V3.5"/><path d="M7.600 15h8.800"/></svg>
+              <span>Labs</span>
+              <span class="rail-unread-dot" id="rail-labs-unread" hidden></span>
+            </button>
+
+            <div class="rail-labs-list" id="rail-labs-list" hidden>
+              <button
+                type="button"
+                class="rail-item"
+                id="nav-labs"
+                role="tab"
+                aria-selected="false"
+                aria-controls="labs-view"
+                aria-label="Arena &amp; Auto-Tune"
+                title="Arena &amp; Auto-Tune"
+              >
+                <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3.5h6M10 3.5v5.800l-4.700 8.3A2 2 0 0 0 7 20.5h10a2 2 0 0 0 1.700-2.900L14 9.3V3.5"/><path d="M7.600 15h8.800"/></svg>
+                <span>Arena &amp; Auto-Tune</span>
+              </button>
+
+              <button
+                type="button"
+                class="rail-item"
+                id="nav-rl"
+                role="tab"
+                aria-selected="false"
+                aria-controls="rl-view"
+                aria-label="RL Studio"
+                title="RL Studio"
+              >
+                <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4.5v15h16"/><path d="M7.5 15l3.5-4.5 3 2.5 4.5-6"/></svg>
+                <span>RL Studio</span>
+              </button>
+            </div>
           </div>
         </nav>
 
@@ -650,6 +680,14 @@
                 </button>
               </div>
             </div>
+            <section
+              class="home-view"
+              id="home-view"
+              role="tabpanel"
+              aria-labelledby="nav-home"
+              hidden
+            ></section>
+
             <section
               class="conversation"
               id="session-view"

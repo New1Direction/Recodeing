@@ -25,18 +25,18 @@
   const style = document.createElement("style");
   style.textContent = [
     ":host{font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',system-ui,sans-serif}",
-    ".bar{position:fixed;right:14px;bottom:14px;display:flex;gap:8px;align-items:center;pointer-events:auto}",
-    ".pill{border:1px solid rgba(255,255,255,.18);background:rgba(15,18,24,.92);color:#f3f4f6;border-radius:999px;padding:9px 14px;font-size:13px;font-weight:600;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.35);backdrop-filter:blur(10px);text-decoration:none}",
-    ".pill.active{background:#2563eb;border-color:#60a5fa;color:#fff}",
-    ".ring{position:fixed;pointer-events:none;border:2px solid #3b82f6;background:rgba(59,130,246,.14);border-radius:6px;display:none;transition:all 60ms ease}",
-    ".sheet{position:fixed;left:12px;right:12px;bottom:64px;max-width:440px;margin:0 auto;background:rgba(15,18,24,.97);color:#f3f4f6;border:1px solid rgba(255,255,255,.16);border-radius:16px;padding:14px;box-shadow:0 16px 48px rgba(0,0,0,.5);pointer-events:auto;display:none}",
-    ".meta{font-size:12px;color:#93c5fd;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all;margin-bottom:8px}",
-    ".txt{width:100%;box-sizing:border-box;min-height:72px;border-radius:10px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:#fff;padding:10px;font-size:14px;resize:vertical}",
+    ".bar{position:fixed;right:14px;bottom:calc(14px + env(safe-area-inset-bottom,0px));display:flex;gap:8px;align-items:center;pointer-events:auto}",
+    ".pill{border:1px solid rgba(255,255,255,.16);background:rgba(13,15,21,.9);color:#f3f4f6;border-radius:999px;padding:9px 15px;font-size:13px;font-weight:600;cursor:pointer;box-shadow:0 10px 28px rgba(0,0,0,.42);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);text-decoration:none}",
+    ".pill.active{background:#4ade80;border-color:#86efac;color:#07190e}",
+    ".ring{position:fixed;pointer-events:none;border:2px solid #4ade80;background:rgba(74,222,128,.14);border-radius:8px;box-shadow:0 0 0 3px rgba(74,222,128,.22);display:none;transition:all 60ms ease}",
+    ".sheet{position:fixed;left:12px;right:12px;bottom:calc(68px + env(safe-area-inset-bottom,0px));max-width:440px;margin:0 auto;background:rgba(15,17,24,.97);color:#f3f4f6;border:1px solid rgba(255,255,255,.14);border-radius:18px;padding:15px;box-shadow:0 20px 56px rgba(0,0,0,.58);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);pointer-events:auto;display:none}",
+    ".meta{font-size:12px;color:#86efac;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all;margin-bottom:8px}",
+    ".txt{width:100%;box-sizing:border-box;min-height:74px;border-radius:12px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#fff;padding:11px;font-size:16px;resize:vertical;outline:none}",
     ".row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px;align-items:center}",
-    ".status{font-size:12px;color:#86efac;margin-right:auto}",
+    ".status{font-size:12px;color:#86efac;margin-right:auto;font-weight:600}",
     ".status.err{color:#fca5a5}",
-    ".btn{border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);color:#fff;border-radius:10px;padding:8px 12px;font-size:13px;font-weight:600;cursor:pointer}",
-    ".btn.primary{background:#2563eb;border-color:#3b82f6}",
+    ".btn{border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.08);color:#fff;border-radius:11px;padding:9px 13px;font-size:13px;font-weight:600;cursor:pointer}",
+    ".btn.primary{background:#4ade80;border-color:#4ade80;color:#07190e}",
   ].join("");
 
   const ring = document.createElement("div");
@@ -75,7 +75,7 @@
   const sendBtn = document.createElement("button");
   sendBtn.type = "button";
   sendBtn.className = "btn primary";
-  sendBtn.textContent = "Send to Bot";
+  sendBtn.textContent = "Send to Rebot";
   row.append(statusEl, voiceBtn, cancelBtn, sendBtn);
   sheet.append(meta, input, row);
   shadow.append(style, ring, sheet, bar);
@@ -212,7 +212,7 @@
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       input.value = "";
-      statusEl.textContent = "Sent to Bot!";
+      statusEl.textContent = "Sent to Rebot ✓";
       setTimeout(() => {
         sheet.style.display = "none";
         ring.style.display = "none";

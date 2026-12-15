@@ -1,5 +1,5 @@
 "use strict";
-// Cloud control room panel (Puck Mobile Home, Push-to-Talk Voice, Live Portals with
+// Cloud control room panel (Rebot Home, Push-to-Talk Voice, Live Portals with
 // Tap-to-Comment, 1-Click Always-On Boxes, and Mac Mini / Remote orbd-runner Satellites).
 // Registers into RecodeBotsPanels using pure DOM nodes only.
 (() => {
@@ -92,10 +92,16 @@
     return card;
   }
 
-  function renderPuckCard(ctx, data) {
+  async function resolveBotId(ctx) {
+    if (ctx.botId) return ctx.botId;
+    const res = await ctx.api("POST", "/api/bots/cloud/ensure-bot", {});
+    return res?.bot?.id || null;
+  }
+
+  function renderRebotCard(ctx, data) {
     const counts = data.counts || {};
     const needsCount = (counts.needs_you || 0) + (counts.staged_promote || 0);
-    const card = makeCard(ctx, "Puck · What Needs Me?", `${needsCount} waiting`, needsCount > 0 ? "wait" : "ok");
+    const card = makeCard(ctx, "Rebot · What Needs Me?", `${needsCount} waiting`, needsCount > 0 ? "wait" : "ok");
     const stats = ctx.make("div", "bots-cloud-stats");
     const statItems = [
       { label: "Needs you", value: needsCount, cls: needsCount > 0 ? "is-alert" : "" },
@@ -113,7 +119,7 @@
     const form = ctx.make("form", "bots-puck-form");
     const input = ctx.make("input", "bots-input");
     input.type = "text";
-    input.placeholder = 'Ask Puck ("what needs me?") or dictate a task…';
+    input.placeholder = 'Ask Rebot ("what needs me?") or dictate a task…';
     const actions = ctx.make("div", "bots-item-actions");
     const askBtn = ctx.button("Send", "primary");
     askBtn.type = "submit";
@@ -125,7 +131,7 @@
       const text = input.value.trim();
       if (!text) return;
       await ctx.act(askBtn, async () => {
-        const res = await ctx.api("POST", "/api/bots/cloud/puck", {
+        const res = await ctx.api("POST", "/api/bots/cloud/rebot", {
           text,
           bot_id: ctx.botId || undefined,
         });
@@ -224,10 +230,6 @@
   }
 
   function openNewPortalSheet(ctx, discoveredPorts) {
-    if (!ctx.botId) {
-      ctx.openSheet("New Live Portal", ctx.make("div", "bots-item-body", "Create or select a Bot first so Tap-to-Comment knows where to send your feedback."));
-      return;
-    }
     const form = ctx.make("form", "bots-form");
     const nameIn = ctx.make("input", "bots-input");
     nameIn.placeholder = "Preview name (e.g. Checkout App)";
@@ -255,12 +257,14 @@
       ev.preventDefault();
       errEl.hidden = true;
       try {
-        await ctx.api("POST", `/api/bots/${ctx.enc(ctx.botId)}/portals`, {
+        const botId = await resolveBotId(ctx);
+        if (!botId) throw new Error("Could not initialize project Rebot.");
+        await ctx.api("POST", `/api/bots/${ctx.enc(botId)}/portals`, {
           name: nameIn.value.trim(),
           target_port: Number(portIn.value),
         });
         ctx.closeSheet();
-        await ctx.refresh();
+        await (ctx.refreshAll ? ctx.refreshAll() : ctx.refresh());
       } catch (err) {
         errEl.textContent = err.message;
         errEl.hidden = false;
@@ -343,10 +347,6 @@
   }
 
   function openNewBoxSheet(ctx) {
-    if (!ctx.botId) {
-      ctx.openSheet("New Always-On Box", ctx.make("div", "bots-item-body", "Create or select a Bot first so this Box has an attached agent to maintain it."));
-      return;
-    }
     const form = ctx.make("form", "bots-form");
     const nameIn = ctx.make("input", "bots-input");
     nameIn.placeholder = "Box name (e.g. On-Call Wiki)";
@@ -358,7 +358,7 @@
     cmdIn.placeholder = "Start command (uses $PORT, e.g. python3 -m http.server $PORT)";
     cmdIn.required = true;
     const dirIn = ctx.make("input", "bots-input");
-    dirIn.placeholder = "Working directory (blank = Bot project path)";
+    dirIn.placeholder = "Working directory (blank = project root)";
     const errEl = ctx.make("div", "bots-error");
     errEl.hidden = true;
     const submit = ctx.button("Create & Start Box", "primary");
@@ -367,7 +367,9 @@
       ev.preventDefault();
       errEl.hidden = true;
       try {
-        await ctx.api("POST", `/api/bots/${ctx.enc(ctx.botId)}/boxes`, {
+        const botId = await resolveBotId(ctx);
+        if (!botId) throw new Error("Could not initialize project Rebot.");
+        await ctx.api("POST", `/api/bots/${ctx.enc(botId)}/boxes`, {
           name: nameIn.value.trim(),
           slug: slugIn.value.trim(),
           command: cmdIn.value.trim(),
@@ -375,7 +377,7 @@
           auto_start: true,
         });
         ctx.closeSheet();
-        await ctx.refresh();
+        await (ctx.refreshAll ? ctx.refreshAll() : ctx.refresh());
       } catch (err) {
         errEl.textContent = err.message;
         errEl.hidden = false;
@@ -470,7 +472,7 @@
     render(ctx, payload) {
       const root = ctx.make("div", "bots-cloud-view");
       root.append(
-        renderPuckCard(ctx, payload.home),
+        renderRebotCard(ctx, payload.home),
         renderNeedsSection(ctx, payload.home),
         renderPortalsSection(ctx, payload.home, payload.ports),
         renderBoxesSection(ctx, payload.home),
