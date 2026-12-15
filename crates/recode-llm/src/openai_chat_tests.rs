@@ -223,7 +223,7 @@ fn openrouter_anthropic_marks_last_tool_and_rolling_message_tail_for_caching() {
             "patch",
             "edit",
             json!({"type": "object"}),
-            recode_core::Effect::Write,
+            recode_core::Effect::ReadOnly,
         ),
     ];
     let body = request_body(&req, true).unwrap();
