@@ -461,7 +461,7 @@ async fn run_one_task(
     let limits = RunLimits {
         max_requests: 24,
         output_per_request: 4096,
-        max_requested_output: 96_000,
+        max_requested_output: Some(96_000),
     };
     let mut budget = RunBudget::new(limits).map_err(AgentError::Budget)?;
     if let Some(target) = live
