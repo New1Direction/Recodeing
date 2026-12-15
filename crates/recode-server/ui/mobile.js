@@ -297,13 +297,14 @@
 
     function syncTabs() {
       const drawerOpen = shell.classList.contains("mobile-rail-open");
+      const homeActive = document.body.classList.contains("rebot-home-open");
       let matchedPrimary = false;
       for (const [id, { btn, spec }] of buttons.entries()) {
         if (spec.isMore) continue;
         const source = document.getElementById(spec.navId);
         if (!source) continue;
         btn.hidden = Boolean(source.hidden);
-        const active = !drawerOpen && source.classList.contains("active");
+        const active = !drawerOpen && (homeActive ? id === "home" : source.classList.contains("active"));
         btn.classList.toggle("active", active);
         btn.setAttribute("aria-current", active ? "page" : "false");
         if (active) matchedPrimary = true;
@@ -338,6 +339,7 @@
       });
     }
     observer.observe(shell, { attributes: true, attributeFilter: ["class"] });
+    observer.observe(document.body, { attributes: true, attributeFilter: ["class"] });
   }
 
   function setupKeyboardAwareness() {

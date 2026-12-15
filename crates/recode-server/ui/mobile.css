@@ -178,14 +178,13 @@
   }
 
   #breadcrumb-view {
+    flex: 0 0 auto;
     font-family: var(--font-display);
     font-size: 17px;
     font-weight: 700;
     letter-spacing: -0.025em;
     color: var(--text);
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 
   /* Hide desktop clutter in mobile header; all actions stay 1 tap away in drawer */
@@ -194,6 +193,7 @@
   #live-ui-pill,
   #wa-topbar-hud,
   #split-wrap,
+  #changes-trigger,
   #theme-trigger,
   #shortcuts-trigger,
   #inspector-toggle {

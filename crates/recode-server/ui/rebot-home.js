@@ -152,6 +152,7 @@
     homeOpen = active;
     homeView.hidden = !active;
     views.classList.toggle("rebot-home-active", active);
+    document.body.classList.toggle("rebot-home-open", active);
     navHome.classList.toggle("active", active);
     navHome.setAttribute("aria-selected", active ? "true" : "false");
     if (active) {
@@ -385,8 +386,8 @@
     if (voiceBtn) left.append(voiceBtn);
     left.append(
       btn("Brief me", "rebot-chip-btn", () => speak(home.summary || "All quiet.")),
-      btn("New Chat", "rebot-chip-btn", () => { jumpTo("nav-session"); document.getElementById("prompt")?.focus(); }),
-      btn("Walk Away", "rebot-chip-btn", () => jumpTo("nav-walkaway")),
+      btn("New Chat", "rebot-chip-btn rebot-prompt-shortcut", () => { jumpTo("nav-session"); document.getElementById("prompt")?.focus(); }),
+      btn("Walk Away", "rebot-chip-btn rebot-prompt-shortcut", () => jumpTo("nav-walkaway")),
     );
     const sendBtn = btn("Send", "rebot-send-btn");
     sendBtn.type = "submit";
