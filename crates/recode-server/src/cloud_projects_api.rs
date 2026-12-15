@@ -11,7 +11,9 @@ use axum::body::Bytes;
 use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use recode_bots::cloud_model::{CloudConfig, DeliveryMode, NotifyConfig, NotifyFormat};
+use recode_bots::cloud_model::{
+    CloudConfig, DeliveryMode, DeployAdapterKind, NotifyConfig, NotifyFormat,
+};
 use recode_bots::commands;
 use recode_bots::model::{Bot, BotState, NewBot};
 use recode_bots::notify;
@@ -480,13 +482,30 @@ pub(crate) async fn add_project(
             })
             .unwrap_or_default();
 
+        let apply_cloud_prefs = |cloud: &mut CloudConfig| {
+            cloud.orbd.max_micro_usd_per_task = Some(max_micro_usd);
+            if let Some(day) = cloud.orbd.max_micro_usd_per_day
+                && day < max_micro_usd
+            {
+                cloud.orbd.max_micro_usd_per_day = Some(max_micro_usd);
+            }
+            cloud.delivery.mode = delivery_mode;
+            if delivery_mode != DeliveryMode::PrOnly
+                && cloud.delivery.adapter == DeployAdapterKind::None
+            {
+                cloud.delivery.adapter = DeployAdapterKind::Vercel;
+                if cloud.delivery.token_env.is_none() {
+                    cloud.delivery.token_env = Some("VERCEL_TOKEN".into());
+                }
+            }
+        };
+
         let bot = if let Some(found) = existing_bots
             .into_iter()
             .find(|b| b.state != BotState::Archived && b.project_path == project_path_for_db)
         {
             let mut cloud = found.cloud.clone();
-            cloud.orbd.max_micro_usd_per_task = Some(max_micro_usd);
-            cloud.delivery.mode = delivery_mode;
+            apply_cloud_prefs(&mut cloud);
             if cloud.notify.url_env.is_none() && inherited_notify.url_env.is_some() {
                 cloud.notify = inherited_notify;
             }
@@ -498,8 +517,7 @@ pub(crate) async fn add_project(
             commands::update_bot(conn, &found.id, &update)?
         } else {
             let mut cloud = CloudConfig::default();
-            cloud.orbd.max_micro_usd_per_task = Some(max_micro_usd);
-            cloud.delivery.mode = delivery_mode;
+            apply_cloud_prefs(&mut cloud);
             cloud.notify = inherited_notify;
             let mut new = NewBot {
                 name: display_name,
