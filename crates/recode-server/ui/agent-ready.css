@@ -13,8 +13,19 @@
 
 #cmdk-modal .cmdk-item {
   position: relative;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   border-left: 3px solid transparent;
   transition: background-color 90ms ease, border-color 90ms ease;
+}
+
+#cmdk-modal .cmdk-item-main {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+#cmdk-modal .cmdk-cat {
+  grid-column: 2;
+  grid-row: 1;
 }
 
 #cmdk-modal .cmdk-item.active,
@@ -25,12 +36,15 @@
   outline-offset: -1px;
 }
 
-#cmdk-modal .cmdk-item.active::after,
-#cmdk-modal .cmdk-item[aria-selected="true"]::after {
+#cmdk-modal .cmdk-item.active::before,
+#cmdk-modal .cmdk-item[aria-selected="true"]::before {
   content: "↵ Run";
-  flex: 0 0 auto;
-  margin-left: 8px;
-  padding: 2px 7px;
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+  align-self: center;
+  width: max-content;
+  padding: 2px 8px;
   border-radius: 6px;
   background: var(--mint);
   color: var(--mint-ink);
@@ -41,8 +55,9 @@
 /* ---- Zero-Layout-Shift Persistent Action Outcome HUD ---- */
 .ar-outcome-hud {
   position: fixed;
+  top: 58px;
   right: 18px;
-  bottom: 18px;
+  bottom: auto;
   z-index: 985;
   display: flex;
   align-items: center;
@@ -132,6 +147,7 @@
 
 @media (max-width: 780px) {
   .ar-outcome-hud {
+    top: auto;
     left: 12px;
     right: 12px;
     bottom: calc(var(--mobile-tabbar-h, 64px) + 10px);
