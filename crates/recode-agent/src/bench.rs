@@ -10,7 +10,7 @@
 //! Supports both deterministic zero-API-cost wire-prefix simulation (`--offline`) priced via
 //! `recode_llm::caps::request_cost_micro_usd` and live model execution (`--provider`/`--model`).
 
-use crate::budget::{Limits, RunBudget};
+use crate::budget::{RunBudget, RunLimits};
 use crate::{Agent, AgentError, TurnObservation};
 use async_trait::async_trait;
 use futures_util::{StreamExt, stream};
@@ -458,7 +458,7 @@ async fn run_one_task(
     }
     agent.set_execution_options(exec_opts);
 
-    let limits = Limits {
+    let limits = RunLimits {
         max_requests: 24,
         output_per_request: 4096,
         max_requested_output: 96_000,
@@ -478,7 +478,7 @@ async fn run_one_task(
     let mut tool_output_bytes: u64 = 0;
     let cancel = CancellationToken::new();
     let _turn_res = agent
-        .turn_with_observations(
+        .turn_asking_observed_with_cancel(
             case.prompt,
             |_| {},
             |obs| {
