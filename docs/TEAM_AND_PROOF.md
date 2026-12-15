@@ -48,7 +48,7 @@ Generating code is cheap; **reviewing and trusting it** is the bottleneck. Befor
 recode proof --verify auto
 
 # Run a custom check command and stamp the Verified Proof Receipt onto your GitHub PR:
-recode proof --verify "cargo test --workspace" --pr
+recode proof --verify "cargo test" --pr
 
 # Emit structured JSON for CI merge gates:
 recode proof --verify auto --json
