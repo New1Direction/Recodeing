@@ -67,3 +67,13 @@ bash scripts/cloud-setup.sh --project /path/to/repo
 ```
 
 Every feature—**Rebot Home**, **+ Add Project**, **Phone Push Alerts** (`ntfy` / Discord / Slack), **Walk Away** parallel worktrees, **Live Portals**, **Always-On Boxes**, and **Mac Satellites**—runs on your own compute with zero vendor lock-in.
+
+---
+
+## Limits
+
+- **Trust covers exact file bytes:** Editing `.recode/settings.json` changes its SHA-256 review ID and returns held-back keys (hooks, looser permissions, extra writable dirs) to untrusted until a teammate runs `recode team trust` again. Stricter limits (`max_cost_micro_usd`, `booth.mode = required`, `booth.network = deny`, `block_git_push = true`) apply automatically without trust.
+- **Verification commands run in your current shell:** `recode proof --verify` executes the verification command in the repository directory and records its real exit code and elapsed time; it does not isolate arbitrary test commands inside a container unless you run it inside `orbd` or CI.
+- **Secret scanning is pattern-based:** `recode proof` runs `recode-tape` redaction rules over the patch before stamping a PR; novel credential formats not matched by the rule set can still slip through, so always inspect diffs before pushing.
+- **Metered spend reflects local `recode.db` records:** If changes were written outside Recodeing (or with a flat-rate subscription plan without per-token pricing), the Proof Receipt explicitly prints `not recorded` or `plan / unpriced` rather than estimating costs.
+
