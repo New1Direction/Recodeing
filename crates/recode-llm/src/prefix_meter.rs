@@ -96,6 +96,7 @@ fn append_message_bytes(out: &mut Vec<u8>, msg: &Message) {
             }
             Block::Image { .. } => out.extend_from_slice(b"[IMG]"),
             Block::Document { .. } => out.extend_from_slice(b"[DOC]"),
+            Block::Opaque { .. } => out.extend_from_slice(b"[OPAQUE]"),
         }
         out.push(0);
     }
@@ -124,8 +125,7 @@ impl PrefixMeter {
         let price_model = price_model.into();
         let uses_cache_write = caps::caps(&price_model)
             .price
-            .and_then(|p| p.cache_write)
-            .is_some();
+            .is_some_and(|p| p.cache_write > p.input);
         Self {
             price_model,
             uses_cache_write,
@@ -214,6 +214,54 @@ pub(crate) fn last_user_turn_index(messages: &[Message]) -> Option<usize> {
                 .iter()
                 .any(|b| matches!(b, Block::Text { .. } | Block::Image { .. }))
     })
+}
+
+/// Coalesce cached system parts for OpenRouter Anthropic or join them into a single system string.
+pub(crate) fn openrouter_system_content(
+    request: &ModelRequest,
+    openrouter_anthropic: bool,
+) -> Option<Value> {
+    if openrouter_anthropic && request.system.iter().any(|p| p.cache && !p.text.is_empty()) {
+        let mut coalesced: Vec<(String, bool)> = Vec::new();
+        for part in request.system.iter().filter(|p| !p.text.is_empty()) {
+            if part.cache
+                && let Some((prev_text, true)) = coalesced.last_mut()
+            {
+                prev_text.push_str("\n\n");
+                prev_text.push_str(&part.text);
+            } else {
+                coalesced.push((part.text.clone(), part.cache));
+            }
+        }
+        if coalesced.is_empty() {
+            return None;
+        }
+        let marked = coalesced.iter().filter(|(_, c)| *c).count();
+        let mut to_skip = marked.saturating_sub(3);
+        let blocks: Vec<Value> = coalesced
+            .into_iter()
+            .map(|(text, cache)| {
+                let mut block = json!({ "type": "text", "text": text });
+                if cache {
+                    if to_skip > 0 {
+                        to_skip -= 1;
+                    } else {
+                        block["cache_control"] = json!({ "type": "ephemeral" });
+                    }
+                }
+                block
+            })
+            .collect();
+        return Some(Value::Array(blocks));
+    }
+
+    let system = request
+        .system
+        .iter()
+        .map(|part| part.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    (!system.is_empty()).then_some(Value::String(system))
 }
 
 /// Place OpenRouter Anthropic ephemeral cache breakpoints on the final tool schema and the

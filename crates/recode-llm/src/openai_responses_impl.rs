@@ -16,7 +16,6 @@ use recode_core::{
 use reqwest::header::CONTENT_TYPE;
 use reqwest::header::HeaderMap;
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 const MAX_RESPONSE: usize = 16 * 1024 * 1024;
