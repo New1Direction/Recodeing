@@ -2,7 +2,34 @@
 
 use crate::worktrees;
 use anyhow::{Context, Result};
+use clap::Args;
 use recode_core::paths::Dirs;
+
+#[derive(Debug, Args)]
+pub(crate) struct TopArgs {
+    /// Filter active agents and worktrees to a specific project folder.
+    #[arg(long)]
+    pub(crate) project: Option<PathBuf>,
+    /// Refresh cadence in milliseconds.
+    #[arg(long, default_value_t = 1000)]
+    pub(crate) interval_ms: u64,
+    /// Print a single plain-text snapshot and exit without entering fullscreen TUI.
+    #[arg(long)]
+    pub(crate) once: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct StatusArgs {
+    /// Filter active agents and worktrees to a specific project folder.
+    #[arg(long)]
+    pub(crate) project: Option<PathBuf>,
+    /// Output Waybar / Omarchy / SketchyBar custom module JSON.
+    #[arg(long, conflicts_with = "json")]
+    pub(crate) bar: bool,
+    /// Output full monitor snapshot as JSON.
+    #[arg(long, conflicts_with = "bar")]
+    pub(crate) json: bool,
+}
 use recode_core::theme::ThemePack;
 use recode_ext::{settings, themes};
 use recode_tui::monitor::{
