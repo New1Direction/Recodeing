@@ -284,7 +284,10 @@ mod tests {
     #[test]
     fn connect_src_tokens_add_wss_for_https_origins_only() {
         let local = CloudAccess::default();
-        assert_eq!(local.connect_src_tokens("127.0.0.1:7842"), "ws://127.0.0.1:7842");
+        assert_eq!(
+            local.connect_src_tokens("127.0.0.1:7842"),
+            "ws://127.0.0.1:7842"
+        );
 
         let cloud = CloudAccess::from_origins(&["https://box.tail123.ts.net".into()]).unwrap();
         assert_eq!(
