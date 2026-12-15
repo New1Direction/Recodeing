@@ -58,6 +58,9 @@ impl Agent {
             chart_omitted_reported: 0,
             read_files: std::sync::Mutex::new(std::collections::HashSet::new()),
             read_file_hashes: std::sync::Mutex::new(HashMap::new()),
+            read_dedup: std::sync::Mutex::new(read_dedup::ReadSliceCache::default()),
+            dedup_unchanged_reads: true,
+            allow_followup_effort_shift: false,
             previewed_reviews: std::sync::Mutex::new(std::collections::HashSet::new()),
             hydrated_mcp_tools: std::sync::Mutex::new(std::collections::HashSet::new()),
             notes: std::sync::Mutex::new(String::new()),
@@ -504,5 +507,15 @@ impl Agent {
             self.load_mcp_off().await?;
         }
         Ok(take)
+    }
+
+    /// Control cache-safe insertion-time deduplication of unchanged `read_file` slices (default on).
+    pub fn set_dedup_unchanged_reads(&mut self, on: bool) {
+        self.dedup_unchanged_reads = on;
+    }
+
+    /// Control per-step mechanical follow-up `effort` shifts (default off to keep prompt caches warm).
+    pub fn set_allow_followup_effort_shift(&mut self, on: bool) {
+        self.allow_followup_effort_shift = on;
     }
 }

@@ -165,4 +165,72 @@ fn deepseek_stream_preserves_reasoning_content_parallel_tool_calls_and_cache_hit
         msgs[3]["reasoning_content"],
         "Inspect both files in parallel."
     );
+
+    // Once a new user turn starts, prior turns' reasoning_content is stripped to save tokens.
+    let multi_turn = ModelRequest::simple(
+        "deepseek-flash",
+        Channel::Main,
+        "sys",
+        vec![
+            Message::user("turn 1"),
+            Message::assistant(vec![
+                Block::Thinking {
+                    text: "old chain of thought".into(),
+                },
+                Block::Text {
+                    text: "done turn 1".into(),
+                },
+            ]),
+            Message::user("turn 2"),
+            Message::assistant(vec![
+                Block::Thinking {
+                    text: "active chain of thought".into(),
+                },
+                Block::Text {
+                    text: "working".into(),
+                },
+            ]),
+        ],
+    );
+    let mt_body = request_body(&multi_turn, false).unwrap();
+    let mt_msgs = mt_body["messages"].as_array().unwrap();
+    assert!(mt_msgs[2].get("reasoning_content").is_none());
+    assert_eq!(mt_msgs[4]["reasoning_content"], "active chain of thought");
+}
+
+#[test]
+fn openrouter_anthropic_marks_last_tool_and_rolling_message_tail_for_caching() {
+    let mut req = ModelRequest::simple(
+        "anthropic/claude-sonnet-5-5",
+        Channel::Main,
+        "sys",
+        vec![
+            Message::user("fix bug"),
+            Message::assistant(vec![Block::Text {
+                text: "checking".into(),
+            }]),
+            Message::user("continue"),
+        ],
+    );
+    req.tools = vec![
+        recode_core::ToolSpec::builtin(
+            "read_file",
+            "read",
+            json!({"type": "object"}),
+            recode_core::Effect::ReadOnly,
+        ),
+        recode_core::ToolSpec::builtin(
+            "patch",
+            "edit",
+            json!({"type": "object"}),
+            recode_core::Effect::ReadOnly,
+        ),
+    ];
+    let body = request_body(&req, true).unwrap();
+    let tools = body["tools"].as_array().unwrap();
+    assert!(tools[0].get("cache_control").is_none());
+    assert_eq!(tools[1]["cache_control"]["type"], "ephemeral");
+    let msgs = body["messages"].as_array().unwrap();
+    let tail = msgs.last().unwrap();
+    assert_eq!(tail["content"][0]["cache_control"]["type"], "ephemeral");
 }

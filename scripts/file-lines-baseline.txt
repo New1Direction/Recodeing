@@ -1,7 +1,7 @@
 # Source files already over 800 lines, with their line counts. Checked by
 # scripts/file_lines.py: a listed file may not grow; lower a number with --update.
 1124 crates/recode-agent/src/delegate.rs
-1538 crates/recode-agent/src/eval.rs
+1536 crates/recode-agent/src/eval.rs
 1663 crates/recode-agent/src/swarm.rs
 3008 crates/recode-agent/src/swarm/handoff.rs
 1648 crates/recode-agent/src/swarm/snapshot.rs
@@ -38,8 +38,8 @@
 1073 crates/recode-llm/src/claude_agent/provider.rs
 1008 crates/recode-llm/src/http.rs
 1630 crates/recode-llm/src/mock.rs
-1022 crates/recode-llm/src/openai_chat_impl.rs
-1190 crates/recode-llm/src/openai_responses_impl.rs
+990 crates/recode-llm/src/openai_chat_impl.rs
+1182 crates/recode-llm/src/openai_responses_impl.rs
 1613 crates/recode-llm/src/routing.rs
 957 crates/recode-llm/src/sse.rs
 807 crates/recode-llm/tests/it/anthropic_stream.rs
@@ -90,7 +90,7 @@
 1651 crates/recode-wasm/src/lib.rs
 932 crates/recode/src/evaluation.rs
 1879 crates/recode/src/line.rs
-5839 crates/recode/src/main.rs
+5827 crates/recode/src/main.rs
 859 crates/recode/src/mcp.rs
 826 crates/recode/src/permissions.rs
 1099 crates/recode/tests/capabilities.rs

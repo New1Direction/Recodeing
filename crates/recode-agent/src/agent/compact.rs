@@ -137,6 +137,9 @@ impl Agent {
                 .chain(preserved_harness)
                 .collect();
         }
+        if let Ok(mut dedup) = self.read_dedup.lock() {
+            dedup.clear();
+        }
         Ok((used, after))
     }
 

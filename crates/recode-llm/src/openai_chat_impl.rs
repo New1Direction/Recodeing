@@ -111,59 +111,19 @@ fn is_openrouter_anthropic(base_url: &str, model: &str) -> bool {
         && model.to_ascii_lowercase().starts_with("anthropic/")
 }
 
-fn system_content(request: &ModelRequest, openrouter_anthropic: bool) -> Option<Value> {
-    if openrouter_anthropic && request.system.iter().any(|p| p.cache && !p.text.is_empty()) {
-        let mut coalesced: Vec<(String, bool)> = Vec::new();
-        for part in request.system.iter().filter(|p| !p.text.is_empty()) {
-            if part.cache
-                && let Some((prev_text, true)) = coalesced.last_mut()
-            {
-                prev_text.push_str("\n\n");
-                prev_text.push_str(&part.text);
-            } else {
-                coalesced.push((part.text.clone(), part.cache));
-            }
-        }
-        if coalesced.is_empty() {
-            return None;
-        }
-        let marked = coalesced.iter().filter(|(_, c)| *c).count();
-        let mut to_skip = marked.saturating_sub(3);
-        let blocks: Vec<Value> = coalesced
-            .into_iter()
-            .map(|(text, cache)| {
-                let mut block = json!({ "type": "text", "text": text });
-                if cache {
-                    if to_skip > 0 {
-                        to_skip -= 1;
-                    } else {
-                        block["cache_control"] = json!({ "type": "ephemeral" });
-                    }
-                }
-                block
-            })
-            .collect();
-        return Some(Value::Array(blocks));
-    }
-
-    let system = request
-        .system
-        .iter()
-        .map(|part| part.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    (!system.is_empty()).then_some(Value::String(system))
-}
-
 fn input_messages(
     request: &ModelRequest,
     openrouter_anthropic: bool,
 ) -> Result<Vec<Value>, LlmError> {
     let mut messages = Vec::new();
-    if let Some(content) = system_content(request, openrouter_anthropic) {
+    if let Some(content) =
+        crate::prefix_meter::openrouter_system_content(request, openrouter_anthropic)
+    {
         messages.push(json!({"role":"system", "content": content}));
     }
-    for message in &request.messages {
+    let last_user_turn = crate::prefix_meter::last_user_turn_index(&request.messages);
+    for (msg_idx, message) in request.messages.iter().enumerate() {
+        let strip_prior_reasoning = last_user_turn.is_some_and(|latest| msg_idx < latest);
         if message.role == Role::Assistant {
             if let Some(origin) = &message.origin {
                 if origin.family != FAMILY {
@@ -176,7 +136,11 @@ fn input_messages(
                         "a stored assistant message with invalid wire data",
                     ));
                 }
-                messages.push(origin.wire.clone());
+                let mut wire = origin.wire.clone();
+                if strip_prior_reasoning && let Some(obj) = wire.as_object_mut() {
+                    obj.remove("reasoning_content");
+                }
+                messages.push(wire);
                 continue;
             }
             let mut texts = Vec::new();
@@ -185,7 +149,7 @@ fn input_messages(
             for block in &message.blocks {
                 match block {
                     Block::Text { text } => texts.push(text.as_str()),
-                    Block::Thinking { text } if !text.is_empty() => {
+                    Block::Thinking { text } if !text.is_empty() && !strip_prior_reasoning => {
                         reasonings.push(text.as_str());
                     }
                     Block::Thinking { .. } => {}
@@ -288,7 +252,8 @@ fn request_body(request: &ModelRequest, openrouter_anthropic: bool) -> Result<Va
     if request.tempo != Tempo::Steady {
         return Err(unsupported("a non-default request tempo"));
     }
-    let tools: Vec<Value> = request
+    let mut messages = input_messages(request, openrouter_anthropic)?;
+    let mut tools: Vec<Value> = request
         .tools
         .iter()
         .filter(|tool| !tool.deferred)
@@ -303,9 +268,12 @@ fn request_body(request: &ModelRequest, openrouter_anthropic: bool) -> Result<Va
             })
         })
         .collect();
+    if openrouter_anthropic {
+        crate::prefix_meter::apply_openrouter_cache_control(&mut tools, &mut messages);
+    }
     let mut body = json!({
         "model": request.model,
-        "messages": input_messages(request, openrouter_anthropic)?,
+        "messages": messages,
         "max_tokens": request.max_output_tokens,
         "stream": true,
         "stream_options": { "include_usage": true },

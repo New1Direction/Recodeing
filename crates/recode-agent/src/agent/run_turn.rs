@@ -94,6 +94,12 @@ impl Agent {
                 unplugged_prompt.as_deref().unwrap_or(SYSTEM),
                 self.messages.clone(),
             );
+            request.take = Some(
+                self.session
+                    .as_ref()
+                    .map(|s| s.take.clone())
+                    .unwrap_or_else(|| self.memory_take.clone()),
+            );
             // Unplugged mode sends its own short prompt and nothing else in the system role, and
             // a connection that runs another harness (Claude Code) must not put that harness's
             // prompt in front of it.
@@ -142,7 +148,9 @@ impl Agent {
                 }
             }
             request.effort = self.request_effort;
-            if let Some(effort) = self.mechanical_followup_effort(index) {
+            if self.allow_followup_effort_shift
+                && let Some(effort) = self.mechanical_followup_effort(index)
+            {
                 request.effort = Some(effort);
             }
             request.server_tools = match &self.budget {
