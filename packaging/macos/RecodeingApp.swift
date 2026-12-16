@@ -5,7 +5,8 @@
 // browser has to be installed or running.
 //
 // The project and model come from ~/Library/Application Support/Recodeing/launch.conf, because
-// an app opened from the Dock has no working directory. With none set, the offline demo opens.
+// an app opened from the Dock has no working directory. With none set, the app asks for a project
+// folder when a model is already set up, and opens the offline demo otherwise or on Cancel.
 //
 // The session link holds a private token. It is read from the server's output in memory and is
 // never written to the log or passed on a command line.
@@ -23,7 +24,8 @@ private let allowedProviders: Set<String> = [
 private let confTemplate = """
     # Recodeing desktop app settings. Lines are name=value; lines starting with # are ignored.
     #
-    # Until project is set, the app opens the offline demo.
+    # Until project is set, the app asks for a project folder when a model is set up, and
+    # otherwise opens the offline demo.
     #
     # project   the folder to work in
     # provider  anthropic, claude-agent, chatgpt, openai, gemini, openrouter or local
@@ -157,38 +159,47 @@ struct Launch {
         return launch
     }
 
-    static func defaultModel(for provider: String) -> String {
-        switch provider {
-        case "openai": return "gpt-6-sol"
-        case "gemini": return "gemini-4-hydrogen"
-        case "claude-agent": return "sonnet"
-        default: return "claude-sonnet-5-5"
-        }
+    /// Updates `project=` in launch.conf while preserving comments and other keys. Provider and
+    /// model are left as they are: when they are empty, `recode dashboard` uses the default saved
+    /// from the Models panel (`ui.default_provider` / `ui.default_model` in settings.json), and
+    /// only then its own default. Writing a default here would override that saved choice.
+    static func writeProject(_ directory: URL) {
+        writeConfUpdates(["project": directory.path], insertOrder: ["project"])
     }
 
-    /// Updates `project=` in launch.conf (and sets a default provider/model if missing)
-    /// while preserving comments and other keys.
-    static func writeProject(_ directory: URL) {
-        let (_, existing) = ensureConfText()
-        let values = readConfValues(existing)
-
-        let needsModel = (values["model"] ?? "").isEmpty
-        let resolvedProvider: String = {
-            if let existingProvider = values["provider"], allowedProviders.contains(existingProvider) {
-                return existingProvider
-            }
-            return "anthropic"
-        }()
-
-        var updates: [String: String] = ["project": directory.path]
-        if needsModel {
-            if values["provider"] == nil || !allowedProviders.contains(values["provider"] ?? "") {
-                updates["provider"] = resolvedProvider
-            }
-            updates["model"] = defaultModel(for: resolvedProvider)
+    /// Whether a model is set up anywhere Recodeing keeps one: a provider in launch.conf, a
+    /// default provider saved in settings.json, or a stored key file or plan connection. Only the
+    /// files' presence and the saved provider's name are read; no key file is opened.
+    static func hasConnectedModel() -> Bool {
+        let (_, text) = ensureConfText()
+        if let provider = readConfValues(text)["provider"], allowedProviders.contains(provider) {
+            return true
         }
-
-        writeConfUpdates(updates, insertOrder: ["project", "provider", "model"])
+        let env = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        // The same folders as recode-core's `Dirs::resolve`.
+        func folder(_ xdg: String, _ fallback: String, _ underHome: String) -> URL {
+            if let root = env["RECODE_HOME"], !root.isEmpty {
+                return URL(fileURLWithPath: root).appendingPathComponent(underHome)
+            }
+            if let base = env[xdg], !base.isEmpty {
+                return URL(fileURLWithPath: base).appendingPathComponent("recode")
+            }
+            return home.appendingPathComponent(fallback).appendingPathComponent("recode")
+        }
+        let config = folder("XDG_CONFIG_HOME", ".config", "config")
+        let data = folder("XDG_DATA_HOME", ".local/share", "data")
+        if let raw = try? Data(contentsOf: config.appendingPathComponent("settings.json")),
+            let json = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
+            let ui = json["ui"] as? [String: Any],
+            let provider = ui["default_provider"] as? String,
+            !provider.trimmingCharacters(in: .whitespaces).isEmpty
+        {
+            return true
+        }
+        return ["secrets.json", "claude-agent.json", "chatgpt-auth.json"].contains {
+            FileManager.default.fileExists(atPath: data.appendingPathComponent($0).path)
+        }
     }
 
     /// Persists the selected provider & model from the in-app Models panel into launch.conf.
@@ -256,8 +267,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         buildMenu()
         buildWindow()
         openLog()
-        startServer()
         NSApp.activate(ignoringOtherApps: true)
+        if RecodeingCloud.loadURL() == nil, Launch.read().arguments.contains("--demo"),
+            Launch.hasConnectedModel()
+        {
+            askForFirstProject()
+        } else {
+            startServer()
+        }
+    }
+
+    /// A model is set up but no project is chosen yet: ask for a folder rather than opening the
+    /// demo, which has no model and no Bots. Cancel opens the demo, as before.
+    private func askForFirstProject() {
+        status.stringValue = "Choose a project folder to start."
+        status.isHidden = false
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Open"
+        panel.message = "Choose a project folder to work in. Cancel opens the demo instead."
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self else { return }
+            if response == .OK, let url = panel.url {
+                Launch.writeProject(url)
+                recordRecentProject(url)
+                self.status.stringValue = "Opening \(url.lastPathComponent)…"
+            } else {
+                self.status.stringValue = "Starting Recodeing…"
+            }
+            self.startServer()
+        }
     }
 
     func application(_ sender: NSApplication, open urls: [URL]) {

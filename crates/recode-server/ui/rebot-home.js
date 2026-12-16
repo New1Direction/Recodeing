@@ -5,7 +5,7 @@
   const TOOLS_KEY = "recode.rail.tools.open";
   const HOME_POLL_MS = 4000;
   const TOOL_NAV_IDS = [
-    "nav-bots", "nav-swarms", "nav-pressings", "nav-swarm",
+    "nav-swarms", "nav-pressings", "nav-swarm",
     "nav-sandbox", "nav-field", "nav-cli", "nav-labs", "nav-rl",
   ];
 

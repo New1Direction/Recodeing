@@ -19,6 +19,10 @@ struct Api {
 
 impl Api {
     async fn start(enabled: bool) -> Self {
+        Self::start_in("demo", enabled).await
+    }
+
+    async fn start_in(mode: &str, enabled: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let project = dir.path().join("project");
         std::fs::create_dir_all(&project).unwrap();
@@ -28,7 +32,7 @@ impl Api {
             .status()
             .unwrap();
         let mut state =
-            Arc::try_unwrap(test_state("demo", None)).unwrap_or_else(|_| panic!("unique"));
+            Arc::try_unwrap(test_state(mode, None)).unwrap_or_else(|_| panic!("unique"));
         state.config.project = project.clone();
         state.project_dir = std::sync::RwLock::new(project.clone());
         if enabled {
@@ -79,9 +83,20 @@ async fn bots_answer_404_when_the_flag_is_off() {
     let (status, body) = api.get("/api/bots/status").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["enabled"], false);
+    assert_eq!(body["reason"], "no_project");
     let (status, body) = api.get("/api/bots").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["code"], "bots_off");
+    api.server.abort();
+}
+
+#[tokio::test]
+async fn bots_turned_off_in_a_live_session_say_so_and_not_no_project() {
+    let api = Api::start_in("live", false).await;
+    let (status, body) = api.get("/api/bots/status").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["enabled"], false);
+    assert_eq!(body["reason"], "turned_off");
     api.server.abort();
 }
 

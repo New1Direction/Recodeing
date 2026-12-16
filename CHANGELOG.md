@@ -2,6 +2,15 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [Unreleased]
+
+### Changed
+- **Mac app asks for a project instead of opening the demo.** With no project chosen but a model already set up (a provider in `launch.conf`, a saved Models-panel default, a stored key, or a Claude or ChatGPT plan connection), the app opens a folder picker at launch; Cancel opens the offline demo as before.
+- **Bots is easy to find.** The Bots button moved out of the collapsed Tools group into the main sidebar list. With no project (the demo), it shows greyed out and its view offers **Open a project…** (a `recode dashboard --project` hint in a browser); it is hidden only when bots are turned off. `/api/bots/status` now says why bots are off: `reason` is `no_project` or `turned_off`.
+
+### Fixed
+- **Choosing a project no longer overrides the saved model.** The Mac app wrote `provider=anthropic` and `model=claude-sonnet-5-5` into `launch.conf` whenever a project was opened without a model, which beat the default saved from the Models panel (for example a Claude plan with Opus). It now writes only `project=`.
+
 ## [1.6.3] - 2026-12-15
 
 ### Added

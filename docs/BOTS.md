@@ -9,6 +9,11 @@ Bots are on by default in live dashboard sessions (and off in `--demo` / `--mock
 `RECODE_BOTS=0` (or `bots=off` in `launch.conf`) to disable them; when off, no bot table is
 opened, no route answers, and the sidebar button stays hidden.
 
+With no project (the demo or a mock run), the **Bots** button still shows, greyed out, so you can
+find it. Its view says Bots need a project; in the Mac app it has an **Open a project…** button,
+and in a browser it shows the `recode dashboard --project` command. `/api/bots/status` tells the
+two cases apart with `reason`: `no_project` or `turned_off`.
+
 ## Using a bot
 
 1. Open the **Recodeing** Mac app (on a project) or run `recode dashboard --project PATH`
