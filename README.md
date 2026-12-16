@@ -112,8 +112,15 @@ The Mac app is built with `scripts/build-macos-app.sh`; see [the Mac app](docs/D
 ## Quickstart
 
 ```sh
-recode setup     # save an API key, or find Ollama and LM Studio and the models they have
-recode           # the terminal UI, in your project folder
+recode           # in your project folder
+```
+
+The first run looks for a Claude, ChatGPT or Gemini plan you are already signed in to on this
+computer, connects it, and keeps it as your default: no API key and no flags. With none found, it
+asks one question: which plan to sign in to, or an API key. `recode setup` asks it again whenever
+you want to change.
+
+```sh
 recode open      # the desktop app
 recode --doctor  # check versions, credentials, plans and the sandbox
 ```
@@ -130,7 +137,7 @@ With the Ollama app, set its context length to 32k in its settings instead of ru
 
 Want to look around with no API key first? Run `recode desktop --demo` (or `recode dashboard --demo`), or try the zero-install [Browser OS](https://new1direction.github.io/Recodeing/app/). See [Try it in five minutes](docs/TRY_IT.md).
 
-The Mac app opens the same demo until you pick a project with **File › Open Project…** (`⌘O`), drag a folder onto its Dock icon, or run `recode open --project /path/to/repo` ([how](docs/DASHBOARD.md#the-mac-app)).
+The Mac app does the same on its first launch: it connects a plan you are signed in to and asks for a project folder. With no plan found, it opens the demo until you pick a project with **File › Open Project…** (`⌘O`), drag a folder onto its Dock icon, or run `recode open --project /path/to/repo` ([how](docs/DASHBOARD.md#the-mac-app)).
 
 <details>
 <summary><strong>Power-user CLI recipes</strong></summary>

@@ -94,8 +94,10 @@ or models inside the dashboard saves automatically across restarts: use the topb
 popover (which includes **Choose folder…** ⌘O inside the Mac app and flags missing recent
 folders) or **File › Open Project…** / **Open Recent**. Until a project is chosen, the app asks for
 one at launch when a model is already set up (a provider in `launch.conf`, a default saved from
-the Models panel, a stored key, or a Claude or ChatGPT plan connection), and opens the offline
-demo otherwise or when you press Cancel. Choosing a project writes only `project=`: an empty
+the Models panel, a stored key, or a Claude or ChatGPT plan connection). When none is, it first
+runs `recode setup --auto`, which connects a Claude, ChatGPT or Gemini plan this Mac is already
+signed in to and makes the first one the default (it waits at most 30 seconds); then it asks for
+a project. It opens the offline demo when no plan is found or when you press Cancel. Choosing a project writes only `project=`: an empty
 `provider=` and `model=` leave the choice to your saved Models-panel default. [Bots](BOTS.md) are on by default for live projects;
 set `bots=off` to keep them off (`bots=on` keeps them on), and any other value is noted in the log
 and changes nothing. `ui_dir=` turns on [live UI](#change-the-page-while-you-use-it-live-ui), and

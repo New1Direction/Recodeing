@@ -4,7 +4,16 @@ All notable changes to **Recodeing** are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Sign in once, or not at all.** The first run with nothing chosen looks for a Claude, ChatGPT or Gemini plan already signed in on this computer (Claude Code's `claude`, a ChatGPT sign-in Recodeing stored, the Gemini CLI's `gemini`), connects every one it finds, keeps the first as the default and says which in one line. With none found it asks one question; with no terminal it fails with `recode setup` as the fix. Looking sends no model request. A ChatGPT sign-in that belongs to another program, such as Codex, is not borrowed.
+- **`recode setup` is that one question.** One line per plan (signed in, or what is missing), then API key; Enter picks the first plan that is ready. The ChatGPT choice signs in from the terminal through the browser, with the same loopback callback as the dashboard. The old provider table moved to `recode setup --check`. `recode setup --auto` connects without asking, for scripts and the Mac app.
+- **The Mac app connects a signed-in plan on its first launch** (`recode setup --auto`, at most 30 seconds), then asks for a project folder instead of opening the demo.
+
 ### Changed
+- **Every front end uses the saved default.** The terminal UI, `-x` runs and editor (ACP) sessions now use `ui.default_provider` / `ui.default_model` when `--provider` is not given, as the dashboard already did. Without a saved default, an Anthropic key in the environment or lockbox still selects Anthropic as before.
+- **The Claude plan defaults to `opus`** instead of requiring `--model`.
+- **A run with default permissions prints no permission line.** The line appears only when a mode was chosen (by flag or settings). The notice for a run that cannot ask is one sentence.
+- **The installer ends with one step:** "Run `recode` in a project folder".
 - **Mac app asks for a project instead of opening the demo.** With no project chosen but a model already set up (a provider in `launch.conf`, a saved Models-panel default, a stored key, or a Claude or ChatGPT plan connection), the app opens a folder picker at launch; Cancel opens the offline demo as before.
 - **Bots is easy to find.** The Bots button moved out of the collapsed Tools group into the main sidebar list. With no project (the demo), it shows greyed out and its view offers **Open a project…** (a `recode dashboard --project` hint in a browser); it is hidden only when bots are turned off. `/api/bots/status` now says why bots are off: `reason` is `no_project` or `turned_off`.
 

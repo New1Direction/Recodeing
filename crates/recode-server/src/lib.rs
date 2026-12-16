@@ -13,6 +13,7 @@ mod bots_cloud_api;
 mod bots_config_api;
 mod changes_api;
 mod chatgpt_api;
+pub use chatgpt_api::{TerminalSignIn, sign_in_from_terminal};
 mod claude_agent_api;
 mod cli_api;
 pub mod cloud_auth;

@@ -50,6 +50,7 @@ mod press;
 mod project_files;
 mod proof_cli;
 mod setup_cli;
+mod sign_in;
 mod skill_inventory;
 mod skill_review;
 mod team_cli;
@@ -187,9 +188,9 @@ struct Args {
     /// Model ID. Can also be set with RECODE_MODEL.
     #[arg(long, env = "RECODE_MODEL")]
     model: Option<String>,
-    /// AI provider, selected explicitly.
-    #[arg(long, value_enum, default_value = "anthropic")]
-    provider: ProviderArg,
+    /// AI provider. Without it, the default chosen in `recode setup` (or found on the first run).
+    #[arg(long, value_enum)]
+    provider: Option<ProviderArg>,
     /// Cross-provider SOTA model pairing (`opus+neon` or `neon+opus`): sets lead, helper, escalation, `--verify-before-done`, and `--second-ear`.
     #[arg(long, value_enum, conflicts_with = "mock")]
     pair: Option<PairPresetArg>,
@@ -534,11 +535,15 @@ enum Command {
         #[command(subcommand)]
         action: skill_review::Action,
     },
-    /// Check configured providers, local models, or save API keys to the 0600 lockbox.
+    /// Sign in: use a Claude, ChatGPT or Gemini plan you are signed in to, or save an API key.
     Setup {
-        /// Probe credentials and local model endpoints without interactive prompts.
-        #[arg(long)]
+        /// List providers, keys and local model servers without asking anything.
+        #[arg(long, conflicts_with = "auto")]
         check: bool,
+        /// Connect the plans already signed in on this computer without asking anything; when no
+        /// default is saved, the first one found becomes it. Exits 1 when none is found.
+        #[arg(long)]
+        auto: bool,
     },
     /// Update the `recode` CLI and (on macOS) Recodeing.app using the official SHA-256 verified installer.
     Update {
@@ -745,9 +750,7 @@ fn resolve_model(model: Option<String>, provider: ProviderArg, mock: bool) -> Re
                 "mock".into()
             }
             ProviderArg::GeminiAgent => "gemini-4-neon".into(),
-            ProviderArg::ClaudeAgent => bail!(
-                "pass --model (for example `opus`, `sonnet`, or `haiku`) or set RECODE_MODEL when using --provider claude-agent"
-            ),
+            ProviderArg::ClaudeAgent => "opus".into(),
             ProviderArg::Chatgpt => bail!(
                 "pass --model with a model from your ChatGPT plan; the dashboard's Models panel lists them"
             ),
@@ -802,6 +805,59 @@ fn resolve_dashboard_provider_and_model(
     };
 
     Ok((resolved_provider, Some(chosen_model)))
+}
+
+/// A saved model name that is safe to pass on: not empty, not flag-like, no control characters.
+fn clean_saved_model(model: Option<&str>) -> Option<String> {
+    model
+        .map(str::trim)
+        .filter(|m| !m.is_empty() && !m.starts_with('-') && !m.chars().any(char::is_control))
+        .map(str::to_string)
+}
+
+/// The provider and model saved as the default in the user's own settings. A project's settings
+/// never choose them.
+fn saved_default() -> (Option<ProviderArg>, Option<String>) {
+    let ui = Dirs::from_env()
+        .ok()
+        .and_then(|dirs| settings::load(&dirs, None, None).ok())
+        .map(|loaded| loaded.merged_untrusted().ui.clone());
+    let provider = ui
+        .as_ref()
+        .and_then(|ui| ui.default_provider.as_deref())
+        .and_then(parse_provider_arg);
+    let model = clean_saved_model(ui.as_ref().and_then(|ui| ui.default_model.as_deref()));
+    (provider, model)
+}
+
+fn anthropic_key_is_set() -> bool {
+    resolve_credential("ANTHROPIC_API_KEY").is_some()
+        || resolve_credential("ANTHROPIC_AUTH_TOKEN").is_some()
+}
+
+/// The provider and model for a run in the terminal: the one named; else the saved default (its
+/// model unless another was named); else Anthropic when its key is set; else, on a first run, the
+/// first plan found signed in on this computer, which becomes the saved default.
+async fn resolve_run_provider_and_model(
+    cli_provider: Option<ProviderArg>,
+    cli_model: Option<String>,
+    cwd: &Path,
+    can_prompt: bool,
+) -> Result<(ProviderArg, Option<String>)> {
+    if let Some(provider) = cli_provider {
+        return Ok((provider, cli_model));
+    }
+    let (saved_provider, saved_model) = saved_default();
+    if let Some(provider) = saved_provider {
+        return Ok((provider, cli_model.or(saved_model)));
+    }
+    if anthropic_key_is_set() {
+        return Ok((ProviderArg::Anthropic, cli_model));
+    }
+    let dirs = Dirs::from_env().context("cannot find the user directories")?;
+    let (provider, model) =
+        sign_in::first_run(&dirs, cwd, &sign_in::Tools::default(), can_prompt).await?;
+    Ok((provider, Some(cli_model.unwrap_or(model))))
 }
 
 fn make_provider(provider: ProviderArg, mock: Option<&Path>) -> Result<Arc<dyn Provider>> {
@@ -1017,6 +1073,22 @@ async fn run_cli() -> Result<()> {
                 } else {
                     None
                 };
+                // A first start with nothing chosen connects the plans already signed in on this
+                // computer and keeps the first as the default. Finding none changes nothing: the
+                // Models panel still offers every way to connect.
+                if !demo
+                    && mock.is_none()
+                    && provider.is_none()
+                    && pair.is_none()
+                    && saved_default().0.is_none()
+                    && !anthropic_key_is_set()
+                    && let Ok(dirs) = Dirs::from_env()
+                    && let Ok(cwd) = std::env::current_dir()
+                    && let Err(error) =
+                        sign_in::first_run(&dirs, &cwd, &sign_in::Tools::default(), false).await
+                {
+                    eprintln!("[{}]", terminal_safe(&error.to_string()));
+                }
                 // Load only user-level settings here so an untrusted project `.recode/settings.json`
                 // can never pick the live provider or model.
                 let user_settings_ui = if !demo && mock.is_none() {
@@ -1336,7 +1408,7 @@ async fn run_cli() -> Result<()> {
             Command::Patch { action } => patch_review::run(action),
             Command::Press { action } => press::run(action).await,
             Command::Skills { action } => skill_review::run(action).await,
-            Command::Setup { check } => run_setup(check).await,
+            Command::Setup { check, auto } => run_setup(check, auto).await,
             Command::Update {
                 version,
                 check,
@@ -1917,8 +1989,23 @@ async fn run_cli() -> Result<()> {
                 Some(partner),
                 Some(pair.slug()),
             )
+        } else if args.mock.is_some() {
+            (
+                args.provider.unwrap_or(ProviderArg::Anthropic),
+                args.model.clone(),
+                None,
+                None,
+            )
         } else {
-            (args.provider, args.model.clone(), None, None)
+            let can_prompt = io::stdin().is_terminal()
+                && io::stdout().is_terminal()
+                && !args.stream_json
+                && !args.stream_input
+                && !args.live_input;
+            let (provider, model) =
+                resolve_run_provider_and_model(args.provider, args.model.clone(), &cwd, can_prompt)
+                    .await?;
+            (provider, model, None, None)
         };
     let provider =
         make_provider_with_settings(effective_provider_arg, args.mock.as_deref(), settings)?;
@@ -3027,7 +3114,9 @@ async fn run_cli() -> Result<()> {
     let can_ask = args.prompt.is_none() && io::stdin().is_terminal();
     // A live JSON session asks through its own questions.
     let run_can_ask = can_ask || args.live_input;
-    if !use_tui {
+    let chosen_modes =
+        !perms.all_default() || args.full_auto || args.no_push || args.ultraspeed || args.unplugged;
+    if !use_tui && chosen_modes {
         eprintln!(
             "Recodeing: {}{}{}{}{}.",
             perms.summary(),
@@ -3617,6 +3706,16 @@ fn add_context(prompt: &str, context: Option<PromptContext>) -> Result<String> {
 }
 
 fn print_local_readiness(args: &Args) {
+    let (saved_provider, saved_model) = saved_default();
+    let provider = args
+        .provider
+        .or(saved_provider)
+        .unwrap_or(ProviderArg::Anthropic);
+    let model = args.model.clone().or(if args.provider.is_none() {
+        saved_model
+    } else {
+        None
+    });
     let exe = std::env::current_exe().ok();
     let mac_app = if cfg!(target_os = "macos") {
         let home = std::env::var_os("HOME").map(PathBuf::from);
@@ -3646,7 +3745,7 @@ fn print_local_readiness(args: &Args) {
             );
         }
     } else {
-        match args.provider {
+        match provider {
             ProviderArg::Anthropic => {
                 println!("Provider: Anthropic");
                 if env_has_value("ANTHROPIC_API_KEY") || env_has_value("ANTHROPIC_AUTH_TOKEN") {
@@ -3756,12 +3855,12 @@ fn print_local_readiness(args: &Args) {
             }
         }
     }
-    match args.model.as_deref() {
+    match model.as_deref() {
         Some(model) if model.trim().is_empty() => {
             println!("Model: empty; set --model or RECODE_MODEL.")
         }
         Some(_) => println!("Model: configured; availability was not verified."),
-        None => match args.provider {
+        None => match provider {
             ProviderArg::Anthropic => println!(
                 "Model: repository default claude-sonnet-5-5; availability was not verified."
             ),
@@ -3779,10 +3878,10 @@ fn print_local_readiness(args: &Args) {
             ProviderArg::Deepseek => println!(
                 "Model: repository default deepseek-flash (DeepSeek-V4.1-Flash-1214); availability was not verified."
             ),
-            ProviderArg::Local
-            | ProviderArg::Openrouter
-            | ProviderArg::Chatgpt
-            | ProviderArg::ClaudeAgent => {
+            ProviderArg::ClaudeAgent => {
+                println!("Model: plan default opus; availability was not verified.")
+            }
+            ProviderArg::Local | ProviderArg::Openrouter | ProviderArg::Chatgpt => {
                 println!("Model: missing; pass --model or set RECODE_MODEL.")
             }
         },
@@ -4003,7 +4102,22 @@ fn format_setup_report(
     lines.join("\n")
 }
 
-async fn run_setup(check: bool) -> Result<()> {
+async fn run_setup(check: bool, auto: bool) -> Result<()> {
+    if auto {
+        let dirs = Dirs::from_env().context("cannot find the user directories")?;
+        let cwd = std::env::current_dir().context("cannot read the current folder")?;
+        if !sign_in::auto(&dirs, &cwd, &sign_in::Tools::default()).await? {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    if !check
+        && io::stdin().is_terminal()
+        && let Ok(dirs) = Dirs::from_env()
+    {
+        let cwd = std::env::current_dir().context("cannot read the current folder")?;
+        return sign_in::setup(&dirs, &cwd, &sign_in::Tools::default()).await;
+    }
     let dirs = Dirs::from_env().ok();
     let (ollama, lmstudio) = tokio::join!(
         probe_loopback_models("127.0.0.1:11434", "/api/tags", "models", "name"),
@@ -4014,15 +4128,7 @@ async fn run_setup(check: bool) -> Result<()> {
         format_setup_report(dirs.as_ref(), ollama.as_deref(), lmstudio.as_deref())
     );
 
-    if check || !io::stdin().is_terminal() {
-        return Ok(());
-    }
-
-    let Some(dirs) = dirs else {
-        println!("\nCould not resolve user config directory; set environment variables directly.");
-        return Ok(());
-    };
-    setup_cli::run_interactive_key_setup(&dirs).await
+    Ok(())
 }
 
 const INSTALLER_URL: &str =
@@ -5322,12 +5428,15 @@ mod choice_tests {
             .expect("recode setup --check should parse cleanly");
         assert!(matches!(
             setup.command,
-            Some(Command::Setup { check: true })
+            Some(Command::Setup {
+                check: true,
+                auto: false
+            })
         ));
 
         let gemini = Args::try_parse_from(["recode", "--provider", "gemini", "--doctor"])
             .expect("recode --provider gemini --doctor should parse cleanly");
-        assert!(matches!(gemini.provider, ProviderArg::Gemini));
+        assert!(matches!(gemini.provider, Some(ProviderArg::Gemini)));
         assert!(matches!(
             parse_provider_arg("google"),
             Some(ProviderArg::Gemini)

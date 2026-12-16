@@ -7,6 +7,9 @@
 //! | `GET /api/providers/chatgpt/status` | `idle`, `waiting`, `connected` or `failed` |
 //! | `POST /api/providers/chatgpt/cancel` | Stops a waiting sign-in |
 //!
+//! [`sign_in_from_terminal`] is the same sign-in for `recode setup`: it opens the same listener,
+//! answers the browser with the same pages, and saves to the same file.
+//!
 //! The listener is a second socket on `127.0.0.1`, open only while a sign-in is waiting. It
 //! answers `GET /auth/callback` and nothing else. A request whose `state` is not the one this
 //! sign-in made is refused and changes nothing, so another page on the machine can neither
@@ -16,7 +19,8 @@
 //!
 //! - One sign-in at a time. Starting a second one cancels the first.
 //! - The first sign-in needs port 1455 free; when it is not, `start` answers `409 port_busy`.
-//! - The browser must be on this machine. There is no device-code flow.
+//! - The browser must be on this machine. There is no device-code flow. This holds for the
+//!   terminal sign-in too.
 //! - The model list is read once per sign-in and kept in memory. A failed read is not tried
 //!   again for thirty seconds.
 //! - The user's own settings file is read once, at the first use, for a
@@ -279,6 +283,93 @@ async fn handle_callback(socket: &mut TcpStream, attempt: &Attempt, auth: &ChatG
             Outcome::Finished(Err(message))
         }
     }
+}
+
+/// What a sign-in from a terminal ended with: the account's email when OpenAI named one, and
+/// the plan's models in the server's order (empty when the list could not be read).
+#[derive(Debug)]
+pub struct TerminalSignIn {
+    pub account: Option<String>,
+    pub models: Vec<String>,
+}
+
+/// "Continue with ChatGPT" from a terminal (`recode setup`), through the same loopback callback
+/// as the dashboard. `show` gets the address to open in the browser. Waits up to ten minutes.
+/// The sign-in is saved to `store`, the file the ChatGPT connection reads.
+pub async fn sign_in_from_terminal(
+    store: std::path::PathBuf,
+    api_base_url: Option<&str>,
+    show: impl FnOnce(&str),
+) -> Result<TerminalSignIn, String> {
+    let endpoints = match api_base_url {
+        Some(url) => Endpoints::openai()
+            .with_api_base_url(url)
+            .map_err(|error| plain_message(&error))?,
+        None => Endpoints::openai(),
+    };
+    terminal_sign_in(endpoints, CALLBACK_PORT, SIGN_IN_TIMEOUT, store, show).await
+}
+
+async fn terminal_sign_in(
+    endpoints: Endpoints,
+    port: u16,
+    timeout: Duration,
+    store: std::path::PathBuf,
+    show: impl FnOnce(&str),
+) -> Result<TerminalSignIn, String> {
+    let auth = ChatGptAuth::new(endpoints, store, &HttpOptions::default())
+        .map_err(|error| plain_message(&error))?;
+    let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
+        Ok(listener) => listener,
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+            return Err(format!(
+                "Port {port} on this computer is in use, and the ChatGPT sign-in needs it. Close the program that is using it, then try again."
+            ));
+        }
+        Err(_) => {
+            return Err(
+                "Could not open the local address that the ChatGPT sign-in comes back to.".into(),
+            );
+        }
+    };
+    let address = listener.local_addr().map_err(|_| {
+        "Could not read the local address that the ChatGPT sign-in comes back to.".to_string()
+    })?;
+    // 127.0.0.1, never `localhost`: OpenAI accepts only the literal address.
+    let redirect_uri = format!("http://127.0.0.1:{}{CALLBACK_PATH}", address.port());
+    let (attempt, authorize_url) = auth
+        .begin_sign_in(&redirect_uri)
+        .await
+        .map_err(|error| plain_message(&error))?;
+    show(&authorize_url);
+    let deadline = tokio::time::sleep(timeout);
+    tokio::pin!(deadline);
+    loop {
+        tokio::select! {
+            () = &mut deadline => {
+                return Err("The sign-in timed out after ten minutes. Run `recode setup` to try again.".into());
+            }
+            accepted = listener.accept() => {
+                let Ok((mut socket, peer)) = accepted else { continue };
+                if !peer.ip().is_loopback() {
+                    continue;
+                }
+                if let Outcome::Finished(result) = handle_callback(&mut socket, &attempt, &auth).await {
+                    result?;
+                    break;
+                }
+            }
+        }
+    }
+    drop(listener);
+    let account = auth.account().ok().flatten();
+    let models = tokio::time::timeout(COMPLETE_TIMEOUT, auth.models())
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .map(|models| models.into_iter().map(|model| model.slug).collect())
+        .unwrap_or_default();
+    Ok(TerminalSignIn { account, models })
 }
 
 impl ChatGptManager {
@@ -784,6 +875,62 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         false
+    }
+
+    #[tokio::test]
+    async fn terminal_sign_in_saves_the_account_and_reads_the_plan_models() {
+        let fake = FakeOpenAi::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("chatgpt-auth.json");
+        let shown = Arc::new(Mutex::new(None::<String>));
+        let seen = shown.clone();
+        let signed = terminal_sign_in(
+            fake.endpoints(),
+            0,
+            SIGN_IN_TIMEOUT,
+            store.clone(),
+            move |url| {
+                *seen.lock().unwrap() = Some(url.to_string());
+                let url = url.to_string();
+                tokio::spawn(async move {
+                    let callback = follow_authorize(&url).await;
+                    reqwest::Client::builder()
+                        .no_proxy()
+                        .build()
+                        .unwrap()
+                        .get(&callback)
+                        .send()
+                        .await
+                        .unwrap();
+                });
+            },
+        )
+        .await
+        .expect("the sign-in finishes");
+        let url = shown.lock().unwrap().clone().unwrap();
+        assert!(url.starts_with(&format!("{}/api/accounts/authorize?", fake.base_url())));
+        assert!(store.is_file());
+        assert!(!signed.models.is_empty(), "{signed:?}");
+        assert!(port_is_closed(callback_port(&url)).await);
+    }
+
+    #[tokio::test]
+    async fn terminal_sign_in_names_a_busy_port() {
+        let fake = FakeOpenAi::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let held = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = held.local_addr().unwrap().port();
+        let error = terminal_sign_in(
+            fake.endpoints(),
+            port,
+            SIGN_IN_TIMEOUT,
+            dir.path().join("a.json"),
+            |_| panic!("no address is shown when the port is busy"),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.contains(&format!("Port {port}")), "{error}");
+        assert!(!dir.path().join("a.json").exists());
     }
 
     #[tokio::test]

@@ -112,10 +112,8 @@ fn a_one_shot_run_with_no_choice_refuses_changes_and_ends_with_a_coded_error() {
     assert!(!fx.changed("hi.txt"), "the command must not run");
     // The model was told and the turn finished; nothing waited for an answer.
     assert!(text(&output.stdout).contains("Finished."), "{stderr}");
-    assert!(
-        stderr.contains("permission mode: ask (default); command booth: required (default)"),
-        "{stderr}"
-    );
+    // Nothing was chosen, so no permission line is printed; the one notice says what matters.
+    assert!(!stderr.contains("permission mode:"), "{stderr}");
     assert!(stderr.contains("this run cannot ask"), "{stderr}");
     assert_names_the_gate_flags(&stderr);
     assert!(stderr.contains("2 actions needed approval"), "{stderr}");
@@ -229,10 +227,8 @@ fn a_cloned_projects_settings_cannot_turn_the_default_off() {
     assert!(!fx.changed("marker"));
     assert!(!fx.changed("hi.txt"));
     assert!(stderr.contains("gate.mode, booth.mode"), "{stderr}");
-    assert!(
-        stderr.contains("permission mode: ask (default)"),
-        "{stderr}"
-    );
+    // The notice only shows when the gate is still the default.
+    assert!(stderr.contains("this run cannot ask"), "{stderr}");
 }
 
 #[test]

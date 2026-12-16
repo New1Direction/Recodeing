@@ -40,15 +40,30 @@ Security, and click **Open Anyway**.
 
 ## 3. Connect a model
 
-```sh
-recode setup
+Usually there is nothing to do. The first time you run `recode`, it looks for a plan you are
+already signed in to on this computer: a Claude plan through Claude Code (`claude`), a ChatGPT
+plan Recodeing was signed in to before, or a Gemini plan through the Gemini CLI (`gemini`). It
+connects each one it finds, keeps the first as your default, and says which. With none found, it
+asks one question:
+
+```text
+Sign in to Recodeing:
+  1) Claude plan   Claude Code is not signed in: run `claude` and log in
+  2) ChatGPT plan  sign in with your browser
+  3) Gemini plan   the Gemini CLI is not installed
+  4) API key       paste a key from Anthropic, OpenAI, Google, DeepSeek or OpenRouter
+Choose 1-4 (Enter to stop):
 ```
 
-It looks for a local model server (Ollama on port 11434, LM Studio on 1234), then offers to save
-one API key (Anthropic, OpenAI, Gemini or OpenRouter) to a file only you can read. The key does
-not show as you paste it; afterwards setup says how many characters it saved. You can set the
-usual environment variable instead (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` or
-`OPENROUTER_API_KEY`). `recode setup --check` shows what it found without asking anything.
+`recode setup` asks the same question whenever you want to change. The ChatGPT choice opens your
+browser once. An API key does not show as you paste it and goes to a file only you can read; you
+can set the usual environment variable instead (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+`GEMINI_API_KEY` or `OPENROUTER_API_KEY`). `recode setup --check` lists providers, keys and local
+model servers (Ollama on port 11434, LM Studio on 1234) without asking anything.
+
+A ChatGPT sign-in that belongs to another program, such as Codex, is not borrowed: when one of the
+two renewed it, the other would be signed out. A Claude or Gemini plan is used through its own
+command-line tool; Recodeing runs the tool and never reads its credentials.
 
 | You have | Start with |
 | --- | --- |
@@ -57,9 +72,9 @@ usual environment variable instead (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMI
 | A Gemini key | `recode --provider gemini` (the model defaults to `gemini-4-hydrogen`) |
 | An OpenRouter key | `recode --provider openrouter --model PROVIDER/MODEL` |
 | A local server | `recode --provider local --model MODEL_ID` ([below](#a-local-model)) |
-| A Claude plan | `recode --provider claude-agent --model sonnet` ([setup](CLAUDE_AGENT.md)) |
+| A Claude plan | `recode` finds it; `--provider claude-agent` picks it by hand (model `opus` unless you name one) ([setup](CLAUDE_AGENT.md)) |
 | A Google / Gemini plan | `recode --provider gemini-agent` ([setup](GEMINI_AGENT.md)) |
-| A ChatGPT plan | Sign in from the dashboard's Models panel ([setup](CHATGPT_PLAN.md)) |
+| A ChatGPT plan | `recode setup`, then choose it, or the dashboard's Models panel ([setup](CHATGPT_PLAN.md)) |
 
 The local provider uses `http://localhost:11434/v1` unless you set `RECODE_LOCAL_CHAT_URL` to
 another port on this machine. Model calls are billed by your provider, or count against your plan.

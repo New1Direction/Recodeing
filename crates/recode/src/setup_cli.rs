@@ -1,6 +1,6 @@
-//! Interactive `recode setup` lockbox key wizard.
+//! The API-key choice of `recode setup`: save one key to the lockbox.
 
-use crate::hidden_input;
+use crate::{ProviderArg, hidden_input};
 use anyhow::Result;
 use recode_core::paths::Dirs;
 use std::io::{self, BufRead, Write};
@@ -31,7 +31,9 @@ pub async fn prompt_and_store_secret(dirs: &Dirs, key_name: &str) -> Result<bool
     Ok(true)
 }
 
-pub async fn run_interactive_key_setup(dirs: &Dirs) -> Result<()> {
+/// Ask for one key and save it. Returns the connection that key is for, when one was saved and it
+/// is a single connection (the dual-model choice prints its own next step and returns `None`).
+pub async fn run_interactive_key_setup(dirs: &Dirs) -> Result<Option<ProviderArg>> {
     println!();
     println!(
         "Save API key(s) to your 0600 lockbox ({}):",
@@ -43,9 +45,6 @@ pub async fn run_interactive_key_setup(dirs: &Dirs) -> Result<()> {
     println!("  4) DeepSeek (DEEPSEEK_API_KEY — V4.1 Flash 1214)");
     println!("  5) OpenRouter (OPENROUTER_API_KEY)");
     println!("  6) SOTA Dual-Model Setup: Claude + Google Gemini (Opus 5.5 + Gemini 4 Neon)");
-    println!(
-        "  (Subscriptions: connect Claude plan (`claude auth login`), Gemini plan (`gemini`), or ChatGPT plan in `recode open` -> Models)"
-    );
     print!("Select 1-6 to save keys (or press Enter to finish): ");
     io::stdout().flush()?;
 
@@ -59,30 +58,22 @@ pub async fn run_interactive_key_setup(dirs: &Dirs) -> Result<()> {
                 "Next: run `recode --pair opus+neon` (terminal) or `recode open --pair opus+neon` (desktop app)."
             );
         }
-        return Ok(());
+        return Ok(None);
     }
-    let key_name = match choice.trim() {
-        "1" => "ANTHROPIC_API_KEY",
-        "2" => "OPENAI_API_KEY",
-        "3" => "GEMINI_API_KEY",
-        "4" => "DEEPSEEK_API_KEY",
-        "5" => "OPENROUTER_API_KEY",
-        _ => return Ok(()),
+    let (key_name, provider) = match choice.trim() {
+        "1" => ("ANTHROPIC_API_KEY", ProviderArg::Anthropic),
+        "2" => ("OPENAI_API_KEY", ProviderArg::Openai),
+        "3" => ("GEMINI_API_KEY", ProviderArg::Gemini),
+        "4" => ("DEEPSEEK_API_KEY", ProviderArg::Deepseek),
+        "5" => ("OPENROUTER_API_KEY", ProviderArg::Openrouter),
+        _ => return Ok(None),
     };
 
     if !prompt_and_store_secret(dirs, key_name).await? {
-        return Ok(());
+        return Ok(None);
     }
-    let next_hint = match key_name {
-        "ANTHROPIC_API_KEY" => "Next: run `recode` (terminal) or `recode open` (desktop app).",
-        "OPENAI_API_KEY" => "Next: run `recode --provider openai` in your project.",
-        "GEMINI_API_KEY" => "Next: run `recode --provider gemini` in your project.",
-        "DEEPSEEK_API_KEY" => {
-            "Next: run `recode --provider deepseek` in your project (`deepseek-flash` = V4.1 Flash 1214)."
-        }
-        "OPENROUTER_API_KEY" => "Next: run `recode --provider openrouter --model <model-id>`.",
-        _ => "Next: run `recode` in your project.",
-    };
-    println!("{next_hint}");
-    Ok(())
+    if provider == ProviderArg::Openrouter {
+        println!("Next: run `recode --provider openrouter --model <model-id>`.");
+    }
+    Ok(Some(provider))
 }

@@ -268,12 +268,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         buildWindow()
         openLog()
         NSApp.activate(ignoringOtherApps: true)
-        if RecodeingCloud.loadURL() == nil, Launch.read().arguments.contains("--demo"),
-            Launch.hasConnectedModel()
-        {
-            askForFirstProject()
-        } else {
+        guard RecodeingCloud.loadURL() == nil, Launch.read().arguments.contains("--demo") else {
             startServer()
+            return
+        }
+        if Launch.hasConnectedModel() {
+            askForFirstProject()
+            return
+        }
+        connectSignedInPlans { [weak self] connected in
+            guard let self else { return }
+            if connected { self.askForFirstProject() } else { self.startServer() }
+        }
+    }
+
+    /// First launch with no model: connect the Claude, ChatGPT or Gemini plan this Mac is already
+    /// signed in to (`recode setup --auto`), so there is nothing to set up by hand. Finding none
+    /// opens the demo, as before. Waits at most 30 seconds.
+    private func connectSignedInPlans(_ done: @escaping (Bool) -> Void) {
+        guard let binary = bundledRecode() else {
+            done(false)
+            return
+        }
+        status.stringValue = "Looking for a Claude, ChatGPT or Gemini plan you are signed in to…"
+        let process = Process()
+        process.executableURL = binary
+        process.arguments = ["setup", "--auto"]
+        process.environment = recodeEnvironment(Launch.read())
+        process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+        process.standardInput = FileHandle.nullDevice
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = output
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var connected = false
+            do {
+                try process.run()
+                let deadline = Date().addingTimeInterval(30)
+                while process.isRunning && Date() < deadline {
+                    Thread.sleep(forTimeInterval: 0.1)
+                }
+                if process.isRunning { process.terminate() }
+                process.waitUntilExit()
+                let text = String(
+                    data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+                connected = process.terminationStatus == 0
+                DispatchQueue.main.async { self?.writeLog(text) }
+            } catch {
+                connected = false
+            }
+            DispatchQueue.main.async {
+                self?.status.stringValue = ""
+                done(connected && Launch.hasConnectedModel())
+            }
         }
     }
 

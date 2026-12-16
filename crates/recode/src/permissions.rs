@@ -277,6 +277,14 @@ impl Permissions {
         )
     }
 
+    /// Whether nothing about permissions was chosen: the gate, the booth and the network are all
+    /// the defaults. Such a run prints no permission line.
+    pub(crate) fn all_default(&self) -> bool {
+        self.gate_from == Source::Default
+            && self.booth_from == Source::Default
+            && self.network_from == Source::Default
+    }
+
     /// Whether the run asks before changes only because nobody chose otherwise.
     fn asks_by_default(&self) -> bool {
         self.gate_from == Source::Default && matches!(self.gate, GateArg::Ask)
@@ -292,9 +300,8 @@ impl Permissions {
     pub(crate) fn cannot_ask_notice(&self, can_ask: bool) -> Option<String> {
         (self.asks_by_default() && !can_ask).then(|| {
             format!(
-                "permission mode is ask, the default, and this run cannot ask: changes and \
-                 commands that need approval will be refused. To let it act, pass {GATE_FLAGS}, \
-                 or set gate.mode in your settings file."
+                "this run cannot ask you to approve changes, so they will be refused; to allow \
+                 them, pass {GATE_FLAGS}"
             )
         })
     }
