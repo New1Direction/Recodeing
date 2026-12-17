@@ -188,6 +188,81 @@ async fn ultraspeed_prefix_is_cache_stable_and_appends_directive() {
 }
 
 #[tokio::test]
+async fn every_normal_run_is_told_to_batch_and_the_advice_names_only_offered_tools() {
+    use recode_llm::{MockProvider, MockStep};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![MockStep::text("Done.")],
+    ));
+    let mut agent = Agent::new(provider.clone(), "main-model", &root, temp.path()).unwrap();
+    agent.turn("hello", |_| {}).await.unwrap();
+
+    let requests = provider.requests();
+    let advice = requests[0]
+        .system
+        .iter()
+        .find(|part| part.text.contains("costs a model turn"))
+        .expect("a normal run without --ultraspeed must still be told to batch tool calls");
+    assert!(
+        advice.cache,
+        "the advice must keep the prompt prefix cacheable"
+    );
+    let offered: Vec<&str> = requests[0].tools.iter().map(|t| t.name.as_str()).collect();
+    // The old UltraSpeed text named `search_files`, a tool that does not exist.
+    for name in [
+        "read_file",
+        "search_code",
+        "list_files",
+        "find_files",
+        "execute_command",
+    ] {
+        assert!(advice.text.contains(name), "the advice should name {name}");
+        assert!(
+            offered.contains(&name),
+            "the advice names {name}, which is not offered: {offered:?}"
+        );
+    }
+    assert!(!advice.text.contains("search_files"));
+}
+
+#[tokio::test]
+async fn a_chosen_effort_is_sent_with_every_request_and_none_leaves_the_default() {
+    use recode_llm::{MockProvider, MockStep};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let effort_sent = async |effort: Option<recode_core::Effort>| {
+        let provider = Arc::new(MockProvider::with_steps(
+            "mock",
+            vec![
+                MockStep::tool("list_files", serde_json::json!({"path": "."})),
+                MockStep::text("Done."),
+            ],
+        ));
+        let mut agent = Agent::new(provider.clone(), "main-model", &root, temp.path()).unwrap();
+        agent.set_effort(effort);
+        agent.turn("hello", |_| {}).await.unwrap();
+        provider
+            .requests()
+            .iter()
+            .map(|r| r.effort)
+            .collect::<Vec<_>>()
+    };
+
+    let high = Some(recode_core::Effort::High);
+    assert_eq!(effort_sent(high).await, vec![high, high]);
+    assert_eq!(effort_sent(None).await, vec![None, None]);
+}
+
+#[tokio::test]
 async fn chat_visuals_guidance_is_sent_only_when_the_front_end_draws_them() {
     use recode_llm::{MockProvider, MockStep};
 

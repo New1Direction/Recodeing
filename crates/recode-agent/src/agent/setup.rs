@@ -523,6 +523,12 @@ impl Agent {
         self.dedup_unchanged_reads = on;
     }
 
+    /// The effort every request of this agent's own turns asks for. `None` leaves it to the
+    /// connection's default; the person chooses it with `--effort`.
+    pub fn set_effort(&mut self, effort: Option<recode_core::Effort>) {
+        self.request_effort = effort;
+    }
+
     /// Control per-step mechanical follow-up `effort` shifts (default off to keep prompt caches warm).
     pub fn set_allow_followup_effort_shift(&mut self, on: bool) {
         self.allow_followup_effort_shift = on;

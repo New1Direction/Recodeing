@@ -8,7 +8,7 @@
 2191 crates/recode-agent/src/swarm/workers.rs
 1179 crates/recode-agent/src/unplugged.rs
 974 crates/recode-agent/tests/delegate.rs
-1248 crates/recode-agent/tests/first_agent.rs
+1196 crates/recode-agent/tests/first_agent.rs
 1787 crates/recode-agent/tests/swarm.rs
 903 crates/recode-core/src/config.rs
 1005 crates/recode-core/src/theme.rs
@@ -77,7 +77,7 @@
 1409 crates/recode-store/tests/suite/review.rs
 1184 crates/recode-tools/src/command.rs
 1186 crates/recode-tools/src/files.rs
-2824 crates/recode-tools/src/files/patch.rs
+2819 crates/recode-tools/src/files/patch.rs
 843 crates/recode-tools/src/graph.rs
 1343 crates/recode-tools/src/sandbox.rs
 1073 crates/recode-tools/src/vm.rs
@@ -89,7 +89,7 @@
 1651 crates/recode-wasm/src/lib.rs
 932 crates/recode/src/evaluation.rs
 1879 crates/recode/src/line.rs
-5363 crates/recode/src/main.rs
+5320 crates/recode/src/main.rs
 859 crates/recode/src/mcp.rs
 1099 crates/recode/tests/capabilities.rs
 4678 crates/recode/tests/cli.rs

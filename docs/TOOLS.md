@@ -23,7 +23,13 @@ Rules every tool keeps:
   it. A refused path outside the project names the scratch folder. Limits: no other tool reaches
   it, helpers and swarm roles never do, and it is removed when the connection closes.
 - An existing file is read with `read_file` before `write_file` or `patch` changes it. A refused
-  call writes nothing and names every unread file in it, so one round of reads is enough. A patch
+  call writes nothing and names every unread file in it, so one round of reads is enough. The
+  exception is a patch that writes out its edits (no `review_id`) and whose replacements each
+  match exactly once: the model wrote out the exact text it replaces, which it can only have from
+  seeing the file, often through a shell command that records no read. That file's hash is taken
+  when the call is prepared, and the patch is refused if the file changes before it is written.
+  Limits: a `replace_all` replacement still needs a read, since it can change text the model never
+  saw; so do `write_file`, deletes, and any apply by `review_id`. A patch
   preview (`dry_run: true`) writes nothing, so it needs no read, and it is not a read either. An
   apply by the `review_id` of a preview the same agent made needs no read for its replacements:
   they are the regions the preview matched, and the apply is refused if a file changed since. It
@@ -128,6 +134,11 @@ Run a shell command and return its output.
   and waits up to 250 ms more, once, for the command to exit: on macOS a command on a terminal is
   not seen to exit until its output is read. A command still running after that is timed out, so
   a command that times out while printing is stopped up to 250 ms late.
+- A command that times out, or is killed by a signal, is reported to the model as a failed
+  command and the run goes on: its whole process group was stopped, so what happened is known.
+  Whatever it changed before it stopped is not undone. Only an interrupted command, or one with
+  neither an exit code nor a signal, has an unknown outcome; that ends the run, so it is never
+  repeated on its own. Limits: a descendant that left the process group can outlive the timeout.
 - Ctrl-C in a normal agent turn requests termination of the command's process group and waits for
   cleanup. Effects already made are not undone, and descendants that leave the group can survive.
 - The process runner retains up to 64 KiB per stream. If either stream was cut, or the process was
@@ -138,7 +149,7 @@ Run a shell command and return its output.
 Result text:
 
 ```
-exit code 0            (or: killed by signal 15 | timed out after 30000 ms)
+exit code 0            (or: killed by signal 15 | timed out after 30000 ms and was stopped)
 --- stdout ---
 ...
 --- stderr ---

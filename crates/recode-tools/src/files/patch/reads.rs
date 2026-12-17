@@ -5,10 +5,42 @@
 //!   exactly the regions the preview matched, and the apply refuses a file changed since, so the
 //!   caller has seen what they replace. A file it deletes still needs a read: the model never wrote
 //!   out that file's content.
+//! - A direct apply (edits written out in the call, no `review_id`) needs none for an update whose
+//!   every replacement must match exactly once. The caller wrote out the exact text it replaces,
+//!   which it can only have from seeing the file, often through a shell command such as `sed -n`.
+//!   The file's hash is taken when the call is prepared, and the apply refuses a file changed
+//!   since. A `replace_all` replacement still needs a read: it can reach text the caller never saw.
 //! - Any other apply needs every file it changes or deletes read.
 
-use super::{EditKind, PreparedPatch};
-use std::path::PathBuf;
+use super::{Edit, EditKind, PreparedPatch, Replacement, hash_file_for_patch};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+/// Every replacement must match exactly once, so each one shows the text it replaces.
+fn replaces_only_written_text(replacements: &[Replacement]) -> bool {
+    replacements.iter().all(|r| !r.replace_all)
+}
+
+/// The pre-image hash a direct apply expects for an update: the one from the caller's read, or,
+/// for an update that replaces only text it wrote out, the file as it is now. `None` means the
+/// file must be read first.
+pub(super) fn direct_update_hash(
+    hashes: &HashMap<PathBuf, [u8; 32]>,
+    root: &Path,
+    edit: &Edit,
+    replacements: &[Replacement],
+) -> Option<[u8; 32]> {
+    hashes
+        .get(&edit.path)
+        .or_else(|| hashes.get(&edit.relative))
+        .or_else(|| hashes.get(&root.join(&edit.relative)))
+        .copied()
+        .or_else(|| {
+            replaces_only_written_text(replacements)
+                .then(|| hash_file_for_patch(root, &edit.path))
+                .flatten()
+        })
+}
 
 impl PreparedPatch {
     /// `previewed` says whether the caller saw the preview a `review_id` came from.
@@ -20,10 +52,13 @@ impl PreparedPatch {
             return Vec::new();
         }
         let by_preview = self.review_id.as_deref().is_some_and(previewed);
+        let written_here = self.review_id.is_none();
         self.edits
             .iter()
-            .filter(|edit| match edit.kind {
-                EditKind::Update(_) => !by_preview,
+            .filter(|edit| match &edit.kind {
+                EditKind::Update(replacements) => {
+                    !(by_preview || (written_here && replaces_only_written_text(replacements)))
+                }
                 EditKind::Delete => true,
                 EditKind::Create(_) => false,
             })

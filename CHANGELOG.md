@@ -4,7 +4,17 @@ All notable changes to **Recodeing** are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **`--effort <level>` chooses how hard the model thinks**: low, medium, high, xhigh or max, sent with every request of the run. Recodeing used to send none, so the connection's default applied (for `claude-agent`, Claude Code's), and nothing could change it. Limits: a connection whose model takes fewer levels maps the level onto what it takes; helpers keep their own effort.
+
+### Changed
+- **Debug builds are smaller.** `[profile.dev]` keeps line tables only (`debug = "line-tables-only"`): backtraces still give file and line, but a debugger cannot show local variables. Full debug info had `target/debug` past 30 GB; after testing and linting the tool and agent crates it was 15 GB, and 8.7 GB with this setting (one Mac, similar but not identical builds). Set `debug = true` locally to get it back.
+- **Fewer model turns per task.** Every normal run is now told what only `--ultraspeed` used to say: make independent read and search calls together, put related commands in one `execute_command`, and run the narrowest check while iterating. On the same tasks and model, Recodeing took more turns than Claude Code (median 18 against 12), each about as long. `--ultraspeed` keeps its other effects. Limits: this is advice to the model, which may still take one step per turn.
+
 ### Fixed
+- **A command that times out no longer ends the run.** A timed-out or killed command was treated as having an unknown outcome, which stops the whole run with "start a new conversation". In a benchmark run, a read-only `grep -r` over a large build folder hit the 2-minute limit and ended a task the model was still working on. A timeout or signal stops the command's whole process group, so the outcome is known: the model now gets "timed out after … ms and was stopped" and goes on, as with any failed command. Limits: an interrupted command, or one with neither an exit code nor a signal, still ends the run; changes a stopped command made are not undone.
+- **An edit of text the model wrote out is not refused for want of a read.** The model often reads files with a shell command (`sed -n`), which records no read, and `patch` then refused the edit: the model read every file again and re-sent the whole patch, two more model turns. This happened in 7 of 18 runs on the comparison bench. A patch whose replacements each match exactly once now applies: the exact text shows the model has seen what it replaces, the file's hash is taken when the call is prepared, and the patch is refused if the file changes before it is written. Limits: `replace_all`, `write_file`, deletes and applies by `review_id` still need a read.
+- **The batching advice names a tool that exists.** It said `search_files`; the tool is `search_code`.
 - **Every release is install-tested.** The clean-install check (`install.sh` as a brand-new user on fresh Ubuntu, Alpine and macOS) was set to start when a release is published, but a release published by the release workflow starts no other workflow, so it never ran for one. The release workflow now starts it as its last step.
 
 ## [1.7.0] - 2026-12-17

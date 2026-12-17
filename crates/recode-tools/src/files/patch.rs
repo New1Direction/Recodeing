@@ -411,13 +411,8 @@ pub(super) fn prepare_with_direct(
                 EditKind::Create(_) => {
                     expected.insert(label, None);
                 }
-                EditKind::Update(_) => {
-                    let hash = hashes
-                        .get(&edit.path)
-                        .or_else(|| hashes.get(&edit.relative))
-                        .or_else(|| hashes.get(&root.join(&edit.relative)))
-                        .copied();
-                    match hash {
+                EditKind::Update(replacements) => {
+                    match reads::direct_update_hash(hashes, root, edit, replacements) {
                         Some(hash) => {
                             expected.insert(label, Some(hash));
                         }
@@ -435,7 +430,7 @@ pub(super) fn prepare_with_direct(
         // the agent refuses one of an unread file too.
         if !unread.is_empty() {
             return Err(format!(
-                "read {} with read_file before patching, then send the same patch again; nothing was written",
+                "read {} with read_file before a replace_all patch, then send the same patch again; nothing was written",
                 unread.join(", ")
             ));
         }
@@ -2795,7 +2790,7 @@ mod tests {
             "fn v() -> i32 { 3 }\n"
         );
 
-        // Deletes and missing hashes are rejected without review_id.
+        // Deletes, and replace_all edits of unread files, are rejected without review_id.
         let del_err = prepare_with_direct(
             &json!({
                 "dry_run": false,
@@ -2812,7 +2807,7 @@ mod tests {
         let missing_err = prepare_with_direct(
             &json!({
                 "dry_run": false,
-                "edits": [{"path": "src.rs", "old_text": "3", "new_text": "4"}]
+                "edits": [{"path": "src.rs", "old_text": "3", "new_text": "4", "replace_all": true}]
             }),
             &root,
             Some(&empty_hashes),

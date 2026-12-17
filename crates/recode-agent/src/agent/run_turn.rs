@@ -122,6 +122,11 @@ impl Agent {
                     "Project root: {}",
                     self.root.display()
                 )));
+                if matches!(self.profile, AgentProfile::Normal) {
+                    request
+                        .system
+                        .push(SystemPart::stable(ROUND_TRIPS_GUIDANCE));
+                }
                 if self.ultraspeed {
                     request
                         .system

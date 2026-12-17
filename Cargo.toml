@@ -109,6 +109,13 @@ unsafe_code = "deny"
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"
 
+# Debug builds keep file and line numbers, so panics and backtraces still point at the code, but
+# not full debug info. With full debug info, target/debug grew past 30 GB, and building one
+# crate's tests took 16 GB. Limits: a debugger can step by line but cannot show local variables;
+# set `debug = true` locally to get them back.
+[profile.dev]
+debug = "line-tables-only"
+
 # Redaction runs eleven regexes over each command's output and each file a patch touches. With
 # regex and memchr built unoptimized, a test that patches an 8 MB file took 17 s; optimized, under
 # 3 s. These crates rarely change, so the cost is one slower first build.
