@@ -292,6 +292,9 @@ test('F14: interactive PTY TUI renders tool call and diff status and completes t
     );
 
     await waitForTuiReady(pty);
+    // Finished steps fold into one line by default; `/steps` shows each one with its diff.
+    pty.write('/steps');
+    pty.sendKeys('Enter');
     pty.write('Update src/hello.txt');
     pty.sendKeys('Enter');
     const afterInputIdx = pty.read().length;
@@ -317,8 +320,9 @@ test('F14: interactive PTY TUI renders tool call and diff status and completes t
   }
 });
 
-// Runs under the real defaults (gate ask, booth required): this test is about the question.
-test('F14: interactive PTY TUI handles permission prompt (default ask gate) via keyboard selection', async () => {
+// Runs under the real defaults (booth required) with `--gate ask`: this test is about the question.
+// The default mode is `workspace`, which writes inside the project without asking.
+test('F14: interactive PTY TUI handles permission prompt (ask gate) via keyboard selection', async () => {
   const recodeBin = await resolveRecodeBin();
   const sandbox = createSandbox({ name: 'f14-t1-gate-ask' });
 
@@ -346,7 +350,7 @@ test('F14: interactive PTY TUI handles permission prompt (default ask gate) via 
   try {
     pty = await spawnPty(
       recodeBin,
-      ['--no-save', '--provider', 'anthropic', '--model', 'claude-sonnet-5-5'],
+      ['--no-save', '--gate', 'ask', '--provider', 'anthropic', '--model', 'claude-sonnet-5-5'],
       {
         realDefaults: true,
         cwd: sandbox.projectDir,
