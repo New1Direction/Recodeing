@@ -2,7 +2,7 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
-## [Unreleased]
+## [1.7.0] - 2026-12-17
 
 ### Added
 - **Sign in once, or not at all.** The first run with nothing chosen looks for a Claude, ChatGPT or Gemini plan already signed in on this computer (Claude Code's `claude`, a ChatGPT sign-in Recodeing stored, the Gemini CLI's `gemini`), connects every one it finds, keeps the first as the default and says which in one line. With none found it asks one question; with no terminal it fails with `recode setup` as the fix. Looking sends no model request. A ChatGPT sign-in that belongs to another program, such as Codex, is not borrowed.
