@@ -2,7 +2,7 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
-## [Unreleased]
+## [1.8.0] - 2026-12-17
 
 ### Added
 - **`--effort <level>` chooses how hard the model thinks**: low, medium, high, xhigh or max, sent with every request of the run. Recodeing used to send none, so the connection's default applied (for `claude-agent`, Claude Code's), and nothing could change it. Limits: a connection whose model takes fewer levels maps the level onto what it takes; helpers keep their own effort.
