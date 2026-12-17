@@ -365,3 +365,18 @@ test("a PATH entry with a trailing slash counts as the install folder", () => {
   assert.equal(r.status, 0, r.err);
   assert.equal(read(path.join(home, ".bashrc")), "");
 });
+
+test("every published release starts the clean-install check", () => {
+  // A release made with github.token starts no workflow through a `release` trigger, so the
+  // release workflow itself must ask for the run, with only the permission that needs.
+  const dir = path.join(__dirname, "..", ".github", "workflows");
+  const release = fs.readFileSync(path.join(dir, "release.yml"), "utf8");
+  const job = release.slice(release.indexOf("\n  install-clean:\n"));
+  assert.ok(job.length > 1, "release.yml has an install-clean job");
+  assert.match(job, /\n {4}needs: release\n/);
+  assert.match(job, /\n {6}actions: write\b/);
+  assert.match(job, /gh workflow run install-clean\.yml --repo "\$GITHUB_REPOSITORY" --ref main/);
+  const clean = fs.readFileSync(path.join(dir, "install-clean.yml"), "utf8");
+  assert.match(clean, /\n {2}workflow_dispatch:/);
+  assert.doesNotMatch(clean, /\n {2}release:/, "a release trigger that can never fire");
+});

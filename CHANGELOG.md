@@ -2,6 +2,11 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **Every release is install-tested.** The clean-install check (`install.sh` as a brand-new user on fresh Ubuntu, Alpine and macOS) was set to start when a release is published, but a release published by the release workflow starts no other workflow, so it never ran for one. The release workflow now starts it as its last step.
+
 ## [1.7.0] - 2026-12-17
 
 ### Added

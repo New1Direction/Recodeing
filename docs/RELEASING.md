@@ -37,8 +37,9 @@ from there (the built files are kept that long); after that, re-run the whole wo
 draft left by a failed publish step is deleted and made again on the re-run; a published release
 is never replaced.
 
-Once a release is published, the install-clean workflow (`.github/workflows/install-clean.yml`)
-installs it the way people do, with `install.sh`, as a brand-new user: in fresh Ubuntu and Alpine
+Once a release is published, the release workflow's last job starts the install-clean workflow
+(`.github/workflows/install-clean.yml`; a release published with the workflow's own token starts
+no workflow by itself, so a `release` trigger would never fire). It installs the release the way people do, with `install.sh`, as a brand-new user: in fresh Ubuntu and Alpine
 containers and as a new macOS user on a GitHub Mac. It checks the version, that a new terminal
 finds `recode`, that a second run adds no second PATH line, and on the Mac that the app is in
 `~/Applications` and passes `codesign --verify`. It also runs when `install.sh` or its tests
