@@ -223,7 +223,7 @@ async fn a_steering_source_keeps_messages_beyond_one_boundary_limit() {
 async fn final_request_at_turn_limit_does_not_consume_more_steering() {
     let temp = tempfile::tempdir().unwrap();
     fs::write(temp.path().join("a.txt"), "a").unwrap();
-    let mut steps: Vec<_> = (0..19)
+    let mut steps: Vec<_> = (0..99)
         .map(|_| MockStep::tool("read_file", json!({"path":"a.txt"})))
         .collect();
     steps.push(MockStep::text("Finished."));
@@ -238,14 +238,14 @@ async fn final_request_at_turn_limit_does_not_consume_more_steering() {
             (choices, None),
             || {
                 polls += 1;
-                (polls == 20).then(|| "do not consume".to_string())
+                (polls == 100).then(|| "do not consume".to_string())
             },
             CancellationToken::new(),
         )
         .await
         .unwrap();
-    assert_eq!(polls, 19);
-    assert_eq!(provider.requests().len(), 20);
+    assert_eq!(polls, 99);
+    assert_eq!(provider.requests().len(), 100);
 }
 
 #[tokio::test]
