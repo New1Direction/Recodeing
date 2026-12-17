@@ -92,7 +92,7 @@ pub fn specs() -> Vec<ToolSpec> {
         ),
         ToolSpec::builtin(
             "patch",
-            "Edit, create, or delete one or more UTF-8 project files (up to 8 files, 32 replacements, 8 MiB per file). Read every existing file first. Non-delete edits of files you have read may apply directly in workspace/free mode with dry_run=false and edits; deletes and ask-mode edits call dry_run=true for a single-use review_id, then dry_run=false with that review_id.",
+            "Edit, create, or delete one or more UTF-8 project files (up to 8 files, 32 replacements, 8 MiB per file). Look at a file before changing it, with read_file or a command. Each old_text must match exactly once; such edits may apply directly in workspace/free mode with dry_run=false and edits. A replace_all edit needs the file read with read_file first. Deletes and ask-mode edits call dry_run=true for a single-use review_id, then dry_run=false with that review_id.",
             json!({
                 "type":"object",
                 "properties":{

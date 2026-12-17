@@ -346,11 +346,17 @@ pub struct DelegateVerificationConfig {
     pub use_sandbox: bool,
 }
 
-const ULTRASPEED_DIRECTIVE: &str = "UltraSpeed mode is active: minimize round-trip count, token overhead, and build/test latency.\n\
-- Batch independent read_file, search_files, and list_files calls in parallel in a single turn.\n\
-- Read targeted line ranges (offset/limit or search first) instead of dumping whole large files.\n\
-- Chain related build/test commands into one execute_command call (e.g. check && targeted test) instead of separate turns.\n\
-- Prefer targeted single-crate/single-test runs while iterating; keep prose terse with no narration between tool calls.";
+/// Sent to every normal run. Each tool result the model waits for is another model turn, which
+/// costs time and rereads the context. The comparison bench (Recodeing against Claude Code on the
+/// same tasks and model) found Recodeing's extra time and tokens came from taking more turns,
+/// not slower ones. Limits: this is advice; the model may still take one step per turn.
+const ROUND_TRIPS_GUIDANCE: &str = "Each tool call you wait for costs a model turn, so gather what you need in few turns:\n\
+- Make independent read_file, search_code, list_files and find_files calls together in one reply.\n\
+- Read the lines you need (search first, or use offset and limit) instead of whole large files.\n\
+- Put related commands in one execute_command call (for example `cargo check && cargo test -p one_crate one_test`) instead of one per turn.\n\
+- While iterating, run the narrowest check that covers the change; run the wider checks once, at the end.";
+
+const ULTRASPEED_DIRECTIVE: &str = "UltraSpeed mode is active: minimize round-trip count, token overhead, and build/test latency. Keep prose terse, with no narration between tool calls.";
 
 /// Set to `1` by the dashboard for the agent it runs, whose chat draws the blocks
 /// [`CHAT_VISUALS_GUIDANCE`] describes. Other front ends show them as code, so it is off there.

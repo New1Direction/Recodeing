@@ -227,6 +227,49 @@ async fn shell_fallback_telemetry_records_preceding_dedicated_tool_failure() {
 }
 
 #[tokio::test]
+async fn a_command_that_times_out_is_reported_and_the_run_goes_on() {
+    use recode_llm::{MockProvider, MockStep};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool(
+                "execute_command",
+                serde_json::json!({"command": "sleep 30", "timeout_ms": 300}),
+            ),
+            MockStep::tool(
+                "execute_command",
+                serde_json::json!({"command": "echo next"}),
+            ),
+            MockStep::text("Done."),
+        ],
+    ));
+    let mut agent = Agent::new(provider, "model", &root, temp.path()).unwrap();
+    let mut results = Vec::new();
+    agent
+        .turn("search the project", |update| {
+            if let Update::ToolResult(out) = update {
+                results.push((out.is_error, out.text()));
+            }
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(results.len(), 2, "{results:?}");
+    assert!(
+        results[0].0
+            && results[0]
+                .1
+                .contains("timed out after 300 ms and was stopped")
+    );
+    assert!(!results[1].0 && results[1].1.contains("next"));
+}
+
+#[tokio::test]
 async fn direct_patch_succeeds_in_free_mode_after_read_and_requires_review_id_in_ask() {
     use recode_llm::{MockProvider, MockStep};
 

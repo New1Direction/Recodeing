@@ -2,6 +2,9 @@
 
 use anyhow::{Context, Result, bail};
 use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
+#[cfg(test)]
+use install_info::find_installed_macos_app_in;
+use install_info::{find_installed_macos_app, format_install_lines, macos_app_version};
 use recode_agent::budget::{CostReservation, RunBudget, RunLimits, RunUsage};
 use recode_agent::eval::{self, EvalOptions, EvalOutcome};
 use recode_agent::swarm::{self, SwarmCheck, SwarmOptions, SwarmProviders, SwarmUpdate};
@@ -38,6 +41,7 @@ mod evaluation;
 mod helper_print;
 mod hidden_input;
 mod imorb;
+mod install_info;
 mod line;
 mod live_input;
 mod mcp;
@@ -230,6 +234,10 @@ struct Args {
     /// UltraSpeed mode: static cache-safe prompts, parallel/targeted tool hints, earlier compaction, and build-cache env propagation.
     #[arg(long)]
     ultraspeed: bool,
+    /// How hard the model thinks on each step: low, medium, high, xhigh or max. Without it, the
+    /// connection's own default applies (for `claude-agent`, Claude Code's).
+    #[arg(long, value_name = "LEVEL", value_parser = |s: &str| recode_core::Effort::parse(s).ok_or("expected low, medium, high, xhigh or max"))]
+    effort: Option<recode_core::Effort>,
     /// Unplugged mode: a short prompt that describes and does not instruct, `execute_command` as
     /// the only built-in tool, a meter line after each step and a context file the model may
     /// edit. The gate, booth, spend ceiling and redaction still apply. See docs/UNPLUGGED.md.
@@ -2473,6 +2481,7 @@ async fn run_cli() -> Result<()> {
         let wt_model = model.clone();
         let wt_home = home.clone();
         let wt_ultraspeed = args.ultraspeed;
+        let wt_effort = args.effort;
         let wt_compact_at = args.compact_at;
         let wt_fast_model = args.fast_model.clone();
         let wt_fast_provider = args.fast_provider;
@@ -2550,6 +2559,7 @@ async fn run_cli() -> Result<()> {
                     if wt_ultraspeed {
                         agent.set_ultraspeed(true);
                     }
+                    agent.set_effort(wt_effort);
                     if let Some(pct) = wt_compact_at {
                         agent.set_bounce(recode_core::config::BounceSettings {
                             enabled: true,
@@ -2896,6 +2906,7 @@ async fn run_cli() -> Result<()> {
     if args.ultraspeed {
         agent.set_ultraspeed(true);
     }
+    agent.set_effort(args.effort);
     if args.verify_before_done {
         agent.set_verify_before_done(true);
     }
@@ -5276,60 +5287,6 @@ fn open_desktop_window(url: &str) -> Result<tempfile::TempDir> {
         .stderr(std::process::Stdio::null())
         .spawn();
     Ok(launch_dir)
-}
-
-fn find_installed_macos_app_in(candidates: &[PathBuf]) -> Option<PathBuf> {
-    candidates
-        .iter()
-        .find(|candidate| candidate.join("Contents/Info.plist").is_file())
-        .cloned()
-}
-
-fn find_installed_macos_app(home: Option<&Path>) -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Some(home) = home {
-        candidates.push(home.join("Applications/Recodeing.app"));
-    }
-    candidates.push(PathBuf::from("/Applications/Recodeing.app"));
-    find_installed_macos_app_in(&candidates)
-}
-
-fn macos_app_version(app_path: &Path) -> Option<String> {
-    let xml = std::fs::read_to_string(app_path.join("Contents/Info.plist")).ok()?;
-    dashboard::read_plist_string(&xml, "CFBundleShortVersionString")
-}
-
-fn format_install_lines(
-    cli_version: &str,
-    cli_path: Option<&Path>,
-    mac_app: Option<(&Path, Option<&str>)>,
-) -> Vec<String> {
-    let mut lines = Vec::new();
-    match cli_path {
-        Some(path) => lines.push(format!(
-            "Recode CLI: v{cli_version} ({})",
-            terminal_safe(&path.display().to_string())
-        )),
-        None => lines.push(format!("Recode CLI: v{cli_version}")),
-    }
-    if let Some((app_path, app_ver)) = mac_app {
-        let safe_app = terminal_safe(&app_path.display().to_string());
-        match app_ver {
-            Some(ver) => {
-                let safe_ver = terminal_safe(ver);
-                lines.push(format!("Mac app: Recodeing.app v{safe_ver} ({safe_app})"));
-                if ver != cli_version {
-                    lines.push(format!(
-                        "Warning: CLI (v{cli_version}) and Recodeing.app (v{safe_ver}) have different versions. Re-run the installer so both match."
-                    ));
-                }
-            }
-            None => lines.push(format!(
-                "Mac app: Recodeing.app ({safe_app}; version unknown)"
-            )),
-        }
-    }
-    lines
 }
 
 #[cfg(test)]

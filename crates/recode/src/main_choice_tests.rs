@@ -591,3 +591,13 @@ fn cli_accepts_checklist_mcp_flags_and_mcp_serve_subcommand() {
             .unwrap();
     assert!(matches!(serve_attach.command, Some(Command::Mcp { .. })));
 }
+
+#[test]
+fn effort_flag_takes_a_level_and_refuses_anything_else() {
+    let parsed = Args::try_parse_from(["recode", "-p", "hi", "--effort", "xhigh"]).unwrap();
+    assert_eq!(parsed.effort, Some(recode_core::Effort::Xhigh));
+    let unset = Args::try_parse_from(["recode", "-p", "hi"]).unwrap();
+    assert_eq!(unset.effort, None);
+    let wrong = Args::try_parse_from(["recode", "-p", "hi", "--effort", "turbo"]);
+    assert!(wrong.is_err());
+}

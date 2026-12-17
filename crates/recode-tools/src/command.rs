@@ -201,7 +201,7 @@ pub(crate) fn run_command(
     } else if result.cancelled {
         "command was interrupted; its effects may be incomplete".into()
     } else if result.timed_out {
-        format!("timed out after {timeout_ms} ms")
+        format!("timed out after {timeout_ms} ms and was stopped")
     } else if let Some(signal) = result.signal {
         format!("killed by signal {signal}")
     } else if let Some(code) = result.exit_code {
@@ -306,7 +306,7 @@ pub(crate) fn run_command(
     output.with_display(Display::Command { command: command.into(), exit_code: result.exit_code, background_pid: None, timed_out: result.timed_out })
         .with_data(json!({"booth":confinement,"exit_code":result.exit_code,"timed_out":result.timed_out,
             "cancelled":result.cancelled,
-            "outcome_unknown":result.cancelled || result.timed_out || result.signal.is_some() || result.exit_code.is_none(),
+            "outcome_unknown":result.cancelled || (result.exit_code.is_none() && result.signal.is_none()),
             "stdout_dropped":result.stdout_dropped,"stderr_dropped":result.stderr_dropped,"output_omitted":incomplete,
             "output_trimmed_bytes":trimmed_bytes,"overflow_log":overflow_log.map(|p| p.display().to_string()),
             "shell_writes_detected":shell_writes_detected,"changed_files":changed_files_json}))
