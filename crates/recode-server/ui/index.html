@@ -61,6 +61,7 @@
     <script src="/chat-diagrams.js" defer></script>
     <script src="/mobile.js" defer></script>
     <script src="/changes-panel.js" defer></script>
+    <script src="/run-choices.js" defer></script>
     <script src="/dashboard.js" defer></script>
     <script src="/walkaway.js" defer></script>
     <script src="/cloud-onboard.js" defer></script>
@@ -1102,6 +1103,122 @@
                   </button>
                 </div>
 
+                <div
+                  class="orch-menu effort-menu"
+                  id="effort-menu"
+                  role="menu"
+                  aria-label="Select effort"
+                  hidden
+                >
+                  <div class="orch-menu-title">Effort: how hard the model thinks on each step</div>
+                  <button
+                    type="button"
+                    class="orch-choice"
+                    data-effort="default"
+                    role="menuitemradio"
+                    aria-checked="false"
+                  >
+                    <div class="orch-choice-head">
+                      <strong>Auto</strong>
+                      <span>The connection's default</span>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    class="orch-choice"
+                    data-effort="low"
+                    role="menuitemradio"
+                    aria-checked="false"
+                  >
+                    <div class="orch-choice-head">
+                      <strong>Low</strong>
+                      <span>Quickest, least thinking</span>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    class="orch-choice"
+                    data-effort="medium"
+                    role="menuitemradio"
+                    aria-checked="false"
+                  >
+                    <div class="orch-choice-head">
+                      <strong>Medium</strong>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    class="orch-choice"
+                    data-effort="high"
+                    role="menuitemradio"
+                    aria-checked="false"
+                  >
+                    <div class="orch-choice-head">
+                      <strong>High</strong>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    class="orch-choice"
+                    data-effort="xhigh"
+                    role="menuitemradio"
+                    aria-checked="false"
+                  >
+                    <div class="orch-choice-head">
+                      <strong>Extra high</strong>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    class="orch-choice"
+                    data-effort="max"
+                    role="menuitemradio"
+                    aria-checked="false"
+                  >
+                    <div class="orch-choice-head">
+                      <strong>Max</strong>
+                      <span>Slowest, most thinking</span>
+                    </div>
+                  </button>
+                </div>
+
+                <div
+                  class="orch-menu keep-rolling-pop"
+                  id="keep-rolling-pop"
+                  role="dialog"
+                  aria-label="Keep rolling"
+                  hidden
+                >
+                  <div class="orch-menu-title">Keep rolling</div>
+                  <p class="keep-rolling-hint">
+                    After each reply, Recodeing runs this check in the project folder. While it
+                    fails, the agent keeps working. It stops when the check passes, the time runs
+                    out, the agent needs you, or two rounds in a row change nothing.
+                  </p>
+                  <label class="keep-rolling-field">
+                    Check command
+                    <input
+                      type="text"
+                      id="keep-rolling-cmd"
+                      placeholder="cargo test"
+                      maxlength="2000"
+                      spellcheck="false"
+                      autocomplete="off"
+                    />
+                  </label>
+                  <label class="keep-rolling-field">
+                    Time limit, minutes
+                    <input type="number" id="keep-rolling-min" min="1" max="1440" value="120" />
+                  </label>
+                  <p class="keep-rolling-hint">The check runs as you, outside the sandbox.</p>
+                  <div class="keep-rolling-actions">
+                    <button type="button" class="button quiet tiny" id="keep-rolling-off" hidden>
+                      Turn off
+                    </button>
+                    <button type="button" class="button tiny" id="keep-rolling-on">Start</button>
+                  </div>
+                </div>
+
                 <div class="compose-bottom">
                   <div class="compose-controls">
                     <button
@@ -1134,9 +1251,21 @@
                       type="button"
                       class="pill-btn effort-pill"
                       id="effort-btn"
-                      title="Reasoning effort (Low / Med / High)"
+                      aria-expanded="false"
+                      title="Effort: the connection's default. Click to choose."
                     >
-                      <span id="effort-label">Med</span>
+                      <span id="effort-label">Auto</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="pill-btn keep-rolling-pill"
+                      id="keep-rolling-btn"
+                      aria-haspopup="dialog"
+                      aria-expanded="false"
+                      data-on="false"
+                      title="Keep rolling: keep working until a check command passes."
+                    >
+                      Keep rolling
                     </button>
                     <button
                       type="button"

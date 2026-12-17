@@ -433,7 +433,7 @@ impl Dashboard {
                 font_override: initial_font,
             }),
             routing_state: std::sync::Mutex::new(routing_state),
-            effort: std::sync::Mutex::new("medium".to_string()),
+            effort: std::sync::Mutex::new("default".to_string()),
             last_route: std::sync::Mutex::new(None),
             checkpoints: std::sync::Mutex::new(Vec::new()),
             permission_state: std::sync::Mutex::new(initial_perm),
@@ -638,7 +638,7 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/api/takes/{id}/resume", post(store_api::resume_take))
         .route("/api/takes/fork", post(store_api::fork_take))
         .route("/api/model", post(store_api::switch_model))
-        .route("/api/orchestrator", post(store_api::switch_orchestrator))
+        .merge(session::choices::routes())
         .route("/api/agents/oracle", post(toolbox_api::run_oracle))
         .route("/api/agents/librarian", post(toolbox_api::run_librarian))
         .route("/api/toolbox", get(toolbox_api::get_toolbox))
@@ -1503,7 +1503,7 @@ mod tests {
                 theme_id: "prism".into(),
                 font_override: None,
             }),
-            effort: std::sync::Mutex::new("medium".into()),
+            effort: std::sync::Mutex::new("default".into()),
             routing_state: std::sync::Mutex::new(RoutingSelectionState {
                 provider: Some("anthropic".into()),
                 model: Some("claude-sonnet-5-5".into()),

@@ -39,13 +39,6 @@ struct ModelSwitchRequest {
 }
 
 #[derive(Debug, Deserialize)]
-struct OrchestratorSwitchRequest {
-    orchestrator: String,
-    #[serde(default)]
-    effort: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
 struct ForkMessageItem {
     #[serde(default)]
     role: String,
@@ -630,108 +623,6 @@ pub(crate) async fn switch_model(
                 }),
             )
         }
-        Err(msg) => json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "switch_failed", "message": msg }),
-        ),
-    }
-}
-
-pub(crate) async fn switch_orchestrator(
-    State(state): State<Arc<Shared>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    if !api_authenticated(&headers, &state, true) {
-        return status_response(&state, StatusCode::FORBIDDEN);
-    }
-    if body.len() > MAX_MODEL_BODY_BYTES {
-        return json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "bad_request", "message": "Request body too large." }),
-        );
-    }
-    let Ok(text) = std::str::from_utf8(&body) else {
-        return json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "bad_request", "message": "Request body must be UTF-8 JSON." }),
-        );
-    };
-    let Ok(parsed) = recode_line::parse_unique_json(text) else {
-        return json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "bad_request", "message": "Malformed JSON request." }),
-        );
-    };
-    let Ok(req) = serde_json::from_value::<OrchestratorSwitchRequest>(parsed) else {
-        return json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "bad_request", "message": "Missing orchestrator." }),
-        );
-    };
-    let orchestrator = req.orchestrator.trim().to_ascii_lowercase();
-    if !matches!(
-        orchestrator.as_str(),
-        "rush" | "smart" | "deep" | "auto" | "fast" | "plan" | "team"
-    ) {
-        return json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "bad_request", "message": "Unsupported orchestrator mode." }),
-        );
-    }
-
-    let effort = match req.effort.as_deref().map(|s| s.trim().to_ascii_lowercase()) {
-        Some(e) if matches!(e.as_str(), "low" | "medium" | "high") => e,
-        Some(_) => {
-            return json_response(
-                &state,
-                StatusCode::BAD_REQUEST,
-                json!({ "error": "bad_request", "message": "Effort must be low, medium, or high." }),
-            );
-        }
-        None => state
-            .effort
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_else(|_| "medium".to_string()),
-    };
-
-    if let Ok(mut guard) = state.effort.lock() {
-        *guard = effort.clone();
-    }
-
-    let Some(manager) = state.live_manager.clone() else {
-        return json_response(
-            &state,
-            StatusCode::OK,
-            json!({
-                "orchestrator": orchestrator,
-                "effort": effort,
-                "take_id": Value::Null,
-                "mode": state.config.intro.mode,
-            }),
-        );
-    };
-
-    match manager
-        .switch_orchestrator(&state, orchestrator.clone())
-        .await
-    {
-        Ok(take_id) => json_response(
-            &state,
-            StatusCode::OK,
-            json!({
-                "orchestrator": orchestrator,
-                "effort": effort,
-                "take_id": take_id,
-            }),
-        ),
         Err(msg) => json_response(
             &state,
             StatusCode::INTERNAL_SERVER_ERROR,

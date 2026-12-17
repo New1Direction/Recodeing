@@ -55,14 +55,14 @@
 1133 crates/recode-server/src/protein_api.rs
 1047 crates/recode-server/src/providers_api.rs
 2121 crates/recode-server/src/rl_api.rs
-1140 crates/recode-server/src/session.rs
-1161 crates/recode-server/src/store_api.rs
+1124 crates/recode-server/src/session.rs
+1052 crates/recode-server/src/store_api.rs
 3477 crates/recode-server/src/swarm_runtime.rs
 1482 crates/recode-server/src/toolbox_api.rs
 2152 crates/recode-server/src/trace_vault_api.rs
 2646 crates/recode-server/src/worktree_api.rs
 857 crates/recode-server/ui/bots.js
-14344 crates/recode-server/ui/dashboard.js
+14327 crates/recode-server/ui/dashboard.js
 894 crates/recode-server/ui/models-panel.js
 1464 crates/recode-server/ui/src/browser_os.ts
 1020 crates/recode-server/ui/src/webgpu.ts
@@ -89,7 +89,7 @@
 1651 crates/recode-wasm/src/lib.rs
 932 crates/recode/src/evaluation.rs
 1879 crates/recode/src/line.rs
-5320 crates/recode/src/main.rs
+5270 crates/recode/src/main.rs
 859 crates/recode/src/mcp.rs
 1099 crates/recode/tests/capabilities.rs
 4678 crates/recode/tests/cli.rs

@@ -120,6 +120,8 @@ pub enum AgentError {
     Stop(String),
     #[error("the turn exceeded its limit of {0} model requests")]
     Limit(usize),
+    #[error("keep rolling stopped: {0}")]
+    Rolling(String),
     #[error(transparent)]
     Budget(#[from] budget::BudgetError),
 }
@@ -139,6 +141,7 @@ impl Coded for AgentError {
             Self::Mcp(_) => "mcp_error",
             Self::Stop(_) => "turn_incomplete",
             Self::Limit(_) => "turn_limit",
+            Self::Rolling(_) => "keep_rolling_stopped",
             Self::Budget(error) => error.code(),
         }
     }
@@ -336,6 +339,16 @@ impl ChoiceRequest {
     }
 }
 
+/// Keep rolling: a turn goes on until `command` exits 0 in the project folder, or `limit` passes.
+/// See `agent::finish` for how a turn ends and the limits.
+#[derive(Clone, Debug)]
+pub struct KeepRolling {
+    /// The check, run with `sh -c` after each finished reply.
+    pub command: String,
+    /// How long the turn may go on, from its start.
+    pub limit: std::time::Duration,
+}
+
 /// A conversation with one provider and a fixed project root.
 /// Verification post-condition & bounded model escalation config for editable sub-agents.
 #[derive(Clone)]
@@ -445,6 +458,7 @@ pub struct Agent {
     notes: std::sync::Mutex<String>,
     checkpoints: std::sync::Mutex<checkpoint::CheckpointStore>,
     verify_before_done: bool,
+    keep_rolling: Option<KeepRolling>,
     last_dedicated_tool_failure: std::sync::Mutex<Option<(String, String)>>,
     memory_dir: Option<PathBuf>,
     /// Pressings, when this session offers the Pressings tools.

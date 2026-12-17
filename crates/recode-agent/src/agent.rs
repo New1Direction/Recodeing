@@ -1,6 +1,7 @@
 //! `Agent`'s methods, one file for each job. The struct and its types are in the crate root.
 
 mod compact;
+mod finish;
 mod guidance;
 mod reply;
 mod run_turn;

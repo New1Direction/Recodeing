@@ -601,3 +601,37 @@ fn effort_flag_takes_a_level_and_refuses_anything_else() {
     let wrong = Args::try_parse_from(["recode", "-p", "hi", "--effort", "turbo"]);
     assert!(wrong.is_err());
 }
+
+#[test]
+fn until_takes_a_check_and_its_minutes_need_one() {
+    let parsed = Args::try_parse_from([
+        "recode",
+        "-p",
+        "fix it",
+        "--until",
+        "cargo test",
+        "--until-minutes",
+        "30",
+    ])
+    .unwrap();
+    assert_eq!(parsed.until.as_deref(), Some("cargo test"));
+    assert_eq!(parsed.until_minutes, Some(30));
+    let unset = Args::try_parse_from(["recode", "-p", "hi"]).unwrap();
+    assert_eq!(unset.until, None);
+    for wrong in [
+        vec!["recode", "-p", "hi", "--until", "  "],
+        vec!["recode", "-p", "hi", "--until-minutes", "30"],
+        vec![
+            "recode",
+            "-p",
+            "hi",
+            "--until",
+            "true",
+            "--until-minutes",
+            "0",
+        ],
+        vec!["recode", "--worktree-task", "a", "--until", "true"],
+    ] {
+        assert!(Args::try_parse_from(&wrong).is_err(), "{wrong:?} parsed");
+    }
+}
