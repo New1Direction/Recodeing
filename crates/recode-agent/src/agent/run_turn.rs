@@ -70,6 +70,7 @@ impl Agent {
         let mut turn_start_idx = self.messages.len();
         let mut verify_nudged = false;
         let mut second_ear_reviewed = false;
+        let mut rolling = self.start_rolling(on_update).await?;
         for index in 0..max_requests {
             if cancel.is_cancelled() {
                 return Err(AgentError::Stop(
@@ -389,6 +390,8 @@ impl Agent {
                             on_observation,
                         )
                         .await?;
+                        self.keep_rolling(&mut rolling, false, on_update, cancel)
+                            .await?;
                         return Ok(last_context);
                     }
                     let mut delivered = self
@@ -407,34 +410,10 @@ impl Agent {
                         continue;
                     }
                     if delivered == 0 {
-                        if self.verify_before_done
-                            && !verify_nudged
-                            && matches!(self.profile, AgentProfile::Normal)
+                        if !verify_nudged && self.nudge_to_verify(turn_start_idx, on_update).await?
                         {
-                            let receipt = recode_tape::receipt::extract_receipt(
-                                &self.messages[turn_start_idx..],
-                            );
-                            if !receipt.files_modified.is_empty() && !receipt.verified_pass {
-                                verify_nudged = true;
-                                let nudge = format!(
-                                    "[Recodeing verify-before-done] You modified {} file(s) ({}), {}. Run a targeted test/build/syntax check (or restore your checkpoint if broken) and verify it passes before finishing.",
-                                    receipt.files_modified.len(),
-                                    receipt.files_modified.join(", "),
-                                    if receipt.checks_failed > 0 {
-                                        "and the latest verification check FAILED"
-                                    } else {
-                                        "but no passing verification check has run yet"
-                                    }
-                                );
-                                let msg = Message::user(nudge)
-                                    .with_kind(recode_core::MessageKind::Harness);
-                                self.append_message(&msg).await?;
-                                self.messages.push(msg);
-                                on_update(Update::Notice(
-                                    "Verify-before-done: requesting targeted verification before finishing.",
-                                ));
-                                continue;
-                            }
+                            verify_nudged = true;
+                            continue;
                         }
                         if !second_ear_reviewed
                             && self.second_ear_backend.is_some()
@@ -475,6 +454,12 @@ impl Agent {
                                     }
                                 }
                             }
+                        }
+                        if self
+                            .keep_rolling(&mut rolling, true, on_update, cancel)
+                            .await?
+                        {
+                            continue;
                         }
                         return Ok(last_context);
                     }

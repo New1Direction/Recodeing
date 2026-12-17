@@ -59,6 +59,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | The Dial: `low` `medium` `high` `ultra` | **Gain**: `clean` `warm` `hot` `overdrive` | How much model you put on the task. Fixed once a take starts. | planned |
 | Speed: Standard, Fast, Plaid | **Tempo**: `steady` `brisk` | Pay more for faster output where the provider offers it. | planned |
 | Claude Code mode | none | Runs another vendor's agent inside the product. | not planned |
+| (no Amp equivalent; Codex `/goal`) | **Keep rolling** (`--until`) | A turn goes on until a check command passes, up to a time limit, or until the agent says it needs you. | partial |
 | (no Amp equivalent) | **Unplugged** (`--unplugged`) | A short descriptive prompt, one shell tool, a meter after each step and comp, inside the same booth, gate and budget. Command line only. | partial |
 | Steer | **Punch-in** | In live JSON sessions, a message sent mid-turn lands after the current model reply and its tool results. | partial |
 | Queue | **Line-up** | In live JSON sessions, a message waits until the turn ends. | partial |

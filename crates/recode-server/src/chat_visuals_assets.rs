@@ -3,7 +3,8 @@
 //! `chat-visuals.css` styles both. `chat-activity.js` folds a turn's steps, `chat-images.js` shows
 //! attached images, `receipt.js` sums up a turn, and `change-review.js` draws proposed changes on
 //! approval cards and orders the Changes list, and `changes-panel.js` draws the Changes panel and
-//! the chat's changes bar. Served through `asset_cached`, so live UI edits apply.
+//! the chat's changes bar. `run-choices.js` draws the effort menu and keep rolling beside the
+//! message box. Served through `asset_cached`, so live UI edits apply.
 
 use crate::{CachedAsset, Shared, asset_cached};
 use axum::Router;
@@ -33,6 +34,8 @@ static CHANGE_REVIEW_JS: CachedAsset =
     CachedAsset::new("change-review.js", include_bytes!("../ui/change-review.js"));
 static CHANGES_PANEL_JS: CachedAsset =
     CachedAsset::new("changes-panel.js", include_bytes!("../ui/changes-panel.js"));
+static RUN_CHOICES_JS: CachedAsset =
+    CachedAsset::new("run-choices.js", include_bytes!("../ui/run-choices.js"));
 
 pub(crate) fn routes() -> Router<Arc<Shared>> {
     Router::new()
@@ -44,6 +47,7 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route("/receipt.js", get(receipt_js))
         .route("/change-review.js", get(change_review_js))
         .route("/changes-panel.js", get(changes_panel_js))
+        .route("/run-choices.js", get(run_choices_js))
 }
 
 async fn visuals_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
@@ -76,4 +80,8 @@ async fn change_review_js(State(state): State<Arc<Shared>>, headers: HeaderMap) 
 
 async fn changes_panel_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(&headers, &state, JS, &CHANGES_PANEL_JS)
+}
+
+async fn run_choices_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, JS, &RUN_CHOICES_JS)
 }

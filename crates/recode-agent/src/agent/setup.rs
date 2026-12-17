@@ -67,6 +67,7 @@ impl Agent {
             notes: std::sync::Mutex::new(String::new()),
             checkpoints: std::sync::Mutex::new(checkpoint::CheckpointStore::default()),
             verify_before_done: false,
+            keep_rolling: None,
             last_dedicated_tool_failure: std::sync::Mutex::new(None),
             guidance_checked: false,
             pending_guidance: None,
@@ -325,6 +326,12 @@ impl Agent {
         self.verify_before_done = enabled;
     }
 
+    /// Keep each of this agent's own turns going until a check passes. `None` turns it off.
+    /// Helpers never keep rolling.
+    pub fn set_keep_rolling(&mut self, keep_rolling: Option<KeepRolling>) {
+        self.keep_rolling = keep_rolling;
+    }
+
     /// Route delegated helpers / sub-agents to a separate provider and model while keeping the
     /// orchestrator on its own model.
     pub fn set_delegate_backend(&mut self, provider: Arc<dyn Provider>, model: impl Into<String>) {
@@ -449,7 +456,11 @@ impl Agent {
     /// Raise the normal agent's per-turn request ceiling. This does not change a shared budget
     /// or the fixed swarm-role limits. Callers should set a budget for their intended total.
     pub(crate) fn turn_request_limit(&self) -> usize {
-        let limit = self.profile.request_limit(self.normal_turn_request_limit);
+        let mut limit = self.profile.request_limit(self.normal_turn_request_limit);
+        // A keep-rolling turn ends on its time limit; this keeps it finite all the same.
+        if self.keep_rolling.is_some() && matches!(self.profile, AgentProfile::Normal) {
+            limit = limit.max(super::finish::KEEP_ROLLING_REQUEST_LIMIT);
+        }
         self.request_cap.map_or(limit, |cap| cap.min(limit))
     }
 

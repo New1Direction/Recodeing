@@ -1855,6 +1855,42 @@ again, so background helpers there cost more time and tokens. The app does not p
 measured yet: the flag stays off by default until a
 paired eval run shows whether it helps.
 
+## Keep rolling until a check passes
+
+`--until COMMAND` keeps each turn going until a check passes:
+
+```bash
+recode -x "Make the date parser accept ISO weeks" --until "cargo test -p dates" --until-minutes 60
+```
+
+After each reply, Recodeing runs the check in the project folder with `sh -c`, its errors merged
+into its output. Exit 0 ends the turn. Anything else goes back to the model as the next step, with
+the last 6 KiB of the output marked as data, and the turn goes on. When the turn starts, the model
+is told the check and the time limit, not to weaken the check or its tests, and to put everything
+only you can do (a password, a login, a permission) in one reply whose first line is `NEEDS YOU`.
+
+The turn stops with the error code `keep_rolling_stopped` and a message that says why:
+
+| Stop | When |
+| --- | --- |
+| Time | `--until-minutes` (default 120, at most 1440) have passed since the turn started, and the check still fails. |
+| Needs you | The model's reply starts with `NEEDS YOU`, and the check still fails. |
+| Stalled | Two rounds in a row change no files, and the check fails with the same exit code and output. |
+| Requests | The turn used its model requests: 1,000 with keep rolling, or fewer under `--max-requests`. |
+
+One run of the check may take the time left, at least 1 minute and at most 30. A check that takes
+longer is stopped with its whole process group and counts as a failure. Ctrl-C stops the check and
+the turn. In the dashboard and the Mac app, **Keep rolling** beside the message box sets the check
+and the time limit for the chat's agent, and **Turn off** clears them.
+
+Limits: the check runs on your machine as you, outside the sandbox, with the environment commands
+get; it is your command, as `ui.verify_command` is. The model is told not to weaken the check, but
+nothing enforces that, so read the diff. Files changed by shell commands, rather than the edit
+tools, do not count as a change for the stall rule. The time limit is checked between replies, so
+a turn can run past it by one reply and one check. Output from a check that was stopped is not
+kept. Helpers, swarms, evaluations and `--worktree-task` runs do not keep rolling, and `--until`
+with them is refused.
+
 ## Spend ceiling
 
 To stop a take once it has cost a set amount, put a ceiling in `settings.json`:

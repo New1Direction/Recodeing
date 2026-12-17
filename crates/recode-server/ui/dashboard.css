@@ -6675,6 +6675,66 @@ body.is-resizing * {
   opacity: 0.85;
 }
 
+.effort-pill[data-effort="xhigh"],
+.effort-pill[data-effort="max"] {
+  border-color: var(--mint-border);
+  color: var(--mint);
+  background: var(--mint-soft);
+}
+
+.keep-rolling-pill {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.keep-rolling-pill[data-on="true"] {
+  border-color: var(--mint-border);
+  color: var(--mint);
+  background: var(--mint-soft);
+}
+
+.keep-rolling-pop {
+  padding: 10px 12px 12px;
+  gap: 8px;
+}
+
+.keep-rolling-hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.keep-rolling-field {
+  display: grid;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--dim);
+}
+
+.keep-rolling-field input {
+  font: inherit;
+  font-weight: 400;
+  font-size: 12.5px;
+  color: var(--text);
+  background: var(--surface, var(--panel));
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+
+.keep-rolling-field input#keep-rolling-cmd {
+  font-family: var(--mono, ui-monospace, monospace);
+}
+
+.keep-rolling-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
 .entry-fork-btn {
   margin-left: auto;
   opacity: 0;

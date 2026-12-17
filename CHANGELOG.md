@@ -2,6 +2,14 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Keep rolling: work until a check passes.** `--until "cargo test"` runs the check after each reply; while it fails, the end of its output goes back to the model and the turn goes on. The turn stops, with the code `keep_rolling_stopped` and the reason, after `--until-minutes` (default 120), when the model's reply starts with `NEEDS YOU`, or after two rounds in a row that change no files and fail the same way. The dashboard and the Mac app set it with **Keep rolling** beside the message box. Limits: the check runs as you, outside the sandbox; the model is told not to weaken the check, and nothing enforces that.
+
+### Fixed
+- **The Mac app's effort pill does something.** It cycled Low, Med and High, but the choice never reached the agent, and it showed Med while the connection's default applied. It is now a menu (Auto, Low, Medium, High, Extra high, Max), and the choice is passed to the chat's agent as `--effort`. Auto sends none. Limits: the choice lasts until the dashboard stops.
+
 ## [1.8.0] - 2026-12-17
 
 ### Added

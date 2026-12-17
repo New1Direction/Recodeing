@@ -733,7 +733,7 @@ let authChecked = false;
 let sessionMode = "unknown";
 let activeOrchestrator = "smart";
 let activeFrontierPair = null;
-let activeEffort = "medium";
+let activeEffort = "default";
 globalThis.__recodeSessionPrefs = { mode: activeOrchestrator, effort: activeEffort };
 let pendingEditor = null;
 let loadedThemes = [];
@@ -2859,17 +2859,6 @@ async function switchOrchestrator(mode, effortOverride) {
   }
 }
 
-function renderEffortUi() {
-  const labels = { low: "Low", medium: "Med", high: "High" };
-  if (ui["effort-label"]) {
-    ui["effort-label"].textContent = labels[activeEffort] || "Med";
-  }
-  if (ui["effort-btn"]) {
-    ui["effort-btn"].dataset.effort = activeEffort;
-  }
-  globalThis.__recodeSessionPrefs = { mode: activeOrchestrator, effort: activeEffort };
-}
-
 function showReady(event) {
   if (
     ready ||
@@ -2950,7 +2939,7 @@ function showReady(event) {
   renderOrchestratorUi(
     typeof event.orchestrator === "string" ? event.orchestrator : "smart",
   );
-  renderEffortUi();
+  void loadRunChoices();
   syncModelSwitcher(provider, model, event.available_models);
   loadSavedTakes();
   loadThemes();
@@ -6005,7 +5994,7 @@ function initWallpaper() {
 async function init() {
   initWallpaper();
   renderOrchestratorUi("smart");
-  renderEffortUi();
+  initRunChoices();
   const params = new URLSearchParams(window.location.search);
   if (params.get("mode") === "web") {
     await bootStandaloneBrowserOs();
@@ -12667,12 +12656,6 @@ async function runChangesReview(pathFilter = "") {
     }
   }
 }
-
-ui["effort-btn"]?.addEventListener("click", () => {
-  const order = ["low", "medium", "high"];
-  const next = order[(order.indexOf(activeEffort) + 1) % order.length];
-  pendingAction = switchOrchestrator(activeOrchestrator, next);
-});
 
 ui["sidebar-export-thread"]?.addEventListener("click", () => exportThread("md"));
 ui["handoff-close"]?.addEventListener("click", closeHandoffModal);

@@ -30,6 +30,7 @@ node --test crates/recode-server/tests/chat-look.test.cjs
 node --test crates/recode-server/tests/pick-and-snow.test.cjs
 node --test crates/recode-server/tests/climb.test.cjs
 node --test crates/recode-server/tests/connection.test.cjs
+node --test crates/recode-server/tests/run-choices.test.cjs
 node --test crates/recode-server/tests/field.test.cjs
 node --test crates/recode-press/tests/gallery.test.cjs
 node --test crates/recode-server/tests/pressings-view.test.cjs

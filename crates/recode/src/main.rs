@@ -5,6 +5,9 @@ use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
 #[cfg(test)]
 use install_info::find_installed_macos_app_in;
 use install_info::{find_installed_macos_app, format_install_lines, macos_app_version};
+#[cfg(test)]
+use pair::resolve_pair_preset;
+use pair::{PairPresetArg, resolve_pair_from_env};
 use recode_agent::budget::{CostReservation, RunBudget, RunLimits, RunUsage};
 use recode_agent::eval::{self, EvalOptions, EvalOutcome};
 use recode_agent::swarm::{self, SwarmCheck, SwarmOptions, SwarmProviders, SwarmUpdate};
@@ -48,6 +51,7 @@ mod mcp;
 mod mcp_serve;
 mod monitor;
 mod needle;
+mod pair;
 mod patch_review;
 mod permissions;
 mod press;
@@ -75,47 +79,6 @@ enum CompactModeArg {
     Llm,
 }
 
-#[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum)]
-enum PairPresetArg {
-    #[value(name = "opus+neon")]
-    OpusNeon,
-    #[value(name = "neon+opus")]
-    NeonOpus,
-}
-
-impl PairPresetArg {
-    fn slug(self) -> &'static str {
-        match self {
-            Self::OpusNeon => "opus+neon",
-            Self::NeonOpus => "neon+opus",
-        }
-    }
-}
-
-fn resolve_pair_preset(
-    pair: PairPresetArg,
-    has_anthropic_key: bool,
-    claude_plan_enabled: bool,
-    has_gemini_key: bool,
-    gemini_plan_enabled: bool,
-) -> ((ProviderArg, String), (ProviderArg, String)) {
-    let claude = if !has_anthropic_key && claude_plan_enabled {
-        (ProviderArg::ClaudeAgent, "opus".to_string())
-    } else {
-        (ProviderArg::Anthropic, "claude-opus-5-5".to_string())
-    };
-    let gemini_prov = if !has_gemini_key && gemini_plan_enabled {
-        ProviderArg::GeminiAgent
-    } else {
-        ProviderArg::Gemini
-    };
-    let neon = (gemini_prov, "gemini-4-neon".to_string());
-    match pair {
-        PairPresetArg::OpusNeon => (claude, neon),
-        PairPresetArg::NeonOpus => (neon, claude),
-    }
-}
-
 fn provider_arg_name(provider: ProviderArg) -> &'static str {
     match provider {
         ProviderArg::Anthropic => "anthropic",
@@ -128,30 +91,6 @@ fn provider_arg_name(provider: ProviderArg) -> &'static str {
         ProviderArg::Openrouter => "openrouter",
         ProviderArg::Local => "local",
     }
-}
-
-fn resolve_pair_from_env(pair: PairPresetArg) -> ((ProviderArg, String), (ProviderArg, String)) {
-    let has_anthropic_key = resolve_credential("ANTHROPIC_API_KEY").is_some()
-        || resolve_credential("ANTHROPIC_AUTH_TOKEN").is_some();
-    let claude_plan_enabled = Dirs::from_env().ok().is_some_and(|dirs| {
-        recode_llm::claude_agent::StateStore::new(dirs.claude_agent_state_file())
-            .load()
-            .is_ok_and(|s| s.enabled)
-    });
-    let has_gemini_key = resolve_credential("GEMINI_API_KEY").is_some()
-        || resolve_credential("GOOGLE_API_KEY").is_some();
-    let gemini_plan_enabled = Dirs::from_env().ok().is_some_and(|dirs| {
-        recode_llm::gemini_agent::StateStore::new(dirs.gemini_agent_state_file())
-            .load()
-            .is_ok_and(|s| s.enabled)
-    });
-    resolve_pair_preset(
-        pair,
-        has_anthropic_key,
-        claude_plan_enabled,
-        has_gemini_key,
-        gemini_plan_enabled,
-    )
 }
 
 #[derive(Parser)]
@@ -246,6 +185,13 @@ struct Args {
     /// Require a passing targeted verification check after file edits before ending a turn.
     #[arg(long)]
     verify_before_done: bool,
+    /// Keep rolling: after each reply, run this check in the project folder with `sh -c`. While it
+    /// fails, the end of its output goes back to the model and the turn goes on. See docs/REFERENCE.md.
+    #[arg(long, value_name = "COMMAND", value_parser = |s: &str| (!s.trim().is_empty()).then(|| s.to_string()).ok_or("the check command is empty"), conflicts_with_all = ["swarm", "eval", "worktree_task", "worker_batch", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
+    until: Option<String>,
+    /// How long a keep-rolling turn may go on, in minutes. Default 120.
+    #[arg(long, value_name = "MINUTES", requires = "until", value_parser = clap::value_parser!(u32).range(1..=1440))]
+    until_minutes: Option<u32>,
     /// Low-latency fast model for sub-agents and automatic context compaction.
     #[arg(long, value_name = "MODEL", env = "RECODE_FAST_MODEL")]
     fast_model: Option<String>,
@@ -2907,6 +2853,10 @@ async fn run_cli() -> Result<()> {
         agent.set_ultraspeed(true);
     }
     agent.set_effort(args.effort);
+    agent.set_keep_rolling(args.until.clone().map(|command| recode_agent::KeepRolling {
+        command,
+        limit: std::time::Duration::from_secs(u64::from(args.until_minutes.unwrap_or(120)) * 60),
+    }));
     if args.verify_before_done {
         agent.set_verify_before_done(true);
     }
