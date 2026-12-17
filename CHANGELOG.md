@@ -2,6 +2,11 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [Unreleased]
+
+### Changed
+- **A turn can take up to 100 model requests, not 20.** The limit is a safety net against a turn that never ends, but at 20 it cut off ordinary coding tasks: in benchmark runs against Claude Code, 11 Recodeing runs in `-p` mode ended on "the turn exceeded its limit of 20 model requests", 2 of them tasks it then failed. Claude Code sets no such limit. Limits: `--max-requests` still sets a lower shared limit for the run, and swarm roles keep their eight requests each.
+
 ## [1.8.0] - 2026-12-17
 
 ### Added

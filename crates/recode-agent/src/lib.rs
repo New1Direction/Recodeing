@@ -83,7 +83,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 use tokio::sync::{mpsc, oneshot};
 
-const MAX_REQUESTS_PER_TURN: usize = 20;
+/// A safety net against a turn that never ends, not a budget: at 20, ordinary coding tasks run in
+/// `-p` mode were cut off before they finished. `--max-requests` sets a lower shared limit.
+const MAX_REQUESTS_PER_TURN: usize = 100;
 const MAX_SWARM_REQUESTS_PER_ROLE: usize = 8;
 /// Maximum number of steering messages accepted at one model-step boundary.
 pub const MAX_STEERING_MESSAGES: usize = 16;

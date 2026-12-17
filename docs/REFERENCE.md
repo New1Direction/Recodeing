@@ -1996,8 +1996,8 @@ Concurrent agents reserve capacity atomically; reservations are not refunded aft
 The meter reports fresh input, cache reads and writes, output, and reasoning counts separately
 only when every admitted call reported each count; otherwise it prints `unknown`. Reasoning may
 already be included in output. On a normal conversation, specifying any of these flags enables the shared
-limit for that CLI invocation. Normal turns allow up to 20 requests by default; an explicit
-`--max-requests` above 20 raises that per-turn ceiling to the chosen shared maximum. Lower limits
+limit for that CLI invocation. Normal turns allow up to 100 requests by default; an explicit
+`--max-requests` above 100 raises that per-turn ceiling to the chosen shared maximum. Lower limits
 still stop the run at the chosen number, and swarm roles retain their separate eight-request limits.
 Budgets are not persisted across a resumed conversation or a new invocation; the
 [spend ceiling](#spend-ceiling) is the one exception. Long conversations can
