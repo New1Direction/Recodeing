@@ -115,9 +115,10 @@ real model or gateway; compatible servers and model IDs may behave differently. 
 reports a different model ID, the agent stops before acting on its reply. It cannot detect a
 provider's routing changes that are not reported in the response.
 
-By default `recode` uses `--gate ask`, which asks before actions that change things, and
-`--booth required`, which runs commands in the OS sandbox and refuses a command if the sandbox
-cannot be applied. If the sandbox cannot start on your machine, the error says so and names
+By default `recode` uses `--gate workspace`, which edits files and runs commands inside the project
+without asking and asks before writing outside it or running destructive or outward-facing
+commands, and `--booth required`, which runs commands in the OS sandbox with no network and refuses
+a command if the sandbox cannot be applied. If the sandbox cannot start on your machine, the error says so and names
 `--booth off`, which runs commands without it. These settings do not prevent project information
 from being sent to the model provider, and the command sandbox restricts writes and network, not
 reads. Review requested actions and results. To choose for every run, set `gate.mode` and
@@ -125,16 +126,16 @@ reads. Review requested actions and results. To choose for every run, set `gate.
 
 For one prompt, add `-x "YOUR REQUEST"`. One-shot mode cannot ask for approval: an action that
 requires it is refused, and when you have not chosen a mode the run ends with an error
-(`approval_unavailable`) that names the flags that let it act, such as `--gate workspace`. To paste a multiline prompt interactively, enter `/paste`, paste the text,
+(`approval_unavailable`) that names the flags that let it act, such as `--gate free`. To paste a multiline prompt interactively, enter `/paste`, paste the text,
 and enter `/end` on its own line. `/cancel` discards a paste.
 
 ## 4. Choose a working style
 
 | Option | What it does |
 | --- | --- |
-| No `--swarm` | A regular agent conversation. By default it asks before actions that change things and runs commands in the OS sandbox. |
-| `--gate ask` | The default. In an interactive session, ask before actions that change things. One-shot mode refuses those requiring approval. |
-| `--gate workspace` | Work inside the project without asking; still ask before writing outside it or running destructive or outward-facing commands. |
+| No `--swarm` | A regular agent conversation. By default it works inside the project without asking and runs commands in the OS sandbox. |
+| `--gate workspace` | The default. Work inside the project without asking; still ask before writing outside it or running destructive or outward-facing commands. |
+| `--gate ask` | In an interactive session, ask before every action that changes things. One-shot mode refuses those requiring approval. |
 | `--gate free` | Change files and run commands without asking, subject to the built-in floor. |
 | `--booth required` | The default. Require the native sandbox for shell commands; it does not sandbox every part of the agent. `--booth off` runs commands without it. |
 | `--swarm` | Run the fixed team on separate copies and leave a proposal for review. |

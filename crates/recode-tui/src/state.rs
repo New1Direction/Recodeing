@@ -143,6 +143,7 @@ const TUI_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/pair", "Show SOTA pairing (opus+neon | neon+opus)"),
     ("/brief", "Run PR brief review of current diff"),
     ("/thinking", "Toggle thinking display"),
+    ("/steps", "Show or fold the agent's steps (Ctrl-O)"),
     ("/diff", "Show git status & diff summary"),
     ("/shortcuts", "Show keyboard shortcuts"),
     ("/theme", "List or switch terminal theme"),
@@ -174,10 +175,15 @@ pub struct AppState {
     pub checklist_selected: usize,
     pub focus: PaneFocus,
     pub show_checklist: bool,
+    /// Every step the agent took, with its output. Off by default: finished steps fold into one
+    /// line, and Ctrl-O or `/steps` shows them.
+    pub show_steps: bool,
     active_thinking_idx: Option<usize>,
     active_text_idx: Option<usize>,
     active_tools: HashMap<String, usize>,
     pending_submit: Option<String>,
+    /// Messages typed while the agent works, waiting to be handed to the running turn.
+    steer_outbox: Vec<String>,
     input_history: Vec<String>,
     history_cursor: Option<usize>,
     history_draft: String,
@@ -216,10 +222,12 @@ impl AppState {
             checklist_selected: 0,
             focus: PaneFocus::Agent,
             show_checklist: false,
+            show_steps: false,
             active_thinking_idx: None,
             active_text_idx: None,
             active_tools: HashMap::new(),
             pending_submit: None,
+            steer_outbox: Vec::new(),
             input_history: Vec::new(),
             history_cursor: None,
             history_draft: String::new(),
@@ -527,6 +535,10 @@ impl AppState {
                     self.cursor = 0;
                     return UiAction::None;
                 }
+                KeyCode::Char('o') | KeyCode::Char('O') => {
+                    self.show_steps = !self.show_steps;
+                    return UiAction::None;
+                }
                 KeyCode::Char('a') | KeyCode::Char('A') => {
                     self.cursor = 0;
                     return UiAction::None;
@@ -599,12 +611,26 @@ impl AppState {
                 let raw = std::mem::take(&mut self.input);
                 self.cursor = 0;
                 if self.status.running {
-                    if raw.trim() == "/quit" {
+                    let trimmed = raw.trim();
+                    if trimmed == "/quit" {
                         self.should_quit = true;
                         return UiAction::Quit;
                     }
-                    if !raw.trim().is_empty() {
+                    if trimmed.is_empty() {
+                        return UiAction::None;
+                    }
+                    // A command waits for the turn to end; a message steers the running turn
+                    // at its next step, and shows now where it was sent.
+                    if trimmed.starts_with('/') || trimmed.starts_with('!') {
                         self.pending_submit = Some(raw);
+                    } else {
+                        self.record_input_history(trimmed);
+                        self.entries.push(TranscriptEntry {
+                            kind: EntryKind::User,
+                            text: redact_and_sanitize(trimmed),
+                        });
+                        self.steer_outbox.push(trimmed.to_owned());
+                        self.scroll_from_bottom = 0;
                     }
                     UiAction::None
                 } else {
@@ -979,12 +1005,16 @@ impl AppState {
             );
             return UiAction::None;
         }
+        if trimmed == "/steps" {
+            self.show_steps = !self.show_steps;
+            return UiAction::None;
+        }
         if trimmed == "/diff" {
             return UiAction::InlineShell("git status -sb && git diff --stat".to_owned());
         }
         if trimmed == "/shortcuts" {
             self.push_notice(
-                "Shortcuts: Enter send · Shift+Enter newline · Up/Down history · Tab complete /cmd or @file · Shift+Tab cycle mode · !<cmd> shell · Ctrl-L clear · Ctrl-C cancel · Ctrl-D or /quit exit",
+                "Shortcuts: Enter send · Shift+Enter newline · Up/Down history · Tab complete /cmd or @file · Shift+Tab cycle mode · !<cmd> shell · Ctrl-O show or fold steps · Ctrl-L clear · Ctrl-C cancel · Ctrl-D or /quit exit",
                 false,
             );
             return UiAction::None;
@@ -1453,11 +1483,36 @@ impl AppState {
             .any(|entry| !matches!(entry.kind, EntryKind::Notice { .. }))
     }
 
+    /// Messages typed during the turn that the agent has not taken yet.
+    pub fn take_steering(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.steer_outbox)
+    }
+
+    /// Put back messages the turn ended without taking, ahead of any typed since.
+    pub fn return_steering(&mut self, mut undelivered: Vec<String>) {
+        undelivered.append(&mut self.steer_outbox);
+        self.steer_outbox = undelivered;
+    }
+
     pub fn finish_turn(&mut self) -> Option<UiAction> {
         self.status.running = false;
         self.turn_started = None;
         self.active_thinking_idx = None;
         self.active_text_idx = None;
+        // Messages the turn ended before taking start the next turn. They are on screen already.
+        let undelivered = self.take_steering();
+        if !undelivered.is_empty() {
+            if let Some(command) = self.pending_submit.take() {
+                self.push_notice(
+                    &format!(
+                        "Not run, because a message was still waiting: {}",
+                        redact_and_sanitize(command.trim())
+                    ),
+                    false,
+                );
+            }
+            return Some(UiAction::SubmitPrompt(undelivered.join("\n\n")));
+        }
         self.pending_submit
             .take()
             .map(|pending| self.submit_text(pending))
@@ -1597,6 +1652,62 @@ mod tests {
         let mut state = AppState::new(test_status(), vec!["[notice]".into()]);
         let _ = state.submit_text("hello".into());
         assert!(state.has_conversation());
+    }
+
+    fn type_and_enter(state: &mut AppState, text: &str) {
+        for ch in text.chars() {
+            state.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    }
+
+    #[test]
+    fn a_message_typed_while_the_agent_works_steers_it_and_shows_at_once() {
+        let mut state = AppState::new(test_status(), Vec::new());
+        state.begin_turn();
+        type_and_enter(&mut state, "use tabs, not spaces");
+        assert_eq!(state.input, "");
+        assert!(matches!(
+            state.entries.last(),
+            Some(TranscriptEntry { kind: EntryKind::User, text }) if text == "use tabs, not spaces"
+        ));
+        assert_eq!(
+            state.take_steering(),
+            vec!["use tabs, not spaces".to_owned()]
+        );
+        assert!(state.take_steering().is_empty());
+        // Taken by the turn: nothing is left for the next one.
+        assert_eq!(state.finish_turn(), None);
+    }
+
+    #[test]
+    fn a_message_the_turn_did_not_take_starts_the_next_turn_without_showing_twice() {
+        let mut state = AppState::new(test_status(), Vec::new());
+        state.begin_turn();
+        type_and_enter(&mut state, "first");
+        let typed = state.take_steering();
+        type_and_enter(&mut state, "second");
+        state.return_steering(typed);
+        let shown = state.entries.len();
+        assert_eq!(
+            state.finish_turn(),
+            Some(UiAction::SubmitPrompt("first\n\nsecond".into()))
+        );
+        assert_eq!(state.entries.len(), shown);
+    }
+
+    #[test]
+    fn a_command_typed_while_the_agent_works_waits_for_the_turn_to_end() {
+        let mut state = AppState::new(test_status(), Vec::new());
+        state.begin_turn();
+        type_and_enter(&mut state, "/diff");
+        assert!(state.take_steering().is_empty());
+        assert_eq!(
+            state.finish_turn(),
+            Some(UiAction::InlineShell(
+                "git status -sb && git diff --stat".into()
+            ))
+        );
     }
 
     #[test]

@@ -182,7 +182,8 @@ by tests; a real Pi session was not run in automated tests.
 Review the project, provider and model displayed on the page. These are the selected settings, not
 proof that the provider, credentials, model or sandbox are available. A real provider can receive
 relevant project content and may charge for calls. The dashboard starts the child with `--no-save
---gate ask --booth required`. User-configured gate rules can still permit calls without a question.
+--gate workspace --booth required`, or with the `gate.mode` from your own settings file when you
+chose one (a project's settings file cannot). User-configured gate rules can still permit calls without a question.
 
 The required command sandbox restricts writes and network where available, but does not restrict
 reads; if it cannot be applied, the command is refused. It does not confine provider requests or
@@ -286,7 +287,7 @@ cp -R integrations/vscode/. "$HOME/.vscode/extensions/recodeing-local.recodeing-
 Reload VS Code and use **Recodeing: Try Offline Demo** from the command palette, or open a trusted
 project and choose **Recodeing: Open Live Dashboard** or **Recodeing: Open Agent Terminal**. When
 multiple folders are open, choose the project explicitly. The dashboard command opens a terminal
-with the private link; the agent terminal starts an interactive session with `--gate ask --booth
+with the private link; the agent terminal starts an interactive session with `--gate workspace --booth
 required`. Settings under `recode.executable`, `recode.provider`, and `recode.model` are
 machine-scoped. A blank model uses `RECODE_MODEL`. The executable must be trusted and available
 where the extension host runs.

@@ -246,11 +246,11 @@ test("dashboard starts in the selected workspace with separate process arguments
   assert.equal(info.length, 1);
 });
 
-test("agent terminal explicitly requires approval and sandbox", async () => {
+test("agent terminal works in the project and requires the sandbox", async () => {
   await commands["recode.openTerminal"]();
   assert.deepEqual(terminals[0].shellArgs, [
     "--gate",
-    "ask",
+    "workspace",
     "--booth",
     "required",
     "--provider",
@@ -303,7 +303,7 @@ test("supports all v1.4 subscription/cloud providers and --pair presets", async 
   await commands["recode.openTerminal"]();
   assert.deepEqual(terminals[4].shellArgs, [
     "--gate",
-    "ask",
+    "workspace",
     "--booth",
     "required",
     "--pair",

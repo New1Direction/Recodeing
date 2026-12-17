@@ -374,6 +374,19 @@ impl Dashboard {
     ) -> Result<Self, DashboardError> {
         let ep = cloud_auth::bind_endpoint(config.port, &cloud_opts).await?;
         let token = ep.token;
+        let dirs_override = match &cloud_opts.recode_home {
+            Some(root) => Some(
+                recode_core::paths::Dirs::resolve(|name| {
+                    (name == "RECODE_HOME").then(|| root.display().to_string())
+                })
+                .map_err(|error| DashboardError::Bots(error.to_string()))?,
+            ),
+            None => None,
+        };
+        let data_dir = match &dirs_override {
+            Some(dirs) => Some(dirs.data.clone()),
+            None => recode_core::paths::Dirs::from_env().ok().map(|d| d.data),
+        };
         let live_manager = (config.intro.mode == "live").then(|| {
             Arc::new(session::LiveSessionManager::new(
                 config.intro.provider.clone(),
@@ -402,7 +415,7 @@ impl Dashboard {
         let initial_perm = permissions_api::PermissionState::from_intro_gate(&config.intro.gate);
         let live_session = cloud_opts.force_bots || config.intro.mode == "live";
         let bots = bots_api::BotsRuntime::from_env(
-            recode_core::paths::Dirs::from_env().ok().map(|d| d.data),
+            data_dir.clone(),
             config.executable.clone(),
             live_session,
         )
@@ -433,12 +446,12 @@ impl Dashboard {
             project_dir: std::sync::RwLock::new(initial_project),
             sandbox_manager: Arc::new(sandbox_api::SandboxManager::default()),
             worktree_manager: Arc::new(worktree_api::WorktreeManager::default()),
-            walkaway_manager: Arc::new(walkaway::WalkAwayManager::default()),
+            walkaway_manager: Arc::new(walkaway::WalkAwayManager::open(data_dir)),
             swarm_manager: Arc::new(swarm_runtime::SwarmManager::default()),
             automation_manager: Arc::new(automations_api::AutomationManager::default()),
             wallpaper_manager: Arc::new(wallpaper_api::WallpaperManager::default()),
             uphill_runs: uphill_run::UphillRuns::default(),
-            dirs_override: None,
+            dirs_override,
             chatgpt: Arc::new(chatgpt_api::ChatGptManager::default()),
             claude_agent: Arc::new(claude_agent_api::ClaudeAgentManager::default()),
             gemini_agent: Arc::new(gemini_agent_api::GeminiAgentManager::default()),
@@ -1424,7 +1437,7 @@ pub(crate) fn ready_event(
         "provider": provider.as_ref().map(|item| &item.0),
         "model": model.as_ref().map(|item| &item.0),
         "model_redacted": model.as_ref().is_some_and(|item| item.1),
-        "orchestrator": orchestrator.unwrap_or("fast"),
+        "orchestrator": orchestrator.unwrap_or("smart"),
         "take_id": take_id,
         "available_models": available_models,
         "mode": mode,

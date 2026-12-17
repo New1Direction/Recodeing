@@ -123,8 +123,8 @@ class WorkReceipt {
               .map((entry) => entry && entry.path)
               .filter((p) => typeof p === "string"),
           );
-        if (event.name === "patch_files" && Array.isArray(input.edits))
-          paths = input.edits.map((entry) => entry && entry.path);
+        if (["patch", "patch_files"].includes(event.name) && Array.isArray(input.edits))
+          paths = paths.concat(input.edits.map((entry) => entry && entry.path));
         if (event.name === "move_file") {
           paths = [input.from, input.to].filter((p) => typeof p === "string");
         }

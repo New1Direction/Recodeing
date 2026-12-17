@@ -566,29 +566,34 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
                 let (choice_tx, mut choice_rx) = mpsc::channel::<ChoiceRequest>(1);
                 let (approval_tx, mut approval_rx) = mpsc::channel::<ApprovalRequest>(1);
                 let mut active_question: Option<ActiveQuestion> = None;
+                // Messages typed while the turn runs, taken by the agent after a step.
+                let steering: Arc<std::sync::Mutex<std::collections::VecDeque<String>>> =
+                    Arc::default();
 
                 let turn_result = {
                     let msg_tx_update = msg_tx.clone();
                     let msg_tx_obs = msg_tx.clone();
-                    let fut = agent.turn_observed_with_interactions(
+                    let steering_for_turn = Arc::clone(&steering);
+                    let fut = agent.turn_observed_with_steering(
                         &effective_prompt,
-                        move |update| match update {
-                            Update::Notice(text) => {
-                                let _ = msg_tx_update.send(AgentMsg::Notice(text.to_owned()));
-                            }
-                            Update::Meter(line) => {
-                                let _ = msg_tx_update.send(AgentMsg::Meter(line.to_owned()));
-                            }
-                            Update::HelperReport { id, tool, output } => {
-                                let _ = msg_tx_update.send(AgentMsg::HelperReport(
-                                    id.to_owned(),
-                                    tool.to_owned(),
-                                    output.clone(),
-                                ));
-                            }
-                            _ => {}
-                        },
-                        move |obs| match obs {
+                        (
+                            move |update| match update {
+                                Update::Notice(text) => {
+                                    let _ = msg_tx_update.send(AgentMsg::Notice(text.to_owned()));
+                                }
+                                Update::Meter(line) => {
+                                    let _ = msg_tx_update.send(AgentMsg::Meter(line.to_owned()));
+                                }
+                                Update::HelperReport { id, tool, output } => {
+                                    let _ = msg_tx_update.send(AgentMsg::HelperReport(
+                                        id.to_owned(),
+                                        tool.to_owned(),
+                                        output.clone(),
+                                    ));
+                                }
+                                _ => {}
+                            },
+                            move |obs| match obs {
                             TurnObservation::TextDelta(d) => {
                                 let _ = msg_tx_obs.send(AgentMsg::TextDelta(d.to_owned()));
                             }
@@ -628,14 +633,22 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
                                     msg_tx_obs.send(AgentMsg::Bounced(before_tokens, after_tokens));
                             }
                             TurnObservation::UserMessage(_)
+                            // Shown when it was typed.
                             | TurnObservation::SteeringMessage(_)
                             // Shown from Update::HelperReport.
                             | TurnObservation::HelperReport(_)
                             | TurnObservation::RequestStarted { .. }
                             | TurnObservation::ToolCallDraft { .. } => {}
                         },
-                        choice_tx,
-                        Some(approval_tx),
+                            |_| {},
+                        ),
+                        (choice_tx, Some(approval_tx)),
+                        move || {
+                            steering_for_turn
+                                .lock()
+                                .ok()
+                                .and_then(|mut queue| queue.pop_front())
+                        },
                         cancel.clone(),
                     );
                     tokio::pin!(fut);
@@ -721,6 +734,12 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
                                             }
                                             _ => {}
                                         }
+                                        let typed = state.take_steering();
+                                        if !typed.is_empty()
+                                            && let Ok(mut queue) = steering.lock()
+                                        {
+                                            queue.extend(typed);
+                                        }
                                         guard.terminal.draw(|frame| draw(frame, &state))?;
                                     }
                                     Some(Ok(Event::Resize(_, _))) => {
@@ -755,6 +774,11 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
                     }
                 }
                 refresh_riffs(agent, &mut state).await;
+                let undelivered: Vec<String> = steering
+                    .lock()
+                    .map(|mut queue| queue.drain(..).collect())
+                    .unwrap_or_default();
+                state.return_steering(undelivered);
                 if let Some(queued) = state.finish_turn() {
                     next_action = queued;
                 }

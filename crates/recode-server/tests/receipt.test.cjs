@@ -111,3 +111,32 @@ test("a closed session leaves an unfinished turn unknown", () => {
   assert.equal(finished.status, "unknown");
   assert.equal([...finished.tools.values()][0].status, "proposed");
 });
+
+test("a patch's files come from its edits", () => {
+  const receipt = new WorkReceipt();
+  receipt.observe(user("Fix both"));
+  receipt.observe(proposed("call1", "patch"));
+  receipt.observe({
+    type: "system",
+    subtype: "tool_started",
+    tool_use_id: "call1",
+    name: "patch",
+    input: {
+      dry_run: false,
+      edits: [
+        { path: "app.py", old_text: "a - b", new_text: "a + b" },
+        { path: "lib/util.py", old_text: "x", new_text: "y" },
+      ],
+    },
+  });
+  receipt.observe(result("call1", false));
+  const finished = receipt.observe({
+    type: "system",
+    subtype: "turn_finished",
+    stop_reason: "end_turn",
+  });
+  assert.deepEqual(receipt.summarizeVerification(finished).filesModified, [
+    "app.py",
+    "lib/util.py",
+  ]);
+});

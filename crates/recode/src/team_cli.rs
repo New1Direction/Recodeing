@@ -426,9 +426,11 @@ mod tests {
     #[test]
     fn team_init_writes_valid_settings_and_trust_roundtrips() {
         let tmp = tempfile::tempdir().unwrap();
-        let project = tmp.path().join("repo");
+        // Trust needs the canonical path; on macOS the temporary folder is behind a symlink.
+        let tmp_root = tmp.path().canonicalize().unwrap();
+        let project = tmp_root.join("repo");
         std::fs::create_dir_all(&project).unwrap();
-        let root = tmp.path().join("recode-home");
+        let root = tmp_root.join("recode-home");
         let dirs = Dirs {
             home: root.clone(),
             config: root.join("config"),

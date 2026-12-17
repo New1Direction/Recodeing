@@ -78,9 +78,9 @@ API keys go in the instance's Environment settings, or in your key file through 
 | `--setup` | | Runs the model setup in a terminal and exits. Editors run this for "Set up a model". |
 
 The defaults are the terminal's: without `--gate` or `--booth`, `gate.mode` and `booth.mode` in
-your own settings file decide, and without those the mode is `ask` and the booth `required`. A
-project's settings file cannot set either. A session can always ask, because each question goes
-to the editor, so the default `ask` never refuses an action the way a run that cannot ask does
+your own settings file decide, and without those the mode is `workspace` and the booth `required`.
+A project's settings file cannot set either. A session can always ask, because each question goes
+to the editor, so the default `workspace` never refuses an action the way a run that cannot ask does
 (`approval_unavailable`). The mode and booth in force, and where each came from, are printed on
 stderr when a session starts.
 

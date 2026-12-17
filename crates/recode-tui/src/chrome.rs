@@ -58,12 +58,25 @@ pub(crate) fn compact_tokens(n: u64) -> String {
 
 /// `model · Mode · gate x`: the words the prompt label and the welcome card share.
 fn session_summary(status: &StatusInfo) -> String {
-    format!(
-        "{} · {} · gate {}",
-        sanitize_terminal_text(&status.model),
-        mode_label(&status.mode),
-        sanitize_terminal_text(&status.gate_mode)
-    )
+    let mut summary = sanitize_terminal_text(&status.model);
+    if status.mode != "smart" && !status.mode.is_empty() {
+        summary.push_str(" · ");
+        summary.push_str(mode_label(&status.mode));
+    }
+    if let Some(gate) = gate_words(&status.gate_mode) {
+        summary.push_str(" · ");
+        summary.push_str(&gate);
+    }
+    summary
+}
+
+/// The permission mode in plain words, or `None` for the default (`workspace`), which needs no
+/// mention: the agent works inside the project and asks before anything outside it.
+pub(crate) fn gate_words(gate: &str) -> Option<String> {
+    match gate {
+        "workspace" | "" => None,
+        other => Some(format!("{} mode", sanitize_terminal_text(other))),
+    }
 }
 
 /// The model name keeps at least this many cells before the label drops it.
@@ -75,16 +88,17 @@ pub(crate) const UNPLUGGED_TAG: &str = "unplugged";
 /// `gate x`, plus `· net y` when the booth network is open and `· unplugged` in unplugged mode:
 /// what must stay on screen.
 pub(crate) fn safety_label(status: &StatusInfo) -> String {
-    let mut label = format!("gate {}", sanitize_terminal_text(&status.gate_mode));
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(gate) = gate_words(&status.gate_mode) {
+        parts.push(gate);
+    }
     if let Some(network) = &status.network {
-        label.push_str(" · net ");
-        label.push_str(&sanitize_terminal_text(network));
+        parts.push(format!("net {}", sanitize_terminal_text(network)));
     }
     if status.unplugged {
-        label.push_str(" · ");
-        label.push_str(UNPLUGGED_TAG);
+        parts.push(UNPLUGGED_TAG.to_owned());
     }
-    label
+    parts.join(" · ")
 }
 
 /// A label as spans: the unplugged tag, when it ends the label, in the accent colour.
@@ -107,15 +121,25 @@ fn label_spans(label: String, unplugged: bool, rest: Style, p: &Palette) -> Vec<
 pub(crate) fn prompt_label(status: &StatusInfo, max: usize) -> String {
     let safety = safety_label(status);
     let model = sanitize_terminal_text(&status.model);
-    let mode = mode_label(&status.mode);
-    let full = format!("{model} · {mode} · {safety}");
+    let mut after_model = String::new();
+    if status.mode != "smart" && !status.mode.is_empty() {
+        after_model.push_str(" · ");
+        after_model.push_str(mode_label(&status.mode));
+    }
+    if !safety.is_empty() {
+        after_model.push_str(" · ");
+        after_model.push_str(&safety);
+    }
+    let full = format!("{model}{after_model}");
     if full.width() <= max {
         return full;
     }
-    let after_model = format!(" · {mode} · {safety}");
     let model_room = max.saturating_sub(after_model.width());
     if model_room >= MIN_MODEL_CELLS {
         return format!("{}{after_model}", keep_head(&model, model_room));
+    }
+    if safety.is_empty() {
+        return keep_head(&model, max);
     }
     keep_head(&safety, max)
 }
@@ -311,9 +335,14 @@ pub(crate) fn welcome_header(
     ]));
     let status = &state.status;
     let mut session = session_summary(status);
-    if let Some(booth) = &status.booth {
-        session.push_str(" · booth ");
-        session.push_str(&sanitize_terminal_text(booth));
+    match status.booth.as_deref() {
+        // The default: commands run sandboxed. Only a weaker booth is worth a word.
+        None | Some("required") => {}
+        Some("off") => session.push_str(" · commands not sandboxed"),
+        Some(booth) => {
+            session.push_str(" · booth ");
+            session.push_str(&sanitize_terminal_text(booth));
+        }
     }
     if let Some(network) = &status.network {
         session.push_str(" · network ");

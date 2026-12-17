@@ -1179,16 +1179,32 @@ async fn run_cli() -> Result<()> {
                 };
                 // Only what the project's settings file may decide without or with the person's
                 // trust reaches the dashboard: it hands the sub-agent choice to every run.
-                let loaded_dash_settings = if !demo && let Ok(dirs) = Dirs::from_env() {
+                let dash_settings = if !demo && let Ok(dirs) = Dirs::from_env() {
                     settings::load(&dirs, Some(&project), None)
                         .ok()
                         .and_then(|loaded| {
-                            recode_mcp::trust::applied_settings(&dirs, &project, &loaded).ok()
+                            let applied =
+                                recode_mcp::trust::applied_settings(&dirs, &project, &loaded)
+                                    .ok()?;
+                            Some((loaded, applied.settings))
                         })
-                        .map(|applied| applied.settings)
                 } else {
                     None
                 };
+                // The person's own `gate.mode` decides, as it does for the terminal; a project's
+                // file cannot. Without one the dashboard works in the project without asking.
+                let dash_perms = permissions::resolve(
+                    false,
+                    None,
+                    None,
+                    match &dash_settings {
+                        Some((loaded, applied)) => {
+                            permissions::UserChoice::from_settings(Some(loaded), applied)
+                        }
+                        None => permissions::UserChoice::default(),
+                    },
+                )?;
+                let loaded_dash_settings = dash_settings.map(|(_, applied)| applied);
                 let mut available_models = Vec::new();
                 if mode == "live" {
                     let mut push_model = |prov: &str, m: &str| {
@@ -1311,7 +1327,11 @@ async fn run_cli() -> Result<()> {
                         pair_dash_partner.as_ref().map(|(_, m)| m.clone()),
                     )
                 };
-                let gate_mode = if demo { "free" } else { "ask" };
+                let gate_mode = if demo {
+                    "free"
+                } else {
+                    dash_perms.gate.label()
+                };
                 let intro = recode_server::SessionIntro {
                     mode: mode.into(),
                     provider: if mode == "live" {
@@ -3079,7 +3099,10 @@ async fn run_cli() -> Result<()> {
             line_take = Some(line::SavedTake { record, resumed });
         }
         if use_tui {
-            startup_notices.push(format!("[saved conversation: {take}]"));
+            // The screen names no internal IDs; a resumed conversation says so in words.
+            if resumed {
+                startup_notices.push("Continuing your saved conversation.".to_owned());
+            }
         } else {
             eprintln!("[saved conversation: {take}]");
         }

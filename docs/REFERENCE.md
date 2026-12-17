@@ -81,17 +81,18 @@ model is configured, and the command shell and Git appear to be available. For O
 `recode --doctor --provider openai --model YOUR_OPENAI_MODEL`. It never prints key values or contacts
 a provider; a configured key or model may still be invalid or unavailable.
 
-The default permission mode is `ask`, and commands run in the booth (`--booth required`, the OS
-sandbox), unless you choose otherwise. `ask` asks before each change and command when someone can
-answer: an interactive terminal, the dashboard, or `--live-input`. A run that cannot ask (`-x`,
-piped prompts, `--output-format json`, `--stream-json` without `--live-input`) refuses those
-actions at once instead of waiting. When the mode is `ask` only because none was chosen, such a run
-prints a notice at the start and ends with exit status 1 and the code `approval_unavailable`,
-naming the flags that let it act: `--gate workspace` (works inside the project without asking;
-still asks before writing outside it or running destructive or outward-facing commands),
-`--gate free` (acts without asking, subject to the built-in floor) or `--full-auto`. An explicit
-`--gate ask` keeps exit status 0. `--swarm` and `--worktree-task` change files and can never
-ask, so with no chosen mode they stop before any model request.
+The default permission mode is `workspace`, and commands run in the booth (`--booth required`,
+the OS sandbox, with no network), unless you choose otherwise. `workspace` edits files and runs
+commands inside the project without asking, and asks before writing outside the project and before
+destructive or outward-facing commands when someone can answer: an interactive terminal, the
+dashboard, or `--live-input`. `--gate ask` asks before every change and command. A run that cannot
+ask (`-x`, piped prompts, `--output-format json`, `--stream-json` without `--live-input`) refuses
+the actions that need a question at once instead of waiting. When the mode is the default only
+because none was chosen and such a run refused an action, it ends with exit status 1 and the code
+`approval_unavailable`, naming the flags that let it act: `--gate free` (acts without asking,
+subject to the built-in floor) or `--full-auto`. An explicitly chosen mode keeps exit status 0.
+`--swarm` and `--worktree-task` with no chosen mode work in their own copies under the
+`workspace` rules.
 
 **Permission default limits:** A project's gate rules still apply: an `allow` rule in a cloned
 project's `.recode/settings.json` skips the question for that tool, even under the default. The

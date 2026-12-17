@@ -275,7 +275,7 @@ impl LiveSessionManager {
                 subagent_provider,
                 subagent_model,
                 orch_env: None,
-                orchestrator: "fast".into(),
+                orchestrator: "smart".into(),
                 gate_mode: None,
                 ultraspeed: false,
                 no_push: false,

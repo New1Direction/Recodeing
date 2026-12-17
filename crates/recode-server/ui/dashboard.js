@@ -757,6 +757,8 @@ const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const receiptTracker = new globalThis.WorkReceipt();
 let firstSent = false;
 let active = false;
+/** Whether the key that sent the message already chose steer or queue. */
+let deliveryChosenByKey = false;
 let standaloneBrowserOs = false;
 let finishing = false;
 let ended = false;
@@ -1416,7 +1418,7 @@ function offlineWords(ended, hadConnection) {
 function controls() {
   const locked = !connected || !ready || finishing || ended;
   ui.send.disabled = locked;
-  ui.send.title = active ? "Queue next (Enter)" : "Send (Enter)";
+  ui.send.title = active ? "Steer (Enter) · queue for after (⌘Enter)" : "Send (Enter)";
   ui.cut.disabled = !connected || !firstSent || !active || ended;
   ui.finish.disabled = !connected || !firstSent || finishing || ended;
   ui.delivery.disabled = locked;
@@ -2437,16 +2439,44 @@ function mergeAvailableModels(existing, incoming) {
   return merged;
 }
 
+// Group headings say who pays for a model: a plan, or an API key.
 const PROVIDER_NAMES = {
-  anthropic: "Claude",
+  anthropic: "Claude API key",
   "claude-agent": "Claude plan",
   chatgpt: "ChatGPT plan",
-  openai: "OpenAI API", deepseek: "DeepSeek",
+  openai: "OpenAI API key",
+  deepseek: "DeepSeek API key",
   openrouter: "OpenRouter",
-  gemini: "Gemini",
+  gemini: "Gemini API key",
   "gemini-agent": "Gemini plan",
   local: "Local server",
 };
+
+/** The model we would pick ourselves; marked in the picker. */
+const RECOMMENDED_MODEL = /(^|\/)claude-opus-5-5$|^opus$/;
+
+const WORD_SPELLINGS = { gpt: "GPT", glm: "GLM", deepseek: "DeepSeek", qwen: "Qwen" };
+
+/** A model ID as people say it: `claude-opus-5-5` → `Claude Opus 5.5`. */
+function friendlyModelName(id) {
+  const raw = String(id || "");
+  if (raw === "opus") return "Claude Opus";
+  if (!/^[a-z0-9.\-]+$/i.test(raw)) return raw;
+  const words = [];
+  for (const part of raw.split("-")) {
+    const previous = words[words.length - 1];
+    if (/^\d+$/.test(part) && previous !== undefined && /^\d+(\.\d+)?$/.test(previous)) {
+      words[words.length - 1] = `${previous}.${part}`;
+    } else if (/^\d/.test(part) && previous === "GPT") {
+      words[words.length - 1] = `GPT-${part}`;
+    } else if (WORD_SPELLINGS[part.toLowerCase()]) {
+      words.push(WORD_SPELLINGS[part.toLowerCase()]);
+    } else {
+      words.push(part.charAt(0).toUpperCase() + part.slice(1));
+    }
+  }
+  return words.join(" ");
+}
 
 function optionsSupportFrontierPair(options) {
   const list = Array.isArray(options) ? options : [];
@@ -2472,20 +2502,6 @@ function syncModelSwitcher(provider, model, options) {
   }
   availableModels = options;
   ui["model-select"].replaceChildren();
-  if (optionsSupportFrontierPair(options)) {
-    const pairGroup = document.createElement("optgroup");
-    pairGroup.label = "SOTA Orchestration";
-    for (const [val, label] of [
-      ["pair::opus-neon", "Opus 5.5 + Gemini 4 Neon"],
-      ["pair::neon-opus", "Gemini 4 Neon + Opus 5.5"],
-    ]) {
-      const opt = document.createElement("option");
-      opt.value = val;
-      opt.textContent = label;
-      pairGroup.append(opt);
-    }
-    ui["model-select"].append(pairGroup);
-  }
   let matchedIndex = 0;
   const groups = new Map();
   options.forEach((opt, idx) => {
@@ -2494,8 +2510,11 @@ function syncModelSwitcher(provider, model, options) {
     const groupName = PROVIDER_NAMES[opt.provider] || opt.provider;
     const hasOwnLabel =
       opt.label && opt.label !== opt.model && opt.label !== `${opt.provider} / ${opt.model}`;
-    el.textContent = safe(hasOwnLabel ? opt.label.replace(` (${groupName})`, "") : opt.model);
-    if (hasOwnLabel) el.dataset.note = safe(opt.model);
+    const name = hasOwnLabel
+      ? opt.label.replace(` (${groupName})`, "")
+      : friendlyModelName(opt.model);
+    el.textContent = safe(RECOMMENDED_MODEL.test(opt.model) ? `${name} · Recommended` : name);
+    el.dataset.note = safe(opt.model);
     if (opt.provider === provider && opt.model === model) matchedIndex = idx;
     if (!groups.has(opt.provider)) {
       const group = document.createElement("optgroup");
@@ -2505,6 +2524,21 @@ function syncModelSwitcher(provider, model, options) {
     }
     groups.get(opt.provider).append(el);
   });
+  // Two models working together come last: one model is the usual choice.
+  if (optionsSupportFrontierPair(options)) {
+    const pairGroup = document.createElement("optgroup");
+    pairGroup.label = "Two models together";
+    for (const [val, label] of [
+      ["pair::opus-neon", "Claude Opus 5.5 leads, Gemini 4 Neon helps"],
+      ["pair::neon-opus", "Gemini 4 Neon leads, Claude Opus 5.5 helps"],
+    ]) {
+      const opt = document.createElement("option");
+      opt.value = val;
+      opt.textContent = label;
+      pairGroup.append(opt);
+    }
+    ui["model-select"].append(pairGroup);
+  }
   // Grouping reorders the options, so select by value, not by position.
   if (activeFrontierPair && optionsSupportFrontierPair(options)) {
     ui["model-select"].value = `pair::${activeFrontierPair}`;
@@ -3653,6 +3687,8 @@ ui.composer.addEventListener("submit", async (event) => {
     }
     const text = ui.prompt.value;
     if (!text.trim() && pendingAttachments.length === 0) return;
+    // The send button, like Enter, steers a running turn.
+    if (!deliveryChosenByKey && active && ui.delivery) ui.delivery.value = "punch_in";
     const parsed = text.trim() ? window.RecodeCommands?.parseInput(text) : null;
     if (parsed && parsed.kind === "command") {
       ui.prompt.value = "";
@@ -3663,6 +3699,7 @@ ui.composer.addEventListener("submit", async (event) => {
     await submitPromptText(text);
     syncPromptRows();
   } finally {
+    deliveryChosenByKey = false;
     if (ui.delivery) ui.delivery.value = "line_up";
   }
 });
@@ -3945,11 +3982,15 @@ ui.prompt.addEventListener("keydown", (event) => {
       return;
     }
     event.preventDefault();
-    const steerChord =
+    // While the agent works, Enter steers it at its next step; a modifier queues the message
+    // for after the turn instead.
+    const modifier = event.metaKey || event.ctrlKey || event.altKey;
+    const steer =
       (heldSteerKeys.has("ArrowUp") && heldSteerKeys.has("ArrowLeft")) ||
-      (active && (event.metaKey || event.ctrlKey || event.altKey));
+      (active && !modifier);
     if (ui.delivery) {
-      ui.delivery.value = steerChord ? "punch_in" : "line_up";
+      ui.delivery.value = steer ? "punch_in" : "line_up";
+      deliveryChosenByKey = true;
     }
     heldSteerKeys.clear();
     ui.composer.requestSubmit();

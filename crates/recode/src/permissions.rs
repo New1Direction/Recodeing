@@ -2,8 +2,10 @@
 //!
 //! Each of the two comes from the first of: `--full-auto`; its own flag (`--gate`, `--booth`);
 //! the user's own settings file (`gate.mode`, `booth.mode`; a project's file never counts); the
-//! built-in default, `ask` and `required`. Someone who has not chosen is asked before changes and
-//! commands, and commands run inside the booth.
+//! built-in default, `workspace` and `required`. Someone who has not chosen gets an agent that
+//! edits files and runs commands inside the project without asking; commands run inside the
+//! booth, with no network. It still asks before writing outside the project and before
+//! destructive or outward-facing commands, and a run that cannot ask refuses those.
 //!
 //! The booth's network comes from `--booth-network`, then `booth.network` in the settings the run
 //! acts on (a project's file can only make it stricter), then `deny`. `--booth-network` with the
@@ -32,6 +34,9 @@ pub(crate) const APPROVAL_UNAVAILABLE: &str = "approval_unavailable";
 
 /// What the person can pass to let a run that cannot ask act, in the order they are offered.
 const GATE_FLAGS: &str = "--gate workspace, --gate free or --full-auto";
+
+/// What lets a run act that the default `workspace` mode asks about.
+const BEYOND_WORKSPACE_FLAGS: &str = "--gate free or --full-auto";
 
 /// Where a mode in force came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,7 +126,7 @@ pub(crate) fn resolve(
     let (gate, gate_from) = match (gate, user.gate) {
         (Some(flag), _) => (flag, Source::Flag),
         (None, Some(mode)) => (gate_from_settings(mode)?, Source::Settings),
-        (None, None) => (GateArg::Ask, Source::Default),
+        (None, None) => (GateArg::Workspace, Source::Default),
     };
     let (booth, booth_from) = match (booth, user.booth) {
         (Some(flag), _) => (flag, Source::Flag),
@@ -414,9 +419,14 @@ impl Permissions {
         }
     }
 
-    /// Counts refusals for the end-of-run error, when the run cannot ask only by default.
+    /// Counts refusals for the end-of-run error, when the run cannot ask and nobody chose the
+    /// mode that asks.
     pub(crate) fn unasked_watch(&self, can_ask: bool) -> Option<UnaskedRefusals> {
-        (self.asks_by_default() && !can_ask).then(UnaskedRefusals::default)
+        let asks = matches!(self.gate, GateArg::Ask | GateArg::Workspace | GateArg::Dev);
+        (self.gate_from == Source::Default && asks && !can_ask).then(|| UnaskedRefusals {
+            count: Cell::new(0),
+            mode: self.gate.label(),
+        })
     }
 }
 
@@ -448,9 +458,11 @@ impl BoothProbe {
 }
 
 /// Actions refused because the run could not ask, counted while it runs.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct UnaskedRefusals {
     count: Cell<u32>,
+    /// The default mode that asked: `workspace`, or `ask`.
+    mode: &'static str,
 }
 
 impl UnaskedRefusals {
@@ -477,10 +489,19 @@ impl UnaskedRefusals {
             } else {
                 ("actions", "they")
             };
+            let (what, flags) = if self.mode == "ask" {
+                ("ask", GATE_FLAGS)
+            } else {
+                (
+                    "workspace, which asks before writing outside the project and before \
+                     destructive or outward-facing commands,",
+                    BEYOND_WORKSPACE_FLAGS,
+                )
+            };
             format!(
                 "{count} {actions} needed approval, and this run cannot ask, so {they} did not run \
-                 ({APPROVAL_UNAVAILABLE}). The permission mode is ask because none was chosen. To \
-                 let a run like this act, pass {GATE_FLAGS}, or set gate.mode in your settings \
+                 ({APPROVAL_UNAVAILABLE}). The permission mode is {what} because none was chosen. \
+                 To let a run like this act, pass {flags}, or set gate.mode in your settings \
                  file; or run recode in a terminal to be asked."
             )
         })
@@ -507,15 +528,15 @@ mod tests {
     }
 
     #[test]
-    fn someone_who_has_not_chosen_is_asked_and_commands_run_in_the_booth() {
+    fn someone_who_has_not_chosen_works_in_the_project_and_commands_run_in_the_booth() {
         let p = nothing_chosen();
-        assert!(matches!(p.gate, GateArg::Ask));
+        assert!(matches!(p.gate, GateArg::Workspace));
         assert_eq!(p.gate_from, Source::Default);
         assert!(matches!(p.booth, BoothArg::Required));
         assert_eq!(p.booth_from, Source::Default);
         assert_eq!(
             p.summary(),
-            "permission mode: ask (default); command booth: required (default)"
+            "permission mode: workspace (default); command booth: required (default)"
         );
     }
 
@@ -726,15 +747,15 @@ mod tests {
 
     #[test]
     fn a_run_that_cannot_ask_is_told_which_flag_lets_it_act() {
+        // The default edits the project without asking, so there is nothing to warn about.
         let p = nothing_chosen();
-        assert!(p.cannot_ask_notice(true).is_none());
-        let notice = p.cannot_ask_notice(false).unwrap();
-        assert!(notice.contains("--gate free"), "{notice}");
+        assert!(p.cannot_ask_notice(false).is_none());
+        assert!(p.unasked_watch(false).is_some());
+        assert!(p.unasked_watch(true).is_none());
 
         let explicit = resolve(false, Some(GateArg::Ask), None, UserChoice::default()).unwrap();
         assert!(explicit.cannot_ask_notice(false).is_none());
         assert!(explicit.unasked_watch(false).is_none());
-        assert!(p.unasked_watch(true).is_none());
     }
 
     #[test]
@@ -765,17 +786,18 @@ mod tests {
             "{failure}"
         );
         assert!(failure.contains("(approval_unavailable)"), "{failure}");
+        assert!(
+            failure.contains("permission mode is workspace"),
+            "{failure}"
+        );
         assert!(failure.contains("--gate free"), "{failure}");
+        assert!(!failure.contains("--gate workspace"), "{failure}");
     }
 
     #[test]
-    fn a_swarm_with_no_chosen_mode_stops_before_a_model_request() {
-        let error = nothing_chosen()
-            .require_choice_for("A swarm run")
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("approval_unavailable"), "{error}");
-        assert!(error.contains("--gate workspace"), "{error}");
+    fn a_swarm_with_no_chosen_mode_edits_the_workspace() {
+        // The default no longer asks before edits inside the project, so a swarm can work.
+        assert!(nothing_chosen().require_choice_for("A swarm run").is_ok());
         let chosen = resolve(false, Some(GateArg::Ask), None, UserChoice::default()).unwrap();
         assert!(chosen.require_choice_for("A swarm run").is_ok());
     }

@@ -67,6 +67,8 @@ async fn portals_tap_to_comment_puck_home_and_boxes_work_end_to_end() {
     let cloud = CloudBindOptions {
         force_bots: true,
         token_file: Some(tmp.path().join("cloud.token")),
+        // Bots, settings and recent projects stay in the temporary folder.
+        recode_home: Some(tmp.path().join("recode-home")),
         ..CloudBindOptions::default()
     };
 
