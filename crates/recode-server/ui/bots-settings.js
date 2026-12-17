@@ -10,7 +10,7 @@
   const POLICY_ROWS = [
     ["prepare", "Start new work"],
     ["publish_pr", "Open pull requests"],
-    ["act_on_events", "Act on repository events"],
+    ["act_on_events", "Act on outside events (GitHub, Linear, Slack)"],
   ];
   // [field, label, unit]: "min" fields are stored in milliseconds.
   const LIMIT_ROWS = [
@@ -27,6 +27,15 @@
   const MICRO = 1_000_000;
   const CONFIRM_RESET_MS = 4000;
   const DEFAULT_POLL_MIN = 5;
+  const CHAT_POLL_MIN = 1;
+  // [kind, label in the form]. Plain words: what wakes the bot.
+  const TRIGGER_KINDS = [
+    ["github_issues", "New labelled GitHub issues"],
+    ["github_pr_followup", "Follow up on its pull requests"],
+    ["linear_issues", "Linear issues assigned to someone or labelled"],
+    ["slack_mentions", "Slack messages that mention it"],
+    ["github_webhook", "GitHub webhook (signed, needs a tunnel)"],
+  ];
   const SPEC_HINT = "every 30m · every 2h · daily 09:00 · weekdays 09:00 · weekly mon 09:00";
 
   const panels = (globalThis.RecodeBotsPanels = globalThis.RecodeBotsPanels || {});
@@ -231,7 +240,7 @@
       ctx,
       [
         ["local", "Local jail (existing CLIs/subscriptions)"],
-        ["orbd", "orbd Docker (hard USD cap + Portal preview)"],
+        ["orbd", "orbd Docker (hard USD cap + preview links)"],
       ],
       c.backend || "local",
     );
@@ -306,8 +315,8 @@
     );
     const row3 = ctx.make("div", "bots-row");
     row3.append(
-      field(ctx, "Portal service", f.portalService),
-      field(ctx, "Portal base URL", f.portalBase),
+      field(ctx, "Preview link service", f.portalService),
+      field(ctx, "Preview link base URL", f.portalBase),
     );
     const row4 = ctx.make("div", "bots-row");
     row4.append(
@@ -475,27 +484,60 @@
 
   // ---- Triggers ------------------------------------------------------------------------------
 
+  function triggerTitle(trig) {
+    const cfg = trig.config || {};
+    switch (trig.kind) {
+      case "github_issues":
+        return `Issues labelled "${cfg.label}" in ${cfg.repo}`;
+      case "github_pr_followup":
+        return `Follow up on its pull requests in ${cfg.repo}`;
+      case "linear_issues": {
+        const who = cfg.assignee ? `assigned to ${cfg.assignee === "me" ? "the key's owner" : cfg.assignee}` : "";
+        const tag = cfg.label ? `labelled "${cfg.label}"` : "";
+        return `Linear issues ${[who, tag].filter(Boolean).join(" and ")}`;
+      }
+      case "slack_mentions":
+        return `Slack messages that mention it in ${cfg.channel}`;
+      default:
+        return "GitHub webhook";
+    }
+  }
+
+  function triggerMeta(trig) {
+    const cfg = trig.config || {};
+    switch (trig.kind) {
+      case "github_pr_followup":
+        return "Failing checks and new review comments on open pull requests it opened. Fixes go on the same branch; nothing is merged.";
+      case "linear_issues":
+        return `Key in ${cfg.secret_env}${cfg.comment_on_pr ? " · comments on the issue when a pull request opens" : ""}`;
+      case "slack_mentions":
+        return `Bot token in ${cfg.secret_env} · answers in the message's thread`;
+      default:
+        return null;
+    }
+  }
+
   function triggerItem(ctx, trig) {
     const node = ctx.make("div", `bots-item${trig.paused ? " is-muted" : ""}`);
     const cfg = trig.config || {};
-    const isIssues = trig.kind === "github_issues";
-    const title = isIssues ? `Issues labelled "${cfg.label}" in ${cfg.repo}` : "GitHub webhook";
     const head = ctx.make("div", "bots-item-top");
-    head.append(ctx.make("div", "bots-item-title", title), ctx.pill(trig.paused ? "Paused" : "On", trig.paused ? null : "ok"));
+    head.append(ctx.make("div", "bots-item-title", triggerTitle(trig)), ctx.pill(trig.paused ? "Paused" : "On", trig.paused ? null : "ok"));
     node.append(head);
     const cooldown = trig.cooldown_ms ? ` · at most one every ${Math.round(trig.cooldown_ms / MS_PER_MIN)} min` : "";
-    if (isIssues) {
-      const polled = trig.last_polled_at_ms ? ` · checked ${ctx.when(trig.last_polled_at_ms)}` : "";
-      node.append(
-        ctx.make("div", "bots-item-meta", `Checks every ${Math.round(trig.poll_every_ms / MS_PER_MIN)} min${cooldown}${polled}`),
-      );
-    } else {
+    if (trig.kind === "github_webhook") {
       const url = `${location.origin}/api/bots/webhook/${trig.id}`;
       const events = (cfg.events || []).join(", ") || "issues";
       node.append(
         ctx.make("div", "bots-item-meta", `Signed with the secret in ${cfg.secret_env} · events: ${events}${cooldown}`),
         ctx.make("pre", "bots-code", url),
         ctx.make("div", "bots-item-meta", "GitHub can reach this address only through a tunnel to this computer."),
+      );
+    } else {
+      const meta = triggerMeta(trig);
+      if (meta) node.append(ctx.make("div", "bots-item-meta", meta));
+      const polled = trig.last_polled_at_ms ? ` · checked ${ctx.when(trig.last_polled_at_ms)}` : "";
+      node.append(
+        ctx.make("div", "bots-item-meta", `Checks every ${Math.round(trig.poll_every_ms / MS_PER_MIN)} min${cooldown}${polled}`),
       );
     }
     if (trig.last_status) node.append(ctx.make("div", "bots-item-meta", `Last: ${trig.last_status}`));
@@ -506,51 +548,125 @@
 
   function triggerForm(ctx, bot) {
     const form = ctx.make("form", "bots-form");
-    const kind = select(ctx, [["github_issues", "New labelled issues (polls GitHub)"], ["github_webhook", "GitHub webhook (signed)"]], "github_issues");
+    const kind = select(ctx, TRIGGER_KINDS, "github_issues");
     const repo = input(ctx, bot.repos[0] || "", { placeholder: "owner/name" });
     const label = input(ctx, "bot", { placeholder: "bot" });
     const every = input(ctx, DEFAULT_POLL_MIN, { type: "number", min: "1", step: "1" });
     const cooldown = input(ctx, 0, { type: "number", min: "0", step: "1" });
     const secret = input(ctx, "", { placeholder: "RECODE_BOTS_WEBHOOK_SECRET", mono: true });
     const events = input(ctx, "issues", { placeholder: "issues, issue_comment" });
-    const issuesRow = ctx.make("div", "bots-row");
-    issuesRow.append(field(ctx, "Repository", repo), field(ctx, "Label", label), field(ctx, "Check every (min)", every));
-    const hookRow = ctx.make("div", "bots-row");
-    hookRow.append(
-      field(ctx, "Secret variable", secret, "The name of an environment variable, never the secret."),
-      field(ctx, "Events", events),
+    const linearKey = input(ctx, "LINEAR_API_KEY", { placeholder: "LINEAR_API_KEY", mono: true });
+    const assignee = input(ctx, "me", { placeholder: "me or name@example.com" });
+    const linearLabel = input(ctx, "", { placeholder: "bot" });
+    const comment = select(
+      ctx,
+      [
+        ["yes", "Comment with the pull request link"],
+        ["no", "Don't comment"],
+      ],
+      "yes",
     );
+    const slackToken = input(ctx, "SLACK_BOT_TOKEN", { placeholder: "SLACK_BOT_TOKEN", mono: true });
+    const channel = input(ctx, "", { placeholder: "C0123ABCD", mono: true });
+    const NAME_HINT = "The name of an environment variable, never the secret.";
+    const issuesRow = ctx.make("div", "bots-row");
+    issuesRow.append(field(ctx, "Repository", repo), field(ctx, "Label", label));
+    const hookRow = ctx.make("div", "bots-row");
+    hookRow.append(field(ctx, "Secret variable", secret, NAME_HINT), field(ctx, "Events", events));
+    const followNote = ctx.make(
+      "div",
+      "bots-item-meta",
+      bot.repos[0]
+        ? `Reads the pull requests this bot opened in ${bot.repos[0]}: failing checks and new review comments. Fixes are pushed to the same pull request under the publishing rule above. Nothing is merged.`
+        : "Set the bot's GitHub repository first.",
+    );
+    const linearRow = ctx.make("div", "bots-row");
+    linearRow.append(
+      field(ctx, "API key variable", linearKey, NAME_HINT),
+      field(ctx, "Assigned to", assignee, "me (the key's owner), an email address, or empty."),
+      field(ctx, "Label", linearLabel, "Optional. With both, an issue needs both."),
+    );
+    const linearOpts = field(ctx, "When a pull request opens", comment);
+    const slackRow = ctx.make("div", "bots-row");
+    slackRow.append(
+      field(ctx, "Bot token variable", slackToken, NAME_HINT),
+      field(ctx, "Channel ID", channel, "From the channel's details in Slack. The app must be in the channel."),
+    );
+    const everyField = field(ctx, "Check every (min)", every);
+    let lastKind = kind.value;
     const sync = () => {
-      issuesRow.hidden = kind.value !== "github_issues";
-      hookRow.hidden = kind.value !== "github_webhook";
+      const k = kind.value;
+      issuesRow.hidden = k !== "github_issues";
+      hookRow.hidden = k !== "github_webhook";
+      followNote.hidden = k !== "github_pr_followup";
+      linearRow.hidden = k !== "linear_issues";
+      linearOpts.hidden = k !== "linear_issues";
+      slackRow.hidden = k !== "slack_mentions";
+      everyField.hidden = k === "github_webhook";
+      // Chat is read every minute by default; the others every five.
+      if (k !== lastKind && (k === "slack_mentions" || lastKind === "slack_mentions")) {
+        every.value = k === "slack_mentions" ? CHAT_POLL_MIN : DEFAULT_POLL_MIN;
+      }
+      lastKind = k;
     };
     kind.addEventListener("change", sync);
     sync();
     const error = ctx.make("div", "bots-error");
     const add = ctx.make("button", "button quiet", "Add trigger");
     add.type = "submit";
-    form.append(field(ctx, "Kind", kind), issuesRow, hookRow, field(ctx, "Cooldown (min)", cooldown, "Most events the bot gets per period."), error, add);
+    form.append(
+      field(ctx, "What wakes it", kind),
+      issuesRow,
+      hookRow,
+      followNote,
+      linearRow,
+      linearOpts,
+      slackRow,
+      everyField,
+      field(ctx, "Cooldown (min)", cooldown, "Most events the bot gets per period."),
+      error,
+      add,
+    );
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const cooldownMs = Number(cooldown.value || 0) * MS_PER_MIN;
-      const body =
-        kind.value === "github_issues"
-          ? {
-              kind: "github_issues",
-              repo: repo.value.trim(),
-              label: label.value.trim(),
-              poll_every_ms: Number(every.value || DEFAULT_POLL_MIN) * MS_PER_MIN,
-              cooldown_ms: cooldownMs,
-            }
-          : {
-              kind: "github_webhook",
-              secret_env: secret.value.trim(),
-              events: events.value
-                .split(",")
-                .map((e) => e.trim())
-                .filter(Boolean),
-              cooldown_ms: cooldownMs,
-            };
+      const pollMs = Number(every.value || DEFAULT_POLL_MIN) * MS_PER_MIN;
+      const bodies = {
+        github_issues: () => ({
+          kind: "github_issues",
+          repo: repo.value.trim(),
+          label: label.value.trim(),
+          poll_every_ms: pollMs,
+          cooldown_ms: cooldownMs,
+        }),
+        github_webhook: () => ({
+          kind: "github_webhook",
+          secret_env: secret.value.trim(),
+          events: events.value
+            .split(",")
+            .map((e) => e.trim())
+            .filter(Boolean),
+          cooldown_ms: cooldownMs,
+        }),
+        github_pr_followup: () => ({ kind: "github_pr_followup", poll_every_ms: pollMs, cooldown_ms: cooldownMs }),
+        linear_issues: () => ({
+          kind: "linear_issues",
+          secret_env: linearKey.value.trim(),
+          assignee: assignee.value.trim() || null,
+          label: linearLabel.value.trim() || null,
+          comment_on_pr: comment.value === "yes",
+          poll_every_ms: pollMs,
+          cooldown_ms: cooldownMs,
+        }),
+        slack_mentions: () => ({
+          kind: "slack_mentions",
+          secret_env: slackToken.value.trim(),
+          channel: channel.value.trim(),
+          poll_every_ms: pollMs,
+          cooldown_ms: cooldownMs,
+        }),
+      };
+      const body = bodies[kind.value]();
       const created = await ctx.act(add, () => ctx.api("POST", botPath(ctx, "/triggers"), body), error);
       if (created) await ctx.refresh();
     });
@@ -629,7 +745,11 @@
       const schedules = card(ctx, "Schedules", "Wake the bot at set times. Times follow the zone you pick.");
       for (const sched of automation.schedules) schedules.append(scheduleItem(ctx, sched));
       if (bot.state !== "archived") schedules.append(scheduleForm(ctx));
-      const triggers = card(ctx, "Repository events", "Wake the bot when something happens on GitHub. Events from the bot itself are ignored.");
+      const triggers = card(
+        ctx,
+        "Outside events",
+        "Wake the bot from GitHub, Linear or Slack. Each is checked on a timer, not instantly. Events from the bot itself are ignored, and their text reaches the bot as untrusted data.",
+      );
       for (const trig of automation.triggers) triggers.append(triggerItem(ctx, trig));
       if (bot.state !== "archived") triggers.append(triggerForm(ctx, bot));
       const where = card(ctx, "Where it works");

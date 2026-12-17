@@ -274,7 +274,7 @@ impl Permissions {
             )
         };
         format!(
-            "permission mode: {} ({}); command booth: {} ({}){network}",
+            "permission mode: {} ({}); command sandbox: {} ({}){network}",
             self.gate.label(),
             self.gate_from.label(),
             self.booth.label(),
@@ -536,7 +536,7 @@ mod tests {
         assert_eq!(p.booth_from, Source::Default);
         assert_eq!(
             p.summary(),
-            "permission mode: workspace (default); command booth: required (default)"
+            "permission mode: workspace (default); command sandbox: required (default)"
         );
     }
 
@@ -575,7 +575,7 @@ mod tests {
         assert!(
             from_settings
                 .summary()
-                .ends_with("command booth: required (default), network allow (your settings)"),
+                .ends_with("command sandbox: required (default), network allow (your settings)"),
             "{}",
             from_settings.summary()
         );
@@ -724,7 +724,7 @@ mod tests {
         assert_eq!(p.booth_from, Source::Settings);
         assert_eq!(
             p.summary(),
-            "permission mode: free (your settings); command booth: off (your settings)"
+            "permission mode: free (your settings); command sandbox: off (your settings)"
         );
         // A chosen mode is never treated as the default.
         assert!(p.cannot_ask_notice(false).is_none());

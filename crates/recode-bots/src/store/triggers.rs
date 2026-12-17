@@ -148,12 +148,21 @@ pub fn delete_schedule(conn: &Connection, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// A stored repository trigger.
+/// Trigger kinds. Every kind but `github_webhook` is polled.
+pub const KINDS: &[&str] = &[
+    "github_issues",
+    "github_webhook",
+    "github_pr_followup",
+    "linear_issues",
+    "slack_mentions",
+];
+
+/// A stored trigger: something outside Recodeing that wakes a bot.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Trigger {
     pub id: String,
     pub bot_id: String,
-    /// `github_issues` (poll) or `github_webhook` (signed deliveries).
+    /// One of [`KINDS`].
     pub kind: String,
     pub config: serde_json::Value,
     pub paused: bool,
@@ -204,7 +213,7 @@ pub fn create_trigger(
     poll_every_ms: i64,
     cooldown_ms: i64,
 ) -> Result<Trigger> {
-    if !matches!(kind, "github_issues" | "github_webhook") {
+    if !KINDS.contains(&kind) {
         return Err(BotsError::invalid(format!("trigger kind `{kind}`")));
     }
     let id = new_id("trig");
@@ -295,6 +304,15 @@ pub fn record_delivery(
          received_at_ms) VALUES (?1, ?2, ?3, ?4, NULL, ?5)",
         params![source, delivery_id, bot_id, trigger_id, now_ms()],
     )? == 1)
+}
+
+/// Whether `(source, delivery_id)` was recorded before.
+pub fn seen_delivery(conn: &Connection, source: &str, delivery_id: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM bot_deliveries WHERE source = ?1 AND delivery_id = ?2)",
+        params![source, delivery_id],
+        |r| r.get(0),
+    )?)
 }
 
 pub fn set_delivery_event(

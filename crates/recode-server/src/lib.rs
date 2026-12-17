@@ -12,6 +12,7 @@ mod bots_assets;
 mod bots_cloud_api;
 mod bots_config_api;
 mod changes_api;
+mod chat_visuals_assets;
 mod chatgpt_api;
 pub use chatgpt_api::{TerminalSignIn, sign_in_from_terminal};
 mod claude_agent_api;
@@ -124,6 +125,7 @@ static SPACE_GROTESK_FONT_ASSET: CachedAsset = ui_asset!("space-grotesk.woff2");
 static RECEIPT_JS_ASSET: CachedAsset = ui_asset!("receipt.js");
 static CHAT_ACTIVITY_JS_ASSET: CachedAsset = ui_asset!("chat-activity.js");
 static CHAT_IMAGES_JS_ASSET: CachedAsset = ui_asset!("chat-images.js");
+static CHANGE_REVIEW_JS_ASSET: CachedAsset = ui_asset!("change-review.js");
 
 struct CachedAsset {
     /// The file's path under `ui/`, which live UI reads from its folder instead of `raw`.
@@ -634,6 +636,7 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/receipt.js", get(receipt_js))
         .route("/chat-activity.js", get(chat_activity_js))
         .route("/chat-images.js", get(chat_images_js))
+        .route("/change-review.js", get(change_review_js))
         .route("/favicon.ico", get(favicon))
         .route("/session", get(upgrade))
         .route("/api/auth", get(get_auth).post(post_auth))
@@ -848,6 +851,7 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/api/rl/autotune", post(rl_api::autotune))
         .merge(bots_cloud_api::routes())
         .merge(swarm_assets::swarm_routes())
+        .merge(chat_visuals_assets::routes())
         .merge(walkaway::router())
         .with_state(state)
 }
@@ -1257,6 +1261,14 @@ async fn orb_png(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Respon
 }
 async fn space_grotesk_font(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(&headers, &state, "font/woff2", &SPACE_GROTESK_FONT_ASSET)
+}
+async fn change_review_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(
+        &headers,
+        &state,
+        "text/javascript; charset=utf-8",
+        &CHANGE_REVIEW_JS_ASSET,
+    )
 }
 async fn receipt_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(

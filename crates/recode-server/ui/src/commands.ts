@@ -101,10 +101,10 @@ const RAW_COMMANDS: readonly SlashCommandDef[] = [
   {
     name: "mode",
     aliases: ["orch"],
-    usage: "/mode <rush|smart|deep|plan|auto>",
-    description: "Switch agent mode (Rush, Smart, Deep, Plan, or Auto)",
+    usage: "/mode <quick|standard|thorough|plan|auto>",
+    description: "Switch mode (Quick, Standard, Thorough, Plan, or Auto)",
     category: "agents",
-    argHint: "rush | smart | deep | plan | auto",
+    argHint: "quick | standard | thorough | plan | auto",
   },
   {
     name: "model",

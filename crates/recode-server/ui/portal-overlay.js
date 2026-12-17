@@ -75,7 +75,7 @@
   const sendBtn = document.createElement("button");
   sendBtn.type = "button";
   sendBtn.className = "btn primary";
-  sendBtn.textContent = "Send to Rebot";
+  sendBtn.textContent = "Send to the assistant";
   row.append(statusEl, voiceBtn, cancelBtn, sendBtn);
   sheet.append(meta, input, row);
   shadow.append(style, ring, sheet, bar);
@@ -212,7 +212,7 @@
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       input.value = "";
-      statusEl.textContent = "Sent to Rebot ✓";
+      statusEl.textContent = "Sent to the assistant ✓";
       setTimeout(() => {
         sheet.style.display = "none";
         ring.style.display = "none";

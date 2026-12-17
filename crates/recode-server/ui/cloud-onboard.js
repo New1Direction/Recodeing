@@ -360,7 +360,7 @@
       list.append(make(
         "div",
         "rebot-empty",
-        "Add any GitHub repo in 1 tap — Rebot clones it, sets a spend cap, and lets you build from your phone.",
+        "Add any GitHub repo in one tap. It is cloned, given a spend cap, and ready to build from your phone.",
       ));
     }
     sec.append(head, list);

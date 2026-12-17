@@ -10689,3 +10689,123 @@ code.activity-target {
   color: var(--muted);
   line-height: 1.5;
 }
+
+/* Approval card: what a proposed edit would change (change-review.js). */
+.proposed-changes {
+  margin: 10px 0 0;
+  display: grid;
+  gap: 8px;
+  max-height: 340px;
+  overflow: auto;
+}
+.proposed-file {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--rail);
+  overflow: hidden;
+}
+.proposed-file-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.proposed-file-path {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.proposed-file-kind {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.proposed-file-body {
+  padding: 4px 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.proposed-file-body .diff-line {
+  padding: 0 10px;
+  white-space: pre-wrap;
+}
+.proposed-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.proposed-full {
+  margin-top: 8px;
+  font-size: 12px;
+}
+.proposed-full > summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+/* Changes list: group headings (Code, Tests, Docs, ...). */
+.changes-group-heading {
+  list-style: none;
+  margin: 10px 0 4px;
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.changes-group-heading:first-child {
+  margin-top: 2px;
+}
+/* Approval card text (renderReviewDetail): exact code boxes, plain lines. */
+.review-rendered {
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+  max-height: 260px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.review-rendered .review-line {
+  white-space: pre-wrap;
+}
+.review-rendered .review-blank {
+  height: 6px;
+}
+.review-rendered .review-code {
+  margin: 4px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--rail);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.review-rendered .review-inline-code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--rail);
+}
+.proposed-full .review-rendered {
+  max-height: 220px;
+}
+/* A long approval card scrolls inside itself; its buttons stay in view at the bottom. */
+#question.review-card {
+  max-height: 72vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+#question .review-actions {
+  position: sticky;
+  bottom: -14px;
+  margin-bottom: -14px;
+  padding: 10px 0 14px;
+  background: var(--card);
+  z-index: 1;
+}

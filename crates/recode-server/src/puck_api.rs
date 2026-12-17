@@ -36,7 +36,7 @@ pub(crate) fn ensure_default_bot_sync(
         .to_owned();
     let mut new = NewBot {
         name,
-        responsibility: "Project Rebot: coordinate tasks, live portals, and always-on boxes."
+        responsibility: "Project assistant: coordinate tasks, preview links and always-on apps."
             .into(),
         project_path: project_path.to_owned(),
         ..NewBot::default()
@@ -116,27 +116,23 @@ fn build_briefing(
     }
     if portals_count > 0 {
         parts.push(format!(
-            "{portals_count} live {}",
-            if portals_count == 1 {
-                "portal"
-            } else {
-                "portals"
-            }
+            "{portals_count} preview {} open",
+            if portals_count == 1 { "link" } else { "links" }
         ));
     }
     if boxes_running > 0 {
         parts.push(format!(
-            "{boxes_running} always-on {} live",
-            if boxes_running == 1 { "Box" } else { "Boxes" }
+            "{boxes_running} always-on {} running",
+            if boxes_running == 1 { "app" } else { "apps" }
         ));
     }
     if satellites_online > 0 {
         parts.push(format!(
-            "{satellites_online} {} online",
+            "{satellites_online} build {} online",
             if satellites_online == 1 {
-                "satellite"
+                "Mac"
             } else {
-                "satellites"
+                "Macs"
             }
         ));
     }
@@ -407,8 +403,8 @@ mod tests {
         assert!(msg.contains("2 items are waiting"));
         assert!(msg.contains("1 staged preview is ready to promote"));
         assert!(msg.contains("3 tasks are actively working"));
-        assert!(msg.contains("1 live portal"));
-        assert!(msg.contains("2 always-on Boxes live"));
-        assert!(msg.contains("1 satellite online"));
+        assert!(msg.contains("1 preview link open"));
+        assert!(msg.contains("2 always-on apps running"));
+        assert!(msg.contains("1 build Mac online"));
     }
 }

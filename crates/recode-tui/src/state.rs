@@ -139,7 +139,7 @@ const TUI_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/clear", "Clear transcript (or Ctrl-L)"),
     ("/status", "Show session mode, model & tokens"),
     ("/cost", "Show session token usage"),
-    ("/mode", "Switch smart, deep, plan, or rush"),
+    ("/mode", "Switch quick, standard, thorough, or plan"),
     ("/pair", "Show SOTA pairing (opus+neon | neon+opus)"),
     ("/brief", "Run PR brief review of current diff"),
     ("/thinking", "Toggle thinking display"),
@@ -304,12 +304,7 @@ impl AppState {
             _ => "smart",
         }
         .to_owned();
-        let label = match self.status.mode.as_str() {
-            "deep" => "Deep",
-            "plan" => "Plan",
-            "rush" => "Rush",
-            _ => "Smart",
-        };
+        let label = crate::chrome::mode_label(&self.status.mode);
         self.push_notice(&format!("Mode switched to {label}."), false);
     }
 
@@ -967,8 +962,8 @@ impl AppState {
         if trimmed == "/mode" {
             self.push_notice(
                 &format!(
-                    "Active mode: {} (available: smart, deep, plan, rush · cycle with Shift+Tab)",
-                    self.status.mode
+                    "Active mode: {} (available: quick, standard, thorough, plan · cycle with Shift+Tab)",
+                    crate::chrome::mode_label(&self.status.mode)
                 ),
                 false,
             );
@@ -976,15 +971,24 @@ impl AppState {
         }
         if let Some(rest) = trimmed.strip_prefix("/mode ") {
             let wanted = rest.trim().to_ascii_lowercase();
-            match wanted.as_str() {
-                "smart" | "deep" | "plan" | "rush" => {
-                    self.status.mode = wanted.clone();
-                    self.push_notice(&format!("Mode switched to {wanted}."), false);
+            // Plain names map onto the stored ids; the old ids still work.
+            let id = match wanted.as_str() {
+                "quick" | "rush" => Some("rush"),
+                "standard" | "smart" => Some("smart"),
+                "thorough" | "deep" => Some("deep"),
+                "plan" => Some("plan"),
+                _ => None,
+            };
+            match id {
+                Some(id) => {
+                    self.status.mode = id.to_owned();
+                    let label = crate::chrome::mode_label(id);
+                    self.push_notice(&format!("Mode switched to {label}."), false);
                 }
-                _ => {
+                None => {
                     self.push_notice(
                         &format!(
-                            "Unknown mode `{}`. Choose smart, deep, plan, or rush.",
+                            "Unknown mode `{}`. Choose quick, standard, thorough, or plan.",
                             sanitize_terminal_text(&wanted)
                         ),
                         true,
@@ -1844,6 +1848,21 @@ mod tests {
         assert!(state.entries.last().unwrap().text.contains("mode=smart"));
         assert_eq!(state.submit_text("/mode plan".into()), UiAction::None);
         assert_eq!(state.status.mode, "plan");
+        // Plain mode names map onto the stored ids; the old ids still work.
+        assert_eq!(state.submit_text("/mode thorough".into()), UiAction::None);
+        assert_eq!(state.status.mode, "deep");
+        assert!(
+            state
+                .entries
+                .last()
+                .unwrap()
+                .text
+                .contains("Mode switched to Thorough.")
+        );
+        assert_eq!(state.submit_text("/mode rush".into()), UiAction::None);
+        assert_eq!(state.status.mode, "rush");
+        assert!(state.entries.last().unwrap().text.contains("Quick"));
+        assert_eq!(state.submit_text("/mode plan".into()), UiAction::None);
         assert!(!state.status.show_thinking);
         assert_eq!(state.submit_text("/thinking".into()), UiAction::None);
         assert!(state.status.show_thinking);

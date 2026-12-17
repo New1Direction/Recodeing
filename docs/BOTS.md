@@ -51,7 +51,7 @@ On a narrow screen the three columns become tabs: Chat, Work, Needs you, Memory,
 | --- | --- | --- |
 | Prepare: read the project, edit inside worker sandboxes, run checks | Allow | Allow, Ask, Deny |
 | Push the branch and open a pull request | Ask | Allow, Ask, Deny |
-| Start work from a repository event without a message from you | Allow | Allow, Ask, Deny |
+| Start work from an outside event (GitHub, Linear, Slack) without a message from you | Allow | Allow, Ask, Deny |
 | Merge | Deny | Fixed. You merge. |
 
 The controller enforces these. The lead agent can only ask for actions; it cannot grant itself
@@ -91,8 +91,76 @@ Triggers:
 - **GitHub webhook** receives deliveries at `/api/bots/webhook/{trigger}`. The secret is read from
   an environment variable whose name you give (the value is never stored); a delivery without a
   valid `X-Hub-Signature-256` is refused with 403, and a repeated `X-GitHub-Delivery` is ignored.
+- **Follow up on its pull requests**, **Linear issues** and **Slack messages that mention it**
+  let you hand work to the bot from where you already are. Each is described below.
 
-Issue and webhook text reaches the lead agent as untrusted event data.
+Issue, comment, webhook and chat text reaches the lead agent as untrusted event data. Every trigger
+follows the *outside event* permission: Allow starts work, Ask puts the event in Needs you first,
+Deny records it and does nothing. Each event is acted on once (deduplicated by its ID), anything
+carrying the bot's own marker is ignored, and a cooldown can cap how many events a bot gets. A
+trigger that cannot reach its service shows why under *Last* in Settings and tries again at its
+next check.
+
+Secrets are never stored. For Linear and Slack you give the **name** of an environment variable
+(such as `LINEAR_API_KEY`); the value is read when needed from the dashboard's environment or from
+`~/.config/recode/cloud.env`, sent to the service in a request header, and never logged, put on a
+command line or written to the database.
+
+### Follow up on its pull requests
+
+Add **Follow up on its pull requests** in Settings (the bot needs its GitHub repository set). Every
+five minutes by default it reads, through `gh`, each open pull request this bot opened: checks that
+failed on its latest commit, and review comments, line comments and conversation comments written
+since the trigger was added. New findings wake the bot with one event per pull request naming the
+task that opened it. The bot can then plan a fix that *follows* that task: the worker starts from
+the commit the pull request last received, on its own branch, and the controller pushes the result
+to the pull request's branch as a plain push. The publishing permission applies as for any pull
+request: with Ask, the fix waits in Needs you ("Approve to push the fix to its open pull request").
+Nothing is ever merged, and a fix goes out only while the pull request is still open.
+
+**Limits.** Feedback arrives within one check interval, not instantly. Approvals and comments from
+apps and bots are skipped. One fix per pull request runs at a time; feedback that arrives meanwhile
+waits for the next check after it ends. If someone else pushed to the pull request's branch, the
+push is refused (never forced) and the task stops in Needs you. At most 100 check runs, reviews
+and comments of each kind are read per pull request, and the ten newest pull requests per check.
+Pull requests opened by hand or by another bot are not followed.
+
+### Linear issues
+
+Add **Linear issues assigned to someone or labelled** with the name of the variable holding a
+Linear personal API key, and an assignee (`me`, meaning the key's owner, or an email address), a
+label, or both. Every five minutes by default the bot reads the 20 most recently updated open
+issues that match (not completed or cancelled) and wakes once per new issue with its title, description
+and link. With *Comment with the pull request link* on, it comments once on the issue when a pull
+request opens for the work that issue started.
+
+**Limits.** Polling only: Linear webhooks are not supported, so an issue is seen within one check
+interval. Each issue wakes the bot once; edits, new comments and reassignments after that are not
+read. Only the issue's description is passed on, not its comments or attachments. The comment is
+sent at most once: if Linear refuses it, the failure is recorded under *Last* and in the
+conversation, and it is not retried. Personal API keys only (no OAuth app).
+
+### Slack messages that mention it
+
+Create a Slack app for your workspace with a bot token (`xoxb-…`) that has `channels:history`
+(`groups:history` for a private channel) and `chat:write`, invite it to the channel, and put the
+token in an environment variable. Then add **Slack messages that mention it** with the variable's
+name and the channel's ID (like `C0123ABCD`, from the channel's details in Slack). Every minute by
+default the bot reads the channel's new messages and wakes once for each one written by a person
+that mentions the app (`@yourapp fix the flaky test`). It answers in that message's thread three
+times at most: when it starts (or that it waits for approval), with the link of each pull request
+the work opens, and when the work ends (what each task came to, or the bot's answer if it planned
+no work).
+
+**Limits.** Polling only: no Socket Mode and no Events API, so a mention is seen within one check
+interval and the dashboard must be running. One channel per trigger. Only top-level messages are
+read: mentions inside threads, edits and direct messages are not. Each check reads at most the
+newest 100 messages (15 for Slack apps installed outside their own workspace and not in the Slack
+Marketplace, which Slack also limits to one read a minute), so in a busy channel older mentions
+between two checks can be missed. Messages from apps and bots are ignored. Each reply is sent at
+most once; a reply Slack refuses is recorded and not retried. Threads are followed for 14 days.
+Everyone in the channel can read the bot's replies, and anyone there can ask it for work, so use a
+channel whose members may see the project (or set the outside event permission to Ask).
 
 ## How it works
 
@@ -105,7 +173,7 @@ Issue and webhook text reaches the lead agent as untrusted event data.
 | Worker | One bounded task in its own worktree, branch, temp dir and process group. Runs `recode -x --gate dev --booth required --no-push` | `recode-bots/src/worker.rs` |
 | Needs you | Decisions, patch reviews and approvals, bound to the exact patch and base commit | `bot_inbox` |
 | Memory | Facts, decisions, preferences and open questions, each with its kind, status and evidence references | `bot_memory` |
-| Triggers | Schedules, one GitHub poll (issues with a label), a signed webhook endpoint, worker results | `bot_schedules`, `bot_deliveries` |
+| Triggers | Schedules, GitHub polls (issues with a label, follow-ups on its own pull requests), Linear and Slack polls, a signed webhook endpoint, worker results | `bot_schedules`, `bot_triggers`, `bot_deliveries`, `bot_links` (which Slack thread or Linear issue started which tasks) |
 
 The lead agent never touches the controller's state directly. It ends each run with one JSON
 block (`recode-bot-actions@v1`) that lists what it wants: reply text, new tasks, decisions to ask,
@@ -114,7 +182,7 @@ bot's policy and limits before anything happens. Repository text, issue bodies a
 task data: they cannot add permissions.
 
 A bot sleeps when it has nothing to do. It wakes for a message from you, a worker result, an
-answer in Needs you, a schedule or a repository event.
+answer in Needs you, a schedule or an outside event (GitHub, Linear or Slack).
 
 ### Task states and outcomes
 
@@ -201,9 +269,11 @@ request, once with a plain worktree and once inside the sandbox jail.
   itself uses your normal home folder so that provider sign-in works.
 - **No Apple `container` provider yet.** The provider is behind a trait so one can be added. The
   imported `orbd` runtime only isolates on Linux with Docker.
-- **GitHub cannot reach a laptop.** The live repository event is a poll through `gh` for open
-  issues with a label. A webhook endpoint with `X-Hub-Signature-256` checks exists, but it needs a
-  public tunnel to receive real deliveries.
+- **GitHub, Linear and Slack cannot reach a laptop.** Live events are polls: `gh` for issues
+  with a label and for feedback on the bot's pull requests, Linear's API for issues and Slack's
+  Web API for mentions, each on a timer. A GitHub webhook endpoint with `X-Hub-Signature-256`
+  checks exists, but it needs a public tunnel to receive real deliveries. There are no Linear
+  webhooks and no Slack Socket Mode or Events API.
 - **Bots run only while `recode dashboard` runs.** Schedules missed while it was closed follow
   their catch-up setting (`skip` or `run_once`) at the next start.
 - **Cost is not metered in dollars.** Limits count model requests. Token counts come from the

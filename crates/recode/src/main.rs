@@ -2773,7 +2773,7 @@ async fn run_cli() -> Result<()> {
         if let Ok(ear_backend) = make_provider_with_settings(*partner_prov, None, settings) {
             agent.set_second_ear_backend(ear_backend, partner_model.clone());
             let pair_msg = format!(
-                "[SOTA pairing ({}) active: {}/{} lead + {}/{} helpers & Second Ear diff review]",
+                "[SOTA pairing ({}) active: {}/{} lead + {}/{} helpers & second-model review of changes]",
                 pair_slug_opt.unwrap_or("pair"),
                 provider_arg_name(effective_provider_arg),
                 model,
@@ -2799,13 +2799,13 @@ async fn run_cli() -> Result<()> {
             Ok(ear_backend) => {
                 agent.set_second_ear_backend(ear_backend, ear_model.clone());
                 startup_notices.push(format!(
-                    "[Second Ear diff review active: {}/{}]",
+                    "[second-model review of changes active: {}/{}]",
                     provider_arg_name(ear_arg),
                     ear_model
                 ));
             }
             Err(err) => startup_notices.push(format!(
-                "[Second Ear diff review skipped ({ear_prov_raw}/{ear_model}): {err}]"
+                "[second-model review of changes skipped ({ear_prov_raw}/{ear_model}): {err}]"
             )),
         }
     }
@@ -4603,7 +4603,7 @@ async fn run(
                     if output.data.get("booth").and_then(|value| value.as_str())
                         == Some("unavailable")
                     {
-                        eprintln!("[booth unavailable; command ran unconfined in auto mode]");
+                        eprintln!("[sandbox unavailable; command ran unconfined in auto mode]");
                     }
                     if output.is_error {
                         eprintln!("[tool failed]");

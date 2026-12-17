@@ -7,7 +7,9 @@ use recode_bots::agent::Isolation;
 use recode_bots::commands;
 use recode_bots::controller::{Config, Controller};
 use recode_bots::github::FakeGitHub;
+use recode_bots::linear::FakeLinear;
 use recode_bots::model::{Bot, BotLimits, BotPolicy, NewBot, Task, TaskState};
+use recode_bots::slack::FakeSlack;
 use recode_bots::store::{events, inbox, tasks};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -66,6 +68,8 @@ pub struct Harness {
     pub data: PathBuf,
     pub fake: PathBuf,
     pub github: Arc<FakeGitHub>,
+    pub linear: Arc<FakeLinear>,
+    pub slack: Arc<FakeSlack>,
     pub ctl: Controller,
 }
 
@@ -108,14 +112,19 @@ impl Harness {
         cfg.extra_env = vec![("FAKE_DIR".into(), fake.clone().into())];
         cfg.kill_grace_ms = 200;
         let github = Arc::new(FakeGitHub::default());
+        let linear = Arc::new(FakeLinear::default());
+        let slack = Arc::new(FakeSlack::default());
         let conn = recode_bots::db::open(&data.join("bots.db")).unwrap();
-        let ctl = Controller::new(conn, cfg, github.clone());
+        let ctl = Controller::new(conn, cfg, github.clone())
+            .with_connectors(linear.clone(), slack.clone());
         Self {
             tmp,
             project,
             data,
             fake,
             github,
+            linear,
+            slack,
             ctl,
         }
     }
@@ -125,7 +134,8 @@ impl Harness {
         let mut cfg = self.ctl.config().clone();
         cfg.owner = owner.to_owned();
         let conn = recode_bots::db::open(&self.data.join("bots.db")).unwrap();
-        self.ctl = Controller::new(conn, cfg, self.github.clone());
+        self.ctl = Controller::new(conn, cfg, self.github.clone())
+            .with_connectors(self.linear.clone(), self.slack.clone());
     }
 
     pub fn bot(&self, policy: BotPolicy, limits: BotLimits, verify: &str) -> Bot {

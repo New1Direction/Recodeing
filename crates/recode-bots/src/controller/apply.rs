@@ -5,7 +5,7 @@
 use crate::actions::{Actions, Ask, Integrate, Remember, Verdict};
 use crate::cloud_model::{DeliveryMode, effective_delivery_mode};
 use crate::error::{BotsError, Result};
-use crate::model::{Bot, Rule, Task, TaskSpec, TaskState};
+use crate::model::{Bot, FOLLOWS_PREFIX, Rule, Task, TaskSpec, TaskState};
 use crate::store::memory::{self, NewMemory};
 use crate::store::releases::{self, NewRelease};
 use crate::store::tasks::{self, TaskOrigin};
@@ -37,14 +37,17 @@ fn refused(tx: &Connection, bot: &Bot, what: &str, result: Result<()>) -> Result
     }
 }
 
-pub(crate) fn apply(tx: &Connection, bot: &Bot, actions: &Actions) -> Result<()> {
+/// Apply a lead run's block. Returns the ids of the tasks it created (not the ones it found
+/// already planned), so a Slack thread or Linear issue can follow the work it started.
+pub(crate) fn apply(tx: &Connection, bot: &Bot, actions: &Actions) -> Result<Vec<String>> {
     let mut keys: HashMap<String, String> = HashMap::new();
+    let mut created = Vec::new();
     for spec in &actions.tasks {
-        let result = create_task(tx, bot, spec, &mut keys);
+        let result = create_task(tx, bot, spec, &mut keys).map(|id| created.extend(id));
         refused(tx, bot, &format!("create task \"{}\"", spec.title), result)?;
     }
     for integrate in &actions.integrate {
-        let result = create_integration(tx, bot, integrate, &mut keys);
+        let result = create_integration(tx, bot, integrate, &mut keys).map(|id| created.extend(id));
         refused(tx, bot, &format!("combine \"{}\"", integrate.title), result)?;
     }
     for verdict in &actions.accept {
@@ -67,7 +70,7 @@ pub(crate) fn apply(tx: &Connection, bot: &Bot, actions: &Actions) -> Result<()>
         let result = record_memory(tx, bot, remember);
         refused(tx, bot, "record a memory", result)?;
     }
-    Ok(())
+    Ok(created)
 }
 
 /// A task named by id, by a key from this block, or by an existing key.
@@ -138,12 +141,55 @@ fn gate_new_task(tx: &Connection, bot: &Bot, task: &Task) -> Result<()> {
     )
 }
 
+/// Check that a follow-up may start and return its correlation (`follows:<task>`), naming the
+/// task that opened the pull request. A follow-up of a follow-up names that same task.
+fn follow_up_target(
+    tx: &Connection,
+    bot: &Bot,
+    spec: &TaskSpec,
+    name: &str,
+    keys: &HashMap<String, String>,
+) -> Result<String> {
+    if spec.mode.as_deref().map(str::trim) == Some("investigate") {
+        return Err(BotsError::invalid(
+            "a follow-up changes code on the pull request; it cannot be an investigation",
+        ));
+    }
+    let named = resolve(tx, bot, name, keys)?;
+    let root = match named.follows() {
+        Some(id) => tasks::get(tx, id)?,
+        None => named,
+    };
+    if root.outcomes.pr_url.is_none() || root.branch.is_none() || bot.repos.is_empty() {
+        return Err(BotsError::Conflict(format!(
+            "task \"{}\" has no pull request to follow up",
+            root.title
+        )));
+    }
+    if root.outcomes.merged {
+        return Err(BotsError::Conflict(format!(
+            "the pull request of \"{}\" was already merged",
+            root.title
+        )));
+    }
+    let busy = tasks::list(tx, &bot.id)?
+        .iter()
+        .any(|t| !t.state.is_terminal() && t.follows() == Some(root.id.as_str()));
+    if busy {
+        return Err(BotsError::Conflict(format!(
+            "a follow-up for the pull request of \"{}\" is already open; wait for it to finish",
+            root.title
+        )));
+    }
+    Ok(format!("{FOLLOWS_PREFIX}{}", root.id))
+}
+
 fn create_task(
     tx: &Connection,
     bot: &Bot,
     spec: &TaskSpec,
     keys: &mut HashMap<String, String>,
-) -> Result<()> {
+) -> Result<Option<String>> {
     if let Some(key) = &spec.key
         && let Some(existing) = tasks::find_by_key(tx, &bot.id, key)?
     {
@@ -156,9 +202,13 @@ fn create_task(
         }
         // The same plan arrived again (a repeated wake): nothing new to create.
         keys.insert(key.clone(), existing.id);
-        return Ok(());
+        return Ok(None);
     }
     check_prepare(bot, 1, tx)?;
+    let correlation = match &spec.follows {
+        Some(name) => Some(follow_up_target(tx, bot, spec, name, keys)?),
+        None => None,
+    };
     let depends_on = spec
         .depends_on
         .iter()
@@ -166,18 +216,20 @@ fn create_task(
         .collect::<Result<Vec<_>>>()?;
     let resolved = TaskSpec {
         depends_on,
+        follows: None,
         ..spec.clone()
     };
     let origin = TaskOrigin {
         origin: "lead",
         kind: "change",
-        correlation: None,
+        correlation: correlation.as_deref(),
     };
     let task = tasks::create(tx, &bot.id, &resolved, &[], origin, &bot.limits)?;
     if let Some(key) = &spec.key {
         keys.insert(key.clone(), task.id.clone());
     }
-    gate_new_task(tx, bot, &task)
+    gate_new_task(tx, bot, &task)?;
+    Ok(Some(task.id))
 }
 
 fn create_integration(
@@ -185,12 +237,12 @@ fn create_integration(
     bot: &Bot,
     integrate: &Integrate,
     keys: &mut HashMap<String, String>,
-) -> Result<()> {
+) -> Result<Option<String>> {
     if let Some(key) = &integrate.key
         && let Some(existing) = tasks::find_by_key(tx, &bot.id, key)?
     {
         keys.insert(key.clone(), existing.id);
-        return Ok(());
+        return Ok(None);
     }
     check_prepare(bot, 1, tx)?;
     let inputs = integrate
@@ -216,7 +268,8 @@ fn create_integration(
     if let Some(key) = &integrate.key {
         keys.insert(key.clone(), task.id.clone());
     }
-    gate_new_task(tx, bot, &task)
+    gate_new_task(tx, bot, &task)?;
+    Ok(Some(task.id))
 }
 
 /// Whether a non-terminal integration combines `task_id`.
@@ -262,7 +315,7 @@ fn accept(
 
 /// The exact action an approval to publish `task` is bound to.
 pub(crate) fn publish_action(bot: &Bot, task: &Task) -> serde_json::Value {
-    serde_json::json!({
+    let mut action = serde_json::json!({
         "kind": "publish_pr",
         "task": task.id,
         "repo": bot.repos.first(),
@@ -271,7 +324,12 @@ pub(crate) fn publish_action(bot: &Bot, task: &Task) -> serde_json::Value {
         "base_commit": task.base_commit,
         "head_commit": task.head_commit,
         "patch_sha256": task.patch_sha256,
-    })
+    });
+    // A follow-up pushes to an existing pull request; the approval says so.
+    if let Some(root) = task.follows() {
+        action["follows"] = serde_json::json!(root);
+    }
+    action
 }
 
 /// After the lead accepts a task: finish it, publish it, or ask you, as the policy says.
@@ -305,7 +363,10 @@ pub(crate) fn settle_review(tx: &Connection, bot: &Bot, task: &Task, why: &str) 
             &format!("Task \"{}\": {reason}.", task.title),
         )?;
     }
-    if delivery_mode != DeliveryMode::PrOnly
+    // A follow-up updates an open pull request; it never goes through the release queue.
+    let follow_up = task.follows().is_some();
+    if !follow_up
+        && delivery_mode != DeliveryMode::PrOnly
         && task.outcomes.checks_passed == Some(true)
         && let (Some(base_commit), Some(source_commit)) =
             (task.base_commit.as_deref(), task.head_commit.as_deref())
@@ -375,12 +436,17 @@ pub(crate) fn settle_review(tx: &Connection, bot: &Bot, task: &Task, why: &str) 
     let checks_did_not_run = task.outcomes.checks_passed.is_none();
     if bot.policy.publish_pr == Rule::Allow && task.outcomes.checks_passed == Some(true) {
         tasks::transition(tx, &task.id, TaskState::Reviewing, TaskState::Publishing)?;
+        let next = if follow_up {
+            "Pushing the fix to its pull request."
+        } else {
+            "Opening a pull request."
+        };
         return note(
             tx,
             bot,
             id,
             "task_accepted",
-            &format!("Accepted \"{}\". Opening a pull request.", task.title),
+            &format!("Accepted \"{}\". {next}", task.title),
         );
     }
     tasks::transition(
@@ -414,6 +480,8 @@ pub(crate) fn settle_review(tx: &Connection, bot: &Bot, task: &Task, why: &str) 
                 "Request changes: the checks failed."
             } else if checks_did_not_run {
                 "The checks didn't run. Approve only after you have checked the patch yourself."
+            } else if follow_up {
+                "Approve to push the fix to its open pull request."
             } else {
                 "Approve to open a pull request."
             },
@@ -425,7 +493,11 @@ pub(crate) fn settle_review(tx: &Connection, bot: &Bot, task: &Task, why: &str) 
                 "files": task.changed_files,
                 "checks_passed": task.outcomes.checks_passed,
             }),
-            after_text: "The controller pushes the branch and opens one pull request. It never merges.",
+            after_text: if follow_up {
+                "The controller pushes the branch to the pull request that is already open. It never merges."
+            } else {
+                "The controller pushes the branch and opens one pull request. It never merges."
+            },
         },
     )?;
     note(

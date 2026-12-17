@@ -44,7 +44,7 @@
 | Understand sandboxing, permissions, redaction, and update checks | [Safety and boundaries](SAFETY.md) |
 | Track live spend, cache hit rate, and worktrees (`recode top`) | [Monitor & Worktrees](MONITOR.md) |
 | Learn harness output caps and config Git sync | [Harness hygiene & config sync](HARNESS.md) |
-| Use Bitter-Lesson memory, RL receipts, or Trace Vault | [Memory, Receipts & Trace Vault](MEMORY_AND_VAULT.md) |
+| Use Bitter-Lesson memory, RL receipts, or saved sessions | [Memory, receipts and saved sessions](MEMORY_AND_VAULT.md) |
 | Score a project with Uphill, set exact targets, and climb them | [Uphill and Climb](UPHILL.md) |
 | Read benchmark & ablation numbers | [V2 Benchmarks (`RESULTS_V2.md`)](../RESULTS_V2.md) · [V1 Results](../RESULTS.md) |
 

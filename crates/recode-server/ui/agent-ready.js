@@ -123,18 +123,18 @@
 
     const items = [
       {
-        title: view === "Home" ? "Rebot Home (Current)" : "Open Rebot Home",
-        desc: "View What Needs Me, active runs, Live Portals, Always-On Boxes & Mac Satellites",
+        title: view === "Home" ? "Home (current)" : "Open Home",
+        desc: "See what needs you, running work, preview links, always-on apps and build Macs",
         cat: "Rebot",
         keywords: "home rebot dashboard overview status what needs me cloud",
         run: () => {
           globalThis.RecodeRebotHome?.open?.();
-          showOutcome("Opened Rebot Home", "Showing What Needs Me, active work, portals, and boxes.");
+          showOutcome("Opened Home", "Showing what needs you, running work, preview links and always-on apps.");
         },
       },
       {
-        title: "Ask Rebot: What Needs Me?",
-        desc: "Instant status briefing across waiting decisions, staged previews, portals, and boxes",
+        title: "What needs me?",
+        desc: "A spoken summary of decisions waiting for you, previews ready to promote, preview links and always-on apps",
         cat: "Rebot",
         keywords: "rebot what needs me status briefing summary voice check",
         run: async () => {
@@ -150,9 +150,9 @@
               body: JSON.stringify({ text: "What needs me?" }),
             });
             const data = await res.json().catch(() => ({}));
-            showOutcome("Rebot Briefing", data.reply || "All quiet — nothing is waiting on you.");
+            showOutcome("Briefing", data.reply || "All quiet — nothing is waiting on you.");
           } catch {
-            showOutcome("Rebot Briefing", "Opened Rebot Home.");
+            showOutcome("Briefing", "Opened Home.");
           }
         },
       },
@@ -168,7 +168,7 @@
       },
       {
         title: "Add Project or Clone GitHub Repo",
-        desc: "Clone a GitHub repository (owner/repo) onto this host and attach a Project Rebot in 1 tap",
+        desc: "Clone a GitHub repository (owner/repo) onto this host and set it up as a project in one tap",
         cat: "Projects",
         keywords: "add project clone github repo repository workspace switch",
         run: () => {
@@ -178,7 +178,7 @@
       },
       {
         title: "Configure Phone Push Alerts (ntfy / Discord / Slack)",
-        desc: "Buzz your iPhone or Android when Rebot finishes a job, opens a Portal, or needs an answer",
+        desc: "Buzz your iPhone or Android when the assistant finishes a job, opens a preview link, or needs an answer",
         cat: "Alerts",
         keywords: "phone push alerts notifications ntfy discord slack ping iphone buzz",
         run: () => {
@@ -201,27 +201,27 @@
         },
       },
       {
-        title: "Create New Live Portal (Tap-to-Comment Preview)",
-        desc: "Expose a dev server port over HTTPS with Tap-to-Comment feedback to Rebot",
-        cat: "Portals",
+        title: "Create a preview link (tap to comment)",
+        desc: "Expose a dev server port over HTTPS where you can tap to comment",
+        cat: "Preview links",
         keywords: "new portal create live preview url dev port tap comment share",
         run: () => {
           globalThis.RecodeRebotHome?.openNewPortal?.();
         },
       },
       {
-        title: "Create New Always-On Box",
-        desc: "Host a persistent web app, dashboard, or wiki on your cloud box managed by Rebot",
-        cat: "Boxes",
+        title: "Create an always-on app",
+        desc: "Host a persistent web app, dashboard, or wiki on your cloud server",
+        cat: "Always-on apps",
         keywords: "new box create always on host service app dashboard wiki",
         run: () => {
           globalThis.RecodeRebotHome?.openNewBox?.();
         },
       },
       {
-        title: "Connect Mac Build Satellite",
+        title: "Connect a Mac for builds",
         desc: "Mint a one-time enrollment command to link your Mac Mini for native macOS/iOS builds",
-        cat: "Satellites",
+        cat: "Build Macs",
         keywords: "connect mac mini satellite enroll ios xcode runner tailscale",
         run: () => {
           globalThis.RecodeRebotHome?.openEnrollMac?.();
@@ -444,18 +444,18 @@
     const tools = [
       {
         name: "recode.open_rebot_home",
-        description: "Open the flagship Rebot Home view showing What Needs Me, active runs, Live Portals, and Always-On Boxes.",
+        description: "Open Home, showing what needs you, running work, preview links and always-on apps.",
         readOnlyHint: true,
         inputSchema: { type: "object", properties: {} },
         execute: async () => {
           globalThis.RecodeRebotHome?.open?.();
-          showOutcome("Opened Rebot Home");
+          showOutcome("Opened Home");
           return { ok: true, view: "Home" };
         },
       },
       {
         name: "recode.rebot_ask",
-        description: "Send a plain-English question or coding task to Rebot (auto-creates a default project Rebot if needed).",
+        description: "Send a question or coding task to the assistant (sets up the project assistant if needed).",
         readOnlyHint: false,
         inputSchema: {
           type: "object",

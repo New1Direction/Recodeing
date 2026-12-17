@@ -16,12 +16,15 @@ pub mod deploy;
 pub mod error;
 pub mod git;
 pub mod github;
+pub mod http;
 pub mod lead;
+pub mod linear;
 pub mod model;
 pub mod notify;
 pub mod orbd_backend;
 pub mod proc;
 pub mod schedule;
+pub mod slack;
 pub mod store;
 pub mod triggers;
 

@@ -407,6 +407,18 @@ fn default_task_mode() -> String {
     "change".to_owned()
 }
 
+/// How a follow-up task names the task whose pull request it updates, in `correlation`.
+pub const FOLLOWS_PREFIX: &str = "follows:";
+
+impl Task {
+    /// The task whose open pull request this one updates, if it is a follow-up.
+    pub fn follows(&self) -> Option<&str> {
+        self.correlation
+            .as_deref()
+            .and_then(|c| c.strip_prefix(FOLLOWS_PREFIX))
+    }
+}
+
 /// A task as the lead agent or a trigger asks for it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -422,6 +434,9 @@ pub struct TaskSpec {
     pub write_scope: Vec<String>,
     pub depends_on: Vec<String>,
     pub max_requests: Option<u32>,
+    /// The id or key of a task whose pull request is still open. The new task continues on that
+    /// branch, and publishing pushes to the same pull request instead of opening another.
+    pub follows: Option<String>,
 }
 
 /// One process or cloud worker the controller started: lead wake, worker attempt, or verification.

@@ -52,6 +52,7 @@ impl Agent {
                 mode: recode_core::config::BounceMode::Deterministic,
             },
             ultraspeed: false,
+            chat_visuals: std::env::var_os(CHAT_VISUALS_ENV).is_some_and(|value| value == "1"),
             max_parallel_tools: 8,
             server_tools: Vec::new(),
             chart_book: None,
@@ -288,6 +289,12 @@ impl Agent {
         }
     }
 
+    /// Whether the front end draws ```chart, ```mermaid and ```timeline blocks, so the model is
+    /// told about them. Starts from [`CHAT_VISUALS_ENV`], which the dashboard sets.
+    pub fn set_chat_visuals(&mut self, enabled: bool) {
+        self.chat_visuals = enabled;
+    }
+
     /// Unplugged mode: the model gets a short description of where it runs, `execute_command`
     /// as its only built-in tool, a meter line after each step and its context as a file it may
     /// edit. Everything else stays: the gate, the booth, the run budget, redaction and the
@@ -365,6 +372,8 @@ impl Agent {
         agent.request_effort = helper.effort;
         agent.request_output_cap = helper.max_output_tokens;
         agent.spend_take = spend;
+        // A helper reports to the agent that started it, not to the chat.
+        agent.chat_visuals = false;
         Ok(agent)
     }
 

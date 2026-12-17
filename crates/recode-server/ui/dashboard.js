@@ -59,6 +59,7 @@ const ui = Object.fromEntries(
     "prompt",
     "delivery",
     "send",
+    "send-later",
     "cut",
     "finish",
     "question",
@@ -559,6 +560,7 @@ const ui = Object.fromEntries(
     "changes-commit-msg",
     "changes-commit-btn",
     "changes-push-btn",
+    "changes-tidy-btn",
     "inspector-close-btn",
     "queued-row",
     "context-label",
@@ -672,17 +674,17 @@ const appShell = document.querySelector(".app-shell");
 
 const ORCHESTRATORS = {
   rush: {
-    label: "Rush",
+    label: "Quick",
     desc: "Fast, lightweight loop for quick edits and direct questions.",
     roles: [{ name: "Primary Agent", desc: "Low-latency edits & answers" }],
   },
   smart: {
-    label: "Smart",
+    label: "Standard",
     desc: "Balanced daily coding loop with tool verification.",
     roles: [{ name: "Primary Agent", desc: "Verified edits & tool loop" }],
   },
   deep: {
-    label: "Deep",
+    label: "Thorough",
     desc: "Autonomous multi-step research, parallel helpers, and check passes.",
     roles: [
       { name: "Investigator & Scouts", desc: "Deep codebase research" },
@@ -692,14 +694,14 @@ const ORCHESTRATORS = {
   },
   auto: {
     label: "Auto",
-    desc: "Routes each prompt automatically between Rush, Smart, Deep, and Plan.",
+    desc: "Picks Quick, Standard, Thorough or Plan for each message.",
     roles: [
-      { name: "Smart Router", desc: "Selects optimal mode per task" },
+      { name: "Mode picker", desc: "Chooses a mode per message" },
       { name: "Adaptive Agents", desc: "Scouts, builders & checks" },
     ],
   },
   fast: {
-    label: "Rush",
+    label: "Quick",
     desc: "Fast, lightweight loop for quick edits and direct questions.",
     roles: [{ name: "Primary Agent", desc: "Answers & runs gated tools directly" }],
   },
@@ -712,7 +714,7 @@ const ORCHESTRATORS = {
     ],
   },
   team: {
-    label: "Deep",
+    label: "Thorough",
     desc: "Parallel specialist helpers propose isolated diffs for your review.",
     roles: [
       { name: "Investigator & Scouts", desc: "Parallel codebase research" },
@@ -777,6 +779,8 @@ let lastAutoRoute = null;
 let workspacesState = null;
 let changesState = null;
 let selectedDiffPath = null;
+// Until the person picks a file, the Changes view follows the top file in review order.
+let diffPathPicked = false;
 let onboardingDismissed = false;
 let autoMainChatCheckedOnce = false;
 let latestMainTakeId = null;
@@ -1419,6 +1423,10 @@ function controls() {
   const locked = !connected || !ready || finishing || ended;
   ui.send.disabled = locked;
   ui.send.title = active ? "Steer (Enter) · queue for after (⌘Enter)" : "Send (Enter)";
+  if (ui["send-later"]) {
+    ui["send-later"].hidden = !active;
+    ui["send-later"].disabled = locked;
+  }
   ui.cut.disabled = !connected || !firstSent || !active || ended;
   ui.finish.disabled = !connected || !firstSent || finishing || ended;
   ui.delivery.disabled = locked;
@@ -1917,7 +1925,8 @@ function renderMarkdown(rawText) {
         codeLines.push(lines[i]);
         i++;
       }
-      if (i < lines.length) i++;
+      const fenceClosed = i < lines.length;
+      if (fenceClosed) i++;
       const pre = document.createElement("pre");
       pre.className = "md-code";
       if (lang) pre.dataset.lang = lang.slice(0, 32);
@@ -1949,7 +1958,8 @@ function renderMarkdown(rawText) {
         }
       });
       block.append(copy, pre);
-      frag.append(block);
+      // ```chart, ```diagram (```mermaid) and ```timeline draw as pictures once the fence closes.
+      frag.append((fenceClosed && globalThis.RecodeChatVisuals?.wrap(block, lang, code.textContent)) || block);
       continue;
     }
 
@@ -3112,10 +3122,13 @@ function showQuestion(event) {
   ui["question-title"].textContent = safe(q.title);
   ui["question-detail"].hidden = !q.detail;
   ui["question-detail"].textContent = safe(q.detail || "");
+  const shownChange = showQuestionDetail(kind, q.detail);
   ui["question-hint"].textContent =
-    kind === "permission"
-      ? "Read the complete proposed call before deciding. Approval applies once."
-      : "Choose an option or dismiss the question.";
+    kind !== "permission"
+      ? "Choose an option or dismiss the question."
+      : shownChange
+        ? "Above is exactly what would change. Approval applies once."
+        : "Read the complete proposed call before deciding. Approval applies once.";
   ui["question-options"].replaceChildren();
   q.options.forEach((option) => {
     const button = document.createElement("button");
@@ -3137,6 +3150,40 @@ function showQuestion(event) {
     kind === "permission" ? "Approval needed" : "Answer needed",
     "Waiting for your decision",
   );
+}
+
+// Draws a question's detail: commands and calls in exact code boxes, never as raw markdown.
+// For a permission request that edits files, also shows the lines it would remove and add,
+// and folds the exact call under "Full request". Returns whether it showed a change preview.
+function showQuestionDetail(kind, detail) {
+  for (const old of ui.question.querySelectorAll(".review-rendered, .proposed-changes, .proposed-full")) {
+    old.remove();
+  }
+  const review = globalThis.RecodeChangeReview;
+  if (!review || typeof detail !== "string" || !detail) return false;
+  const call = kind === "permission" ? review.parseProposedCall(detail) : null;
+  const changes = call ? review.proposedChanges(call) : null;
+  const preview = changes ? review.renderProposedChanges(document, changes) : null;
+  // The exact call is folded away when the card already shows it: as a change preview, or as
+  // the command the gate printed above it.
+  const shownAbove = preview || (call && ["execute_command", "vm_exec"].includes(call.tool));
+  const marker = shownAbove ? detail.lastIndexOf("Exact proposed tool call:\n") : -1;
+  const summary = marker >= 0 ? detail.slice(0, marker).trim() : detail;
+  ui["question-detail"].hidden = true;
+  const nodes = [];
+  if (summary) nodes.push(review.renderReviewDetail(document, safe(summary)));
+  if (preview) nodes.push(preview);
+  if (marker >= 0) {
+    const full = document.createElement("details");
+    full.className = "proposed-full";
+    full.open = Boolean(preview && changes.truncated);
+    const label = document.createElement("summary");
+    label.textContent = "Full request";
+    full.append(label, review.renderReviewDetail(document, safe(detail.slice(marker))));
+    nodes.push(full);
+  }
+  ui["question-detail"].after(...nodes);
+  return Boolean(preview);
 }
 
 function textBlocks(content) {
@@ -3248,6 +3295,15 @@ function renderStoredOrLiveMessage(event) {
           content || "No text result reported.",
           diff,
         );
+        // A page the agent published shows in the chat as a card (chat-visuals.js).
+        const openGallery = () => switchView("pressings");
+        const card = !block.is_error && globalThis.RecodeChatVisuals?.pressingCard(event.tool, content, { openGallery });
+        if (card) {
+          settleActivity();
+          ui.timeline.insertBefore(card, typingIndicatorEl());
+          if (++entries > MAX_TIMELINE_ENTRIES) trimOldestEntry();
+          scrollIfFollowing(timelineFollowing);
+        }
       }
     }
   } else if (
@@ -3995,6 +4051,19 @@ ui.prompt.addEventListener("keydown", (event) => {
     heldSteerKeys.clear();
     ui.composer.requestSubmit();
   }
+});
+// "Later" queues the message for after the current task: the same as ⌘/Ctrl+Enter, for
+// phones and anyone without a keyboard shortcut.
+ui["send-later"]?.addEventListener("click", () => {
+  if (!ui.prompt.value.trim() && pendingAttachments.length === 0) {
+    ui.prompt.focus();
+    return;
+  }
+  if (ui.delivery) {
+    ui.delivery.value = "line_up";
+    deliveryChosenByKey = true;
+  }
+  ui.composer.requestSubmit();
 });
 ui["view-activity"].addEventListener("click", () => {
   ui.timeline.scrollIntoView({ block: "nearest" });
@@ -6478,6 +6547,10 @@ function renderChangesUi(data) {
   if (ui["changes-commit-btn"]) {
     ui["changes-commit-btn"].disabled = !data.is_git_repo || files.length === 0;
   }
+  if (ui["changes-tidy-btn"]) {
+    ui["changes-tidy-btn"].hidden = Boolean(standaloneBrowserOs);
+    ui["changes-tidy-btn"].disabled = !data.is_git_repo || files.length < 2;
+  }
 
   const cpSel = ui["checkpoint-select"];
   if (cpSel) {
@@ -6530,11 +6603,24 @@ function renderChangesUi(data) {
     return;
   }
 
-  if (!files.some((f) => f.path === selectedDiffPath)) {
-    selectedDiffPath = files[0].path;
+  // Files that explain the change come first: code, then tests, docs, settings, generated.
+  const review = globalThis.RecodeChangeReview;
+  const ordered = review ? review.orderChangedFiles(files) : files;
+  if (!diffPathPicked || !ordered.some((f) => f.path === selectedDiffPath)) {
+    selectedDiffPath = ordered[0].path;
   }
 
-  for (const file of files) {
+  const groupsShown = review ? new Set(ordered.map((f) => review.fileGroup(f.path).id)) : new Set();
+  let lastGroup = null;
+  for (const file of ordered) {
+    const group = review ? review.fileGroup(file.path) : null;
+    if (group && groupsShown.size > 1 && group.id !== lastGroup) {
+      const heading = document.createElement("li");
+      heading.className = "changes-group-heading";
+      heading.textContent = group.label;
+      list.append(heading);
+      lastGroup = group.id;
+    }
     const li = document.createElement("li");
     li.className =
       file.path === selectedDiffPath ? "changes-file-row selected" : "changes-file-row";
@@ -6546,6 +6632,7 @@ function renderChangesUi(data) {
     selBtn.title = safe(file.path);
     selBtn.addEventListener("click", () => {
       selectedDiffPath = file.path;
+      diffPathPicked = true;
       renderChangesUi(changesState);
     });
 
@@ -6561,7 +6648,7 @@ function renderChangesUi(data) {
     list.append(li);
   }
 
-  const activeFile = files.find((f) => f.path === selectedDiffPath) || files[0];
+  const activeFile = ordered.find((f) => f.path === selectedDiffPath) || ordered[0];
   if (preview && activeFile) {
     preview.classList.remove("is-empty");
     const hunks = Array.isArray(activeFile.hunks) ? activeFile.hunks : [];
@@ -6796,6 +6883,24 @@ async function pushChangesUi() {
 
 ui["changes-commit-btn"]?.addEventListener("click", () => {
   pendingAction = commitChangesUi();
+});
+// Asks the agent to split the uncommitted changes into a few clean commits. It runs as a
+// normal task in the chat, under the same permission mode; it never pushes.
+const TIDY_COMMITS_PROMPT = [
+  "Tidy my uncommitted changes into a few clean commits.",
+  "Group related changes into one commit each, in an order that builds up logically.",
+  "When one file mixes unrelated changes, stage only part of it (for example `git apply --cached` with a partial patch).",
+  "Write short, clear messages in this project's style (look at `git log` first).",
+  "Only commit what is already changed: do not edit any file, push, or rewrite existing commits.",
+  "When you are done, show the new commits with `git log --oneline` and say if anything was left uncommitted.",
+].join(" ");
+ui["changes-tidy-btn"]?.addEventListener("click", () => {
+  if (active) {
+    setBanner(ui["changes-feedback"], "The agent is working. Tidy the commits when it finishes.", "error");
+    return;
+  }
+  if (typeof closeChangesModal === "function") closeChangesModal();
+  pendingAction = submitPromptText(TIDY_COMMITS_PROMPT);
 });
 ui["changes-commit-msg"]?.addEventListener("keydown", (ev) => {
   if (ev.key === "Enter") {
@@ -7374,7 +7479,7 @@ async function runMemorySearch() {
       ui["memory-feedback"],
       matches.length > 0
         ? `Found ${matches.length} exact pointer match${matches.length === 1 ? "" : "es"}.`
-        : "No matches in projected memory yet. Click Trace Vault -> Sync Memory Index to index older takes.",
+        : "No matches in projected memory yet. Open Saved sessions and choose Sync Memory Index to search older conversations.",
       "ok",
     );
     if (!list) return;
@@ -7583,7 +7688,7 @@ async function saveTraceVaultConfig(overridePatch = null) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setBanner(ui["vault-feedback"], safe(data.error || "Could not save Trace Vault settings."), "error");
+      setBanner(ui["vault-feedback"], safe(data.error || "Could not save the saved-sessions settings."), "error");
       return null;
     }
     renderTraceVault(data);
@@ -7598,7 +7703,7 @@ async function saveTraceVaultConfig(overridePatch = null) {
     );
     return data;
   } catch {
-    setBanner(ui["vault-feedback"], "Could not save Trace Vault settings.", "error");
+    setBanner(ui["vault-feedback"], "Could not save the saved-sessions settings.", "error");
     return null;
   }
 }
@@ -7907,8 +8012,8 @@ async function executeSlashCommand(parsed) {
         if (res) {
           entry(
             "status",
-            "Trace Vault",
-            arg === "on" ? "Auto-Save Enabled" : "Auto-Save Paused",
+            "Saved sessions",
+            arg === "on" ? "Auto-save on" : "Auto-save paused",
             safe(res.vault_dir || ""),
           );
         }
@@ -7952,13 +8057,15 @@ async function executeSlashCommand(parsed) {
       return;
     }
     case "mode": {
-      const target = args.toLowerCase();
+      // Plain names map onto the stored mode ids, which stay as they were.
+      const MODE_WORDS = { quick: "rush", standard: "smart", thorough: "deep" };
+      const target = MODE_WORDS[args.toLowerCase()] || args.toLowerCase();
       if (!ORCHESTRATORS[target]) {
         entry(
           "warning",
           "Unknown mode",
           args || "(missing)",
-          "Use /mode rush, /mode smart, /mode deep, /mode plan, or /mode auto.",
+          "Use /mode quick, /mode standard, /mode thorough, /mode plan, or /mode auto.",
         );
         return;
       }
@@ -13141,7 +13248,7 @@ function maybeAppendPlanApproveBar() {
     execPartner.className = "button secondary btn-xs";
     execPartner.textContent = `Execute on ${partnerInfo.partnerModel}`;
     execPartner.title = partnerInfo.leadModel
-      ? `Execute on ${partnerInfo.partnerModel} with ${partnerInfo.leadModel} auditing diffs via Second Ear`
+      ? `Execute on ${partnerInfo.partnerModel} with ${partnerInfo.leadModel} reviewing the changes`
       : `Execute on ${partnerInfo.partnerModel}`;
     execPartner.addEventListener("click", async () => {
       bar.remove();
@@ -13193,11 +13300,11 @@ function maybeAppendPlanApproveBar() {
   const execDeep = document.createElement("button");
   execDeep.type = "button";
   execDeep.className = "button secondary btn-xs";
-  execDeep.textContent = "Execute Deep";
+  execDeep.textContent = "Execute thoroughly";
   execDeep.addEventListener("click", async () => {
     bar.remove();
     await switchOrchestrator("deep", "high");
-    await submitPromptText("Approved. Execute the plan thoroughly in Deep mode and verify checks.");
+    await submitPromptText("Approved. Execute the plan thoroughly and verify with checks.");
   });
 
   const revise = document.createElement("button");

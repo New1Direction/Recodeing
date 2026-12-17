@@ -25,6 +25,7 @@ node --test crates/recode-server/tests/wallpaper.test.cjs
 node --test crates/recode-server/tests/presets.test.cjs
 node --test crates/recode-server/tests/chat-activity.test.cjs
 node --test crates/recode-server/tests/chat-images.test.cjs
+node --test crates/recode-server/tests/chat-visuals.test.cjs
 node --test crates/recode-server/tests/chat-look.test.cjs
 node --test crates/recode-server/tests/pick-and-snow.test.cjs
 node --test crates/recode-server/tests/climb.test.cjs

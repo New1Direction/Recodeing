@@ -522,7 +522,7 @@ pub(crate) async fn add_project(
             let mut new = NewBot {
                 name: display_name,
                 responsibility:
-                    "Project Rebot: coordinate tasks, live portals, and always-on boxes.".into(),
+                    "Project assistant: coordinate tasks, preview links and always-on apps.".into(),
                 project_path: project_path_for_db.clone(),
                 repos: repo_display.into_iter().collect(),
                 cloud: Some(cloud),

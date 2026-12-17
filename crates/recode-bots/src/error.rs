@@ -36,6 +36,10 @@ pub enum BotsError {
     Git(String),
     #[error("GitHub request failed: {0}")]
     GitHub(String),
+    #[error("Linear request failed: {0}")]
+    Linear(String),
+    #[error("Slack request failed: {0}")]
+    Slack(String),
     #[error("worker environment failed: {0}")]
     Environment(String),
     #[error("external process failed: {0}")]
@@ -58,6 +62,8 @@ impl Coded for BotsError {
             Self::LeaseHeld { .. } => "bots_lease_held",
             Self::Git(_) => "bots_git",
             Self::GitHub(_) => "bots_github",
+            Self::Linear(_) => "bots_linear",
+            Self::Slack(_) => "bots_slack",
             Self::Environment(_) => "bots_environment",
             Self::Process(_) => "bots_process",
         }
@@ -90,6 +96,8 @@ mod tests {
             BotsError::Denied("d".into()),
             BotsError::Limit("l".into()),
             BotsError::LeaseHeld { epoch: 2 },
+            BotsError::Linear("l".into()),
+            BotsError::Slack("s".into()),
         ];
         for error in errors {
             let code = error.code();

@@ -624,7 +624,7 @@ async fn under_default_settings_a_session_writes_inside_the_project_without_aski
     assert!(
         finished
             .stderr
-            .contains("permission mode: workspace (default); command booth: required (default)"),
+            .contains("permission mode: workspace (default); command sandbox: required (default)"),
         "stderr: {}",
         finished.stderr
     );

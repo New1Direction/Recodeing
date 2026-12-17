@@ -1884,8 +1884,8 @@ the `input` rate when left out. A price of zero says the requests cost nothing, 
 your own machine: do not declare it for a server that bills you, such as a proxy to a paid
 service. Only your own settings file can declare a price, since a project's
 `routing.connections` is never applied. The cost is saved with the request, so a resumed take counts what
-it spent before, its helpers', summaries' and Second Ear reviews' too, with or without a ceiling. To go on after the ceiling, raise it and resume. Summaries written for automatic
-compaction and `/handoff`, and Second Ear reviews (`--pair`), count the same way, though they do
+it spent before, its helpers', summaries' and second-model reviews' too, with or without a ceiling. To go on after the ceiling, raise it and resume. Summaries written for automatic
+compaction and `/handoff`, and second-model reviews (`--pair`), count the same way, though they do
 not count toward `--max-requests`: a review whose worst case does not fit is not sent, and the
 turn stops with `spend_limit` after the lead's work. Helpers that run through an external CLI worker
 (`ui.external_cli_worker`) report no cost, so under a ceiling they are not started: the helper call
@@ -1932,7 +1932,7 @@ under a ceiling, a request may run 5. The search results the provider reads in a
 as input and are not in the worst case: with those, the total can pass the ceiling. List prices can be out of date
 and leave out taxes, fees and discounts, so the total is not your provider's bill; set a
 provider-side spending limit where you need a hard cap. With a saved take, what helpers,
-summaries and Second Ear reviews cost is kept in its database with their claims, with or without a
+summaries and second-model reviews cost is kept in its database with their claims, with or without a
 ceiling, so a resumed take counts it at the start of its first turn: its cost only, as with the
 take's own earlier requests, not its tokens. A claim ends in the same write that saves its request, so a turn
 cancelled while that is saved still counts the request at its cost. A claim whose end cannot be

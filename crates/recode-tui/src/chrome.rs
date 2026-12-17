@@ -25,17 +25,18 @@ const HINTS: &[(&str, &str)] = &[
     ("Ctrl-C", "cancel"),
 ];
 /// What the welcome card says in unplugged mode.
-const UNPLUGGED_NOTE: &str = "Unplugged: the model gets one tool and a meter, and may edit its own context. The gate, booth and spend ceiling still apply.";
+const UNPLUGGED_NOTE: &str = "Unplugged: the model gets one tool and a meter, and may edit its own context. Permissions, the sandbox and the spend limit still apply.";
 /// The theme's ASCII art shows only when the welcome area is at least this big.
 const ART_MIN_WIDTH: u16 = 52;
 const ART_MIN_HEIGHT: u16 = 14;
 
+/// The plain name shown for a stored mode id (`rush`, `smart`, `deep`, `plan`).
 pub(crate) fn mode_label(mode: &str) -> &'static str {
     match mode {
-        "deep" => "Deep",
+        "deep" => "Thorough",
         "plan" => "Plan",
-        "rush" => "Rush",
-        _ => "Smart",
+        "rush" => "Quick",
+        _ => "Standard",
     }
 }
 
@@ -340,7 +341,7 @@ pub(crate) fn welcome_header(
         None | Some("required") => {}
         Some("off") => session.push_str(" · commands not sandboxed"),
         Some(booth) => {
-            session.push_str(" · booth ");
+            session.push_str(" · sandbox ");
             session.push_str(&sanitize_terminal_text(booth));
         }
     }

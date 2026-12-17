@@ -317,6 +317,7 @@ impl LiveSessionManager {
             .current_dir(shared.current_project())
             .env("RECODE_SWARM_API_URL", &shared.origin)
             .env("RECODE_SWARM_API_TOKEN", &shared.token)
+            .env(crate::chat_visuals_assets::AGENT_ENV, "1")
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())

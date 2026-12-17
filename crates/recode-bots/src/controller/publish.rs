@@ -59,6 +59,9 @@ impl Controller {
                 "there is no repository, branch or commit to publish",
             );
         };
+        if let Some(root) = task.follows() {
+            return self.publish_follow_up(bot, task, root, repo, branch, now);
+        }
         let request = super::publish_action(bot, task);
         let op = ops::begin(&self.conn, &bot.id, &task.id, PUBLISH_OP, &request)?;
         // Reconcile first: did an earlier attempt already open it?
@@ -94,23 +97,8 @@ impl Controller {
                 ),
             );
         }
-        let project = Path::new(&bot.project_path);
-        if let Some(base_commit) = &task.base_commit {
-            let current = git::resolve_base(project, &bot.base_branch)?;
-            if &current != base_commit {
-                let conflicts = git::merge_conflicts(project, &current, head)?;
-                if !conflicts.is_empty() {
-                    return self.block(
-                        bot,
-                        task,
-                        &format!(
-                            "{} moved since the work started and now conflicts in {}",
-                            bot.base_branch,
-                            conflicts.join(", ")
-                        ),
-                    );
-                }
-            }
+        if let Some(why) = self.base_conflict(bot, task, head)? {
+            return self.block(bot, task, &why);
         }
         ops::attempt(&self.conn, &op.id)?;
         let worktree = self.worktree_dir(&bot.id, &task.id);
@@ -164,10 +152,140 @@ impl Controller {
         }
     }
 
+    /// Why `head` cannot go out because the base branch moved and now conflicts, if it does.
+    fn base_conflict(&self, bot: &Bot, task: &Task, head: &str) -> Result<Option<String>> {
+        let project = Path::new(&bot.project_path);
+        let Some(base_commit) = &task.base_commit else {
+            return Ok(None);
+        };
+        let current = git::resolve_base(project, &bot.base_branch)?;
+        if &current == base_commit {
+            return Ok(None);
+        }
+        let conflicts = git::merge_conflicts(project, &current, head)?;
+        Ok((!conflicts.is_empty()).then(|| {
+            format!(
+                "{} moved since the work started and now conflicts in {}",
+                bot.base_branch,
+                conflicts.join(", ")
+            )
+        }))
+    }
+
+    /// Push a follow-up to the pull request it fixes. The pull request must still be open. The
+    /// push is a plain fast-forward of that pull request's branch, never forced, and nothing is
+    /// merged. The approval rules are the ones every publish follows (see `settle_review`).
+    fn publish_follow_up(
+        &mut self,
+        bot: &Bot,
+        task: &Task,
+        root_id: &str,
+        repo: &str,
+        branch: &str,
+        now: i64,
+    ) -> Result<()> {
+        let root = tasks::get(&self.conn, root_id)?;
+        let (Some(target), Some(head)) = (root.branch.clone(), task.head_commit.clone()) else {
+            return self.block(
+                bot,
+                task,
+                "the pull request it follows has no branch, or the fix has no commit",
+            );
+        };
+        let request = super::publish_action(bot, task);
+        let op = ops::begin(&self.conn, &bot.id, &task.id, PUBLISH_OP, &request)?;
+        let earlier = if op.attempts > 0 {
+            "; an earlier push attempt may have reached it"
+        } else {
+            ""
+        };
+        let pr = match self.github.find_pr(repo, &target) {
+            Ok(Some(pr)) if pr.state.eq_ignore_ascii_case("open") => pr,
+            Ok(Some(pr)) => {
+                return self.block(
+                    bot,
+                    task,
+                    &format!(
+                        "its pull request {} is {} now, so the fix was not pushed{earlier}",
+                        pr.url,
+                        pr.state.to_ascii_lowercase()
+                    ),
+                );
+            }
+            Ok(None) => {
+                return self.block(
+                    bot,
+                    task,
+                    &format!(
+                        "no pull request is open for {target}, so the fix was not pushed{earlier}"
+                    ),
+                );
+            }
+            Err(e) => {
+                ops::settle(
+                    &self.conn,
+                    &op.id,
+                    &op.state,
+                    &serde_json::json!({"check_error": e.to_string()}),
+                )?;
+                return Ok(());
+            }
+        };
+        if op.attempts > 0 && now < op.updated_at_ms + backoff(op.attempts) {
+            return Ok(());
+        }
+        if op.attempts >= MAX_PUBLISH_ATTEMPTS {
+            ops::settle(&self.conn, &op.id, "failed", &op.result)?;
+            let last = op
+                .result
+                .get("error")
+                .and_then(|e| e.as_str())
+                .unwrap_or("unknown error");
+            return self.block(
+                bot,
+                task,
+                &format!(
+                    "the fix could not be pushed to {} after {} attempts ({last})",
+                    pr.url, op.attempts
+                ),
+            );
+        }
+        if let Some(why) = self.base_conflict(bot, task, &head)? {
+            return self.block(bot, task, &why);
+        }
+        ops::attempt(&self.conn, &op.id)?;
+        let worktree = self.worktree_dir(&bot.id, &task.id);
+        // Pushing the same commit again is harmless, so a lost reply is settled by pushing again.
+        if let Err(e) = self.github.push_to(&worktree, branch, &target) {
+            ops::settle(
+                &self.conn,
+                &op.id,
+                "requested",
+                &serde_json::json!({"error": e.to_string(), "stage": "push"}),
+            )?;
+            return note(
+                &self.conn,
+                bot,
+                task,
+                "publish_retry",
+                &format!("Pushing to {target} failed ({e}). Will try again."),
+            );
+        }
+        self.published(bot, task, &op.id, &pr)
+    }
+
     fn published(&mut self, bot: &Bot, task: &Task, op_id: &str, pr: &PullRequest) -> Result<()> {
         let mut outcomes = task.outcomes.clone();
         outcomes.pr_url = Some(pr.url.clone());
         outcomes.merged = pr.merged();
+        let text = if task.follows().is_some() {
+            format!(
+                "Pushed the fix \"{}\" to pull request {}.",
+                task.title, pr.url
+            )
+        } else {
+            format!("Opened pull request {} for \"{}\".", pr.url, task.title)
+        };
         immediate(&mut self.conn, |tx| {
             ops::settle(
                 tx,
@@ -177,13 +295,7 @@ impl Controller {
             )?;
             tasks::set_outcomes(tx, &task.id, &outcomes)?;
             tasks::transition(tx, &task.id, TaskState::Publishing, TaskState::Succeeded)?;
-            note(
-                tx,
-                bot,
-                task,
-                "publish_result",
-                &format!("Opened pull request {} for \"{}\".", pr.url, task.title),
-            )
+            note(tx, bot, task, "publish_result", &text)
         })
     }
 
@@ -250,13 +362,34 @@ Prepared by the Recodeing bot \"{}\" and approved before opening.\n\n{}\n",
     )
 }
 
+/// Where a follow-up of `root_id` starts: the newest follow-up that was pushed to the pull
+/// request, or else the commit the pull request was opened with.
+pub(crate) fn follow_up_start(conn: &Connection, bot_id: &str, root_id: &str) -> Result<String> {
+    // Newest first: the first published follow-up is the last one pushed.
+    for task in tasks::list(conn, bot_id)? {
+        if task.follows() == Some(root_id)
+            && task.state == TaskState::Succeeded
+            && task.outcomes.pr_url.is_some()
+            && let Some(head) = task.head_commit
+        {
+            return Ok(head);
+        }
+    }
+    tasks::get(conn, root_id)?.head_commit.ok_or_else(|| {
+        crate::error::BotsError::Conflict(
+            "the pull request it follows has no recorded commit".into(),
+        )
+    })
+}
+
 /// Record merges GitHub reports for the bot's published pull requests.
 pub(crate) fn refresh_merged(conn: &Connection, github: &dyn GitHub, bot: &Bot) -> Result<()> {
     let Some(repo) = bot.repos.first() else {
         return Ok(());
     };
     for task in tasks::list_in(conn, &bot.id, &[TaskState::Succeeded])? {
-        if task.outcomes.pr_url.is_none() || task.outcomes.merged {
+        // A follow-up shares its pull request with the task that opened it, which records it.
+        if task.outcomes.pr_url.is_none() || task.outcomes.merged || task.follows().is_some() {
             continue;
         }
         let Some(branch) = &task.branch else {

@@ -69,16 +69,16 @@ test("filterCmdk matches plain-English multi-word queries and ranks flagship act
   assert.ok(items.length >= 10);
 
   const portalHits = filterCmdk(items, "create portal preview");
-  assert.match(portalHits[0].title, /Live Portal/i);
+  assert.match(portalHits[0].title, /preview link/i);
 
   const boxHits = filterCmdk(items, "new box");
-  assert.match(boxHits[0].title, /Always-On Box/i);
+  assert.match(boxHits[0].title, /always-on app/i);
 
   const labelsHits = filterCmdk(items, "clear labels");
   assert.match(labelsHits[0].title, /Clear Labels Mode/i);
 
   const rebotHits = filterCmdk(items, "what needs me");
-  assert.match(rebotHits[0].title, /Ask Rebot: What Needs Me/i);
+  assert.match(rebotHits[0].title, /^What needs me\?$/);
 });
 
 test("Clear Labels mode persists state and WebMCP registers Rebot & Walk Away tools", async () => {

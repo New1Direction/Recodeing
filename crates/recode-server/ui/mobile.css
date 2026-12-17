@@ -1126,3 +1126,21 @@
     color: var(--coral);
   }
 }
+
+/* Phone: the approval card leaves room for the header, composer and tab bar, and scrolls as
+   one area (no boxes scrolling inside it). */
+@media (max-width: 780px) {
+  #question.review-card {
+    max-height: calc(100dvh - var(--mobile-tabbar-h) - 200px);
+  }
+  #question .review-rendered,
+  #question .proposed-changes,
+  .proposed-full .review-rendered {
+    max-height: none;
+    overflow: visible;
+  }
+  #question .review-actions .button {
+    min-height: 40px;
+    padding-inline: 16px;
+  }
+}

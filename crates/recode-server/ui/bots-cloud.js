@@ -101,13 +101,13 @@
   function renderRebotCard(ctx, data) {
     const counts = data.counts || {};
     const needsCount = (counts.needs_you || 0) + (counts.staged_promote || 0);
-    const card = makeCard(ctx, "Rebot · What Needs Me?", `${needsCount} waiting`, needsCount > 0 ? "wait" : "ok");
+    const card = makeCard(ctx, "What needs me?", `${needsCount} waiting`, needsCount > 0 ? "wait" : "ok");
     const stats = ctx.make("div", "bots-cloud-stats");
     const statItems = [
       { label: "Needs you", value: needsCount, cls: needsCount > 0 ? "is-alert" : "" },
       { label: "Working", value: counts.working || 0, cls: (counts.working || 0) > 0 ? "is-live" : "" },
-      { label: "Portals", value: counts.portals || 0, cls: (counts.portals || 0) > 0 ? "is-live" : "" },
-      { label: "Boxes", value: counts.boxes_running || 0, cls: (counts.boxes_running || 0) > 0 ? "is-live" : "" },
+      { label: "Preview links", value: counts.portals || 0, cls: (counts.portals || 0) > 0 ? "is-live" : "" },
+      { label: "Always-on apps", value: counts.boxes_running || 0, cls: (counts.boxes_running || 0) > 0 ? "is-live" : "" },
     ];
     for (const st of statItems) {
       const box = ctx.make("div", `bots-cloud-stat${st.cls ? ` ${st.cls}` : ""}`);
@@ -192,9 +192,9 @@
   function renderPortalsSection(ctx, data, discoveredPorts) {
     const wrap = ctx.make("section", "bots-cloud-sec");
     const head = ctx.make("div", "bots-item-top");
-    head.append(ctx.make("h3", "bots-section-title", "Live Portals (Tap-to-Comment)"));
+    head.append(ctx.make("h3", "bots-section-title", "Preview links (tap to comment)"));
     head.append(
-      ctx.button("+ New Portal", "quiet", () => openNewPortalSheet(ctx, discoveredPorts)),
+      ctx.button("+ New preview link", "quiet", () => openNewPortalSheet(ctx, discoveredPorts)),
     );
     wrap.append(head);
     const portals = data.portals || [];
@@ -251,14 +251,14 @@
     }
     const errEl = ctx.make("div", "bots-error");
     errEl.hidden = true;
-    const submit = ctx.button("Open Live Portal", "primary");
+    const submit = ctx.button("Open preview link", "primary");
     submit.type = "submit";
     form.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       errEl.hidden = true;
       try {
         const botId = await resolveBotId(ctx);
-        if (!botId) throw new Error("Could not initialize project Rebot.");
+        if (!botId) throw new Error("Could not set up the project assistant.");
         await ctx.api("POST", `/api/bots/${ctx.enc(botId)}/portals`, {
           name: nameIn.value.trim(),
           target_port: Number(portIn.value),
@@ -275,14 +275,14 @@
       form.append(ctx.make("div", "bots-item-meta", "Detected listening ports:"), pillsRow);
     }
     form.append(errEl, submit);
-    ctx.openSheet("New Live Portal", form);
+    ctx.openSheet("New preview link", form);
   }
 
   function renderBoxesSection(ctx, data) {
     const wrap = ctx.make("section", "bots-cloud-sec");
     const head = ctx.make("div", "bots-item-top");
-    head.append(ctx.make("h3", "bots-section-title", "Always-On Boxes"));
-    head.append(ctx.button("+ New Box", "quiet", () => openNewBoxSheet(ctx)));
+    head.append(ctx.make("h3", "bots-section-title", "Always-on apps"));
+    head.append(ctx.button("+ New app", "quiet", () => openNewBoxSheet(ctx)));
     wrap.append(head);
     const boxes = data.boxes || [];
     const token = ctx.getToken ? ctx.getToken() : "";
@@ -337,7 +337,7 @@
         ),
         ctx.button("Logs", "quiet", async () => {
           const res = await ctx.api("GET", `/api/bots/cloud/boxes/${ctx.enc(b.slug)}/logs`);
-          ctx.openSheet(`Box logs · ${b.name}`, panels.codeBlock(ctx.make, res.logs || "(no logs yet)", false), true);
+          ctx.openSheet(`App logs · ${b.name}`, panels.codeBlock(ctx.make, res.logs || "(no logs yet)", false), true);
         }),
       );
       card.append(actions);
@@ -349,7 +349,7 @@
   function openNewBoxSheet(ctx) {
     const form = ctx.make("form", "bots-form");
     const nameIn = ctx.make("input", "bots-input");
-    nameIn.placeholder = "Box name (e.g. On-Call Wiki)";
+    nameIn.placeholder = "App name (e.g. On-Call Wiki)";
     nameIn.required = true;
     const slugIn = ctx.make("input", "bots-input");
     slugIn.placeholder = "URL slug (e.g. oncall-wiki → /box/oncall-wiki/)";
@@ -361,14 +361,14 @@
     dirIn.placeholder = "Working directory (blank = project root)";
     const errEl = ctx.make("div", "bots-error");
     errEl.hidden = true;
-    const submit = ctx.button("Create & Start Box", "primary");
+    const submit = ctx.button("Create and start app", "primary");
     submit.type = "submit";
     form.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       errEl.hidden = true;
       try {
         const botId = await resolveBotId(ctx);
-        if (!botId) throw new Error("Could not initialize project Rebot.");
+        if (!botId) throw new Error("Could not set up the project assistant.");
         await ctx.api("POST", `/api/bots/${ctx.enc(botId)}/boxes`, {
           name: nameIn.value.trim(),
           slug: slugIn.value.trim(),
@@ -384,7 +384,7 @@
       }
     });
     form.append(nameIn, slugIn, cmdIn, dirIn, errEl, submit);
-    ctx.openSheet("New Always-On Box", form);
+    ctx.openSheet("New always-on app", form);
   }
 
   function openBoxEditSheet(ctx, box) {
@@ -415,7 +415,7 @@
   function renderSatellitesSection(ctx, data, satInfo) {
     const wrap = ctx.make("section", "bots-cloud-sec");
     const head = ctx.make("div", "bots-item-top");
-    head.append(ctx.make("h3", "bots-section-title", "Mac & Remote Satellites (orbd-runner)"));
+    head.append(ctx.make("h3", "bots-section-title", "Macs and remote machines for builds"));
     head.append(
       ctx.button("+ Enroll Mac Mini", "quiet", async (btn) => {
         await ctx.act(btn, async () => {
@@ -425,10 +425,10 @@
           });
           const body = ctx.make("div", "bots-form");
           body.append(
-            ctx.make("div", "bots-item-body", "Run this one-time command on your Mac Mini (connected to Tailscale) to enroll it as a persistent macOS/iOS build satellite:"),
+            ctx.make("div", "bots-item-body", "Run this one-time command on your Mac Mini (connected to Tailscale) to connect it as a macOS/iOS build machine:"),
             panels.codeBlock(ctx.make, minted.command, false),
           );
-          ctx.openSheet("Enroll Mac Mini Satellite", body, true);
+          ctx.openSheet("Connect a Mac mini for builds", body, true);
         });
       }),
     );
@@ -439,7 +439,7 @@
         ctx.make(
           "div",
           "bots-item-meta",
-          `No satellites enrolled yet${satInfo?.control_url ? ` · runnerd control: ${satInfo.control_url}` : ""}. Click "+ Enroll Mac Mini" to connect macOS/Xcode builds over Tailscale.`,
+          `No build machines connected yet${satInfo?.control_url ? ` · runnerd control: ${satInfo.control_url}` : ""}. Click "+ Enroll Mac Mini" to connect macOS/Xcode builds over Tailscale.`,
         ),
       );
       return wrap;

@@ -235,8 +235,9 @@ fn the_users_own_settings_file_is_honoured() {
     assert!(fx.changed("marker"));
     assert!(fx.changed("hi.txt"));
     assert!(
-        stderr
-            .contains("permission mode: free (your settings); command booth: off (your settings)"),
+        stderr.contains(
+            "permission mode: free (your settings); command sandbox: off (your settings)"
+        ),
         "{stderr}"
     );
     // A flag still wins over the file.
@@ -285,7 +286,7 @@ fn commands_under_the_default_booth_never_run_unconfined() {
     let output = fx.run(&["--gate", "free", "-x", "Run it"]);
     let stderr = text(&output.stderr);
     assert!(
-        stderr.contains("permission mode: free (flag); command booth: required (default)"),
+        stderr.contains("permission mode: free (flag); command sandbox: required (default)"),
         "{stderr}"
     );
     assert!(!stderr.contains("unconfined"), "{stderr}");

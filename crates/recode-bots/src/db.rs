@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// `PRAGMA application_id` of a bots database: the ASCII bytes `RBOT`.
 pub const APPLICATION_ID: i32 = 0x5242_4F54;
 /// The schema version this build writes.
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 const MIGRATION_1: &str = r#"
@@ -323,7 +323,55 @@ CREATE INDEX bot_boxes_by_bot ON bot_boxes(bot_id, created_at_ms);
 CREATE INDEX bot_boxes_state ON bot_boxes(state, updated_at_ms);
 "#;
 
-const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_1), (2, MIGRATION_2), (3, MIGRATION_3)];
+/// New trigger kinds (pull request follow-up, Linear, Slack) and `bot_links`, which ties a Slack
+/// thread or Linear issue to the work it started so replies go back to the right place. SQLite
+/// cannot change a CHECK constraint, so `bot_triggers` is copied into a new table.
+const MIGRATION_4: &str = r#"
+CREATE TABLE bot_triggers_v4 (
+    id                TEXT PRIMARY KEY NOT NULL,
+    bot_id            TEXT NOT NULL REFERENCES bots(id),
+    kind              TEXT NOT NULL CHECK (kind IN ('github_issues', 'github_webhook',
+                          'github_pr_followup', 'linear_issues', 'slack_mentions')),
+    config_json       TEXT NOT NULL,
+    paused            INTEGER NOT NULL DEFAULT 0,
+    poll_every_ms     INTEGER NOT NULL,
+    cooldown_ms       INTEGER NOT NULL,
+    last_polled_at_ms INTEGER,
+    last_fired_at_ms  INTEGER,
+    last_status       TEXT,
+    created_at_ms     INTEGER NOT NULL,
+    updated_at_ms     INTEGER NOT NULL
+);
+INSERT INTO bot_triggers_v4 (id, bot_id, kind, config_json, paused, poll_every_ms, cooldown_ms,
+    last_polled_at_ms, last_fired_at_ms, last_status, created_at_ms, updated_at_ms)
+    SELECT id, bot_id, kind, config_json, paused, poll_every_ms, cooldown_ms, last_polled_at_ms,
+        last_fired_at_ms, last_status, created_at_ms, updated_at_ms FROM bot_triggers;
+DROP TABLE bot_triggers;
+ALTER TABLE bot_triggers_v4 RENAME TO bot_triggers;
+
+CREATE TABLE bot_links (
+    id            TEXT PRIMARY KEY NOT NULL,
+    bot_id        TEXT NOT NULL REFERENCES bots(id),
+    trigger_id    TEXT NOT NULL,
+    kind          TEXT NOT NULL CHECK (kind IN ('slack_thread', 'linear_issue')),
+    target_json   TEXT NOT NULL,
+    woke          INTEGER NOT NULL DEFAULT 0,
+    task_ids_json TEXT NOT NULL DEFAULT '[]',
+    reply         TEXT,
+    sent_json     TEXT NOT NULL DEFAULT '[]',
+    state         TEXT NOT NULL CHECK (state IN ('open', 'closed')),
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);
+CREATE INDEX bot_links_open ON bot_links(bot_id, state, created_at_ms);
+"#;
+
+const MIGRATIONS: &[(i64, &str)] = &[
+    (1, MIGRATION_1),
+    (2, MIGRATION_2),
+    (3, MIGRATION_3),
+    (4, MIGRATION_4),
+];
 
 /// Milliseconds since the Unix epoch.
 pub fn now_ms() -> i64 {
@@ -509,6 +557,52 @@ mod tests {
         drop(conn);
         // Reopening is a no-op migration.
         open(&path).unwrap();
+    }
+
+    #[test]
+    fn version_3_files_keep_their_triggers_and_accept_the_new_kinds() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bots.db");
+        let conn = Connection::open(&path).unwrap();
+        configure(&conn).unwrap();
+        for (target, sql) in MIGRATIONS.iter().filter(|(v, _)| *v <= 3) {
+            conn.execute_batch(sql).unwrap();
+            conn.pragma_update(None, "user_version", target).unwrap();
+        }
+        conn.pragma_update(None, "application_id", APPLICATION_ID)
+            .unwrap();
+        conn.execute_batch(
+            "INSERT INTO bots (id, name, owner, responsibility, project_path, model_json, policy_json, limits_json, state, created_at_ms, updated_at_ms)
+             VALUES ('bot_1', 'b', 'user', 'r', '/tmp/p', '{}', '{}', '{}', 'active', 1, 1);
+             INSERT INTO bot_triggers (id, bot_id, kind, config_json, poll_every_ms, cooldown_ms, created_at_ms, updated_at_ms)
+             VALUES ('trig_1', 'bot_1', 'github_issues', '{\"repo\":\"a/b\",\"label\":\"bot\"}', 60000, 0, 1, 1);",
+        )
+        .unwrap();
+        assert!(
+            conn.execute(
+                "INSERT INTO bot_triggers (id, bot_id, kind, config_json, poll_every_ms, cooldown_ms, created_at_ms, updated_at_ms)
+                 VALUES ('trig_2', 'bot_1', 'slack_mentions', '{}', 60000, 0, 1, 1)",
+                [],
+            )
+            .is_err(),
+            "version 3 refuses the new kinds"
+        );
+        drop(conn);
+        let conn = open(&path).unwrap();
+        let kept: String = conn
+            .query_row(
+                "SELECT kind FROM bot_triggers WHERE id = 'trig_1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, "github_issues");
+        conn.execute(
+            "INSERT INTO bot_triggers (id, bot_id, kind, config_json, poll_every_ms, cooldown_ms, created_at_ms, updated_at_ms)
+             VALUES ('trig_2', 'bot_1', 'slack_mentions', '{}', 60000, 0, 1, 1)",
+            [],
+        )
+        .unwrap();
     }
 
     #[test]

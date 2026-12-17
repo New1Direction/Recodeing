@@ -188,6 +188,40 @@ async fn ultraspeed_prefix_is_cache_stable_and_appends_directive() {
 }
 
 #[tokio::test]
+async fn chat_visuals_guidance_is_sent_only_when_the_front_end_draws_them() {
+    use recode_llm::{MockProvider, MockStep};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let sends_guidance = async |enabled: bool| {
+        let provider = Arc::new(MockProvider::with_steps(
+            "mock",
+            vec![MockStep::text("Done.")],
+        ));
+        let mut agent = Agent::new(provider.clone(), "main-model", &root, temp.path()).unwrap();
+        agent.set_chat_visuals(enabled);
+        agent.turn("hello", |_| {}).await.unwrap();
+        let requests = provider.requests();
+        assert!(requests[0].system.iter().all(|part| part.cache));
+        requests[0]
+            .system
+            .iter()
+            .any(|part| part.text == CHAT_VISUALS_GUIDANCE)
+    };
+    assert!(sends_guidance(true).await, "the dashboard's agent is told");
+    assert!(!sends_guidance(false).await, "other front ends are not");
+    for format in ["```chart", "```mermaid", "```timeline"] {
+        assert!(CHAT_VISUALS_GUIDANCE.contains(format), "{format}");
+    }
+    assert!(
+        CHAT_VISUALS_GUIDANCE.len() < 600,
+        "the guidance stays short"
+    );
+}
+
+#[tokio::test]
 async fn a_compaction_summary_counts_toward_the_spend_ceiling_and_is_refused_at_it() {
     use recode_llm::{MockProvider, MockScript, MockStep};
 

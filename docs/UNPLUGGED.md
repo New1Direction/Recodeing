@@ -100,7 +100,7 @@ again. Unchanged messages keep theirs.
 **How it is stored.** An adopted edit is stored like a bounce: a marker message
 (`[Recodeing comp] ...`), a bounce point, then copies of the messages the context now holds, with
 new ids, in one transaction (`Store::reframe_context`). Everything stored before stays, so the full
-record, including what the model cut, is still in the take, in exports and in the Trace Vault.
+record, including what the model cut, is still in the take, in exports and in saved sessions.
 
 **If the provider refuses the edited context.** A request built from an edit that fails with
 `invalid_request` did no work at the provider, so Recodeing puts back the context from before the
