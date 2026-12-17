@@ -228,8 +228,7 @@ test('F14: interactive PTY TUI launches without plain REPL and streams thinking 
     );
 
     await waitForTuiReady(pty);
-    pty.write('Stream thinking and tokens');
-    pty.sendKeys('Enter');
+    pty.submit('Stream thinking and tokens');
 
     await gate.waitUntilBlocked(7, 10_000);
     await pty.waitFor('THINK_ALPHA_1', { timeoutMs: 10_000 });
@@ -245,8 +244,7 @@ test('F14: interactive PTY TUI launches without plain REPL and streams thinking 
     gate.releaseAll();
     await pty.waitFor('STREAM_BETA_2_DONE', { timeoutMs: 10_000 });
 
-    pty.write('/quit');
-    pty.sendKeys('Enter');
+    pty.submit('/quit');
     const exit = await pty.waitForExit(10_000);
     assert.equal(exit.code, 0);
   } finally {
@@ -293,10 +291,8 @@ test('F14: interactive PTY TUI renders tool call and diff status and completes t
 
     await waitForTuiReady(pty);
     // Finished steps fold into one line by default; `/steps` shows each one with its diff.
-    pty.write('/steps');
-    pty.sendKeys('Enter');
-    pty.write('Update src/hello.txt');
-    pty.sendKeys('Enter');
+    pty.submit('/steps');
+    pty.submit('Update src/hello.txt');
     const afterInputIdx = pty.read().length;
 
     await pty.waitFor('TOOL_DIFF_TURN_COMPLETE', { fromIndex: afterInputIdx, timeoutMs: 10_000 });
@@ -309,8 +305,7 @@ test('F14: interactive PTY TUI renders tool call and diff status and completes t
     assert.match(sandbox.readFile('src/hello.txt'), /new_value_after/);
     assert.equal(sandbox.readFile('src/hello.txt').includes('old_value_before'), false);
 
-    pty.write('/quit');
-    pty.sendKeys('Enter');
+    pty.submit('/quit');
     const exit = await pty.waitForExit(10_000);
     assert.equal(exit.code, 0);
   } finally {
@@ -320,8 +315,7 @@ test('F14: interactive PTY TUI renders tool call and diff status and completes t
   }
 });
 
-// Runs under the real defaults (booth required) with `--gate ask`: this test is about the question.
-// The default mode is `workspace`, which writes inside the project without asking.
+// Real defaults (booth required) plus `--gate ask`, since `workspace` never asks: this test is about the question.
 test('F14: interactive PTY TUI handles permission prompt (ask gate) via keyboard selection', async () => {
   const recodeBin = await resolveRecodeBin();
   const sandbox = createSandbox({ name: 'f14-t1-gate-ask' });
@@ -365,8 +359,7 @@ test('F14: interactive PTY TUI handles permission prompt (ask gate) via keyboard
     );
 
     await waitForTuiReady(pty);
-    pty.write('Write approved.txt');
-    pty.sendKeys('Enter');
+    pty.submit('Write approved.txt');
     const afterInputIdx = pty.read().length;
 
     await pty.waitFor(/\ballow\b|\bdeny\b|permission|\bapprove\b/i, {
@@ -384,8 +377,7 @@ test('F14: interactive PTY TUI handles permission prompt (ask gate) via keyboard
     assert.equal(sandbox.exists('approved.txt'), true);
     assert.equal(sandbox.readFile('approved.txt'), 'approved via tui\n');
 
-    pty.write('/quit');
-    pty.sendKeys('Enter');
+    pty.submit('/quit');
     const exit = await pty.waitForExit(10_000);
     assert.equal(exit.code, 0);
   } finally {
