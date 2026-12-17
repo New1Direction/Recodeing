@@ -92,8 +92,13 @@ your last selected provider/model from the Models panel is also persisted in
 `~/.config/recode/settings.json` (`ui.default_provider`, `ui.default_model`). Switching projects
 or models inside the dashboard saves automatically across restarts: use the topbar Workspace
 popover (which includes **Choose folder…** ⌘O inside the Mac app and flags missing recent
-folders) or **File › Open Project…** / **Open Recent**. Until a project is chosen, the offline
-demo opens. [Bots](BOTS.md) are on by default for live projects;
+folders) or **File › Open Project…** / **Open Recent**. Until a project is chosen, the app asks for
+one at launch when a model is already set up (a provider in `launch.conf`, a default saved from
+the Models panel, a stored key, or a Claude or ChatGPT plan connection). When none is, it first
+runs `recode setup --auto`, which connects a Claude, ChatGPT or Gemini plan this Mac is already
+signed in to and makes the first one the default (it waits at most 30 seconds); then it asks for
+a project. It opens the offline demo when no plan is found or when you press Cancel. Choosing a project writes only `project=`: an empty
+`provider=` and `model=` leave the choice to your saved Models-panel default. [Bots](BOTS.md) are on by default for live projects;
 set `bots=off` to keep them off (`bots=on` keeps them on), and any other value is noted in the log
 and changes nothing. `ui_dir=` turns on [live UI](#change-the-page-while-you-use-it-live-ui), and
 **View › Reload Page** (⌘R) reloads the page. Output goes to `~/Library/Logs/Recodeing.log`, which only you
@@ -177,7 +182,8 @@ by tests; a real Pi session was not run in automated tests.
 Review the project, provider and model displayed on the page. These are the selected settings, not
 proof that the provider, credentials, model or sandbox are available. A real provider can receive
 relevant project content and may charge for calls. The dashboard starts the child with `--no-save
---gate ask --booth required`. User-configured gate rules can still permit calls without a question.
+--gate workspace --booth required`, or with the `gate.mode` from your own settings file when you
+chose one (a project's settings file cannot). User-configured gate rules can still permit calls without a question.
 
 The required command sandbox restricts writes and network where available, but does not restrict
 reads; if it cannot be applied, the command is refused. It does not confine provider requests or
@@ -185,10 +191,20 @@ turn project files into a security boundary. See [safety and boundaries](SAFETY.
 
 ## Use the live session
 
-The composer can queue a turn or steer the current turn. Steering is delivered only after the
-current model reply and its tool results, and can lead to additional model calls. A permission
-request shows the complete proposed call in a scrollable panel. **Allow once** covers that one
-call; **Deny** refuses it. Dismissing a choice closes it and ends the agent's turn without
+Start a task from **Home** or from the chat box. Home's box is the same front door: **Start**
+sends the task to the chat, and **Run in background** opens background tasks with your text filled
+in (nothing starts there until you press Launch). If the agent is already working, Home leaves
+your text in the chat box so you can choose what to do with it.
+
+While the agent works, **Enter** (or the send button) steers it: your message reaches it after its
+current step. **Later**, or ⌘/Ctrl+Enter, queues the message for after the task instead. Steering
+can lead to more model calls.
+
+A permission request shows what it would do in plain view. For a command, that is the exact
+command and the folder it runs in. For a file edit, it is each file with the lines that would be
+removed (red), added (green) and kept (plain), so you read the change, not a block of JSON. The
+exact call is still there under **Full request**. **Allow once** covers that one call; **Deny**
+refuses it. On a phone the card scrolls as one piece and its buttons stay in view. Dismissing a choice closes it and ends the agent's turn without
 choosing for you; the chat stays open, and your next message is your answer. Dismissing a
 permission request refuses that call. An approval does not guarantee that the files or environment
 stay unchanged while you review it.
@@ -200,6 +216,28 @@ still issue further model calls or run tools. A question may still need an answe
 Closing or refreshing the browser interrupts the session. The page asks the browser to warn you
 while connected, but the browser or operating system may suppress the warning. There is no
 reconnection, automatic retry or rollback; inspect the project and any ongoing work before retrying.
+
+Limits of the approval preview: it is drawn from the call's own input. An edit's removed lines
+are the text the agent asked to replace, not a fresh read of the file, and a whole-file write
+shows only the new text. Up to 20 files and 300 lines per side are drawn; a longer preview says
+it is shortened and opens **Full request**, which is always exact. Calls other than edits and
+commands show their exact input. Verified with `crates/recode-server/tests/change-review.test.cjs`
+and a scripted session at 390 and 1280 pixels wide.
+
+### Review and tidy the changes
+
+**Changes** lists files in review order: code first, then tests, docs, settings and build files,
+and generated or lock files last, with headings when there is more than one kind. Within a
+group, the file with the most changed lines comes first. The view opens on the top file until
+you pick another. The team (swarm) diff uses the same order.
+
+**Tidy into commits** asks the agent, as a normal task in the chat, to split your uncommitted
+changes into a few clean commits with clear messages. It is told not to edit files, push, or
+rewrite existing commits, and to show the new commits when done.
+
+Limits: the order is a rule of thumb from file names and sizes, not an understanding of the
+change. Tidy runs under your permission mode like any task; the instructions are a request to
+the model, not a guarantee, so check `git log` afterwards. It works on uncommitted changes only.
 
 ### How a turn reads in the chat
 
@@ -252,6 +290,79 @@ attachment tests, and a scripted paste, failed upload, send and reopen rendered 
 pressed in the Mac app itself, and Copy image, were not run by the test: both use your real
 clipboard.
 
+### Charts and diagrams in the chat
+
+The chat draws three kinds of fenced block as pictures, right in the reply:
+
+| Block | Holds | Draws |
+| --- | --- | --- |
+| ` ```chart ` | JSON: `type` (`bar`, `line`, `pie` or `donut`), `labels`, `series` (each a `name` and `values`), and an optional `title` and `units`. A single series can be just `values`. | A chart with axes and a legend, or a pie with shares |
+| ` ```mermaid ` or ` ```diagram ` | A flowchart: `graph TD` or `graph LR`, then lines like `A[Box] --> B(Round)`, `A -->\|label\| C{Choice}`, `A -- label --> B`, `A -.-> B`, `A ==> B`, `A --- B` | Boxes and arrows in layers |
+| ` ```timeline ` | JSON: a list of `{"when", "what"}`, or `{"title", "events": [...]}` | A dated list down a line |
+
+For example:
+
+~~~text
+```chart
+{"type": "bar", "title": "Test time", "units": "s",
+ "labels": ["core", "agent", "server"],
+ "series": [{"name": "Before", "values": [12, 30, 8]},
+            {"name": "After", "values": [6, 14, 5]}]}
+```
+~~~
+
+A block is drawn once its closing fence arrives; until then it shows as code. **Show source** under
+a picture shows the block as written, with its **Copy** button. The reply's own **Copy** copies the
+block's text, not the picture's labels. A block that cannot be drawn stays a code block, with one
+line above it saying why, such as "Chart not drawn: series 1 has 1 values for 2 labels." Hover a bar,
+point, slice or box to see its value or full label. Colours follow the dashboard's light or dark
+theme.
+
+When you use the dashboard, Recodeing's agent is told about these blocks in two sentences of its
+system prompt. A live session sets `RECODE_CHAT_VISUALS=1` for the agent it starts; the terminal and
+editor front ends, and `--mock` and `--demo` sessions, do not, so their models are not told. The
+helpers an agent starts are not told either, since their words go to that agent, not to the chat.
+Diagrams are drawn by `chat-diagrams.js`, which loads after `chat-visuals.js`; if it fails to load, a
+diagram block stays code and says so.
+
+**Pages the agent publishes.** When the agent publishes or edits a pressing (`publish_pressing`,
+`edit_pressing`), the chat shows a card with the page's title and version, the page itself in a
+frame, and **Open full size**, which opens the Pressings view. The frame is sandboxed to
+`allow-scripts` only: the page runs its scripts in an origin of its own, with no access to the
+dashboard, no storage, no pop-ups and no way to move the dashboard to another address.
+
+Limits:
+
+- A block holds at most 20,000 characters. A chart has at most 60 labels, 8 series and 480 values;
+  a bar chart at most 160 bars; a pie or donut one series of at most 8 slices, none negative. A
+  diagram has at most 40 nodes and 80 links. A timeline has at most 40 events. A label or title is
+  at most 120 characters, a timeline's `what` 240. Over any limit, the block is not drawn and the
+  line names the limit.
+- Only flowcharts are drawn from Mermaid. Other Mermaid kinds (sequence, class, Gantt and so on)
+  stay code and say so. `A & B` is not read. `subgraph`, `style`, `classDef`, `class`, `click` and
+  `linkStyle` lines are skipped: subgraphs are drawn without their frame, and `click` never runs or
+  opens anything. Node names are letters, digits and `_`.
+- The layout is simple: layers from top to bottom (or left to right), a few passes to reduce
+  crossings, no routing around boxes. Large or dense diagrams can still cross lines.
+- Text that does not fit is shortened with "…"; the full text is in the hover tip and the source.
+- A line chart with more than 24 points draws no dots, so hovering it shows only the series name.
+- Charts are 560 pixels wide and shrink to fit a narrower chat, so on a phone their text gets small.
+- The same drawing applies wherever the dashboard renders Markdown: replies, the browser model's
+  replies, and the Markdown preview in the editor.
+- A page's card shows the frame only when the dashboard is open at `127.0.0.1` on the Mac running
+  Recodeing, because pages allow framing only from there; elsewhere, such as over Tailscale, the
+  card says so. Without a running Pressings server there is no frame. Like the Pressings view,
+  the frame needs the Pressings server on the port it had when the dashboard started.
+- A saved chat opened again shows the card from the tool result's text; a result too long to keep
+  whole may show no card.
+
+Verified with `crates/recode-server/tests/chat-visuals.test.cjs` (charts, diagrams, timelines,
+limits, markup in labels drawn as text, the fence hook in `renderMarkdown`, and the card's
+sandbox and address checks) and `recode-agent`'s test that the guidance is sent only when the
+front end draws the blocks. Sample charts, diagrams, a timeline and a framed card were rendered in
+Chromium under the dashboard's `Content-Security-Policy` and looked at. Not checked in WebKit (the
+Mac app), against a running dashboard, or with a real model writing the blocks.
+
 ## Understand the work receipt
 
 The receipt reports the turn's observed status and up to 64 tool calls as proposed, started,
@@ -281,7 +392,7 @@ cp -R integrations/vscode/. "$HOME/.vscode/extensions/recodeing-local.recodeing-
 Reload VS Code and use **Recodeing: Try Offline Demo** from the command palette, or open a trusted
 project and choose **Recodeing: Open Live Dashboard** or **Recodeing: Open Agent Terminal**. When
 multiple folders are open, choose the project explicitly. The dashboard command opens a terminal
-with the private link; the agent terminal starts an interactive session with `--gate ask --booth
+with the private link; the agent terminal starts an interactive session with `--gate workspace --booth
 required`. Settings under `recode.executable`, `recode.provider`, and `recode.model` are
 machine-scoped. A blank model uses `RECODE_MODEL`. The executable must be trusted and available
 where the extension host runs.
@@ -324,11 +435,11 @@ the interactive agent. They run in a terminal split; the live commands use Neovi
 working directory. You may leave `model` empty to use `RECODE_MODEL`. The plugin does not send
 your active file or selection.
 
-## Trace Vault, Memory Search, and Permissions
+## Saved sessions, memory search and permissions
 
 The left rail and chat workspace now expose several workflow controls:
 
-- **Trace Vault (`/vault`)**: Opens the Trace Vault popover to enable automatic background `.zip` bundling (`Daily`, `3 days`, or `Weekly`) into `~/Documents/Recodeing-Traces/`, export on demand, sync historical `recode.db` takes into searchable Markdown memory, or inspect RL verification counts (`verified_pass`). See [Memory, Receipts & Trace Vault](MEMORY_AND_VAULT.md).
+- **Saved sessions (`/vault`, called Trace Vault before this release)**: Opens the saved-sessions popover to enable automatic background `.zip` bundling (`Daily`, `3 days`, or `Weekly`) into `~/Documents/Recodeing-Traces/`, export on demand, sync historical `recode.db` takes into searchable Markdown memory, or inspect RL verification counts (`verified_pass`). See [Memory, receipts and saved sessions](MEMORY_AND_VAULT.md).
 - **Continuous Project Main Chat**: On an empty workspace thread, **Continue Project Main Chat** lets you resume the latest conversation in one click or enable **Auto-resume** in browser `localStorage`. Saved sessions in the sidebar display `✓ Verified` or `✗ Check failed` receipt badges.
 - **Memory Search (`/recall <query>`)**: Searches local projected Markdown transcripts with literal or regex matching across the current project or all workspaces, showing exact `take#seq` pointers with one-click **Open**.
 - **Live Turn Verification Receipts**: At turn end, `WorkReceipt` summarizes files modified by `patch`/`write_file`/`delete_file`/`move_file` and test/check command outcomes (`✓ Verified` vs `✗ Check failed`).

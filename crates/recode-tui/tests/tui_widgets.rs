@@ -4,43 +4,11 @@ use ratatui::backend::TestBackend;
 use ratatui::style::Color;
 use recode_core::{Answer, Display, Part, Question, QuestionKind, ToolCall, ToolOutput, Usage};
 use recode_tui::render::draw;
-use recode_tui::state::{AppState, StatusInfo, UiAction};
+use recode_tui::state::{AppState, UiAction};
 use serde_json::json;
 
-fn default_status() -> StatusInfo {
-    StatusInfo {
-        model: "claude-sonnet-5-5".into(),
-        provider: "anthropic".into(),
-        mode: "smart".into(),
-        gate_mode: "free".into(),
-        take_id: "tk_01".into(),
-        context_used: None,
-        context_window: None,
-        total_input_tokens: 0,
-        total_output_tokens: 0,
-        running: false,
-        show_thinking: true,
-        spinner_tick: 0,
-        project: None,
-        booth: None,
-        network: None,
-        unplugged: false,
-    }
-}
-
-fn buffer_text(terminal: &Terminal<TestBackend>) -> String {
-    let buf = terminal.backend().buffer();
-    let mut out = String::new();
-    for y in 0..buf.area.height {
-        let mut line = String::new();
-        for x in 0..buf.area.width {
-            line.push_str(buf[(x, y)].symbol());
-        }
-        out.push_str(line.trim_end());
-        out.push('\n');
-    }
-    out
-}
+mod common;
+use common::{buffer_text, default_status, render};
 
 #[test]
 fn initial_render_displays_status_bar_and_prompt() {
@@ -49,7 +17,7 @@ fn initial_render_displays_status_bar_and_prompt() {
     terminal.draw(|f| draw(f, &state)).unwrap();
     let text = buffer_text(&terminal);
     assert!(text.contains("claude-sonnet-5-5"));
-    assert!(text.contains("gate free"));
+    assert!(text.contains("free mode"));
     assert!(text.contains("[saved conversation: tk_01]"));
 }
 
@@ -70,6 +38,8 @@ fn streaming_thinking_and_text_deltas_render_incrementally() {
 #[test]
 fn tool_call_with_diff_renders_changes() {
     let mut state = AppState::new(default_status(), Vec::new());
+    // Every step in full: finished steps fold into one line by default.
+    state.show_steps = true;
     let call = ToolCall {
         id: "call_1".into(),
         name: "edit_file".into(),
@@ -218,12 +188,6 @@ fn slash_commands_empty_submit_and_ctrl_c_behave_correctly() {
     assert!(state.should_quit);
 }
 
-fn render(state: &AppState, width: u16, height: u16) -> Terminal<TestBackend> {
-    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal.draw(|f| draw(f, state)).unwrap();
-    terminal
-}
-
 fn row(terminal: &Terminal<TestBackend>, y: u16) -> String {
     let buf = terminal.backend().buffer();
     (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect()
@@ -255,10 +219,7 @@ fn the_welcome_card_shows_while_only_notices_exist() {
     let text = buffer_text(&render(&state, 100, 30));
     assert!(text.contains("RECODEING"), "{text}");
     assert!(text.contains(env!("CARGO_PKG_VERSION")), "{text}");
-    assert!(
-        text.contains("claude-sonnet-5-5 · Smart · gate free"),
-        "{text}"
-    );
+    assert!(text.contains("claude-sonnet-5-5 · free mode"), "{text}");
     assert!(text.contains("saved conversation: tk_01"), "{text}");
 }
 
@@ -292,10 +253,7 @@ fn the_context_size_shows_only_when_known() {
 fn the_prompt_label_names_model_mode_gate_and_an_open_network() {
     let closed = AppState::new(default_status(), Vec::new());
     let text = buffer_text(&render(&closed, 100, 30));
-    assert!(
-        text.contains("claude-sonnet-5-5 · Smart · gate free"),
-        "{text}"
-    );
+    assert!(text.contains("claude-sonnet-5-5 · free mode"), "{text}");
     assert!(!text.contains("net "), "{text}");
 
     let mut status = default_status();
@@ -407,6 +365,8 @@ fn a_long_user_message_is_shaded_on_every_wrapped_row() {
 #[test]
 fn notices_and_tools_use_marks_not_bracket_labels() {
     let mut state = AppState::new(default_status(), Vec::new());
+    // Every step in full: finished steps fold into one line by default.
+    state.show_steps = true;
     state.submit_text("go".into());
     let call = ToolCall {
         id: "c1".into(),
@@ -509,7 +469,7 @@ fn a_short_terminal_still_shows_the_gate_and_an_open_network() {
     state.submit_text("hi".into());
     for (width, height) in [(80, 11), (30, 10)] {
         let text = buffer_text(&render(&state, width, height));
-        assert!(text.contains("gate free"), "{width}x{height}:\n{text}");
+        assert!(text.contains("free mode"), "{width}x{height}:\n{text}");
         assert!(text.contains("net allow"), "{width}x{height}:\n{text}");
     }
 }
@@ -521,7 +481,7 @@ fn a_long_model_name_is_cut_before_the_gate_or_the_network() {
     status.network = Some("allow".into());
     let state = AppState::new(status, Vec::new());
     let text = buffer_text(&render(&state, 45, 30));
-    assert!(text.contains("gate free"), "{text}");
+    assert!(text.contains("free mode"), "{text}");
     assert!(text.contains("net allow"), "{text}");
 }
 
@@ -538,6 +498,8 @@ fn notices_before_the_first_message_scroll_into_view() {
 #[test]
 fn shell_output_shows_its_last_line_and_no_trailing_blank_row() {
     let mut state = AppState::new(default_status(), Vec::new());
+    // Every step in full: finished steps fold into one line by default.
+    state.show_steps = true;
     state.submit_text("x".into());
     let output: String = (1..=20).map(|idx| format!("line {idx}\n")).collect();
     state.push_shell_output("seq 20", &output, true);
@@ -590,6 +552,8 @@ fn a_popup_with_a_long_detail_keeps_every_option_and_the_keys() {
 #[test]
 fn a_failed_tool_reads_as_failed_without_colour() {
     let mut state = AppState::new(default_status(), Vec::new());
+    // Every step in full: finished steps fold into one line by default.
+    state.show_steps = true;
     state.submit_text("go".into());
     let call = ToolCall {
         id: "c1".into(),
@@ -607,71 +571,6 @@ fn a_failed_tool_reads_as_failed_without_colour() {
     let text = buffer_text(&render(&state, 100, 30));
     assert!(text.contains("✗ patch"), "{text}");
     assert!(!text.contains("● patch"), "{text}");
-}
-
-fn finish_command(state: &mut AppState, text: &str, exit_code: Option<i32>, timed_out: bool) {
-    let call = ToolCall {
-        id: "cmd1".into(),
-        name: "execute_command".into(),
-        input: json!({"command": "cargo test --quiet"}),
-    };
-    state.on_tool_started(&call);
-    let output = ToolOutput {
-        parts: vec![Part::text(text)],
-        is_error: exit_code != Some(0),
-        display: Some(Display::Command {
-            command: "cargo test --quiet".into(),
-            exit_code,
-            background_pid: None,
-            timed_out,
-        }),
-        data: serde_json::Value::Null,
-    };
-    state.on_tool_finished(&call, &output, 900);
-}
-
-const COMMAND_TEXT: &str = "sandbox requested (command runs only if setup succeeds)\nexit code 0\n--- stdout ---\nrunning 4 tests\n....\ntest result: ok. 4 passed; 0 failed\n\n--- stderr ---\n";
-
-#[test]
-fn a_finished_command_shows_its_exit_and_last_output_line() {
-    let mut state = AppState::new(default_status(), Vec::new());
-    state.submit_text("go".into());
-    finish_command(&mut state, COMMAND_TEXT, Some(0), false);
-    let text = buffer_text(&render(&state, 110, 30));
-    assert!(
-        text.contains("⎿ exit 0 · test result: ok. 4 passed; 0 failed"),
-        "{text}"
-    );
-    assert!(!text.contains("sandbox requested"), "{text}");
-}
-
-#[test]
-fn a_command_with_no_exit_code_says_it_is_unknown_not_zero() {
-    let mut state = AppState::new(default_status(), Vec::new());
-    state.submit_text("go".into());
-    finish_command(
-        &mut state,
-        "sandbox requested\n--- stdout ---\n--- stderr ---\n",
-        None,
-        false,
-    );
-    let text = buffer_text(&render(&state, 110, 30));
-    assert!(text.contains("⎿ exit code unknown"), "{text}");
-    assert!(!text.contains("exit 0"), "{text}");
-}
-
-#[test]
-fn a_timed_out_command_says_so() {
-    let mut state = AppState::new(default_status(), Vec::new());
-    state.submit_text("go".into());
-    finish_command(
-        &mut state,
-        "--- stdout ---\nstill going\n--- stderr ---\n",
-        None,
-        true,
-    );
-    let text = buffer_text(&render(&state, 110, 30));
-    assert!(text.contains("⎿ timed out · still going"), "{text}");
 }
 
 #[test]
@@ -706,7 +605,7 @@ fn unplugged_mode_is_named_on_the_prompt_box_and_the_welcome_card() {
     let terminal = render(&state, 100, 30);
     let text = buffer_text(&terminal);
     assert!(
-        text.contains("claude-sonnet-5-5 · Smart · gate free · unplugged"),
+        text.contains("claude-sonnet-5-5 · free mode · unplugged"),
         "{text}"
     );
     assert!(
@@ -714,7 +613,7 @@ fn unplugged_mode_is_named_on_the_prompt_box_and_the_welcome_card() {
         "{text}"
     );
     // The word stands out from the rest of the prompt label.
-    let label_row = rows_containing(&terminal, "gate free · unplugged")[0];
+    let label_row = rows_containing(&terminal, "free mode · unplugged")[0];
     let buf = terminal.backend().buffer();
     let colour_of = |word: &str| {
         let line = row(&terminal, label_row);
@@ -722,7 +621,7 @@ fn unplugged_mode_is_named_on_the_prompt_box_and_the_welcome_card() {
         let x = line[..at].chars().count() as u16;
         buf[(x, label_row)].fg
     };
-    assert_ne!(colour_of("unplugged"), colour_of("gate"));
+    assert_ne!(colour_of("unplugged"), colour_of("free mode"));
 
     let plugged = buffer_text(&render(
         &AppState::new(default_status(), Vec::new()),
@@ -740,7 +639,7 @@ fn a_short_terminal_still_shows_unplugged_with_the_gate() {
     state.submit_text("hi".into());
     for (width, height) in [(80, 11), (100, 30)] {
         let text = buffer_text(&render(&state, width, height));
-        assert!(text.contains("gate free"), "{width}x{height}:\n{text}");
+        assert!(text.contains("free mode"), "{width}x{height}:\n{text}");
         assert!(text.contains("unplugged"), "{width}x{height}:\n{text}");
     }
 }
@@ -770,8 +669,8 @@ fn a_small_screen_shows_each_part_of_the_top_line_whole_or_not_at_all() {
         let mut state = AppState::new(status, Vec::new());
         state.submit_text("hi".into());
         let safety = match network {
-            Some(_) => "gate free · net allow · unplugged",
-            None => "gate free · unplugged",
+            Some(_) => "free mode · net allow · unplugged",
+            None => "free mode · unplugged",
         };
         let narrowest = u16::try_from(safety.chars().count()).unwrap();
         for height in [10, 30] {

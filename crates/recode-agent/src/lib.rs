@@ -352,6 +352,13 @@ const ULTRASPEED_DIRECTIVE: &str = "UltraSpeed mode is active: minimize round-tr
 - Chain related build/test commands into one execute_command call (e.g. check && targeted test) instead of separate turns.\n\
 - Prefer targeted single-crate/single-test runs while iterating; keep prose terse with no narration between tool calls.";
 
+/// Set to `1` by the dashboard for the agent it runs, whose chat draws the blocks
+/// [`CHAT_VISUALS_GUIDANCE`] describes. Other front ends show them as code, so it is off there.
+pub const CHAT_VISUALS_ENV: &str = "RECODE_CHAT_VISUALS";
+
+/// Tells the model which fenced blocks the dashboard's chat draws as pictures.
+pub const CHAT_VISUALS_GUIDANCE: &str = "This chat draws three fenced blocks as pictures: ```chart holding JSON {\"type\": \"bar\"|\"line\"|\"pie\"|\"donut\", \"title\", \"units\", \"labels\": [...], \"series\": [{\"name\", \"values\": [numbers]}]}; ```mermaid holding a flowchart (graph TD or LR; A[Box] --> B(Round); A -->|label| C{Choice}); and ```timeline holding a JSON list of {\"when\", \"what\"}. Use one when a picture is clearer than prose, and keep it small: at most 60 labels, 8 series, 40 nodes or 40 events.";
+
 pub struct Agent {
     provider: Arc<dyn Provider>,
     model: String,
@@ -414,6 +421,8 @@ pub struct Agent {
     model_stop: Option<StopReason>,
     bounce: recode_core::config::BounceSettings,
     ultraspeed: bool,
+    /// Send [`CHAT_VISUALS_GUIDANCE`]: the front end draws those blocks.
+    chat_visuals: bool,
     max_parallel_tools: usize,
     server_tools: Vec<recode_core::ServerTool>,
     chart_book: Option<Arc<std::sync::Mutex<recode_ext::charts::ChartBook>>>,

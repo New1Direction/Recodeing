@@ -666,8 +666,13 @@ body.rebot-home-open .rail-nav .rail-item:not(#nav-home).active .rail-icon.rail-
     font-size: 21px;
   }
 
+  /* The row may wrap so where-to-run choices stay reachable on a phone; Start stays on the right. */
   .rebot-prompt-bar {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
+  }
+
+  .rebot-prompt-right {
+    margin-left: auto;
   }
 
   .rebot-prompt-shortcut {

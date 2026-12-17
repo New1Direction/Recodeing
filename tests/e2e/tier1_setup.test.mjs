@@ -39,9 +39,13 @@ async function startSetup(sandbox) {
   });
 }
 
-/** Picks Gemini in the setup menu and waits for the key prompt. */
+/** Chooses "API key" (the last choice) in the sign-in question, then Gemini, and waits for the key prompt. */
 async function openGeminiKeyPrompt(pty) {
-  const menu = await pty.waitFor('Select 1-6', { timeoutMs: 15_000 });
+  const signIn = await pty.waitFor(/Choose 1-\d+/, { timeoutMs: 15_000 });
+  const [, last] = stripAnsi(pty.read()).match(/Choose 1-(\d+)/);
+  pty.write(last);
+  pty.sendKeys('Enter');
+  const menu = await pty.waitFor('Select 1-6', { fromIndex: signIn.index, timeoutMs: 15_000 });
   pty.write('3');
   pty.sendKeys('Enter');
   return pty.waitFor(/Paste GEMINI_API_KEY[^:\n]*: /, { fromIndex: menu.index });

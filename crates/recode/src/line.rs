@@ -314,7 +314,7 @@ pub(super) fn print_capabilities() -> Result<()> {
             "loopback_only": true,
             "single_session": true,
             "private_link_required": true,
-            "gate": "ask",
+            "gate": "workspace",
             "command_sandbox": "required",
             "startup_details_before_first_prompt": true,
             "provider_verified_at_startup": false,

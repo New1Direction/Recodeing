@@ -81,17 +81,18 @@ model is configured, and the command shell and Git appear to be available. For O
 `recode --doctor --provider openai --model YOUR_OPENAI_MODEL`. It never prints key values or contacts
 a provider; a configured key or model may still be invalid or unavailable.
 
-The default permission mode is `ask`, and commands run in the booth (`--booth required`, the OS
-sandbox), unless you choose otherwise. `ask` asks before each change and command when someone can
-answer: an interactive terminal, the dashboard, or `--live-input`. A run that cannot ask (`-x`,
-piped prompts, `--output-format json`, `--stream-json` without `--live-input`) refuses those
-actions at once instead of waiting. When the mode is `ask` only because none was chosen, such a run
-prints a notice at the start and ends with exit status 1 and the code `approval_unavailable`,
-naming the flags that let it act: `--gate workspace` (works inside the project without asking;
-still asks before writing outside it or running destructive or outward-facing commands),
-`--gate free` (acts without asking, subject to the built-in floor) or `--full-auto`. An explicit
-`--gate ask` keeps exit status 0. `--swarm` and `--worktree-task` change files and can never
-ask, so with no chosen mode they stop before any model request.
+The default permission mode is `workspace`, and commands run in the booth (`--booth required`,
+the OS sandbox, with no network), unless you choose otherwise. `workspace` edits files and runs
+commands inside the project without asking, and asks before writing outside the project and before
+destructive or outward-facing commands when someone can answer: an interactive terminal, the
+dashboard, or `--live-input`. `--gate ask` asks before every change and command. A run that cannot
+ask (`-x`, piped prompts, `--output-format json`, `--stream-json` without `--live-input`) refuses
+the actions that need a question at once instead of waiting. When the mode is the default only
+because none was chosen and such a run refused an action, it ends with exit status 1 and the code
+`approval_unavailable`, naming the flags that let it act: `--gate free` (acts without asking,
+subject to the built-in floor) or `--full-auto`. An explicitly chosen mode keeps exit status 0.
+`--swarm` and `--worktree-task` with no chosen mode work in their own copies under the
+`workspace` rules.
 
 **Permission default limits:** A project's gate rules still apply: an `allow` rule in a cloned
 project's `.recode/settings.json` skips the question for that tool, even under the default. The
@@ -1883,8 +1884,8 @@ the `input` rate when left out. A price of zero says the requests cost nothing, 
 your own machine: do not declare it for a server that bills you, such as a proxy to a paid
 service. Only your own settings file can declare a price, since a project's
 `routing.connections` is never applied. The cost is saved with the request, so a resumed take counts what
-it spent before, its helpers', summaries' and Second Ear reviews' too, with or without a ceiling. To go on after the ceiling, raise it and resume. Summaries written for automatic
-compaction and `/handoff`, and Second Ear reviews (`--pair`), count the same way, though they do
+it spent before, its helpers', summaries' and second-model reviews' too, with or without a ceiling. To go on after the ceiling, raise it and resume. Summaries written for automatic
+compaction and `/handoff`, and second-model reviews (`--pair`), count the same way, though they do
 not count toward `--max-requests`: a review whose worst case does not fit is not sent, and the
 turn stops with `spend_limit` after the lead's work. Helpers that run through an external CLI worker
 (`ui.external_cli_worker`) report no cost, so under a ceiling they are not started: the helper call
@@ -1931,7 +1932,7 @@ under a ceiling, a request may run 5. The search results the provider reads in a
 as input and are not in the worst case: with those, the total can pass the ceiling. List prices can be out of date
 and leave out taxes, fees and discounts, so the total is not your provider's bill; set a
 provider-side spending limit where you need a hard cap. With a saved take, what helpers,
-summaries and Second Ear reviews cost is kept in its database with their claims, with or without a
+summaries and second-model reviews cost is kept in its database with their claims, with or without a
 ceiling, so a resumed take counts it at the start of its first turn: its cost only, as with the
 take's own earlier requests, not its tokens. A claim ends in the same write that saves its request, so a turn
 cancelled while that is saved still counts the request at its cost. A claim whose end cannot be

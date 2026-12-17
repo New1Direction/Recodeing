@@ -3,7 +3,7 @@
 //! The controller is a reconcile loop. Each [`Controller::tick_at`] reads the database and the
 //! run folders and moves things one step: it collects finished runs, stops runs that were
 //! cancelled or ran out of time, wakes lead agents, dispatches queued tasks within limits,
-//! publishes approved work, and fires schedules and repository triggers. Because every step
+//! publishes approved work, and fires schedules and triggers (GitHub, Linear, Slack). Because every step
 //! starts from durable state, a restarted controller simply continues.
 
 mod apply;
@@ -18,9 +18,11 @@ use crate::backend::WorkerBackend;
 use crate::deploy::{CurlHealthChecker, DeployAdapter, HealthChecker, StandardDeployAdapter};
 use crate::error::{BotsError, Result};
 use crate::github::GitHub;
+use crate::linear::{Linear, LinearHttp};
 use crate::model::{Bot, BotState};
 use crate::notify::{CurlNotifyTransport, NotifyTransport};
 use crate::orbd_backend::OrbdBackend;
+use crate::slack::{Slack, SlackHttp};
 use crate::store::{bots, events, ops};
 use rusqlite::Connection;
 use std::collections::HashMap;
@@ -114,6 +116,8 @@ pub struct Controller {
     pub(crate) deployer: Arc<dyn DeployAdapter>,
     pub(crate) health: Arc<dyn HealthChecker>,
     pub(crate) notifier: Arc<dyn NotifyTransport>,
+    pub(crate) linear: Arc<dyn Linear>,
+    pub(crate) slack: Arc<dyn Slack>,
     pub(crate) children: HashMap<String, Child>,
     /// Process groups asked to stop: (pid, run token, when).
     pub(crate) stopping: Vec<(i64, String, i64)>,
@@ -155,6 +159,8 @@ impl Controller {
             deployer,
             health,
             notifier,
+            linear: Arc::new(LinearHttp),
+            slack: Arc::new(SlackHttp),
             children: HashMap::new(),
             stopping: Vec::new(),
             epoch: 0,
@@ -162,6 +168,13 @@ impl Controller {
             last_merge_check: HashMap::new(),
             report: TickReport::default(),
         }
+    }
+
+    /// Use these Linear and Slack clients instead of the HTTPS ones (tests pass fakes).
+    pub fn with_connectors(mut self, linear: Arc<dyn Linear>, slack: Arc<dyn Slack>) -> Self {
+        self.linear = linear;
+        self.slack = slack;
+        self
     }
 
     /// The controller's connection (tests and the server read through it).
@@ -215,7 +228,12 @@ impl Controller {
     fn tick_bot(&mut self, bot: &Bot, now: i64) -> Result<()> {
         if bot.state == BotState::Active {
             crate::schedule::fire_due(&mut self.conn, bot, now)?;
-            crate::triggers::poll_due(&mut self.conn, self.github.as_ref(), bot, now)?;
+            let connectors = crate::triggers::Connectors {
+                github: self.github.as_ref(),
+                linear: self.linear.as_ref(),
+                slack: self.slack.as_ref(),
+            };
+            crate::triggers::poll_due(&mut self.conn, &connectors, bot, now)?;
             self.wake_lead(bot, now)?;
             self.dispatch(bot, now)?;
             self.advance_releases(bot, now)?;

@@ -211,7 +211,7 @@ pub(crate) fn run_command(
     };
     let notice = match confinement {
         "off" => "unconfined (booth is off)\n",
-        "unavailable" => "unconfined (booth unavailable; auto mode)\n",
+        "unavailable" => "unconfined (sandbox unavailable; auto mode)\n",
         _ => "sandbox requested (command runs only if setup succeeds)\n",
     };
     // Native capture retains a head and tail. If bytes were dropped or the process was

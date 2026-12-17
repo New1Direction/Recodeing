@@ -9,7 +9,7 @@ the result before relying on it.
 | Part | What it can contain or do |
 | --- | --- |
 | Model provider | Receives the conversation and relevant project information needed for a request. Calls can incur charges. |
-| Normal conversation | Uses the current project. The default `ask` gate asks before changes and commands, or refuses them when nobody can be asked, and commands run in the OS sandbox. `--gate free` allows changes and commands without asking, subject to the built-in floor. |
+| Normal conversation | Uses the current project. The default `workspace` gate edits files and runs commands inside the project without asking; it asks before writing outside the project and before destructive or outward-facing commands, or refuses those when nobody can be asked. Commands run in the OS sandbox with no network. `--gate ask` asks before every change and command. `--gate free` allows changes and commands without asking, subject to the built-in floor. |
 | Opt-in read-only helper | Uses a filtered temporary local copy, shares the parent model-request budget, and can send task and file data to the model provider. The copy is not an OS sandbox. |
 | Swarm base and work copies | Hold a filtered snapshot of project files. Investigators read the base; the builder edits the work copy. Copies alone are not a sandbox. |
 | Optional check copy | Receives a copy of the proposal and runs your explicit command with a required OS sandbox or configured VM. |
@@ -19,16 +19,18 @@ the result before relying on it.
 
 ## Permissions are separate from isolation
 
-Someone who has not chosen gets `--gate ask` and `--booth required`. A flag chooses, and so does
+Someone who has not chosen gets `--gate workspace` and `--booth required`: the agent edits files
+and runs commands inside the project without asking, commands run in the booth with no network,
+and it still asks before writing outside the project and before destructive or outward-facing
+commands. A flag chooses, and so does
 `gate.mode` or `booth.mode` in your own settings file; a project's settings file cannot. The
 first line a run prints says which mode and booth it uses and where each came from.
 
 `--gate ask` asks before changing actions when someone can answer: an interactive terminal, the
 dashboard, or `--live-input`. A run that cannot ask (one-shot `-x`, piped prompts, JSON output)
 refuses those actions at once; it never waits for an answer and never acts as `free`. When the
-mode is `ask` only because none was chosen, the run says so at the start and ends with exit
-status 1 and the code `approval_unavailable`, naming `--gate workspace`, `--gate free` and
-`--full-auto`. `--swarm` and `--worktree-task` with no chosen mode stop before any model request.
+mode is the default only because none was chosen and the run refused an action, it ends with exit
+status 1 and the code `approval_unavailable`, naming `--gate free` and `--full-auto`. `--swarm` and `--worktree-task` with no chosen mode work in their own copies under the `workspace` rules.
 `ask` does not stop all reads or stop the provider receiving project context. `--gate workspace`
 and `--gate free` have different rules; see the [reference](REFERENCE.md#try-it).
 

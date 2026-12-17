@@ -12,7 +12,9 @@ mod bots_assets;
 mod bots_cloud_api;
 mod bots_config_api;
 mod changes_api;
+mod chat_visuals_assets;
 mod chatgpt_api;
+pub use chatgpt_api::{TerminalSignIn, sign_in_from_terminal};
 mod claude_agent_api;
 mod cli_api;
 pub mod cloud_auth;
@@ -120,9 +122,6 @@ static WASM_BG_ASSET: CachedAsset = ui_asset!("wasm/recode_wasm_bg.wasm");
 static MANIFEST_ASSET: CachedAsset = ui_asset!("manifest.webmanifest");
 static ORB_PNG_ASSET: CachedAsset = ui_asset!("orb.png");
 static SPACE_GROTESK_FONT_ASSET: CachedAsset = ui_asset!("space-grotesk.woff2");
-static RECEIPT_JS_ASSET: CachedAsset = ui_asset!("receipt.js");
-static CHAT_ACTIVITY_JS_ASSET: CachedAsset = ui_asset!("chat-activity.js");
-static CHAT_IMAGES_JS_ASSET: CachedAsset = ui_asset!("chat-images.js");
 
 struct CachedAsset {
     /// The file's path under `ui/`, which live UI reads from its folder instead of `raw`.
@@ -373,6 +372,19 @@ impl Dashboard {
     ) -> Result<Self, DashboardError> {
         let ep = cloud_auth::bind_endpoint(config.port, &cloud_opts).await?;
         let token = ep.token;
+        let dirs_override = match &cloud_opts.recode_home {
+            Some(root) => Some(
+                recode_core::paths::Dirs::resolve(|name| {
+                    (name == "RECODE_HOME").then(|| root.display().to_string())
+                })
+                .map_err(|error| DashboardError::Bots(error.to_string()))?,
+            ),
+            None => None,
+        };
+        let data_dir = match &dirs_override {
+            Some(dirs) => Some(dirs.data.clone()),
+            None => recode_core::paths::Dirs::from_env().ok().map(|d| d.data),
+        };
         let live_manager = (config.intro.mode == "live").then(|| {
             Arc::new(session::LiveSessionManager::new(
                 config.intro.provider.clone(),
@@ -401,7 +413,7 @@ impl Dashboard {
         let initial_perm = permissions_api::PermissionState::from_intro_gate(&config.intro.gate);
         let live_session = cloud_opts.force_bots || config.intro.mode == "live";
         let bots = bots_api::BotsRuntime::from_env(
-            recode_core::paths::Dirs::from_env().ok().map(|d| d.data),
+            data_dir.clone(),
             config.executable.clone(),
             live_session,
         )
@@ -432,12 +444,12 @@ impl Dashboard {
             project_dir: std::sync::RwLock::new(initial_project),
             sandbox_manager: Arc::new(sandbox_api::SandboxManager::default()),
             worktree_manager: Arc::new(worktree_api::WorktreeManager::default()),
-            walkaway_manager: Arc::new(walkaway::WalkAwayManager::default()),
+            walkaway_manager: Arc::new(walkaway::WalkAwayManager::open(data_dir)),
             swarm_manager: Arc::new(swarm_runtime::SwarmManager::default()),
             automation_manager: Arc::new(automations_api::AutomationManager::default()),
             wallpaper_manager: Arc::new(wallpaper_api::WallpaperManager::default()),
             uphill_runs: uphill_run::UphillRuns::default(),
-            dirs_override: None,
+            dirs_override,
             chatgpt: Arc::new(chatgpt_api::ChatGptManager::default()),
             claude_agent: Arc::new(claude_agent_api::ClaudeAgentManager::default()),
             gemini_agent: Arc::new(gemini_agent_api::GeminiAgentManager::default()),
@@ -617,9 +629,6 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/manifest.webmanifest", get(manifest_json))
         .route("/orb.png", get(orb_png))
         .route("/space-grotesk.woff2", get(space_grotesk_font))
-        .route("/receipt.js", get(receipt_js))
-        .route("/chat-activity.js", get(chat_activity_js))
-        .route("/chat-images.js", get(chat_images_js))
         .route("/favicon.ico", get(favicon))
         .route("/session", get(upgrade))
         .route("/api/auth", get(get_auth).post(post_auth))
@@ -834,6 +843,7 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/api/rl/autotune", post(rl_api::autotune))
         .merge(bots_cloud_api::routes())
         .merge(swarm_assets::swarm_routes())
+        .merge(chat_visuals_assets::routes())
         .merge(walkaway::router())
         .with_state(state)
 }
@@ -1244,30 +1254,6 @@ async fn orb_png(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Respon
 async fn space_grotesk_font(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(&headers, &state, "font/woff2", &SPACE_GROTESK_FONT_ASSET)
 }
-async fn receipt_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset_cached(
-        &headers,
-        &state,
-        "text/javascript; charset=utf-8",
-        &RECEIPT_JS_ASSET,
-    )
-}
-async fn chat_activity_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset_cached(
-        &headers,
-        &state,
-        "text/javascript; charset=utf-8",
-        &CHAT_ACTIVITY_JS_ASSET,
-    )
-}
-async fn chat_images_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset_cached(
-        &headers,
-        &state,
-        "text/javascript; charset=utf-8",
-        &CHAT_IMAGES_JS_ASSET,
-    )
-}
 async fn favicon(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !host_matches(&headers, &state) {
         return StatusCode::FORBIDDEN.into_response();
@@ -1423,7 +1409,7 @@ pub(crate) fn ready_event(
         "provider": provider.as_ref().map(|item| &item.0),
         "model": model.as_ref().map(|item| &item.0),
         "model_redacted": model.as_ref().is_some_and(|item| item.1),
-        "orchestrator": orchestrator.unwrap_or("fast"),
+        "orchestrator": orchestrator.unwrap_or("smart"),
         "take_id": take_id,
         "available_models": available_models,
         "mode": mode,

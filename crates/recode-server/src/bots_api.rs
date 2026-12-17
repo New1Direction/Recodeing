@@ -23,6 +23,10 @@ use std::time::Duration;
 pub(crate) const MAX_BODY: usize = 64 * 1024;
 const TICK: Duration = Duration::from_secs(1);
 const OFF: &str = "Bots are off (RECODE_BOTS=0 or offline demo). Start a live session without RECODE_BOTS=0 to use them.";
+/// Why `/api/bots/status` says bots are off: the page shows the button greyed out for a session
+/// with no project (`no_project`), and hides it when someone turned bots off (`turned_off`).
+const OFF_NO_PROJECT: &str = "Bots work on a real project. Open a project folder to use them.";
+const OFF_TURNED_OFF: &str = "Bots are turned off (RECODE_BOTS=0 or bots=off).";
 
 /// Whether bots are enabled given an optional `RECODE_BOTS` env value and whether this is a live session.
 pub(crate) fn enabled_for(env_value: Option<&str>, live_session: bool) -> bool {
@@ -227,10 +231,15 @@ pub(crate) async fn status(State(state): State<Arc<Shared>>, headers: HeaderMap)
         Err(e) => json!({"available": false, "detail": e.to_string()}),
     };
     if !enabled {
+        let (reason, message) = if state.config.intro.mode == "live" {
+            ("turned_off", OFF_TURNED_OFF)
+        } else {
+            ("no_project", OFF_NO_PROJECT)
+        };
         return json_response(
             &state,
             StatusCode::OK,
-            json!({"enabled": false, "message": OFF}),
+            json!({"enabled": false, "reason": reason, "message": message}),
         );
     }
     let gh = which::which("gh").is_ok();

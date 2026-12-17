@@ -24,8 +24,10 @@
     <link rel="stylesheet" href="/pick.css" />
     <link rel="stylesheet" href="/rebot-home.css" />
     <link rel="stylesheet" href="/agent-ready.css" />
+    <link rel="stylesheet" href="/chat-visuals.css" />
     <link rel="stylesheet" href="/mobile.css" />
     <script src="/receipt.js" defer></script>
+    <script src="/change-review.js" defer></script>
     <script src="/backdrop.js" defer></script>
     <script src="/wallpaper-scenes.js" defer></script>
     <script src="/wallpaper.js" defer></script>
@@ -55,7 +57,10 @@
     <script src="/bots.js" defer></script>
     <script src="/chat-activity.js" defer></script>
     <script src="/chat-images.js" defer></script>
+    <script src="/chat-visuals.js" defer></script>
+    <script src="/chat-diagrams.js" defer></script>
     <script src="/mobile.js" defer></script>
+    <script src="/changes-panel.js" defer></script>
     <script src="/dashboard.js" defer></script>
     <script src="/walkaway.js" defer></script>
     <script src="/cloud-onboard.js" defer></script>
@@ -109,7 +114,7 @@
             aria-selected="false"
             aria-controls="home-view"
             aria-label="Home"
-            title="Rebot Home: What needs you, live portals, always-on boxes &amp; active runs"
+            title="Home: what needs you, running work, preview links and always-on apps"
           >
             <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10.5L12 4.5l7.5 6v8a1.5 1.5 0 0 1-1.5 1.5H6a1.5 1.5 0 0 1-1.5-1.5z"/><path d="M9.5 20v-6h5v6"/></svg>
             <span>Home</span>
@@ -178,6 +183,22 @@
 
           <button
             type="button"
+            class="rail-item"
+            id="nav-bots"
+            role="tab"
+            aria-selected="false"
+            aria-controls="bots-view"
+            aria-label="Bots"
+            title="Projects and settings"
+            hidden
+          >
+            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V5"/><circle cx="12" cy="4" r="1"/><path d="M9.5 12.5v1.5M14.5 12.5v1.5M3 12.5v2.5M21 12.5v2.5"/></svg>
+            <span>Bots</span>
+            <span class="rail-count-badge" id="rail-bots-badge" hidden>0</span>
+          </button>
+
+          <button
+            type="button"
             class="rail-tools-toggle"
             id="rail-tools-toggle"
             aria-expanded="false"
@@ -189,22 +210,6 @@
           </button>
 
           <div class="rail-tools-list" id="rail-tools-list" hidden>
-            <button
-              type="button"
-              class="rail-item"
-              id="nav-bots"
-              role="tab"
-              aria-selected="false"
-              aria-controls="bots-view"
-              aria-label="Bots"
-              title="Rebot Projects &amp; Settings"
-              hidden
-            >
-              <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V5"/><circle cx="12" cy="4" r="1"/><path d="M9.5 12.5v1.5M14.5 12.5v1.5M3 12.5v2.5M21 12.5v2.5"/></svg>
-              <span>Bots</span>
-              <span class="rail-count-badge" id="rail-bots-badge" hidden>0</span>
-            </button>
-
             <button
               type="button"
               class="rail-item"
@@ -341,10 +346,10 @@
           id="vault-trigger"
           aria-haspopup="dialog"
           aria-expanded="false"
-          title="Trace Vault: one-click auto-save and redacted .zip export for labs & data markets"
+          title="Saved sessions: auto-save conversations and export them as a redacted .zip"
         >
           <svg class="rail-note-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7.5h16v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M3 4.5h18v3H3z"/><path d="M9.5 12h5"/></svg>
-          <span id="vault-label">Trace Vault</span>
+          <span id="vault-label">Saved sessions</span>
           <span class="vault-pill-state" id="vault-pill-state">Off</span>
         </button>
 
@@ -357,7 +362,7 @@
           title="Click to switch permission level (Guarded Ask, Workspace Auto, or Full Access)"
         >
           <svg class="rail-note-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l7 2.800v5.2c0 4.3-2.900 7.600-7 9-4.100-1.400-7-4.700-7-9V6.3z"/></svg>
-          <span id="perm-label">Guarded · Ask</span>
+          <span id="perm-label">Workspace Auto</span>
         </button>
 
         <div class="rail-footer">
@@ -991,7 +996,7 @@
                     aria-checked="false"
                   >
                     <div class="orch-choice-head">
-                      <strong>Rush</strong>
+                      <strong>Quick</strong>
                       <span>Fast &amp; light</span>
                     </div>
                     <p>Speed-first loop for quick edits and questions.</p>
@@ -1004,7 +1009,7 @@
                     aria-checked="true"
                   >
                     <div class="orch-choice-head">
-                      <strong>Smart</strong>
+                      <strong>Standard</strong>
                       <span>Balanced</span>
                     </div>
                     <p>Daily coding loop with tool verification.</p>
@@ -1017,8 +1022,8 @@
                     aria-checked="false"
                   >
                     <div class="orch-choice-head">
-                      <strong>Deep</strong>
-                      <span>Autonomous</span>
+                      <strong>Thorough</strong>
+                      <span>Takes its time</span>
                     </div>
                     <p>
                       Extended research, parallel edits, and full check passes.
@@ -1046,10 +1051,10 @@
                   >
                     <div class="orch-choice-head">
                       <strong>Auto</strong>
-                      <span>Smart router</span>
+                      <span>Mode picker</span>
                     </div>
                     <p>
-                      Automatically picks Rush, Smart, Deep, or Plan per task.
+                      Picks Quick, Standard, Thorough or Plan for each message.
                     </p>
                   </button>
                   <div class="orch-menu-divider" role="separator"></div>
@@ -1067,8 +1072,8 @@
                       <span>SOTA</span>
                     </div>
                     <p>
-                      Opus 5.5 leads · Neon helpers, escalation &amp; Second Ear
-                      review.
+                      Opus 5.5 leads · Neon helps, steps in when stuck, and
+                      reviews the changes.
                     </p>
                   </button>
                   <button
@@ -1084,8 +1089,8 @@
                       <span>SOTA</span>
                     </div>
                     <p>
-                      Gemini 4 Neon leads · Opus 5.5 helpers, escalation &amp;
-                      Second Ear review.
+                      Gemini 4 Neon leads · Opus 5.5 helps, steps in when stuck,
+                      and reviews the changes.
                     </p>
                   </button>
                   <button
@@ -1119,7 +1124,7 @@
                         aria-expanded="false"
                       >
                         <span class="orch-mode-dot" id="orch-mode-dot" aria-hidden="true"></span>
-                        <span id="orchestrator-label">Smart</span>
+                        <span id="orchestrator-label">Standard</span>
                         <svg class="caret-svg" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >
                           <path d="M3 4.5L6 7.5L9 4.5" />
                         </svg>
@@ -1205,6 +1210,15 @@
                       disabled
                     >
                       Stop
+                    </button>
+                    <button
+                      type="button"
+                      class="button quiet send-later"
+                      id="send-later"
+                      title="Send when the agent finishes this task, instead of now"
+                      hidden
+                    >
+                      Later
                     </button>
                     <button
                       type="submit"
@@ -1532,7 +1546,7 @@
               <div class="orch-config-grid">
                 <section class="orch-config-card">
                   <div class="swarm-section-head">
-                    <h3>Smart Mode Router</h3>
+                    <h3>Mode picker</h3>
                     <span class="provider-badge" id="decider-status-pill"
                       >Heuristic fallback</span
                     >
@@ -3667,6 +3681,14 @@
         <button type="button" class="button secondary btn-xs" id="changes-push-btn">
           Push
         </button>
+        <button
+          type="button"
+          class="button secondary btn-xs"
+          id="changes-tidy-btn"
+          title="Ask the agent to group these changes into a few clean commits. It does not push."
+        >
+          Tidy into commits
+        </button>
       </div>
       <div class="changes-pr-bar" id="changes-pr-bar" hidden>
         <div class="changes-pr-meta">
@@ -3826,7 +3848,7 @@
         >
           <div class="perm-option-head">
             <strong>Full Auto (Sandboxed)</strong>
-            <span class="perm-tier-tag">Booth</span>
+            <span class="perm-tier-tag">Sandboxed</span>
           </div>
           <span>Seatbelt-confined autonomous mode with secret-read deny &amp; blocked git push.</span>
         </button>
@@ -3849,15 +3871,15 @@
         <label class="perm-flag-row" for="perm-ultraspeed">
           <input type="checkbox" id="perm-ultraspeed" />
           <span>
-            <strong>UltraSpeed</strong>
-            <small>Cache-stable prompts, parallel tool hints &amp; <code>sccache</code> env</small>
+            <strong>Faster runs</strong>
+            <small>Keeps prompts cache-friendly, hints the model to run tools in parallel, and sets up <code>sccache</code></small>
           </span>
         </label>
         <label class="perm-flag-row" for="perm-unplugged">
           <input type="checkbox" id="perm-unplugged" />
           <span>
             <strong>Unplugged</strong>
-            <small>One tool and a meter after each step; the model may edit its own context. The gate, booth and spend ceiling still apply (<code>--unplugged</code>)</small>
+            <small>One tool and a meter after each step; the model may edit its own context. Permissions, the sandbox and the spend limit still apply (<code>--unplugged</code>)</small>
           </span>
         </label>
         <label class="perm-flag-row" for="perm-no-push">
@@ -3892,19 +3914,19 @@
       class="models-modal vault-popover"
       id="vault-popover"
       role="dialog"
-      aria-label="Trace Vault market export"
+      aria-label="Saved sessions export"
       hidden
     >
       <div class="theme-pop-head">
         <div>
-          <strong>Trace Vault</strong>
-          <small>Auto-package redacted traces into market-ready <code>.zip</code> bundles.</small>
+          <strong>Saved sessions</strong>
+          <small>Save conversations with secrets removed, and export them as a <code>.zip</code>.</small>
         </div>
         <button
           type="button"
           class="button quiet btn-xs"
           id="vault-close"
-          aria-label="Close Trace Vault"
+          aria-label="Close saved sessions"
         >
           ✕
         </button>
@@ -4087,9 +4109,10 @@
           <div class="shortcuts-group">
             <h3>Chat &amp; Input</h3>
             <div class="shortcut-row"><span>Command palette</span><kbd>⌘K</kbd></div>
-            <div class="shortcut-row"><span>Send prompt / steer active turn</span><kbd>Enter / ⌘Enter</kbd></div>
+            <div class="shortcut-row"><span>Send, or steer the running turn</span><kbd>Enter</kbd></div>
+            <div class="shortcut-row"><span>Queue a message for after the turn</span><kbd>⌘Enter</kbd></div>
             <div class="shortcut-row"><span>Recall prompt history</span><kbd>↑ / ↓</kbd></div>
-            <div class="shortcut-row"><span>Cycle agent mode (Rush / Smart / Deep / Plan)</span><kbd>Shift+Tab</kbd></div>
+            <div class="shortcut-row"><span>Cycle mode (Quick / Standard / Thorough / Plan)</span><kbd>Shift+Tab</kbd></div>
             <div class="shortcut-row"><span>Mention files or run commands</span><kbd>@file · /cmd</kbd></div>
             <div class="shortcut-row"><span>Run zero-token local shell command</span><kbd>!command</kbd></div>
           </div>
@@ -4125,7 +4148,7 @@
             aria-autocomplete="list"
             autocomplete="off"
             spellcheck="false"
-            placeholder="Search actions in plain English (e.g. new portal, walk away, clear labels, models)…"
+            placeholder="Search actions in plain English (e.g. new preview link, background task, models)…"
             aria-label="Search commands"
           />
           <kbd>ESC</kbd>

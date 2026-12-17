@@ -139,10 +139,11 @@ const TUI_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/clear", "Clear transcript (or Ctrl-L)"),
     ("/status", "Show session mode, model & tokens"),
     ("/cost", "Show session token usage"),
-    ("/mode", "Switch smart, deep, plan, or rush"),
+    ("/mode", "Switch quick, standard, thorough, or plan"),
     ("/pair", "Show SOTA pairing (opus+neon | neon+opus)"),
     ("/brief", "Run PR brief review of current diff"),
     ("/thinking", "Toggle thinking display"),
+    ("/steps", "Show or fold the agent's steps (Ctrl-O)"),
     ("/diff", "Show git status & diff summary"),
     ("/shortcuts", "Show keyboard shortcuts"),
     ("/theme", "List or switch terminal theme"),
@@ -174,10 +175,15 @@ pub struct AppState {
     pub checklist_selected: usize,
     pub focus: PaneFocus,
     pub show_checklist: bool,
+    /// Every step the agent took, with its output. Off by default: finished steps fold into one
+    /// line, and Ctrl-O or `/steps` shows them.
+    pub show_steps: bool,
     active_thinking_idx: Option<usize>,
     active_text_idx: Option<usize>,
     active_tools: HashMap<String, usize>,
     pending_submit: Option<String>,
+    /// Messages typed while the agent works, waiting to be handed to the running turn.
+    steer_outbox: Vec<String>,
     input_history: Vec<String>,
     history_cursor: Option<usize>,
     history_draft: String,
@@ -216,10 +222,12 @@ impl AppState {
             checklist_selected: 0,
             focus: PaneFocus::Agent,
             show_checklist: false,
+            show_steps: false,
             active_thinking_idx: None,
             active_text_idx: None,
             active_tools: HashMap::new(),
             pending_submit: None,
+            steer_outbox: Vec::new(),
             input_history: Vec::new(),
             history_cursor: None,
             history_draft: String::new(),
@@ -296,12 +304,7 @@ impl AppState {
             _ => "smart",
         }
         .to_owned();
-        let label = match self.status.mode.as_str() {
-            "deep" => "Deep",
-            "plan" => "Plan",
-            "rush" => "Rush",
-            _ => "Smart",
-        };
+        let label = crate::chrome::mode_label(&self.status.mode);
         self.push_notice(&format!("Mode switched to {label}."), false);
     }
 
@@ -527,6 +530,10 @@ impl AppState {
                     self.cursor = 0;
                     return UiAction::None;
                 }
+                KeyCode::Char('o') | KeyCode::Char('O') => {
+                    self.show_steps = !self.show_steps;
+                    return UiAction::None;
+                }
                 KeyCode::Char('a') | KeyCode::Char('A') => {
                     self.cursor = 0;
                     return UiAction::None;
@@ -599,12 +606,26 @@ impl AppState {
                 let raw = std::mem::take(&mut self.input);
                 self.cursor = 0;
                 if self.status.running {
-                    if raw.trim() == "/quit" {
+                    let trimmed = raw.trim();
+                    if trimmed == "/quit" {
                         self.should_quit = true;
                         return UiAction::Quit;
                     }
-                    if !raw.trim().is_empty() {
+                    if trimmed.is_empty() {
+                        return UiAction::None;
+                    }
+                    // A command waits for the turn to end; a message steers the running turn
+                    // at its next step, and shows now where it was sent.
+                    if trimmed.starts_with('/') || trimmed.starts_with('!') {
                         self.pending_submit = Some(raw);
+                    } else {
+                        self.record_input_history(trimmed);
+                        self.entries.push(TranscriptEntry {
+                            kind: EntryKind::User,
+                            text: redact_and_sanitize(trimmed),
+                        });
+                        self.steer_outbox.push(trimmed.to_owned());
+                        self.scroll_from_bottom = 0;
                     }
                     UiAction::None
                 } else {
@@ -941,8 +962,8 @@ impl AppState {
         if trimmed == "/mode" {
             self.push_notice(
                 &format!(
-                    "Active mode: {} (available: smart, deep, plan, rush · cycle with Shift+Tab)",
-                    self.status.mode
+                    "Active mode: {} (available: quick, standard, thorough, plan · cycle with Shift+Tab)",
+                    crate::chrome::mode_label(&self.status.mode)
                 ),
                 false,
             );
@@ -950,15 +971,24 @@ impl AppState {
         }
         if let Some(rest) = trimmed.strip_prefix("/mode ") {
             let wanted = rest.trim().to_ascii_lowercase();
-            match wanted.as_str() {
-                "smart" | "deep" | "plan" | "rush" => {
-                    self.status.mode = wanted.clone();
-                    self.push_notice(&format!("Mode switched to {wanted}."), false);
+            // Plain names map onto the stored ids; the old ids still work.
+            let id = match wanted.as_str() {
+                "quick" | "rush" => Some("rush"),
+                "standard" | "smart" => Some("smart"),
+                "thorough" | "deep" => Some("deep"),
+                "plan" => Some("plan"),
+                _ => None,
+            };
+            match id {
+                Some(id) => {
+                    self.status.mode = id.to_owned();
+                    let label = crate::chrome::mode_label(id);
+                    self.push_notice(&format!("Mode switched to {label}."), false);
                 }
-                _ => {
+                None => {
                     self.push_notice(
                         &format!(
-                            "Unknown mode `{}`. Choose smart, deep, plan, or rush.",
+                            "Unknown mode `{}`. Choose quick, standard, thorough, or plan.",
                             sanitize_terminal_text(&wanted)
                         ),
                         true,
@@ -979,12 +1009,16 @@ impl AppState {
             );
             return UiAction::None;
         }
+        if trimmed == "/steps" {
+            self.show_steps = !self.show_steps;
+            return UiAction::None;
+        }
         if trimmed == "/diff" {
             return UiAction::InlineShell("git status -sb && git diff --stat".to_owned());
         }
         if trimmed == "/shortcuts" {
             self.push_notice(
-                "Shortcuts: Enter send · Shift+Enter newline · Up/Down history · Tab complete /cmd or @file · Shift+Tab cycle mode · !<cmd> shell · Ctrl-L clear · Ctrl-C cancel · Ctrl-D or /quit exit",
+                "Shortcuts: Enter send · Shift+Enter newline · Up/Down history · Tab complete /cmd or @file · Shift+Tab cycle mode · !<cmd> shell · Ctrl-O show or fold steps · Ctrl-L clear · Ctrl-C cancel · Ctrl-D or /quit exit",
                 false,
             );
             return UiAction::None;
@@ -1453,11 +1487,36 @@ impl AppState {
             .any(|entry| !matches!(entry.kind, EntryKind::Notice { .. }))
     }
 
+    /// Messages typed during the turn that the agent has not taken yet.
+    pub fn take_steering(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.steer_outbox)
+    }
+
+    /// Put back messages the turn ended without taking, ahead of any typed since.
+    pub fn return_steering(&mut self, mut undelivered: Vec<String>) {
+        undelivered.append(&mut self.steer_outbox);
+        self.steer_outbox = undelivered;
+    }
+
     pub fn finish_turn(&mut self) -> Option<UiAction> {
         self.status.running = false;
         self.turn_started = None;
         self.active_thinking_idx = None;
         self.active_text_idx = None;
+        // Messages the turn ended before taking start the next turn. They are on screen already.
+        let undelivered = self.take_steering();
+        if !undelivered.is_empty() {
+            if let Some(command) = self.pending_submit.take() {
+                self.push_notice(
+                    &format!(
+                        "Not run, because a message was still waiting: {}",
+                        redact_and_sanitize(command.trim())
+                    ),
+                    false,
+                );
+            }
+            return Some(UiAction::SubmitPrompt(undelivered.join("\n\n")));
+        }
         self.pending_submit
             .take()
             .map(|pending| self.submit_text(pending))
@@ -1562,226 +1621,5 @@ fn last_stdout_line(text: &str) -> Option<&str> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn test_status() -> StatusInfo {
-        StatusInfo {
-            model: "claude-sonnet-5-5".into(),
-            provider: "anthropic".into(),
-            mode: "smart".into(),
-            gate_mode: "ask".into(),
-            take_id: "tk_01".into(),
-            context_used: None,
-            context_window: None,
-            total_input_tokens: 0,
-            total_output_tokens: 0,
-            running: false,
-            show_thinking: false,
-            spinner_tick: 0,
-            project: None,
-            booth: None,
-            network: None,
-            unplugged: false,
-        }
-    }
-
-    #[test]
-    fn startup_notices_are_not_a_conversation() {
-        let state = AppState::new(test_status(), vec!["[saved conversation: tk_01]".into()]);
-        assert!(!state.has_conversation());
-    }
-
-    #[test]
-    fn a_submitted_prompt_starts_the_conversation() {
-        let mut state = AppState::new(test_status(), vec!["[notice]".into()]);
-        let _ = state.submit_text("hello".into());
-        assert!(state.has_conversation());
-    }
-
-    #[test]
-    fn begin_turn_starts_the_clock_and_finish_turn_stops_it() {
-        let mut state = AppState::new(test_status(), Vec::new());
-        state.begin_turn();
-        assert!(state.status.running);
-        assert!(state.turn_elapsed().is_some());
-        let _ = state.finish_turn();
-        assert!(state.turn_elapsed().is_none());
-    }
-
-    #[test]
-    fn display_path_shortens_only_the_home_folder() {
-        use std::path::Path;
-        let home = Some(Path::new("/Users/a"));
-        assert_eq!(display_path(Path::new("/Users/a/x"), home), "~/x");
-        assert_eq!(display_path(Path::new("/Users/a"), home), "~");
-        assert_eq!(display_path(Path::new("/Users/ab"), home), "/Users/ab");
-        assert_eq!(display_path(Path::new("/opt/x"), home), "/opt/x");
-        assert_eq!(display_path(Path::new("/opt/x"), None), "/opt/x");
-    }
-
-    #[test]
-    fn theme_slash_command_lists_and_switches_active_theme() {
-        let mut state = AppState::new(test_status(), Vec::new());
-        assert_eq!(state.theme.id, "prism");
-
-        assert_eq!(state.submit_text("/themes".into()), UiAction::None);
-        assert!(state.entries.last().unwrap().text.contains("*prism"));
-
-        assert_eq!(state.submit_text("/theme amber-crt".into()), UiAction::None);
-        assert_eq!(state.theme.id, "amber-crt");
-        assert!(state.entries.last().unwrap().text.contains("Amber CRT"));
-
-        assert_eq!(state.submit_text("/theme missing".into()), UiAction::None);
-        assert_eq!(state.theme.id, "amber-crt");
-    }
-
-    #[test]
-    fn sandbox_slash_commands_parse_start_run_reset_stop() {
-        let mut state = AppState::new(test_status(), Vec::new());
-        assert_eq!(
-            state.submit_text("/sandbox".into()),
-            UiAction::Sandbox(SandboxCommand::Status)
-        );
-        assert_eq!(
-            state.submit_text("/sandbox start full --net".into()),
-            UiAction::Sandbox(SandboxCommand::Start {
-                preset: Some("full".into()),
-                network: true
-            })
-        );
-        assert_eq!(
-            state.submit_text("/sb ls -la".into()),
-            UiAction::Sandbox(SandboxCommand::Run("ls -la".into()))
-        );
-        assert_eq!(
-            state.submit_text("/sandbox reset".into()),
-            UiAction::Sandbox(SandboxCommand::Reset)
-        );
-        assert_eq!(
-            state.submit_text("/sandbox stop".into()),
-            UiAction::Sandbox(SandboxCommand::Stop)
-        );
-    }
-
-    #[test]
-    fn shift_tab_tab_bang_and_rewind_parity() {
-        let mut state = AppState::new(test_status(), Vec::new());
-        state.set_workspace_files(vec![
-            "src/main.rs".into(),
-            "src/lib.rs".into(),
-            "Cargo.toml".into(),
-        ]);
-
-        assert_eq!(state.status.mode, "smart");
-        assert_eq!(
-            state.handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT)),
-            UiAction::None
-        );
-        assert_eq!(state.status.mode, "deep");
-        state.handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
-        assert_eq!(state.status.mode, "plan");
-        state.handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
-        assert_eq!(state.status.mode, "rush");
-        state.handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
-        assert_eq!(state.status.mode, "smart");
-
-        state.input = "Inspect @Cargo".into();
-        state.cursor = state.input.len();
-        state.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
-        assert_eq!(state.input, "Inspect @Cargo.toml ");
-
-        assert_eq!(
-            state.submit_text("!git status -s".into()),
-            UiAction::InlineShell("git status -s".into())
-        );
-        assert_eq!(state.submit_text("/rewind".into()), UiAction::Rewind);
-    }
-
-    #[test]
-    fn prompt_history_slash_commands_and_ctrl_l_work() {
-        let mut state = AppState::new(test_status(), Vec::new());
-
-        // History navigation preserves unsent draft
-        assert_eq!(
-            state.submit_text("Explain crate layout".into()),
-            UiAction::SubmitPrompt("Explain crate layout".into())
-        );
-        assert_eq!(
-            state.submit_text("Fix flaky test".into()),
-            UiAction::SubmitPrompt("Fix flaky test".into())
-        );
-        state.input = "draft".into();
-        state.cursor = state.input.len();
-        state.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
-        assert_eq!(state.input, "Fix flaky test");
-        state.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
-        assert_eq!(state.input, "Explain crate layout");
-        state.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-        assert_eq!(state.input, "Fix flaky test");
-        state.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-        assert_eq!(state.input, "draft");
-
-        // Slash command Tab completion
-        state.input = "/shor".into();
-        state.cursor = state.input.len();
-        state.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
-        assert_eq!(state.input, "/shortcuts");
-
-        // New everyday slash commands
-        assert_eq!(state.submit_text("/status".into()), UiAction::None);
-        assert!(state.entries.last().unwrap().text.contains("mode=smart"));
-        assert_eq!(state.submit_text("/mode plan".into()), UiAction::None);
-        assert_eq!(state.status.mode, "plan");
-        assert!(!state.status.show_thinking);
-        assert_eq!(state.submit_text("/thinking".into()), UiAction::None);
-        assert!(state.status.show_thinking);
-        assert_eq!(
-            state.submit_text("/diff".into()),
-            UiAction::InlineShell("git status -sb && git diff --stat".into())
-        );
-
-        // Ctrl-L & /clear empty transcript cleanly
-        assert!(!state.entries.is_empty());
-        state.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
-        assert!(state.entries.is_empty());
-        state.push_notice("hello", false);
-        assert_eq!(state.submit_text("/clear".into()), UiAction::None);
-        assert_eq!(state.entries.last().unwrap().text, "Transcript cleared.");
-
-        // Unicode spinner cycling and /ralph, /critique, /graph commands
-        assert_eq!(state.spinner_frame(), "⠋");
-        state.tick_spinner();
-        assert_eq!(state.spinner_frame(), "⠙");
-        assert!(
-            matches!(state.submit_text("/ralph fix warnings".into()), UiAction::SubmitPrompt(p) if p.contains("Ralph verification loop"))
-        );
-        assert!(
-            matches!(state.submit_text("/critique header".into()), UiAction::SubmitPrompt(p) if p.contains("DESIGN.md"))
-        );
-        assert!(
-            matches!(state.submit_text("/graph auth".into()), UiAction::SubmitPrompt(p) if p.contains("code_graph"))
-        );
-        assert_eq!(state.submit_text("/pair".into()), UiAction::None);
-        assert!(
-            state
-                .entries
-                .last()
-                .unwrap()
-                .text
-                .contains("recode --pair opus+neon")
-        );
-        assert!(
-            matches!(state.submit_text("/brief src/lib.rs".into()), UiAction::SubmitPrompt(p) if p.contains("Verdict: READY"))
-        );
-        assert_eq!(state.submit_text("/update".into()), UiAction::None);
-        assert!(
-            state
-                .entries
-                .last()
-                .unwrap()
-                .text
-                .contains("recode update --check")
-        );
-    }
-}
+#[path = "state_tests.rs"]
+mod tests;

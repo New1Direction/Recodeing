@@ -5,13 +5,16 @@
   const TOOLS_KEY = "recode.rail.tools.open";
   const HOME_POLL_MS = 4000;
   const TOOL_NAV_IDS = [
-    "nav-bots", "nav-swarms", "nav-pressings", "nav-swarm",
+    "nav-swarms", "nav-pressings", "nav-swarm",
     "nav-sandbox", "nav-field", "nav-cli", "nav-labs", "nav-rl",
   ];
 
   let homeOpen = false;
   let pollTimer = null;
   let sheetEl = null;
+  // Whether the cloud service answers on this server: null until the first answer. A local
+  // dashboard has no cloud routes (404), so Home stops asking and hides the cloud-only parts.
+  let cloudAvailable = null;
 
   const token = () => {
     try { return sessionStorage.getItem("recode-session-token") || ""; } catch { return ""; }
@@ -34,7 +37,11 @@
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || data.message || `Request failed (${res.status})`);
+    if (!res.ok) {
+      const err = new Error(data.error || data.message || `Request failed (${res.status})`);
+      err.status = res.status;
+      throw err;
+    }
     return data;
   }
 
@@ -116,6 +123,44 @@
   function jumpTo(navId) {
     setHomeActive(false);
     document.getElementById(navId)?.click();
+  }
+
+  // Put text in a box the way typing would, so its listeners (send button, counters) update.
+  function putText(box, text) {
+    box.value = text;
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  // Home's box is the front door: a task starts in the chat. If the agent is already working
+  // there, the text waits in the chat box so the person chooses to steer now or send later.
+  function startInChat(text) {
+    jumpTo("nav-session");
+    const prompt = document.getElementById("prompt");
+    const composer = document.getElementById("composer");
+    if (!prompt || !composer) return;
+    putText(prompt, text);
+    const busy = !document.getElementById("send-later")?.hidden || document.getElementById("send")?.disabled;
+    if (busy) prompt.focus();
+    else composer.requestSubmit();
+  }
+
+  // Background tasks need a spend cap and a model chosen on their own page, so this only
+  // carries the text there; nothing starts until the person presses Launch.
+  function startInBackground(input) {
+    const text = input.value.trim();
+    jumpTo("nav-walkaway");
+    if (!text) return;
+    const fill = (tries) => {
+      const box = document.getElementById("wa-prompt");
+      if (!box) {
+        if (tries > 0) setTimeout(() => fill(tries - 1), 100);
+        return;
+      }
+      putText(box, text);
+      box.focus();
+      input.value = "";
+    };
+    fill(20);
   }
 
   // ---- Collapsible Tools Folder in Sidebar ----
@@ -212,61 +257,61 @@
     const err = make("div", "rebot-card-meta");
     err.style.color = "var(--coral)";
     err.hidden = true;
-    const submit = btn("Open Live Portal", "button primary");
+    const submit = btn("Open preview link", "button primary");
     submit.type = "submit";
     runSheetForm(form, submit, err, async () => {
       const botId = await ensureDefaultBot();
-      if (!botId) throw new Error("Could not initialize Rebot.");
+      if (!botId) throw new Error("Could not set up the assistant.");
       await api("POST", `/api/bots/${encodeURIComponent(botId)}/portals`, {
         name: nameIn.value.trim(),
         target_port: Number(portIn.value),
       });
-    }, "Live Portal created");
+    }, "Preview link created");
     form.append(nameIn, portIn);
     if (pills.childNodes.length) form.append(make("div", "rebot-card-meta", "Detected listening ports:"), pills);
     form.append(err, submit);
-    openSheet("New Live Portal", form);
+    openSheet("New preview link", form);
   }
 
   function openNewBoxModal() {
     const form = make("form", "rebot-form");
-    const nameIn = field("Box name (e.g. Team Dashboard)", { required: true });
+    const nameIn = field("App name (e.g. Team Dashboard)", { required: true });
     const slugIn = field("URL slug (e.g. dashboard → /box/dashboard/)", { required: true });
     const cmdIn = field("Start command (uses $PORT, e.g. python3 -m http.server $PORT)", { required: true });
     const err = make("div", "rebot-card-meta");
     err.style.color = "var(--coral)";
     err.hidden = true;
-    const submit = btn("Create & Start Box", "button primary");
+    const submit = btn("Create and start app", "button primary");
     submit.type = "submit";
     runSheetForm(form, submit, err, async () => {
       const botId = await ensureDefaultBot();
-      if (!botId) throw new Error("Could not initialize Rebot.");
+      if (!botId) throw new Error("Could not set up the assistant.");
       await api("POST", `/api/bots/${encodeURIComponent(botId)}/boxes`, {
         name: nameIn.value.trim(),
         slug: slugIn.value.trim(),
         command: cmdIn.value.trim(),
         auto_start: true,
       });
-    }, "Always-On Box started");
+    }, "Always-on app started");
     form.append(nameIn, slugIn, cmdIn, err, submit);
-    openSheet("New Always-On Box", form);
+    openSheet("New always-on app", form);
   }
 
   function openBoxEditModal(box) {
     const form = make("form", "rebot-form");
-    const area = field(`Tell Rebot how to update ${box.name}…`, { textarea: true, rows: 3, required: true });
+    const area = field(`Say how to change ${box.name}…`, { textarea: true, rows: 3, required: true });
     const err = make("div", "rebot-card-meta");
     err.style.color = "var(--coral)";
     err.hidden = true;
-    const submit = btn("Send to Rebot", "button primary");
+    const submit = btn("Send", "button primary");
     submit.type = "submit";
     runSheetForm(form, submit, err, async () => {
       const instruction = area.value.trim();
       if (!instruction) return;
       await api("POST", `/api/bots/cloud/boxes/${encodeURIComponent(box.slug)}/edit`, { instruction });
-    }, `Sent edit to Rebot (${box.name})`);
+    }, `Change sent (${box.name})`);
     form.append(area, err, submit);
-    openSheet(`Edit ${box.name} with Rebot`, form);
+    openSheet(`Change ${box.name}`, form);
   }
 
   async function openEnrollMacModal() {
@@ -284,9 +329,9 @@
           } catch {}
         }),
       );
-      openSheet("Connect Mac Build Satellite", body);
+      openSheet("Connect a Mac for builds", body);
     } catch (e) {
-      openSheet("Connect Mac Build Satellite", make("div", "rebot-card-meta", e.message));
+      openSheet("Connect a Mac for builds", make("div", "rebot-card-meta", e.message));
     }
   }
 
@@ -375,7 +420,13 @@
     orb.append(orbImg);
     const titleWrap = make("div", "rebot-title-wrap");
     const proj = home.project_name || document.getElementById("workspace-name")?.textContent || "Workspace";
-    titleWrap.append(make("h1", null, "Rebot"), make("p", null, `${proj} · ${home.summary || "All quiet — ready when you are."}`));
+    // The cloud assistant only exists when the cloud service answers; on a plain local
+    // dashboard this box starts work in the chat instead of sending it nowhere.
+    const assistantOn = Boolean(data.home);
+    titleWrap.append(
+      make("h1", null, "What should we work on?"),
+      make("p", null, `${proj} · ${home.summary || "All quiet — ready when you are."}`),
+    );
     brandRow.append(orb, titleWrap);
     const statusText = needsCount > 0 ? `${needsCount} need you` : activeWorkCount > 0 ? `${activeWorkCount} working` : "All quiet";
     heroTop.append(brandRow, make("span", `rebot-status-pill${needsCount > 0 ? " is-alert" : ""}`, statusText));
@@ -383,8 +434,10 @@
     const form = make("form", "rebot-prompt-form");
     const input = make("input", "rebot-prompt-input");
     input.type = "text";
-    input.setAttribute("aria-label", "Ask Rebot a question or give a coding task");
-    input.placeholder = 'Ask Rebot to build, fix, or say "what needs me?"…';
+    input.setAttribute("aria-label", "Describe a task");
+    input.placeholder = assistantOn
+      ? 'Describe a task, or ask "what needs me?"…'
+      : "Describe a task: build, fix, explain…";
     const reply = make("div", "rebot-reply");
     reply.setAttribute("role", "status");
     reply.setAttribute("aria-live", "polite");
@@ -402,55 +455,79 @@
     );
     clearBtn.dataset.clearLabelsToggle = "1";
     clearBtn.setAttribute("aria-pressed", clearOn ? "true" : "false");
-    left.append(
-      btn("Brief me", "rebot-chip-btn", () => {
-        speak(home.summary || "All quiet.");
-        globalThis.RecodeAgentReady?.showOutcome?.("Rebot Briefing", home.summary || "All quiet.");
-      }, "Read status briefing aloud"),
-      clearBtn,
-    );
-    const alertsChip = globalThis.RecodeCloudOnboard?.buildAlertsChip?.(data.alerts, refreshHome);
+    // The spoken briefing and label switch only make sense next to the cloud assistant.
+    if (assistantOn) {
+      left.append(
+        btn("Brief me", "rebot-chip-btn", () => {
+          speak(home.summary || "All quiet.");
+          globalThis.RecodeAgentReady?.showOutcome?.("Briefing", home.summary || "All quiet.");
+        }, "Read the status briefing aloud"),
+        clearBtn,
+      );
+    }
+    const alertsChip = assistantOn ? globalThis.RecodeCloudOnboard?.buildAlertsChip?.(data.alerts, refreshHome) : null;
     if (alertsChip) left.append(alertsChip);
     left.append(
-      btn("New Chat", "rebot-chip-btn rebot-prompt-shortcut", () => { jumpTo("nav-session"); document.getElementById("prompt")?.focus(); }),
-      btn("Walk Away", "rebot-chip-btn rebot-prompt-shortcut", () => jumpTo("nav-walkaway")),
+      btn("Run in background", "rebot-chip-btn rebot-route-btn", () => startInBackground(input),
+        "Open background tasks with this text, to run on its own copy of the project"),
     );
-    const sendBtn = btn("Send", "rebot-send-btn", null, "Send message to Rebot");
+    if (assistantOn) {
+      left.append(btn("Ask the assistant", "rebot-chip-btn rebot-route-btn", () => askAssistant(),
+        "Ask the cloud assistant about your work instead of starting a task"));
+    }
+    const sendBtn = btn("Start", "rebot-send-btn", null, "Start this task in the chat");
     sendBtn.type = "submit";
     const right = make("div", "rebot-prompt-right");
     right.append(sendBtn);
     bar.append(left, right);
     form.append(input, bar);
-    form.addEventListener("submit", async (ev) => {
+    form.addEventListener("submit", (ev) => {
       ev.preventDefault();
       const text = input.value.trim();
-      if (!text) return;
+      if (!text) {
+        input.focus();
+        return;
+      }
+      startInChat(text);
+      input.value = "";
+    });
+    async function askAssistant() {
+      const text = input.value.trim();
+      if (!text) {
+        input.focus();
+        return;
+      }
       sendBtn.disabled = true;
       sendBtn.setAttribute("aria-busy", "true");
       try {
         const res = await api("POST", "/api/bots/cloud/rebot", { text });
         reply.textContent = res.reply || "On it.";
         reply.hidden = false;
-        globalThis.RecodeAgentReady?.showOutcome?.("Sent to Rebot", res.reply || text);
+        globalThis.RecodeAgentReady?.showOutcome?.("Sent to the assistant", res.reply || text);
         input.value = "";
         void refreshHome();
       } catch (e) {
         reply.textContent = e.message;
         reply.hidden = false;
-        globalThis.RecodeAgentReady?.showOutcome?.("Rebot error", e.message, "error");
+        globalThis.RecodeAgentReady?.showOutcome?.("The assistant could not answer", e.message, "error");
       } finally {
         sendBtn.disabled = false;
         sendBtn.removeAttribute("aria-busy");
       }
-    });
+    }
 
     const stats = make("div", "rebot-stats");
-    for (const [label, value, cls, target] of [
+    const tiles = [
       ["Needs you", needsCount, needsCount > 0 ? "is-alert" : "", "rebot-sec-needs"],
       ["Active work", activeWorkCount, activeWorkCount > 0 ? "is-live" : "", "rebot-sec-work"],
-      ["Live portals", counts.portals || 0, (counts.portals || 0) > 0 ? "is-live" : "", "rebot-sec-portals"],
-      ["Boxes live", counts.boxes_running || 0, (counts.boxes_running || 0) > 0 ? "is-live" : "", "rebot-sec-boxes"],
-    ]) {
+    ];
+    if (assistantOn) {
+      tiles.push(
+        ["Preview links", counts.portals || 0, (counts.portals || 0) > 0 ? "is-live" : "", "rebot-sec-portals"],
+        ["Apps running", counts.boxes_running || 0, (counts.boxes_running || 0) > 0 ? "is-live" : "", "rebot-sec-boxes"],
+      );
+    }
+    for (const [label, value, cls, target] of tiles) {
       const tile = make("button", `rebot-stat${cls ? ` ${cls}` : ""}`);
       tile.type = "button";
       tile.append(make("strong", null, String(value)), make("span", null, label));
@@ -506,7 +583,7 @@
       bento.append(sec);
     }
 
-    const projSec = globalThis.RecodeCloudOnboard?.buildProjectsPanel?.(data.projects, refreshHome);
+    const projSec = assistantOn ? globalThis.RecodeCloudOnboard?.buildProjectsPanel?.(data.projects, refreshHome) : null;
     if (projSec) bento.append(projSec);
 
     const work = makePanel("rebot-sec-work", "Active Work", btn("+ Walk Away", "button quiet", () => jumpTo("nav-walkaway")));
@@ -520,23 +597,30 @@
       work.list.append(makeCard(`${t.bot_name} · ${t.title}`, t.state || "working", "run"));
     }
     if (!work.list.childNodes.length) {
-      work.list.append(make("div", "rebot-empty", "No agents running right now. Launch a parallel task in Walk Away or send Rebot a prompt above."));
+      work.list.append(make("div", "rebot-empty", "Nothing running. Describe a task above to start one."));
     }
     bento.append(work.sec);
 
-    const portals = makePanel("rebot-sec-portals", "Live Portals", btn("+ New Portal", "button quiet", () => openNewPortalModal(data.ports), "Create new Live Portal"));
+    // Preview links, always-on apps and build Macs live on the cloud server only.
+    if (!assistantOn) {
+      shell.append(bento);
+      view.replaceChildren(shell);
+      return;
+    }
+
+    const portals = makePanel("rebot-sec-portals", "Preview links", btn("+ New preview link", "button quiet", () => openNewPortalModal(data.ports), "Create a new preview link"));
     for (const p of home.portals || []) {
       portals.list.append(makeCard(`${p.name} (:${p.target_port})`, "Live", "ok", null, [
-        extLink("Open & Comment", withToken(p.url), "button primary", `Open and comment on ${p.name} portal`),
+        extLink("Open & Comment", withToken(p.url), "button primary", `Open and comment on the ${p.name} preview`),
         btn("Stop", "button quiet", async (b) => {
           b.disabled = true;
           b.setAttribute("aria-busy", "true");
           try {
             await api("POST", `/api/bots/${encodeURIComponent(p.bot_id)}/portals/${encodeURIComponent(p.id)}/stop`, {});
-            globalThis.RecodeAgentReady?.showOutcome?.("Portal stopped", p.name);
+            globalThis.RecodeAgentReady?.showOutcome?.("Preview link stopped", p.name);
             await refreshHome();
           } finally { b.disabled = false; b.removeAttribute("aria-busy"); }
-        }, `Stop ${p.name} portal`),
+        }, `Stop the ${p.name} preview link`),
       ]));
     }
     if (!portals.list.childNodes.length) {
@@ -544,20 +628,20 @@
     }
     bento.append(portals.sec);
 
-    const boxes = makePanel("rebot-sec-boxes", "Always-On Boxes", btn("+ New Box", "button quiet", openNewBoxModal, "Create new Always-On Box"));
+    const boxes = makePanel("rebot-sec-boxes", "Always-on apps", btn("+ New app", "button quiet", openNewBoxModal, "Create a new always-on app"));
     for (const b of home.boxes || []) {
       const tone = b.state === "running" ? "ok" : b.state === "failed" ? "bad" : "wait";
       const acts = [];
       if (b.state === "running") acts.push(extLink("Open", withToken(b.url), "button primary", `Open ${b.name} box`));
       const opLabel = b.state === "running" ? "Restart" : "Start";
       acts.push(
-        btn("Edit with Rebot", "button quiet", () => openBoxEditModal(b), `Edit ${b.name} box with Rebot`),
+        btn("Change by chat", "button quiet", () => openBoxEditModal(b), `Change the ${b.name} app by chat`),
         btn(opLabel, "button quiet", async (el) => {
           el.disabled = true;
           el.setAttribute("aria-busy", "true");
           try {
             await api("POST", `/api/bots/cloud/boxes/${encodeURIComponent(b.slug)}/${b.state === "running" ? "restart" : "start"}`, {});
-            globalThis.RecodeAgentReady?.showOutcome?.(`Box ${b.state === "running" ? "restarted" : "started"}`, b.name);
+            globalThis.RecodeAgentReady?.showOutcome?.(`App ${b.state === "running" ? "restarted" : "started"}`, b.name);
             await refreshHome();
           } finally { el.disabled = false; el.removeAttribute("aria-busy"); }
         }, `${opLabel} ${b.name} box`),
@@ -565,11 +649,11 @@
       boxes.list.append(makeCard(b.name, b.state, tone, `/box/${b.slug}/ · :${b.port}`, acts));
     }
     if (!boxes.list.childNodes.length) {
-      boxes.list.append(make("div", "rebot-empty", "Keep internal dashboards, wikis, or mini web apps running 24/7 on your box — editable by chat."));
+      boxes.list.append(make("div", "rebot-empty", "Keep internal dashboards, wikis, or mini web apps running 24/7 on your server, and change them by chat."));
     }
     bento.append(boxes.sec);
 
-    const sats = makePanel("rebot-sec-sats", "Mac Build Satellites", btn("+ Connect Mac", "button quiet", openEnrollMacModal));
+    const sats = makePanel("rebot-sec-sats", "Macs for builds", btn("+ Connect Mac", "button quiet", openEnrollMacModal));
     for (const s of home.satellites || []) {
       sats.list.append(makeCard(s.name, s.online ? "Online" : "Offline", s.online ? "ok" : "wait", `${s.os || "macOS"}/${s.arch || "arm64"} · busy: ${s.busy || 0}`));
     }
@@ -583,13 +667,24 @@
   }
 
   async function refreshHome() {
-    const [homeRes, portsRes, runsRes, providersRes, projectsRes, alertsRes] = await Promise.all([
-      api("GET", "/api/bots/cloud/home").catch(() => null),
-      api("GET", "/api/bots/cloud/ports").catch(() => ({ ports: [] })),
+    // Ask the cloud service first, once; with no cloud routes the rest of its calls are skipped.
+    const cloudGet = async (path, fallback) => {
+      if (cloudAvailable === false) return fallback;
+      try {
+        return await api("GET", path);
+      } catch (e) {
+        if (e.status === 404 && path === "/api/bots/cloud/home") cloudAvailable = false;
+        return fallback;
+      }
+    };
+    const homeRes = await cloudGet("/api/bots/cloud/home", null);
+    if (homeRes) cloudAvailable = true;
+    const [portsRes, runsRes, providersRes, projectsRes, alertsRes] = await Promise.all([
+      cloudGet("/api/bots/cloud/ports", { ports: [] }),
       api("GET", "/api/walkaway/runs").catch(() => []),
       api("GET", "/api/providers").catch(() => null),
-      api("GET", "/api/bots/cloud/projects").catch(() => null),
-      api("GET", "/api/bots/cloud/alerts").catch(() => null),
+      cloudGet("/api/bots/cloud/projects", null),
+      cloudGet("/api/bots/cloud/alerts", null),
     ]);
     const runs = Array.isArray(runsRes) ? runsRes : runsRes?.runs || [];
     if (homeOpen) {
@@ -604,75 +699,8 @@
     }
   }
 
-  // ---- Replace Raw CLI Errors in Chat Timeline with Friendly 1-Click Action Cards ----
-  function classifyRawError(rawText) {
-    const t = String(rawText || "");
-    if (/ANTHROPIC_API_KEY|OPENAI_API_KEY|DEEPSEEK_API_KEY|GEMINI_API_KEY|connect Claude|no API key|--mock|not signed in/i.test(t)) {
-      return {
-        kind: "is-model",
-        title: "Connect an AI model to start",
-        body: "Pick your ChatGPT plan, Claude plan, or add a DeepSeek / API key in Models — takes 5 seconds.",
-        primary: { label: "Connect a Model", action: () => document.getElementById("models-trigger")?.click() },
-        secondary: { label: "Open Rebot Home", action: () => setHomeActive(true) },
-      };
-    }
-    if (/permission mode is ask|cannot ask|--gate workspace|needs approval/i.test(t)) {
-      return {
-        kind: "is-perm",
-        title: "Permission needed to make changes",
-        body: "This session is in Ask mode. Switch to Workspace Auto so agents can edit files and run checks cleanly.",
-        primary: { label: "Change Permissions", action: () => document.getElementById("perm-trigger")?.click() },
-      };
-    }
-    if (/The agent stopped:|agent process exited|did not finish safely/i.test(t)) {
-      return {
-        kind: "",
-        title: "Session paused",
-        body: "Start a fresh conversation or check your connected model to continue.",
-        primary: { label: "New Conversation", action: () => document.getElementById("rail-new-chat-btn")?.click() },
-        secondary: { label: "Models", action: () => document.getElementById("models-trigger")?.click() },
-      };
-    }
-    return null;
-  }
-
-  function upgradeTimelineErrorRow(row) {
-    if (!row || row.dataset?.rebotUpgraded === "1" || !row.classList?.contains("entry")) return;
-    const bodyEl = row.querySelector(".entry-body");
-    if (!bodyEl) return;
-    const raw = (bodyEl.textContent || "").trim();
-    const spec = classifyRawError(raw);
-    if (!spec) return;
-    row.dataset.rebotUpgraded = "1";
-    const card = make("div", `rebot-friendly-card${spec.kind ? ` ${spec.kind}` : ""}`);
-    card.append(make("h3", "rebot-friendly-title", spec.title), make("p", "rebot-friendly-body", spec.body));
-    const actions = make("div", "rebot-friendly-actions");
-    if (spec.primary) actions.append(btn(spec.primary.label, "button primary", spec.primary.action));
-    if (spec.secondary) actions.append(btn(spec.secondary.label, "button quiet", spec.secondary.action));
-    card.append(actions);
-    const details = make("details", "rebot-friendly-details");
-    details.append(make("summary", null, "Technical details"), make("pre", null, raw));
-    card.append(details);
-    bodyEl.replaceChildren(card);
-  }
-
-  function setupFriendlyErrors() {
-    const timeline = document.getElementById("timeline");
-    if (!timeline) return;
-    timeline.querySelectorAll(".entry").forEach(upgradeTimelineErrorRow);
-    const obs = new MutationObserver((mutations) => {
-      for (const m of mutations) {
-        for (const node of m.addedNodes) {
-          if (node.nodeType === 1) upgradeTimelineErrorRow(node);
-        }
-      }
-    });
-    obs.observe(timeline, { childList: true });
-  }
-
   function boot() {
     setupToolsFolder();
-    setupFriendlyErrors();
     document.getElementById("nav-home")?.addEventListener("click", () => setHomeActive(true));
     document.querySelectorAll(".rail-nav .rail-item:not(#nav-home)").forEach((item) => {
       item.addEventListener("click", () => { if (homeOpen) setHomeActive(false); });
@@ -702,7 +730,6 @@
         setHomeActive(true);
         void openEnrollMacModal();
       },
-      classifyRawError,
     };
   }
 

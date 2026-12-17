@@ -62,6 +62,20 @@ test("agent-ready.js parses cleanly, uses zero innerHTML, and never mentions Puc
   assert.equal(/\bPuck\b/.test(src), false);
 });
 
+test("raw errors in the chat are matched to a friendly card", () => {
+  const { sandbox } = loadAgentReady();
+  const classify = sandbox.RecodeAgentReady.classifyRawError;
+  assert.equal(
+    classify("The agent stopped: set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN, or use --mock").title,
+    "Connect an AI model to start",
+  );
+  assert.equal(
+    classify("permission mode is ask, the default, and this run cannot ask").title,
+    "Permission needed to make changes",
+  );
+  assert.equal(classify("Hello world, tests passed!"), null);
+});
+
 test("filterCmdk matches plain-English multi-word queries and ranks flagship actions first", () => {
   const { sandbox } = loadAgentReady();
   const { extraCmdkItems, filterCmdk } = sandbox.RecodeAgentReady;
@@ -69,16 +83,16 @@ test("filterCmdk matches plain-English multi-word queries and ranks flagship act
   assert.ok(items.length >= 10);
 
   const portalHits = filterCmdk(items, "create portal preview");
-  assert.match(portalHits[0].title, /Live Portal/i);
+  assert.match(portalHits[0].title, /preview link/i);
 
   const boxHits = filterCmdk(items, "new box");
-  assert.match(boxHits[0].title, /Always-On Box/i);
+  assert.match(boxHits[0].title, /always-on app/i);
 
   const labelsHits = filterCmdk(items, "clear labels");
   assert.match(labelsHits[0].title, /Clear Labels Mode/i);
 
   const rebotHits = filterCmdk(items, "what needs me");
-  assert.match(rebotHits[0].title, /Ask Rebot: What Needs Me/i);
+  assert.match(rebotHits[0].title, /^What needs me\?$/);
 });
 
 test("Clear Labels mode persists state and WebMCP registers Rebot & Walk Away tools", async () => {

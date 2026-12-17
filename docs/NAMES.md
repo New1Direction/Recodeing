@@ -42,7 +42,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | Find Thread | **Find takes** | An opted-in agent searches indexed text from visible takes in the current project and receives bounded previews. | partial |
 | Manual context compaction | **Reviewed bounce** | Review and apply a person's summary or optional single- or multi-request model draft, with offline source inspection, while preserving history and guidance. | partial |
 | (no Amp equivalent) | **Comp** | In unplugged mode the model edits its own context through a checked file; edits are stored as copies behind a bounce point. | partial |
-| Automatic compaction at 90% | **Bounce** | When context is nearly full, the take is mixed down to a summary and carries on. | planned |
+| Automatic compaction at 90% | **Bounce** | When context is nearly full, older turns are replaced by short chapter pointers (or a model summary with `bounce.mode` `llm`) and the take carries on. Starts at 90% of the window by default, earlier if the model charges more past a prompt size. | built |
 | Handoff | **Splice** | Start a fresh take with a bounded snapshot from a named take; no summary is generated and the original provider history is not resumed. | partial |
 | Fork (removed from Amp) | **Alt take** | Branch a take from any message. | planned |
 | Thread import (Claude Code, Codex, ...) | **Remaster** | Import a conversation recorded by another agent. | planned |
@@ -83,7 +83,8 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | — | **Worker batch** (`recode --worker-batch`, `--local-workers`) | Run bounded local snapshot reads explicitly or let an agent or swarm role request them; remote workers are not wired. | partial |
 | Async Task | **Background overdub** | The same, without waiting for it. | planned |
 | Custom agents, agent modes | **Players** | Named agent definitions: a model, instructions and a tool list. | planned |
-| Oracle | **Second Ear** | A stronger model asked for a second opinion, a plan or a review. | planned |
+| Rush, Smart, Deep | **Quick**, **Standard**, **Thorough** | How much time and care the agent spends on each message. `/mode quick` and `/mode rush` both work; settings and stored data keep the ids `rush`, `smart`, `deep`. | built |
+| Oracle | **Second-model review** | A stronger model asked for a second opinion, a plan or a review. Called Second Ear before; `--pair` and the stored names are unchanged. | planned |
 | Finder (search agent) | **Needle** | A fast helper that finds code by meaning, not just by text. | planned |
 | Librarian | **Digger** | A helper that reads code in other repositories. | planned |
 | Painter | **Sleeve** | Generates or edits an image. | planned |
@@ -156,16 +157,16 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 | Amp | Recodeing | In plain words | Status |
 | --- | --- | --- | --- |
 | Local executor | **Live room** | Tools run on your machine, in your checkout. | planned |
-| Orb (cloud sandbox per thread) | **Booth** | Commands can use OS write and network confinement; private worktrees and protected subpaths are not yet wired. | partial |
+| Orb (cloud sandbox per thread) | **Sandbox** (`--booth`) | Commands can use OS write and network confinement; private worktrees and protected subpaths are not yet wired. Messages say "sandbox"; the flag and settings keep the name `booth`. | partial |
 | Orb sizes, Amp-hosted compute | none | Recodeing does not rent you machines. A booth runs on hardware you own. | not planned |
 | `.agents/setup`, `.agents/resume` | the same files | Prepare a booth, and wake it. Setup never sees secrets. | planned |
 | `.amp/services.yaml` | `.recode/services.yaml` | Long-running services a booth should keep up. | planned |
-| Portal | **Window** | A local URL that reaches a service running inside a booth. | planned |
+| Portal | **Preview link** | A private HTTPS link to a dev server port on your cloud host, with tap to comment. Cloud mode only (`recode cloud serve`); the URL path stays `/portal/`. | partial |
 | (no Amp equivalent) | **Field** | An isolated Chrome in the dashboard, with Take Over and per-site permissions, that you and WebMCP agents in the dashboard's browser can drive; the agent in a take has no browser tools yet. | partial |
 | Desktop (remote screen) | none | | not planned |
 | Runner (`amp --no-tui`) | **Deck** (`recode deck`) | A machine that waits for takes from the Control Room and plays them. | planned |
-| Box (always-on app host) | **Stage** | | not planned |
-| macOS Satellite | none | | not planned |
+| Box (always-on app host) | **Always-on app** | A small web app kept running on your cloud server and changed by chat. Cloud mode only; the URL path stays `/box/`. | partial |
+| macOS Satellite | **Build Mac** | A Mac connected over Tailscale that runs macOS and iOS builds. Cloud mode only. | partial |
 | Secrets and env vars | **Lockbox** | Named secrets, stored `0600`, given to commands only as environment. | planned |
 | Cross-Client Access (remote control) | **Talkback** | Send a message to a running take from the browser or another terminal. | planned |
 
@@ -192,5 +193,9 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 
 `orb`, `portal`, `puck`, `pilot`, `recall`, `receipt`, `seal`, `rewind`, `anchor`, `genome`, `campaign`,
 `arena` already mean something in korg, korgex, the workspace runtime or another repo, or are Amp's own words.
+`Rush`, `Smart`, `Deep`, `box` and `satellite` are Amp's words too, and no longer appear in the app; old ids,
+flags and URL paths keep them so saved settings and links still work. Made-up names such as Rebot,
+Trace Vault, Second Ear and UltraSpeed were replaced in the app by plain words: the assistant, Saved
+sessions, second-model review and Faster runs.
 `patch` was rejected for port forwarding because in a coding tool it already means a diff.
 The agent browser was called Aside until another company shipped an AI browser by that name; it is now Field. The `aside` side-request channel, which nothing used, was removed.

@@ -67,6 +67,8 @@ async fn portals_tap_to_comment_puck_home_and_boxes_work_end_to_end() {
     let cloud = CloudBindOptions {
         force_bots: true,
         token_file: Some(tmp.path().join("cloud.token")),
+        // Bots, settings and recent projects stay in the temporary folder.
+        recode_home: Some(tmp.path().join("recode-home")),
         ..CloudBindOptions::default()
     };
 
@@ -249,7 +251,12 @@ async fn portals_tap_to_comment_puck_home_and_boxes_work_end_to_end() {
         .unwrap();
     assert_eq!(home["counts"]["portals"], 1);
     assert_eq!(home["boxes"].as_array().unwrap().len(), 1);
-    assert!(home["summary"].as_str().unwrap().contains("1 live portal"));
+    assert!(
+        home["summary"]
+            .as_str()
+            .unwrap()
+            .contains("1 preview link open")
+    );
 
     let puck_res: Value = client
         .post(format!("{origin}/api/bots/cloud/puck"))
@@ -267,7 +274,7 @@ async fn portals_tap_to_comment_puck_home_and_boxes_work_end_to_end() {
         puck_res["reply"]
             .as_str()
             .unwrap()
-            .contains("1 live portal")
+            .contains("1 preview link open")
     );
 
     let rebot_res: Value = client
@@ -286,7 +293,7 @@ async fn portals_tap_to_comment_puck_home_and_boxes_work_end_to_end() {
         rebot_res["reply"]
             .as_str()
             .unwrap()
-            .contains("1 live portal")
+            .contains("1 preview link open")
     );
 
     let ensured: Value = client

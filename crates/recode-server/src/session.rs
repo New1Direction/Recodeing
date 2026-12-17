@@ -275,7 +275,7 @@ impl LiveSessionManager {
                 subagent_provider,
                 subagent_model,
                 orch_env: None,
-                orchestrator: "fast".into(),
+                orchestrator: "smart".into(),
                 gate_mode: None,
                 ultraspeed: false,
                 no_push: false,
@@ -317,6 +317,7 @@ impl LiveSessionManager {
             .current_dir(shared.current_project())
             .env("RECODE_SWARM_API_URL", &shared.origin)
             .env("RECODE_SWARM_API_TOKEN", &shared.token)
+            .env(crate::chat_visuals_assets::AGENT_ENV, "1")
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -1135,40 +1136,5 @@ mod mode_limit_tests {
 }
 
 #[cfg(test)]
-mod unplugged_switch_tests {
-    use super::build_live_args_with_flags;
-    use std::ffi::OsString;
-
-    fn args(base: &[OsString], unplugged: bool) -> Vec<OsString> {
-        build_live_args_with_flags(
-            base,
-            Some("anthropic"),
-            Some("m"),
-            "fast",
-            None,
-            Some("ask"),
-            false,
-            false,
-            unplugged,
-        )
-    }
-
-    #[test]
-    fn the_unplugged_switch_starts_the_chat_with_the_flag() {
-        assert!(args(&[], true).iter().any(|a| a == "--unplugged"));
-        assert!(!args(&[], false).iter().any(|a| a == "--unplugged"));
-    }
-
-    #[test]
-    fn turning_the_switch_off_drops_a_flag_from_the_launch_arguments() {
-        let base: Vec<OsString> = vec!["--unplugged".into(), "--gate".into(), "ask".into()];
-        assert!(!args(&base, false).iter().any(|a| a == "--unplugged"));
-        assert_eq!(
-            args(&base, true)
-                .iter()
-                .filter(|a| *a == "--unplugged")
-                .count(),
-            1
-        );
-    }
-}
+#[path = "session_unplugged_tests.rs"]
+mod unplugged_switch_tests;

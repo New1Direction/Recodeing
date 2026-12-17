@@ -5,7 +5,8 @@
 // browser has to be installed or running.
 //
 // The project and model come from ~/Library/Application Support/Recodeing/launch.conf, because
-// an app opened from the Dock has no working directory. With none set, the offline demo opens.
+// an app opened from the Dock has no working directory. With none set, the app asks for a project
+// folder when a model is already set up, and opens the offline demo otherwise or on Cancel.
 //
 // The session link holds a private token. It is read from the server's output in memory and is
 // never written to the log or passed on a command line.
@@ -23,7 +24,8 @@ private let allowedProviders: Set<String> = [
 private let confTemplate = """
     # Recodeing desktop app settings. Lines are name=value; lines starting with # are ignored.
     #
-    # Until project is set, the app opens the offline demo.
+    # Until project is set, the app asks for a project folder when a model is set up, and
+    # otherwise opens the offline demo.
     #
     # project   the folder to work in
     # provider  anthropic, claude-agent, chatgpt, openai, gemini, openrouter or local
@@ -157,38 +159,47 @@ struct Launch {
         return launch
     }
 
-    static func defaultModel(for provider: String) -> String {
-        switch provider {
-        case "openai": return "gpt-6-sol"
-        case "gemini": return "gemini-4-hydrogen"
-        case "claude-agent": return "sonnet"
-        default: return "claude-sonnet-5-5"
-        }
+    /// Updates `project=` in launch.conf while preserving comments and other keys. Provider and
+    /// model are left as they are: when they are empty, `recode dashboard` uses the default saved
+    /// from the Models panel (`ui.default_provider` / `ui.default_model` in settings.json), and
+    /// only then its own default. Writing a default here would override that saved choice.
+    static func writeProject(_ directory: URL) {
+        writeConfUpdates(["project": directory.path], insertOrder: ["project"])
     }
 
-    /// Updates `project=` in launch.conf (and sets a default provider/model if missing)
-    /// while preserving comments and other keys.
-    static func writeProject(_ directory: URL) {
-        let (_, existing) = ensureConfText()
-        let values = readConfValues(existing)
-
-        let needsModel = (values["model"] ?? "").isEmpty
-        let resolvedProvider: String = {
-            if let existingProvider = values["provider"], allowedProviders.contains(existingProvider) {
-                return existingProvider
-            }
-            return "anthropic"
-        }()
-
-        var updates: [String: String] = ["project": directory.path]
-        if needsModel {
-            if values["provider"] == nil || !allowedProviders.contains(values["provider"] ?? "") {
-                updates["provider"] = resolvedProvider
-            }
-            updates["model"] = defaultModel(for: resolvedProvider)
+    /// Whether a model is set up anywhere Recodeing keeps one: a provider in launch.conf, a
+    /// default provider saved in settings.json, or a stored key file or plan connection. Only the
+    /// files' presence and the saved provider's name are read; no key file is opened.
+    static func hasConnectedModel() -> Bool {
+        let (_, text) = ensureConfText()
+        if let provider = readConfValues(text)["provider"], allowedProviders.contains(provider) {
+            return true
         }
-
-        writeConfUpdates(updates, insertOrder: ["project", "provider", "model"])
+        let env = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        // The same folders as recode-core's `Dirs::resolve`.
+        func folder(_ xdg: String, _ fallback: String, _ underHome: String) -> URL {
+            if let root = env["RECODE_HOME"], !root.isEmpty {
+                return URL(fileURLWithPath: root).appendingPathComponent(underHome)
+            }
+            if let base = env[xdg], !base.isEmpty {
+                return URL(fileURLWithPath: base).appendingPathComponent("recode")
+            }
+            return home.appendingPathComponent(fallback).appendingPathComponent("recode")
+        }
+        let config = folder("XDG_CONFIG_HOME", ".config", "config")
+        let data = folder("XDG_DATA_HOME", ".local/share", "data")
+        if let raw = try? Data(contentsOf: config.appendingPathComponent("settings.json")),
+            let json = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
+            let ui = json["ui"] as? [String: Any],
+            let provider = ui["default_provider"] as? String,
+            !provider.trimmingCharacters(in: .whitespaces).isEmpty
+        {
+            return true
+        }
+        return ["secrets.json", "claude-agent.json", "chatgpt-auth.json"].contains {
+            FileManager.default.fileExists(atPath: data.appendingPathComponent($0).path)
+        }
     }
 
     /// Persists the selected provider & model from the in-app Models panel into launch.conf.
@@ -256,8 +267,85 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         buildMenu()
         buildWindow()
         openLog()
-        startServer()
         NSApp.activate(ignoringOtherApps: true)
+        guard RecodeingCloud.loadURL() == nil, Launch.read().arguments.contains("--demo") else {
+            startServer()
+            return
+        }
+        if Launch.hasConnectedModel() {
+            askForFirstProject()
+            return
+        }
+        connectSignedInPlans { [weak self] connected in
+            guard let self else { return }
+            if connected { self.askForFirstProject() } else { self.startServer() }
+        }
+    }
+
+    /// First launch with no model: connect the Claude, ChatGPT or Gemini plan this Mac is already
+    /// signed in to (`recode setup --auto`), so there is nothing to set up by hand. Finding none
+    /// opens the demo, as before. Waits at most 30 seconds.
+    private func connectSignedInPlans(_ done: @escaping (Bool) -> Void) {
+        guard let binary = bundledRecode() else {
+            done(false)
+            return
+        }
+        status.stringValue = "Looking for a Claude, ChatGPT or Gemini plan you are signed in to…"
+        let process = Process()
+        process.executableURL = binary
+        process.arguments = ["setup", "--auto"]
+        process.environment = recodeEnvironment(Launch.read())
+        process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+        process.standardInput = FileHandle.nullDevice
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = output
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var connected = false
+            do {
+                try process.run()
+                let deadline = Date().addingTimeInterval(30)
+                while process.isRunning && Date() < deadline {
+                    Thread.sleep(forTimeInterval: 0.1)
+                }
+                if process.isRunning { process.terminate() }
+                process.waitUntilExit()
+                let text = String(
+                    data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+                connected = process.terminationStatus == 0
+                DispatchQueue.main.async { self?.writeLog(text) }
+            } catch {
+                connected = false
+            }
+            DispatchQueue.main.async {
+                self?.status.stringValue = ""
+                done(connected && Launch.hasConnectedModel())
+            }
+        }
+    }
+
+    /// A model is set up but no project is chosen yet: ask for a folder rather than opening the
+    /// demo, which has no model and no Bots. Cancel opens the demo, as before.
+    private func askForFirstProject() {
+        status.stringValue = "Choose a project folder to start."
+        status.isHidden = false
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Open"
+        panel.message = "Choose a project folder to work in. Cancel opens the demo instead."
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self else { return }
+            if response == .OK, let url = panel.url {
+                Launch.writeProject(url)
+                recordRecentProject(url)
+                self.status.stringValue = "Opening \(url.lastPathComponent)…"
+            } else {
+                self.status.stringValue = "Starting Recodeing…"
+            }
+            self.startServer()
+        }
     }
 
     func application(_ sender: NSApplication, open urls: [URL]) {
@@ -673,7 +761,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         process.terminate()
     }
 
-    private func show(problem: String) {
+    func show(problem: String) {
         webView.isHidden = true
         status.stringValue = problem
         status.isHidden = false
@@ -770,136 +858,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions = []
     ) -> NSApplication.PresentationOptions {
         [.fullScreen, .autoHideMenuBar, .autoHideDock, .autoHideToolbar]
-    }
-
-    // MARK: Page
-
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        status.isHidden = true
-        webView.isHidden = false
-        window.makeFirstResponder(webView)
-    }
-
-    func webView(
-        _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
-        withError error: Error
-    ) {
-        show(problem: "The Recodeing window could not load: \(error.localizedDescription)")
-    }
-
-    private func isOwnPage(_ url: URL?) -> Bool {
-        guard let url, let origin else { return false }
-        if url.scheme == "about" || url.scheme == "blob" || url.scheme == "data" { return true }
-        return url.absoluteString == origin || url.absoluteString.hasPrefix(origin + "/")
-    }
-
-    private func openOutside(_ url: URL?) {
-        guard let url, url.scheme == "https" || url.scheme == "http" else { return }
-        NSWorkspace.shared.open(url)
-    }
-
-    /// The window only ever shows Recodeing. A link to anywhere else opens in the browser.
-    func webView(
-        _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
-        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
-    ) {
-        if navigationAction.shouldPerformDownload {
-            decisionHandler(.download)
-            return
-        }
-        let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
-        if isMainFrame && !isOwnPage(navigationAction.request.url) {
-            openOutside(navigationAction.request.url)
-            decisionHandler(.cancel)
-            return
-        }
-        decisionHandler(.allow)
-    }
-
-    func webView(
-        _ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
-        decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
-    ) {
-        decisionHandler(navigationResponse.canShowMIMEType ? .allow : .download)
-    }
-
-    /// `window.open`, used for the ChatGPT sign-in: it belongs in the person's own browser.
-    func webView(
-        _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
-        for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
-    ) -> WKWebView? {
-        openOutside(navigationAction.request.url)
-        return nil
-    }
-
-    func webView(
-        _ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
-        initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void
-    ) {
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
-        panel.canChooseDirectories = parameters.allowsDirectories
-        panel.beginSheetModal(for: window) { response in
-            completionHandler(response == .OK ? panel.urls : nil)
-        }
-    }
-
-    func webView(
-        _ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
-        initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void
-    ) {
-        let alert = NSAlert()
-        alert.messageText = message
-        alert.beginSheetModal(for: window) { _ in completionHandler() }
-    }
-
-    func webView(
-        _ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
-        initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void
-    ) {
-        let alert = NSAlert()
-        alert.messageText = message
-        alert.addButton(withTitle: "OK")
-        alert.addButton(withTitle: "Cancel")
-        alert.beginSheetModal(for: window) { response in
-            completionHandler(response == .alertFirstButtonReturn)
-        }
-    }
-
-    /// The microphone button. Only Recodeing's own page may ask; macOS still asks the person.
-    func webView(
-        _ webView: WKWebView, requestMediaCapturePermissionFor securityOrigin: WKSecurityOrigin,
-        initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
-        decisionHandler: @escaping (WKPermissionDecision) -> Void
-    ) {
-        let allowed = RecodeingCloud.securityOriginMatches(securityOrigin, origin: origin)
-        decisionHandler(allowed && type == .microphone ? .grant : .deny)
-    }
-
-    // MARK: Downloads
-
-    func webView(
-        _ webView: WKWebView, navigationAction: WKNavigationAction,
-        didBecome download: WKDownload
-    ) {
-        download.delegate = self
-    }
-
-    func webView(
-        _ webView: WKWebView, navigationResponse: WKNavigationResponse,
-        didBecome download: WKDownload
-    ) {
-        download.delegate = self
-    }
-
-    func download(
-        _ download: WKDownload, decideDestinationUsing response: URLResponse,
-        suggestedFilename: String, completionHandler: @escaping (URL?) -> Void
-    ) {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = suggestedFilename
-        panel.beginSheetModal(for: window) { response in
-            completionHandler(response == .OK ? panel.url : nil)
-        }
     }
 }

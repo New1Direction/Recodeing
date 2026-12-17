@@ -34,42 +34,248 @@ const OUTPUT_CONTINUATION: &str = "    ";
 #[cfg(test)]
 pub(crate) fn transcript_lines(state: &AppState, p: &Palette) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
-    let mut previous: Option<&EntryKind> = None;
-    for entry in &state.entries {
-        if matches!(entry.kind, EntryKind::Thinking) && !state.status.show_thinking {
-            continue;
-        }
-        let spaced = match entry.kind {
-            EntryKind::User | EntryKind::Thinking => true,
-            EntryKind::Assistant => !matches!(previous, Some(EntryKind::Assistant)),
-            EntryKind::ToolCall { .. } | EntryKind::Notice { .. } | EntryKind::Meter => false,
-        };
+    for (unit, spaced) in display_units(state, false) {
         if spaced && !lines.is_empty() {
             lines.push(Line::default());
         }
-        let text = sanitize_terminal_text(&entry.text);
-        match &entry.kind {
-            EntryKind::User => push_user(&mut lines, &text, p),
-            EntryKind::Thinking => push_thinking(&mut lines, &text, p),
-            EntryKind::Assistant => lines.extend(markdown_lines(&text, p)),
-            EntryKind::ToolCall {
-                name,
-                status,
-                detail,
-                diff,
-            } => {
-                push_tool(&mut lines, name, *status, detail.as_deref(), p);
-                push_output(&mut lines, &text, p);
-                if let Some(diff) = diff {
-                    push_diff(&mut lines, diff, p);
-                }
+        match unit {
+            Unit::Entry(idx) => push_entry(&mut lines, &state.entries[idx], p),
+            Unit::Steps(members) => {
+                let entries: Vec<&TranscriptEntry> =
+                    members.iter().map(|&idx| &state.entries[idx]).collect();
+                push_steps(&mut lines, &entries, p);
             }
-            EntryKind::Notice { is_error } => push_notice(&mut lines, &text, *is_error, p),
-            EntryKind::Meter => push_meter(&mut lines, &text, p),
         }
-        previous = Some(&entry.kind);
     }
     lines
+}
+
+/// What the conversation shows as one block.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Unit {
+    /// One entry, drawn in full.
+    Entry(usize),
+    /// A run of finished steps, folded into one line.
+    Steps(Vec<usize>),
+}
+
+/// The blocks the conversation shows, in order, each with whether a blank row goes above it.
+/// Hidden thinking is left out. Unless every step is shown, finished steps next to each other
+/// (with only hidden thinking between them) fold into one block; a step still running is drawn on
+/// its own, so the person sees what the agent is doing now.
+fn display_units(state: &AppState, has_header: bool) -> Vec<(Unit, bool)> {
+    let mut units: Vec<(Unit, bool)> = Vec::new();
+    let mut previous: Option<&EntryKind> = None;
+    let mut has_prior_lines = has_header;
+    for (idx, entry) in state.entries.iter().enumerate() {
+        if matches!(entry.kind, EntryKind::Thinking) && !state.status.show_thinking {
+            continue;
+        }
+        let finished_step = !state.show_steps
+            && matches!(
+                entry.kind,
+                EntryKind::ToolCall {
+                    status: ToolStatus::Done | ToolStatus::Error,
+                    ..
+                }
+            );
+        if finished_step
+            && matches!(previous, Some(EntryKind::ToolCall { .. }))
+            && let Some((Unit::Steps(members), _)) = units.last_mut()
+        {
+            members.push(idx);
+            continue;
+        }
+        let spaced = has_prior_lines
+            && match entry.kind {
+                EntryKind::User | EntryKind::Thinking => true,
+                EntryKind::Assistant => !matches!(previous, Some(EntryKind::Assistant)),
+                EntryKind::ToolCall { .. } | EntryKind::Notice { .. } | EntryKind::Meter => false,
+            };
+        let unit = if finished_step {
+            Unit::Steps(vec![idx])
+        } else {
+            Unit::Entry(idx)
+        };
+        units.push((unit, spaced));
+        has_prior_lines = true;
+        previous = Some(&entry.kind);
+    }
+    units
+}
+
+/// One entry, in full.
+fn push_entry(lines: &mut Vec<Line<'static>>, entry: &TranscriptEntry, p: &Palette) {
+    let text = sanitize_terminal_text(&entry.text);
+    match &entry.kind {
+        EntryKind::User => push_user(lines, &text, p),
+        EntryKind::Thinking => push_thinking(lines, &text, p),
+        EntryKind::Assistant => lines.extend(markdown_lines(&text, p)),
+        EntryKind::ToolCall {
+            name,
+            status,
+            detail,
+            diff,
+        } => {
+            push_tool(lines, name, *status, detail.as_deref(), p);
+            push_output(lines, &text, p);
+            if let Some(diff) = diff {
+                push_diff(lines, diff, p);
+            }
+        }
+        EntryKind::Notice { is_error } => push_notice(lines, &text, *is_error, p),
+        EntryKind::Meter => push_meter(lines, &text, p),
+    }
+}
+
+/// Finished steps in one line: what the agent read, ran and changed, how many steps failed, and
+/// the key that shows them all.
+fn push_steps(lines: &mut Vec<Line<'static>>, entries: &[&TranscriptEntry], p: &Palette) {
+    let summary = steps_summary(entries);
+    let mut spans = vec![
+        Span::styled(TOOL_MARK, Style::default().fg(p.accent)),
+        Span::styled(summary.text, Style::default().fg(p.text)),
+    ];
+    if summary.failed > 0 {
+        spans.push(Span::styled(
+            format!(
+                " · {} {} failed",
+                summary.failed,
+                if summary.failed == 1 { "step" } else { "steps" }
+            ),
+            Style::default().fg(p.danger),
+        ));
+    }
+    spans.push(Span::styled("  ctrl+o to show", Style::default().fg(p.dim)));
+    lines.push(Line::from(spans));
+}
+
+/// The words for a run of finished steps, and how many of them failed.
+#[derive(Debug, PartialEq, Eq)]
+struct StepsSummary {
+    text: String,
+    failed: usize,
+}
+
+fn steps_summary(entries: &[&TranscriptEntry]) -> StepsSummary {
+    let mut read: Vec<String> = Vec::new();
+    let mut commands = 0usize;
+    let mut searches = 0usize;
+    let mut recalled = false;
+    let mut edited: Vec<(String, u32, u32)> = Vec::new();
+    let mut other: Vec<(String, usize)> = Vec::new();
+    let mut failed = 0usize;
+    for entry in entries {
+        let EntryKind::ToolCall {
+            name,
+            status,
+            detail,
+            diff,
+        } = &entry.kind
+        else {
+            continue;
+        };
+        if matches!(status, ToolStatus::Error) {
+            failed += 1;
+            continue;
+        }
+        let shown = |d: &Option<String>| d.as_deref().map(sanitize_terminal_text);
+        match name.as_str() {
+            "read_file" => {
+                if let Some(path) = shown(detail)
+                    && !read.contains(&path)
+                {
+                    read.push(path);
+                }
+            }
+            "execute_command" | "vm_exec" => commands += 1,
+            "list_files" | "find_files" | "search_code" | "list_symbols" | "code_impact" => {
+                searches += 1
+            }
+            name if name.starts_with("recall_") => recalled = true,
+            "patch" | "write_file" | "edit_file" | "move_file" | "delete_file" => {
+                let (path, added, removed) = match diff {
+                    Some(diff) => (sanitize_terminal_text(&diff.path), diff.added, diff.removed),
+                    None => (shown(detail).unwrap_or_else(|| "a file".to_owned()), 0, 0),
+                };
+                match edited.iter_mut().find(|(p, _, _)| *p == path) {
+                    Some(slot) => {
+                        slot.1 += added;
+                        slot.2 += removed;
+                    }
+                    None => edited.push((path, added, removed)),
+                }
+            }
+            name => match other.iter_mut().find(|(n, _)| n == name) {
+                Some(slot) => slot.1 += 1,
+                None => other.push((sanitize_terminal_text(name), 1)),
+            },
+        }
+    }
+    let mut parts: Vec<String> = Vec::new();
+    match read.len() {
+        0 => {}
+        1..=3 => parts.push(format!("read {}", read.join(", "))),
+        n => parts.push(format!("read {n} files")),
+    }
+    if searches > 0 {
+        parts.push(if searches == 1 {
+            "searched the project".to_owned()
+        } else {
+            format!("searched the project {searches} times")
+        });
+    }
+    if recalled {
+        parts.push("checked earlier conversations".to_owned());
+    }
+    if commands > 0 {
+        parts.push(if commands == 1 {
+            "ran a command".to_owned()
+        } else {
+            format!("ran {commands} commands")
+        });
+    }
+    match edited.len() {
+        0 => {}
+        1..=3 => {
+            let files: Vec<String> = edited
+                .iter()
+                .map(|(path, added, removed)| {
+                    if *added == 0 && *removed == 0 {
+                        path.clone()
+                    } else {
+                        format!("{path} (+{added} -{removed})")
+                    }
+                })
+                .collect();
+            parts.push(format!("edited {}", files.join(", ")));
+        }
+        n => {
+            let added: u32 = edited.iter().map(|e| e.1).sum();
+            let removed: u32 = edited.iter().map(|e| e.2).sum();
+            parts.push(format!("edited {n} files (+{added} -{removed})"));
+        }
+    }
+    for (name, count) in other {
+        parts.push(if count == 1 {
+            format!("used {name}")
+        } else {
+            format!("used {name} {count} times")
+        });
+    }
+    let mut text = if parts.is_empty() {
+        if failed == 1 {
+            "1 step".to_owned()
+        } else {
+            format!("{failed} steps")
+        }
+    } else {
+        parts.join(", ")
+    };
+    if let Some(first) = text.get(..1) {
+        text = first.to_uppercase() + &text[1..];
+    }
+    StepsSummary { text, failed }
 }
 
 /// The person's message: a shaded block with a blank shaded row above and below.
@@ -345,6 +551,7 @@ struct CachedEntryRows {
 struct TranscriptWrapCache {
     width: u16,
     show_thinking: bool,
+    show_steps: bool,
     palette: Option<Palette>,
     entries: Vec<CachedEntryRows>,
 }
@@ -395,8 +602,9 @@ fn entry_fingerprint(entry: &TranscriptEntry, spaced: bool) -> u64 {
     h.finish()
 }
 
-fn render_single_entry_wrapped(
-    entry: &TranscriptEntry,
+fn render_unit_wrapped(
+    state: &AppState,
+    unit: &Unit,
     spaced: bool,
     width: u16,
     p: &Palette,
@@ -405,27 +613,30 @@ fn render_single_entry_wrapped(
     if spaced {
         lines.push(Line::default());
     }
-    let text = sanitize_terminal_text(&entry.text);
-    match &entry.kind {
-        EntryKind::User => push_user(&mut lines, &text, p),
-        EntryKind::Thinking => push_thinking(&mut lines, &text, p),
-        EntryKind::Assistant => lines.extend(markdown_lines(&text, p)),
-        EntryKind::ToolCall {
-            name,
-            status,
-            detail,
-            diff,
-        } => {
-            push_tool(&mut lines, name, *status, detail.as_deref(), p);
-            push_output(&mut lines, &text, p);
-            if let Some(diff) = diff {
-                push_diff(&mut lines, diff, p);
-            }
+    match unit {
+        Unit::Entry(idx) => push_entry(&mut lines, &state.entries[*idx], p),
+        Unit::Steps(members) => {
+            let entries: Vec<&TranscriptEntry> =
+                members.iter().map(|&idx| &state.entries[idx]).collect();
+            push_steps(&mut lines, &entries, p);
         }
-        EntryKind::Notice { is_error } => push_notice(&mut lines, &text, *is_error, p),
-        EntryKind::Meter => push_meter(&mut lines, &text, p),
     }
     wrap_lines(lines, width)
+}
+
+fn unit_fingerprint(state: &AppState, unit: &Unit, spaced: bool) -> u64 {
+    match unit {
+        Unit::Entry(idx) => entry_fingerprint(&state.entries[*idx], spaced),
+        Unit::Steps(members) => {
+            let mut h = DefaultHasher::new();
+            7u8.hash(&mut h);
+            spaced.hash(&mut h);
+            for &idx in members {
+                entry_fingerprint(&state.entries[idx], false).hash(&mut h);
+            }
+            h.finish()
+        }
+    }
 }
 
 /// Update the thread-local per-entry wrap cache and return only the visible viewport rows plus
@@ -441,42 +652,34 @@ fn visible_transcript_rows(
     } else {
         wrap_lines(welcome_header(state, p, width, height), width)
     };
-    let mut visible_entries: Vec<(usize, bool, u64)> = Vec::with_capacity(state.entries.len());
-    let mut previous: Option<&EntryKind> = None;
-    let mut has_prior_lines = !header_rows.is_empty();
-    for (idx, entry) in state.entries.iter().enumerate() {
-        if matches!(entry.kind, EntryKind::Thinking) && !state.status.show_thinking {
-            continue;
-        }
-        let spaced = has_prior_lines
-            && match entry.kind {
-                EntryKind::User | EntryKind::Thinking => true,
-                EntryKind::Assistant => !matches!(previous, Some(EntryKind::Assistant)),
-                EntryKind::ToolCall { .. } | EntryKind::Notice { .. } | EntryKind::Meter => false,
-            };
-        let fp = entry_fingerprint(entry, spaced);
-        visible_entries.push((idx, spaced, fp));
-        has_prior_lines = true;
-        previous = Some(&entry.kind);
-    }
+    let visible_units: Vec<(Unit, bool, u64)> = display_units(state, !header_rows.is_empty())
+        .into_iter()
+        .map(|(unit, spaced)| {
+            let fp = unit_fingerprint(state, &unit, spaced);
+            (unit, spaced, fp)
+        })
+        .collect();
 
     WRAP_CACHE.with(|cell| {
         let mut cache = cell.borrow_mut();
         if cache.width != width
             || cache.show_thinking != state.status.show_thinking
+            || cache.show_steps != state.show_steps
             || cache.palette != Some(*p)
         {
             cache.width = width;
             cache.show_thinking = state.status.show_thinking;
+            cache.show_steps = state.show_steps;
             cache.palette = Some(*p);
             cache.entries.clear();
         }
-        cache.entries.truncate(visible_entries.len());
+        cache.entries.truncate(visible_units.len());
         let mut total = header_rows.len();
-        for (pos, &(entry_idx, spaced, fp)) in visible_entries.iter().enumerate() {
+        for (pos, (unit, spaced, fp)) in visible_units.iter().enumerate() {
+            let (spaced, fp) = (*spaced, *fp);
             let hit = cache.entries.get(pos).is_some_and(|c| c.fingerprint == fp);
             if !hit {
-                let rows = render_single_entry_wrapped(&state.entries[entry_idx], spaced, width, p);
+                let rows = render_unit_wrapped(state, unit, spaced, width, p);
                 if pos < cache.entries.len() {
                     cache.entries[pos] = CachedEntryRows {
                         fingerprint: fp,
@@ -546,73 +749,9 @@ pub(crate) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &AppStat
 }
 
 #[cfg(test)]
-mod cache_tests {
-    use super::*;
-    use crate::state::StatusInfo;
+#[path = "transcript_cache_tests.rs"]
+mod cache_tests;
 
-    #[test]
-    fn cached_viewport_rows_match_full_wrap_and_speed_up_redraws() {
-        let status = StatusInfo {
-            model: "test-model".into(),
-            provider: "mock".into(),
-            mode: "smart".into(),
-            gate_mode: "ask".into(),
-            take_id: "tk_01".into(),
-            context_used: None,
-            context_window: None,
-            total_input_tokens: 0,
-            total_output_tokens: 0,
-            running: true,
-            show_thinking: false,
-            spinner_tick: 0,
-            project: None,
-            booth: None,
-            network: None,
-            unplugged: false,
-        };
-        let mut state = AppState::new(status, Vec::new());
-        for i in 0..120 {
-            state.entries.push(TranscriptEntry {
-                kind: EntryKind::User,
-                text: format!(
-                    "Question {i}: check performance of wrapping long lines in transcript"
-                ),
-            });
-            state.entries.push(TranscriptEntry {
-                kind: EntryKind::Assistant,
-                text: format!(
-                    "Answer {i}: **bold** and `inline_code` with unicode café — line wrapping across columns for cache verification."
-                ),
-            });
-        }
-        let palette = Palette::from_theme(&state.theme);
-        let width = 64u16;
-        let height = 24u16;
-
-        let t0 = std::time::Instant::now();
-        let full = wrap_lines(transcript_lines(&state, &palette), width);
-        let full_us = t0.elapsed().as_micros();
-
-        let (first_window, total, max_scroll, scroll) =
-            visible_transcript_rows(&state, &palette, width, height);
-        assert_eq!(total, full.len());
-        assert_eq!(first_window, full[scroll..scroll + usize::from(height)]);
-
-        // Streaming append to last entry should hit cache on all 239 prior entries.
-        if let Some(last) = state.entries.last_mut() {
-            last.text.push_str(" more streamed text.");
-        }
-        let t1 = std::time::Instant::now();
-        let (second_window, total2, _, scroll2) =
-            visible_transcript_rows(&state, &palette, width, height);
-        let cached_us = t1.elapsed().as_micros();
-        let full2 = wrap_lines(transcript_lines(&state, &palette), width);
-        assert_eq!(total2, full2.len());
-        assert_eq!(second_window, full2[scroll2..scroll2 + usize::from(height)]);
-        assert!(max_scroll > 0);
-        eprintln!(
-            "TUI transcript wrap cache (240 entries): uncached={full_us}us cached_stream_delta={cached_us}us speedup={:.2}x",
-            full_us as f64 / cached_us.max(1) as f64
-        );
-    }
-}
+#[cfg(test)]
+#[path = "transcript_steps_tests.rs"]
+mod steps_tests;

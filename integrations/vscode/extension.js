@@ -71,7 +71,7 @@ async function launch(mode) {
       ? ["dashboard", "--demo"]
       : mode === "dashboard"
         ? ["dashboard"]
-        : ["--gate", "ask", "--booth", "required"];
+        : ["--gate", "workspace", "--booth", "required"];
   if (mode !== "demo") {
     if (pair) {
       args.push("--pair", pair);

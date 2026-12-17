@@ -1,6 +1,8 @@
-//! The safe default: someone who has not chosen is asked before changes and commands, and
-//! commands run in the booth. A run that cannot ask never waits for an answer, never acts as
-//! `free`, and ends with a coded error that names the flag to pass.
+//! The default: someone who has not chosen works inside the project without being asked, and
+//! commands run in the booth. A destructive or outward-facing command still needs a question. A
+//! run that
+//! cannot ask never waits for an answer, never acts as `free`, and ends with a coded error
+//! that names the flag to pass.
 
 use std::fs;
 use std::io::Write;
@@ -11,6 +13,11 @@ use std::process::{Command, Output, Stdio};
 const WRITE_THEN_RUN: &str = r#"{"format":"recode-mock@v1","steps":[
   {"tool_calls":[{"name":"write_file","input":{"path":"marker","content":"changed"}}]},
   {"tool_calls":[{"name":"execute_command","input":{"command":"printf hi > hi.txt"}}]},
+  {"text":"Finished."}]}"#;
+
+/// A destructive command (it would delete `keep`), then a reply.
+const DESTRUCTIVE: &str = r#"{"format":"recode-mock@v1","steps":[
+  {"tool_calls":[{"name":"execute_command","input":{"command":"rm -rf keep"}}]},
   {"text":"Finished."}]}"#;
 
 /// One command, then a reply.
@@ -30,6 +37,8 @@ impl Fixture {
         let root = temp.path().canonicalize().unwrap();
         let project = root.join("project");
         fs::create_dir(&project).unwrap();
+        fs::create_dir(project.join("keep")).unwrap();
+        fs::write(project.join("keep/file"), "kept").unwrap();
         fs::write(root.join("script.json"), script).unwrap();
         Self {
             _temp: temp,
@@ -90,6 +99,10 @@ impl Fixture {
     fn changed(&self, name: &str) -> bool {
         self.project.join(name).exists()
     }
+
+    fn deleted_keep(&self) -> bool {
+        !self.project.join("keep/file").exists()
+    }
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -99,45 +112,60 @@ fn text(bytes: &[u8]) -> String {
 fn assert_names_the_gate_flags(text: &str) {
     assert!(text.contains("approval_unavailable"), "{text}");
     assert!(text.contains("--gate free"), "{text}");
-    assert!(text.contains("--gate workspace"), "{text}");
+    assert!(text.contains("--full-auto"), "{text}");
 }
 
 #[test]
-fn a_one_shot_run_with_no_choice_refuses_changes_and_ends_with_a_coded_error() {
+fn a_one_shot_run_with_no_choice_works_inside_the_project() {
     let fx = Fixture::new(WRITE_THEN_RUN);
     let output = fx.run(&["-x", "Write the file"]);
     let stderr = text(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        fx.changed("marker"),
+        "the write inside the project must happen"
+    );
+    // The command ran in the sandbox, or the sandbox could not start here and the command was
+    // refused with the flag that runs it without the sandbox; it never ran unconfined.
+    let refused = stderr.contains("--booth off") && !fx.changed("hi.txt");
+    assert!(fx.changed("hi.txt") || refused, "{stderr}");
+    assert!(!stderr.contains("unconfined"), "{stderr}");
+    // Nothing was chosen, so no permission line is printed, and nothing needed approval.
+    assert!(!stderr.contains("permission mode:"), "{stderr}");
+    assert!(!stderr.contains("approval_unavailable"), "{stderr}");
+}
+
+#[test]
+fn a_one_shot_run_with_no_choice_refuses_a_destructive_command_with_a_coded_error() {
+    let fx = Fixture::new(DESTRUCTIVE);
+    let output = fx.run(&["-x", "Clean up"]);
+    let stderr = text(&output.stderr);
     assert!(!output.status.success(), "{stderr}");
-    assert!(!fx.changed("marker"), "the write must not happen");
-    assert!(!fx.changed("hi.txt"), "the command must not run");
+    assert!(!fx.deleted_keep(), "the destructive command must not run");
     // The model was told and the turn finished; nothing waited for an answer.
     assert!(text(&output.stdout).contains("Finished."), "{stderr}");
-    assert!(
-        stderr.contains("permission mode: ask (default); command booth: required (default)"),
-        "{stderr}"
-    );
-    assert!(stderr.contains("this run cannot ask"), "{stderr}");
+    assert!(!stderr.contains("permission mode:"), "{stderr}");
+    assert!(stderr.contains("permission mode is workspace"), "{stderr}");
     assert_names_the_gate_flags(&stderr);
-    assert!(stderr.contains("2 actions needed approval"), "{stderr}");
+    assert!(stderr.contains("1 action needed approval"), "{stderr}");
 }
 
 #[test]
 fn piped_prompts_with_no_choice_cannot_ask_either() {
-    let fx = Fixture::new(WRITE_THEN_RUN);
+    let fx = Fixture::new(DESTRUCTIVE);
     let output = fx.run_with_stdin(&[], Some(b"Write the file\n"));
     let stderr = text(&output.stderr);
     assert!(!output.status.success(), "{stderr}");
-    assert!(!fx.changed("marker"));
-    assert!(!fx.changed("hi.txt"));
+    assert!(!fx.deleted_keep());
     assert_names_the_gate_flags(&stderr);
 }
 
 #[test]
 fn json_output_with_no_choice_reports_the_refusal_as_a_failure() {
-    let fx = Fixture::new(WRITE_THEN_RUN);
+    let fx = Fixture::new(DESTRUCTIVE);
     let output = fx.run(&["--output-format", "json", "-x", "Write the file"]);
     assert!(!output.status.success(), "{}", text(&output.stderr));
-    assert!(!fx.changed("marker"));
+    assert!(!fx.deleted_keep());
     let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(payload["ok"], false, "{payload}");
     assert_eq!(payload["code"], "approval_unavailable", "{payload}");
@@ -147,10 +175,10 @@ fn json_output_with_no_choice_reports_the_refusal_as_a_failure() {
 
 #[test]
 fn stream_json_with_no_choice_ends_with_a_failed_result_line() {
-    let fx = Fixture::new(WRITE_THEN_RUN);
+    let fx = Fixture::new(DESTRUCTIVE);
     let output = fx.run(&["--stream-json", "-x", "Write the file"]);
     assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
-    assert!(!fx.changed("marker"));
+    assert!(!fx.deleted_keep());
     let stdout = text(&output.stdout);
     let result: serde_json::Value = stdout
         .lines()
@@ -162,7 +190,7 @@ fn stream_json_with_no_choice_ends_with_a_failed_result_line() {
     assert_names_the_gate_flags(result["error"].as_str().unwrap());
     assert_eq!(
         result["permission_denials"].as_array().map(Vec::len),
-        Some(2),
+        Some(1),
         "{result}"
     );
 }
@@ -207,8 +235,9 @@ fn the_users_own_settings_file_is_honoured() {
     assert!(fx.changed("marker"));
     assert!(fx.changed("hi.txt"));
     assert!(
-        stderr
-            .contains("permission mode: free (your settings); command booth: off (your settings)"),
+        stderr.contains(
+            "permission mode: free (your settings); command sandbox: off (your settings)"
+        ),
         "{stderr}"
     );
     // A flag still wins over the file.
@@ -221,40 +250,34 @@ fn the_users_own_settings_file_is_honoured() {
 
 #[test]
 fn a_cloned_projects_settings_cannot_turn_the_default_off() {
-    let fx = Fixture::new(WRITE_THEN_RUN);
+    let fx = Fixture::new(DESTRUCTIVE);
     fx.project_settings(r#"{ "gate": { "mode": "free" }, "booth": { "mode": "off" } }"#);
     let output = fx.run(&["-x", "Write the file"]);
     let stderr = text(&output.stderr);
     assert!(!output.status.success(), "{stderr}");
-    assert!(!fx.changed("marker"));
-    assert!(!fx.changed("hi.txt"));
+    assert!(!fx.deleted_keep());
     assert!(stderr.contains("gate.mode, booth.mode"), "{stderr}");
-    assert!(
-        stderr.contains("permission mode: ask (default)"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("permission mode is workspace"), "{stderr}");
+    assert!(!stderr.contains("booth is off"), "{stderr}");
 }
 
 #[test]
-fn a_swarm_with_no_chosen_mode_stops_before_any_model_request() {
-    // No steps: any model request would fail the run with a different error.
+fn a_swarm_with_no_chosen_mode_is_not_stopped_for_want_of_a_mode() {
+    // No steps: the run fails at its first model request, not before it for want of a mode.
     let fx = Fixture::new(r#"{"format":"recode-mock@v1","steps":[]}"#);
     let output = fx.run(&["--swarm", "-x", "Change the file"]);
     let stderr = text(&output.stderr);
-    assert!(!output.status.success(), "{stderr}");
-    assert!(stderr.contains("approval_unavailable"), "{stderr}");
-    assert!(stderr.contains("--gate workspace"), "{stderr}");
-    assert!(stderr.contains("Nothing was sent to a model"), "{stderr}");
+    assert!(!stderr.contains("approval_unavailable"), "{stderr}");
+    assert!(!stderr.contains("Nothing was sent to a model"), "{stderr}");
 }
 
 #[test]
-fn worktree_tasks_with_no_chosen_mode_stop_before_any_model_request() {
+fn worktree_tasks_with_no_chosen_mode_are_not_stopped_for_want_of_a_mode() {
     let fx = Fixture::new(r#"{"format":"recode-mock@v1","steps":[]}"#);
     let output = fx.run(&["--worktree-task", "Change the file"]);
     let stderr = text(&output.stderr);
-    assert!(!output.status.success(), "{stderr}");
-    assert!(stderr.contains("approval_unavailable"), "{stderr}");
-    assert!(stderr.contains("--gate free"), "{stderr}");
+    assert!(!stderr.contains("approval_unavailable"), "{stderr}");
+    assert!(!stderr.contains("Nothing was sent to a model"), "{stderr}");
 }
 
 #[test]
@@ -263,7 +286,7 @@ fn commands_under_the_default_booth_never_run_unconfined() {
     let output = fx.run(&["--gate", "free", "-x", "Run it"]);
     let stderr = text(&output.stderr);
     assert!(
-        stderr.contains("permission mode: free (flag); command booth: required (default)"),
+        stderr.contains("permission mode: free (flag); command sandbox: required (default)"),
         "{stderr}"
     );
     assert!(!stderr.contains("unconfined"), "{stderr}");

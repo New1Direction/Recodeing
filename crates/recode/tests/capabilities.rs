@@ -26,7 +26,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert_eq!(report["dashboard"]["loopback_only"], true);
     assert_eq!(report["dashboard"]["single_session"], true);
     assert_eq!(report["dashboard"]["private_link_required"], true);
-    assert_eq!(report["dashboard"]["gate"], "ask");
+    assert_eq!(report["dashboard"]["gate"], "workspace");
     assert_eq!(report["dashboard"]["command_sandbox"], "required");
     assert_eq!(report["dashboard"]["event_format"], "recode-dashboard@v2");
     assert_eq!(

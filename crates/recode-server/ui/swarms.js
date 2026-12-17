@@ -2088,7 +2088,7 @@
         mergeWrap.appendChild(checkInput);
         body.appendChild(mergeWrap);
       }
-      const pre = el("pre", "sw-diff-pre", s.inspectDiff?.diff || "Loading diff…");
+      const pre = el("pre", "sw-diff-pre", (globalThis.RecodeChangeReview?.orderUnifiedDiff(s.inspectDiff?.diff) ?? s.inspectDiff?.diff) || "Loading diff…");
       body.appendChild(pre);
     }
 

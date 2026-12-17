@@ -183,7 +183,7 @@ fn booth_network_allow_permits_a_dns_lookup() {
     assert!(stdout(&output).contains(ANSWERED), "{}", stdout(&output));
     assert_eq!(resolver.queries(), 1);
     assert!(
-        stderr(&output).contains("command booth: required (flag), network allow (flag)"),
+        stderr(&output).contains("command sandbox: required (flag), network allow (flag)"),
         "{}",
         stderr(&output)
     );

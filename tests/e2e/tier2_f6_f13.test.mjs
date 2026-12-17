@@ -518,7 +518,7 @@ describe('F6: Parallel ReadOnly Tool Execution Boundaries', () => {
 
   // Runs under the real default gate (ask): this test is about the questions. Since Dec 1 a write
   // to an existing file needs a read_file of it first, so the model reads both files first.
-  test('F6.4: default ask gate approval prompts for multiple tools in one turn do not collide', async (t) => {
+  test('F6.4: ask gate approval prompts for multiple tools in one turn do not collide', async (t) => {
     const { recodeBin, sandbox, addCleanup } = await createAnthropicSandbox(t, 'f6-t2-4', [
       readStep('tc_ask', ['a.txt', 'b.txt']),
       {
@@ -535,7 +535,7 @@ describe('F6: Parallel ReadOnly Tool Execution Boundaries', () => {
 
     const client = spawnLineClient(
       recodeBin,
-      ['--no-save', '--stream-json', '--live-input', '--provider', 'anthropic'],
+      ['--no-save', '--stream-json', '--live-input', '--gate', 'ask', '--provider', 'anthropic'],
       { cwd: sandbox.projectDir, env: sandbox.env, realDefaults: true },
     );
     addCleanup(() => client.close());
@@ -565,7 +565,7 @@ describe('F6: Parallel ReadOnly Tool Execution Boundaries', () => {
     assert.equal(result.data.subtype, 'success');
     await client.waitForExit(10_000);
     assert.equal(client.parseErrors.length, 0);
-    assert.match(client.stderr(), /permission mode: ask \(default\)/);
+    assert.match(client.stderr(), /permission mode: ask \(flag\)/);
     assert.equal(sandbox.readFile('a.txt'), 'A_NEW\n');
     assert.equal(sandbox.readFile('b.txt'), 'B_NEW\n');
   });

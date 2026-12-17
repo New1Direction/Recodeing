@@ -59,6 +59,7 @@ const ui = Object.fromEntries(
     "prompt",
     "delivery",
     "send",
+    "send-later",
     "cut",
     "finish",
     "question",
@@ -559,6 +560,7 @@ const ui = Object.fromEntries(
     "changes-commit-msg",
     "changes-commit-btn",
     "changes-push-btn",
+    "changes-tidy-btn",
     "inspector-close-btn",
     "queued-row",
     "context-label",
@@ -672,17 +674,17 @@ const appShell = document.querySelector(".app-shell");
 
 const ORCHESTRATORS = {
   rush: {
-    label: "Rush",
+    label: "Quick",
     desc: "Fast, lightweight loop for quick edits and direct questions.",
     roles: [{ name: "Primary Agent", desc: "Low-latency edits & answers" }],
   },
   smart: {
-    label: "Smart",
+    label: "Standard",
     desc: "Balanced daily coding loop with tool verification.",
     roles: [{ name: "Primary Agent", desc: "Verified edits & tool loop" }],
   },
   deep: {
-    label: "Deep",
+    label: "Thorough",
     desc: "Autonomous multi-step research, parallel helpers, and check passes.",
     roles: [
       { name: "Investigator & Scouts", desc: "Deep codebase research" },
@@ -692,14 +694,14 @@ const ORCHESTRATORS = {
   },
   auto: {
     label: "Auto",
-    desc: "Routes each prompt automatically between Rush, Smart, Deep, and Plan.",
+    desc: "Picks Quick, Standard, Thorough or Plan for each message.",
     roles: [
-      { name: "Smart Router", desc: "Selects optimal mode per task" },
+      { name: "Mode picker", desc: "Chooses a mode per message" },
       { name: "Adaptive Agents", desc: "Scouts, builders & checks" },
     ],
   },
   fast: {
-    label: "Rush",
+    label: "Quick",
     desc: "Fast, lightweight loop for quick edits and direct questions.",
     roles: [{ name: "Primary Agent", desc: "Answers & runs gated tools directly" }],
   },
@@ -712,7 +714,7 @@ const ORCHESTRATORS = {
     ],
   },
   team: {
-    label: "Deep",
+    label: "Thorough",
     desc: "Parallel specialist helpers propose isolated diffs for your review.",
     roles: [
       { name: "Investigator & Scouts", desc: "Parallel codebase research" },
@@ -757,6 +759,8 @@ const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const receiptTracker = new globalThis.WorkReceipt();
 let firstSent = false;
 let active = false;
+/** Whether the key that sent the message already chose steer or queue. */
+let deliveryChosenByKey = false;
 let standaloneBrowserOs = false;
 let finishing = false;
 let ended = false;
@@ -775,6 +779,8 @@ let lastAutoRoute = null;
 let workspacesState = null;
 let changesState = null;
 let selectedDiffPath = null;
+// Until the person picks a file, the Changes view follows the top file in review order.
+let diffPathPicked = false;
 let onboardingDismissed = false;
 let autoMainChatCheckedOnce = false;
 let latestMainTakeId = null;
@@ -1416,7 +1422,11 @@ function offlineWords(ended, hadConnection) {
 function controls() {
   const locked = !connected || !ready || finishing || ended;
   ui.send.disabled = locked;
-  ui.send.title = active ? "Queue next (Enter)" : "Send (Enter)";
+  ui.send.title = active ? "Steer (Enter) · queue for after (⌘Enter)" : "Send (Enter)";
+  if (ui["send-later"]) {
+    ui["send-later"].hidden = !active;
+    ui["send-later"].disabled = locked;
+  }
   ui.cut.disabled = !connected || !firstSent || !active || ended;
   ui.finish.disabled = !connected || !firstSent || finishing || ended;
   ui.delivery.disabled = locked;
@@ -1915,7 +1925,8 @@ function renderMarkdown(rawText) {
         codeLines.push(lines[i]);
         i++;
       }
-      if (i < lines.length) i++;
+      const fenceClosed = i < lines.length;
+      if (fenceClosed) i++;
       const pre = document.createElement("pre");
       pre.className = "md-code";
       if (lang) pre.dataset.lang = lang.slice(0, 32);
@@ -1947,7 +1958,8 @@ function renderMarkdown(rawText) {
         }
       });
       block.append(copy, pre);
-      frag.append(block);
+      // ```chart, ```diagram (```mermaid) and ```timeline draw as pictures once the fence closes.
+      frag.append((fenceClosed && globalThis.RecodeChatVisuals?.wrap(block, lang, code.textContent)) || block);
       continue;
     }
 
@@ -2437,16 +2449,44 @@ function mergeAvailableModels(existing, incoming) {
   return merged;
 }
 
+// Group headings say who pays for a model: a plan, or an API key.
 const PROVIDER_NAMES = {
-  anthropic: "Claude",
+  anthropic: "Claude API key",
   "claude-agent": "Claude plan",
   chatgpt: "ChatGPT plan",
-  openai: "OpenAI API", deepseek: "DeepSeek",
+  openai: "OpenAI API key",
+  deepseek: "DeepSeek API key",
   openrouter: "OpenRouter",
-  gemini: "Gemini",
+  gemini: "Gemini API key",
   "gemini-agent": "Gemini plan",
   local: "Local server",
 };
+
+/** The model we would pick ourselves; marked in the picker. */
+const RECOMMENDED_MODEL = /(^|\/)claude-opus-5-5$|^opus$/;
+
+const WORD_SPELLINGS = { gpt: "GPT", glm: "GLM", deepseek: "DeepSeek", qwen: "Qwen" };
+
+/** A model ID as people say it: `claude-opus-5-5` → `Claude Opus 5.5`. */
+function friendlyModelName(id) {
+  const raw = String(id || "");
+  if (raw === "opus") return "Claude Opus";
+  if (!/^[a-z0-9.\-]+$/i.test(raw)) return raw;
+  const words = [];
+  for (const part of raw.split("-")) {
+    const previous = words[words.length - 1];
+    if (/^\d+$/.test(part) && previous !== undefined && /^\d+(\.\d+)?$/.test(previous)) {
+      words[words.length - 1] = `${previous}.${part}`;
+    } else if (/^\d/.test(part) && previous === "GPT") {
+      words[words.length - 1] = `GPT-${part}`;
+    } else if (WORD_SPELLINGS[part.toLowerCase()]) {
+      words.push(WORD_SPELLINGS[part.toLowerCase()]);
+    } else {
+      words.push(part.charAt(0).toUpperCase() + part.slice(1));
+    }
+  }
+  return words.join(" ");
+}
 
 function optionsSupportFrontierPair(options) {
   const list = Array.isArray(options) ? options : [];
@@ -2472,20 +2512,6 @@ function syncModelSwitcher(provider, model, options) {
   }
   availableModels = options;
   ui["model-select"].replaceChildren();
-  if (optionsSupportFrontierPair(options)) {
-    const pairGroup = document.createElement("optgroup");
-    pairGroup.label = "SOTA Orchestration";
-    for (const [val, label] of [
-      ["pair::opus-neon", "Opus 5.5 + Gemini 4 Neon"],
-      ["pair::neon-opus", "Gemini 4 Neon + Opus 5.5"],
-    ]) {
-      const opt = document.createElement("option");
-      opt.value = val;
-      opt.textContent = label;
-      pairGroup.append(opt);
-    }
-    ui["model-select"].append(pairGroup);
-  }
   let matchedIndex = 0;
   const groups = new Map();
   options.forEach((opt, idx) => {
@@ -2494,8 +2520,11 @@ function syncModelSwitcher(provider, model, options) {
     const groupName = PROVIDER_NAMES[opt.provider] || opt.provider;
     const hasOwnLabel =
       opt.label && opt.label !== opt.model && opt.label !== `${opt.provider} / ${opt.model}`;
-    el.textContent = safe(hasOwnLabel ? opt.label.replace(` (${groupName})`, "") : opt.model);
-    if (hasOwnLabel) el.dataset.note = safe(opt.model);
+    const name = hasOwnLabel
+      ? opt.label.replace(` (${groupName})`, "")
+      : friendlyModelName(opt.model);
+    el.textContent = safe(RECOMMENDED_MODEL.test(opt.model) ? `${name} · Recommended` : name);
+    el.dataset.note = safe(opt.model);
     if (opt.provider === provider && opt.model === model) matchedIndex = idx;
     if (!groups.has(opt.provider)) {
       const group = document.createElement("optgroup");
@@ -2505,6 +2534,21 @@ function syncModelSwitcher(provider, model, options) {
     }
     groups.get(opt.provider).append(el);
   });
+  // Two models working together come last: one model is the usual choice.
+  if (optionsSupportFrontierPair(options)) {
+    const pairGroup = document.createElement("optgroup");
+    pairGroup.label = "Two models together";
+    for (const [val, label] of [
+      ["pair::opus-neon", "Claude Opus 5.5 leads, Gemini 4 Neon helps"],
+      ["pair::neon-opus", "Gemini 4 Neon leads, Claude Opus 5.5 helps"],
+    ]) {
+      const opt = document.createElement("option");
+      opt.value = val;
+      opt.textContent = label;
+      pairGroup.append(opt);
+    }
+    ui["model-select"].append(pairGroup);
+  }
   // Grouping reorders the options, so select by value, not by position.
   if (activeFrontierPair && optionsSupportFrontierPair(options)) {
     ui["model-select"].value = `pair::${activeFrontierPair}`;
@@ -3078,10 +3122,13 @@ function showQuestion(event) {
   ui["question-title"].textContent = safe(q.title);
   ui["question-detail"].hidden = !q.detail;
   ui["question-detail"].textContent = safe(q.detail || "");
+  const shownChange = showQuestionDetail(kind, q.detail);
   ui["question-hint"].textContent =
-    kind === "permission"
-      ? "Read the complete proposed call before deciding. Approval applies once."
-      : "Choose an option or dismiss the question.";
+    kind !== "permission"
+      ? "Choose an option or dismiss the question."
+      : shownChange
+        ? "Above is exactly what would change. Approval applies once."
+        : "Read the complete proposed call before deciding. Approval applies once.";
   ui["question-options"].replaceChildren();
   q.options.forEach((option) => {
     const button = document.createElement("button");
@@ -3103,6 +3150,40 @@ function showQuestion(event) {
     kind === "permission" ? "Approval needed" : "Answer needed",
     "Waiting for your decision",
   );
+}
+
+// Draws a question's detail: commands and calls in exact code boxes, never as raw markdown.
+// For a permission request that edits files, also shows the lines it would remove and add,
+// and folds the exact call under "Full request". Returns whether it showed a change preview.
+function showQuestionDetail(kind, detail) {
+  for (const old of ui.question.querySelectorAll(".review-rendered, .proposed-changes, .proposed-full")) {
+    old.remove();
+  }
+  const review = globalThis.RecodeChangeReview;
+  if (!review || typeof detail !== "string" || !detail) return false;
+  const call = kind === "permission" ? review.parseProposedCall(detail) : null;
+  const changes = call ? review.proposedChanges(call) : null;
+  const preview = changes ? review.renderProposedChanges(document, changes) : null;
+  // The exact call is folded away when the card already shows it: as a change preview, or as
+  // the command the gate printed above it.
+  const shownAbove = preview || (call && ["execute_command", "vm_exec"].includes(call.tool));
+  const marker = shownAbove ? detail.lastIndexOf("Exact proposed tool call:\n") : -1;
+  const summary = marker >= 0 ? detail.slice(0, marker).trim() : detail;
+  ui["question-detail"].hidden = true;
+  const nodes = [];
+  if (summary) nodes.push(review.renderReviewDetail(document, safe(summary)));
+  if (preview) nodes.push(preview);
+  if (marker >= 0) {
+    const full = document.createElement("details");
+    full.className = "proposed-full";
+    full.open = Boolean(preview && changes.truncated);
+    const label = document.createElement("summary");
+    label.textContent = "Full request";
+    full.append(label, review.renderReviewDetail(document, safe(detail.slice(marker))));
+    nodes.push(full);
+  }
+  ui["question-detail"].after(...nodes);
+  return Boolean(preview);
 }
 
 function textBlocks(content) {
@@ -3214,6 +3295,15 @@ function renderStoredOrLiveMessage(event) {
           content || "No text result reported.",
           diff,
         );
+        // A page the agent published shows in the chat as a card (chat-visuals.js).
+        const openGallery = () => switchView("pressings");
+        const card = !block.is_error && globalThis.RecodeChatVisuals?.pressingCard(event.tool, content, { openGallery });
+        if (card) {
+          settleActivity();
+          ui.timeline.insertBefore(card, typingIndicatorEl());
+          if (++entries > MAX_TIMELINE_ENTRIES) trimOldestEntry();
+          scrollIfFollowing(timelineFollowing);
+        }
       }
     }
   } else if (
@@ -3653,6 +3743,8 @@ ui.composer.addEventListener("submit", async (event) => {
     }
     const text = ui.prompt.value;
     if (!text.trim() && pendingAttachments.length === 0) return;
+    // The send button, like Enter, steers a running turn.
+    if (!deliveryChosenByKey && active && ui.delivery) ui.delivery.value = "punch_in";
     const parsed = text.trim() ? window.RecodeCommands?.parseInput(text) : null;
     if (parsed && parsed.kind === "command") {
       ui.prompt.value = "";
@@ -3663,6 +3755,7 @@ ui.composer.addEventListener("submit", async (event) => {
     await submitPromptText(text);
     syncPromptRows();
   } finally {
+    deliveryChosenByKey = false;
     if (ui.delivery) ui.delivery.value = "line_up";
   }
 });
@@ -3945,15 +4038,32 @@ ui.prompt.addEventListener("keydown", (event) => {
       return;
     }
     event.preventDefault();
-    const steerChord =
+    // While the agent works, Enter steers it at its next step; a modifier queues the message
+    // for after the turn instead.
+    const modifier = event.metaKey || event.ctrlKey || event.altKey;
+    const steer =
       (heldSteerKeys.has("ArrowUp") && heldSteerKeys.has("ArrowLeft")) ||
-      (active && (event.metaKey || event.ctrlKey || event.altKey));
+      (active && !modifier);
     if (ui.delivery) {
-      ui.delivery.value = steerChord ? "punch_in" : "line_up";
+      ui.delivery.value = steer ? "punch_in" : "line_up";
+      deliveryChosenByKey = true;
     }
     heldSteerKeys.clear();
     ui.composer.requestSubmit();
   }
+});
+// "Later" queues the message for after the current task: the same as ⌘/Ctrl+Enter, for
+// phones and anyone without a keyboard shortcut.
+ui["send-later"]?.addEventListener("click", () => {
+  if (!ui.prompt.value.trim() && pendingAttachments.length === 0) {
+    ui.prompt.focus();
+    return;
+  }
+  if (ui.delivery) {
+    ui.delivery.value = "line_up";
+    deliveryChosenByKey = true;
+  }
+  ui.composer.requestSubmit();
 });
 ui["view-activity"].addEventListener("click", () => {
   ui.timeline.scrollIntoView({ block: "nearest" });
@@ -6401,214 +6511,7 @@ async function toggleDoguMcp() {
   }
 }
 
-function renderChangesUi(data) {
-  if (!data) return;
-  changesState = data;
-  const files = Array.isArray(data.files) ? data.files : [];
-  const badge = ui["changes-count-badge"];
-  if (badge) {
-    badge.hidden = files.length === 0;
-    badge.textContent = String(files.length);
-  }
-  const totalAdded = files.reduce((acc, f) => acc + Number(f?.added || 0), 0);
-  const totalRemoved = files.reduce((acc, f) => acc + Number(f?.removed || 0), 0);
-  if (ui["chat-changes-bar"]) {
-    ui["chat-changes-bar"].hidden = files.length === 0;
-  }
-  if (ui["chat-changes-count"]) {
-    ui["chat-changes-count"].textContent =
-      files.length === 1 ? "1 file changed" : `${files.length} files changed`;
-  }
-  if (ui["chat-changes-add"]) {
-    ui["chat-changes-add"].textContent = `+${totalAdded}`;
-  }
-  if (ui["chat-changes-del"]) {
-    ui["chat-changes-del"].textContent = `-${totalRemoved}`;
-  }
-  if (typeof renderFilesTree === "function" && workspaceFilesList.length > 0) {
-    renderFilesTree();
-  }
-  if (ui["changes-branch-pill"]) {
-    ui["changes-branch-pill"].textContent = safe(data.branch || (standaloneBrowserOs ? "browser-opfs" : "HEAD"));
-  }
-  if (ui["changes-push-btn"]) {
-    ui["changes-push-btn"].hidden = Boolean(standaloneBrowserOs);
-  }
-  if (ui["changes-commit-btn"]) {
-    ui["changes-commit-btn"].disabled = !data.is_git_repo || files.length === 0;
-  }
-
-  const cpSel = ui["checkpoint-select"];
-  if (cpSel) {
-    cpSel.replaceChildren();
-    const cps = Array.isArray(data.checkpoints) ? data.checkpoints : [];
-    if (cps.length === 0) {
-      const opt = document.createElement("option");
-      opt.value = "";
-      opt.textContent = "No checkpoints saved yet";
-      cpSel.append(opt);
-    } else {
-      for (const cp of cps) {
-        const opt = document.createElement("option");
-        opt.value = cp.id;
-        opt.textContent = safe(`${cp.label} (${cp.changed_count} files)`);
-        cpSel.append(opt);
-      }
-    }
-    if (ui["checkpoint-rewind-btn"]) {
-      ui["checkpoint-rewind-btn"].disabled = cps.length === 0;
-    }
-  }
-
-  const list = ui["changes-file-list"];
-  const preview = ui["changes-diff-preview"];
-  if (!list) return;
-  list.replaceChildren();
-
-  if (!data.is_git_repo) {
-    const li = document.createElement("li");
-    li.className = "saved-takes-empty";
-    li.textContent = "Not a Git repository — open a Git project to review diffs and checkpoints.";
-    list.append(li);
-    if (preview) {
-      preview.classList.add("is-empty");
-      preview.textContent = "Git checkpoints and file diff inspection require a `.git` repository.";
-    }
-    return;
-  }
-
-  if (files.length === 0) {
-    const li = document.createElement("li");
-    li.className = "saved-takes-empty";
-    li.textContent = "Working tree clean — no uncommitted changes.";
-    list.append(li);
-    if (preview) {
-      preview.classList.add("is-empty");
-      preview.textContent = "No uncommitted diffs right now.";
-    }
-    return;
-  }
-
-  if (!files.some((f) => f.path === selectedDiffPath)) {
-    selectedDiffPath = files[0].path;
-  }
-
-  for (const file of files) {
-    const li = document.createElement("li");
-    li.className =
-      file.path === selectedDiffPath ? "changes-file-row selected" : "changes-file-row";
-
-    const selBtn = document.createElement("button");
-    selBtn.type = "button";
-    selBtn.className = "changes-file-btn";
-    selBtn.textContent = safe(`${file.status || "M"} ${file.path} (+${file.added}/-${file.removed})`);
-    selBtn.title = safe(file.path);
-    selBtn.addEventListener("click", () => {
-      selectedDiffPath = file.path;
-      renderChangesUi(changesState);
-    });
-
-    const revBtn = document.createElement("button");
-    revBtn.type = "button";
-    revBtn.className = "button quiet tiny";
-    revBtn.textContent = file.untracked ? "Delete" : "Revert";
-    revBtn.addEventListener("click", () => {
-      pendingAction = revertChangedFile(file.path, Boolean(file.untracked));
-    });
-
-    li.append(selBtn, revBtn);
-    list.append(li);
-  }
-
-  const activeFile = files.find((f) => f.path === selectedDiffPath) || files[0];
-  if (preview && activeFile) {
-    preview.classList.remove("is-empty");
-    const hunks = Array.isArray(activeFile.hunks) ? activeFile.hunks : [];
-    if (hunks.length > 0 && !activeFile.untracked) {
-      preview.classList.add("has-hunks");
-      preview.replaceChildren();
-      for (const h of hunks) {
-        const card = document.createElement("div");
-        card.className = "diff-hunk";
-
-        const head = document.createElement("div");
-        head.className = "diff-hunk-head";
-        const hdrSpan = document.createElement("span");
-        hdrSpan.className = "diff-hunk-hdr-text";
-        hdrSpan.textContent = safe(`${h.header || "@@"} (+${Number(h.added || 0)}/-${Number(h.removed || 0)})`);
-
-        const hRevBtn = document.createElement("button");
-        hRevBtn.type = "button";
-        hRevBtn.className = "button quiet btn-xs";
-        hRevBtn.textContent = "Revert hunk";
-        hRevBtn.addEventListener("click", () => {
-          pendingAction = revertChangedHunk(activeFile.path, Number(h.index ?? 0));
-        });
-        head.append(hdrSpan, hRevBtn);
-
-        const body = document.createElement("div");
-        body.className = "diff-hunk-body";
-        let approxLine = 1;
-        const mHdr = /\+(\d+)/.exec(String(h.header || ""));
-        if (mHdr) approxLine = Math.max(1, Number(mHdr[1]) || 1);
-        for (const ln of Array.isArray(h.lines) ? h.lines : []) {
-          const s = safe(ln);
-          const curLine = approxLine;
-          if (!s.startsWith("-")) approxLine += 1;
-
-          const rowEl = document.createElement("div");
-          rowEl.className = "diff-line-row";
-
-          const gutterBtn = document.createElement("button");
-          gutterBtn.type = "button";
-          const lineComments = getDiffCommentsForLine(activeFile.path, curLine);
-          gutterBtn.className = lineComments.length > 0
-            ? "diff-comment-gutter-btn has-comments"
-            : "diff-comment-gutter-btn";
-          gutterBtn.textContent = "+";
-          gutterBtn.title = `Comment on ${activeFile.path}:${curLine}`;
-
-          const lineEl = document.createElement("span");
-          lineEl.className = s.startsWith("+")
-            ? "diff-line diff-line-add"
-            : s.startsWith("-")
-              ? "diff-line diff-line-del"
-              : "diff-line diff-line-ctx";
-          lineEl.textContent = s;
-
-          rowEl.append(gutterBtn, lineEl);
-          body.append(rowEl);
-
-          for (const c of lineComments) {
-            const chip = document.createElement("div");
-            chip.className = "diff-inline-comment";
-            const txt = document.createElement("span");
-            txt.textContent = `L${c.line}: ${safe(c.note)}`;
-            const rm = document.createElement("button");
-            rm.type = "button";
-            rm.className = "button quiet tiny";
-            rm.textContent = "×";
-            rm.addEventListener("click", () => {
-              removeDiffComment(c.id);
-              renderChangesUi(changesState);
-            });
-            chip.append(txt, rm);
-            body.append(chip);
-          }
-
-          gutterBtn.addEventListener("click", () => {
-            openInlineDiffCommentEditor(body, rowEl, activeFile.path, curLine, s);
-          });
-        }
-        card.append(head, body);
-        preview.append(card);
-      }
-    } else {
-      preview.classList.remove("has-hunks");
-      preview.textContent = safe(activeFile.diff || "(binary or empty diff)");
-    }
-  }
-}
+// renderChangesUi, which draws the Changes panel and the chat's changes bar, is in changes-panel.js.
 
 async function loadChanges(showErrors = false) {
   try {
@@ -6755,6 +6658,24 @@ async function pushChangesUi() {
 
 ui["changes-commit-btn"]?.addEventListener("click", () => {
   pendingAction = commitChangesUi();
+});
+// Asks the agent to split the uncommitted changes into a few clean commits. It runs as a
+// normal task in the chat, under the same permission mode; it never pushes.
+const TIDY_COMMITS_PROMPT = [
+  "Tidy my uncommitted changes into a few clean commits.",
+  "Group related changes into one commit each, in an order that builds up logically.",
+  "When one file mixes unrelated changes, stage only part of it (for example `git apply --cached` with a partial patch).",
+  "Write short, clear messages in this project's style (look at `git log` first).",
+  "Only commit what is already changed: do not edit any file, push, or rewrite existing commits.",
+  "When you are done, show the new commits with `git log --oneline` and say if anything was left uncommitted.",
+].join(" ");
+ui["changes-tidy-btn"]?.addEventListener("click", () => {
+  if (active) {
+    setBanner(ui["changes-feedback"], "The agent is working. Tidy the commits when it finishes.", "error");
+    return;
+  }
+  if (typeof closeChangesModal === "function") closeChangesModal();
+  pendingAction = submitPromptText(TIDY_COMMITS_PROMPT);
 });
 ui["changes-commit-msg"]?.addEventListener("keydown", (ev) => {
   if (ev.key === "Enter") {
@@ -7333,7 +7254,7 @@ async function runMemorySearch() {
       ui["memory-feedback"],
       matches.length > 0
         ? `Found ${matches.length} exact pointer match${matches.length === 1 ? "" : "es"}.`
-        : "No matches in projected memory yet. Click Trace Vault -> Sync Memory Index to index older takes.",
+        : "No matches in projected memory yet. Open Saved sessions and choose Sync Memory Index to search older conversations.",
       "ok",
     );
     if (!list) return;
@@ -7542,7 +7463,7 @@ async function saveTraceVaultConfig(overridePatch = null) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setBanner(ui["vault-feedback"], safe(data.error || "Could not save Trace Vault settings."), "error");
+      setBanner(ui["vault-feedback"], safe(data.error || "Could not save the saved-sessions settings."), "error");
       return null;
     }
     renderTraceVault(data);
@@ -7557,7 +7478,7 @@ async function saveTraceVaultConfig(overridePatch = null) {
     );
     return data;
   } catch {
-    setBanner(ui["vault-feedback"], "Could not save Trace Vault settings.", "error");
+    setBanner(ui["vault-feedback"], "Could not save the saved-sessions settings.", "error");
     return null;
   }
 }
@@ -7866,8 +7787,8 @@ async function executeSlashCommand(parsed) {
         if (res) {
           entry(
             "status",
-            "Trace Vault",
-            arg === "on" ? "Auto-Save Enabled" : "Auto-Save Paused",
+            "Saved sessions",
+            arg === "on" ? "Auto-save on" : "Auto-save paused",
             safe(res.vault_dir || ""),
           );
         }
@@ -7911,13 +7832,15 @@ async function executeSlashCommand(parsed) {
       return;
     }
     case "mode": {
-      const target = args.toLowerCase();
+      // Plain names map onto the stored mode ids, which stay as they were.
+      const MODE_WORDS = { quick: "rush", standard: "smart", thorough: "deep" };
+      const target = MODE_WORDS[args.toLowerCase()] || args.toLowerCase();
       if (!ORCHESTRATORS[target]) {
         entry(
           "warning",
           "Unknown mode",
           args || "(missing)",
-          "Use /mode rush, /mode smart, /mode deep, /mode plan, or /mode auto.",
+          "Use /mode quick, /mode standard, /mode thorough, /mode plan, or /mode auto.",
         );
         return;
       }
@@ -13100,7 +13023,7 @@ function maybeAppendPlanApproveBar() {
     execPartner.className = "button secondary btn-xs";
     execPartner.textContent = `Execute on ${partnerInfo.partnerModel}`;
     execPartner.title = partnerInfo.leadModel
-      ? `Execute on ${partnerInfo.partnerModel} with ${partnerInfo.leadModel} auditing diffs via Second Ear`
+      ? `Execute on ${partnerInfo.partnerModel} with ${partnerInfo.leadModel} reviewing the changes`
       : `Execute on ${partnerInfo.partnerModel}`;
     execPartner.addEventListener("click", async () => {
       bar.remove();
@@ -13152,11 +13075,11 @@ function maybeAppendPlanApproveBar() {
   const execDeep = document.createElement("button");
   execDeep.type = "button";
   execDeep.className = "button secondary btn-xs";
-  execDeep.textContent = "Execute Deep";
+  execDeep.textContent = "Execute thoroughly";
   execDeep.addEventListener("click", async () => {
     bar.remove();
     await switchOrchestrator("deep", "high");
-    await submitPromptText("Approved. Execute the plan thoroughly in Deep mode and verify checks.");
+    await submitPromptText("Approved. Execute the plan thoroughly and verify with checks.");
   });
 
   const revise = document.createElement("button");

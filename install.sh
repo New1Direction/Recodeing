@@ -180,16 +180,10 @@ check_install_dir() {
 
 next_steps() {
   say ""
-  say "Next:"
-  say "  recode setup             connect a model"
-  say "  recode                   start, in your project folder"
-  case "$t" in
-    *-apple-darwin) say "  recode desktop --demo    look around first, with no model" ;;
-    *) say "  recode dashboard --demo  look around first, with no model" ;;
-  esac
   if [ "$has_app" = 1 ]; then
-    say "Or open Recodeing from your Applications folder. It opens the demo until you give it a"
-    say "project and a model: https://github.com/$REPO/blob/main/docs/DASHBOARD.md#the-mac-app"
+    say "Done. Run \`recode\` in a project folder, or open Recodeing from your Applications folder."
+  else
+    say "Done. Run \`recode\` in a project folder."
   fi
 }
 

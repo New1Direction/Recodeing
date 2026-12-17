@@ -11,7 +11,7 @@
 use super::permissions::{self, Permissions, UserChoice};
 use super::{
     BoothArg, GateArg, ProviderArg, booth_git, build_gate_settings, make_provider_with_settings,
-    press, project_notices, resolve_model, run_setup,
+    press, project_notices, resolve_model, run_setup, saved_default,
 };
 use anyhow::Result;
 use clap::Args;
@@ -35,9 +35,9 @@ const DEFAULT_PARALLEL_TOOLS: usize = 8;
 
 #[derive(Args, Clone, Debug)]
 pub(super) struct AcpArgs {
-    /// AI provider, selected explicitly.
-    #[arg(long, value_enum, default_value = "anthropic")]
-    provider: ProviderArg,
+    /// AI provider. Without it, the default chosen in `recode setup`.
+    #[arg(long, value_enum)]
+    provider: Option<ProviderArg>,
     /// Model ID. Can also be set with RECODE_MODEL.
     #[arg(long, env = "RECODE_MODEL")]
     model: Option<String>,
@@ -69,7 +69,7 @@ pub(super) struct AcpArgs {
 
 pub(super) async fn run(args: AcpArgs) -> Result<()> {
     if args.setup {
-        return run_setup(false).await;
+        return run_setup(false, false).await;
     }
     let factory = Arc::new(Factory { args });
     recode_acp::serve_stdio(factory, env!("CARGO_PKG_VERSION"))
@@ -114,8 +114,16 @@ fn model_for(
     args: &AcpArgs,
     settings: &Settings,
 ) -> Result<(Arc<dyn recode_core::Provider>, String)> {
-    let provider = make_provider_with_settings(args.provider, args.mock.as_deref(), settings)?;
-    let model = resolve_model(args.model.clone(), args.provider, args.mock.is_some())?;
+    let (chosen, model) = match args.provider {
+        Some(provider) => (provider, args.model.clone()),
+        None if args.mock.is_some() => (ProviderArg::Anthropic, args.model.clone()),
+        None => match saved_default() {
+            (Some(provider), saved_model) => (provider, args.model.clone().or(saved_model)),
+            (None, _) => (ProviderArg::Anthropic, args.model.clone()),
+        },
+    };
+    let provider = make_provider_with_settings(chosen, args.mock.as_deref(), settings)?;
+    let model = resolve_model(model, chosen, args.mock.is_some())?;
     Ok((provider, model))
 }
 

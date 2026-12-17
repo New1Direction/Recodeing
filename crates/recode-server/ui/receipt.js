@@ -123,8 +123,13 @@ class WorkReceipt {
               .map((entry) => entry && entry.path)
               .filter((p) => typeof p === "string"),
           );
-        if (event.name === "patch_files" && Array.isArray(input.edits))
-          paths = input.edits.map((entry) => entry && entry.path);
+        // A dry run only previews; it writes nothing.
+        if (
+          ["patch", "patch_files"].includes(event.name) &&
+          Array.isArray(input.edits) &&
+          input.dry_run !== true
+        )
+          paths = paths.concat(input.edits.map((entry) => entry && entry.path));
         if (event.name === "move_file") {
           paths = [input.from, input.to].filter((p) => typeof p === "string");
         }
@@ -171,8 +176,15 @@ class WorkReceipt {
         } else if (item.status === "blocked" && !block.is_error) {
           item.status = "unknown";
           current.incomplete = true;
-        } else if (item.status !== "blocked")
+        } else if (item.status !== "blocked") {
           item.status = block.is_error ? "reported_error" : "reported_success";
+          // A patch that files were not read for comes back as a preview and writes nothing.
+          if (
+            ["patch", "patch_files"].includes(item.name) &&
+            resultText(block.content).startsWith("No file contents were written.")
+          )
+            item.paths = [];
+        }
       }
     }
     if (event.type === "system" && event.subtype === "turn_failed") {
@@ -265,6 +277,15 @@ class WorkReceipt {
       rlGrade,
     };
   }
+}
+
+function resultText(content) {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter((part) => part && part.type === "text" && typeof part.text === "string")
+    .map((part) => part.text)
+    .join("");
 }
 
 if (typeof module !== "undefined" && module.exports)

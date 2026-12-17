@@ -288,6 +288,11 @@ export async function spawnPty(
         : Buffer.from(String(textOrBuffer), 'utf8');
       sendBridgeCmd({ cmd: 'write', data_b64: buf.toString('base64') });
     },
+    /** Types `text`, then presses Enter in a separate write, as a person would. */
+    submit(text) {
+      this.write(text);
+      this.sendKeys('Enter');
+    },
     sendKeys(name) {
       const seq = KEY_SEQUENCES[name];
       if (seq === undefined) {

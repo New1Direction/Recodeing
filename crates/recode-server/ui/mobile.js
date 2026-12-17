@@ -123,7 +123,7 @@
 
     if (isRemoteHttps()) {
       const sub = document.getElementById("brand-subtitle");
-      if (sub) sub.textContent = "Cloud Box";
+      if (sub) sub.textContent = "Cloud";
     }
 
     // Backdrop for tapping outside drawer to dismiss
@@ -363,8 +363,8 @@
     if (!workspace) return;
 
     const card = el("section", "mobile-cloud-connect");
-    card.setAttribute("aria-label", "Connect to Cloud Box");
-    const heading = el("h3", null, "Connect to your Cloud Box");
+    card.setAttribute("aria-label", "Connect to your cloud dashboard");
+    const heading = el("h3", null, "Connect to your cloud dashboard");
     const sub = el(
       "p",
       null,

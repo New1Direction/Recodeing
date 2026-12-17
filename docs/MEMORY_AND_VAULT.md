@@ -1,4 +1,4 @@
-# Memory, receipts and the Trace Vault
+# Memory, receipts and saved sessions
 
 Recodeing keeps every conversation (a take) in its database, `recode.db`, and the database refuses
 to change or delete a message once it is written. From that history it builds three things:
@@ -6,7 +6,7 @@ to change or delete a message once it is written. From that history it builds th
 - **Memory:** a Markdown copy of each take that the model can search, so details survive
   compaction without an LLM summary.
 - **Receipts:** an `rl_grade` that says whether a check such as `cargo test` ran and passed.
-- **The Trace Vault:** `.zip` bundles of your takes, scrubbed, for use as training data.
+- **Saved sessions** (called the Trace Vault before): `.zip` bundles of your takes, scrubbed, for use as training data.
 
 ## History
 
@@ -52,7 +52,7 @@ The model reads memory with two tools:
   10 by default and at most 20, up to 32 KiB.
 
 `--memory-dir DIR` or `RECODE_MEMORY_DIR` moves the memory folder; the dashboard and the ACP server
-read only the variable. To write memory for older takes, click **Trace Vault → Sync Memory Index**
+read only the variable. To write memory for older takes, click **Saved sessions → Sync Memory Index**
 in the dashboard (or `POST /api/memory/backfill`): it covers your 500 most recent takes, pinned
 first, except shelved, on-hold and overdub takes.
 
@@ -107,9 +107,9 @@ A check command is one whose text contains, ignoring case, `cargo test`, `cargo 
 `jest`, `go test`, `make test`, `node --check`, `tsc`, `ruff`, `eslint`, `mypy` or `pyright`. The
 grade is worked out when it is needed (writing memory, exporting, listing takes), not stored.
 
-## Trace Vault
+## Saved sessions
 
-Open **Trace Vault** in the dashboard's left rail (or type `/vault`) to export your takes:
+Open **Saved sessions** in the dashboard's left rail (or type `/vault`) to export your takes:
 
 - **Export .zip Now** exports the takes that changed since the last export, or every take with
   **New traces only** unticked. **Export All Traces** exports every take.

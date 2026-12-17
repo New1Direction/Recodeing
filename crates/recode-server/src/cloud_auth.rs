@@ -20,6 +20,9 @@ pub struct CloudBindOptions {
     pub token_file: Option<PathBuf>,
     /// Force `recode-bots` controller on even when `RECODE_BOTS` is unset.
     pub force_bots: bool,
+    /// Keep settings, Bots and Walk Away data under this folder, as `RECODE_HOME` does, instead
+    /// of the person's own folders. `None` reads the environment.
+    pub recode_home: Option<PathBuf>,
 }
 
 impl CloudBindOptions {
@@ -47,6 +50,7 @@ impl CloudBindOptions {
             allowed_origins,
             token_file,
             force_bots: false,
+            recode_home: None,
         }
     }
 }

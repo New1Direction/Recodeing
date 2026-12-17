@@ -122,8 +122,8 @@ test("installs recode, puts its folder on PATH in the shell's profile once, and 
   assert.equal(count(bashrc, `export PATH="${bin}:$PATH"`), 1, bashrc);
   assert.match(first.out, new RegExp(`Added ${bin} to your PATH in ${home}/\\.bashrc`));
   assert.match(first.out, /Open a new terminal/);
-  assert.match(first.out, /recode setup +connect a model/);
-  assert.match(first.out, /recode dashboard --demo/);
+  assert.match(first.out, /Done\. Run `recode` in a project folder\.\n?$/);
+  assert.doesNotMatch(first.out, /recode setup|--demo/);
   assert.doesNotMatch(first.out, /Applications/);
 });
 
@@ -206,10 +206,8 @@ test("on a Mac it also installs the app into ~/Applications, replacing an older 
   assert.ok(!fs.existsSync(path.join(app, "Contents", "stale-file")));
   assert.ok(fs.statSync(path.join(app, "Contents", "MacOS", "Recodeing")).mode & 0o100);
   assert.match(r.out, new RegExp(`Installed the Recodeing app to ${app}`));
-  assert.match(r.out, /recode desktop --demo/);
-  assert.match(r.out, /Applications folder/);
-  assert.match(r.out, /opens the demo until you give it a\s+project and a model/);
-  assert.match(r.out, /docs\/DASHBOARD\.md#the-mac-app/);
+  assert.match(r.out, /Done\. Run `recode` in a project folder, or open Recodeing from your Applications folder\./);
+  assert.doesNotMatch(r.out, /--demo/);
   assert.ok(fs.existsSync(path.join(home, ".local", "bin", "recode")));
 });
 

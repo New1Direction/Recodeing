@@ -25,6 +25,7 @@ node --test crates/recode-server/tests/wallpaper.test.cjs
 node --test crates/recode-server/tests/presets.test.cjs
 node --test crates/recode-server/tests/chat-activity.test.cjs
 node --test crates/recode-server/tests/chat-images.test.cjs
+node --test crates/recode-server/tests/chat-visuals.test.cjs
 node --test crates/recode-server/tests/chat-look.test.cjs
 node --test crates/recode-server/tests/pick-and-snow.test.cjs
 node --test crates/recode-server/tests/climb.test.cjs
@@ -35,6 +36,7 @@ node --test crates/recode-server/tests/pressings-view.test.cjs
 node --test crates/recode-server/tests/swarms.test.cjs
 node --test crates/recode-server/tests/walkaway.test.cjs
 node --test crates/recode-server/tests/toolbox-review.test.cjs
+node --test crates/recode-server/tests/bots-no-project.test.cjs
 node --test tests/install.test.cjs
 node --test tests/version.test.cjs
 node --test tests/macos-signing.test.cjs

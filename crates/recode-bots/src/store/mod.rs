@@ -7,6 +7,7 @@ pub mod bots;
 pub mod boxes;
 pub mod events;
 pub mod inbox;
+pub mod links;
 pub mod memory;
 pub mod notifications;
 pub mod ops;

@@ -242,8 +242,16 @@ pub fn merge_into(worktree: &Path, branch: &str, message: &str) -> Result<Vec<St
 
 /// Push `branch` to `origin` from `worktree`.
 pub fn push(worktree: &Path, branch: &str) -> Result<()> {
-    if !valid_branch(branch) {
-        return Err(BotsError::Git(format!("unsafe branch name `{branch}`")));
+    push_to(worktree, branch, branch)
+}
+
+/// Push local `branch` to `remote_branch` on `origin`. A plain push, never forced: when the
+/// remote branch has commits the local one lacks, git refuses and nothing is overwritten.
+pub fn push_to(worktree: &Path, branch: &str, remote_branch: &str) -> Result<()> {
+    for name in [branch, remote_branch] {
+        if !valid_branch(name) {
+            return Err(BotsError::Git(format!("unsafe branch name `{name}`")));
+        }
     }
     git(
         worktree,
@@ -251,7 +259,7 @@ pub fn push(worktree: &Path, branch: &str) -> Result<()> {
             "push",
             "--quiet",
             "origin",
-            &format!("{branch}:refs/heads/{branch}"),
+            &format!("{branch}:refs/heads/{remote_branch}"),
         ],
     )?;
     Ok(())

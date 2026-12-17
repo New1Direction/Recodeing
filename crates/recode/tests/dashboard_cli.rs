@@ -155,6 +155,10 @@ async fn dashboard_authenticates_one_client_and_can_deny_an_edit() {
     let project = tempfile::tempdir().unwrap();
     std::fs::write(project.path().join("a.txt"), "first and third\n").unwrap();
     std::fs::write(project.path().join("b.txt"), "second\n").unwrap();
+    // The person's own settings choose to be asked; without them the dashboard would not ask.
+    let config = project.path().join("state/config");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("settings.json"), r#"{"gate":{"mode":"ask"}}"#).unwrap();
     let mock = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples/mock-multifile-edit.json")
         .canonicalize()

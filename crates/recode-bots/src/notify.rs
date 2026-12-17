@@ -164,7 +164,7 @@ pub fn send_test_notification(cfg: &NotifyConfig, project_name: &str) -> Result<
         event_kind: "test_ping".into(),
         dedupe_key: "test_ping".into(),
         title: format!("Recodeing ({project_name}) — Phone Alerts Connected"),
-        body: "You will now be pinged here when Rebot finishes a job, opens a Live Portal, or needs your answer.".into(),
+        body: "You will now be pinged here when the assistant finishes a job, opens a preview link, or needs your answer.".into(),
         url: cfg.dashboard_url.clone(),
         state: "pending".into(),
         attempts: 0,

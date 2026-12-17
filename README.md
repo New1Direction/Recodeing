@@ -112,8 +112,15 @@ The Mac app is built with `scripts/build-macos-app.sh`; see [the Mac app](docs/D
 ## Quickstart
 
 ```sh
-recode setup     # save an API key, or find Ollama and LM Studio and the models they have
-recode           # the terminal UI, in your project folder
+recode           # in your project folder
+```
+
+The first run looks for a Claude, ChatGPT or Gemini plan you are already signed in to on this
+computer, connects it, and keeps it as your default: no API key and no flags. With none found, it
+asks one question: which plan to sign in to, or an API key. `recode setup` asks it again whenever
+you want to change.
+
+```sh
 recode open      # the desktop app
 recode --doctor  # check versions, credentials, plans and the sandbox
 ```
@@ -130,7 +137,7 @@ With the Ollama app, set its context length to 32k in its settings instead of ru
 
 Want to look around with no API key first? Run `recode desktop --demo` (or `recode dashboard --demo`), or try the zero-install [Browser OS](https://new1direction.github.io/Recodeing/app/). See [Try it in five minutes](docs/TRY_IT.md).
 
-The Mac app opens the same demo until you pick a project with **File › Open Project…** (`⌘O`), drag a folder onto its Dock icon, or run `recode open --project /path/to/repo` ([how](docs/DASHBOARD.md#the-mac-app)).
+The Mac app does the same on its first launch: it connects a plan you are signed in to and asks for a project folder. With no plan found, it opens the demo until you pick a project with **File › Open Project…** (`⌘O`), drag a folder onto its Dock icon, or run `recode open --project /path/to/repo` ([how](docs/DASHBOARD.md#the-mac-app)).
 
 <details>
 <summary><strong>Power-user CLI recipes</strong></summary>
@@ -427,7 +434,7 @@ You can also browse the [hosted Fumadocs site](https://new1direction.github.io/R
 
 ## Safety and limits
 
-- **Permissions matter.** The command line starts in `ask` mode with commands in the sandbox: it asks before changes and commands, and a one-shot run that cannot ask refuses them and ends with an error naming the flag to pass. Pass `--gate workspace` to work inside the project without asking, `--gate free --booth off` to act without questions or the sandbox, as before v0.9.0, or `--full-auto` for sandboxed autonomy. `gate.mode` and `booth.mode` in your own settings file set your default. The dashboard starts at `Guarded · Ask`.
+- **Permissions matter.** The command line starts in `workspace` mode with commands in the sandbox and no network: it edits files and runs commands inside the project without asking, and asks before writing outside the project or running destructive or outward-facing commands; a one-shot run that cannot ask refuses those and ends with an error naming the flag to pass. Pass `--gate ask` to be asked before every change and command, `--gate free --booth off` to act without questions or the sandbox, as before v0.9.0, or `--full-auto` for sandboxed autonomy. `gate.mode` and `booth.mode` in your own settings file set your default. The dashboard starts at `Guarded · Ask`.
 - **What the sandbox covers.** The booth limits writes and network. The project and temp folders stay writable, plus any folders you list in `booth.writable`. Commands have no network unless you pass `--booth-network loopback` (macOS only) or `allow`; see [the reference](docs/REFERENCE.md). With `--gate dev` and `--full-auto`, the file tools refuse known credential files (`.ssh`, `.aws`, `.env*` and others), and on macOS the booth also keeps the credential stores in your home folder unreadable to commands ([which ones](docs/SAFETY.md#permissions-are-separate-from-isolation)). Commands can still read a project's `.env` and key files, and on Linux any file you can. MCP servers are not confined.
 - **Redaction is a second line, not a guarantee.** Known API keys, tokens, emails, IPs, and home paths are scrubbed before anything is stored, searched, written to memory, or exported. A secret in a format it doesn't know can get through.
 - **Checks don't replace review.** Receipts and `--verify-before-done` run real syntax, build, and test checks. Read the diff or inspect worker branches before you merge or ship.

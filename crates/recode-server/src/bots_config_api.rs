@@ -221,10 +221,45 @@ enum NewTrigger {
         #[serde(default)]
         cooldown_ms: i64,
     },
+    /// Follow up on the bot's own open pull requests (failing checks, review comments).
+    GithubPrFollowup {
+        #[serde(default = "default_poll")]
+        poll_every_ms: i64,
+        #[serde(default)]
+        cooldown_ms: i64,
+    },
+    /// Linear issues assigned to someone (an email address or `me`) or carrying a label.
+    LinearIssues {
+        secret_env: String,
+        #[serde(default)]
+        assignee: Option<String>,
+        #[serde(default)]
+        label: Option<String>,
+        #[serde(default)]
+        comment_on_pr: bool,
+        #[serde(default = "default_poll")]
+        poll_every_ms: i64,
+        #[serde(default)]
+        cooldown_ms: i64,
+    },
+    /// Slack messages in one channel that mention the bot's Slack app.
+    SlackMentions {
+        secret_env: String,
+        channel: String,
+        #[serde(default = "default_chat_poll")]
+        poll_every_ms: i64,
+        #[serde(default)]
+        cooldown_ms: i64,
+    },
 }
 
 fn default_poll() -> i64 {
     5 * 60 * 1000
+}
+
+/// People wait on a chat reply, so Slack is read every minute (the shortest check allowed).
+fn default_chat_poll() -> i64 {
+    60 * 1000
 }
 
 pub(crate) async fn add_trigger(
@@ -248,6 +283,37 @@ pub(crate) async fn add_trigger(
                 events,
                 cooldown_ms,
             } => triggers::create_webhook(conn, &id, &secret_env, &events, cooldown_ms),
+            NewTrigger::GithubPrFollowup {
+                poll_every_ms,
+                cooldown_ms,
+            } => triggers::create_pr_followup(conn, &id, poll_every_ms, cooldown_ms),
+            NewTrigger::LinearIssues {
+                secret_env,
+                assignee,
+                label,
+                comment_on_pr,
+                poll_every_ms,
+                cooldown_ms,
+            } => triggers::create_linear(
+                conn,
+                &id,
+                &triggers::NewLinear {
+                    secret_env: &secret_env,
+                    assignee: assignee.as_deref(),
+                    label: label.as_deref(),
+                    comment_on_pr,
+                    poll_every_ms,
+                    cooldown_ms,
+                },
+            ),
+            NewTrigger::SlackMentions {
+                secret_env,
+                channel,
+                poll_every_ms,
+                cooldown_ms,
+            } => {
+                triggers::create_slack(conn, &id, &secret_env, &channel, poll_every_ms, cooldown_ms)
+            }
         }
     })
     .await

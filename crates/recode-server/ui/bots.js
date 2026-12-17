@@ -281,28 +281,6 @@
   }
 
   /** Chat's send arrow. */
-  function sendArrow() {
-    const ns = "http://www.w3.org/2000/svg";
-    const svg = document.createElementNS(ns, "svg");
-    for (const [name, value] of Object.entries({
-      width: "15",
-      height: "15",
-      viewBox: "0 0 20 20",
-      fill: "none",
-      stroke: "currentColor",
-      "stroke-width": "2.1",
-      "stroke-linecap": "round",
-      "stroke-linejoin": "round",
-      "aria-hidden": "true",
-    })) {
-      svg.setAttribute(name, value);
-    }
-    const path = document.createElementNS(ns, "path");
-    path.setAttribute("d", "M10 15.5V4.5M5.2 9.3L10 4.5l4.8 4.8");
-    svg.append(path);
-    return svg;
-  }
-
   // The same composer as Chat: a rounded box with the text on top and a round send button.
   function buildComposer() {
     const form = make("form", "bots-composer composer");
@@ -315,7 +293,10 @@
     send.type = "submit";
     send.setAttribute("aria-label", "Send");
     send.title = "Send (Enter)";
-    send.append(sendArrow());
+    // The Chat send button's arrow, so both composers look the same.
+    const arrow = document.querySelector("#send svg")?.cloneNode(true);
+    if (arrow) send.append(arrow);
+    else send.textContent = "Send";
     const hint = make("span", "bots-compose-hint");
     const bottom = make("div", "compose-bottom");
     const actions = make("div", "compose-actions");
@@ -383,7 +364,14 @@
       // A failed status poll keeps the last known state; the next poll tries again.
       return;
     }
-    if (s.nav) s.nav.hidden = !s.status.enabled;
+    // With no project (the demo) the button stays, greyed out, so Bots can be found; it is hidden
+    // only when someone turned bots off.
+    const noProject = !s.status.enabled && s.status.reason === "no_project";
+    if (s.nav) {
+      s.nav.hidden = !s.status.enabled && !noProject;
+      s.nav.classList.toggle("is-unavailable", noProject);
+      if (noProject) s.nav.title = "Bots: open a project to use them";
+    }
     if (!s.status.enabled) return;
     const count = Number(s.status.needs_you) || 0;
     if (s.badge) {
@@ -825,7 +813,17 @@
     if (!s.status) await refreshStatus();
     if (!s.status?.enabled) {
       const off = make("div", "bots-empty");
-      off.append(make("h3", null, "Bots are off"), make("div", null, s.status?.message || "Start a live session without RECODE_BOTS=0 to use them."));
+      if (s.status?.reason === "no_project") {
+        off.append(make("h3", null, "Bots need a project"), make("div", null, s.status.message));
+        const macApp = window.webkit?.messageHandlers?.recodeWindow;
+        if (macApp) {
+          off.append(button("Open a project…", "primary", () => macApp.postMessage({ action: "chooseProject" })));
+        } else {
+          off.append(make("code", null, "recode dashboard --project /path/to/project"));
+        }
+      } else {
+        off.append(make("h3", null, "Bots are off"), make("div", null, s.status?.message || "Start a live session without RECODE_BOTS=0 to use them."));
+      }
       s.panel.replaceChildren(off);
       s.built = false;
       return;

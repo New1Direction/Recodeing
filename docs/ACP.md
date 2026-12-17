@@ -18,8 +18,8 @@ recode setup --check
 ```
 
 If no model is set up, the editor shows a "Set up a model" step. Choosing it runs
-`recode acp --setup`, which asks for an API key and saves it to your private key file, the same
-as `recode setup`. Editors that cannot open a terminal show the step as a check instead: run
+`recode acp --setup`, which asks the same sign-in question as `recode setup`: a Claude, ChatGPT or
+Gemini plan already signed in on this computer, or an API key. Editors that cannot open a terminal show the step as a check instead: run
 `recode setup` yourself, then choose it again.
 
 You need the full path of the `recode` program for the editor settings below:
@@ -78,9 +78,9 @@ API keys go in the instance's Environment settings, or in your key file through 
 | `--setup` | | Runs the model setup in a terminal and exits. Editors run this for "Set up a model". |
 
 The defaults are the terminal's: without `--gate` or `--booth`, `gate.mode` and `booth.mode` in
-your own settings file decide, and without those the mode is `ask` and the booth `required`. A
-project's settings file cannot set either. A session can always ask, because each question goes
-to the editor, so the default `ask` never refuses an action the way a run that cannot ask does
+your own settings file decide, and without those the mode is `workspace` and the booth `required`.
+A project's settings file cannot set either. A session can always ask, because each question goes
+to the editor, so the default `workspace` never refuses an action the way a run that cannot ask does
 (`approval_unavailable`). The mode and booth in force, and where each came from, are printed on
 stderr when a session starts.
 
@@ -134,8 +134,8 @@ cannot add hooks, `allow` rules or anything else that waits for trust until you 
 - After a turn ends in an error, or on `max_tokens`, `refusal` or the request limit, the session
   takes no more prompts, as in every Recodeing front end. Start a new thread.
 - Compaction notices and usage meters are not sent to the editor. Notices go to stderr.
-- The "Set up a model" step runs the API key prompt of `recode setup`. Signing in to a ChatGPT
-  plan or a Claude plan is not part of it.
+- The "Set up a model" step runs `recode setup`. A session uses the default it saved; it does
+  not look for plans by itself.
 - `recode capabilities` does not list ACP yet.
 - The SDK (`agent-client-protocol`) is pinned to one version, because its API changes often. Each
   upgrade is deliberate work.

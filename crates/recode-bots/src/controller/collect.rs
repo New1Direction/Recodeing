@@ -100,9 +100,20 @@ impl Controller {
                     },
                 )?;
             }
-            if let Some(actions) = actions {
-                super::apply::apply(tx, &bot, &actions)?;
-            }
+            let created = match actions {
+                Some(actions) => super::apply::apply(tx, &bot, &actions)?,
+                None => Vec::new(),
+            };
+            // A Slack thread or Linear issue read in this wake follows the work it started.
+            let said = (!reply.is_empty()).then_some(reply.as_str());
+            crate::store::links::note_wake(
+                tx,
+                &bot.id,
+                bot.lead_cursor,
+                run.cursor,
+                &created,
+                said,
+            )?;
             bots::set_lead_cursor(tx, &bot.id, run.cursor)
         })
     }
@@ -118,10 +129,20 @@ impl Controller {
                 events::append(tx, &event(&bot.id, None, "lead_retry", &text))?;
                 return Ok(());
             }
-            bots::set_lead_cursor(tx, &bot.id, run.cursor)?;
             let text = format!(
                 "The bot could not respond after {attempts} attempts: {reason}. Send a message to try again."
             );
+            crate::store::links::note_wake(
+                tx,
+                &bot.id,
+                bot.lead_cursor,
+                run.cursor,
+                &[],
+                Some(
+                    "The bot could not respond to this. Someone needs to look at it in Recodeing.",
+                ),
+            )?;
+            bots::set_lead_cursor(tx, &bot.id, run.cursor)?;
             events::append(tx, &event(&bot.id, None, "lead_failed", &text))?;
             let title = "The bot could not respond";
             if !inbox::has_pending(tx, &bot.id, "blocker", title)? {

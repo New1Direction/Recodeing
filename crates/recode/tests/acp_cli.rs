@@ -43,6 +43,13 @@ impl Scratch {
         self.dir.path().join("project").canonicalize().unwrap()
     }
 
+    /// The person's own settings file, under `RECODE_HOME`.
+    fn user_settings(&self, settings: Value) {
+        let dir = self.home().join("recode-home/config");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.json"), settings.to_string()).unwrap();
+    }
+
     /// A `.recode/settings.json` shipped inside the project, as a cloned repository could.
     fn project_settings(&self, settings: Value) {
         let dir = self.project().join(".recode");
@@ -327,14 +334,21 @@ fn edit_script(scratch: &Scratch) -> PathBuf {
     ]))
 }
 
+/// The edit script with `--gate ask`, so the write is asked about.
 async fn run_edit(answer: Answer) -> (Finished<StopReason>, String) {
-    run_edit_in(&Scratch::new(), answer).await
+    run_edit_in(&Scratch::new(), answer, &["--gate", "ask"]).await
 }
 
-/// The edit script in `scratch`, with no `--gate` or `--booth`: the defaults decide.
-async fn run_edit_in(scratch: &Scratch, answer: Answer) -> (Finished<StopReason>, String) {
+/// The edit script in `scratch` with `extra` arguments; with none, the defaults decide.
+async fn run_edit_in(
+    scratch: &Scratch,
+    answer: Answer,
+    extra: &[&str],
+) -> (Finished<StopReason>, String) {
     let script = edit_script(scratch);
-    let child = scratch.spawn(&["--mock", script.to_str().unwrap(), "--no-save"]);
+    let mut args = vec!["--mock", script.to_str().unwrap(), "--no-save"];
+    args.extend_from_slice(extra);
+    let child = scratch.spawn(&args);
     let project = scratch.project();
     let (chunks, _) = mpsc::unbounded_channel();
     let finished = drive(child, answer, chunks, async |connection| {
@@ -603,18 +617,21 @@ async fn client_mcp_servers_are_reported_as_unused_on_stderr() {
 }
 
 #[tokio::test]
-async fn under_default_settings_a_session_asks_the_client_instead_of_refusing() {
-    // No --gate, no --booth and no settings file: the defaults, ask and required, decide. A run
-    // that cannot ask would refuse the write with `approval_unavailable`; an ACP session asks.
-    let (finished, contents) = run_edit(Answer::Allow).await;
+async fn under_default_settings_a_session_writes_inside_the_project_without_asking() {
+    // No --gate, no --booth and no settings file: the defaults, workspace and required, decide.
+    // A write inside the project is not asked about, so a denying client never sees it.
+    let (finished, contents) = run_edit_in(&Scratch::new(), Answer::Deny, &[]).await;
     assert!(
         finished
             .stderr
-            .contains("permission mode: ask (default); command booth: required (default)"),
+            .contains("permission mode: workspace (default); command sandbox: required (default)"),
         "stderr: {}",
         finished.stderr
     );
-    assert_asked_about_the_write(&finished.seen);
+    assert!(
+        finished.seen.permissions.is_empty(),
+        "the write was asked about"
+    );
     assert_eq!(finished.result, StopReason::EndTurn);
     assert_eq!(contents, "after\n");
     assert!(
@@ -637,7 +654,9 @@ async fn an_untrusted_projects_allow_rule_and_hooks_wait_and_the_notice_stays_on
         "hooks": [{"event": "PreToolUse", "command": format!("touch '{}'", marker.display())}],
         "mode": "free"
     }}));
-    let (finished, contents) = run_edit_in(&scratch, Answer::Deny).await;
+    // The person's own settings ask before every change; the project cannot turn that off.
+    scratch.user_settings(json!({"gate": {"mode": "ask"}}));
+    let (finished, contents) = run_edit_in(&scratch, Answer::Deny, &[]).await;
 
     // The project's allow rule did not skip the question, its hook did not run, and its
     // `gate.mode` did not turn asking off.
@@ -649,7 +668,7 @@ async fn an_untrusted_projects_allow_rule_and_hooks_wait_and_the_notice_stays_on
     assert!(stderr.contains("not applied"), "stderr: {stderr}");
     assert!(stderr.contains("gate.mode"), "stderr: {stderr}");
     assert!(
-        stderr.contains("permission mode: ask (default)"),
+        stderr.contains("permission mode: ask (your settings)"),
         "stderr: {stderr}"
     );
     assert!(

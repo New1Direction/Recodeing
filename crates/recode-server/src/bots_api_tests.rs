@@ -19,6 +19,10 @@ struct Api {
 
 impl Api {
     async fn start(enabled: bool) -> Self {
+        Self::start_in("demo", enabled).await
+    }
+
+    async fn start_in(mode: &str, enabled: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let project = dir.path().join("project");
         std::fs::create_dir_all(&project).unwrap();
@@ -28,7 +32,7 @@ impl Api {
             .status()
             .unwrap();
         let mut state =
-            Arc::try_unwrap(test_state("demo", None)).unwrap_or_else(|_| panic!("unique"));
+            Arc::try_unwrap(test_state(mode, None)).unwrap_or_else(|_| panic!("unique"));
         state.config.project = project.clone();
         state.project_dir = std::sync::RwLock::new(project.clone());
         if enabled {
@@ -79,9 +83,20 @@ async fn bots_answer_404_when_the_flag_is_off() {
     let (status, body) = api.get("/api/bots/status").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["enabled"], false);
+    assert_eq!(body["reason"], "no_project");
     let (status, body) = api.get("/api/bots").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["code"], "bots_off");
+    api.server.abort();
+}
+
+#[tokio::test]
+async fn bots_turned_off_in_a_live_session_say_so_and_not_no_project() {
+    let api = Api::start_in("live", false).await;
+    let (status, body) = api.get("/api/bots/status").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["enabled"], false);
+    assert_eq!(body["reason"], "turned_off");
     api.server.abort();
 }
 
@@ -249,6 +264,75 @@ async fn webhook_needs_a_valid_signature_and_dedupes() {
     assert_eq!(ok["delivery"], "accepted");
     let dup: Value = send(good).await.unwrap().json().await.unwrap();
     assert_eq!(dup["delivery"], "duplicate");
+    api.server.abort();
+}
+
+#[tokio::test]
+async fn pull_request_linear_and_slack_triggers_store_names_never_secrets() {
+    let api = Api::start(true).await;
+    let (_, lone) = api
+        .post(
+            "/api/bots",
+            json!({"name": "Lone", "responsibility": "No repository"}),
+        )
+        .await;
+    let lone = lone["id"].as_str().unwrap();
+    let (status, refused) = api
+        .post(
+            &format!("/api/bots/{lone}/triggers"),
+            json!({"kind": "github_pr_followup"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+
+    let (_, bot) = api
+        .post(
+            "/api/bots",
+            json!({"name": "Helper", "responsibility": "Fix what people ask",
+                   "repos": ["acme/app"]}),
+        )
+        .await;
+    let id = bot["id"].as_str().unwrap();
+    let triggers = format!("/api/bots/{id}/triggers");
+    let (status, follow) = api
+        .post(&triggers, json!({"kind": "github_pr_followup"}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{follow}");
+    assert_eq!(follow["config"]["repo"], "acme/app");
+    let (status, linear) = api
+        .post(
+            &triggers,
+            json!({"kind": "linear_issues", "secret_env": "LINEAR_API_KEY",
+                   "assignee": "me", "label": "", "comment_on_pr": true}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{linear}");
+    assert_eq!(linear["config"]["secret_env"], "LINEAR_API_KEY");
+    assert_eq!(linear["config"]["label"], Value::Null);
+    let (status, slack) = api
+        .post(
+            &triggers,
+            json!({"kind": "slack_mentions", "secret_env": "SLACK_BOT_TOKEN",
+                   "channel": "C0123ABCD"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{slack}");
+    assert_eq!(slack["poll_every_ms"], 60_000);
+    for bad in [
+        json!({"kind": "linear_issues", "secret_env": "lin_api_0123456789"}),
+        json!({"kind": "linear_issues", "secret_env": "LINEAR_API_KEY"}),
+        json!({"kind": "slack_mentions", "secret_env": "xoxb-123", "channel": "C0123ABCD"}),
+        json!({"kind": "slack_mentions", "secret_env": "SLACK_BOT_TOKEN", "channel": "#general"}),
+    ] {
+        let (status, body) = api.post(&triggers, bad.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad} -> {body}");
+    }
+    let (status, twice) = api
+        .post(&triggers, json!({"kind": "github_pr_followup"}))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "one per bot: {twice}");
+    let (_, auto) = api.get(&format!("/api/bots/{id}/automation")).await;
+    assert_eq!(auto["triggers"].as_array().unwrap().len(), 3);
     api.server.abort();
 }
 

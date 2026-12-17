@@ -277,13 +277,16 @@ impl Controller {
         let branch = Self::branch_for(bot, task);
         let worktree = self.worktree_dir(&bot.id, &task.id);
         let project = Path::new(&bot.project_path);
-        let provisioned = task
-            .base_commit
-            .clone()
-            .map_or_else(|| git::resolve_base(project, &bot.base_branch), Ok)
-            .and_then(|base| {
-                git::ensure_worktree(project, &worktree, &branch, &base).map(|()| base)
-            });
+        let start = match (task.base_commit.clone(), task.follows()) {
+            (Some(base), _) => Ok(base),
+            // A follow-up starts where its pull request was last pushed, on its own branch, so
+            // a rejected attempt never ends up on the pull request.
+            (None, Some(root)) => super::publish::follow_up_start(&self.conn, &bot.id, root),
+            (None, None) => git::resolve_base(project, &bot.base_branch),
+        };
+        let provisioned = start.and_then(|base| {
+            git::ensure_worktree(project, &worktree, &branch, &base).map(|()| base)
+        });
         let base = match provisioned {
             Ok(base) => base,
             Err(e) => return self.provision_failed(bot, task, attempt, &e.to_string(), now),

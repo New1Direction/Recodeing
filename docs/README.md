@@ -44,7 +44,7 @@
 | Understand sandboxing, permissions, redaction, and update checks | [Safety and boundaries](SAFETY.md) |
 | Track live spend, cache hit rate, and worktrees (`recode top`) | [Monitor & Worktrees](MONITOR.md) |
 | Learn harness output caps and config Git sync | [Harness hygiene & config sync](HARNESS.md) |
-| Use Bitter-Lesson memory, RL receipts, or Trace Vault | [Memory, Receipts & Trace Vault](MEMORY_AND_VAULT.md) |
+| Use Bitter-Lesson memory, RL receipts, or saved sessions | [Memory, receipts and saved sessions](MEMORY_AND_VAULT.md) |
 | Score a project with Uphill, set exact targets, and climb them | [Uphill and Climb](UPHILL.md) |
 | Read benchmark & ablation numbers | [V2 Benchmarks (`RESULTS_V2.md`)](../RESULTS_V2.md) · [V1 Results](../RESULTS.md) |
 
@@ -75,4 +75,4 @@ Then visit `http://127.0.0.1:8000/explorer.html` and stop the server with Ctrl-C
 
 ## Safety defaults and limits
 
-Recodeing defaults to `ask` permission mode and confines shell commands inside the OS sandbox (`--booth required` — Seatbelt on macOS, confinement on Linux). Pass `--gate workspace`, `--gate dev` (unreadable `.ssh`, `.aws`, `.env*`), `--no-push`, or `--full-auto` when appropriate. Snapshots are not operating-system sandboxes, and neither model reviews, redaction rules, nor passing checks guarantee correctness. See [safety and boundaries](SAFETY.md) and the [CLI reference](REFERENCE.md) for the exact boundaries.
+Recodeing defaults to `workspace` permission mode (works inside the project without asking) and confines shell commands inside the OS sandbox (`--booth required` — Seatbelt on macOS, confinement on Linux). Pass `--gate ask`, `--gate dev` (unreadable `.ssh`, `.aws`, `.env*`), `--no-push`, or `--full-auto` when appropriate. Snapshots are not operating-system sandboxes, and neither model reviews, redaction rules, nor passing checks guarantee correctness. See [safety and boundaries](SAFETY.md) and the [CLI reference](REFERENCE.md) for the exact boundaries.
