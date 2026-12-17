@@ -48,6 +48,8 @@ before touching code and `docs/NAMES.md` before naming anything.
   no exceptions across the ABI, `make -C engine test`. Both must also pass with
   `SAN=address,undefined`.
 - Every bug fix gets a test that fails without the fix.
+- A test that fails and then passes on a rerun is a bug, not a pass. Do not merge on a green
+  rerun; find why it failed first, and give that fix a test too.
 - Names: check `docs/NAMES.md`. Tool names the model sees are plain snake_case verbs. Contracts on
   disk or on the wire are versioned `name@vN`.
 - Docs: plain words, short sentences, tables where they help, no hype. Say what was verified and
