@@ -12,6 +12,9 @@ name: Release
 #   release  on a tag only, and the one job that can write: signs build provenance for those
 #            files (Sigstore) and publishes the release with every file at once, so install.sh
 #            never finds a release with files missing.
+#   install-clean  after a release: starts the install-clean workflow, which installs the new
+#            release as a brand-new user. A release published with this run's token starts no
+#            other workflow by itself.
 #
 # The Mac app and command are signed with Developer ID and notarized by Apple only when all six
 # Apple secrets are set. Without them they are signed ad hoc. docs/RELEASING.md has the details.
@@ -349,3 +352,18 @@ jobs:
             --title "Recodeing $GITHUB_REF_NAME" \
             --notes-file "$RUNNER_TEMP/notes.md"
           echo "Published $GITHUB_REF_NAME with $(find dist -maxdepth 1 -type f | wc -l) files"
+
+  # A release published with github.token starts no workflow (GitHub starts none from events made
+  # with that token), so install-clean's own trigger cannot see it. workflow_dispatch is the one
+  # event that token may start, so this job asks for the run by name. It runs no repository code.
+  install-clean:
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # start the install-clean workflow
+    steps:
+      - name: Start install-clean on the new release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run install-clean.yml --repo "$GITHUB_REPOSITORY" --ref main

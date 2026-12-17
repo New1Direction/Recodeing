@@ -10,9 +10,8 @@ on:
     paths: ['install.sh', 'tests/install/**', '.github/workflows/install-clean.yml']
   pull_request:
     paths: ['install.sh', 'tests/install/**', '.github/workflows/install-clean.yml']
-  # A new release changes what "latest" installs.
-  release:
-    types: [published]
+  # A new release changes what "latest" installs. The release workflow starts this run once it has
+  # published: a release published with github.token cannot start it through a `release` trigger.
   workflow_dispatch:
 
 permissions:
