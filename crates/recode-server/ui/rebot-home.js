@@ -125,6 +125,12 @@
     document.getElementById(navId)?.click();
   }
 
+  // Put text in a box the way typing would, so its listeners (send button, counters) update.
+  function putText(box, text) {
+    box.value = text;
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
   // Home's box is the front door: a task starts in the chat. If the agent is already working
   // there, the text waits in the chat box so the person chooses to steer now or send later.
   function startInChat(text) {
@@ -132,14 +138,10 @@
     const prompt = document.getElementById("prompt");
     const composer = document.getElementById("composer");
     if (!prompt || !composer) return;
-    prompt.value = text;
-    prompt.dispatchEvent(new Event("input", { bubbles: true }));
-    const busy = !document.getElementById("send-later")?.hidden;
-    if (busy || document.getElementById("send")?.disabled) {
-      prompt.focus();
-      return;
-    }
-    composer.requestSubmit();
+    putText(prompt, text);
+    const busy = !document.getElementById("send-later")?.hidden || document.getElementById("send")?.disabled;
+    if (busy) prompt.focus();
+    else composer.requestSubmit();
   }
 
   // Background tasks need a spend cap and a model chosen on their own page, so this only
@@ -150,14 +152,13 @@
     if (!text) return;
     const fill = (tries) => {
       const box = document.getElementById("wa-prompt");
-      if (box) {
-        box.value = text;
-        box.dispatchEvent(new Event("input", { bubbles: true }));
-        box.focus();
-        input.value = "";
-      } else if (tries > 0) {
-        setTimeout(() => fill(tries - 1), 100);
+      if (!box) {
+        if (tries > 0) setTimeout(() => fill(tries - 1), 100);
+        return;
       }
+      putText(box, text);
+      box.focus();
+      input.value = "";
     };
     fill(20);
   }
@@ -698,75 +699,8 @@
     }
   }
 
-  // ---- Replace Raw CLI Errors in Chat Timeline with Friendly 1-Click Action Cards ----
-  function classifyRawError(rawText) {
-    const t = String(rawText || "");
-    if (/ANTHROPIC_API_KEY|OPENAI_API_KEY|DEEPSEEK_API_KEY|GEMINI_API_KEY|connect Claude|no API key|--mock|not signed in/i.test(t)) {
-      return {
-        kind: "is-model",
-        title: "Connect an AI model to start",
-        body: "Pick your ChatGPT plan, Claude plan, or add a DeepSeek / API key in Models — takes 5 seconds.",
-        primary: { label: "Connect a Model", action: () => document.getElementById("models-trigger")?.click() },
-        secondary: { label: "Open Home", action: () => setHomeActive(true) },
-      };
-    }
-    if (/permission mode is ask|cannot ask|--gate workspace|needs approval/i.test(t)) {
-      return {
-        kind: "is-perm",
-        title: "Permission needed to make changes",
-        body: "This session is in Ask mode. Switch to Workspace Auto so agents can edit files and run checks cleanly.",
-        primary: { label: "Change Permissions", action: () => document.getElementById("perm-trigger")?.click() },
-      };
-    }
-    if (/The agent stopped:|agent process exited|did not finish safely/i.test(t)) {
-      return {
-        kind: "",
-        title: "Session paused",
-        body: "Start a fresh conversation or check your connected model to continue.",
-        primary: { label: "New Conversation", action: () => document.getElementById("rail-new-chat-btn")?.click() },
-        secondary: { label: "Models", action: () => document.getElementById("models-trigger")?.click() },
-      };
-    }
-    return null;
-  }
-
-  function upgradeTimelineErrorRow(row) {
-    if (!row || row.dataset?.rebotUpgraded === "1" || !row.classList?.contains("entry")) return;
-    const bodyEl = row.querySelector(".entry-body");
-    if (!bodyEl) return;
-    const raw = (bodyEl.textContent || "").trim();
-    const spec = classifyRawError(raw);
-    if (!spec) return;
-    row.dataset.rebotUpgraded = "1";
-    const card = make("div", `rebot-friendly-card${spec.kind ? ` ${spec.kind}` : ""}`);
-    card.append(make("h3", "rebot-friendly-title", spec.title), make("p", "rebot-friendly-body", spec.body));
-    const actions = make("div", "rebot-friendly-actions");
-    if (spec.primary) actions.append(btn(spec.primary.label, "button primary", spec.primary.action));
-    if (spec.secondary) actions.append(btn(spec.secondary.label, "button quiet", spec.secondary.action));
-    card.append(actions);
-    const details = make("details", "rebot-friendly-details");
-    details.append(make("summary", null, "Technical details"), make("pre", null, raw));
-    card.append(details);
-    bodyEl.replaceChildren(card);
-  }
-
-  function setupFriendlyErrors() {
-    const timeline = document.getElementById("timeline");
-    if (!timeline) return;
-    timeline.querySelectorAll(".entry").forEach(upgradeTimelineErrorRow);
-    const obs = new MutationObserver((mutations) => {
-      for (const m of mutations) {
-        for (const node of m.addedNodes) {
-          if (node.nodeType === 1) upgradeTimelineErrorRow(node);
-        }
-      }
-    });
-    obs.observe(timeline, { childList: true });
-  }
-
   function boot() {
     setupToolsFolder();
-    setupFriendlyErrors();
     document.getElementById("nav-home")?.addEventListener("click", () => setHomeActive(true));
     document.querySelectorAll(".rail-nav .rail-item:not(#nav-home)").forEach((item) => {
       item.addEventListener("click", () => { if (homeOpen) setHomeActive(false); });
@@ -796,7 +730,6 @@
         setHomeActive(true);
         void openEnrollMacModal();
       },
-      classifyRawError,
     };
   }
 

@@ -122,10 +122,6 @@ static WASM_BG_ASSET: CachedAsset = ui_asset!("wasm/recode_wasm_bg.wasm");
 static MANIFEST_ASSET: CachedAsset = ui_asset!("manifest.webmanifest");
 static ORB_PNG_ASSET: CachedAsset = ui_asset!("orb.png");
 static SPACE_GROTESK_FONT_ASSET: CachedAsset = ui_asset!("space-grotesk.woff2");
-static RECEIPT_JS_ASSET: CachedAsset = ui_asset!("receipt.js");
-static CHAT_ACTIVITY_JS_ASSET: CachedAsset = ui_asset!("chat-activity.js");
-static CHAT_IMAGES_JS_ASSET: CachedAsset = ui_asset!("chat-images.js");
-static CHANGE_REVIEW_JS_ASSET: CachedAsset = ui_asset!("change-review.js");
 
 struct CachedAsset {
     /// The file's path under `ui/`, which live UI reads from its folder instead of `raw`.
@@ -633,10 +629,6 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/manifest.webmanifest", get(manifest_json))
         .route("/orb.png", get(orb_png))
         .route("/space-grotesk.woff2", get(space_grotesk_font))
-        .route("/receipt.js", get(receipt_js))
-        .route("/chat-activity.js", get(chat_activity_js))
-        .route("/chat-images.js", get(chat_images_js))
-        .route("/change-review.js", get(change_review_js))
         .route("/favicon.ico", get(favicon))
         .route("/session", get(upgrade))
         .route("/api/auth", get(get_auth).post(post_auth))
@@ -1261,38 +1253,6 @@ async fn orb_png(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Respon
 }
 async fn space_grotesk_font(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(&headers, &state, "font/woff2", &SPACE_GROTESK_FONT_ASSET)
-}
-async fn change_review_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset_cached(
-        &headers,
-        &state,
-        "text/javascript; charset=utf-8",
-        &CHANGE_REVIEW_JS_ASSET,
-    )
-}
-async fn receipt_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset_cached(
-        &headers,
-        &state,
-        "text/javascript; charset=utf-8",
-        &RECEIPT_JS_ASSET,
-    )
-}
-async fn chat_activity_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset_cached(
-        &headers,
-        &state,
-        "text/javascript; charset=utf-8",
-        &CHAT_ACTIVITY_JS_ASSET,
-    )
-}
-async fn chat_images_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset_cached(
-        &headers,
-        &state,
-        "text/javascript; charset=utf-8",
-        &CHAT_IMAGES_JS_ASSET,
-    )
 }
 async fn favicon(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !host_matches(&headers, &state) {

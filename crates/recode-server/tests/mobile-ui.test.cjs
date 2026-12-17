@@ -77,7 +77,7 @@ test("index.html wires iOS PWA metadata, mobile.css last, and mobile.js before d
   assert.ok(html.includes('id="home-view"'), "Rebot Home view panel must exist");
 });
 
-test("rebot-home.js parses cleanly, uses zero innerHTML, never says Puck, and upgrades raw CLI errors", () => {
+test("rebot-home.js parses cleanly, uses zero innerHTML and never says Puck", () => {
   const src = fs.readFileSync(path.join(UI_DIR, "rebot-home.js"), "utf8");
   new vm.Script(src, { filename: "rebot-home.js" });
   assert.equal(src.includes("innerHTML"), false);
@@ -86,30 +86,4 @@ test("rebot-home.js parses cleanly, uses zero innerHTML, never says Puck, and up
     const content = fs.readFileSync(path.join(UI_DIR, file), "utf8");
     assert.equal(/\bPuck\b/.test(content), false, `${file} must use Rebot instead of Puck`);
   }
-
-  const sandbox = {
-    location: { protocol: "http:", origin: "http://127.0.0.1:7842", pathname: "/", search: "" },
-    sessionStorage: makeStorage(),
-    localStorage: makeStorage(),
-    document: {
-      readyState: "complete",
-      getElementById: () => null,
-      querySelectorAll: () => [],
-      addEventListener: () => {},
-    },
-    window: { innerWidth: 1280, innerHeight: 800, addEventListener: () => {} },
-    URL,
-  };
-  sandbox.globalThis = sandbox;
-  vm.runInNewContext(src, sandbox, { filename: "rebot-home.js" });
-  const classify = sandbox.RecodeRebotHome.classifyRawError;
-  assert.equal(
-    classify("The agent stopped: set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN, or use --mock").title,
-    "Connect an AI model to start",
-  );
-  assert.equal(
-    classify("permission mode is ask, the default, and this run cannot ask").title,
-    "Permission needed to make changes",
-  );
-  assert.equal(classify("Hello world, tests passed!"), null);
 });

@@ -62,6 +62,20 @@ test("agent-ready.js parses cleanly, uses zero innerHTML, and never mentions Puc
   assert.equal(/\bPuck\b/.test(src), false);
 });
 
+test("raw errors in the chat are matched to a friendly card", () => {
+  const { sandbox } = loadAgentReady();
+  const classify = sandbox.RecodeAgentReady.classifyRawError;
+  assert.equal(
+    classify("The agent stopped: set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN, or use --mock").title,
+    "Connect an AI model to start",
+  );
+  assert.equal(
+    classify("permission mode is ask, the default, and this run cannot ask").title,
+    "Permission needed to make changes",
+  );
+  assert.equal(classify("Hello world, tests passed!"), null);
+});
+
 test("filterCmdk matches plain-English multi-word queries and ranks flagship actions first", () => {
   const { sandbox } = loadAgentReady();
   const { extraCmdkItems, filterCmdk } = sandbox.RecodeAgentReady;

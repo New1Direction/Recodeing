@@ -281,28 +281,6 @@
   }
 
   /** Chat's send arrow. */
-  function sendArrow() {
-    const ns = "http://www.w3.org/2000/svg";
-    const svg = document.createElementNS(ns, "svg");
-    for (const [name, value] of Object.entries({
-      width: "15",
-      height: "15",
-      viewBox: "0 0 20 20",
-      fill: "none",
-      stroke: "currentColor",
-      "stroke-width": "2.1",
-      "stroke-linecap": "round",
-      "stroke-linejoin": "round",
-      "aria-hidden": "true",
-    })) {
-      svg.setAttribute(name, value);
-    }
-    const path = document.createElementNS(ns, "path");
-    path.setAttribute("d", "M10 15.5V4.5M5.2 9.3L10 4.5l4.8 4.8");
-    svg.append(path);
-    return svg;
-  }
-
   // The same composer as Chat: a rounded box with the text on top and a round send button.
   function buildComposer() {
     const form = make("form", "bots-composer composer");
@@ -315,7 +293,10 @@
     send.type = "submit";
     send.setAttribute("aria-label", "Send");
     send.title = "Send (Enter)";
-    send.append(sendArrow());
+    // The Chat send button's arrow, so both composers look the same.
+    const arrow = document.querySelector("#send svg")?.cloneNode(true);
+    if (arrow) send.append(arrow);
+    else send.textContent = "Send";
     const hint = make("span", "bots-compose-hint");
     const bottom = make("div", "compose-bottom");
     const actions = make("div", "compose-actions");

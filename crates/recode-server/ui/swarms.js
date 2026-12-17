@@ -2088,9 +2088,7 @@
         mergeWrap.appendChild(checkInput);
         body.appendChild(mergeWrap);
       }
-      const diffText = s.inspectDiff?.diff;
-      const ordered = globalThis.RecodeChangeReview?.orderUnifiedDiff(diffText) ?? diffText;
-      const pre = el("pre", "sw-diff-pre", ordered || "Loading diff…");
+      const pre = el("pre", "sw-diff-pre", (globalThis.RecodeChangeReview?.orderUnifiedDiff(s.inspectDiff?.diff) ?? s.inspectDiff?.diff) || "Loading diff…");
       body.appendChild(pre);
     }
 

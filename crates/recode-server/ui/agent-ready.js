@@ -4,6 +4,7 @@
 //  2) Single-layer Escape stack guard (eliminates double-Escape / multi-modal collisions)
 //  3) Clear Labels Mode ("Make Actions Visually Recognizable") + zero-shift Action Outcome HUD
 //  4) Continuous DOM/macOS Accessibility (AX) hardening + WebMCP Rebot/Walk Away tool registration
+//  5) Friendly cards with one-click fixes in place of raw errors in the chat
 // Pure DOM nodes only.
 (() => {
   const CLEAR_LABELS_KEY = "recode.ux.clear_labels";
@@ -563,10 +564,84 @@
     };
   }
 
+  function btn(label, cls, onClick) {
+    const node = make("button", cls || "button quiet", label);
+    node.type = "button";
+    if (onClick) node.addEventListener("click", () => onClick(node));
+    return node;
+  }
+
+  // ---- Friendly cards in place of raw errors in the chat (model, permission, stopped agent) ----
+  function classifyRawError(rawText) {
+    const t = String(rawText || "");
+    if (/ANTHROPIC_API_KEY|OPENAI_API_KEY|DEEPSEEK_API_KEY|GEMINI_API_KEY|connect Claude|no API key|--mock|not signed in/i.test(t)) {
+      return {
+        kind: "is-model",
+        title: "Connect an AI model to start",
+        body: "Pick your ChatGPT plan, Claude plan, or add a DeepSeek / API key in Models — takes 5 seconds.",
+        primary: { label: "Connect a Model", action: () => document.getElementById("models-trigger")?.click() },
+        secondary: { label: "Open Home", action: () => globalThis.RecodeRebotHome?.open?.() },
+      };
+    }
+    if (/permission mode is ask|cannot ask|--gate workspace|needs approval/i.test(t)) {
+      return {
+        kind: "is-perm",
+        title: "Permission needed to make changes",
+        body: "This session is in Ask mode. Switch to Workspace Auto so agents can edit files and run checks cleanly.",
+        primary: { label: "Change Permissions", action: () => document.getElementById("perm-trigger")?.click() },
+      };
+    }
+    if (/The agent stopped:|agent process exited|did not finish safely/i.test(t)) {
+      return {
+        kind: "",
+        title: "Session paused",
+        body: "Start a fresh conversation or check your connected model to continue.",
+        primary: { label: "New Conversation", action: () => document.getElementById("rail-new-chat-btn")?.click() },
+        secondary: { label: "Models", action: () => document.getElementById("models-trigger")?.click() },
+      };
+    }
+    return null;
+  }
+
+  function upgradeTimelineErrorRow(row) {
+    if (!row || row.dataset?.rebotUpgraded === "1" || !row.classList?.contains("entry")) return;
+    const bodyEl = row.querySelector(".entry-body");
+    if (!bodyEl) return;
+    const raw = (bodyEl.textContent || "").trim();
+    const spec = classifyRawError(raw);
+    if (!spec) return;
+    row.dataset.rebotUpgraded = "1";
+    const card = make("div", `rebot-friendly-card${spec.kind ? ` ${spec.kind}` : ""}`);
+    card.append(make("h3", "rebot-friendly-title", spec.title), make("p", "rebot-friendly-body", spec.body));
+    const actions = make("div", "rebot-friendly-actions");
+    if (spec.primary) actions.append(btn(spec.primary.label, "button primary", spec.primary.action));
+    if (spec.secondary) actions.append(btn(spec.secondary.label, "button quiet", spec.secondary.action));
+    card.append(actions);
+    const details = make("details", "rebot-friendly-details");
+    details.append(make("summary", null, "Technical details"), make("pre", null, raw));
+    card.append(details);
+    bodyEl.replaceChildren(card);
+  }
+
+  function setupFriendlyErrors() {
+    const timeline = document.getElementById("timeline");
+    if (!timeline) return;
+    timeline.querySelectorAll(".entry").forEach(upgradeTimelineErrorRow);
+    const obs = new MutationObserver((mutations) => {
+      for (const m of mutations) {
+        for (const node of m.addedNodes) {
+          if (node.nodeType === 1) upgradeTimelineErrorRow(node);
+        }
+      }
+    });
+    obs.observe(timeline, { childList: true });
+  }
+
   function boot() {
     restoreClearLabels();
     hardenAccessibility(document);
     registerAgentTools();
+    setupFriendlyErrors();
 
     // Debounced AX pass when dynamic views (Walk Away, Rebot Home, Bots, Modals) render
     let axTimer = null;
@@ -591,6 +666,7 @@
   }
 
   globalThis.RecodeAgentReady = {
+    classifyRawError,
     isClearLabelsOn,
     setClearLabels,
     showOutcome,

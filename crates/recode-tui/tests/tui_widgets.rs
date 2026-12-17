@@ -4,43 +4,11 @@ use ratatui::backend::TestBackend;
 use ratatui::style::Color;
 use recode_core::{Answer, Display, Part, Question, QuestionKind, ToolCall, ToolOutput, Usage};
 use recode_tui::render::draw;
-use recode_tui::state::{AppState, StatusInfo, UiAction};
+use recode_tui::state::{AppState, UiAction};
 use serde_json::json;
 
-fn default_status() -> StatusInfo {
-    StatusInfo {
-        model: "claude-sonnet-5-5".into(),
-        provider: "anthropic".into(),
-        mode: "smart".into(),
-        gate_mode: "free".into(),
-        take_id: "tk_01".into(),
-        context_used: None,
-        context_window: None,
-        total_input_tokens: 0,
-        total_output_tokens: 0,
-        running: false,
-        show_thinking: true,
-        spinner_tick: 0,
-        project: None,
-        booth: None,
-        network: None,
-        unplugged: false,
-    }
-}
-
-fn buffer_text(terminal: &Terminal<TestBackend>) -> String {
-    let buf = terminal.backend().buffer();
-    let mut out = String::new();
-    for y in 0..buf.area.height {
-        let mut line = String::new();
-        for x in 0..buf.area.width {
-            line.push_str(buf[(x, y)].symbol());
-        }
-        out.push_str(line.trim_end());
-        out.push('\n');
-    }
-    out
-}
+mod common;
+use common::{buffer_text, default_status, render};
 
 #[test]
 fn initial_render_displays_status_bar_and_prompt() {
@@ -218,12 +186,6 @@ fn slash_commands_empty_submit_and_ctrl_c_behave_correctly() {
     assert_eq!(state.status.context_used, Some(120));
     assert_eq!(state.submit_text("/quit".into()), UiAction::Quit);
     assert!(state.should_quit);
-}
-
-fn render(state: &AppState, width: u16, height: u16) -> Terminal<TestBackend> {
-    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal.draw(|f| draw(f, state)).unwrap();
-    terminal
 }
 
 fn row(terminal: &Terminal<TestBackend>, y: u16) -> String {
@@ -609,77 +571,6 @@ fn a_failed_tool_reads_as_failed_without_colour() {
     let text = buffer_text(&render(&state, 100, 30));
     assert!(text.contains("✗ patch"), "{text}");
     assert!(!text.contains("● patch"), "{text}");
-}
-
-fn finish_command(state: &mut AppState, text: &str, exit_code: Option<i32>, timed_out: bool) {
-    let call = ToolCall {
-        id: "cmd1".into(),
-        name: "execute_command".into(),
-        input: json!({"command": "cargo test --quiet"}),
-    };
-    state.on_tool_started(&call);
-    let output = ToolOutput {
-        parts: vec![Part::text(text)],
-        is_error: exit_code != Some(0),
-        display: Some(Display::Command {
-            command: "cargo test --quiet".into(),
-            exit_code,
-            background_pid: None,
-            timed_out,
-        }),
-        data: serde_json::Value::Null,
-    };
-    state.on_tool_finished(&call, &output, 900);
-}
-
-const COMMAND_TEXT: &str = "sandbox requested (command runs only if setup succeeds)\nexit code 0\n--- stdout ---\nrunning 4 tests\n....\ntest result: ok. 4 passed; 0 failed\n\n--- stderr ---\n";
-
-#[test]
-fn a_finished_command_shows_its_exit_and_last_output_line() {
-    let mut state = AppState::new(default_status(), Vec::new());
-    // Every step in full: finished steps fold into one line by default.
-    state.show_steps = true;
-    state.submit_text("go".into());
-    finish_command(&mut state, COMMAND_TEXT, Some(0), false);
-    let text = buffer_text(&render(&state, 110, 30));
-    assert!(
-        text.contains("⎿ exit 0 · test result: ok. 4 passed; 0 failed"),
-        "{text}"
-    );
-    assert!(!text.contains("sandbox requested"), "{text}");
-}
-
-#[test]
-fn a_command_with_no_exit_code_says_it_is_unknown_not_zero() {
-    let mut state = AppState::new(default_status(), Vec::new());
-    // Every step in full: finished steps fold into one line by default.
-    state.show_steps = true;
-    state.submit_text("go".into());
-    finish_command(
-        &mut state,
-        "sandbox requested\n--- stdout ---\n--- stderr ---\n",
-        None,
-        false,
-    );
-    let text = buffer_text(&render(&state, 110, 30));
-    assert!(text.contains("⎿ exit code unknown"), "{text}");
-    assert!(!text.contains("exit 0"), "{text}");
-}
-
-#[test]
-fn a_timed_out_command_says_so() {
-    let mut state = AppState::new(default_status(), Vec::new());
-    // Every step in full: finished steps fold into one line by default.
-    state.show_steps = true;
-    state.submit_text("go".into());
-    finish_command(
-        &mut state,
-        "--- stdout ---\nstill going\n--- stderr ---\n",
-        None,
-        true,
-    );
-    let text = buffer_text(&render(&state, 110, 30));
-    assert!(text.contains("⎿ timed out · still going"), "{text}");
 }
 
 #[test]
