@@ -14,10 +14,8 @@
 import Cocoa
 import WebKit
 
-private let logURL = FileManager.default.homeDirectoryForCurrentUser
-    .appendingPathComponent("Library/Logs/Recodeing.log")
-private let supportURL = FileManager.default.homeDirectoryForCurrentUser
-    .appendingPathComponent("Library/Application Support/Recodeing")
+private var logURL: URL { recodeHomeDirectory().appendingPathComponent("Library/Logs/Recodeing.log") }
+private var supportURL: URL { recodeHomeDirectory().appendingPathComponent("Library/Application Support/Recodeing") }
 private let allowedProviders: Set<String> = [
     "anthropic", "claude-agent", "chatgpt", "openai", "deepseek", "gemini", "openrouter", "local",
 ]
@@ -113,7 +111,7 @@ struct Launch {
     }
 
     static func read() -> Launch {
-        let home = FileManager.default.homeDirectoryForCurrentUser
+        let home = recodeHomeDirectory()
         let (_, text) = ensureConfText()
         let values = readConfValues(text)
         let project = values["project"] ?? ""
@@ -176,7 +174,7 @@ struct Launch {
             return true
         }
         let env = ProcessInfo.processInfo.environment
-        let home = FileManager.default.homeDirectoryForCurrentUser
+        let home = recodeHomeDirectory()
         // The same folders as recode-core's `Dirs::resolve`.
         func folder(_ xdg: String, _ fallback: String, _ underHome: String) -> URL {
             if let root = env["RECODE_HOME"], !root.isEmpty {
@@ -245,6 +243,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     var window: NSWindow!
     var webView: WKWebView!
     var status: NSTextField!
+    var cloudWindow: CloudWindow?
     private var recentMenu: NSMenu!
     var server: Process?
     var serverGeneration = 0
@@ -267,8 +266,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         buildMenu()
         buildWindow()
         openLog()
-        NSApp.activate(ignoringOtherApps: true)
-        guard RecodeingCloud.loadURL() == nil, Launch.read().arguments.contains("--demo") else {
+        recodeActivateApp()
+        guard Launch.read().arguments.contains("--demo") else {
             startServer()
             return
         }
@@ -295,7 +294,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         process.executableURL = binary
         process.arguments = ["setup", "--auto"]
         process.environment = recodeEnvironment(Launch.read())
-        process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+        process.currentDirectoryURL = recodeHomeDirectory()
         process.standardInput = FileHandle.nullDevice
         let output = Pipe()
         process.standardOutput = output
@@ -359,11 +358,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             pendingLaunchProject = dir
         } else {
             switchProject(to: dir)
-            NSApp.activate(ignoringOtherApps: true)
+            recodeActivateApp()
         }
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !(window?.isVisible ?? false) && !(window?.isMiniaturized ?? false) }
 
     func applicationWillTerminate(_ notification: Notification) {
         isQuitting = true
@@ -390,13 +389,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         window.appearance = NSAppearance(named: .darkAqua)
         window.isReleasedWhenClosed = false
         window.center()
-        window.setFrameAutosaveName("RecodeingMainWindow")
+        recodeConfigureWindowAutosave(window, name: "RecodeingMainWindow")
 
         let configuration = WKWebViewConfiguration()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
         configuration.userContentController.addUserScript(
             WKUserScript(source: shellScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         configuration.userContentController.add(self, name: "recodeWindow")
+        addCloudButton(to: configuration.userContentController)
         webView = WKWebView(frame: frame, configuration: configuration)
         webView.autoresizingMask = [.width, .height]
         webView.uiDelegate = self
@@ -423,7 +423,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             status.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor, constant: -80),
         ])
         window.contentView = content
-        window.makeKeyAndOrderFront(nil)
+        recodeOrderFront(window)
     }
 
     private func buildMenu() {
@@ -459,13 +459,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         fileMenu.addItem(recentItem)
         rebuildRecentMenu()
         fileMenu.addItem(.separator())
-        let cloudItem = fileMenu.addItem(
-            withTitle: "Connect to Cloud Box…", action: #selector(connectCloudBox(_:)),
-            keyEquivalent: "K")
-        cloudItem.keyEquivalentModifierMask = [.command, .shift]
-        fileMenu.addItem(
-            withTitle: "Switch to Local Mac", action: #selector(switchToLocalMac(_:)),
-            keyEquivalent: "")
+        addWorkspaceItems(to: fileMenu)
         fileItem.submenu = fileMenu
         main.addItem(fileItem)
 
@@ -501,6 +495,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     }
 
     @objc private func openProjectPanel(_ sender: Any?) {
+        showLocalMac(nil)
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -547,12 +542,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             keyEquivalent: "")
     }
 
-    private func switchProject(to directory: URL) {
+    func switchProject(to directory: URL) {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDir),
             isDir.boolValue
         else { return }
-        RecodeingCloud.clearURL()
+        showLocalMac(nil)
         Launch.writeProject(directory)
         recordRecentProject(directory)
         rebuildRecentMenu()
@@ -606,7 +601,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     /// launch.conf's changes applied.
     private func recodeEnvironment(_ launch: Launch) -> [String: String] {
         var env = ProcessInfo.processInfo.environment
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let home = recodeHomeDirectory().path
         let extraPaths = RecodeingWalkAwayBridge.expandedSearchPath(home: home)
         if let existing = env["PATH"], !existing.isEmpty {
             env["PATH"] = "\(extraPaths):\(existing)"
@@ -660,10 +655,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     }
 
     func startServer() {
-        if let cloudURL = RecodeingCloud.loadURL() {
-            openCloud(url: cloudURL)
-            return
-        }
         guard let binary = bundledRecode() else {
             show(problem: "The recode program is missing from this app. Build the app again.")
             return
@@ -773,7 +764,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     func userContentController(
         _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
     ) {
-        guard message.frameInfo.isMainFrame, isOwnPage(message.frameInfo.request.url) else {
+        guard message.webView === webView, message.frameInfo.isMainFrame,
+            isOwnPage(message.frameInfo.request.url) else {
+            return
+        }
+        if message.name == "openCloud" {
+            openCloudBox(nil)
             return
         }
         if let payload = message.body as? [String: Any],

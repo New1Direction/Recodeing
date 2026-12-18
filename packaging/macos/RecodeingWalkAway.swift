@@ -4,6 +4,7 @@
 
 import Cocoa
 
+#if !RECODE_WINDOW_TESTS
 @main
 enum RecodeingEntryPoint {
     static func main() {
@@ -14,6 +15,7 @@ enum RecodeingEntryPoint {
         app.run()
     }
 }
+#endif
 
 enum RecodeingWalkAwayBridge {
     /// Standard local tool directories so Dock-launched Field detects `claude`, `codex`,

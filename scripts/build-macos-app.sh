@@ -43,6 +43,7 @@ if command -v swiftc >/dev/null 2>&1 &&
   swiftc -O ${SWIFT_TARGET:+-target "$SWIFT_TARGET"} -o "$BUNDLE_DIR/Contents/MacOS/Recodeing" \
     "$ROOT_DIR/packaging/macos/RecodeingApp.swift" "$ROOT_DIR/packaging/macos/RecodeingWalkAway.swift" \
     "$ROOT_DIR/packaging/macos/RecodeingCloud.swift" "$ROOT_DIR/packaging/macos/RecodeingPage.swift" \
+    "$ROOT_DIR/packaging/macos/RecodeingCloudWindow.swift" \
     -framework Cocoa -framework WebKit; then
   NATIVE_WINDOW=1
 else
