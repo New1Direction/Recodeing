@@ -68,6 +68,7 @@ pub enum ProjectSettingsTrust {
 /// - `ui.custom_models`, `ui.keymap`: models offered in the dashboard, and what a key press does;
 /// - `gain`, `routing.channels`, `routing.needle`, `anthropic.thinking`: which models are used
 ///   and how much they think;
+/// - `routing.on_refusal`: another model, which is sent the conversation when one declines;
 /// - `players`, `riff_dirs`, `rack_dirs`: agent instructions, skill folders and tool programs.
 pub const TRUSTED_PROJECT_SETTINGS: &[&[&str]] = &[
     &["gate", "hooks"],
@@ -87,6 +88,7 @@ pub const TRUSTED_PROJECT_SETTINGS: &[&[&str]] = &[
     &["gain"],
     &["routing", "channels"],
     &["routing", "needle"],
+    &["routing", "on_refusal"],
     &["anthropic", "thinking"],
     &["players"],
     &["riff_dirs"],

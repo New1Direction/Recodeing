@@ -603,6 +603,18 @@ fn effort_flag_takes_a_level_and_refuses_anything_else() {
 }
 
 #[test]
+fn on_refusal_takes_a_connection_or_connection_slash_model() {
+    for good in ["deepseek", "deepseek/deepseek-reasoner"] {
+        let parsed = Args::try_parse_from(["recode", "-p", "hi", "--on-refusal", good]).unwrap();
+        assert_eq!(parsed.on_refusal.as_deref(), Some(good));
+    }
+    for wrong in ["nope", "deepseek/", " "] {
+        let argv = ["recode", "-p", "hi", "--on-refusal", wrong];
+        assert!(Args::try_parse_from(argv).is_err(), "{wrong:?} parsed");
+    }
+}
+
+#[test]
 fn until_takes_a_check_and_its_minutes_need_one() {
     let parsed = Args::try_parse_from([
         "recode",

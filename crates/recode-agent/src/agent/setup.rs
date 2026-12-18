@@ -68,6 +68,7 @@ impl Agent {
             checkpoints: std::sync::Mutex::new(checkpoint::CheckpointStore::default()),
             verify_before_done: false,
             keep_rolling: None,
+            on_refusal: None,
             last_dedicated_tool_failure: std::sync::Mutex::new(None),
             guidance_checked: false,
             pending_guidance: None,

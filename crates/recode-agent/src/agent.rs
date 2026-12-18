@@ -3,6 +3,7 @@
 mod compact;
 mod finish;
 mod guidance;
+mod refusal;
 mod reply;
 mod run_turn;
 mod setup;
@@ -10,3 +11,5 @@ mod steering;
 mod tool_call;
 mod tool_finish;
 mod turns;
+
+pub use refusal::OnRefusal;

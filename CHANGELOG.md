@@ -5,6 +5,7 @@ All notable changes to **Recodeing** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **On refusal: another model answers when one declines.** `--on-refusal deepseek` (or `"routing": {"on_refusal": "deepseek"}` in your settings) hands a declined request to that model, which answers for the rest of the session; Recodeing says which model declined, why, and which one took over. Refusals on the Claude plan are now seen as refusals with their category (`cyber`, say) instead of a broken reply. Limits: the conversation so far goes to the other provider; the switch is made once; text streamed before the refusal stays on screen; helpers and editors over ACP keep their own models.
 - **Keep rolling: work until a check passes.** `--until "cargo test"` runs the check after each reply; while it fails, the end of its output goes back to the model and the turn goes on. The turn stops, with the code `keep_rolling_stopped` and the reason, after `--until-minutes` (default 120), when the model's reply starts with `NEEDS YOU`, or after two rounds in a row that change no files and fail the same way. The dashboard and the Mac app set it with **Keep rolling** beside the message box. Limits: the check runs as you, outside the sandbox; the model is told not to weaken the check, and nothing enforces that.
 
 ### Fixed

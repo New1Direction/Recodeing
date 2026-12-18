@@ -1209,7 +1209,7 @@ What an untrusted project file can do, key by key (`recode capabilities` lists t
 | Keys | Untrusted project file |
 | --- | --- |
 | `routing.connections`, `ui.verify_command`, `ui.external_cli_worker`, `ui.escalation_provider`, `ui.escalation_model`, `gate.mode`, `booth.mode`, `pedals` | Never applied, trusted or not. Pedals see and can change every tool call, so they load only from your own settings, never from a folder the model can write. |
-| `gate.hooks`, `gate.unguarded_files`, `booth.writable`, `booth.env_allow`, `tools.enable`, `web.search_key_env`, `web.search_url`, `tape.hmac_key_env`, `ui.subagent_provider`, `ui.subagent_model`, `ui.verify_max_retries`, `ui.decider_url`, `ui.custom_models`, `ui.keymap`, `gain`, `routing.channels`, `routing.needle`, `anthropic.thinking`, `players`, `riff_dirs`, `rack_dirs` | Wait for trust; your value is used. |
+| `gate.hooks`, `gate.unguarded_files`, `booth.writable`, `booth.env_allow`, `tools.enable`, `web.search_key_env`, `web.search_url`, `tape.hmac_key_env`, `ui.subagent_provider`, `ui.subagent_model`, `ui.verify_max_retries`, `ui.decider_url`, `ui.custom_models`, `ui.keymap`, `gain`, `routing.channels`, `routing.needle`, `routing.on_refusal`, `anthropic.thinking`, `players`, `riff_dirs`, `rack_dirs` | Wait for trust; your value is used. |
 | `gate.rules` | `reject` rules apply ahead of yours (the project's message is dropped) and `ask` rules after yours. `allow` and `delegate` rules wait for trust. |
 | `gate.deny_secret_reads`, `gate.block_git_push`, `booth.report_shell_changes`, `booth.protect_git_dir`, `web.allow_private_addresses`, `tape.enabled`, `tape.redact`, `ui.verify_in_sandbox`, `gate.dev_allowlist`, `web.search` (`none`) | Applied only when it is the safer value, or the same as yours. |
 | `booth.network` (`deny`, `loopback`, `allow`) | Applied only when it comes no later in that order than yours. |
@@ -1890,6 +1890,41 @@ tools, do not count as a change for the stall rule. The time limit is checked be
 a turn can run past it by one reply and one check. Output from a check that was stopped is not
 kept. Helpers, swarms, evaluations and `--worktree-task` runs do not keep rolling, and `--until`
 with them is refused.
+
+## On refusal: another model answers
+
+When the model's safeguards decline a request, Recodeing stops the turn and says so. With
+`--on-refusal`, or `routing.on_refusal` in your settings, another model answers instead:
+
+```sh
+recode --on-refusal deepseek                    # DeepSeek's default model, deepseek-flash
+recode --on-refusal deepseek/deepseek-reasoner  # a model of your choosing
+```
+
+```json
+{ "routing": { "on_refusal": "deepseek" } }
+```
+
+The value is a connection, or `connection/model`. The flag wins over the setting. When a reply
+ends with a refusal, Recodeing:
+
+1. says which model declined, the category the provider gave (`cyber`, for example), and which
+   model takes over;
+2. drops the declined reply and sends the same request to the other model;
+3. keeps the other model for the rest of the session. A new session starts on your own model.
+
+Refusals from the Claude plan (`claude-agent`) count too: Claude Code's `stop_reason: "refusal"`
+ends the request as a refusal, not as a broken reply. The Mac app and the dashboard read the
+setting from your settings file.
+
+Limits: the whole conversation so far goes to the other model's provider, under that provider's
+terms and prices. DeepSeek needs `DEEPSEEK_API_KEY` (`recode setup` saves it). A choice that cannot
+be used (an unknown connection, a missing key) is said when the session starts, and a refusal
+then ends the turn with the reason. The switch is made once: a refusal from the other model ends
+the turn. Text the declining model streamed before it declined stays on screen; the
+`--output-format json` summary leaves it out. Helpers, swarms, evaluations, bots and editors over
+ACP keep their own models. A project's settings file sets `routing.on_refusal` only once you
+trust it.
 
 ## Spend ceiling
 
