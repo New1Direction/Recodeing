@@ -322,6 +322,8 @@ impl Agent {
                 warned_about_context = true;
             }
             let different_model = completion.served_by.is_some();
+            // A declined reply that another model answers is not kept (`agent::refusal`).
+            let switching = self.switches_on(&completion.stop);
             let reply_clean = require_clean(&serde_json::to_value(&completion.message)?).is_ok()
                 && require_clean(&serde_json::to_value(&completion.stop)?).is_ok();
             if let (Some(session), Some(call_id)) = (&self.session, call_id) {
@@ -340,7 +342,8 @@ impl Agent {
                         name: "details_withheld".into(),
                     };
                 }
-                let message = (reply_clean && !different_model).then(|| completion.message.clone());
+                let message = (reply_clean && !different_model && !switching)
+                    .then(|| completion.message.clone());
                 blocking(session.store.clone(), move |db| {
                     let journaled = db.model_call_completed(call_id, &done, message.as_ref());
                     let ended = budget::end_journaled_claim(claim, journaled.is_ok());
@@ -352,7 +355,7 @@ impl Agent {
             } else {
                 budget::end_claim(claim, journaled, cost).await?;
             }
-            if reply_clean && !different_model && !cancel.is_cancelled() {
+            if reply_clean && !different_model && !switching && !cancel.is_cancelled() {
                 on_observation(TurnObservation::AssistantMessage(&completion.message));
             }
             on_observation(TurnObservation::ModelCompleted {
@@ -372,6 +375,10 @@ impl Agent {
                 return Err(AgentError::Stop(
                     "the turn was interrupted; review any changes before continuing".into(),
                 ));
+            }
+            if switching {
+                self.switch_after_refusal(&completion.stop, on_update);
+                continue;
             }
             for block in &completion.message.blocks {
                 if let Block::Text { text } = block {
@@ -772,7 +779,7 @@ impl Agent {
                     }
                 }
                 other => {
-                    let message = clean_text(&format!("{other:?}"))?;
+                    let message = self.stop_message(&other)?;
                     self.model_stop = Some(other);
                     return Err(AgentError::Stop(message));
                 }

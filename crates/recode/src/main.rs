@@ -15,12 +15,11 @@ use recode_agent::{Agent, Update};
 use recode_core::config::{GateMode, Settings, WebSearchBackend};
 use recode_core::paths::{Dirs, find_project_root};
 use recode_core::{
-    Answer, Block, CancellationToken, Coded, Delivery, MessageKind, Provider, Question,
-    QuestionKind, Role, ServerTool,
+    Answer, Block, CancellationToken, Coded, Delivery, MessageKind, Question, QuestionKind, Role,
+    ServerTool,
 };
 use recode_ext::settings::{self, LoadedSettings};
-use recode_llm::MockProvider;
-use recode_llm::connect::{Choice, Lookups, connect};
+use recode_llm::connect::Choice;
 use recode_store::{ReelEntry, ReelPage, ReelQuery, Store};
 use recode_tools::{Booth, ExecutionOptions};
 use std::ffi::OsStr;
@@ -51,7 +50,10 @@ mod mcp;
 mod mcp_serve;
 mod monitor;
 mod needle;
+mod on_refusal;
 mod pair;
+mod providers;
+use providers::{make_provider, make_provider_with_settings, resolve_model};
 mod patch_review;
 mod permissions;
 mod press;
@@ -192,6 +194,10 @@ struct Args {
     /// How long a keep-rolling turn may go on, in minutes. Default 120.
     #[arg(long, value_name = "MINUTES", requires = "until", value_parser = clap::value_parser!(u32).range(1..=1440))]
     until_minutes: Option<u32>,
+    /// When the model declines a request, hand it to this model for the rest of the session: a
+    /// connection (`deepseek`) or `connection/model`. Overrides `routing.on_refusal`.
+    #[arg(long, value_name = "MODEL", value_parser = on_refusal::parse_flag)]
+    on_refusal: Option<String>,
     /// Low-latency fast model for sub-agents and automatic context compaction.
     #[arg(long, value_name = "MODEL", env = "RECODE_FAST_MODEL")]
     fast_model: Option<String>,
@@ -683,38 +689,6 @@ fn non_empty_env(name: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// The model to use: the one named, or the provider's default. Some providers have no default
-/// and need one named, except for a scripted (`--mock`) run.
-fn resolve_model(model: Option<String>, provider: ProviderArg, mock: bool) -> Result<String> {
-    Ok(match model {
-        Some(model) if !model.trim().is_empty() => model,
-        Some(_) => bail!("model must not be empty"),
-        None => match provider {
-            ProviderArg::Anthropic => "claude-sonnet-5-5".into(),
-            ProviderArg::Openai => "gpt-6-sol".into(),
-            ProviderArg::Gemini => "gemini-4-hydrogen".into(),
-            ProviderArg::Deepseek => "deepseek-flash".into(),
-            ProviderArg::Local
-            | ProviderArg::Openrouter
-            | ProviderArg::Chatgpt
-            | ProviderArg::ClaudeAgent
-            | ProviderArg::GeminiAgent
-                if mock =>
-            {
-                "mock".into()
-            }
-            ProviderArg::GeminiAgent => "gemini-4-neon".into(),
-            ProviderArg::ClaudeAgent => "opus".into(),
-            ProviderArg::Chatgpt => bail!(
-                "pass --model with a model from your ChatGPT plan; the dashboard's Models panel lists them"
-            ),
-            ProviderArg::Local | ProviderArg::Openrouter => {
-                bail!("pass --model for the selected provider")
-            }
-        },
-    })
-}
-
 /// Resolves the dashboard provider and model with strict precedence:
 /// CLI flags -> `RECODE_MODEL` env var -> user settings (`ui.default_provider`/`ui.default_model`)
 /// -> provider default. Saved settings only supply a model when the provider wasn't overridden
@@ -812,35 +786,6 @@ async fn resolve_run_provider_and_model(
     let (provider, model) =
         sign_in::first_run(&dirs, cwd, &sign_in::Tools::default(), can_prompt).await?;
     Ok((provider, Some(cli_model.unwrap_or(model))))
-}
-
-fn make_provider(provider: ProviderArg, mock: Option<&Path>) -> Result<Arc<dyn Provider>> {
-    make_provider_with_settings(provider, mock, &Settings::default())
-}
-
-fn make_provider_with_settings(
-    provider: ProviderArg,
-    mock: Option<&Path>,
-    settings: &Settings,
-) -> Result<Arc<dyn Provider>> {
-    if let Some(path) = mock {
-        return Ok(Arc::new(
-            MockProvider::from_file("mock", path).context("cannot load mock script")?,
-        ));
-    }
-    let dirs = Dirs::from_env().ok();
-    let credential = |name: &str| recode_ext::secrets::resolve(dirs.as_ref(), name);
-    let expand_headers = |headers: &std::collections::BTreeMap<String, String>| {
-        settings::expand_env_map(headers, &|name| std::env::var(name).ok())
-            .map_err(|error| error.to_string())
-    };
-    let lookups = Lookups {
-        credential: &credential,
-        expand_headers: &expand_headers,
-        dirs: dirs.as_ref(),
-        cwd: std::env::current_dir().ok(),
-    };
-    Ok(connect(provider.choice(), settings, &lookups)?)
 }
 
 fn main() -> Result<()> {
@@ -2638,6 +2583,12 @@ async fn run_cli() -> Result<()> {
         });
     let main_provider = Arc::clone(&provider);
     let mut agent = Agent::new(provider, model.clone(), &cwd, &home)?;
+    agent.set_on_refusal(on_refusal::choose(
+        args.on_refusal.as_deref(),
+        settings,
+        args.mock.as_ref().map(|_| Arc::clone(&main_provider)),
+        &mut startup_notices,
+    ));
     let mut helper_chosen = false;
     if let Some(fast_model) = args
         .fast_model
@@ -4366,6 +4317,8 @@ async fn run_json_summary(
         .map_err(|_| anyhow::anyhow!("interrupt controller unavailable"))? = Some(cancel);
 
     let mut text_out = String::new();
+    // How much of `text_out` belongs to finished messages.
+    let mut kept = 0;
     let mut streamed_any = false;
     let mut tools_used: Vec<String> = Vec::new();
     let result = agent
@@ -4376,12 +4329,21 @@ async fn run_json_summary(
                     streamed_any = true;
                     text_out.push_str(t);
                 }
-                Update::Text(t) if !streamed_any => {
-                    text_out.push_str(t);
+                Update::Text(t) => {
+                    if !streamed_any {
+                        text_out.push_str(t);
+                    }
+                    kept = text_out.len();
                 }
                 Update::ToolCall(call) => {
                     streamed_any = false;
+                    kept = text_out.len();
                     tools_used.push(call.name.clone());
+                }
+                // A declined reply's streamed text is not part of the answer.
+                Update::Withdrawn => {
+                    streamed_any = false;
+                    text_out.truncate(kept);
                 }
                 Update::ToolResult(output) => {
                     if let Some(unasked) = unasked {
@@ -4462,6 +4424,7 @@ async fn run(
 ) -> Result<()> {
     let mut active_tool = None;
     let mut streamed_text = false;
+    let mut mid_line = false;
     let cancel = CancellationToken::new();
     let prompt_cancel = cancel.clone();
     *interrupts
@@ -4474,11 +4437,13 @@ async fn run(
             |update| match update {
                 Update::TextDelta(text) => {
                     streamed_text = true;
+                    mid_line = !text.ends_with('\n');
                     print!("{}", terminal_safe(text));
                     let _ = io::stdout().flush();
                 }
                 Update::Text(text) => {
                     if !streamed_text {
+                        mid_line = !text.ends_with('\n');
                         print!("{}", terminal_safe(text));
                         let _ = io::stdout().flush();
                     }
@@ -4588,7 +4553,15 @@ async fn run(
                     }
                     active_tool = None;
                 }
-                Update::Notice(text) => eprintln!("[{}]", terminal_safe(text)),
+                // Text already shown stays; the notice that follows says it was declined.
+                Update::Withdrawn => streamed_text = false,
+                Update::Notice(text) => {
+                    // A notice starts on its own line, even after text that did not end one.
+                    if std::mem::take(&mut mid_line) {
+                        println!();
+                    }
+                    eprintln!("[{}]", terminal_safe(text));
+                }
                 Update::Meter(line) => eprintln!("{}", terminal_safe(line)),
                 Update::HelperReport { id, tool, output } => {
                     let ended = if output.is_error {

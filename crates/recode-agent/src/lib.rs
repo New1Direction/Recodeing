@@ -31,6 +31,7 @@ mod mcp;
 mod mcp_switch;
 mod mentions;
 mod needle;
+pub use agent::OnRefusal;
 pub use needle::Needle;
 mod agent;
 mod notes;
@@ -230,6 +231,9 @@ pub enum Update<'a> {
     ToolCall(&'a ToolCall),
     ToolResult(&'a ToolOutput),
     Notice(&'a str),
+    /// The text streamed since the last finished message is not part of the reply: the provider
+    /// declined it and another model answers (`agent::refusal`). Collected text drops it.
+    Withdrawn,
     /// Unplugged mode's meter line after a step, exactly as the model reads it: step, context,
     /// tokens, cost against the spend ceiling and elapsed time.
     Meter(&'a str),
@@ -459,6 +463,7 @@ pub struct Agent {
     checkpoints: std::sync::Mutex<checkpoint::CheckpointStore>,
     verify_before_done: bool,
     keep_rolling: Option<KeepRolling>,
+    on_refusal: Option<OnRefusal>,
     last_dedicated_tool_failure: std::sync::Mutex<Option<(String, String)>>,
     memory_dir: Option<PathBuf>,
     /// Pressings, when this session offers the Pressings tools.

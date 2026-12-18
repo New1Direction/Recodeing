@@ -342,6 +342,43 @@ async fn an_error_after_the_reply_began_is_a_stream_error_of_unknown_cost() {
     }
 }
 
+/// The model's safeguards declining a request is a refusal the agent can act on, not a broken
+/// stream: Claude Code's `stop_reason: "refusal"` line decides it, whatever `result` says.
+#[tokio::test]
+async fn a_declined_request_ends_with_a_refusal_not_an_error() {
+    let fake = FakeClaude::new(FakeScenario {
+        error_mode: Some("refusal_after_text".into()),
+        ..FakeScenario::default()
+    });
+    let provider = ClaudeAgentProvider::new(config_for(&fake));
+    let req = ModelRequest::simple("opus", Channel::Main, "sys", vec![Message::user("hi")]);
+    let stream = provider
+        .stream(req, CancellationToken::new())
+        .await
+        .unwrap();
+    let completion = recode_llm::drain(stream).await.unwrap();
+    assert_eq!(
+        completion.stop,
+        StopReason::Refusal {
+            category: Some("cyber".into()),
+            explanation: Some(
+                "This request triggered restrictions on violative cyber content.".into()
+            ),
+        }
+    );
+    // Claude Code's own error text is not the model's reply.
+    let text: String = completion
+        .message
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(!text.contains("API Error"), "{text}");
+}
+
 /// Unplugged mode's comp rewrites earlier messages between steps. A live `claude` process still
 /// holds the old ones, so handing it only the new tool results would silently keep the old
 /// context: the request must go to a fresh process that is sent the history as it now is.

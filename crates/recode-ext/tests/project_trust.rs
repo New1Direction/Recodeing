@@ -268,7 +268,11 @@ fn every_setting_that_needs_trust_is_held_back_and_listed() {
             "keymap": [{"keys": "ctrl+o", "command": "take.new"}]
         },
         "gain": {"default": "overdrive"},
-        "routing": {"channels": {"needle": {"model": "openai/big-model"}}, "needle": true},
+        "routing": {
+            "channels": {"needle": {"model": "openai/big-model"}},
+            "needle": true,
+            "on_refusal": "openai/big-model"
+        },
         "anthropic": {"thinking": {"mode": "budget_tokens", "budget_tokens": 64000}},
         "players": {"helper": {"description": "x", "replace_prompt": true}},
         "riff_dirs": ["/elsewhere/skills"],

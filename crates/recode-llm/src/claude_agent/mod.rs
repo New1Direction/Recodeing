@@ -18,6 +18,8 @@ pub mod probe;
 pub mod process;
 pub mod protocol;
 pub mod provider;
+mod refusal;
+mod result_error;
 #[cfg(any(test, feature = "testkit"))]
 pub mod testkit;
 
