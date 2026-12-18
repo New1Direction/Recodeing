@@ -3,8 +3,8 @@
 //!
 //! The choice is a connection (`deepseek`, with its default model) or `connection/model`. The flag
 //! wins over the setting. The other model's provider is built when the session starts. A choice
-//! that cannot be used (an unknown connection, no key) is said at the start of the session, and
-//! again when a refusal comes.
+//! that cannot be used (an unknown connection, no key) goes in the session's start notices, which
+//! only the full-screen terminal shows, and its reason ends the turn when a refusal comes.
 //!
 //! # Limits
 //!

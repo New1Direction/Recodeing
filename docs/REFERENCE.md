@@ -1918,9 +1918,10 @@ ends the request as a refusal, not as a broken reply. The Mac app and the dashbo
 setting from your settings file.
 
 Limits: the whole conversation so far goes to the other model's provider, under that provider's
-terms and prices. DeepSeek needs `DEEPSEEK_API_KEY` (`recode setup` saves it). A choice that cannot
-be used (an unknown connection, a missing key) is said when the session starts, and a refusal
-then ends the turn with the reason. The switch is made once: a refusal from the other model ends
+terms and prices. DeepSeek needs `DEEPSEEK_API_KEY` (`recode setup`, or the dashboard's Models
+panel, saves it). A choice that cannot be used (an unknown connection, a missing key) ends the
+turn with the reason when a refusal comes; the full-screen terminal also says so when it starts,
+and `-x` runs and the dashboard do not. The switch is made once: a refusal from the other model ends
 the turn. Text the declining model streamed before it declined stays on screen; the
 `--output-format json` summary leaves it out. Helpers, swarms, evaluations, bots and editors over
 ACP keep their own models. A project's settings file sets `routing.on_refusal` only once you
