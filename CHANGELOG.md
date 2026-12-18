@@ -7,6 +7,9 @@ All notable changes to **Recodeing** are documented in this file.
 ### Added
 - **Keep rolling: work until a check passes.** `--until "cargo test"` runs the check after each reply; while it fails, the end of its output goes back to the model and the turn goes on. The turn stops, with the code `keep_rolling_stopped` and the reason, after `--until-minutes` (default 120), when the model's reply starts with `NEEDS YOU`, or after two rounds in a row that change no files and fail the same way. The dashboard and the Mac app set it with **Keep rolling** beside the message box. Limits: the check runs as you, outside the sandbox; the model is told not to weaken the check, and nothing enforces that.
 
+### Changed
+- **The sidebar is calmer, and Bots is no longer under the conversations.** The order is Home, Chat, Bots, Walk Away, Files, Tools, then History with its five latest conversations (was six) indented below it. The "Workspace" and "Conversations" headings are gone, Tools and Labs look like the other rows, and Saved sessions and the permission level sit at the bottom. Walk Away and Arena have icons of their own. Limits: the order is fixed; Bots still shows only when it is available.
+
 ### Fixed
 - **The Mac app's effort pill does something.** It cycled Low, Med and High, but the choice never reached the agent, and it showed Med while the connection's default applied. It is now a menu (Auto, Low, Medium, High, Extra high, Max), and the choice is passed to the chat's agent as `--effort`. Auto sends none. Limits: the choice lasts until the dashboard stops.
 

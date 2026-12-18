@@ -87,3 +87,23 @@ test("rebot-home.js parses cleanly, uses zero innerHTML and never says Puck", ()
     assert.equal(/\bPuck\b/.test(content), false, `${file} must use Rebot instead of Puck`);
   }
 });
+
+test("the sidebar keeps Bots with the views and only conversations under History", () => {
+  const html = fs.readFileSync(path.join(UI_DIR, "index.html"), "utf8");
+  const nav = html.slice(html.indexOf('<nav class="rail-nav"'), html.indexOf("</nav>", html.indexOf('<nav class="rail-nav"')));
+  const order = [
+    "nav-home", "nav-session", "nav-bots", "nav-walkaway", "nav-files",
+    "rail-tools-toggle", "rail-tools-list", "nav-sessions", "rail-threads-list", "rail-convs-list",
+  ].map((id) => nav.indexOf(`id="${id}"`));
+  assert.ok(order.every((at) => at >= 0), "every sidebar entry must exist");
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+  assert.equal(/<button/.test(nav.slice(order.at(-1))), false, "no view may follow the conversation list");
+});
+
+test("every sidebar button has its own icon", () => {
+  const html = fs.readFileSync(path.join(UI_DIR, "index.html"), "utf8");
+  const rail = html.slice(html.indexOf('<aside class="rail"'), html.indexOf("</aside>"));
+  const icons = [...rail.matchAll(/<svg[^>]*rail-glyph[^>]*>(.*?)<\/svg>/g)].map((m) => m[1]);
+  assert.ok(icons.length > 10);
+  assert.equal(new Set(icons).size, icons.length);
+});

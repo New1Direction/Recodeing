@@ -972,15 +972,11 @@ function renderRailConversations(takes) {
   const host = ui["rail-convs-list"];
   if (!host) return;
   host.replaceChildren();
-  const list = Array.isArray(takes) ? takes.slice(0, 6) : [];
+  const list = Array.isArray(takes) ? takes.slice(0, 5) : [];
   if (list.length === 0) {
     host.hidden = true;
     return;
   }
-  const label = document.createElement("div");
-  label.className = "rail-group-label";
-  label.textContent = "Conversations";
-  host.append(label);
   for (const take of list) {
     const btn = document.createElement("button");
     btn.type = "button";
