@@ -1,20 +1,23 @@
 /* Recodeing Flagship Rebot Home, Calm 5-Tab Sidebar & Friendly Action Cards */
 
 /* ---- Calm Collapsible Tools Folder in Sidebar ---- */
-.rail-tools-toggle {
+.rail-tools-toggle,
+.rail-labs-toggle {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
-  margin-top: 8px;
-  padding: 7px 10px;
+  min-height: 36px;
+  margin-top: 0;
+  padding: 8px 10px;
   border: 1px solid transparent;
   border-radius: 9px;
   background: transparent;
-  color: var(--dim);
-  font: 600 11.5px/1.2 var(--font-ui);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  color: var(--muted);
+  font: 500 13px/1.2 var(--font-ui);
+  letter-spacing: inherit;
+  text-align: left;
+  text-transform: none;
   cursor: pointer;
   transition: color 140ms ease, background-color 140ms ease;
 }
@@ -24,8 +27,10 @@
   background: var(--surface-hover);
 }
 
-.rail-tools-chevron {
+.rail-tools-chevron,
+.rail-labs-chevron {
   display: inline-block;
+  margin-left: auto;
   font-size: 10px;
   transition: transform 160ms ease;
 }
@@ -38,8 +43,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding-top: 4px;
-  padding-left: 6px;
+  padding-left: 12px;
 }
 
 .rail-tools-list[hidden] {
@@ -54,13 +58,32 @@
   #changes-trigger:not(:has(.changes-badge:not([hidden]))) {
     opacity: 0.72;
   }
-  .rail-tools-glyph {
-    display: none;
+  .rail-labs-glyph {
+    display: block;
+  }
+
+  /* History's conversations line up under its name, so they read as part of it. */
+  .rail-convs-list {
+    margin-top: 0;
+    padding-left: 28px;
+  }
+
+  /* Settings sit together at the bottom, apart from the places you can go. */
+  #vault-trigger {
+    margin-top: auto;
+  }
+  .rail-footer {
+    margin-top: 0;
+  }
+  .rail button.rail-guard-pill:not(:hover, .active, .is-full, .is-unplugged) {
+    border-color: transparent;
+    background: transparent;
   }
 }
 
 @media (min-width: 781px) and (max-width: 1100px) {
-  .rail-tools-toggle {
+  .rail-tools-toggle,
+  .rail-labs-toggle {
     justify-content: center;
     padding: 8px;
   }

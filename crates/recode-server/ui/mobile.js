@@ -237,8 +237,7 @@
         navId: "nav-walkaway",
         badgeId: "rail-walkaway-badge",
         icon: [
-          { d: "M12 3l7 3v5c0 4.5-3 7.8-7 9.5-4-1.7-7-5-7-9.5V6l7-3z" },
-          { d: "M13 8l-3 4h4l-3 4" },
+          { d: "M19.5 14.2A8 8 0 1 1 9.8 4.5a6.3 6.3 0 0 0 9.7 9.7z" },
         ],
       },
       {

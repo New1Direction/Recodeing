@@ -106,7 +106,6 @@
         </button>
 
         <nav class="rail-nav" role="tablist" aria-label="Dashboard views">
-          <div class="rail-group-label">Workspace</div>
           <button
             type="button"
             class="rail-item"
@@ -139,6 +138,22 @@
           <button
             type="button"
             class="rail-item"
+            id="nav-bots"
+            role="tab"
+            aria-selected="false"
+            aria-controls="bots-view"
+            aria-label="Bots"
+            title="Projects and settings"
+            hidden
+          >
+            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V5"/><circle cx="12" cy="4" r="1"/><path d="M9.5 12.5v1.5M14.5 12.5v1.5M3 12.5v2.5M21 12.5v2.5"/></svg>
+            <span>Bots</span>
+            <span class="rail-count-badge" id="rail-bots-badge" hidden>0</span>
+          </button>
+
+          <button
+            type="button"
+            class="rail-item"
             id="nav-walkaway"
             role="tab"
             aria-selected="false"
@@ -146,7 +161,7 @@
             aria-label="Walk Away"
             title="Walk Away: bounded parallel worktrees with hard spend fuse, orbd egress &amp; Proof Cards"
           >
-            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 7.8-7 9.5-4-1.7-7-5-7-9.5V6l7-3z"/><path d="M13 8l-3 4h4l-3 4"/></svg>
+            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.5 14.2A8 8 0 1 1 9.8 4.5a6.3 6.3 0 0 0 9.7 9.7z"/></svg>
             <span>Walk Away</span>
             <span class="rail-count-badge" id="rail-walkaway-badge" hidden>0</span>
           </button>
@@ -167,47 +182,14 @@
 
           <button
             type="button"
-            class="rail-item"
-            id="nav-sessions"
-            role="tab"
-            aria-selected="false"
-            aria-controls="saved-sessions-view"
-            aria-label="Saved sessions"
-            title="History"
-          >
-            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
-            <span>History</span>
-            <span class="rail-count-badge" id="rail-threads-badge" hidden>0</span>
-          </button>
-          <div class="rail-threads-mini" id="rail-threads-list" hidden></div>
-          <div class="rail-convs-list" id="rail-convs-list" hidden></div>
-
-          <button
-            type="button"
-            class="rail-item"
-            id="nav-bots"
-            role="tab"
-            aria-selected="false"
-            aria-controls="bots-view"
-            aria-label="Bots"
-            title="Projects and settings"
-            hidden
-          >
-            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V5"/><circle cx="12" cy="4" r="1"/><path d="M9.5 12.5v1.5M14.5 12.5v1.5M3 12.5v2.5M21 12.5v2.5"/></svg>
-            <span>Bots</span>
-            <span class="rail-count-badge" id="rail-bots-badge" hidden>0</span>
-          </button>
-
-          <button
-            type="button"
             class="rail-tools-toggle"
             id="rail-tools-toggle"
             aria-expanded="false"
             aria-controls="rail-tools-list"
           >
-            <span class="rail-tools-chevron" aria-hidden="true">&#9656;</span>
             <svg class="rail-glyph rail-tools-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0 3 6.7l-7.9 7.9a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9a4 4 0 0 0-.4-4.1z"/></svg>
             <span>Tools</span>
+            <span class="rail-tools-chevron" aria-hidden="true">&#9656;</span>
           </button>
 
           <div class="rail-tools-list" id="rail-tools-list" hidden>
@@ -303,10 +285,10 @@
               aria-expanded="false"
               aria-controls="rail-labs-list"
             >
-              <span class="rail-labs-chevron" aria-hidden="true">&#9656;</span>
               <svg class="rail-glyph rail-labs-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3.5h6M10 3.5v5.800l-4.700 8.3A2 2 0 0 0 7 20.5h10a2 2 0 0 0 1.700-2.900L14 9.3V3.5"/><path d="M7.600 15h8.800"/></svg>
               <span>Labs</span>
               <span class="rail-unread-dot" id="rail-labs-unread" hidden></span>
+              <span class="rail-labs-chevron" aria-hidden="true">&#9656;</span>
             </button>
 
             <div class="rail-labs-list" id="rail-labs-list" hidden>
@@ -320,7 +302,7 @@
                 aria-label="Arena &amp; Auto-Tune"
                 title="Arena &amp; Auto-Tune"
               >
-                <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3.5h6M10 3.5v5.800l-4.700 8.3A2 2 0 0 0 7 20.5h10a2 2 0 0 0 1.700-2.900L14 9.3V3.5"/><path d="M7.600 15h8.800"/></svg>
+                <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4.5h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5v1.5a3 3 0 0 0 3 3M16 6h3v1.5a3 3 0 0 1-3 3"/><path d="M12 13.5V19M8.500 19.5h7"/></svg>
                 <span>Arena &amp; Auto-Tune</span>
               </button>
 
@@ -339,6 +321,23 @@
               </button>
             </div>
           </div>
+
+          <button
+            type="button"
+            class="rail-item"
+            id="nav-sessions"
+            role="tab"
+            aria-selected="false"
+            aria-controls="saved-sessions-view"
+            aria-label="Saved sessions"
+            title="History"
+          >
+            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
+            <span>History</span>
+            <span class="rail-count-badge" id="rail-threads-badge" hidden>0</span>
+          </button>
+          <div class="rail-threads-mini" id="rail-threads-list" hidden></div>
+          <div class="rail-convs-list" id="rail-convs-list" hidden></div>
         </nav>
 
         <button
