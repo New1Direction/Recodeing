@@ -1,15 +1,9 @@
-// Recodeing's Mac window.
+// Recodeing's native macOS window & menu bar studio.
+// Starts `recode dashboard`, renders it in a native WebKit window, mounts the Menu Bar Orb, and
+// stops the server on quit. Project/model settings come from
+// ~/Library/Application Support/Recodeing/launch.conf (or offline demo when unset).
 //
-// A small native app: it starts `recode dashboard` (the same local server the terminal command
-// starts), shows the dashboard in its own window, and stops the server when the app quits. No
-// browser has to be installed or running.
-//
-// The project and model come from ~/Library/Application Support/Recodeing/launch.conf, because
-// an app opened from the Dock has no working directory. With none set, the app asks for a project
-// folder when a model is already set up, and opens the offline demo otherwise or on Cancel.
-//
-// The session link holds a private token. It is read from the server's output in memory and is
-// never written to the log or passed on a command line.
+// The session link holds a private token read in memory and never logged or passed via argv.
 
 import Cocoa
 import WebKit
@@ -17,7 +11,7 @@ import WebKit
 private var logURL: URL { recodeHomeDirectory().appendingPathComponent("Library/Logs/Recodeing.log") }
 private var supportURL: URL { recodeHomeDirectory().appendingPathComponent("Library/Application Support/Recodeing") }
 private let allowedProviders: Set<String> = [
-    "anthropic", "claude-agent", "chatgpt", "openai", "deepseek", "gemini", "openrouter", "local",
+    "anthropic", "claude-agent", "chatgpt", "openai", "deepseek", "gemini", "gemini-agent", "openrouter", "local",
 ]
 private let confTemplate = """
     # Recodeing desktop app settings. Lines are name=value; lines starting with # are ignored.
@@ -26,7 +20,7 @@ private let confTemplate = """
     # otherwise opens the offline demo.
     #
     # project   the folder to work in
-    # provider  anthropic, claude-agent, chatgpt, openai, gemini, openrouter or local
+    # provider  anthropic, claude-agent, chatgpt, openai, gemini, gemini-agent, openrouter or local
     # model     a model id your account can use
     # bots      on or off. On by default. Set bots=off to disable Bots.
     # ui_dir    live UI: a checkout's crates/recode-server/ui folder. The page is read from it on
@@ -265,6 +259,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         }
         buildMenu()
         buildWindow()
+        RecodeMenuBarController.shared.install(delegate: self)
         openLog()
         recodeActivateApp()
         guard Launch.read().arguments.contains("--demo") else {
@@ -362,7 +357,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         }
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !(window?.isVisible ?? false) && !(window?.isMiniaturized ?? false) }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {
         isQuitting = true
@@ -377,9 +372,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             backing: .buffered, defer: false)
         window.title = "Recodeing"
         window.minSize = NSSize(width: 820, height: 560)
-        // The page fills the whole window and the window buttons sit over its top-left corner.
-        // An empty unified toolbar makes the button row tall enough to line up with the page's
-        // own top bar.
+        // Full-height web page with traffic lights inset over the top bar.
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.toolbar = NSToolbar()
@@ -714,7 +707,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         }
     }
 
-    /// Server output, a line at a time. The line with the private link is used and not logged.
+    // Server output, a line at a time. The private session link is used and never logged.
     private func received(_ data: Data) {
         pending.append(data)
         while let newline = pending.firstIndex(of: 0x0A) {
@@ -734,7 +727,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
 
     private func open(link: String) {
         guard let url = URL(string: link), let port = url.port else { return }
-        origin = "http://127.0.0.1:\(port)"
+        let base = "http://127.0.0.1:\(port)"
+        origin = base
+        RecodeMenuBarController.shared.connect(origin: base, token: url.fragment ?? "")
         webView.load(URLRequest(url: url))
     }
 
@@ -823,9 +818,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         }
     }
 
-    /// Full screen has no window buttons, so the page takes its room back.
-    /// In full screen the empty toolbar would turn into a solid bar across the top of the page,
-    /// so it is taken away there and put back on the way out.
+    /// Full screen hides the empty toolbar and restores it on exit.
     func windowWillEnterFullScreen(_ notification: Notification) {
         window.toolbar?.isVisible = false
         webView.evaluateJavaScript("document.documentElement.dataset.shellFullscreen = 'true'")
@@ -836,7 +829,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         webView.evaluateJavaScript("delete document.documentElement.dataset.shellFullscreen")
     }
 
-    /// The toolbar set during the animation does not always stick, so it is set again after it.
+    // Re-apply toolbar visibility after animation.
     func windowDidExitFullScreen(_ notification: Notification) {
         window.toolbar?.isVisible = true
         if minimizeAfterFullScreen {

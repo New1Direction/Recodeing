@@ -922,6 +922,33 @@ function openImageViewer(src, name) {
   });
 }
 
+function insertTimelineCard(card) {
+  if (!card) return;
+  settleActivity();
+  ui.timeline.insertBefore(card, typingIndicatorEl());
+  if (++entries > MAX_TIMELINE_ENTRIES) trimOldestEntry();
+  scrollIfFollowing(timelineFollowing);
+}
+
+const chatMediaTracker = (globalThis.recodeChatMediaTracker = globalThis.RecodeChatMedia?.createSessionTracker({
+  resolveTicket: (path) =>
+    fetch("/api/media/ticket", { method: "POST", credentials: "same-origin", headers: { ...apiHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ path }) })
+      .then((r) => r.json())
+      .then((d) => { if (!d?.ok) throw new Error(d?.error || "unavailable"); return d; }),
+  fetchRecent: (sinceMs) =>
+    fetch("/api/media/recent", { method: "POST", credentials: "same-origin", headers: { ...apiHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ since_ms: sinceMs }) })
+      .then((r) => (r.ok ? r.json() : { items: [] }))
+      .then((d) => d.items || []),
+  onOpenImage: (src, name) => openImageViewer(src, name),
+  onPathClick: (path) => { navigator.clipboard?.writeText(path).then(() => showMagicToast("Copied path", safe(path), "ok")).catch(() => {}); },
+  onAttachFrame: (file, info) => {
+    attachImageFile(file);
+    if (info?.formattedTime && ui.prompt && !ui.prompt.value.trim()) { ui.prompt.value = `Inspect frame ${info.formattedTime} of ${info.path}: `; controls(); }
+    ui.prompt?.focus();
+  },
+  onNotify: (title, detail) => showMagicToast(safe(title), safe(detail), ""),
+}));
+
 /** Unplugged mode's meter line after a step, as the model reads it: `[meter] step 3 · …`. */
 const METER_PREFIX = /^\[meter\]\s*/;
 
@@ -1835,13 +1862,11 @@ function appendAddressText(parent, text, enabled) {
 }
 
 function appendInlineMarkdown(parent, rawText, allowPills = true) {
-  const tokenRe = /`([^`\n]+)`|\[([^\]\n]+)\]\(([^)\s]+)\)|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*/g;
+  const tokenRe = /`([^`\n]+)`|(!?)\[([^\]\n]*)\]\(([^)\s]+)\)|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*/g;
   let last = 0;
   let match;
   while ((match = tokenRe.exec(rawText)) !== null) {
-    if (match.index > last) {
-      appendAddressText(parent, rawText.slice(last, match.index), allowPills);
-    }
+    if (match.index > last) appendAddressText(parent, rawText.slice(last, match.index), allowPills);
     if (match[1] !== undefined) {
       const token = match[1];
       const looksLikePath =
@@ -1853,10 +1878,7 @@ function appendInlineMarkdown(parent, rawText, allowPills = true) {
         pill.className = "md-file-pill";
         pill.textContent = token;
         pill.title = `Open ${token} in Files`;
-        pill.addEventListener("click", () => {
-          switchView("files");
-          void openEditorFile(token, true);
-        });
+        pill.addEventListener("click", () => { switchView("files"); void openEditorFile(token, true); });
         parent.append(pill);
       } else {
         const code = document.createElement("code");
@@ -1864,44 +1886,47 @@ function appendInlineMarkdown(parent, rawText, allowPills = true) {
         parent.append(code);
       }
       if (allowPills) parent.append(inlineCopy(token, "inline value"));
-    } else if (match[2] !== undefined && match[3] !== undefined) {
+    } else if (match[3] !== undefined && match[4] !== undefined) {
+      const isBang = match[2] === "!";
+      const localMedia = isBang ? globalThis.RecodeChatMedia?.normalizeMediaPath(match[4]) : null;
+      if (localMedia) {
+        const code = document.createElement("code");
+        code.textContent = match[3] ? `${match[3]} (${localMedia.path})` : localMedia.path;
+        parent.append(code);
+        last = tokenRe.lastIndex;
+        continue;
+      }
       let safeHref = null;
       try {
-        const rawUrl = match[3];
-        if (/^https?:\/\//i.test(rawUrl)) {
+        const rawUrl = match[4];
+        if (!isBang && /^https?:\/\//i.test(rawUrl)) {
           const parsed = new URL(rawUrl);
-          if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-            safeHref = rawUrl;
-          }
+          if (parsed.protocol === "http:" || parsed.protocol === "https:") safeHref = rawUrl;
         }
-      } catch {
-        safeHref = null;
-      }
+      } catch { safeHref = null; }
       if (safeHref) {
         const a = document.createElement("a");
         a.href = safeHref;
         a.target = "_blank";
         a.rel = "noopener noreferrer";
-        appendInlineMarkdown(a, match[2], false);
+        appendInlineMarkdown(a, match[3], false);
         parent.append(a);
         if (allowPills) parent.append(inlineCopy(safeHref, "link address"));
       } else {
         parent.append(document.createTextNode(match[0]));
       }
-    } else if (match[4] !== undefined) {
-      const strong = document.createElement("strong");
-      appendInlineMarkdown(strong, match[4], allowPills);
-      parent.append(strong);
     } else if (match[5] !== undefined) {
+      const strong = document.createElement("strong");
+      appendInlineMarkdown(strong, match[5], allowPills);
+      parent.append(strong);
+    } else if (match[6] !== undefined) {
       const em = document.createElement("em");
-      appendInlineMarkdown(em, match[5], allowPills);
+      appendInlineMarkdown(em, match[6], allowPills);
       parent.append(em);
     }
     last = tokenRe.lastIndex;
   }
-  if (last < rawText.length) {
-    appendAddressText(parent, rawText.slice(last), allowPills);
-  }
+  if (last < rawText.length) appendAddressText(parent, rawText.slice(last), allowPills);
 }
 
 function renderMarkdown(rawText) {
@@ -1959,15 +1984,14 @@ function renderMarkdown(rawText) {
       continue;
     }
 
-    if (!line.trim()) {
-      i++;
-      continue;
-    }
+    if (!line.trim()) { i++; continue; }
+
+    const mediaFig = globalThis.recodeChatMediaTracker?.renderMarkdownLine(document, line);
+    if (mediaFig) { frag.append(mediaFig); i++; continue; }
 
     const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
     if (headingMatch) {
-      const level = headingMatch[1].length;
-      const h = document.createElement(`h${level}`);
+      const h = document.createElement(`h${headingMatch[1].length}`);
       appendInlineMarkdown(h, headingMatch[2]);
       frag.append(h);
       i++;
@@ -2002,6 +2026,7 @@ function renderMarkdown(rawText) {
     while (
       i < lines.length &&
       lines[i].trim() &&
+      !globalThis.RecodeChatMedia?.parseStandaloneMediaLine(lines[i]) &&
       !/^\s*```/.test(lines[i]) &&
       !/^#{1,3}\s+/.test(lines[i]) &&
       !/^\s*[-*+]\s+/.test(lines[i]) &&
@@ -2016,6 +2041,7 @@ function renderMarkdown(rawText) {
       appendInlineMarkdown(p, pLine);
     });
     frag.append(p);
+    for (const fig of globalThis.recodeChatMediaTracker?.renderParagraphMedia(document, paraLines) || []) frag.append(fig);
   }
 
   return frag;
@@ -2600,9 +2626,8 @@ function updateMainChatCard(takes) {
     : latest.rl_grade === "verified_fail"
       ? " · ✗ Check failed"
       : "";
-  if (meta) {
-    meta.textContent = `${label} (${Number(latest.message_count || 0)} msgs${statusTag})`;
-  }
+  const msgCount = Number(latest.message_count || 0);
+  if (meta) meta.textContent = `${label} · ${msgCount} ${msgCount === 1 ? "message" : "messages"}${statusTag}`;
   card.hidden = false;
   if (!autoMainChatCheckedOnce) {
     autoMainChatCheckedOnce = true;
@@ -2762,9 +2787,7 @@ async function resumeTake(takeId) {
     for (const msg of msgs) {
       renderStoredOrLiveMessage(msg);
     }
-    if (ui["session-config"] && msgs.length > 0) {
-      ui["session-config"].open = false;
-    }
+    if (ui["session-config"] && msgs.length > 0) ui["session-config"].open = false;
     ended = false;
     finishing = false;
     active = false;
@@ -2776,6 +2799,7 @@ async function resumeTake(takeId) {
     pendingAction = null;
   }
 }
+globalThis.recodeResumeTake = (id) => { if (id) pendingAction = resumeTake(id); };
 
 async function switchModel(provider, model) {
   if (sessionMode !== "live") return;
@@ -3249,46 +3273,23 @@ function renderStoredOrLiveMessage(event) {
     for (const block of event.message.content) {
       if (block.type === "text" && typeof block.text === "string") {
         if (ui["session-config"]) ui["session-config"].open = false;
+        chatMediaTracker?.resetTurn();
         const shown = chatImages.splitImageRefs(block.text);
         setActiveThreadTitle(shown.text || block.text);
-        entry(
-          "user",
-          "You",
-          event.delivery === "punch_in" ? "steering" : "task",
-          shown.text,
-          "",
-          { attachments: shown.images },
-        );
+        entry("user", "You", event.delivery === "punch_in" ? "steering" : "task", shown.text, "", { attachments: shown.images });
         firstSent = true;
         active = true;
         controls();
       } else if (block.type === "tool_result") {
         const content = textBlocks(block.content);
-        const diff =
-          event.tool?.display?.kind === "diff" &&
-          typeof event.tool.display.unified === "string"
-            ? event.tool.display
-            : null;
+        const diff = event.tool?.display?.kind === "diff" && typeof event.tool.display.unified === "string" ? event.tool.display : null;
         const callKey = block.tool_use_id || event.tool?.id || event.tool?.name || null;
-        if (event.tool?.name === "swarm") {
-          void ensureSwarmsLoaded().then((api) => api?.refreshNow()).catch(() => {});
-        }
-        upsertToolEntry(
-          callKey,
-          event.tool?.name || "",
-          block.is_error ? "error" : "done",
-          content || "No text result reported.",
-          diff,
-        );
-        // A page the agent published shows in the chat as a card (chat-visuals.js).
+        if (event.tool?.name === "swarm") void ensureSwarmsLoaded().then((api) => api?.refreshNow()).catch(() => {});
+        upsertToolEntry(callKey, event.tool?.name || "", block.is_error ? "error" : "done", content || "No text result reported.", diff);
+        // A page the agent published, or media from a tool/E2E run, shows as a card in the chat.
         const openGallery = () => switchView("pressings");
-        const card = !block.is_error && globalThis.RecodeChatVisuals?.pressingCard(event.tool, content, { openGallery });
-        if (card) {
-          settleActivity();
-          ui.timeline.insertBefore(card, typingIndicatorEl());
-          if (++entries > MAX_TIMELINE_ENTRIES) trimOldestEntry();
-          scrollIfFollowing(timelineFollowing);
-        }
+        insertTimelineCard(!block.is_error && globalThis.RecodeChatVisuals?.pressingCard(event.tool, content, { openGallery }));
+        void chatMediaTracker?.handleToolResult(document, callKey, event.tool?.name, Boolean(block.is_error), content, insertTimelineCard);
       }
     }
   } else if (
@@ -3332,13 +3333,9 @@ function renderStoredOrLiveMessage(event) {
           });
         }
       } else if (block.type === "tool_use") {
-        upsertToolEntry(
-          block.id || block.name || null,
-          block.name || "Tool",
-          "queued",
-          block.input || null,
-          null,
-        );
+        const useKey = block.id || block.name || null;
+        chatMediaTracker?.recordCall(useKey, block.name, block.input, false);
+        upsertToolEntry(useKey, block.name || "Tool", "queued", block.input || null, null);
       }
     }
     resetStreaming();
@@ -3455,13 +3452,9 @@ function onEvent(event) {
       case "tool_started": {
         // The call's id ties this row to its call and result. Keying by name let a second
         // run of the same tool take over the first one's row, hiding that the first failed.
-        upsertToolEntry(
-          chatActivity.stepKey(event) || event.name || null,
-          event.name || "Tool",
-          "running",
-          event.input || null,
-          null,
-        );
+        const startKey = chatActivity.stepKey(event) || event.name || null;
+        chatMediaTracker?.recordCall(startKey, event.name, event.input, true);
+        upsertToolEntry(startKey, event.name || "Tool", "running", event.input || null, null);
         break;
       }
       case "gate":
@@ -6427,16 +6420,9 @@ function renderWorkspacesUi(data) {
 
 async function loadWorkspaces() {
   try {
-    const res = await fetch("/api/workspaces", {
-      credentials: "same-origin",
-      headers: apiHeaders(false),
-    });
-    if (!res.ok) return;
-    const data = await res.json();
-    renderWorkspacesUi(data);
-  } catch {
-    // Non-fatal UI refresh failure.
-  }
+    const res = await fetch("/api/workspaces", { credentials: "same-origin", headers: apiHeaders(false) });
+    if (res.ok) renderWorkspacesUi(await res.json());
+  } catch {}
 }
 
 async function switchWorkspacePath(path) {
@@ -6467,6 +6453,7 @@ async function switchWorkspacePath(path) {
     pendingAction = null;
   }
 }
+globalThis.recodeSwitchWorkspace = (p) => (p ? (pendingAction = switchWorkspacePath(p)) : undefined);
 
 async function toggleDoguMcp() {
   const currentlyEnabled = Boolean(workspacesState?.dogu?.enabled);

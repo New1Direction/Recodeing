@@ -1,0 +1,465 @@
+"use strict";
+// Zero-Repo Consumer "+ New App" Creator + Live Split App Preview with Tap-to-Comment,
+// Closed-Loop Runtime Error Telemetry (console/uncaught/network), 1-Click AI Visual Check,
+// and 1-Click Ship & Publish right beside Chat. Pure DOM construction only.
+(() => {
+  const token = () => {
+    try { return sessionStorage.getItem("recode-session-token") || ""; } catch { return ""; }
+  };
+
+  async function api(method, path, body) {
+    const headers = {};
+    const tok = token();
+    if (tok) headers.Authorization = `Bearer ${tok}`;
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    const res = await fetch(path, {
+      method,
+      credentials: "same-origin",
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.message || data.error || `HTTP ${res.status}`);
+    return data;
+  }
+
+  function make(tag, cls, text) {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text !== undefined && text !== null) el.textContent = String(text);
+    return el;
+  }
+
+  function btn(label, cls, onClick, title) {
+    const b = make("button", cls || "button quiet btn-xs", label);
+    b.type = "button";
+    if (title) b.title = title;
+    if (onClick) b.addEventListener("click", () => onClick(b));
+    return b;
+  }
+
+  let modalEl = null;
+  let splitDock = null;
+  let previewFrame = null;
+  let runtimeBadgeBtn = null;
+  let runtimeDrawerEl = null;
+  let dataDrawerEl = null;
+  let runtimeErrors = [];
+  let tapMode = false;
+  let mobileViewport = false;
+
+  function closeModal() {
+    if (modalEl) { modalEl.remove(); modalEl = null; }
+  }
+
+  function formatFixPrompt(errors) {
+    const lines = errors.slice(-6).map((e, idx) => {
+      const loc = e.source ? ` (${e.source}${e.line ? `:${e.line}` : ""})` : "";
+      const stackLine = e.stack ? `\n   Stack: ${String(e.stack).split("\n").slice(0, 3).join(" | ")}` : "";
+      return `${idx + 1}. [${e.kind}] ${e.message}${loc}${stackLine}`;
+    });
+    return `Fix the following live runtime error(s) detected in the app preview and verify the app runs cleanly with zero console or network errors:\n\n${lines.join("\n")}`;
+  }
+
+  function sendFixToChat(errors) {
+    if (!errors.length) return;
+    const promptBox = document.getElementById("prompt");
+    const composer = document.getElementById("composer");
+    if (!promptBox) return;
+    promptBox.value = formatFixPrompt(errors);
+    promptBox.dispatchEvent(new Event("input", { bubbles: true }));
+    const busy = !document.getElementById("send-later")?.hidden || document.getElementById("send")?.disabled;
+    if (composer && !busy) {
+      composer.requestSubmit();
+    } else {
+      promptBox.focus();
+    }
+  }
+
+  function renderRuntimeState() {
+    if (!runtimeBadgeBtn) return;
+    const n = runtimeErrors.length;
+    runtimeBadgeBtn.hidden = n === 0;
+    runtimeBadgeBtn.textContent = `🔴 ${n} Error${n === 1 ? "" : "s"}`;
+    if (!runtimeDrawerEl) return;
+    if (n === 0) {
+      runtimeDrawerEl.hidden = true;
+      runtimeDrawerEl.replaceChildren();
+      return;
+    }
+    runtimeDrawerEl.replaceChildren();
+    const head = make("div", "rc-rt-drawer-head");
+    head.append(
+      make("strong", null, `Runtime Telemetry (${n} issue${n === 1 ? "" : "s"})`),
+      make("div", "ft-nav-btns"),
+    );
+    const actions = head.lastChild;
+    actions.append(
+      btn("🛠 Fix All in Chat", "button primary btn-xs", () => {
+        sendFixToChat(runtimeErrors);
+      }),
+      btn("Clear", "button quiet btn-xs", async () => {
+        runtimeErrors = [];
+        renderRuntimeState();
+        await api("DELETE", "/api/runtime/telemetry").catch(() => {});
+      }),
+    );
+    const list = make("div", "rc-rt-drawer-list");
+    for (const item of runtimeErrors.slice(-8).reverse()) {
+      const row = make("div", "rc-rt-error-row");
+      const meta = make("div", "rc-rt-error-meta");
+      meta.append(
+        make("span", "rc-rt-kind", item.kind || "error"),
+        make("span", "rebot-card-meta", item.source ? `${item.source}${item.line ? `:${item.line}` : ""}` : ""),
+      );
+      const msg = make("code", "rc-rt-msg", item.message || "");
+      const rowBtns = make("div", "ft-nav-btns");
+      if (item.source) {
+        const cleanSrc = String(item.source).replace(/^https?:\/\/[^/]+/, "").replace(/^\/app-preview\//, "");
+        if (cleanSrc && !cleanSrc.startsWith("http")) {
+          rowBtns.append(
+            btn("↗ Editor", "button quiet btn-xs", () => {
+              globalThis.RecodeStudioHub?.openInEditor?.(cleanSrc, item.line || 1);
+            }, "Jump directly to this file and line in your editor"),
+          );
+        }
+      }
+      rowBtns.append(btn("Fix →", "button secondary btn-xs", () => sendFixToChat([item])));
+      row.append(meta, msg, rowBtns);
+      list.append(row);
+    }
+    runtimeDrawerEl.append(head, list);
+  }
+
+  async function syncStoredTelemetry() {
+    const data = await api("GET", "/api/runtime/telemetry").catch(() => null);
+    if (data && Array.isArray(data.errors)) {
+      runtimeErrors = data.errors;
+      renderRuntimeState();
+    }
+  }
+
+  function openNewAppModal(prefillIdea = "") {
+    closeModal();
+    const wrap = make("div", "rebot-sheet");
+    const card = make("div", "rebot-sheet-card orb-modal-card");
+    const head = make("div", "rebot-sheet-head");
+    head.append(
+      make("h3", null, "✨ Create a New App (Zero Repo Setup)"),
+      btn("✕", "button quiet btn-xs", closeModal, "Close"),
+    );
+
+    const form = make("form", "rebot-form");
+    form.append(make(
+      "p",
+      "rebot-card-meta",
+      "Describe what you want to make in plain English. Recodeing creates a clean project in ~/RecodeingApps, opens the live interactive app beside Chat, and builds it while you watch.",
+    ));
+
+    const ideaIn = make("textarea", "rebot-input");
+    ideaIn.rows = 3;
+    ideaIn.required = true;
+    ideaIn.value = prefillIdea;
+    ideaIn.placeholder = "e.g. A shared team habit & streak board with live multi-device sync, dark glass cards…";
+
+    // Optional URL Blueprint Cloner
+    const bpRow = make("div", "orb-form-row");
+    const urlIn = make("input", "rebot-input");
+    urlIn.placeholder = "🌐 Optional: paste any website URL to extract its colors, fonts & layout blueprint…";
+    const bpMeta = make("div", "rebot-card-meta");
+    bpMeta.hidden = true;
+    const bpBtn = btn("Extract Blueprint", "button secondary btn-xs", async (b) => {
+      const u = urlIn.value.trim();
+      if (!u) return;
+      b.disabled = true;
+      try {
+        const bp = await globalThis.RecodeVisualIntake?.extractUrlBlueprint?.(u, true);
+        if (bp && bp.blueprint_prompt) {
+          ideaIn.value = bp.blueprint_prompt;
+          const colors = (bp.colors || []).slice(0, 5).join(" · ");
+          bpMeta.textContent = `✓ Extracted "${bp.title}"${colors ? ` (${colors})` : ""}`;
+          bpMeta.hidden = false;
+        }
+      } catch (e) {
+        bpMeta.textContent = `Blueprint note: ${e.message}`;
+        bpMeta.hidden = false;
+      } finally { b.disabled = false; }
+    });
+    bpRow.append(urlIn, bpBtn);
+
+    const row = make("div", "orb-form-row");
+    const nameIn = make("input", "rebot-input");
+    nameIn.placeholder = "App name (optional)";
+    const tplSel = make("select", "rebot-input");
+    for (const [v, t] of [
+      ["interactive_web", "Interactive Web App (Live Preview)"],
+      ["tool_dashboard", "Dashboard / Utility Tool"],
+      ["landing_page", "Product Landing Page"],
+    ]) {
+      const o = make("option", null, t);
+      o.value = v;
+      tplSel.append(o);
+    }
+    row.append(nameIn, tplSel);
+
+    const err = make("div", "rebot-card-meta");
+    err.style.color = "var(--coral)";
+    err.hidden = true;
+    const submitB = btn("Create & Open Live Preview →", "button primary", null);
+    submitB.type = "submit";
+    form.append(bpRow, bpMeta, ideaIn, row, err, submitB);
+
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      err.hidden = true;
+      submitB.disabled = true;
+      try {
+        const res = await api("POST", "/api/apps/create", {
+          idea: ideaIn.value.trim(),
+          name: nameIn.value.trim() || undefined,
+          template: tplSel.value,
+        });
+        closeModal();
+        runtimeErrors = [];
+        renderRuntimeState();
+        const wsLabel = document.getElementById("workspace-name");
+        if (wsLabel && res.project_name) wsLabel.textContent = res.project_name;
+        globalThis.RecodeRebotHome?.close?.();
+        document.getElementById("nav-session")?.click();
+        openLivePreviewDock(res.preview_url || "/app-preview/");
+
+        const promptBox = document.getElementById("prompt");
+        const composer = document.getElementById("composer");
+        if (promptBox && composer && res.kickoff_prompt) {
+          promptBox.value = res.kickoff_prompt;
+          promptBox.dispatchEvent(new Event("input", { bubbles: true }));
+          const busy = !document.getElementById("send-later")?.hidden || document.getElementById("send")?.disabled;
+          if (!busy) composer.requestSubmit();
+          else promptBox.focus();
+        }
+      } catch (e) {
+        err.textContent = e.message;
+        err.hidden = false;
+      } finally {
+        submitB.disabled = false;
+      }
+    });
+
+    card.append(head, form);
+    wrap.append(card);
+    wrap.addEventListener("click", (ev) => { if (ev.target === wrap) closeModal(); });
+    document.body.append(wrap);
+    modalEl = wrap;
+    ideaIn.focus();
+  }
+
+  function openLivePreviewDock(url = "/app-preview/") {
+    const views = document.getElementById("workspace-views");
+    if (!views) return;
+    views.classList.add("has-live-app-dock");
+
+    if (!splitDock) {
+      splitDock = make("aside", "app-live-dock");
+      splitDock.id = "app-live-dock";
+
+      const bar = make("div", "app-live-bar");
+      const title = make("strong", "app-live-title", "⚡ Live App Preview");
+      const controls = make("div", "ft-nav-btns");
+
+      runtimeBadgeBtn = btn("🔴 0 Errors", "button secondary btn-xs rc-rt-pill", () => {
+        if (runtimeDrawerEl) runtimeDrawerEl.hidden = !runtimeDrawerEl.hidden;
+      }, "Inspect live JS, console.error, and network errors captured in the preview");
+      runtimeBadgeBtn.hidden = true;
+
+      const tapBtn = btn("🎯 Tap to Edit", "button secondary btn-xs", (b) => {
+        tapMode = !tapMode;
+        b.classList.toggle("is-open", tapMode);
+        previewFrame?.contentWindow?.postMessage({ type: "recode-tap-mode", enabled: tapMode }, "*");
+      }, "Click any element in your live app to describe a change in Chat");
+      tapBtn.id = "app-tap-edit-btn";
+
+      const sizeBtn = btn("📱 Mobile", "button quiet btn-xs", (b) => {
+        mobileViewport = !mobileViewport;
+        splitDock.classList.toggle("is-mobile-frame", mobileViewport);
+        b.textContent = mobileViewport ? "🖥 Desktop" : "📱 Mobile";
+      }, "Toggle mobile vs desktop preview width");
+
+      const dataBtn = btn("🗄 Data", "button quiet btn-xs", async () => {
+        if (!dataDrawerEl) return;
+        dataDrawerEl.hidden = !dataDrawerEl.hidden;
+        if (!dataDrawerEl.hidden) await refreshDataDrawer();
+      }, "Inspect live built-in Full-Stack App DB collections & KV state");
+
+      const pinBtn = btn("📌 Pin", "button quiet btn-xs", async (b) => {
+        b.disabled = true;
+        try {
+          await globalThis.RecodePins?.pinCurrentState?.();
+          b.textContent = "📌 Pinned";
+          setTimeout(() => { b.textContent = "📌 Pin"; }, 1800);
+        } catch {
+          globalThis.RecodePins?.openModal?.();
+        } finally { b.disabled = false; }
+      }, "Pin current working UI landmarks & 0-error invariant");
+
+      const annotBtn = btn("📸", "button quiet btn-xs", () => {
+        globalThis.RecodeVisualIntake?.openAnnotator?.("");
+      }, "Snap & draw arrows/boxes over the UI");
+
+      const criticBtn = btn("👁 Check", "button quiet btn-xs", async (b) => {
+        b.disabled = true;
+        try {
+          const audit = await api("POST", "/api/visual/audit", {
+            viewport: mobileViewport ? "mobile" : "desktop",
+          });
+          globalThis.RecodeWorkReceipt?.appendVisualAuditEntry?.(audit);
+        } catch {} finally { b.disabled = false; }
+      }, "Capture a headless screenshot + DOM & runtime error check and drop it into Chat");
+
+      const shipBtn = btn("🚀 Ship", "button primary btn-xs", () => {
+        globalThis.RecodeShip?.openModal?.("app");
+      }, "Publish this live app to a shareable URL or ship a GitHub PR");
+
+      const reloadBtn = btn("↻", "button quiet btn-xs", () => reloadPreview(), "Reload preview");
+      const closeBtn = btn("✕", "button quiet btn-xs", () => closeLivePreviewDock(), "Close live preview");
+
+      controls.append(runtimeBadgeBtn, tapBtn, dataBtn, pinBtn, annotBtn, sizeBtn, criticBtn, shipBtn, reloadBtn, closeBtn);
+      bar.append(title, controls);
+
+      runtimeDrawerEl = make("div", "rc-rt-drawer");
+      runtimeDrawerEl.hidden = true;
+
+      dataDrawerEl = make("div", "rc-db-drawer");
+      dataDrawerEl.hidden = true;
+
+      const stage = make("div", "app-live-stage");
+      previewFrame = make("iframe", "app-live-iframe");
+      previewFrame.title = "Live App Preview";
+      previewFrame.setAttribute("sandbox", "allow-scripts allow-forms allow-same-origin allow-modals");
+      stage.append(previewFrame);
+
+      splitDock.append(bar, runtimeDrawerEl, dataDrawerEl, stage);
+      views.append(splitDock);
+    }
+
+    splitDock.hidden = false;
+    previewFrame.src = `${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`;
+    void syncStoredTelemetry();
+  }
+
+  async function refreshDataDrawer() {
+    if (!dataDrawerEl) return;
+    dataDrawerEl.replaceChildren(make("span", "rebot-card-meta", "Loading App DB…"));
+    try {
+      const db = await api("GET", "/api/app-db");
+      dataDrawerEl.replaceChildren();
+      const head = make("div", "rc-rt-drawer-head");
+      head.append(
+        make("strong", null, `🗄 Built-In App DB (${db.slug})`),
+        make("div", "ft-nav-btns"),
+      );
+      head.lastChild.append(
+        btn("+ Test Row", "button secondary btn-xs", async () => {
+          await api("POST", `/app-db/${encodeURIComponent(db.slug)}/items`, {
+            title: "Sample persisted item",
+            done: false,
+          });
+          await refreshDataDrawer();
+        }),
+        btn("↻", "button quiet btn-xs", () => refreshDataDrawer()),
+      );
+      dataDrawerEl.append(head);
+      const cols = Array.isArray(db.collections) ? db.collections : [];
+      const kvKeys = Object.keys(db.kv || {});
+      if (cols.length === 0 && kvKeys.length === 0) {
+        dataDrawerEl.append(
+          make(
+            "div",
+            "rebot-card-meta",
+            "Empty DB — apps using `RecodeDB.collection('items').add(...)` or `RecodeDB.kv.set(...)` persist and sync live here.",
+          ),
+        );
+        return;
+      }
+      for (const c of cols) {
+        const line = make("div", "rc-db-col-row");
+        line.append(
+          make("strong", null, `${c.name} (${c.count})`),
+          make("code", "rc-rt-msg", JSON.stringify((c.sample || []).slice(0, 2))),
+        );
+        dataDrawerEl.append(line);
+      }
+      if (kvKeys.length > 0) {
+        dataDrawerEl.append(make("code", "rc-rt-msg", `KV: ${JSON.stringify(db.kv)}`));
+      }
+    } catch (e) {
+      dataDrawerEl.replaceChildren(make("span", "rebot-card-meta", e.message));
+    }
+  }
+
+  function reloadPreview() {
+    if (!previewFrame || !splitDock || splitDock.hidden) return;
+    runtimeErrors = [];
+    renderRuntimeState();
+    void api("DELETE", "/api/runtime/telemetry").catch(() => {});
+    const base = (previewFrame.src || "/app-preview/").split("?")[0];
+    previewFrame.src = `${base}?t=${Date.now()}`;
+  }
+
+  function closeLivePreviewDock() {
+    document.getElementById("workspace-views")?.classList.remove("has-live-app-dock");
+    if (splitDock) splitDock.hidden = true;
+    tapMode = false;
+  }
+
+  function listenPreviewMessages() {
+    window.addEventListener("message", (ev) => {
+      if (!ev.data || typeof ev.data !== "object") return;
+      if (ev.data.type === "recode-runtime-error" && ev.data.entry) {
+        const entry = ev.data.entry;
+        const prev = runtimeErrors[runtimeErrors.length - 1];
+        if (!prev || prev.message !== entry.message || prev.kind !== entry.kind) {
+          runtimeErrors.push(entry);
+          if (runtimeErrors.length > 40) runtimeErrors.shift();
+          renderRuntimeState();
+        }
+        return;
+      }
+      if (ev.data.type !== "recode-element-picked") return;
+      tapMode = false;
+      document.getElementById("app-tap-edit-btn")?.classList.remove("is-open");
+      previewFrame?.contentWindow?.postMessage({ type: "recode-tap-mode", enabled: false }, "*");
+
+      const selector = String(ev.data.selector || "element");
+      const text = String(ev.data.text || "").trim();
+      const promptBox = document.getElementById("prompt");
+      if (promptBox) {
+        const label = text ? `\`${selector}\` ("${text}")` : `\`${selector}\``;
+        promptBox.value = `Update ${label}: `;
+        promptBox.focus();
+      }
+    });
+  }
+
+  function mountTopbarPreviewButton() {
+    const actions = document.querySelector(".topbar .top-actions");
+    if (!actions || document.getElementById("app-new-trigger")) return;
+    const newB = btn("✨ New App", "button quiet theme-trigger", () => openNewAppModal(), "Create a new app from an idea with live Split Preview");
+    newB.id = "app-new-trigger";
+    actions.insertBefore(newB, actions.firstChild);
+  }
+
+  function boot() {
+    mountTopbarPreviewButton();
+    listenPreviewMessages();
+    globalThis.RecodeAppCreator = {
+      openNewApp: openNewAppModal,
+      openPreview: openLivePreviewDock,
+      reloadPreview,
+      closePreview: closeLivePreviewDock,
+      getRuntimeErrors: () => runtimeErrors.slice(),
+    };
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot, { once: true });
+  else boot();
+})();

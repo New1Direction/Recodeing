@@ -27,6 +27,7 @@ pub mod eval;
 mod helper_output;
 mod history;
 pub mod imorb;
+pub mod lessons;
 mod mcp;
 mod mcp_switch;
 mod mentions;
@@ -40,6 +41,7 @@ mod read_dedup;
 mod recall;
 mod riff_command;
 pub use riff_command::RunnableRiff;
+mod librarian_subagent;
 mod scratch;
 mod search_subagent;
 mod second_ear;
@@ -56,6 +58,8 @@ mod unplugged;
 mod unplugged_comp;
 pub mod worktree;
 
+use lessons::*;
+use librarian_subagent::*;
 use notes::*;
 use scratch::*;
 use search_subagent::*;
@@ -380,7 +384,7 @@ const ULTRASPEED_DIRECTIVE: &str = "UltraSpeed mode is active: minimize round-tr
 pub const CHAT_VISUALS_ENV: &str = "RECODE_CHAT_VISUALS";
 
 /// Tells the model which fenced blocks the dashboard's chat draws as pictures.
-pub const CHAT_VISUALS_GUIDANCE: &str = "This chat draws three fenced blocks as pictures: ```chart holding JSON {\"type\": \"bar\"|\"line\"|\"pie\"|\"donut\", \"title\", \"units\", \"labels\": [...], \"series\": [{\"name\", \"values\": [numbers]}]}; ```mermaid holding a flowchart (graph TD or LR; A[Box] --> B(Round); A -->|label| C{Choice}); and ```timeline holding a JSON list of {\"when\", \"what\"}. Use one when a picture is clearer than prose, and keep it small: at most 60 labels, 8 series, 40 nodes or 40 events.";
+pub const CHAT_VISUALS_GUIDANCE: &str = "This chat draws three fenced blocks as pictures: ```chart holding JSON {\"type\": \"bar\"|\"line\"|\"pie\"|\"donut\", \"title\", \"units\", \"labels\": [...], \"series\": [{\"name\", \"values\": [numbers]}]}; ```mermaid holding a flowchart (graph TD or LR; A[Box] --> B(Round); A -->|label| C{Choice}); and ```timeline holding a JSON list of {\"when\", \"what\"}. Use one when a picture is clearer than prose, and keep it small: at most 60 labels, 8 series, 40 nodes or 40 events. Project images and videos (`![caption](path.png)` or `![caption](path.webm)`) render and play inline in the chat.";
 
 pub struct Agent {
     provider: Arc<dyn Provider>,

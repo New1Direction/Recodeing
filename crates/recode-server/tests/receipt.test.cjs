@@ -163,3 +163,23 @@ test("a patch that only previews counts no file as edited", () => {
     assert.deepEqual(receipt.summarizeVerification(finished).filesModified, []);
   }
 });
+
+test("E2E runners and formal proof tools count as verification checks", () => {
+  for (const command of ["npx playwright test", "npx cypress run", "maestro test flow.yaml", "rattle check src/budget.rattle"]) {
+    const receipt = new WorkReceipt();
+    receipt.observe(user("Verify change"));
+    receipt.observe(proposed("call1", "execute_command"));
+    receipt.observe({
+      type: "system",
+      subtype: "tool_started",
+      tool_use_id: "call1",
+      name: "execute_command",
+      input: { command },
+    });
+    receipt.observe(result("call1", false));
+    const finished = receipt.observe({ type: "system", subtype: "turn_finished", stop_reason: "end_turn" });
+    const summary = receipt.summarizeVerification(finished);
+    assert.equal(summary.checksPassed, 1, command);
+    assert.equal(summary.rlGrade, "verified_pass", command);
+  }
+});

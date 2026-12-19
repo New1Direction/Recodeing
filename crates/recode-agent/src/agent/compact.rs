@@ -91,6 +91,7 @@ impl Agent {
             .filter(|m| {
                 m.meta.kind == recode_core::MessageKind::Harness
                     && !m.text().starts_with("[Recodeing preserved notes]")
+                    && !m.text().starts_with("[Recodeing verified project lessons]")
             })
             .map(|m| {
                 Message::user_blocks(m.blocks.clone()).with_kind(recode_core::MessageKind::Harness)
@@ -98,6 +99,11 @@ impl Agent {
             .collect();
         if let Some(notes_msg) = preserved_notes_msg.clone() {
             preserved_harness.push(notes_msg);
+        }
+        let lessons_msg = format_lessons_harness_block(&self.root)
+            .map(|block| Message::user(block).with_kind(recode_core::MessageKind::Harness));
+        if let Some(ref l_msg) = lessons_msg {
+            preserved_harness.push(l_msg.clone());
         }
         let total_bytes: usize = summary_msg.text().len().saturating_add(
             preserved_harness
@@ -131,6 +137,10 @@ impl Agent {
             if let Some(notes_msg) = preserved_notes_msg {
                 self.append_message(&notes_msg).await?;
                 self.messages.push(notes_msg);
+            }
+            if let Some(l_msg) = lessons_msg {
+                self.append_message(&l_msg).await?;
+                self.messages.push(l_msg);
             }
         } else {
             self.messages = std::iter::once(summary_msg)

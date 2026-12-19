@@ -1,0 +1,266 @@
+//! End-to-end HTTP integration tests for all 5 First-Principles pillars:
+//! 1. Visual Self-Critique & SSRF-guarded DOM/Screenshot Audit (`/api/visual/audit`)
+//! 2. Zero-mutation Dirty-Tree Git-Bundle Teleportation & Branch Sync (`/api/orbs/{id}/sync`)
+//! 3. Zero-Repo Consumer App Creator & Tap-to-Edit Live Preview (`/api/apps/create`, `/app-preview/`)
+//! 4. Proof-Carrying Receipt assets (`/work-receipt.js`, `/app-creator.js`)
+//! 5. Self-Improving Verified Project Lessons & Bounce API (`/api/memory/lessons`, `/api/memory/bounce`)
+
+use recode_server::cloud_auth::CloudBindOptions;
+use recode_server::{Dashboard, DashboardConfig, SessionIntro};
+use serde_json::{Value, json};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+fn run_git(dir: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_AUTHOR_NAME", "Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.com")
+        .env("GIT_COMMITTER_NAME", "Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.com")
+        .status()
+        .expect("git");
+    assert!(status.success(), "git {args:?} failed");
+}
+
+#[tokio::test]
+async fn first_principles_pillars_work_end_to_end() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let apps_dir = temp.path().join("RecodeingApps");
+    fs::create_dir_all(&apps_dir).expect("apps_dir");
+
+    let initial_proj = temp.path().join("seed-proj");
+    fs::create_dir_all(&initial_proj).expect("seed-proj");
+    run_git(&initial_proj, &["init"]);
+    fs::write(initial_proj.join("README.md"), "# Seed\n").expect("readme");
+    run_git(&initial_proj, &["add", "."]);
+    run_git(&initial_proj, &["commit", "-m", "Seed"]);
+
+    let dashboard = Dashboard::bind_with_cloud(
+        DashboardConfig {
+            executable: PathBuf::from("/usr/bin/true"),
+            project: initial_proj,
+            child_args: Vec::new(),
+            intro: SessionIntro {
+                mode: "demo".into(),
+                provider: Some("fixture".into()),
+                model: Some("fixture-http".into()),
+                gate: "ask".into(),
+                booth: "off".into(),
+                editor: None,
+            },
+            db_path: None,
+            available_models: Vec::new(),
+            port: 0,
+            exit_after_session: false,
+            initial_theme: None,
+            initial_font: None,
+            initial_subagent_provider: None,
+            initial_subagent_model: None,
+            ui_dir: None,
+            pressings_origin: None,
+        },
+        CloudBindOptions {
+            recode_home: Some(temp.path().join("recode-home")),
+            ..CloudBindOptions::default()
+        },
+    )
+    .await
+    .expect("bind dashboard");
+
+    let url = dashboard.url();
+    let (origin, token) = url.split_once("/#").expect("origin and token");
+    let origin = origin.to_string();
+    let auth_hdr = format!("Bearer {token}");
+    let server_task = tokio::spawn(async move {
+        let _ = dashboard.serve().await;
+    });
+    let client = reqwest::Client::new();
+
+    // 1. New UI scripts serve cleanly
+    for asset in ["/app-creator.js", "/work-receipt.js"] {
+        let r = client
+            .get(format!("{origin}{asset}"))
+            .send()
+            .await
+            .expect("asset");
+        assert_eq!(r.status(), reqwest::StatusCode::OK);
+    }
+
+    // 2. Zero-Repo Consumer App Creator scaffolds a Git app, switches workspace, and serves Live Preview
+    let created: Value = client
+        .post(format!("{origin}/api/apps/create"))
+        .header("Authorization", &auth_hdr)
+        .header("Origin", &origin)
+        .json(&json!({
+            "idea": "Personal habit tracker with daily streaks",
+            "name": "Habit Pulse",
+            "template": "interactive_web",
+            "parent_dir": apps_dir
+        }))
+        .send()
+        .await
+        .expect("create app")
+        .json()
+        .await
+        .expect("create json");
+    assert_eq!(created["ok"], true, "{created}");
+    let app_path = PathBuf::from(created["project_path"].as_str().expect("project_path"));
+    assert!(app_path.join(".git").is_dir());
+    assert!(app_path.join("index.html").is_file());
+
+    let preview_html = client
+        .get(format!("{origin}/app-preview/"))
+        .send()
+        .await
+        .expect("preview get")
+        .text()
+        .await
+        .expect("preview text");
+    assert!(preview_html.contains("Habit Pulse"));
+    assert!(preview_html.contains("recode-element-picked"));
+
+    // Secret & dot-directory paths in /app-preview/ fail closed (403)
+    fs::write(app_path.join(".env"), "API_SECRET=123").expect("write .env");
+    for blocked in ["/app-preview/.env", "/app-preview/.git/config"] {
+        let res = client
+            .get(format!("{origin}{blocked}"))
+            .send()
+            .await
+            .expect("blocked get");
+        assert_eq!(res.status(), reqwest::StatusCode::FORBIDDEN, "{blocked}");
+    }
+
+    // 3. Visual Audit rejects remote SSRF URLs and audits workspace HTML cleanly
+    let ssrf = client
+        .post(format!("{origin}/api/visual/audit"))
+        .header("Authorization", &auth_hdr)
+        .header("Origin", &origin)
+        .json(&json!({ "target": "https://evil.example.com" }))
+        .send()
+        .await
+        .expect("ssrf");
+    assert_eq!(ssrf.status(), reqwest::StatusCode::BAD_REQUEST);
+
+    let audit: Value = client
+        .post(format!("{origin}/api/visual/audit"))
+        .header("Authorization", &auth_hdr)
+        .header("Origin", &origin)
+        .json(&json!({ "target": "index.html", "synthesize": false }))
+        .send()
+        .await
+        .expect("audit")
+        .json()
+        .await
+        .expect("audit json");
+    assert_eq!(audit["ok"], true, "{audit}");
+    assert_eq!(audit["findings"].as_array().map(Vec::len), Some(0));
+
+    // 4. Dirty-Tree Git-Bundle Teleportation -> Orb Worktree -> Sync back to local `orb/<id>` branch
+    fs::write(app_path.join("dirty_note.txt"), "uncommitted local state\n").expect("dirty write");
+    let launched: Value = client
+        .post(format!("{origin}/api/orbs/launch"))
+        .header("Authorization", &auth_hdr)
+        .header("Origin", &origin)
+        .json(&json!({
+            "prompt": "Add streak counter logic",
+            "driver": "local_orb",
+            "spend_cap_usd": 3.0
+        }))
+        .send()
+        .await
+        .expect("launch orb")
+        .json()
+        .await
+        .expect("launch json");
+    let orb_id = launched["orb"]["id"].as_str().expect("orb id");
+    let orb_branch = launched["orb"]["branch"].as_str().expect("orb branch");
+
+    // Wait briefly for detached background worktree setup
+    let mut wt_dir = None;
+    for _ in 0..30 {
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        let logs_res: Value = client
+            .get(format!("{origin}/api/orbs/{orb_id}/logs"))
+            .header("Authorization", &auth_hdr)
+            .send()
+            .await
+            .expect("logs")
+            .json()
+            .await
+            .expect("logs json");
+        if let Some(dir) = logs_res["orb"]["worktree_dir"].as_str() {
+            wt_dir = Some(PathBuf::from(dir));
+            break;
+        }
+    }
+    let wt = wt_dir.expect("worktree_dir populated");
+    // Dirty uncommitted file teleported into the isolated Orb worktree!
+    assert_eq!(
+        fs::read_to_string(wt.join("dirty_note.txt")).expect("teleported dirty file"),
+        "uncommitted local state\n"
+    );
+
+    // Simulate Orb committing work on its isolated branch and syncing back into local repo
+    fs::write(wt.join("streak.js"), "export const streak = 7;\n").expect("orb commit file");
+    run_git(&wt, &["add", "."]);
+    run_git(&wt, &["commit", "-m", "Implement 7-day streak"]);
+
+    let synced: Value = client
+        .post(format!("{origin}/api/orbs/{orb_id}/sync"))
+        .header("Authorization", &auth_hdr)
+        .header("Origin", &origin)
+        .json(&json!({}))
+        .send()
+        .await
+        .expect("sync orb")
+        .json()
+        .await
+        .expect("sync json");
+    assert_eq!(synced["ok"], true, "{synced}");
+    assert_eq!(synced["branch"], orb_branch);
+
+    // 5. Verified Project Lessons & Bounce Settings API
+    let l_res: Value = client
+        .post(format!("{origin}/api/memory/lessons"))
+        .header("Authorization", &auth_hdr)
+        .header("Origin", &origin)
+        .json(&json!({
+            "topic": "preview-assets",
+            "lesson": "Keep stylesheet and script paths relative for /app-preview/.",
+            "evidence": "/app-preview/"
+        }))
+        .send()
+        .await
+        .expect("post lesson")
+        .json()
+        .await
+        .expect("lesson json");
+    assert_eq!(l_res["ok"], true);
+    assert_eq!(l_res["lessons"][0]["topic"], "preview-assets");
+    if let Some(lid) = l_res["lessons"][0]["id"].as_str() {
+        let _ = client
+            .delete(format!("{origin}/api/memory/lessons/{lid}"))
+            .header("Authorization", &auth_hdr)
+            .header("Origin", &origin)
+            .send()
+            .await;
+    }
+
+    let b_res: Value = client
+        .get(format!("{origin}/api/memory/bounce"))
+        .header("Authorization", &auth_hdr)
+        .send()
+        .await
+        .expect("get bounce")
+        .json()
+        .await
+        .expect("bounce json");
+    assert!(b_res["bounce"]["threshold_percent"].as_u64().is_some());
+
+    server_task.abort();
+}

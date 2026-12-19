@@ -478,7 +478,9 @@ pre,
   align-items: center;
   justify-content: center;
   gap: 6px;
-  border: 1px solid transparent;
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--border);
   border-radius: 9px;
   height: 32px;
   min-height: 32px;
@@ -524,6 +526,7 @@ pre,
 .button.primary {
   background: var(--mint);
   color: var(--mint-ink);
+  border-color: transparent;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.22),
     0 1px 2px rgba(0, 0, 0, 0.22);
@@ -892,11 +895,24 @@ pre,
 }
 
 /* Empty State & Custom ASCII Art Banner */
+#timeline:has(> #empty-state:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+}
+
 .empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   text-align: center;
-  margin: 24px auto;
-  padding: 20px 16px;
-  max-width: 520px;
+  margin: auto;
+  padding: 28px 16px 36px;
+  width: 100%;
+  max-width: 480px;
+}
+
+.empty-state[hidden] {
+  display: none;
 }
 
 .ascii-banner {
@@ -925,9 +941,14 @@ pre,
 }
 
 .empty-logo {
+  width: 68px;
+  height: 68px;
   display: inline-grid;
   place-items: center;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.055), transparent 70%);
   margin-bottom: 14px;
+  flex-shrink: 0;
 }
 
 .empty-state h2 {
@@ -954,7 +975,7 @@ pre,
   justify-content: center;
   gap: 8px;
   flex-wrap: wrap;
-  margin-top: 18px;
+  margin-top: 14px;
 }
 
 .suggestion {
@@ -2943,17 +2964,25 @@ del.diff-del {
 }
 
 .onboarding-card {
-  margin-top: 14px;
-  padding: 13px 15px;
-  border-radius: var(--radius);
-  border: 1px solid var(--mint-border);
+  margin: 14px auto 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
   background: var(--panel);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
   text-align: left;
-  max-width: 520px;
+  max-width: 440px;
   width: 100%;
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.empty-state .onboarding-card p {
+  margin: 0;
+  max-width: none;
+  font-size: 12.5px;
+  line-height: 1.5;
 }
 
 .onboarding-card[hidden] {
@@ -4311,18 +4340,26 @@ button.rail-guard-pill.is-unplugged,
 }
 
 .main-chat-card {
-  width: min(560px, 100%);
+  width: 100%;
+  max-width: 440px;
+  margin: 20px auto 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  flex-wrap: wrap;
   padding: 10px 13px;
-  margin-bottom: 12px;
   border-radius: 12px;
-  border: 1px solid var(--mint-border);
-  background: var(--mint-soft);
+  border: 1px solid var(--border);
+  background: var(--panel);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.045),
+    0 6px 18px rgba(0, 0, 0, 0.18);
   text-align: left;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.main-chat-card:hover {
+  border-color: rgba(255, 255, 255, 0.15);
 }
 
 .main-chat-card[hidden] {
@@ -4333,34 +4370,80 @@ button.rail-guard-pill.is-unplugged,
   display: grid;
   gap: 2px;
   min-width: 0;
+  flex: 1;
 }
 
 .main-chat-info strong {
   font-size: 12.5px;
+  font-weight: 600;
   color: var(--text);
+  line-height: 1.25;
 }
 
 .main-chat-info small {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .main-chat-controls {
   display: inline-flex;
   align-items: center;
   gap: 10px;
+  flex-shrink: 0;
 }
 
 .main-chat-auto {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 11px;
+  gap: 6px;
+  font-size: 11.5px;
   color: var(--muted);
   cursor: pointer;
+  user-select: none;
+}
+
+.main-chat-auto:hover {
+  color: var(--text);
+}
+
+.main-chat-auto input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--text) 26%, var(--border));
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  display: inline-grid;
+  place-content: center;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.main-chat-auto input[type="checkbox"]::before {
+  content: "";
+  width: 8px;
+  height: 5px;
+  border-left: 1.6px solid var(--mint-ink);
+  border-bottom: 1.6px solid var(--mint-ink);
+  transform: rotate(-45deg) scale(0);
+  transform-origin: center;
+  margin-top: -1px;
+  transition: transform 0.12s ease;
+}
+
+.main-chat-auto input[type="checkbox"]:checked {
+  background: var(--mint);
+  border-color: var(--mint);
+}
+
+.main-chat-auto input[type="checkbox"]:checked::before {
+  transform: rotate(-45deg) scale(1);
 }
 
 .take-rl-badge {
