@@ -37,6 +37,19 @@
     return b;
   }
 
+  function setIco(el, iconName, label, size = 13) {
+    if (typeof globalThis.rcSetIconText === "function") {
+      return globalThis.rcSetIconText(el, iconName, label, size);
+    }
+    el.textContent = label;
+    return el;
+  }
+
+  function icoBtn(iconName, label, cls, onClick, title) {
+    const b = btn(label, cls, onClick, title);
+    return setIco(b, iconName, label, 13);
+  }
+
   function buildReceiptCard(changes, verification, pinsReport) {
     const files = Array.isArray(changes?.files) ? changes.files : [];
     const added = files.reduce((s, f) => s + Number(f?.added || 0), 0);
@@ -76,12 +89,14 @@
     }
     if (pinsReport && pinsReport.total > 0) {
       const pinOk = pinsReport.failed === 0;
-      const pinSpan = make(
-        "span",
-        pinOk ? "rc-pin-ok" : "rc-pin-bad",
+      const pinSpan = make("span", pinOk ? "rc-pin-ok" : "rc-pin-bad");
+      setIco(
+        pinSpan,
+        pinOk ? "pin" : "alert",
         pinOk
-          ? `📌 ${pinsReport.passed}/${pinsReport.total} pinned behavior(s) intact`
-          : `⚠ ${pinsReport.failed}/${pinsReport.total} pinned behavior(s) regressed`,
+          ? `${pinsReport.passed}/${pinsReport.total} pinned behavior(s) intact`
+          : `${pinsReport.failed}/${pinsReport.total} pinned behavior(s) regressed`,
+        12,
       );
       facts.append(pinSpan);
     }
@@ -90,21 +105,41 @@
     const hasHtml = files.some((f) => /\.(html|htm|css|js|tsx|jsx)$/i.test(String(f?.path || "")));
     const acts = make("div", "wr-actions");
     if (files.length > 0) {
+      let undone = false;
       acts.append(
-        btn("🧭 Tour Changes", "button secondary btn-xs", () => {
+        icoBtn("compass", "Tour Changes", "button secondary btn-xs", () => {
           globalThis.RecodeFileTour?.open?.("working");
         }, "Walk through changed files in 5-chapter architectural order"),
-        btn("🔖 Save Checkpoint", "button quiet btn-xs", async (b) => {
+        icoBtn("undo", "Undo Turn", "button quiet btn-xs", async (b) => {
+          b.disabled = true;
+          try {
+            if (!undone) {
+              await api("POST", "/api/undo/apply", {});
+              undone = true;
+              setIco(b, "redo", "Redo Turn", 13);
+            } else {
+              await api("POST", "/api/undo/redo", {});
+              undone = false;
+              setIco(b, "undo", "Undo Turn", 13);
+            }
+            globalThis.RecodeAppCreator?.reloadPreview?.();
+          } catch {
+            b.textContent = "Nothing to undo";
+          } finally {
+            b.disabled = false;
+          }
+        }, "1-Click restore all files and App DB rows modified in this turn (works even without Git)"),
+        icoBtn("bookmark", "Save Checkpoint", "button quiet btn-xs", async (b) => {
           b.disabled = true;
           try {
             await api("POST", "/api/changes/checkpoint", { label: "Receipt snapshot" });
-            b.textContent = "Saved ✓";
+            setIco(b, "check", "Saved", 13);
           } catch { b.textContent = "Retry"; b.disabled = false; }
         }, "Create a non-destructive Git checkpoint you can rewind to in 1 click"),
       );
     }
     acts.append(
-      btn("👁 Visual Check", "button quiet btn-xs", async (b) => {
+      icoBtn("eye", "Visual Check", "button quiet btn-xs", async (b) => {
         b.disabled = true;
         try {
           const audit = await api("POST", "/api/visual/audit", {});
@@ -116,14 +151,14 @@
     );
     if (hasHtml) {
       acts.append(
-        btn("⚡ Live Split App", "button quiet btn-xs", () => {
+        icoBtn("bolt", "Live Split App", "button quiet btn-xs", () => {
           globalThis.RecodeAppCreator?.openPreview?.("/app-preview/");
         }, "Open live interactive app preview beside Chat"),
-        btn("📌 Pin State", "button quiet btn-xs", async (b) => {
+        icoBtn("pin", "Pin State", "button quiet btn-xs", async (b) => {
           b.disabled = true;
           try {
             await globalThis.RecodePins?.pinCurrentState?.();
-            b.textContent = "📌 Pinned ✓";
+            setIco(b, "check", "Pinned", 13);
           } catch {
             globalThis.RecodePins?.openModal?.();
             b.disabled = false;
@@ -133,19 +168,19 @@
     }
     if (pinsReport && pinsReport.failed > 0) {
       acts.append(
-        btn("🛠 Fix Pin Regression", "button secondary btn-xs", () => {
+        icoBtn("wrench", "Fix Pin Regression", "button secondary btn-xs", () => {
           globalThis.RecodePins?.sendRegressionToChat?.(pinsReport.failures || []);
         }),
       );
     }
     acts.append(
-      btn("🚀 Ship & Publish", "button primary btn-xs", () => {
+      icoBtn("ship", "Ship & Publish", "button primary btn-xs", () => {
         globalThis.RecodeShip?.openModal?.(hasHtml ? "app" : "pr");
       }, "Publish a live shareable app URL or commit & ship a 5-chapter GitHub PR"),
-      btn("⚡ 2x Compare", "button quiet btn-xs", () => {
+      icoBtn("split", "2x Compare", "button quiet btn-xs", () => {
         globalThis.RecodeBakeoff?.openModal?.("");
       }, "Fork a parallel 2x model/design bake-off in isolated git worktrees"),
-      btn("🧠 Lessons & Bounce", "button quiet btn-xs", () => {
+      icoBtn("book", "Lessons & Bounce", "button quiet btn-xs", () => {
         void openLessonsModal();
       }, "View verified project lessons and automatic context compaction settings"),
     );
@@ -159,8 +194,10 @@
     document.getElementById("welcome-hero")?.setAttribute("hidden", "");
     const entry = make("article", "entry assistant ft-lib-entry");
     const head = make("div", "ft-lib-head");
+    const titleEl = make("strong", null);
+    setIco(titleEl, "eye", "Visual Self-Critique", 14);
     head.append(
-      make("strong", null, "👁 Visual Self-Critique"),
+      titleEl,
       make("span", "ft-chapter-pill", audit.browser_captured ? `Captured · ${audit.viewport || "desktop"}` : "DOM Audit"),
     );
     entry.append(head, make("p", "ft-lib-summary", audit.summary || ""));
@@ -181,9 +218,11 @@
     const wrap = make("div", "rebot-sheet");
     const card = make("div", "rebot-sheet-card orb-modal-card");
     const head = make("div", "rebot-sheet-head");
+    const hTitle = make("h3", null);
+    setIco(hTitle, "book", "Project Lessons & Auto-Compaction", 16);
     head.append(
-      make("h3", null, "🧠 Project Lessons & Auto-Compaction"),
-      btn("✕", "button quiet btn-xs", () => { wrap.remove(); modalEl = null; }),
+      hTitle,
+      btn("Close", "button quiet btn-xs", () => { wrap.remove(); modalEl = null; }),
     );
     const body = make("div", "orb-modal-body");
     card.append(head, body);

@@ -308,6 +308,9 @@ jobs:
           # Direct verified installer (macOS CLI + Recodeing.app, or Linux static musl binary)
           curl -fsSL https://raw.githubusercontent.com/@REPO@/main/install.sh | sh
 
+          # Windows (PowerShell 5.1 / 7+ with WSL2 Linux kernel sandboxing):
+          # irm https://raw.githubusercontent.com/@REPO@/main/install.ps1 | iex
+
           # Or zero-install via npx / Homebrew:
           npx recodeing@latest
           brew install New1Direction/tap/recode

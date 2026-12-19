@@ -37,6 +37,14 @@
     return b;
   }
 
+  function setIco(el, iconName, label, size = 13) {
+    if (typeof globalThis.rcSetIconText === "function") {
+      return globalThis.rcSetIconText(el, iconName, label, size);
+    }
+    el.textContent = label;
+    return el;
+  }
+
   let tourState = null;
   let stepIndex = 0;
   let panelOpen = false;
@@ -155,9 +163,10 @@
       globalThis.RecodeMultiplayer?.openShareModal?.({ range: selectedRange });
     }, "Create a live Multiplayer link for teammates to inspect and comment on this tour");
 
-    const shipBtn = btn("🚀 Ship PR", "button primary btn-xs", () => {
+    const shipBtn = btn("Ship PR", "button primary btn-xs", () => {
       globalThis.RecodeShip?.openModal?.("pr");
     }, "Run pre-flight secret check and commit / ship a GitHub PR with this 5-chapter File Tour");
+    setIco(shipBtn, "ship", "Ship PR", 13);
 
     bar.append(rangeSel, customBtn, aiBtn, shareBtn, shipBtn);
     host.append(bar, make("p", "ft-overview", tourState.overview || ""));
@@ -223,12 +232,13 @@
     host.hidden = true;
     layout.parentNode?.insertBefore(host, layout);
 
-    const tourBtn = btn("🧭 File Tour", "button secondary btn-xs", () => {
+    const tourBtn = btn("File Tour", "button secondary btn-xs", () => {
       panelOpen = !panelOpen;
       host.hidden = !panelOpen;
       tourBtn.classList.toggle("is-open", panelOpen);
       if (panelOpen) void loadTour(host, false);
     }, "Walk through changes in logical architectural order across working tree or commit ranges");
+    setIco(tourBtn, "compass", "File Tour", 13);
     tourBtn.id = "changes-tour-btn";
     reviewBtn.parentNode?.insertBefore(tourBtn, reviewBtn);
   }
@@ -251,8 +261,10 @@
     document.getElementById("welcome-hero")?.setAttribute("hidden", "");
     const card = make("article", "entry assistant ft-lib-entry");
     const head = make("div", "ft-lib-head");
+    const libTitle = make("strong", null);
+    setIco(libTitle, "book", `Librarian · ${data.repo}`, 14);
     head.append(
-      make("strong", null, `📚 Librarian · ${data.repo}`),
+      libTitle,
       make("span", "ft-chapter-pill", `${data.commit} · ${data.files_indexed} files · ${data.engine === "llm" ? "AI Synthesis" : "Indexed"}`),
     );
     const summary = make("p", "ft-lib-summary", data.summary || "");

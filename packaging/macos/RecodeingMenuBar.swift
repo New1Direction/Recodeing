@@ -59,31 +59,35 @@ final class RecodeMenuBarController: NSObject {
         menu.addItem(quick)
 
         let newApp = NSMenuItem(
-            title: "✨ Create New App (Live Split)…",
+            title: "Create New App (Live Split)…",
             action: #selector(triggerNewApp(_:)),
             keyEquivalent: "")
+        newApp.image = NSImage(systemSymbolName: "plus.square", accessibilityDescription: nil)
         newApp.target = self
         menu.addItem(newApp)
 
         let snap = NSMenuItem(
-            title: "📸 Snap Screen & Draw-Over…",
+            title: "Snap Screen & Draw-Over…",
             action: #selector(triggerScreenAnnotate(_:)),
             keyEquivalent: "s")
+        snap.image = NSImage(systemSymbolName: "viewfinder", accessibilityDescription: nil)
         snap.keyEquivalentModifierMask = [.command, .shift]
         snap.target = self
         menu.addItem(snap)
 
         let bakeoff = NSMenuItem(
-            title: "⚡ 2x Parallel Bake-Off…",
+            title: "2x Parallel Bake-Off…",
             action: #selector(triggerBakeoff(_:)),
             keyEquivalent: "")
+        bakeoff.image = NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: nil)
         bakeoff.target = self
         menu.addItem(bakeoff)
 
         let ship = NSMenuItem(
-            title: "🚀 Ship & Publish…",
+            title: "Ship & Publish…",
             action: #selector(triggerShip(_:)),
             keyEquivalent: "")
+        ship.image = NSImage(systemSymbolName: "arrow.up.circle", accessibilityDescription: nil)
         ship.target = self
         menu.addItem(ship)
 
@@ -205,7 +209,7 @@ final class RecodeMenuBarController: NSObject {
                     ?? "latest"
                 if avail || appOutdated {
                     self.hasPendingUpdate = true
-                    self.updateItem?.title = "⬆ 1-Click Update to \(latest)…"
+                    self.updateItem?.title = "1-Click Update to \(latest)…"
                 } else {
                     self.hasPendingUpdate = false
                     self.updateItem?.title = "Check for Updates…"
@@ -315,7 +319,7 @@ final class RecodeMenuBarController: NSObject {
             chatBtn.frame = NSRect(x: 332, y: 18, width: 170, height: 32)
 
             let orbBtn = NSButton(
-                title: "☁️ Dispatch Cloud Orb",
+                title: "Dispatch Cloud Orb",
                 target: self,
                 action: #selector(submitQuickToOrb(_:)))
             orbBtn.bezelStyle = .rounded

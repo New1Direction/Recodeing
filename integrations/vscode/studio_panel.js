@@ -12,6 +12,7 @@ const ALLOWED_ACTIONS = new Set([
   "recode.askAboutSelection",
   "recode.openDemo",
   "recode.updateCli",
+  "recode.installCli",
 ]);
 
 function escapeHtml(value) {
@@ -132,6 +133,10 @@ function buildStudioHtml(nonce, state) {
     <button class="btn" data-cmd="recode.updateCli">
       <span>⬆ 1-Click Update Recodeing</span>
       <span class="hint">Download &amp; SHA-256 verify latest CLI + Mac App release</span>
+    </button>
+    <button class="btn" data-cmd="recode.installCli">
+      <span>⬇ 1-Click Install CLI</span>
+      <span class="hint">Bootstrap verified CLI on macOS, Linux, or Windows (WSL2)</span>
     </button>
   </div>
 

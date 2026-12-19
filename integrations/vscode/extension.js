@@ -1,6 +1,8 @@
 "use strict";
 
 const vscode = require("vscode");
+const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { StudioViewProvider } = require("./studio_panel.js");
@@ -43,15 +45,50 @@ function settingString(value) {
   return typeof value === "string" && !/[\u0000-\u001f\u007f]/u.test(value);
 }
 
+function resolveExecutable(
+  rawExecutable,
+  platform = process.platform,
+  home = os.homedir(),
+  exists = fs.existsSync,
+) {
+  if (rawExecutable === "recode" && platform === "win32" && home) {
+    const winShim = path.win32.join(home, ".local", "bin", "recode.cmd");
+    if (exists(winShim)) return winShim;
+  }
+  return rawExecutable;
+}
+
+function bootstrapInstallSpec(platform = process.platform) {
+  if (platform === "win32") {
+    return {
+      shellPath: "powershell.exe",
+      shellArgs: [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        "irm https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.ps1 | iex",
+      ],
+    };
+  }
+  return {
+    shellPath: "/bin/sh",
+    shellArgs: [
+      "-c",
+      "curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh",
+    ],
+  };
+}
+
 function settings(mode) {
   const config = vscode.workspace.getConfiguration("recode");
-  const executable = config.get("executable", "recode");
+  const rawExecutable = config.get("executable", "recode");
   const provider = config.get("provider", "anthropic");
   const model = config.get("model", "");
   const pair = config.get("pair", "");
   if (
-    !settingString(executable) ||
-    !executable.trim() ||
+    !settingString(rawExecutable) ||
+    !rawExecutable.trim() ||
     (mode !== "demo" &&
       (!PAIRS.has(pair) || (!pair && !PROVIDERS.has(provider)) || !settingString(model)))
   ) {
@@ -60,7 +97,7 @@ function settings(mode) {
     );
     return null;
   }
-  return { executable, provider, model, pair };
+  return { executable: resolveExecutable(rawExecutable), provider, model, pair };
 }
 
 function appendProviderArgs(args, configured) {
@@ -176,7 +213,10 @@ function selectionInput() {
 
 function stopDashboard(child) {
   activeSelectionDashboards.delete(child);
-  if (child.exitCode === null && !child.killed) child.kill("SIGINT");
+  if (child.exitCode === null && !child.killed) {
+    if (process.platform === "win32") child.kill();
+    else child.kill("SIGINT");
+  }
 }
 
 function startSelectionDashboard(configured, selection) {
@@ -200,18 +240,18 @@ function startSelectionDashboard(configured, selection) {
     let buffer = "",
       settled = false;
     const timer = setTimeout(() => fail(), 15000);
-    function fail() {
+    function fail(err) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       stopDashboard(child);
-      reject(
-        new Error(
-          "Could not start the dashboard. Check the executable, model, and selected file.",
-        ),
+      const outErr = new Error(
+        "Could not start the dashboard. Check the executable, model, and selected file.",
       );
+      if (err && err.code === "ENOENT") outErr.missingCli = true;
+      reject(outErr);
     }
-    child.on("error", fail);
+    child.on("error", (err) => fail(err));
     child.on("exit", () => {
       activeSelectionDashboards.delete(child);
       if (!settled) fail();
@@ -292,9 +332,17 @@ async function askAboutSelection() {
     );
   } catch (error) {
     if (started) stopDashboard(started.child);
-    vscode.window.showErrorMessage(
-      error.message || "Could not open the local dashboard.",
-    );
+    const maybeChoice = error && error.missingCli
+      ? vscode.window.showErrorMessage(
+          "Recodeing CLI was not found on PATH. Install the SHA-256 verified release in 1 click?",
+          "Install Recodeing",
+        )
+      : vscode.window.showErrorMessage(
+          error.message || "Could not open the local dashboard.",
+        );
+    Promise.resolve(maybeChoice).then((choice) => {
+      if (choice === "Install Recodeing") installCliOneClick();
+    });
   }
 }
 
@@ -534,6 +582,21 @@ async function updateCliOneClick() {
   );
 }
 
+async function installCliOneClick(platform = process.platform) {
+  const folders = vscode.workspace.workspaceFolders || [];
+  const spec = bootstrapInstallSpec(platform);
+  const terminal = vscode.window.createTerminal({
+    name: "Recodeing: 1-Click Install",
+    cwd: folders[0]?.uri,
+    shellPath: spec.shellPath,
+    shellArgs: spec.shellArgs,
+  });
+  terminal.show();
+  vscode.window.showInformationMessage(
+    "Installing & SHA-256 verifying the latest Recodeing CLI release in the terminal.",
+  );
+}
+
 function currentStudioStatus() {
   const config = vscode.workspace.getConfiguration("recode");
   return {
@@ -569,6 +632,9 @@ function activate(context) {
     vscode.commands.registerCommand("recode.updateCli", () =>
       updateCliOneClick(),
     ),
+    vscode.commands.registerCommand("recode.installCli", () =>
+      installCliOneClick(),
+    ),
   );
   if (typeof vscode.window.registerWebviewViewProvider === "function") {
     const provider = new StudioViewProvider(vscode, currentStudioStatus);
@@ -582,4 +648,10 @@ function deactivate() {
   for (const child of activeSelectionDashboards) stopDashboard(child);
 }
 
-module.exports = { activate, deactivate, classifyChapter };
+module.exports = {
+  activate,
+  deactivate,
+  classifyChapter,
+  resolveExecutable,
+  bootstrapInstallSpec,
+};

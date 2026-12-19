@@ -33,6 +33,19 @@
     return el;
   }
 
+  function ico(name, size = 14) {
+    if (typeof globalThis.rcIcon === "function") return globalThis.rcIcon(name, size);
+    return make("span", "rc-svg-ico");
+  }
+
+  function setBtnLabel(el, iconName, text, size = 13) {
+    if (typeof globalThis.rcSetIconText === "function") {
+      return globalThis.rcSetIconText(el, iconName, text, size);
+    }
+    el.textContent = text;
+    return el;
+  }
+
   let menuWrapEl = null;
   let menuPopoverEl = null;
   let activityDotEl = null;
@@ -44,6 +57,9 @@
   let updateBusy = false;
   let toastEl = null;
   let toastTimer = null;
+  let mcpActiveCount = 0;
+  let mcpBackdropEl = null;
+  let mcpBodyEl = null;
 
   function showUpdateToast(message, isError = false, actionLabel = "", onAction = null) {
     if (toastTimer) clearTimeout(toastTimer);
@@ -122,7 +138,7 @@
     if (!wrap || updateBusy) return;
     if (hasActionableUpdate(updateState)) {
       const ver = targetUpdateLabel(updateState);
-      updateMainBtnEl.textContent = `⬆ Update to ${ver}`;
+      setBtnLabel(updateMainBtnEl, "update", `Update to ${ver}`, 13);
       updateMainBtnEl.disabled = false;
       updateDismissBtnEl.hidden = false;
       wrap.hidden = false;
@@ -164,7 +180,7 @@
     if (wrap) {
       wrap.hidden = false;
       updateMainBtnEl.disabled = true;
-      updateMainBtnEl.textContent = `⏳ Updating to ${ver}…`;
+      setBtnLabel(updateMainBtnEl, "refresh", `Updating to ${ver}…`, 13);
       updateDismissBtnEl.hidden = true;
     }
     showUpdateToast(`Downloading & verifying Recodeing ${ver}…`);
@@ -172,7 +188,7 @@
       const res = await api("POST", "/api/update/apply", {});
       const installed = res.installed_version || ver;
       if (wrap) {
-        updateMainBtnEl.textContent = `✓ Updated to ${installed} — Restarting…`;
+        setBtnLabel(updateMainBtnEl, "check", `Updated to ${installed} — Restarting…`, 13);
       }
       const isMacShell =
         document.documentElement.dataset.shell === "mac-app" &&
@@ -275,12 +291,14 @@
     if (menuPopoverEl) menuPopoverEl.hidden = true;
   }
 
-  function buildMenuItem(icon, title, subtitle, badgeText, onClick) {
+  function buildMenuItem(iconName, title, subtitle, badgeText, onClick) {
     const row = make("button", "rc-studio-item");
     row.type = "button";
     const left = make("div", "rc-studio-item-left");
+    const iconWrap = make("span", "rc-studio-icon");
+    iconWrap.append(ico(iconName, 15));
     left.append(
-      make("span", "rc-studio-icon", icon),
+      iconWrap,
       make("div", "rc-studio-copy"),
     );
     left.lastChild.append(
@@ -308,27 +326,27 @@
     const mpLive = document.getElementById("mp-topbar-badge")?.hidden ? "" : "Live";
     const phoneLive = document.getElementById("rc-phone-pair-badge")?.hidden
       ? ""
-      : document.getElementById("rc-phone-pair-badge")?.textContent?.replace(/^📱\s*/, "") || "Paired";
+      : (document.getElementById("rc-phone-pair-badge")?.textContent || "").trim() || "Paired";
 
     const secCreate = make("div", "rc-studio-section");
     secCreate.append(
       make("div", "rc-studio-heading", "Create & Visual"),
       buildMenuItem(
-        "⚡",
+        "bolt",
         "Live Split App Preview",
         "Interactive desktop/mobile preview + Tap-to-Edit & App DB",
         "",
         () => globalThis.RecodeAppCreator?.openPreview?.("/app-preview/"),
       ),
       buildMenuItem(
-        "📸",
+        "camera",
         "Snap Screen & Draw-Over",
         "Capture Mac region or preview and draw arrows/callouts",
         "⌘⇧S",
         () => globalThis.RecodeVisualIntake?.openAnnotator?.(""),
       ),
       buildMenuItem(
-        "⚡",
+        "split",
         "2x Parallel Bake-Off",
         "Compare two models or design directions in side-by-side worktrees",
         "",
@@ -340,42 +358,49 @@
     secPro.append(
       make("div", "rc-studio-heading", "Cloud, Guards & Team"),
       buildMenuItem(
-        "☁️",
+        "cloud",
         "Cloud Orb Fleet",
         "Zero-setup Fly.io / SSH / Hosted / Local Orbs & issue triggers",
         orbCount ? `${orbCount} active` : "",
         () => globalThis.RecodeOrbFleet?.open?.("", "orbs"),
       ),
       buildMenuItem(
-        "👥",
+        "users",
         "Live Multiplayer Room",
         "Share live thread & collaborative File-Tour review link",
         mpLive,
         () => globalThis.RecodeMultiplayer?.openShareModal?.(),
       ),
       buildMenuItem(
-        "📱",
+        "phone",
         "2-Second QR Phone Pairing",
         "Scan single-use QR to test live apps & steer from iPhone or Android",
         phoneLive,
         () => globalThis.RecodePhonePair?.openModal?.(),
       ),
       buildMenuItem(
-        "📌",
+        "pin",
         "Behavioral Pins",
         "Zero-code continuous UI & command regression guards",
         "",
         () => globalThis.RecodePins?.openModal?.(),
       ),
       buildMenuItem(
-        "🧭",
+        "plug",
+        "1-Click Integrations (MCP)",
+        "Install GitHub, Playwright, Postgres, Linear, Sentry & Stripe with 0600 lockbox secrets",
+        mcpActiveCount > 0 ? `${mcpActiveCount} active` : "",
+        () => openMcpModal(),
+      ),
+      buildMenuItem(
+        "compass",
         "5-Chapter File Tour",
         "Walk changes in architectural narrative order",
         "",
         () => globalThis.RecodeFileTour?.open?.("working"),
       ),
       buildMenuItem(
-        "🧠",
+        "book",
         "Project Lessons & Bounce",
         "Verified project memory & automatic context compaction",
         "",
@@ -390,7 +415,7 @@
       secSys.append(
         make("div", "rc-studio-heading", "System & Updates"),
         buildMenuItem(
-          "⬆️",
+          "update",
           `1-Click Update to ${nextVer}`,
           `Installed ${curVer || "older build"} — SHA-256 verify, install & auto-restart`,
           "NEW",
@@ -401,7 +426,7 @@
       secSys.append(
         make("div", "rc-studio-heading", "System & Updates"),
         buildMenuItem(
-          "🔄",
+          "refresh",
           "Check for Updates",
           "Verify latest GitHub Release and update CLI + Mac App in 1 click",
           curVer,
@@ -428,7 +453,7 @@
     trigger.title = "Open Studio Hub: Live Preview, Screen Annotate, 2x Bake-Off, Cloud Orbs, Multiplayer & Pins";
     activityDotEl = make("span", "rc-studio-dot");
     activityDotEl.hidden = true;
-    trigger.append(make("span", null, "✦ Studio"), activityDotEl);
+    trigger.append(ico("studio", 13), make("span", null, "Studio"), activityDotEl);
 
     menuPopoverEl = make("div", "rc-studio-popover");
     menuPopoverEl.hidden = true;
@@ -490,9 +515,182 @@
     }
   }
 
+  async function refreshMcpCount() {
+    if (!token()) return;
+    try {
+      const cat = await api("GET", "/api/mcp/catalog");
+      mcpActiveCount = Number(cat?.active_count) || 0;
+    } catch {}
+  }
+
+  function renderMcpCatalog(cat) {
+    if (!mcpBodyEl) return;
+    mcpActiveCount = Number(cat?.active_count) || 0;
+    mcpBodyEl.replaceChildren();
+    for (const p of cat?.presets || []) {
+      const card = make("div", "rc-mcp-card");
+      const top = make("div", "rc-mcp-card-top");
+      const meta = make("div", "rc-mcp-meta");
+      const titleRow = make("div", "rc-mcp-title-row");
+      titleRow.append(
+        ico(p.icon || "plug", 15),
+        make("strong", null, p.title || p.id),
+        make("span", "rc-mcp-cat", p.category || "MCP"),
+      );
+      if (p.installed) {
+        const stText = p.disabled ? "Paused" : p.secret_configured ? "Active" : "Needs Key";
+        const stCls = p.disabled || !p.secret_configured ? "rc-mcp-pill warn" : "rc-mcp-pill ok";
+        titleRow.append(make("span", stCls, stText));
+      }
+      meta.append(titleRow, make("p", "rc-mcp-desc", p.description || ""));
+
+      let secretInput = null;
+      if (p.secret_env) {
+        secretInput = make("input", "rc-mcp-secret-input");
+        secretInput.type = "password";
+        secretInput.autocomplete = "off";
+        secretInput.placeholder = p.secret_configured
+          ? `${p.secret_env} saved in 0600 lockbox (paste to rotate)`
+          : `${p.secret_env} (${p.secret_hint || "paste token"})`;
+        meta.append(secretInput);
+      }
+
+      const actions = make("div", "rc-mcp-actions");
+      if (!p.installed) {
+        const addBtn = make("button", "button primary", "Install");
+        addBtn.type = "button";
+        addBtn.addEventListener("click", async () => {
+          addBtn.disabled = true;
+          try {
+            const secret = secretInput?.value?.trim() || undefined;
+            const res = await api("POST", "/api/mcp/install", { preset: p.id, secret });
+            renderMcpCatalog(res.catalog);
+            showUpdateToast(`✓ Installed ${p.title} MCP server.`);
+          } catch (err) {
+            addBtn.disabled = false;
+            showUpdateToast(`Install failed: ${err?.message || "error"}`, true);
+          }
+        });
+        actions.append(addBtn);
+      } else {
+        if (secretInput) {
+          const keyBtn = make("button", "button quiet", "Save Key");
+          keyBtn.type = "button";
+          keyBtn.addEventListener("click", async () => {
+            const secret = secretInput.value.trim();
+            if (!secret) {
+              secretInput.focus();
+              return;
+            }
+            keyBtn.disabled = true;
+            try {
+              const res = await api("POST", "/api/mcp/install", { preset: p.id, secret });
+              renderMcpCatalog(res.catalog);
+              showUpdateToast(`✓ Saved ${p.secret_env} in 0600 lockbox.`);
+            } catch (err) {
+              keyBtn.disabled = false;
+              showUpdateToast(`Could not save key: ${err?.message || "error"}`, true);
+            }
+          });
+          actions.append(keyBtn);
+        }
+        const toggleBtn = make("button", "button quiet", p.disabled ? "Enable" : "Pause");
+        toggleBtn.type = "button";
+        toggleBtn.addEventListener("click", async () => {
+          toggleBtn.disabled = true;
+          try {
+            const res = await api("POST", "/api/mcp/toggle", { name: p.id, disabled: !p.disabled });
+            renderMcpCatalog(res.catalog);
+          } catch (err) {
+            toggleBtn.disabled = false;
+            showUpdateToast(`Toggle failed: ${err?.message || "error"}`, true);
+          }
+        });
+        const rmBtn = make("button", "button quiet", "Remove");
+        rmBtn.type = "button";
+        rmBtn.addEventListener("click", async () => {
+          rmBtn.disabled = true;
+          try {
+            const res = await api("POST", "/api/mcp/remove", { name: p.id });
+            renderMcpCatalog(res.catalog);
+            showUpdateToast(`Removed ${p.title} MCP server.`);
+          } catch (err) {
+            rmBtn.disabled = false;
+            showUpdateToast(`Remove failed: ${err?.message || "error"}`, true);
+          }
+        });
+        actions.append(toggleBtn, rmBtn);
+      }
+      top.append(meta, actions);
+      card.append(top);
+      mcpBodyEl.append(card);
+    }
+  }
+
+  async function openMcpModal() {
+    if (!mcpBackdropEl) {
+      mcpBackdropEl = make("div", "rc-mcp-backdrop");
+      const modal = make("div", "rc-mcp-modal");
+      modal.setAttribute("role", "dialog");
+      modal.setAttribute("aria-label", "1-Click MCP Integrations");
+      const hdr = make("div", "rc-mcp-header");
+      const hdrCopy = make("div", "rc-mcp-header-copy");
+      const hdrTitle = make("h3", "rc-ico-inline");
+      hdrTitle.append(ico("plug", 16), make("span", null, "1-Click Integrations (MCP)"));
+      hdrCopy.append(
+        hdrTitle,
+        make(
+          "p",
+          null,
+          "Install verified MCP servers in 1 click. API tokens stay in the owner-only (0600) mcp-secrets.json lockbox — never in settings.json.",
+        ),
+      );
+      const closeBtn = make("button", "button quiet", "Close");
+      closeBtn.type = "button";
+      closeBtn.addEventListener("click", () => {
+        mcpBackdropEl.hidden = true;
+      });
+      hdr.append(hdrCopy, closeBtn);
+      mcpBodyEl = make("div", "rc-mcp-list");
+      modal.append(hdr, mcpBodyEl);
+      mcpBackdropEl.append(modal);
+      mcpBackdropEl.addEventListener("click", (ev) => {
+        if (ev.target === mcpBackdropEl) mcpBackdropEl.hidden = true;
+      });
+      document.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape" && mcpBackdropEl && !mcpBackdropEl.hidden) {
+          mcpBackdropEl.hidden = true;
+        }
+      });
+      document.body.append(mcpBackdropEl);
+    }
+    mcpBackdropEl.hidden = false;
+    mcpBodyEl.replaceChildren(make("p", "rc-mcp-desc", "Loading integrations catalog…"));
+    try {
+      const cat = await api("GET", "/api/mcp/catalog");
+      renderMcpCatalog(cat);
+    } catch (err) {
+      mcpBodyEl.replaceChildren(
+        make("p", "rc-mcp-desc", `Could not load catalog: ${err?.message || "offline"}`),
+      );
+    }
+  }
+
+  async function maybeAutoResumeInitialTake() {
+    if (!token()) return;
+    try {
+      const res = await api("GET", "/api/takes/initial-resume");
+      if (res?.take_id && typeof globalThis.recodeResumeTake === "function") {
+        globalThis.recodeResumeTake(res.take_id);
+      }
+    } catch {}
+  }
+
   function boot() {
     // Run right after sibling scripts mount their triggers so we consolidate cleanly
     setTimeout(mountStudioHub, 0);
+    setTimeout(() => maybeAutoResumeInitialTake(), 750);
+    setTimeout(() => refreshMcpCount(), 1100);
     setTimeout(() => checkForUpdates({ refresh: false }), 1400);
     setInterval(() => checkForUpdates({ refresh: false }), 30 * 60 * 1000);
     startWorkspaceWatch();
@@ -500,6 +698,7 @@
       openInEditor,
       checkForUpdates,
       applyOneClickUpdate,
+      openMcpModal,
       openPopover: () => {
         mountStudioHub();
         populateStudioPopover();

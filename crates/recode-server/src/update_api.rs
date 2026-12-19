@@ -30,6 +30,7 @@ const CHECK_TTL_MS: u64 = 6 * 60 * 60 * 1000;
 
 pub(super) static UPDATE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 static REFRESH_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+static INITIAL_TAKE_CONSUMED: AtomicBool = AtomicBool::new(false);
 
 pub(super) struct AtomicFlagGuard<'a>(pub(super) &'a AtomicBool);
 impl Drop for AtomicFlagGuard<'_> {
@@ -59,6 +60,30 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route("/api/update/dismiss", post(post_dismiss))
         .route("/api/update/apply", post(update_exec::post_apply))
         .route("/api/update/relaunch", post(update_exec::post_relaunch))
+        .route("/api/takes/initial-resume", get(get_initial_resume_take))
+}
+
+async fn get_initial_resume_take(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    if !api_authenticated(&headers, &state, false) {
+        return status_response(&state, StatusCode::UNAUTHORIZED);
+    }
+    let take_id = if INITIAL_TAKE_CONSUMED
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok()
+    {
+        std::env::var("RECODE_INITIAL_TAKE")
+            .ok()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 96
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+            })
+    } else {
+        None
+    };
+    json_response(&state, StatusCode::OK, json!({ "take_id": take_id }))
 }
 
 pub(super) fn now_ms() -> u64 {

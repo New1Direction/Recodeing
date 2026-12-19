@@ -5,7 +5,7 @@
   const TOOLS_KEY = "recode.rail.tools.open";
   const HOME_POLL_MS = 5000;
   const SVG_NS = "http://www.w3.org/2000/svg";
-  const TOOL_NAV_IDS = ["nav-swarms", "nav-pressings", "nav-swarm", "nav-sandbox", "nav-field", "nav-cli", "nav-labs", "nav-rl"];
+  const TOOL_NAV_IDS = ["nav-walkaway", "nav-swarms", "nav-pressings", "nav-swarm", "nav-sandbox", "nav-field", "nav-cli", "nav-labs", "nav-rl"];
   const ICONS = {
     mic: ["M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z", "M19 10v1a7 7 0 0 1-14 0v-1", "M12 18v4", "M8 22h8"],
     folder: ["M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"],
@@ -19,7 +19,7 @@
   };
   const MODE_META = {
     chat: { label: "Chat", cta: "Start →", placeholder: "Describe what to build, fix a bug, or ask anything about this project…" },
-    walkaway: { label: "Walk Away", cta: "Configure run →", placeholder: "Describe a self-contained background task for an isolated git worktree…" },
+    walkaway: { label: "Background", cta: "Configure run →", placeholder: "Describe a self-contained background task for an isolated git worktree…" },
     swarm: { label: "Swarm", cta: "Launch swarm →", placeholder: "Describe a multi-part goal for parallel agents working in isolated branches…" },
     orb: { label: "Cloud Orb", cta: "Launch Orb →", placeholder: "Describe a task for an isolated Cloud Orb VM (safe to close your laptop)…" },
   };
@@ -424,14 +424,16 @@
         ? buildStarterTile("diff", `Review ${openChanges} ${openChanges === 1 ? "change" : "changes"}`, "Inspect uncommitted diffs & checks", () => document.getElementById("changes-trigger")?.click())
         : buildStarterTile("compass", "Explore codebase", "Map architecture & key files", () => startInChat("Explain how this project is structured and where the key logic lives.", true)),
       buildStarterTile("check", "Run & fix tests", "Verify checks or record E2E proof", () => startInChat("Run the project's tests, diagnose any failures, and suggest or fix what is broken.", false)),
-      buildStarterTile("branch", "Walk Away branch", "Autonomous worktree with spend cap", () => jumpTo("nav-walkaway")),
+      buildStarterTile("branch", "Background branch", "Parallel worktree with spend cap", () => jumpTo("nav-walkaway")),
     );
     shell.append(starters);
 
     const recentWorkspaces = (ws?.recent || []).filter((item) => item && item.exists !== false);
     if (recentWorkspaces.length > 0 || ws) {
       const projSec = make("section", "rebot-flat-sec"), projHead = make("div", "rebot-flat-head"), projActs = make("div", "rebot-head-pills");
-      const newAppBtn = btn("✨ New app…", "rebot-flat-action", () => globalThis.RecodeAppCreator?.openNewApp?.(draftText));
+      const newAppBtn = Object.assign(make("button", "rebot-flat-action"), { type: "button" });
+      newAppBtn.append(icon("plus", 12), make("span", null, "New app…"));
+      newAppBtn.addEventListener("click", () => globalThis.RecodeAppCreator?.openNewApp?.(draftText));
       const openBtn = Object.assign(make("button", "rebot-flat-action"), { type: "button" });
       openBtn.append(icon("plus", 12), make("span", null, "Open folder…"));
       openBtn.addEventListener("click", openFolderChooser);

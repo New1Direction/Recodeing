@@ -43,6 +43,19 @@
 
   let modalEl = null;
 
+  function setIco(el, iconName, label, size = 13) {
+    if (typeof globalThis.rcSetIconText === "function") {
+      return globalThis.rcSetIconText(el, iconName, label, size);
+    }
+    el.textContent = label;
+    return el;
+  }
+
+  function icoBtn(iconName, label, cls, onClick, title) {
+    const b = btn(label, cls, onClick, title);
+    return setIco(b, iconName, label, 13);
+  }
+
   function closeModal() {
     if (modalEl) { modalEl.remove(); modalEl = null; }
   }
@@ -81,7 +94,7 @@
     titleIn.placeholder = "Display title";
     row.append(slugIn, titleIn);
 
-    const pubBtn = btn("🚀 Publish Live Shareable App →", "button primary", null);
+    const pubBtn = icoBtn("ship", "Publish Live Shareable App →", "button primary", null);
     pubBtn.type = "submit";
     pubBtn.disabled = !preflight.is_web_app;
 
@@ -105,17 +118,18 @@
           make("code", "rc-ship-url", res.share_url),
         );
         const actions = make("div", "ft-nav-btns");
-        const openLink = make("a", "button primary btn-xs", "🌐 Open Live App ↗");
+        const openLink = make("a", "button primary btn-xs");
+        setIco(openLink, "globe", "Open Live App ↗", 13);
         openLink.href = res.live_path;
         openLink.target = "_blank";
         openLink.rel = "noopener";
 
-        const copyBtn = btn("📋 Copy Share Link", "button secondary btn-xs", async (b) => {
+        const copyBtn = icoBtn("copy", "Copy Share Link", "button secondary btn-xs", async (b) => {
           await navigator.clipboard?.writeText(res.share_url).catch(() => {});
-          b.textContent = "✓ Copied!";
+          setIco(b, "check", "Copied", 13);
         });
 
-        const dlBtn = btn("⬇ Download .tar.gz Bundle", "button quiet btn-xs", async () => {
+        const dlBtn = btn("Download .tar.gz Bundle", "button quiet btn-xs", async () => {
           const headers = {};
           const tok = token();
           if (tok) headers.Authorization = `Bearer ${tok}`;
@@ -143,8 +157,10 @@
     if (preflight.is_web_app) {
       const pubCard = make("div", "rebot-card");
       pubCard.style.marginTop = "12px";
+      const pubHeading = make("strong", null);
+      setIco(pubHeading, "cloud", "1-Click Public Internet Deploy (Portable RecodeDB Included)", 14);
       pubCard.append(
-        make("strong", null, "☁️ 1-Click Public Internet Deploy (Portable RecodeDB Included)"),
+        pubHeading,
         make(
           "p",
           "rebot-card-meta",
@@ -162,7 +178,7 @@
         o.value = id;
         provSel.append(o);
       }
-      const deployBtn = btn("🌍 Deploy Public HTTPS URL →", "button primary", null);
+      const deployBtn = icoBtn("globe", "Deploy Public HTTPS URL →", "button primary", null);
       deployRow.append(provSel, deployBtn);
 
       const dbModeRow = make("div", "orb-form-row");
@@ -177,7 +193,7 @@
         opt.value = id;
         dbModeSel.append(opt);
       }
-      const provisionBtn = btn("⚡ 1-Click Provision Worker KV", "button secondary btn-xs", null);
+      const provisionBtn = icoBtn("bolt", "1-Click Provision Worker KV", "button secondary btn-xs", null);
       provisionBtn.hidden = true;
       dbModeRow.append(dbModeSel, provisionBtn);
 
@@ -254,13 +270,14 @@
             make("code", "rc-ship-url", res.public_url),
           );
           const acts = make("div", "ft-nav-btns");
-          const openA = make("a", "button primary btn-xs", "🌍 Open Public URL ↗");
+          const openA = make("a", "button primary btn-xs");
+          setIco(openA, "globe", "Open Public URL ↗", 13);
           openA.href = res.public_url;
           openA.target = "_blank";
           openA.rel = "noopener";
-          const copyB = btn("📋 Copy Public URL", "button secondary btn-xs", async (b) => {
+          const copyB = icoBtn("copy", "Copy Public URL", "button secondary btn-xs", async (b) => {
             await navigator.clipboard?.writeText(res.public_url).catch(() => {});
-            b.textContent = "✓ Copied!";
+            setIco(b, "check", "Copied", 13);
           });
           acts.append(openA, copyB);
           pubOut.append(acts);
@@ -345,12 +362,12 @@
       }
     });
 
-    const copyMdBtn = btn("📋 Copy 5-Chapter PR Body", "button quiet", async (b) => {
+    const copyMdBtn = icoBtn("copy", "Copy 5-Chapter PR Body", "button quiet", async (b) => {
       await navigator.clipboard?.writeText(prBodyIn.value).catch(() => {});
-      b.textContent = "✓ Copied PR Markdown";
+      setIco(b, "check", "Copied PR Markdown", 13);
     });
 
-    const prBtn = btn("🚀 Commit, Push & Open GitHub PR", "button primary", null);
+    const prBtn = icoBtn("ship", "Commit, Push & Open GitHub PR", "button primary", null);
     prBtn.type = "submit";
     if (!preflight.has_remote) {
       prBtn.title = "Add a git `origin` remote to push & create a GitHub PR, or use Commit Locally";
@@ -404,9 +421,11 @@
     const wrap = make("div", "rebot-sheet");
     const card = make("div", "rebot-sheet-card orb-modal-card");
     const head = make("div", "rebot-sheet-head");
+    const hTitle = make("h3", null);
+    setIco(hTitle, "ship", "Ship & Publish (Live App URL or GitHub PR)", 16);
     head.append(
-      make("h3", null, "🚀 Ship & Publish (Live App URL or GitHub PR)"),
-      btn("✕", "button quiet btn-xs", closeModal, "Close"),
+      hTitle,
+      btn("Close", "button quiet btn-xs", closeModal, "Close"),
     );
 
     const body = make("div", "orb-modal-body");
@@ -426,14 +445,14 @@
       const tabContent = make("div", "rc-ship-tab-body");
       const defaultApp = preferredTab === "app" || (preferredTab !== "pr" && preflight.is_web_app);
 
-      const appTabBtn = btn("🌐 Publish Live App", defaultApp ? "button primary btn-xs" : "button quiet btn-xs", () => {
-        appTabBtn.className = "button primary btn-xs";
-        prTabBtn.className = "button quiet btn-xs";
+      const appTabBtn = icoBtn("globe", "Publish Live App", defaultApp ? "button primary btn-xs" : "button quiet btn-xs", () => {
+        appTabBtn.className = "button primary btn-xs rc-ico-inline";
+        prTabBtn.className = "button quiet btn-xs rc-ico-inline";
         renderPublishTab(tabContent, preflight);
       });
-      const prTabBtn = btn("🔀 Commit & Ship PR", !defaultApp ? "button primary btn-xs" : "button quiet btn-xs", () => {
-        prTabBtn.className = "button primary btn-xs";
-        appTabBtn.className = "button quiet btn-xs";
+      const prTabBtn = icoBtn("code", "Commit & Ship PR", !defaultApp ? "button primary btn-xs" : "button quiet btn-xs", () => {
+        prTabBtn.className = "button primary btn-xs rc-ico-inline";
+        appTabBtn.className = "button quiet btn-xs rc-ico-inline";
         renderGitPrTab(tabContent, preflight);
       });
 
@@ -449,7 +468,7 @@
   function mountTopbarButton() {
     const actions = document.querySelector(".topbar .top-actions");
     if (!actions || document.getElementById("rc-ship-trigger")) return;
-    const b = btn("🚀 Ship", "button quiet theme-trigger", () => openModal(""), "Publish live shareable app or ship a verified GitHub PR");
+    const b = icoBtn("ship", "Ship", "button quiet theme-trigger", () => openModal(""), "Publish live shareable app or ship a verified GitHub PR");
     b.id = "rc-ship-trigger";
     const anchor = document.getElementById("rc-bakeoff-trigger")?.nextSibling || actions.firstChild;
     actions.insertBefore(b, anchor);

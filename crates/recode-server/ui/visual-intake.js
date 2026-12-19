@@ -65,14 +65,29 @@
     ctx.restore();
   }
 
+  function setIco(el, iconName, label, size = 13) {
+    if (typeof globalThis.rcSetIconText === "function") {
+      return globalThis.rcSetIconText(el, iconName, label, size);
+    }
+    el.textContent = label;
+    return el;
+  }
+
+  function icoBtn(iconName, label, cls, onClick, title) {
+    const b = btn(label, cls, onClick, title);
+    return setIco(b, iconName, label, 13);
+  }
+
   function openAnnotator(initialImgUrl = "") {
     closeModal();
     const wrap = make("div", "rebot-sheet");
     const card = make("div", "rebot-sheet-card rc-bake-modal-card");
     const head = make("div", "rebot-sheet-head");
+    const hTitle = make("h3", null);
+    setIco(hTitle, "camera", "Snap & Draw-Over Visual Studio", 16);
     head.append(
-      make("h3", null, "📸 Snap & Draw-Over Visual Studio"),
-      btn("✕", "button quiet btn-xs", closeModal, "Close"),
+      hTitle,
+      btn("Close", "button quiet btn-xs", closeModal, "Close"),
     );
 
     const toolbar = make("div", "rc-annot-toolbar");
@@ -101,7 +116,7 @@
         ctx.fillStyle = "rgba(255,255,255,0.35)";
         ctx.font = "14px system-ui, sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText("Click '📸 Snap Mac Region', '🖼 Snap App Preview', or upload an image, then draw arrows & boxes", canvas.width / 2, canvas.height / 2);
+        ctx.fillText("Click 'Snap Mac Region', 'Snap App Preview', or 'Load Image', then draw arrows & callouts", canvas.width / 2, canvas.height / 2);
       }
       for (const s of shapes) {
         if (s.kind === "arrow") {
@@ -156,7 +171,7 @@
       }
     }
 
-    const snapMacBtn = btn("📸 Snap Mac Region", "button secondary btn-xs", async (b) => {
+    const snapMacBtn = icoBtn("camera", "Snap Mac Region", "button secondary btn-xs", async (b) => {
       b.disabled = true;
       try {
         const res = await api("POST", "/api/visual/snap-screen", { interactive: true });
@@ -164,7 +179,7 @@
       } catch {} finally { b.disabled = false; }
     }, "Select any region on your Mac screen to annotate");
 
-    const snapAppBtn = btn("🖼 Snap App Preview", "button quiet btn-xs", async (b) => {
+    const snapAppBtn = icoBtn("image", "Snap App Preview", "button quiet btn-xs", async (b) => {
       b.disabled = true;
       try {
         const audit = await api("POST", "/api/visual/audit", { synthesize: false });
@@ -185,19 +200,19 @@
       reader.onload = () => loadImgUrl(String(reader.result || ""));
       reader.readAsDataURL(f);
     });
-    const uploadBtn = btn("📂 Load Image", "button quiet btn-xs", () => fileIn.click());
+    const uploadBtn = icoBtn("folder", "Load Image", "button quiet btn-xs", () => fileIn.click());
 
     const toolBtns = [];
-    for (const [id, label] of [
-      ["arrow", "↗ Arrow"],
-      ["box", "▢ Box"],
-      ["pen", "✎ Draw"],
-      ["label", "🏷 Callout"],
+    for (const [id, iconName, label] of [
+      ["arrow", "ship", "Arrow"],
+      ["box", "split", "Box"],
+      ["pen", "pen", "Draw"],
+      ["label", "tag", "Callout"],
     ]) {
-      const tb = btn(label, id === activeTool ? "button primary btn-xs" : "button quiet btn-xs", () => {
+      const tb = icoBtn(iconName, label, id === activeTool ? "button primary btn-xs" : "button quiet btn-xs", () => {
         activeTool = id;
         for (const [tid, elB] of toolBtns) {
-          elB.className = tid === activeTool ? "button primary btn-xs" : "button quiet btn-xs";
+          elB.className = tid === activeTool ? "button primary btn-xs rc-ico-inline" : "button quiet btn-xs rc-ico-inline";
         }
       });
       toolBtns.push([id, tb]);

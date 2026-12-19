@@ -122,6 +122,13 @@ pub enum UiAction {
     None,
     SubmitPrompt(String),
     SwitchModel(String),
+    OpenResumePicker,
+    ResumeTake(String),
+    SetEffort(Option<recode_core::Effort>),
+    SetUntil(Option<crate::TuiUntilSpec>),
+    TeleportWeb,
+    UndoTurn(Option<String>),
+    RedoTurn,
     Handoff(Option<String>),
     /// `/mcp` and what followed it.
     Mcp(String),
@@ -135,32 +142,7 @@ pub enum UiAction {
     Quit,
 }
 
-const TUI_SLASH_COMMANDS: &[(&str, &str)] = &[
-    ("/help", "List commands & keybindings"),
-    ("/model", "Pick or switch active model & provider"),
-    ("/models", "Pick or switch active model & provider"),
-    ("/clear", "Clear transcript (or Ctrl-L)"),
-    ("/status", "Show session mode, model & tokens"),
-    ("/cost", "Show session token usage"),
-    ("/mode", "Switch quick, standard, thorough, or plan"),
-    ("/pair", "Show SOTA pairing (opus+neon | neon+opus)"),
-    ("/brief", "Run PR brief review of current diff"),
-    ("/thinking", "Toggle thinking display"),
-    ("/steps", "Show or fold the agent's steps (Ctrl-O)"),
-    ("/diff", "Show git status & diff summary"),
-    ("/shortcuts", "Show keyboard shortcuts"),
-    ("/theme", "List or switch terminal theme"),
-    ("/checklist", "Toggle, load, or update QA checklist"),
-    ("/sandbox", "Control instant Linux sandbox"),
-    ("/handoff", "Carry context into a new take"),
-    ("/mcp", "List MCP servers; /mcp off|on <server>"),
-    ("/ralph", "Autonomous loop until checks pass"),
-    ("/critique", "Audit code/UI against DESIGN.md"),
-    ("/graph", "Inspect local codebase dependency graph"),
-    ("/update", "Check current version and update commands"),
-    ("/rewind", "Rewind to last saved checkpoint"),
-    ("/quit", "Exit Recode TUI"),
-];
+use crate::model_picker::TUI_SLASH_COMMANDS;
 
 #[derive(Debug)]
 pub struct AppState {
@@ -182,9 +164,11 @@ pub struct AppState {
     /// Every step the agent took, with its output. Off by default: finished steps fold into one
     /// line, and Ctrl-O or `/steps` shows them.
     pub show_steps: bool,
-    pub(crate) model_picker_open: bool,
+    pub(crate) local_picker: Option<crate::model_picker::LocalPicker>,
+    pub(crate) current_effort: Option<recode_core::Effort>,
+    pub(crate) current_until: Option<crate::TuiUntilSpec>,
     pub(crate) active_thinking_idx: Option<usize>,
-    active_text_idx: Option<usize>,
+    pub(crate) active_text_idx: Option<usize>,
     active_tools: HashMap<String, usize>,
     pending_submit: Option<String>,
     /// Messages typed while the agent works, waiting to be handed to the running turn.
@@ -229,7 +213,9 @@ impl AppState {
             focus: PaneFocus::Agent,
             show_checklist: false,
             show_steps: false,
-            model_picker_open: false,
+            local_picker: None,
+            current_effort: None,
+            current_until: None,
             active_thinking_idx: None,
             active_text_idx: None,
             active_tools: HashMap::new(),
@@ -411,6 +397,7 @@ impl AppState {
             || matches!(
                 cmd.as_str(),
                 "/mode"
+                    | "/until"
                     | "/theme"
                     | "/checklist"
                     | "/sandbox"
@@ -781,8 +768,8 @@ impl AppState {
     }
 
     fn handle_modal_key(&mut self, key: KeyEvent) -> UiAction {
-        if self.model_picker_open {
-            return self.handle_model_picker_modal_key(key);
+        if self.local_picker.is_some() {
+            return self.handle_local_picker_modal_key(key);
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C')) {
@@ -880,7 +867,7 @@ impl AppState {
         }
         if trimmed == "/help" {
             let mut help = String::from(
-                "Commands: /help, /model [provider/model], /clear, /status, /cost, /mode [name], /pair, /brief, /thinking, /diff, /shortcuts, /theme [name], /checklist, /sandbox [start|run|stop], /sb <cmd>, /handoff [goal], /mcp [off|on <server>], /update, /rewind, !<cmd>, /quit | Keys: Enter send, Shift+Tab mode, Up/Down history, Tab complete, Ctrl-L clear, Ctrl-C cancel",
+                "Commands: /help, /model [provider/model], /resume [id], /effort [level], /until <cmd>|off, /web, /undo, /redo, /clear, /status, /cost, /mode [name], /pair, /brief, /thinking, /diff, /shortcuts, /theme [name], /checklist, /sandbox, /handoff [goal], /mcp, /update, /rewind, !<cmd>, /quit",
             );
             if let Some(riffs) = self.riffs.help_line() {
                 help.push_str(" | ");

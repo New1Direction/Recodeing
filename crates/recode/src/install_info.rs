@@ -64,6 +64,12 @@ pub(crate) fn print_channel_and_deploy_readiness(exe: Option<&Path>) {
         }
     };
     println!("Install channel: {channel}");
+    if let Some(distro) = detect_wsl_environment() {
+        println!(
+            "Windows WSL2 runtime: {} (full Linux kernel bwrap/Landlock Booth sandbox enabled)",
+            terminal_safe(&distro)
+        );
+    }
     let mut deploy_clis = Vec::new();
     for (bin, label) in [
         ("gh", "GitHub Pages (`gh`)"),
@@ -114,4 +120,49 @@ pub(crate) fn format_install_lines(
         }
     }
     lines
+}
+
+pub(crate) fn detect_wsl_distro_from(
+    env_distro: Option<&str>,
+    proc_version: Option<&str>,
+) -> Option<String> {
+    if let Some(d) = env_distro.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(d.to_owned());
+    }
+    let ver = proc_version?.to_ascii_lowercase();
+    if ver.contains("microsoft") || ver.contains("wsl") {
+        return Some("WSL2".to_owned());
+    }
+    None
+}
+
+pub(crate) fn detect_wsl_environment() -> Option<String> {
+    let env_distro = std::env::var("WSL_DISTRO_NAME").ok();
+    let proc_ver = std::fs::read_to_string("/proc/version").ok();
+    detect_wsl_distro_from(env_distro.as_deref(), proc_ver.as_deref())
+}
+
+#[cfg(test)]
+mod wsl_tests {
+    use super::detect_wsl_distro_from;
+
+    #[test]
+    fn detects_wsl_distro_from_env_or_proc_version() {
+        assert_eq!(
+            detect_wsl_distro_from(Some("Ubuntu-24.04"), None).as_deref(),
+            Some("Ubuntu-24.04")
+        );
+        assert_eq!(
+            detect_wsl_distro_from(
+                None,
+                Some("Linux version 5.15.167.4-microsoft-standard-WSL2 (root@build)")
+            )
+            .as_deref(),
+            Some("WSL2")
+        );
+        assert_eq!(
+            detect_wsl_distro_from(None, Some("Darwin Kernel Version 24.1.0")),
+            None
+        );
+    }
 }

@@ -108,14 +108,24 @@
     promptBox.focus();
   }
 
+  function setIco(el, iconName, label, size = 13) {
+    if (typeof globalThis.rcSetIconText === "function") {
+      return globalThis.rcSetIconText(el, iconName, label, size);
+    }
+    el.textContent = label;
+    return el;
+  }
+
   async function openShareModal(opts = {}) {
     closeModal();
     const wrap = make("div", "rebot-sheet");
     const card = make("div", "rebot-sheet-card orb-modal-card");
     const head = make("div", "rebot-sheet-head");
+    const hTitle = make("h3", null);
+    setIco(hTitle, "users", "Multiplayer Thread & Team File Tour", 16);
     head.append(
-      make("h3", null, "👥 Multiplayer Thread & Team File Tour"),
-      btn("✕", "button quiet btn-xs", closeModal, "Close"),
+      hTitle,
+      btn("Close", "button quiet btn-xs", closeModal, "Close"),
     );
     const body = make("div", "orb-modal-body");
     card.append(head, body);
@@ -222,7 +232,9 @@
         const steers = Array.isArray(r.pending_steers) ? r.pending_steers : [];
         if (steers.length > 0) {
           const steerBox = make("div", "mp-team-box");
-          steerBox.append(make("strong", null, `⚡ ${steers.length} Teammate Co-Steer Prompt(s)`));
+          const stHead = make("strong", null);
+          setIco(stHead, "bolt", `${steers.length} Teammate Co-Steer Prompt(s)`, 13);
+          steerBox.append(stHead);
           for (const s of steers) {
             steerBox.append(make("div", "rebot-card-meta", `${s.author}: “${s.text}”`));
           }
@@ -238,7 +250,9 @@
         const comments = Array.isArray(r.comments) ? r.comments : [];
         if (comments.length > 0) {
           const cBox = make("div", "mp-team-box");
-          cBox.append(make("strong", null, `💬 ${comments.length} Team File-Tour Comment(s)`));
+          const cHead = make("strong", null);
+          setIco(cHead, "chat", `${comments.length} Team File-Tour Comment(s)`, 13);
+          cBox.append(cHead);
           for (const c of comments.slice(-6)) {
             cBox.append(make("div", "rebot-card-meta", `${c.author} on ${c.path}:${c.line} — ${c.body}`));
           }
@@ -297,7 +311,9 @@
     badge.id = "mp-topbar-badge";
     badge.hidden = true;
     badge.textContent = "Live";
-    b.append(make("span", null, "👥 Share"), badge);
+    const shareLabel = make("span", null);
+    setIco(shareLabel, "users", "Share", 13);
+    b.append(shareLabel, badge);
     b.addEventListener("click", () => void openShareModal());
     const orbBtn = document.getElementById("orb-fleet-trigger");
     if (orbBtn && orbBtn.nextSibling) actions.insertBefore(b, orbBtn.nextSibling);

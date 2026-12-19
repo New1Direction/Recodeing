@@ -65,6 +65,7 @@
     <script src="/mobile.js" defer></script>
     <script src="/changes-panel.js" defer></script>
     <script src="/run-choices.js" defer></script>
+    <script src="/rc-icons.js" defer></script>
     <script src="/dashboard.js" defer></script>
     <script src="/walkaway.js" defer></script>
     <script src="/cloud-onboard.js" defer></script>
@@ -169,21 +170,6 @@
           <button
             type="button"
             class="rail-item"
-            id="nav-walkaway"
-            role="tab"
-            aria-selected="false"
-            aria-controls="walkaway-view"
-            aria-label="Walk Away"
-            title="Walk Away: bounded parallel worktrees with hard spend fuse, orbd egress &amp; Proof Cards"
-          >
-            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.5 14.2A8 8 0 1 1 9.8 4.5a6.3 6.3 0 0 0 9.7 9.7z"/></svg>
-            <span>Walk Away</span>
-            <span class="rail-count-badge" id="rail-walkaway-badge" hidden>0</span>
-          </button>
-
-          <button
-            type="button"
-            class="rail-item"
             id="nav-files"
             role="tab"
             aria-selected="false"
@@ -208,6 +194,20 @@
           </button>
 
           <div class="rail-tools-list" id="rail-tools-list" hidden>
+            <button
+              type="button"
+              class="rail-item"
+              id="nav-walkaway"
+              role="tab"
+              aria-selected="false"
+              aria-controls="walkaway-view"
+              aria-label="Background Runs"
+              title="Background Runs: parallel isolated git worktrees with hard spend caps &amp; Proof Cards"
+            >
+              <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.5 14.2A8 8 0 1 1 9.8 4.5a6.3 6.3 0 0 0 9.7 9.7z"/></svg>
+              <span>Background Runs</span>
+              <span class="rail-count-badge" id="rail-walkaway-badge" hidden>0</span>
+            </button>
             <button
               type="button"
               class="rail-item"
@@ -453,7 +453,7 @@
             </button>
             <span class="orch-pill" id="top-orch-pill" hidden>Fast</span>
             <span class="session-state" id="state">Starting</span>
-            <button type="button" class="wa-topbar-hud" id="wa-topbar-hud" hidden title="Open Walk Away bounded worktree runs">⚡ Walk Away</button>
+            <button type="button" class="wa-topbar-hud" id="wa-topbar-hud" hidden title="Open parallel background worktree runs">Background Runs</button>
                 <span
                   class="session-state live-ui-pill"
                   id="live-ui-pill"
@@ -3431,7 +3431,7 @@
                 All
               </button>
               <button type="button" class="font-pill" data-theme-filter="animated">
-                ✦ Scenes
+                Scenes
               </button>
               <button type="button" class="font-pill" data-theme-filter="classic">
                 Classic

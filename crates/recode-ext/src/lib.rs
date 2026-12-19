@@ -29,6 +29,7 @@
 
 pub mod charts;
 pub mod jsonc;
+pub mod mcp_catalog;
 pub mod presets;
 pub mod riffs;
 pub mod sandboxes;
@@ -36,6 +37,7 @@ pub mod secrets;
 pub mod settings;
 pub mod themes;
 pub mod toolbox;
+pub mod turn_undo;
 
 mod frontmatter;
 mod fsutil;

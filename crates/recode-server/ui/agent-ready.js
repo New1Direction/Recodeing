@@ -158,13 +158,13 @@
         },
       },
       {
-        title: view === "Walk Away" ? "Walk Away (Current)" : "Open Walk Away — Parallel Worktrees",
+        title: view === "Background Runs" ? "Background Runs (Current)" : "Open Background Runs — Parallel Worktrees",
         desc: "Launch 1–10 isolated Git worktrees with hard spend cap, orbd firewall & Proof Cards",
-        cat: "Walk Away",
-        keywords: "walk away parallel worktree spend fuse cap race proof card launch",
+        cat: "Background Runs",
+        keywords: "background runs walk away parallel worktree spend fuse cap race proof card launch",
         run: () => {
           document.getElementById("nav-walkaway")?.click();
-          showOutcome("Opened Walk Away", "Ready to launch bounded parallel worktree runs.");
+          showOutcome("Opened Background Runs", "Ready to launch bounded parallel worktree runs.");
         },
       },
       {

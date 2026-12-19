@@ -68,7 +68,7 @@
     for (const p of roomState.peers || []) {
       peerWrap.append(make("span", "orb-driver-pill is-ready", `● ${p.name}`));
     }
-    const nameBtn = btn(`You: ${getGuestName()} ✎`, "button secondary btn-xs", async () => {
+    const nameBtn = btn(`You: ${getGuestName()} · Edit`, "button secondary btn-xs", async () => {
       const next = window.prompt("Your display name for teammates:", getGuestName());
       if (next && next.trim()) {
         setGuestName(next.trim().slice(0, 32));
@@ -124,7 +124,7 @@
 
     // Right Column: Ordered File Tour + Team Line Comments
     const right = make("section", "rebot-panel");
-    right.append(make("h2", null, "🧭 Commit-Range File Tour & Team Comments"));
+    right.append(make("h2", null, "Commit-Range File Tour & Team Comments"));
     const tour = roomState.tour;
     const steps = Array.isArray(tour?.steps) ? tour.steps : [];
     if (!tour || steps.length === 0) {

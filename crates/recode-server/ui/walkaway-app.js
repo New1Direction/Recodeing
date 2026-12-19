@@ -290,7 +290,12 @@
     if (hud) {
       hud.hidden = active.length === 0;
       hud.classList.toggle("tripped", blown.length > 0);
-      hud.textContent = blown.length > 0 ? `⚡ ${blown.length} Fuse Tripped` : `⚡ ${active.length} Running`;
+      const label = blown.length > 0 ? `${blown.length} Fuse Tripped` : `Background: ${active.length} running`;
+      if (typeof globalThis.rcSetIconText === "function") {
+        globalThis.rcSetIconText(hud, blown.length > 0 ? "alert" : "layers", label, 13);
+      } else {
+        hud.textContent = label;
+      }
     }
   }
 

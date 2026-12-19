@@ -548,6 +548,53 @@ impl Agent {
         self.request_effort = effort;
     }
 
+    /// Currently configured request effort override, if any.
+    pub fn current_effort(&self) -> Option<recode_core::Effort> {
+        self.request_effort
+    }
+
+    /// Currently configured Keep Rolling check rule, if any.
+    pub fn current_keep_rolling(&self) -> Option<&KeepRolling> {
+        self.keep_rolling.as_ref()
+    }
+
+    /// List recent saved conversations (`Takes`) belonging to this project root.
+    pub async fn list_project_takes(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<crate::SavedTakeSummary>, AgentError> {
+        let Some(sess) = &self.session else {
+            return Ok(Vec::new());
+        };
+        session::list_project_takes(Arc::clone(&sess.store), &self.root, limit).await
+    }
+
+    /// Switch the live agent session onto another saved conversation (`Take`) in the same project.
+    pub async fn resume_saved_take(
+        &mut self,
+        take_id: &str,
+    ) -> Result<(TakeId, Vec<Message>), AgentError> {
+        let Some(existing) = &self.session else {
+            return Err(AgentError::Session(
+                "conversation store is not attached in this session".into(),
+            ));
+        };
+        let store = Arc::clone(&existing.store);
+        let model = ModelRef::new(self.provider.connection(), &self.model);
+        let (new_session, messages) =
+            session::attach(store, &self.root, model, Some(take_id.to_owned())).await?;
+        let id = new_session.take.clone();
+        let seen = extract_successful_read_paths(&messages, &self.root);
+        self.record_read_paths(seen);
+        self.messages = messages.clone();
+        self.session = Some(new_session);
+        self.overdubs_counted = None;
+        self.failed = false;
+        self.cancelled_cleanly = false;
+        self.load_mcp_off().await?;
+        Ok((id, messages))
+    }
+
     /// Control per-step mechanical follow-up `effort` shifts (default off to keep prompt caches warm).
     pub fn set_allow_followup_effort_shift(&mut self, on: bool) {
         self.allow_followup_effort_shift = on;

@@ -37,6 +37,14 @@
   let activeState = null;
   let selectedUrl = "";
 
+  function setIco(el, iconName, label, size = 13) {
+    if (typeof globalThis.rcSetIconText === "function") {
+      return globalThis.rcSetIconText(el, iconName, label, size);
+    }
+    el.textContent = label;
+    return el;
+  }
+
   function syncTopBadge(count) {
     const actions = document.querySelector(".topbar .top-actions");
     if (!actions) return;
@@ -52,7 +60,7 @@
     }
     if (count > 0) {
       badgeEl.hidden = false;
-      badgeEl.textContent = `📱 ${count} phone${count === 1 ? "" : "s"}`;
+      setIco(badgeEl, "phone", `${count} phone${count === 1 ? "" : "s"}`, 13);
     } else {
       badgeEl.hidden = true;
     }
@@ -190,7 +198,8 @@
           ? "The single-use QR ticket was scanned or expired. Generate another QR to pair an additional phone."
           : "Phone Bridge is closed (0 LAN ports open).",
       );
-      const genBtn = make("button", "button primary", "📱 Generate 2-Second Pairing QR");
+      const genBtn = make("button", "button primary", "Generate 2-Second Pairing QR");
+      setIco(genBtn, "phone", "Generate 2-Second Pairing QR", 14);
       genBtn.type = "button";
       genBtn.addEventListener("click", () => startNewQr());
       expiredCard.append(msg, genBtn);
@@ -232,7 +241,9 @@
         row.style.marginTop = "6px";
         row.style.borderRadius = "10px";
         row.style.background = "rgba(255,255,255,0.04)";
-        row.append(make("span", null, `📱 ${dev.label} · ${dev.remote_ip}`));
+        const devLabel = make("span", null);
+        setIco(devLabel, "phone", `${dev.label} · ${dev.remote_ip}`, 13);
+        row.append(devLabel);
         const rev = make("button", "button quiet", "Revoke");
         rev.type = "button";
         rev.addEventListener("click", async () => {
@@ -283,8 +294,10 @@
     header.style.justifyContent = "space-between";
     header.style.alignItems = "center";
     header.style.marginBottom = "12px";
-    header.append(make("strong", null, "📱 2-Second QR Phone Pairing"));
-    const closeBtn = make("button", "button quiet", "✕");
+    const hTitle = make("strong", null);
+    setIco(hTitle, "phone", "2-Second QR Phone Pairing", 15);
+    header.append(hTitle);
+    const closeBtn = make("button", "button quiet", "Close");
     closeBtn.type = "button";
     closeBtn.addEventListener("click", () => {
       modalEl.hidden = true;

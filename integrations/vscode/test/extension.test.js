@@ -479,4 +479,28 @@ test("StudioViewProvider enforces strict CSP and command allowlist", async () =>
   await handler({ command: "recode.updateCli" });
   assert.equal(terminals.length, 2, "1-click update command executed");
   assert.deepEqual(terminals[1].shellArgs, ["update"]);
+  await handler({ command: "recode.installCli" });
+  assert.equal(terminals.length, 3, "1-click install bootstrap executed");
+});
+
+test("Windows executable discovery and cross-platform 1-click CLI bootstrap specs", () => {
+  const winResolved = extension.resolveExecutable(
+    "recode",
+    "win32",
+    "C:\\Users\\Alex",
+    (p) => p === "C:\\Users\\Alex\\.local\\bin\\recode.cmd",
+  );
+  assert.equal(winResolved, "C:\\Users\\Alex\\.local\\bin\\recode.cmd");
+  assert.equal(
+    extension.resolveExecutable("/custom/recode", "win32", "C:\\Users\\Alex", () => true),
+    "/custom/recode",
+  );
+
+  const winSpec = extension.bootstrapInstallSpec("win32");
+  assert.equal(winSpec.shellPath, "powershell.exe");
+  assert.ok(winSpec.shellArgs.join(" ").includes("install.ps1"));
+
+  const unixSpec = extension.bootstrapInstallSpec("darwin");
+  assert.equal(unixSpec.shellPath, "/bin/sh");
+  assert.ok(unixSpec.shellArgs.join(" ").includes("install.sh"));
 });

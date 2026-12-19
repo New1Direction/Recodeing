@@ -5321,7 +5321,7 @@ function renderThemePopoverControls() {
       const tag = document.createElement("span");
       if (theme.backdrop) {
         tag.className = "theme-swatch-badge scene";
-        tag.textContent = "✦ Scene";
+        tag.textContent = "Scene";
       } else {
         tag.className = "theme-tag";
         tag.textContent = theme.ascii?.art ? "ASCII" : safe(theme.source || "builtin");

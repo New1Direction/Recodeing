@@ -82,13 +82,11 @@
 1917 crates/recode-tools/tests/file_tools.rs
 1509 crates/recode-tools/tests/patch_files.rs
 931 crates/recode-tui/src/monitor.rs
-818 crates/recode-tui/src/runtime.rs
-1552 crates/recode-tui/src/state.rs
+1539 crates/recode-tui/src/state.rs
 1651 crates/recode-wasm/src/lib.rs
 932 crates/recode/src/evaluation.rs
 1879 crates/recode/src/line.rs
-4977 crates/recode/src/main.rs
-859 crates/recode/src/mcp.rs
+4976 crates/recode/src/main.rs
 1099 crates/recode/tests/capabilities.rs
 4678 crates/recode/tests/cli.rs
 1014 crates/recode/tests/evaluation_cli.rs

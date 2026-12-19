@@ -400,3 +400,26 @@ test("every published release starts the clean-install check", () => {
   assert.match(clean, /\n {2}workflow_dispatch:/);
   assert.doesNotMatch(clean, /\n {2}release:/, "a release trigger that can never fire");
 });
+
+test("Windows PowerShell installer verifies SHA-256, checks WSL2, and writes recode.cmd shims", () => {
+  const ps1 = fs.readFileSync(path.join(__dirname, "..", "install.ps1"), "utf8");
+  assert.match(ps1, /Get-FileHash -Path \$ArchivePath -Algorithm SHA256/);
+  assert.match(ps1, /SHA-256 mismatch for \$ArchiveName/);
+  assert.match(ps1, /wsl\.exe/);
+  assert.match(ps1, /recode\.cmd/);
+  assert.match(ps1, /RECODE_NO_MODIFY_PATH/);
+});
+
+test("npx recodeing launcher maps win32 x64 and arm64 to verified WSL2 musl targets", async () => {
+  const { pathToFileURL } = require("node:url");
+  const launcherUrl = pathToFileURL(
+    path.join(__dirname, "..", "packages", "recodeing", "bin", "recode.mjs")
+  ).href;
+  const mod = await import(launcherUrl);
+  assert.equal(mod.targetTriple("win32", "x64"), "x86_64-unknown-linux-musl");
+  assert.equal(mod.targetTriple("win32", "arm64"), "aarch64-unknown-linux-musl");
+  assert.deepEqual(
+    mod.buildWslInvocation("/home/u/.cache/recode", "C:\\proj", ["dashboard"], "Ubuntu"),
+    ["-d", "Ubuntu", "--cd", "C:\\proj", "--", "/home/u/.cache/recode", "dashboard"]
+  );
+});

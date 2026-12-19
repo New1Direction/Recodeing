@@ -35,7 +35,14 @@ Markers: `[ ]` (`pending`), `[~]` (`running`), `[x]` (`pass`), `[!]` (`fail`), `
 
 - `Ctrl-B` or `Tab` (when prompt input is empty): focus the checklist pane (`Tab` / `Esc` / `Ctrl-B` returns to the prompt).
 - Inside the checklist pane: `j`/`k` or `Down`/`Up` move selection; `Space` cycles status; `x`/`p` marks `pass`, `!`/`f` marks `fail`, `r` marks `running`, `-` marks `skip`, `0` resets to `pending`; `Enter` switches to the agent and asks it to verify that item with `checklist_update`.
-- Slash commands: `/model` (or `/models`, opening an interactive model & provider picker modal, or `/model <provider/model>` to switch directly mid-session), `/checklist`, `/checklist load <FILE>`, `/checklist pass|fail|run|skip|reset <ID> [evidence]`.
+- Slash commands:
+  - `/model` (or `/models`): open the interactive model & provider picker modal (`↑`/`↓` + `Enter`), or pass `/model <provider/model | index>` directly.
+  - `/resume`: open an interactive picker of saved project conversations (takes) or pass `/resume <take-id | index>` to reload its full history live.
+  - `/effort`: pick or set reasoning effort (`auto`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`).
+  - `/until <check-command> [--lock-tests] [--sandboxed] [--minutes N]` (or `/until off`): arm or disarm the autonomous Keep-Rolling verification loop mid-conversation.
+  - `/web` (or `/studio`): teleport the active saved conversation directly into Web / Desktop Studio with auto-resume.
+  - `/undo [list | id]` and `/redo`: revert or re-apply per-turn file and `.recode/app-db.json` checkpoints (stored outside the repo so `git status` stays clean, even in non-Git projects).
+  - `/checklist`, `/checklist load <FILE>`, `/checklist pass|fail|run|skip|reset <ID> [evidence]`.
 - MCP: `/mcp` lists this conversation's MCP servers, and `/mcp off <server>` or `/mcp on <server>` turns one off or on for it (see [turning a server off for one conversation](MCP_GUIDE.md#turn-a-server-off-for-one-conversation)).
 - Riffs: `/name` or `/name arguments` runs the riff (skill) with that name for the turn (see [running a riff by name](REFERENCE.md#running-a-riff-by-name)). `Tab` completes riff names after the built-in commands, and `/help` lists them, marking a project's.
 

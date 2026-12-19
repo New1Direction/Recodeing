@@ -2,7 +2,7 @@
   "name": "recodeing",
   "displayName": "Recodeing",
   "description": "Sandboxed coding agent Studio for VS Code, Cursor & Windsurf — Fix Problems, 5-Chapter File Tour, Worktree Orbs & PR Proof Receipts.",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "publisher": "recodeing-local",
   "engines": {
     "vscode": "^1.85.0"
@@ -24,7 +24,8 @@
     "onCommand:recode.fileTour",
     "onCommand:recode.launchCloudOrb",
     "onCommand:recode.generateProof",
-    "onCommand:recode.updateCli"
+    "onCommand:recode.updateCli",
+    "onCommand:recode.installCli"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
@@ -87,6 +88,10 @@
       {
         "command": "recode.updateCli",
         "title": "Recodeing: 1-Click Update CLI & Mac App"
+      },
+      {
+        "command": "recode.installCli",
+        "title": "Recodeing: 1-Click Install CLI (macOS / Linux / Windows WSL2)"
       }
     ],
     "menus": {

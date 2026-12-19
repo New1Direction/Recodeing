@@ -277,6 +277,11 @@ impl Agent {
                 .call_checkpoint(call, spec, (can_ask, approvals), ask, cancel)
                 .await;
         }
+        if call.name == "verify_ui" {
+            return self
+                .call_verify_ui(call, spec, (can_ask, approvals), ask, cancel)
+                .await;
+        }
         if call.name == "search_subagent" {
             return self
                 .call_search_subagent(call, spec, (can_ask, approvals), ask, cancel)
