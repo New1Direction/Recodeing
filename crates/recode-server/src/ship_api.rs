@@ -571,7 +571,32 @@ async fn ship_git_pr(
         .unwrap_or_default();
     let mut committed = false;
     if !status_now.trim().is_empty() {
-        if let Err(e) = run_git(&project, &["commit", "-m", commit_msg]).await {
+        let has_email = run_git(&project, &["config", "user.email"])
+            .await
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
+        let has_name = run_git(&project, &["config", "user.name"])
+            .await
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
+        let commit_res = if has_email && has_name {
+            run_git(&project, &["commit", "-m", commit_msg]).await
+        } else {
+            run_git(
+                &project,
+                &[
+                    "-c",
+                    "user.name=Recodeing",
+                    "-c",
+                    "user.email=recode@local",
+                    "commit",
+                    "-m",
+                    commit_msg,
+                ],
+            )
+            .await
+        };
+        if let Err(e) = commit_res {
             return json_response(
                 &state,
                 StatusCode::INTERNAL_SERVER_ERROR,
