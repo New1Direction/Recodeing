@@ -42,9 +42,11 @@
     if (!activityDotEl) return;
     const orbBadge = document.getElementById("orb-fleet-badge");
     const mpBadge = document.getElementById("mp-topbar-badge");
+    const phoneBadge = document.getElementById("rc-phone-pair-badge");
     const hasOrb = orbBadge && !orbBadge.hidden && Number(orbBadge.textContent || 0) > 0;
     const hasMp = mpBadge && !mpBadge.hidden;
-    activityDotEl.hidden = !(hasOrb || hasMp);
+    const hasPhone = phoneBadge && !phoneBadge.hidden;
+    activityDotEl.hidden = !(hasOrb || hasMp || hasPhone);
   }
 
   function consolidateSecondaryTriggers() {
@@ -90,6 +92,9 @@
       ? ""
       : document.getElementById("orb-fleet-badge")?.textContent || "";
     const mpLive = document.getElementById("mp-topbar-badge")?.hidden ? "" : "Live";
+    const phoneLive = document.getElementById("rc-phone-pair-badge")?.hidden
+      ? ""
+      : document.getElementById("rc-phone-pair-badge")?.textContent?.replace(/^📱\s*/, "") || "Paired";
 
     const secCreate = make("div", "rc-studio-section");
     secCreate.append(
@@ -133,6 +138,13 @@
         "Share live thread & collaborative File-Tour review link",
         mpLive,
         () => globalThis.RecodeMultiplayer?.openShareModal?.(),
+      ),
+      buildMenuItem(
+        "📱",
+        "2-Second QR Phone Pairing",
+        "Scan single-use QR to test live apps & steer from iPhone or Android",
+        phoneLive,
+        () => globalThis.RecodePhonePair?.openModal?.(),
       ),
       buildMenuItem(
         "📌",

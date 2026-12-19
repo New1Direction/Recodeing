@@ -24,6 +24,8 @@ pub(crate) mod file_tour_api;
 pub(crate) mod lessons_api;
 #[path = "librarian_api.rs"]
 pub(crate) mod librarian_api;
+#[path = "phone_pair_api.rs"]
+pub(crate) mod phone_pair_api;
 #[path = "pins_api.rs"]
 pub(crate) mod pins_api;
 #[path = "project_media.rs"]
@@ -78,6 +80,8 @@ static SHIP_JS: CachedAsset = CachedAsset::new("ship.js", include_bytes!("../ui/
 static PINS_JS: CachedAsset = CachedAsset::new("pins.js", include_bytes!("../ui/pins.js"));
 static VISUAL_INTAKE_JS: CachedAsset =
     CachedAsset::new("visual-intake.js", include_bytes!("../ui/visual-intake.js"));
+static PHONE_PAIR_JS: CachedAsset =
+    CachedAsset::new("phone-pair.js", include_bytes!("../ui/phone-pair.js"));
 static STUDIO_HUB_JS: CachedAsset =
     CachedAsset::new("studio-hub.js", include_bytes!("../ui/studio-hub.js"));
 static STUDIO_FULLSTACK_CSS: CachedAsset = CachedAsset::new(
@@ -106,6 +110,7 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route("/ship.js", get(ship_js))
         .route("/pins.js", get(pins_js))
         .route("/visual-intake.js", get(visual_intake_js))
+        .route("/phone-pair.js", get(phone_pair_js))
         .route("/studio-hub.js", get(studio_hub_js))
         .merge(project_media::routes())
         .merge(librarian_api::routes())
@@ -119,6 +124,7 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .merge(app_db_api::routes())
         .merge(pins_api::routes())
         .merge(visual_intake_api::routes())
+        .merge(phone_pair_api::routes())
         .merge(workspace_bridge_api::routes())
 }
 
@@ -137,6 +143,10 @@ async fn pins_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Respon
 
 async fn visual_intake_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(&headers, &state, JS, &VISUAL_INTAKE_JS)
+}
+
+async fn phone_pair_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, JS, &PHONE_PAIR_JS)
 }
 
 async fn studio_hub_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {

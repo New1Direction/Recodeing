@@ -10,12 +10,12 @@
     <title>Recodeing: a coding agent you can leave running</title>
     <meta
       name="description"
-      content="A coding agent you can leave running. Commands run in an OS sandbox with the network off. It can't push. It stops at a spend limit you set. Every action goes into a log the model can't rewrite. Install it with one command."
+      content="A coding agent you can leave running. OS sandbox with the network off, Kani-checked spend limit, full-stack App Studio, Cloud Orb Fleet, Multiplayer rooms, 5-chapter File Tour, and 2-second QR Phone Pairing."
     />
     <meta property="og:title" content="Recodeing" />
     <meta
       property="og:description"
-      content="A coding agent you can leave running. Commands run in an OS sandbox with the network off. It can't push. It stops at a spend limit you set. Every action goes into a log the model can't rewrite. Install it with one command."
+      content="A coding agent you can leave running. OS sandbox, hard spend fuse, full-stack App Studio, Cloud Orb Fleet, live Multiplayer rooms, and 2-second QR Phone Pairing for Mac, Linux, web, and phone."
     />
     <meta name="theme-color" content="#0b0c10" />
     <link rel="icon" href="orb.png" />
@@ -28,18 +28,23 @@
         <img class="orb" src="orb.png" alt="" width="40" height="40" />
         <span>Recodeing</span>
       </a>
-      <a class="quiet" href="https://github.com/New1Direction/Recodeing">GitHub</a>
+      <nav class="top-nav" aria-label="Site">
+        <a class="quiet" href="./app/">Browser preview</a>
+        <a class="quiet" href="https://github.com/New1Direction/Recodeing/tree/main/docs">Docs</a>
+        <a class="quiet" href="https://github.com/New1Direction/Recodeing">GitHub</a>
+      </nav>
     </header>
 
     <main>
       <section class="intro">
+        <p class="eyebrow">Terminal UI · Native macOS App · Browser Studio · Pocket Remote</p>
         <h1>A coding agent you can leave running.</h1>
         <p class="pitch">
-          Give it a task and walk away. Its commands run in your operating system's sandbox with
-          the network off, it can't push to your remote, and a spend ceiling you set stops it once
-          it has spent that much. Every action goes into a log the model can't rewrite, so when
-          you come back you can trust the record of what it did. For Mac and Linux: a terminal UI, a scriptable CLI, a dashboard
-          in your browser and a native Mac app.
+          Give it a task and walk away — or build and ship a full-stack app live. Commands run in
+          your operating system's sandbox with the network off, <code>git push</code> is blocked, a
+          model-checked spend ceiling stops it on budget, and every step lands in an append-only
+          receipt log with inline E2E video, Cloud Orbs, Multiplayer rooms, and 2-second QR Phone
+          Pairing.
         </p>
       </section>
 
@@ -51,47 +56,134 @@
         </div>
         <p id="copy-status" class="visually-hidden" aria-live="polite"></p>
         <p class="after">
-          Paste it into Terminal. It installs the <code>recode</code> command and, on a Mac, the
-          Recodeing app. Then run <code>recode setup</code> to connect a model.
+          Paste into Terminal on macOS or Linux. Installs <code>recode</code> and, on a Mac,
+          <code>Recodeing.app</code> (with the <code>◉</code> menu bar orb). Your signed-in Claude,
+          ChatGPT, or Gemini plan connects automatically on first launch, or via
+          <code>recode setup</code>.
         </p>
       </section>
 
+      <section class="try">
+        <a class="button primary-btn" href="./app/">Try it in your browser</a>
+        <a class="button" href="https://github.com/New1Direction/Recodeing/blob/main/docs/BENCHMARKS.md">Read token &amp; spend benchmarks</a>
+        <p>Live sandbox preview in this tab — nothing to install.</p>
+      </section>
+
+      <section class="pillars" aria-labelledby="pillars-title">
+        <h2 id="pillars-title" class="section-heading">Built from first principles for developers and builders</h2>
+        <div class="pillar-grid">
+          <article class="pillar-card">
+            <h3>Walk Away with Hard Proofs</h3>
+            <p>
+              Commands run inside macOS Seatbelt or Linux namespace confinement with network denied
+              by default and a Kani-verified USD spend fuse. Completed turns emit canonical
+              <strong>Work Receipts</strong> with inline HTTP <code>206</code> E2E video scrubbing,
+              1-click <strong>Behavioral Pins</strong> regression guards, and verified project
+              lessons that survive context compaction.
+            </p>
+          </article>
+
+          <article class="pillar-card">
+            <h3>Zero-Repo Full-Stack App Studio</h3>
+            <p>
+              Click <strong>New App</strong> to scaffold and preview a web app without setting up a
+              repository first. Use <strong>Tap to Edit</strong>, persist collections, key-value
+              state, and live SSE updates through built-in <code>/recode-app-sdk.js</code>, capture
+              macOS screen regions or public URL blueprints into a draw-over annotation canvas, and
+              auto-fix runtime JS or network errors in a closed loop.
+            </p>
+          </article>
+
+          <article class="pillar-card">
+            <h3>Cloud Orbs, Dirty-Tree Teleport &amp; 2x Bake-Off</h3>
+            <p>
+              Spin up isolated Cloud Orbs on Fly.io, remote SSH hosts, or Docker from the CLI,
+              GitHub, Linear, or HMAC webhooks. Teleport uncommitted and untracked workspace edits
+              into an Orb via a zero-mutation temporary-index Git bundle, or race two models side by
+              side in isolated Git worktrees with live preview iframes.
+            </p>
+          </article>
+
+          <article class="pillar-card">
+            <h3>Multiplayer, Librarian, File Tour &amp; QR Phone Remote</h3>
+            <p>
+              Share live <code>/shared/{token}</code> multiplayer rooms with SSE presence and
+              <code>file:line</code> notes, query upstream repos read-only with
+              <strong>Librarian</strong>, review commit ranges as a <strong>5-Chapter File
+              Tour</strong> with sub-100ms Cursor/VS Code/Zed/Xcode jumps, and scan a single-use QR
+              code to test live apps and steer from your iPhone or Android in 2 seconds.
+            </p>
+          </article>
+        </div>
+      </section>
+
       <section class="points" aria-labelledby="points-title">
-        <h2 id="points-title" class="visually-hidden">What you get</h2>
+        <h2 id="points-title" class="section-heading">Every model, every workflow, zero lock-in</h2>
         <ul role="list">
           <li>
-            <strong>Any model, any plan.</strong> Claude, OpenAI, Gemini, OpenRouter or a local
-            model through Ollama or LM Studio, or your <strong>Claude plan</strong> (Claude Code),
-            <strong>Gemini plan</strong> (Gemini CLI) or <strong>ChatGPT plan</strong>. Pair
-            <strong>Opus 5.5 + Gemini 4 Neon</strong> so each checks the other's edits.
+            <strong>Any model, any plan, automatic refusal failover.</strong> Use your existing
+            <strong>Claude plan</strong> (Claude Code), <strong>Gemini plan</strong> (Gemini CLI),
+            or <strong>ChatGPT plan</strong>, direct API keys (Anthropic, OpenAI, Gemini, DeepSeek,
+            OpenRouter), or local Ollama and LM Studio models. Pair
+            <strong>Opus 5.5 + Gemini 4 Neon</strong> for multimodal Second Ear visual critique, set
+            <code>--on-refusal</code> so another model takes over on a decline, and run
+            <code>--until "cargo test"</code> until your check passes.
           </li>
           <li>
-            <strong>Runs on your machine.</strong> Your history, memory and published pages stay on
-            your computer. Commands run inside the OS sandbox by default: Seatbelt on macOS,
-            confinement on Linux.
+            <strong>Verified token &amp; spend efficiency.</strong> Cache-safe insertion-time
+            <code>read_file</code> deduplication, invariant session effort, and redacted live
+            command streaming deliver <code>-34.1%</code> input tokens, <code>+22.6 pp</code> prompt
+            cache hit rate, and up to <code>-69.2%</code> projected spend on
+            <code>recode bench --offline</code>.
           </li>
           <li>
-            <strong>Shows its work.</strong> Edits to Python, JavaScript and Rust files get a syntax
-            or build check as they land, cross-model <strong>Second Ear</strong> audits diffs
-            before completion, and each take is graded by whether its last check command passed.
-          </li>
-          <li>
-            <strong>Swarms &amp; worktrees.</strong> Launch Interactive Multi-Agent Swarms
-            (<code>/swarm</code>) with a public <code>@mention</code> board, isolated Git
-            worktrees, verify-before-merge, and a live Flow &amp; Mentions graph — or run isolated
-            CLI <code>--swarm</code> proposals.
-          </li>
-          <li>
-            <strong>MCP and Pressings.</strong> Give the agent tools from MCP servers you choose.
-            Agents publish pages for you, with every version kept, and Claude Code, Codex and other
-            MCP agents can publish pages too.
+            <strong>Interactive Swarms, Bots &amp; 1-Click Ship.</strong> Coordinate multi-agent
+            <code>/swarm</code> runs across isolated worktrees with verify-before-merge, run
+            background Bots for GitHub PR follow-ups, Linear issues, and Slack mentions, and ship
+            with preflight secret scanning to a capability-gated app URL, downloadable bundle, or
+            5-chapter GitHub Pull Request.
           </li>
         </ul>
       </section>
 
-      <section class="try">
-        <a class="button" href="./app/">Try it in your browser</a>
-        <p>A preview with a sample project, running in this tab. Nothing to install.</p>
+      <section class="matrix-wrap" aria-labelledby="matrix-title">
+        <h2 id="matrix-title" class="section-heading">At a glance</h2>
+        <div class="table-scroll">
+          <table class="matrix">
+            <thead>
+              <tr>
+                <th scope="col">Capability</th>
+                <th scope="col">How Recodeing runs it</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Isolation &amp; budget</td>
+                <td>OS sandbox (Seatbelt / Linux confinement), network off, Kani-checked USD spend ceiling, append-only history</td>
+              </tr>
+              <tr>
+                <td>Models &amp; subscriptions</td>
+                <td>Claude, ChatGPT &amp; Gemini plans + Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter, Ollama &amp; LM Studio</td>
+              </tr>
+              <tr>
+                <td>Cloud &amp; team</td>
+                <td>Fly.io / SSH / Docker Cloud Orbs, dirty-tree Git-bundle teleport, GitHub/Linear webhooks, live <code>/shared/</code> rooms</td>
+              </tr>
+              <tr>
+                <td>Review &amp; code intelligence</td>
+                <td>External-Repo Librarian, 5-chapter Commit-Range File Tour, inline E2E video player, <code>&lt;100ms</code> editor bridge</td>
+              </tr>
+              <tr>
+                <td>App Studio &amp; mobile</td>
+                <td>Zero-repo New App, built-in <code>/recode-app-sdk.js</code> JSON/KV/SSE store, Tap-to-Edit, 2-second QR Phone Remote</td>
+              </tr>
+              <tr>
+                <td>Source &amp; provenance</td>
+                <td>Rust workspace (<code>#![forbid(unsafe_code)]</code> outside FFI), MIT or Apache-2.0, SHA-256 + Sigstore release provenance</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </section>
 
       <figure class="shot">
@@ -102,13 +194,15 @@
           loading="lazy"
           alt="The Recodeing app four times, in the Event Horizon, Koi Pond, Northern Lights and Night Surf looks."
         />
-        <figcaption>The Mac app in four of its 12 looks.</figcaption>
+        <figcaption>The native Mac app and Browser Studio in four of its 12 glass and material looks.</figcaption>
       </figure>
     </main>
 
     <footer class="links">
-      <a href="https://github.com/New1Direction/Recodeing/blob/main/CHANGELOG.md">Changelog (v1.4)</a>
+      <a href="https://github.com/New1Direction/Recodeing/blob/main/CHANGELOG.md">Changelog (v1.8.0)</a>
       <a href="https://github.com/New1Direction/Recodeing/blob/main/docs/GETTING_STARTED.md">Getting started</a>
+      <a href="https://github.com/New1Direction/Recodeing/blob/main/docs/DASHBOARD.md">Studio &amp; Dashboard</a>
+      <a href="https://github.com/New1Direction/Recodeing/blob/main/docs/BENCHMARKS.md">Benchmarks</a>
       <a href="https://github.com/New1Direction/Recodeing#build-from-source">Build from source</a>
       <a href="https://github.com/New1Direction/Recodeing#safety-and-limits">Safety and limits</a>
       <span>MIT or Apache 2.0</span>
