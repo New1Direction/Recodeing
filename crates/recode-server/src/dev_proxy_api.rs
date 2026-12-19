@@ -23,6 +23,9 @@ use std::time::Duration;
 use tokio::net::TcpStream;
 use tokio::process::{Child, Command};
 
+#[path = "dev_server_logs.rs"]
+pub(crate) mod dev_server_logs;
+
 const CANDIDATE_PORTS: &[(u16, &str)] = &[
     (5173, "Vite"),
     (3000, "Next.js / Node"),
@@ -79,6 +82,7 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route("/dev-proxy/{port}", any(proxy_root_no_slash))
         .route("/dev-proxy/{port}/", any(proxy_root))
         .route("/dev-proxy/{port}/{*rest}", any(proxy_path))
+        .merge(dev_server_logs::routes())
 }
 
 fn dashboard_self_port(state: &Shared) -> Option<u16> {
@@ -188,6 +192,7 @@ async fn get_dev_servers(State(state): State<Arc<Shared>>, headers: HeaderMap) -
     let dev_script = detect_project_dev_script(&project);
     let has_static_index = project.join("index.html").is_file();
     let (managed_running, managed_cmd) = managed_status(&project);
+    let (log_count, error_log_count) = dev_server_logs::log_counts();
     json_response(
         &state,
         StatusCode::OK,
@@ -198,6 +203,8 @@ async fn get_dev_servers(State(state): State<Arc<Shared>>, headers: HeaderMap) -
             "dev_command": dev_script.map(|(_, _, label)| label),
             "managed_running": managed_running,
             "managed_command": managed_cmd,
+            "log_count": log_count,
+            "error_log_count": error_log_count,
         }),
     )
 }
@@ -226,18 +233,20 @@ async fn post_start_dev_server(State(state): State<Arc<Shared>>, headers: Header
         if let Some(mut existing) = guard.take() {
             let _ = existing.child.start_kill();
         }
+        dev_server_logs::clear_logs();
         let spawned = Command::new(&bin)
             .args(&args)
             .current_dir(&project)
             .env("HOST", "127.0.0.1")
             .env("BROWSER", "none")
             .env("CI", "true")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
             .kill_on_drop(true)
             .spawn();
         match spawned {
-            Ok(child) => {
+            Ok(mut child) => {
+                dev_server_logs::attach_child_pipes(&mut child);
                 *guard = Some(ManagedDevChild {
                     project: project.clone(),
                     command_label: label.clone(),

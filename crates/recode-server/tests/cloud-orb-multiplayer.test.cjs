@@ -23,6 +23,8 @@ const NEW_FILES = [
   "phone-remote.js",
   "provider-connect.js",
   "composer-context.js",
+  "plan-card.js",
+  "home-quickstart.js",
   "studio-hub.js",
   "cloud-multiplayer.css",
   "studio-fullstack.css",
@@ -169,4 +171,54 @@ test("composer-context.js detects multi-line stack traces while ignoring normal 
     "Line 1\nLine 2\nLine 3\nLine 4 with plain English text only",
   );
   assert.equal(prose, null);
+});
+
+test("plan-card.js extracts executable plan steps and home-quickstart.js registers 4 starter blueprints", () => {
+  const makeSandbox = () => {
+    const sb = {
+      sessionStorage: { getItem: () => null },
+      document: {
+        readyState: "complete",
+        getElementById: () => null,
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        createElement: (tag) => ({
+          tagName: tag,
+          dataset: {},
+          classList: { add() {}, remove() {}, toggle() {} },
+          append() {},
+          replaceChildren() {},
+          addEventListener() {},
+          setAttribute() {},
+        }),
+        addEventListener() {},
+      },
+      Event: class {},
+      setTimeout,
+      clearTimeout,
+    };
+    sb.globalThis = sb;
+    return sb;
+  };
+
+  const planSb = makeSandbox();
+  vm.runInNewContext(fs.readFileSync(path.join(UI_DIR, "plan-card.js"), "utf8"), planSb, {
+    filename: "plan-card.js",
+  });
+  const steps = planSb.RecodePlanCard.extractPlanSteps(
+    "## Implementation Plan\n1. **Step 1:** Add `/api/orders` endpoint\n2. Wire checkout form\n3. Run integration tests",
+    false,
+  );
+  assert.equal(steps.length, 3);
+  assert.equal(steps[0].text, "Add `/api/orders` endpoint");
+  assert.equal(
+    planSb.RecodePlanCard.extractPlanSteps("Here are two random notes:\n1. Apples\n2. Oranges", false).length,
+    0,
+  );
+
+  const homeSb = makeSandbox();
+  vm.runInNewContext(fs.readFileSync(path.join(UI_DIR, "home-quickstart.js"), "utf8"), homeSb, {
+    filename: "home-quickstart.js",
+  });
+  assert.equal(homeSb.RecodeHomeQuickstart.BLUEPRINTS.length, 4);
 });

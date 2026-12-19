@@ -22,6 +22,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
+#[path = "verify_ui_cdp.rs"]
+mod cdp;
+
 const BROWSER_TIMEOUT: Duration = Duration::from_secs(18);
 const MAX_ASSERTIONS: usize = 8;
 
@@ -36,12 +39,14 @@ struct VerifyUiInput {
     expect_text: Option<Vec<String>>,
     #[serde(default)]
     forbid_text: Option<Vec<String>>,
+    #[serde(default)]
+    steps: Option<Vec<cdp::UiVerifyStep>>,
 }
 
 pub(crate) fn verify_ui_spec() -> ToolSpec {
     ToolSpec::builtin(
         "verify_ui",
-        "Render and verify a local web UI (project-relative `.html` path or `http://127.0.0.1:PORT` loopback URL) at desktop (`1280x800`), mobile (`390x844`), or `both` viewports. Captures Retina PNG proof under `.recode/captures/` for inline chat preview and fails on uncaught JS/console errors, blank DOM, missing `expect_text`, or matched `forbid_text`.",
+        "Render and interactively verify a local web UI (project-relative `.html` path or `http://127.0.0.1:PORT` loopback URL) at desktop (`1280x800`), mobile (`390x844`), or `both` viewports. Supports multi-step browser actions (`click`, `fill`, `press`, `wait_for`, `assert_text`, `screenshot`) over local CDP, captures Retina PNG proofs (and `.mp4` E2E clips when `ffmpeg` is available) under `.recode/captures/` for inline chat playback, and fails on uncaught JS/console/HTTP errors, blank DOM, missing `expect_text`, or matched `forbid_text`.",
         json!({
             "type": "object",
             "properties": {
@@ -53,6 +58,38 @@ pub(crate) fn verify_ui_spec() -> ToolSpec {
                     "type": "string",
                     "enum": ["desktop", "mobile", "both"],
                     "description": "Viewport preset to render (`desktop` = 1280x800, `mobile` = 390x844, `both` = both)."
+                },
+                "steps": {
+                    "type": "array",
+                    "maxItems": 16,
+                    "description": "Optional interactive browser steps executed via local Chrome DevTools Protocol before final verification.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "action": {
+                                "type": "string",
+                                "enum": ["click", "fill", "press", "wait_for", "assert_text", "screenshot"]
+                            },
+                            "selector": {
+                                "type": "string",
+                                "description": "CSS selector (or `text=Button Label` for `click` / `wait_for`)."
+                            },
+                            "value": {
+                                "type": "string",
+                                "description": "Text for `fill`, key name (`Enter`, `Escape`) for `press`, or expected substring for `assert_text` / `wait_for`."
+                            },
+                            "label": {
+                                "type": "string",
+                                "description": "Optional screenshot caption slug."
+                            },
+                            "ms": {
+                                "type": "integer",
+                                "description": "Optional wait timeout in milliseconds (`50..=5000`) for `wait_for`."
+                            }
+                        },
+                        "required": ["action"],
+                        "additionalProperties": false
+                    }
                 },
                 "expect_text": {
                     "type": "array",
@@ -343,66 +380,96 @@ impl Agent {
             .map(|d| d.as_millis())
             .unwrap_or(0);
         let browser = find_headless_browser();
+        let steps = parsed.steps.unwrap_or_default();
         let mut screenshots = Vec::new();
+        let mut video_capture: Option<String> = None;
+        let mut step_logs: Vec<String> = Vec::new();
+        let mut cdp_errors: Vec<String> = Vec::new();
         let mut dom_html = String::new();
         let mut stderr_log = String::new();
 
         if let Some(ref bin) = browser {
-            let _ = fs::create_dir_all(&captures_dir);
-            let temp_profile = recode_tools::private_tempdir("recode-verify-ui-", None).ok();
-            let profile_arg = temp_profile
-                .as_ref()
-                .map(|d| format!("--user-data-dir={}", d.path().display()));
-
-            for (vp_name, vp_size) in viewports {
-                if cancel.is_some_and(CancellationToken::is_cancelled) {
-                    return Ok(ToolOutput::error("verify_ui cancelled"));
-                }
-                let fname = format!("verify-ui-{vp_name}-{ts}.png");
-                let shot_abs = captures_dir.join(&fname);
-                let shot_arg = format!("--screenshot={}", shot_abs.display());
-                let size_arg = format!("--window-size={vp_size}");
-                let mut cmd = Command::new(bin);
-                cmd.args([
-                    "--headless=new",
-                    "--disable-gpu",
-                    "--hide-scrollbars",
-                    "--no-first-run",
-                    "--no-default-browser-check",
-                    "--enable-logging=stderr",
-                    &size_arg,
-                    &shot_arg,
-                ]);
-                if let Some(ref p) = profile_arg {
-                    cmd.arg(p);
-                }
-                cmd.arg(&target_url).stdin(Stdio::null());
-                if let Ok(Ok(out)) = tokio::time::timeout(BROWSER_TIMEOUT, cmd.output()).await {
-                    stderr_log.push_str(&String::from_utf8_lossy(&out.stderr));
-                    if shot_abs.is_file() {
-                        screenshots.push(format!(".recode/captures/{fname}"));
+            if !steps.is_empty() {
+                let primary_vp = if parsed.viewport.as_deref() == Some("mobile") {
+                    "mobile"
+                } else {
+                    "desktop"
+                };
+                match cdp::execute_cdp_flow(bin, &target_url, primary_vp, &steps, &captures_dir, ts)
+                    .await
+                {
+                    Ok(flow) => {
+                        dom_html = flow.dom_html;
+                        screenshots = flow.screenshots;
+                        video_capture = flow.video_capture;
+                        step_logs = flow.step_logs;
+                        cdp_errors = flow.runtime_errors;
+                    }
+                    Err(e) => {
+                        cdp_errors.push(format!("Interactive CDP flow failed: {e}"));
                     }
                 }
-            }
+            } else {
+                let _ = fs::create_dir_all(&captures_dir);
+                let temp_profile = recode_tools::private_tempdir("recode-verify-ui-", None).ok();
+                let profile_arg = temp_profile
+                    .as_ref()
+                    .map(|d| format!("--user-data-dir={}", d.path().display()));
 
-            let mut dump_cmd = Command::new(bin);
-            dump_cmd.args([
-                "--headless=new",
-                "--disable-gpu",
-                "--no-first-run",
-                "--no-default-browser-check",
-                "--dump-dom",
-            ]);
-            if let Some(ref p) = profile_arg {
-                dump_cmd.arg(p);
+                for (vp_name, vp_size) in viewports {
+                    if cancel.is_some_and(CancellationToken::is_cancelled) {
+                        return Ok(ToolOutput::error("verify_ui cancelled"));
+                    }
+                    let fname = format!("verify-ui-{vp_name}-{ts}.png");
+                    let shot_abs = captures_dir.join(&fname);
+                    let shot_arg = format!("--screenshot={}", shot_abs.display());
+                    let size_arg = format!("--window-size={vp_size}");
+                    let mut cmd = Command::new(bin);
+                    cmd.args([
+                        "--headless=new",
+                        "--disable-gpu",
+                        "--hide-scrollbars",
+                        "--no-first-run",
+                        "--no-default-browser-check",
+                        "--enable-logging=stderr",
+                        &size_arg,
+                        &shot_arg,
+                    ]);
+                    if let Some(ref p) = profile_arg {
+                        cmd.arg(p);
+                    }
+                    cmd.arg(&target_url).stdin(Stdio::null());
+                    if let Ok(Ok(out)) = tokio::time::timeout(BROWSER_TIMEOUT, cmd.output()).await {
+                        stderr_log.push_str(&String::from_utf8_lossy(&out.stderr));
+                        if shot_abs.is_file() {
+                            screenshots.push(format!(".recode/captures/{fname}"));
+                        }
+                    }
+                }
+
+                let mut dump_cmd = Command::new(bin);
+                dump_cmd.args([
+                    "--headless=new",
+                    "--disable-gpu",
+                    "--no-first-run",
+                    "--no-default-browser-check",
+                    "--dump-dom",
+                ]);
+                if let Some(ref p) = profile_arg {
+                    dump_cmd.arg(p);
+                }
+                dump_cmd.arg(&target_url).stdin(Stdio::null());
+                if let Ok(Ok(out)) = tokio::time::timeout(BROWSER_TIMEOUT, dump_cmd.output()).await
+                    && out.status.success()
+                {
+                    dom_html = String::from_utf8_lossy(&out.stdout).into_owned();
+                    stderr_log.push_str(&String::from_utf8_lossy(&out.stderr));
+                }
             }
-            dump_cmd.arg(&target_url).stdin(Stdio::null());
-            if let Ok(Ok(out)) = tokio::time::timeout(BROWSER_TIMEOUT, dump_cmd.output()).await
-                && out.status.success()
-            {
-                dom_html = String::from_utf8_lossy(&out.stdout).into_owned();
-                stderr_log.push_str(&String::from_utf8_lossy(&out.stderr));
-            }
+        } else if !steps.is_empty() {
+            cdp_errors.push(
+                "Interactive `steps` require a local Chrome/Chromium/Brave/Edge binary.".into(),
+            );
         }
 
         if dom_html.is_empty()
@@ -421,12 +488,15 @@ impl Agent {
         let is_svg = display_target.to_ascii_lowercase().ends_with(".svg");
         let expect_list = parsed.expect_text.unwrap_or_default();
         let forbid_list = parsed.forbid_text.unwrap_or_default();
-        let (errors, warnings) =
+        let (mut errors, warnings) =
             evaluate_dom_and_console(&dom_html, &stderr_log, is_svg, &expect_list, &forbid_list);
+        errors.splice(0..0, cdp_errors);
 
         let passed = errors.is_empty();
         let exit_code = if passed { 0 } else { 1 };
-        let mode_label = if browser.is_some() && !screenshots.is_empty() {
+        let mode_label = if !steps.is_empty() && browser.is_some() {
+            "interactive headless CDP flow"
+        } else if browser.is_some() && !screenshots.is_empty() {
             "headless Chromium render"
         } else {
             "static DOM verification (no headless browser binary detected)"
@@ -439,6 +509,12 @@ impl Agent {
                 if passed { "PASSED" } else { "FAILED" }
             ),
         ];
+        for step_msg in &step_logs {
+            lines.push(step_msg.clone());
+        }
+        if let Some(ref vid) = video_capture {
+            lines.push(format!("Captured inline E2E video: {vid}"));
+        }
         for shot in &screenshots {
             lines.push(format!("Captured viewport proof: {shot}"));
         }
@@ -454,6 +530,8 @@ impl Agent {
             "passed": passed,
             "target": display_target,
             "headless_browser": browser.is_some() && !screenshots.is_empty(),
+            "steps_executed": step_logs,
+            "video": video_capture,
             "screenshots": screenshots,
             "errors": errors,
             "warnings": warnings,

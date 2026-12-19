@@ -241,7 +241,28 @@ pub(crate) fn suggest_in_root(root: &Path, raw_query: &str, limit: usize) -> Vec
         .take(120)
         .collect();
     let include_symbols = query.len() >= 2;
-    let all = walk_workspace_candidates(root, include_symbols);
+    let mut all = Vec::new();
+    if root.join(".git").exists() {
+        all.push(ContextCandidate {
+            kind: "git",
+            label: "diff  (working-tree git diff & changed files)".into(),
+            insert_text: "@diff".into(),
+            path: "@diff".into(),
+            line: None,
+            est_tokens: 180,
+            rank_key: "diff changes working tree git".into(),
+        });
+        all.push(ContextCandidate {
+            kind: "git",
+            label: "git  (branch status & recent commits)".into(),
+            insert_text: "@git".into(),
+            path: "@git".into(),
+            line: None,
+            est_tokens: 90,
+            rank_key: "git commits log branch status".into(),
+        });
+    }
+    all.extend(walk_workspace_candidates(root, include_symbols));
     if all.is_empty() {
         return Vec::new();
     }

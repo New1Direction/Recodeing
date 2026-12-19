@@ -47,6 +47,8 @@
   let customPorts = [];
   let runtimeBadgeBtn = null;
   let runtimeDrawerEl = null;
+  let serverLogsBtn = null;
+  let serverLogsDrawerEl = null;
   let dataDrawerEl = null;
   let runtimeErrors = [];
   let tapMode = false;
@@ -332,6 +334,19 @@
         }
       }
 
+      if (serverLogsBtn) {
+        const errLogs = Number(info.error_log_count || 0);
+        const totalLogs = Number(info.log_count || 0);
+        serverLogsBtn.hidden = !(Boolean(info.managed_running) || totalLogs > 0);
+        serverLogsBtn.classList.toggle("rc-rt-pill", errLogs > 0);
+        setIco(
+          serverLogsBtn,
+          errLogs > 0 ? "alert" : "terminal",
+          errLogs > 0 ? `Logs (${errLogs})` : "Logs",
+          12,
+        );
+      }
+
       if (
         servers.length > 0 &&
         (opts.forceAttachFirst ||
@@ -412,6 +427,14 @@
       }, "Inspect live JS, console.error, and network errors captured in the preview");
       runtimeBadgeBtn.hidden = true;
 
+      serverLogsBtn = icoBtn("terminal", "Logs", "button quiet btn-xs", async () => {
+        if (!serverLogsDrawerEl) return;
+        serverLogsDrawerEl.hidden = !serverLogsDrawerEl.hidden;
+        if (!serverLogsDrawerEl.hidden) await refreshServerLogsDrawer();
+      }, "Inspect live redacted stdout/stderr logs from the managed dev server");
+      serverLogsBtn.id = "app-server-logs-btn";
+      serverLogsBtn.hidden = true;
+
       const tapBtn = icoBtn("target", "Tap to Edit", "button secondary btn-xs", (b) => {
         tapMode = !tapMode;
         b.classList.toggle("is-open", tapMode);
@@ -463,11 +486,14 @@
       const reloadBtn = icoBtn("refresh", "Reload", "button quiet btn-xs", () => reloadPreview(), "Reload preview");
       const closeBtn = btn("Close", "button quiet btn-xs", () => closeLivePreviewDock(), "Close live preview");
 
-      controls.append(devSourceSel, devServerBtn, runtimeBadgeBtn, tapBtn, dataBtn, pinBtn, annotBtn, sizeBtn, criticBtn, shipBtn, reloadBtn, closeBtn);
+      controls.append(devSourceSel, devServerBtn, runtimeBadgeBtn, serverLogsBtn, tapBtn, dataBtn, pinBtn, annotBtn, sizeBtn, criticBtn, shipBtn, reloadBtn, closeBtn);
       bar.append(title, controls);
 
       runtimeDrawerEl = make("div", "rc-rt-drawer");
       runtimeDrawerEl.hidden = true;
+
+      serverLogsDrawerEl = make("div", "rc-rt-drawer rc-dev-logs-drawer");
+      serverLogsDrawerEl.hidden = true;
 
       dataDrawerEl = make("div", "rc-db-drawer");
       dataDrawerEl.hidden = true;
@@ -478,7 +504,7 @@
       previewFrame.setAttribute("sandbox", "allow-scripts allow-forms allow-same-origin allow-modals");
       stage.append(previewFrame);
 
-      splitDock.append(bar, runtimeDrawerEl, dataDrawerEl, stage);
+      splitDock.append(bar, runtimeDrawerEl, serverLogsDrawerEl, dataDrawerEl, stage);
       views.append(splitDock);
     }
 
@@ -486,6 +512,64 @@
     setPreviewUrl(url);
     void refreshDevServers({ autoAttachIfDefault: url === "/app-preview/" });
     void syncStoredTelemetry();
+  }
+
+  async function refreshServerLogsDrawer() {
+    if (!serverLogsDrawerEl) return;
+    serverLogsDrawerEl.replaceChildren(make("span", "rebot-card-meta", "Loading server logs..."));
+    try {
+      const data = await api("GET", "/api/dev-servers/logs");
+      const lines = Array.isArray(data.lines) ? data.lines : [];
+      serverLogsDrawerEl.replaceChildren();
+      const head = make("div", "rc-rt-drawer-head");
+      const ttl = make("strong", null);
+      setIco(ttl, "terminal", `Dev Server Logs (${lines.length})`, 14);
+      const btns = make("div", "ft-nav-btns");
+
+      const errLines = lines.filter((l) => l.is_error);
+      if (errLines.length > 0) {
+        btns.append(
+          icoBtn("bolt", "Fix Server Error in Chat", "button primary btn-xs", () => {
+            const tail = lines.slice(-24).map((l) => `[${l.stream}] ${l.line}`).join("\n");
+            const promptBox = document.getElementById("prompt");
+            const composer = document.getElementById("composer");
+            if (!promptBox) return;
+            promptBox.value = `Fix the following backend / dev-server error from the live server logs and verify it builds and responds cleanly:\n\n\`\`\`text\n${tail}\n\`\`\``;
+            promptBox.dispatchEvent(new Event("input", { bubbles: true }));
+            const busy = !document.getElementById("send-later")?.hidden || document.getElementById("send")?.disabled;
+            if (composer && !busy) composer.requestSubmit();
+            else promptBox.focus();
+          }),
+        );
+      }
+      btns.append(
+        icoBtn("refresh", "Refresh", "button quiet btn-xs", () => refreshServerLogsDrawer()),
+        btn("Clear", "button quiet btn-xs", async () => {
+          await api("DELETE", "/api/dev-servers/logs");
+          await refreshServerLogsDrawer();
+          await refreshDevServers({ autoAttachIfDefault: false });
+        }),
+      );
+      head.append(ttl, btns);
+      serverLogsDrawerEl.append(head);
+
+      if (lines.length === 0) {
+        serverLogsDrawerEl.append(make("div", "rebot-card-meta", "No stdout/stderr output captured yet."));
+        return;
+      }
+      const pre = make("div", "rc-dev-logs-list");
+      for (const item of lines.slice(-60)) {
+        const row = make(
+          "div",
+          item.is_error ? "rc-dev-log-line is-error" : "rc-dev-log-line",
+          `[${item.stream}] ${item.line}`,
+        );
+        pre.append(row);
+      }
+      serverLogsDrawerEl.append(pre);
+    } catch (e) {
+      serverLogsDrawerEl.replaceChildren(make("span", "rebot-card-meta", e.message));
+    }
   }
 
   async function refreshDataDrawer() {

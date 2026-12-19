@@ -86,11 +86,16 @@
       btn.setAttribute("aria-selected", idx === activeIndex ? "true" : "false");
 
       const left = make("span", "rc-ctx-left");
-      const iconName = item.kind === "symbol" ? "code" : "folder";
+      const iconName =
+        item.kind === "symbol" ? "code" : item.kind === "git" ? "git-pr" : "folder";
       if (typeof globalThis.rcIcon === "function") {
         left.append(globalThis.rcIcon(iconName, 13));
       }
-      const nameEl = make("strong", null, item.kind === "symbol" ? item.label : `@${item.label}`);
+      const nameEl = make(
+        "strong",
+        null,
+        item.kind === "symbol" ? item.label : `@${item.label}`,
+      );
       left.append(nameEl);
 
       const meta = make("span", "rc-ctx-tok", `~${item.est_tokens || 1} tok`);
