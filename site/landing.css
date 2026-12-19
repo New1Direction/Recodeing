@@ -91,6 +91,22 @@ code {
   text-decoration: none;
 }
 
+.top-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 1.25rem;
+  font-size: 0.95rem;
+}
+
+.eyebrow {
+  margin: 0 0 0.75rem;
+  color: var(--link);
+  font-size: 0.85rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
 .quiet {
   color: var(--muted);
   text-decoration: none;
@@ -150,9 +166,9 @@ h1 {
 .pitch {
   margin: 1.1rem 0 0;
   color: var(--muted);
-  font-size: clamp(1.1rem, 1rem + 0.5vw, 1.3rem);
-  line-height: 1.45;
-  max-width: 34rem;
+  font-size: clamp(1.08rem, 0.98rem + 0.45vw, 1.25rem);
+  line-height: 1.5;
+  max-width: 42rem;
 }
 
 /* The install command: the page's one job. It gets the page's full width, so it fits on one
@@ -270,8 +286,109 @@ h1 {
   text-decoration: none;
 }
 
+.button.primary-btn {
+  background: rgba(165, 180, 252, 0.14);
+  border-color: rgba(165, 180, 252, 0.38);
+}
+
 .button:hover {
-  border-color: rgba(165, 180, 252, 0.45);
+  border-color: rgba(165, 180, 252, 0.55);
+  color: var(--text);
+}
+
+.section-heading {
+  margin: 0 0 1.25rem;
+  font-size: clamp(1.25rem, 1.05rem + 0.9vw, 1.6rem);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.pillars {
+  margin-top: clamp(3.25rem, 7vw, 4.75rem);
+}
+
+.pillar-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(17.5rem, 1fr));
+  gap: 1rem;
+}
+
+.pillar-card {
+  padding: 1.35rem 1.4rem;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+.pillar-card h3 {
+  margin: 0 0 0.55rem;
+  font-size: 1.05rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.pillar-card p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.96rem;
+  line-height: 1.52;
+}
+
+.pillar-card strong,
+.pillar-card code {
+  color: var(--text);
+}
+
+.matrix-wrap {
+  margin-top: clamp(3rem, 6vw, 4.25rem);
+}
+
+.table-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--panel);
+}
+
+.matrix {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.94rem;
+}
+
+.matrix th,
+.matrix td {
+  text-align: left;
+  padding: 0.85rem 1.1rem;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.matrix tr:last-child td {
+  border-bottom: 0;
+}
+
+.matrix th {
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 0.84rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.matrix td:first-child {
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.matrix td:last-child {
+  color: var(--muted);
+}
+
+.matrix code {
   color: var(--text);
 }
 

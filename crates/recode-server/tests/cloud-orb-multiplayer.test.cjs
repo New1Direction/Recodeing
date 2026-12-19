@@ -18,6 +18,8 @@ const NEW_FILES = [
   "ship.js",
   "pins.js",
   "visual-intake.js",
+  "phone-pair.js",
+  "phone-remote.js",
   "studio-hub.js",
   "cloud-multiplayer.css",
   "studio-fullstack.css",
@@ -87,4 +89,12 @@ test("macOS native Menu Bar Orb and gemini-agent provider whitelist are wired", 
   assert.match(appSwift, /RecodeMenuBarController\.shared\.install/);
   assert.match(menuSwift, /NSStatusBar\.system\.statusItem/);
   assert.match(menuSwift, /UNUserNotificationCenter/);
+});
+
+test("Studio Hub wires 2-Second QR Phone Pairing and RecodePhonePair", () => {
+  const studio = fs.readFileSync(path.join(UI_DIR, "studio-hub.js"), "utf8");
+  const pair = fs.readFileSync(path.join(UI_DIR, "phone-pair.js"), "utf8");
+  assert.match(studio, /2-Second QR Phone Pairing/);
+  assert.match(studio, /RecodePhonePair\?\.openModal/);
+  assert.match(pair, /\/api\/phone-pair\/qr\.svg/);
 });

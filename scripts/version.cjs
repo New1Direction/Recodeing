@@ -33,6 +33,7 @@ const PLACES = [
   { file: "README.md", before: "Recodeing \\*\\*`v", after: "`\\*\\*" },
   { file: "README.md", before: "`RECODE_VERSION=v", after: "`" },
   { file: "README.md", before: String.raw`Changelog \(v`, after: String.raw`\)` },
+  { file: "site/index.html", before: String.raw`Changelog \(v`, after: String.raw`\)` },
   { file: "docs/README.md", before: "Changelog \\(`v", after: "`\\)" },
   { file: "install.sh", before: "#   RECODE_VERSION=v", after: " " },
   { file: "packages/recodeing/README.md", before: "`RECODE_VERSION=v", after: "`" },

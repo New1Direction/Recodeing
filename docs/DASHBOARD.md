@@ -561,6 +561,12 @@ popover (and **`⌘K`**) while keeping active status badges (**📌 Pins**, **�
 - **👥 Live Multiplayer Rooms (`/shared/{token}`, `/api/multiplayer/*`):** Shares a live read-only
   or comment-enabled room with instant presence, SSE timeline updates, file-line review notes, and
   1-click handoff or revocation.
+- **📱 2-Second QR Phone Pairing (`/api/phone-pair/*`):** Generates a local ISO 18004 SVG QR code
+  for a single-use 5-minute pairing ticket over Tailscale MagicDNS or the same Wi-Fi LAN without
+  exposing the dashboard's loopback bearer token. Scanning opens **Pocket Remote** (`/mobile`) with
+  an `HttpOnly` device session cookie (`recode_phone_session`) for live workspace status, physical
+  phone `/app-preview/` testing, 1-tap Behavioral Pins checks, and prompt dispatch to Mac Chat or
+  background Orbs, with 1-click per-device revocation or full bridge shutdown.
 - **📚 External-Repo Librarian (`/api/librarian/*`) & 🗺️ Commit-Range File Tour (`/api/tour`):**
   Clones upstream public repositories with `--filter=blob:none --no-checkout` into an isolated cache
   for read-only `file:line` citation answers, and groups commit ranges into a 5-chapter architectural
