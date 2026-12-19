@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="660" viewBox="0 0 1600 660" role="img" aria-labelledby="title description">
-  <title id="title">Recodeing Benchmarks and Release Footprint (v1.0 to v1.4)</title>
-  <desc id="description">Summary chart of the 62-task V2 suite (1,521 Sonnet trials), APFS copy-on-write sandbox staging speed, and v1.0 to v1.4 release binary and JavaScript footprint reductions.</desc>
+  <title id="title">Recodeing v1.9 Benchmarks, Prompt-Cache Spend Savings, and Runtime Footprint</title>
+  <desc id="description">Summary chart of the 62-task V2 suite (1,521 Sonnet trials), APFS copy-on-write sandbox staging speed, reproducible recode bench -67.5% spend and 83.0% prompt-cache hit rate, and 37 MB single-binary footprint.</desc>
   <defs>
     <radialGradient id="topGlow" cx="0.2" cy="0.06" r="0.65">
       <stop offset="0%" stop-color="#18181b" stop-opacity="0.7"/>
@@ -21,11 +21,11 @@
   <rect x="1" y="1" width="1598" height="658" rx="16" fill="url(#topGlow)"/>
 
   <!-- Header -->
-  <text x="48" y="48" class="mono" fill="#71717a" font-size="11.5" font-weight="600" letter-spacing="1.6">RECODEING // BENCHMARKS &amp; RUNTIME FOOTPRINT</text>
-  <rect x="1370" y="29" width="182" height="26" rx="6" fill="#141418" stroke="#27272a"/>
-  <circle cx="1386" cy="42" r="3.5" fill="#10b981"/>
-  <text x="1398" y="46" class="mono" fill="#a1a1aa" font-size="11" font-weight="600">V2 SUITE · 1,521 TRIALS</text>
-  <text x="48" y="88" class="sans" fill="#fafafa" font-size="25" font-weight="600" letter-spacing="-0.4">Measured 62-task V2 suite (Sonnet) and v1.0 → v1.4 runtime efficiency.</text>
+  <text x="48" y="48" class="mono" fill="#71717a" font-size="11.5" font-weight="600" letter-spacing="1.6">RECODEING // BENCHMARKS, CACHE SAVINGS &amp; FOOTPRINT</text>
+  <rect x="1352" y="29" width="200" height="26" rx="6" fill="#141418" stroke="#27272a"/>
+  <circle cx="1368" cy="42" r="3.5" fill="#10b981"/>
+  <text x="1380" y="46" class="mono" fill="#a1a1aa" font-size="11" font-weight="600">v1.9 · RECODE BENCH</text>
+  <text x="48" y="88" class="sans" fill="#fafafa" font-size="25" font-weight="600" letter-spacing="-0.4">Measured 62-task V2 suite (Sonnet), reproducible −67.5% spend harness, and 37 MB runtime.</text>
   <line x1="48" y1="112" x2="1552" y2="112" stroke="#1f1f23" stroke-width="1"/>
 
   <!-- Card 1: 30-Task Regression Floor -->
@@ -73,25 +73,25 @@
   <rect x="296" y="501" width="280" height="20" rx="5" fill="#3f3f46"/>
   <text x="590" y="516" class="mono" fill="#d4d4d8" font-size="13">33.30 s (byte copy)</text>
 
-  <text x="74" y="550" class="mono" fill="#71717a" font-size="12">Zero duplicated disk blocks for isolated swarm worktree snapshots</text>
+  <text x="74" y="550" class="mono" fill="#71717a" font-size="12">Zero duplicated disk blocks for isolated swarm &amp; bake-off worktrees</text>
 
-  <!-- Card 4: Release Binary & Dashboard Footprint -->
+  <!-- Card 4: Reproducible recode bench + Binary Footprint -->
   <rect x="818" y="368" width="734" height="204" rx="12" fill="#16161b" stroke="#3f3f46"/>
   <rect x="830" y="368" width="710" height="2" rx="1" fill="#818cf8"/>
-  <text x="844" y="400" class="mono" fill="#a5b4fc" font-size="11" font-weight="600" letter-spacing="1.3">04 / RELEASE BINARY &amp; DASHBOARD FOOTPRINT (v1.0 → v1.4)</text>
-  <text x="844" y="430" class="sans" fill="#fafafa" font-size="18" font-weight="600">−45% release binary size · −57% first-load dashboard JS</text>
+  <text x="844" y="400" class="mono" fill="#a5b4fc" font-size="11" font-weight="600" letter-spacing="1.3">04 / RECODE BENCH CACHE SAVINGS &amp; v1.9 FOOTPRINT</text>
+  <text x="844" y="430" class="sans" fill="#fafafa" font-size="18" font-weight="600">−67.5% spend · 83.0% cache hit rate · 37 MB single Rust binary</text>
 
-  <text x="844" y="476" class="sans" fill="#a1a1aa" font-size="14">v1.0 release binary</text>
-  <rect x="1036" y="461" width="310" height="20" rx="5" fill="#3f3f46"/>
-  <text x="1360" y="476" class="mono" fill="#d4d4d8" font-size="13">67.5 MB</text>
+  <text x="844" y="476" class="sans" fill="#a1a1aa" font-size="14">Naive loop (60.4% hit)</text>
+  <rect x="1036" y="461" width="290" height="20" rx="5" fill="#3f3f46"/>
+  <text x="1338" y="476" class="mono" fill="#d4d4d8" font-size="12.5">$1.0372 · 7 cache busts</text>
 
-  <text x="844" y="516" class="sans" fill="#f4f4f5" font-size="14" font-weight="600">v1.4 release binary</text>
-  <rect x="1036" y="501" width="170" height="20" rx="5" fill="#818cf8"/>
-  <text x="1220" y="516" class="mono" fill="#a5b4fc" font-size="13" font-weight="600">37 MB (opt-level="s", thin LTO)</text>
+  <text x="844" y="516" class="sans" fill="#f4f4f5" font-size="14" font-weight="600">Recodeing v1.9 (83.0%)</text>
+  <rect x="1036" y="501" width="95" height="20" rx="5" fill="#818cf8"/>
+  <text x="1145" y="516" class="mono" fill="#a5b4fc" font-size="12.5" font-weight="600">$0.3370 · 0 cache busts (−67.5%)</text>
 
-  <text x="844" y="550" class="mono" fill="#71717a" font-size="12">Bundles Browser OS, Swarms, TUI, claude-agent + gemini-agent</text>
+  <text x="844" y="550" class="mono" fill="#71717a" font-size="12">Reproduce locally: recode bench --offline · Binary 67.5 MB → 37 MB (−45%)</text>
 
   <!-- Footer -->
   <line x1="48" y1="596" x2="1552" y2="596" stroke="#1f1f23" stroke-width="1"/>
-  <text x="48" y="630" class="mono" fill="#71717a" font-size="12">V2 trial numbers are from 2 Dec 2026 before grader alignment PRs #88/#91 and Codex runner fix #85; see RESULTS_V2.md for 95% CIs and caveats.</text>
+  <text x="48" y="630" class="mono" fill="#71717a" font-size="12">V2 trial numbers from RESULTS_V2.md; cache &amp; spend delta from deterministic recode bench --offline --price-as claude-opus-5-5 (BENCHMARKS.md).</text>
 </svg>

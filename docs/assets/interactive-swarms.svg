@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="640" viewBox="0 0 1600 640" role="img" aria-labelledby="title description">
-  <title id="title">Recodeing v1.4 Interactive Multi-Agent Swarms (/swarm)</title>
+  <title id="title">Recodeing v1.9 Interactive Multi-Agent Swarms (/swarm)</title>
   <desc id="description">Launch /swarm to run a cross-provider Coordinator with parallel specialists in isolated Git worktrees sharing a public @mention board with reactive wakeups, live streaming, visual captures, a flow graph, and an Inspector Verify and Merge gate.</desc>
   <defs>
     <radialGradient id="topGlow" cx="0.82" cy="0.06" r="0.65">

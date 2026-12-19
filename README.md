@@ -239,7 +239,11 @@ Recodeing **`v1.9.0`** is the latest release. New in v1.5: a redesigned terminal
 
 </div>
 
-The dashboard runs on `127.0.0.1` only. The Mac app shows the same interface in its own window, including **Swarms**, **Bots**, **Pressings**, **Files**, **History**, **Browser**, **RL Studio**, and **Climb**.
+The dashboard runs on `127.0.0.1` only. The Mac app (`Recodeing.app`) and [Browser Studio](https://new1direction.github.io/Recodeing/app/) share the same interface, including **Home**, **App Studio (`✨ New App` + `RecodeDB`)**, **Cloud Orb Fleet**, **2-Second QR Phone Pairing**, **Swarms**, **Bots**, **Pressings**, and **Files**.
+
+![Four v1.9 Studio surfaces: Home with the Studio menu open, Browser Studio running Live Split App Preview and RecodeDB, Cloud Orb Fleet, and 2-Second QR Phone Pairing.](docs/assets/studio-showcase.jpg)
+
+![Architecture of Recodeing v1.9 App Studio, OS-sandboxed Work Receipts and E2E video, Cloud Orb Fleet dirty-tree teleport, Multiplayer Rooms, and 2-Second QR Phone Pairing.](docs/assets/studio-and-cloud.svg)
 
 <table>
 <tr>
@@ -305,7 +309,7 @@ Recodeing offers two swarm modes described in [the Swarm guide](docs/SWARM_GUIDE
 1. **Interactive Multi-Agent Swarms (`/swarm` or the Swarms rail tab):** Launch a live Coordinator + specialist worker team with a public `@mention` board, reactive wakeups, isolated `share`/`branch` git worktrees, live tool streaming, visual **Captures**, an **Inspector** diff/merge drawer, and a live **Flow & Mentions Graph** with timeline playback (or **Load Live Demo Swarm** to try it offline).
 2. **CLI Swarm Proposals (`--swarm`):** Send two read-only scouts over a filtered copy of the project (code + tests/risks), have a builder edit a separate copy, run an optional sandboxed check, and let a reviewer inspect the proposal before you plan and apply.
 
-![Diagram of Recodeing v1.4 Interactive Multi-Agent Swarms (/swarm): Coordinator, public @mention board with reactive wakeups, parallel specialist workers in isolated git worktrees, and the Inspector Verify and Merge gate.](docs/assets/interactive-swarms.svg)
+![Diagram of Recodeing v1.9 Interactive Multi-Agent Swarms (/swarm): Coordinator, public @mention board with reactive wakeups, parallel specialist workers in isolated git worktrees, and the Inspector Verify and Merge gate.](docs/assets/interactive-swarms.svg)
 
 <details>
 <summary><strong>CLI --swarm proposal pipeline diagram &amp; scripted recipes</strong></summary>
@@ -384,7 +388,7 @@ Combine with **`--pair opus+neon`** (**Second Ear** cross-model diff review) and
 > [!NOTE]
 > **These numbers are rough.** The runs are from 2 December 2026, before the graders were checked against reference solutions ([#88](https://github.com/New1Direction/Recodeing/pull/88), [#91](https://github.com/New1Direction/Recodeing/pull/91)) and before the Codex runner fix ([#85](https://github.com/New1Direction/Recodeing/pull/85)). Six tasks were graded too loosely. They stay rough until a rerun; see [`RESULTS_V2.md`](RESULTS_V2.md).
 
-![Visual summary chart of Recodeing's 62-task V2 benchmark efficiency (100% on regression floor with 44% fewer tokens, 59.87% on hard suite), 2.70x APFS CoW staging speed, and v1.0 to v1.4 binary/JS footprint reduction.](docs/assets/release-and-benchmarks.svg)
+![Visual summary chart of Recodeing's 62-task V2 benchmark efficiency (100% on regression floor with 44% fewer tokens, 59.87% on hard suite), 2.70x APFS CoW staging speed, and reproducible v1.9 recode bench -67.5% spend and 83.0% prompt-cache hit rate.](docs/assets/release-and-benchmarks.svg)
 
 Evaluated on the frozen **62-task V2 suite** (`30` regression floor + `32` hard long-horizon / 50k-file / rollback / truncated-search tasks, `1,521` interleaved Sonnet trials with paired bootstrap 95% CIs) alongside external CLI baselines. Full methodology, confidence intervals, and caveats live in [`RESULTS_V2.md`](RESULTS_V2.md) and [`RESULTS.md`](RESULTS.md).
 

@@ -2,6 +2,10 @@
 
 Recodeing pairs its local CLI and OS sandbox with a calm visual **Studio** inside both the native macOS app (`Recodeing.app`) and the browser dashboard (`recode desktop`). Everything secondary lives inside the top-bar **✦ Studio** menu (or **`⌘K`**), so your workspace stays uncluttered until you open a tool.
 
+![Recodeing v1.9 App Studio, Cloud Orb Fleet, Multiplayer Rooms, and 2-Second QR Phone Pairing architecture.](assets/studio-and-cloud.svg)
+
+![Four live v1.9 Studio surfaces: Home with the Studio menu open, Live Split App Studio with Built-In RecodeDB, Cloud Orb Fleet, and 2-Second QR Phone Pairing.](assets/studio-showcase.jpg)
+
 ---
 
 ## 1. Zero-Repo App Studio & Built-In Full-Stack Database
