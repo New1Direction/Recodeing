@@ -21,6 +21,8 @@ const NEW_FILES = [
   "visual-intake.js",
   "phone-pair.js",
   "phone-remote.js",
+  "provider-connect.js",
+  "composer-context.js",
   "studio-hub.js",
   "cloud-multiplayer.css",
   "studio-fullstack.css",
@@ -127,4 +129,44 @@ test("Studio UI uses custom monochrome SVG icons (rc-icons.js) with zero color e
   const toolsBlock = html.slice(html.indexOf('id="rail-tools-list"'));
   assert.ok(toolsBlock.includes('id="nav-walkaway"'), "Background Runs must live inside collapsed Tools");
   assert.ok(toolsBlock.includes("Background Runs"), "Walk Away renamed to Background Runs");
+});
+
+test("composer-context.js detects multi-line stack traces while ignoring normal prose pastes", () => {
+  const src = fs.readFileSync(path.join(UI_DIR, "composer-context.js"), "utf8");
+  const sandbox = {
+    sessionStorage: { getItem: () => null },
+    document: {
+      readyState: "complete",
+      getElementById: () => null,
+      createElement: (tag) => ({
+        tagName: tag,
+        classList: { add() {}, remove() {}, toggle() {} },
+        append() {},
+        replaceChildren() {},
+        addEventListener() {},
+        setAttribute() {},
+      }),
+      addEventListener() {},
+    },
+    Event: class {},
+    setTimeout,
+    clearTimeout,
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(src, sandbox, { filename: "composer-context.js" });
+
+  const trace = sandbox.RecodeComposerContext.detectStackTrace(
+    "TypeError: Cannot read properties of undefined (reading 'map')\n" +
+      "    at renderList (src/components/List.tsx:42:18)\n" +
+      "    at App (src/App.tsx:19:5)\n" +
+      "    at mountIndeterminateComponent (node_modules/react-dom/index.js:120:3)",
+  );
+  assert.ok(trace, "expected JS stack trace to be detected");
+  assert.match(trace.label, /Stack Trace · 4 lines/);
+  assert.match(trace.label, /List\.tsx:42/);
+
+  const prose = sandbox.RecodeComposerContext.detectStackTrace(
+    "Line 1\nLine 2\nLine 3\nLine 4 with plain English text only",
+  );
+  assert.equal(prose, null);
 });

@@ -154,6 +154,7 @@ fn preview_or_api_allowed(headers: &HeaderMap, state: &Shared) -> bool {
         .and_then(|v| v.to_str().ok())
         .is_some_and(|r| {
             r.contains("/app-preview")
+                || r.contains("/dev-proxy/")
                 || r.contains("/portal/")
                 || r.contains("/box/")
                 || r.contains("/bakeoff/")

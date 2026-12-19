@@ -2,6 +2,17 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [1.12.0] - 2026-12-19
+
+### Added
+- **Live Dev-Server Auto-Attach & Same-Origin Reverse Proxy (`/api/dev-servers`, `/dev-proxy/{port}/*`).** Live Split App Preview now auto-detects running localhost dev servers (`Vite :5173`, `Next.js :3000`, `Astro :4321`, `FastAPI/Django :8000`, `Cloudflare Worker :8787`, or any custom `:port`), provides a 1-click **Start Dev** / **Stop Dev** launcher for `package.json` `scripts.dev` / `scripts.start` (`npm`, `pnpm`, `bun`, `yarn`), and proxies live HTML/assets through `/dev-proxy/{port}/` with injected **Tap-to-Edit**, **Closed-Loop Runtime Error Telemetry**, and **Phone Bridge** support. Limits: proxies loopback `127.0.0.1` ports `1024..=65535` (excluding the dashboard's own port); WebSocket HMR upgrades connect directly to the dev server's local port.
+- **1-Click In-App Model Connection Ping, CLI Browser Sign-In Launcher & Local Ollama Model Pull (`/api/providers/readiness`, `/api/providers/ping`, `/api/providers/cli-auth/launch`, `/api/providers/ollama-pull`).** The **Models** modal now includes a live **Test Connection** latency check (`N ms · Ready`) across ChatGPT plan, Claude plan, Gemini plan, API-key providers, and local endpoints, 1-click browser sign-in launchers for Claude Code and Gemini CLI, and 1-click **Pull Local** for Ollama (`127.0.0.1:11434`) that pulls and registers local models straight into **Lead model**. Limits: API keys and tokens never leave the host lockbox or appear in ping responses; Ollama pull requires `ollama serve` running on `127.0.0.1:11434`.
+- **Surgical Per-Hunk Stage, Content-Verified Single-Line Revert & 1-Click `Ask @line` in `Changes` (`/api/changes/stage-hunk`, `/api/changes/revert-line`).** Diff hunks in **Changes** now offer **Stage hunk** alongside **Revert hunk**, every added or deleted line has a content-verified **Undo** button that fails closed (`409 Conflict`) if the working tree changed underneath, and clicking **Ask @line** (or double-clicking any diff line) quotes `@path:line` directly into Chat.
+- **Fuzzy `@file` & `@symbol` Context Autocomplete + Smart Stack-Trace Paste Chips (`/api/context/suggest`, `composer-context.js`).** Typing `@` in Chat ranks both workspace files and top-level symbols (`fn`, `struct`, `enum`, `trait`, `class`, `function`, `interface`, `def`) with `recode_ffi::fuzzy_rank_indices` and token-cost badges (`~N tok`) while skipping `.env*` and key files, and pasting multi-line stack traces or compiler errors folds them into removable **Stack Trace** chips above the prompt.
+
+### Changed
+- **Collision-Free Responsive Top Bar, Streamlined `Split` Menu, and Multi-OS Landing Install Switcher.** Fixed `.topbar` `.breadcrumb` flex clipping and responsive progressive disclosure (`1120px`, `920px`, `780px`) so `.top-actions` never overlap the workspace breadcrumb in narrow or fullscreen windows, consolidated **New App** and **Ship** inside **Studio**, trimmed **Split** to 4 everyday panes (`Files & Editor`, `Live Browser`, `Sandbox Terminal`, `Agent Swarms`), and added **macOS & Linux** / **Windows (PowerShell)** / **Homebrew & npx** tabs on the landing page.
+
 ## [1.11.0] - 2026-12-19
 
 ### Added

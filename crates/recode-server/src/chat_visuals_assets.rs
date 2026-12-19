@@ -18,8 +18,14 @@ use std::sync::Arc;
 pub(crate) mod app_db_api;
 #[path = "bakeoff_api.rs"]
 pub(crate) mod bakeoff_api;
+#[path = "context_suggest_api.rs"]
+pub(crate) mod context_suggest_api;
+#[path = "dev_proxy_api.rs"]
+pub(crate) mod dev_proxy_api;
 #[path = "file_tour_api.rs"]
 pub(crate) mod file_tour_api;
+#[path = "hunk_actions_api.rs"]
+pub(crate) mod hunk_actions_api;
 #[path = "lessons_api.rs"]
 pub(crate) mod lessons_api;
 #[path = "librarian_api.rs"]
@@ -32,6 +38,8 @@ pub(crate) mod phone_pair_api;
 pub(crate) mod pins_api;
 #[path = "project_media.rs"]
 pub(crate) mod project_media;
+#[path = "provider_connect_api.rs"]
+pub(crate) mod provider_connect_api;
 #[path = "runtime_telemetry_api.rs"]
 pub(crate) mod runtime_telemetry_api;
 #[path = "ship_api.rs"]
@@ -90,6 +98,14 @@ static VISUAL_INTAKE_JS: CachedAsset =
     CachedAsset::new("visual-intake.js", include_bytes!("../ui/visual-intake.js"));
 static PHONE_PAIR_JS: CachedAsset =
     CachedAsset::new("phone-pair.js", include_bytes!("../ui/phone-pair.js"));
+static PROVIDER_CONNECT_JS: CachedAsset = CachedAsset::new(
+    "provider-connect.js",
+    include_bytes!("../ui/provider-connect.js"),
+);
+static COMPOSER_CONTEXT_JS: CachedAsset = CachedAsset::new(
+    "composer-context.js",
+    include_bytes!("../ui/composer-context.js"),
+);
 static STUDIO_HUB_JS: CachedAsset =
     CachedAsset::new("studio-hub.js", include_bytes!("../ui/studio-hub.js"));
 static STUDIO_FULLSTACK_CSS: CachedAsset = CachedAsset::new(
@@ -120,16 +136,22 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route("/pins.js", get(pins_js))
         .route("/visual-intake.js", get(visual_intake_js))
         .route("/phone-pair.js", get(phone_pair_js))
+        .route("/provider-connect.js", get(provider_connect_js))
+        .route("/composer-context.js", get(composer_context_js))
         .route("/studio-hub.js", get(studio_hub_js))
         .merge(project_media::routes())
+        .merge(provider_connect_api::routes())
+        .merge(context_suggest_api::routes())
         .merge(librarian_api::routes())
         .merge(mcp_catalog_api::routes())
         .merge(file_tour_api::routes())
+        .merge(hunk_actions_api::routes())
         .merge(lessons_api::routes())
         .merge(visual_audit_api::routes())
         .merge(tool_stream_api::routes())
         .merge(runtime_telemetry_api::routes())
         .merge(bakeoff_api::routes())
+        .merge(dev_proxy_api::routes())
         .merge(ship_api::routes())
         .merge(app_db_api::routes())
         .merge(pins_api::routes())
@@ -163,6 +185,14 @@ async fn visual_intake_js(State(state): State<Arc<Shared>>, headers: HeaderMap) 
 
 async fn phone_pair_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(&headers, &state, JS, &PHONE_PAIR_JS)
+}
+
+async fn provider_connect_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, JS, &PROVIDER_CONNECT_JS)
+}
+
+async fn composer_context_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, JS, &COMPOSER_CONTEXT_JS)
 }
 
 async fn studio_hub_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {

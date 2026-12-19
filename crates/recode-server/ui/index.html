@@ -45,7 +45,9 @@
     <script src="/appearance-sections.js" defer></script>
     <script src="/appearance-hover-panel.js" defer></script>
     <script src="/appearance-presets.js" defer></script>
+    <script src="/rc-icons.js" defer></script>
     <script src="/models-panel.js" defer></script>
+    <script src="/provider-connect.js" defer></script>
     <script src="/commands.js" defer></script>
     <script src="/webmcp.js" defer></script>
     <script src="/field.js" defer></script>
@@ -65,7 +67,6 @@
     <script src="/mobile.js" defer></script>
     <script src="/changes-panel.js" defer></script>
     <script src="/run-choices.js" defer></script>
-    <script src="/rc-icons.js" defer></script>
     <script src="/dashboard.js" defer></script>
     <script src="/walkaway.js" defer></script>
     <script src="/cloud-onboard.js" defer></script>
@@ -82,6 +83,7 @@
     <script src="/pins.js" defer></script>
     <script src="/visual-intake.js" defer></script>
     <script src="/phone-pair.js" defer></script>
+    <script src="/composer-context.js" defer></script>
     <script src="/studio-hub.js" defer></script>
   </head>
   <body>
@@ -500,26 +502,8 @@
                   role="menuitem"
                   data-split-target="field"
                 >
-                  <strong>Browser</strong>
+                  <strong>Live Browser</strong>
                   <span>Open a live preview alongside chat</span>
-                </button>
-                <button
-                  type="button"
-                  class="split-choice"
-                  role="menuitem"
-                  data-split-target="rl"
-                >
-                  <strong>RL Studio</strong>
-                  <span>Train policies next to chat</span>
-                </button>
-                <button
-                  type="button"
-                  class="split-choice"
-                  role="menuitem"
-                  data-split-target="cli"
-                >
-                  <strong>CLI</strong>
-                  <span>Run Claude or Codex next to chat</span>
                 </button>
                 <button
                   type="button"
@@ -527,17 +511,8 @@
                   role="menuitem"
                   data-split-target="sandbox"
                 >
-                  <strong>Sandbox</strong>
-                  <span>Run Linux commands side-by-side</span>
-                </button>
-                <button
-                  type="button"
-                  class="split-choice"
-                  role="menuitem"
-                  data-split-target="swarm"
-                >
-                  <strong>Rules &amp; Tools</strong>
-                  <span>Inspect rules, skills, and routing</span>
+                  <strong>Sandbox Terminal</strong>
+                  <span>Run isolated Linux commands side-by-side</span>
                 </button>
                 <button
                   type="button"
@@ -547,33 +522,6 @@
                 >
                   <strong>Swarms</strong>
                   <span>Multi-agent board, roster &amp; live graph beside chat</span>
-                </button>
-                <button
-                  type="button"
-                  class="split-choice"
-                  role="menuitem"
-                  data-split-target="labs"
-                >
-                  <strong>Arena &amp; Auto-Tune</strong>
-                  <span>Compare models and auto-tune settings</span>
-                </button>
-                <button
-                  type="button"
-                  class="split-choice"
-                  role="menuitem"
-                  data-split-target="sessions"
-                >
-                  <strong>History</strong>
-                  <span>Browse past conversations</span>
-                </button>
-                <button
-                  type="button"
-                  class="split-choice"
-                  role="menuitem"
-                  data-split-target="session"
-                >
-                  <strong>Chat</strong>
-                  <span>Pin chat to the right pane</span>
                 </button>
                 <button
                   type="button"
