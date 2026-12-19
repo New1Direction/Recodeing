@@ -2,7 +2,7 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
-## [Unreleased]
+## [1.9.0] - 2026-12-19
 
 ### Added
 - **Inline project images, E2E video playback, and visual intake in chat.** Project screenshots and E2E recordings (`mp4`, `webm`, `mov`) render directly in the chat timeline with HTTP `206` byte-range scrubbing, speed and single-frame stepping, and **Grab frame to chat**; `rattle` is recognized as a verification runner. **📸 Snap Screen** (and the macOS `◉` menu bar orb) captures an interactive screen region or extracts a public URL's structural blueprint into a draw-over HTML5 annotation studio before sending. Limits: project media serves plain in-project paths up to 20 MiB (images) and 256 MiB (videos) without transcoding; URL blueprint intake refuses loopback, private-network, and link-local addresses.
