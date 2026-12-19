@@ -1,78 +1,60 @@
-# Recodeing documentation
+# Recodeing Documentation
 
-**Start with the idea, try it safely, then go as deep as you need.** Recodeing **`v1.4.0`** pairs a local coding agent (terminal, Mac app, browser dashboard, ACP editor agent) with **1-click Opus 5.5 + Gemini 4 Neon orchestration**, **Interactive Multi-Agent Swarms**, OS-sandboxed command execution, verified turn receipts, Bots, Pressings, and durable workspaces.
-
-![A task moves from parallel scouts to a builder, an optional check, a reviewer, and your decision.](assets/orb-workflow.svg)
-
-## Choose your path
-
-### Start Here
-| I want to… | Start here |
-| --- | --- |
-| See what's new in v1.5 & v1.0 | [Changelog (`v1.9.0`)](../CHANGELOG.md) · [v1.0 Release Notes](V1_RELEASE.md) |
-| Try it in five minutes, then say what broke | [Try it](TRY_IT.md) |
-| Build it and run an offline demo | [Getting started](GETTING_STARTED.md) |
-| Understand Recodeing in plain English | [Recodeing, explained](EXPLAINED.md) |
-| Explore the overall architecture & story | [Recodeing and its swarm](OVERVIEW.md) |
-| Get quick answers | [Frequently asked questions](FAQ.md) |
-
-### Multi-Agent & Workflows
-| I want to… | Start here |
-| --- | --- |
-| Launch Interactive Swarms (`/swarm`) or CLI proposals (`--swarm`) | [Swarm guide](SWARM_GUIDE.md) |
-| Keep a persistent coding bot on one project | [Bots](BOTS.md) |
-| Use durable workspaces and goals | [Workspace guide](IMORB.md) |
-| Connect tools from another program or service | [MCP guide](MCP_GUIDE.md) |
-| Use Recodeing as the agent inside Zed or T3 Code | [ACP agent](ACP.md) |
-| Use a Claude plan instead of an API key | [Use a Claude plan (`claude-agent`)](CLAUDE_AGENT.md) |
-| Use a Gemini plan instead of an API key | [Use a Gemini plan (`gemini-agent`)](GEMINI_AGENT.md) |
-| Use a ChatGPT plan instead of an API key | [Use a ChatGPT plan (`chatgpt`)](CHATGPT_PLAN.md) |
-
-### App & Customization
-| I want to… | Start here |
-| --- | --- |
-| Use the live dashboard, Mac app, and editor launchers | [Live dashboard and editors](DASHBOARD.md) |
-| Publish pages from any agent, keep every version, and browse them | [Pressings](PRESSINGS.md) |
-| Change looks, glass materials, buttons, and hover styles | [Appearance](MATERIALS.md) |
-| Put a live wallpaper behind the dashboard, or write one | [Live wallpapers](WALLPAPERS.md) |
-| Customize themes and mods | [Themes and mods](THEMES_AND_MODS.md) |
-| Explore the workflow visually offline | [Interactive field guide](explorer.html) |
-
-### Operations, Safety & Benchmarks
-| I want to… | Start here |
-| --- | --- |
-| Understand sandboxing, permissions, redaction, and update checks | [Safety and boundaries](SAFETY.md) |
-| Track live spend, cache hit rate, and worktrees (`recode top`) | [Monitor & Worktrees](MONITOR.md) |
-| Learn harness output caps and config Git sync | [Harness hygiene & config sync](HARNESS.md) |
-| Use Bitter-Lesson memory, RL receipts, or saved sessions | [Memory, receipts and saved sessions](MEMORY_AND_VAULT.md) |
-| Score a project with Uphill, set exact targets, and climb them | [Uphill and Climb](UPHILL.md) |
-| Read benchmark & ablation numbers | [V2 Benchmarks (`RESULTS_V2.md`)](../RESULTS_V2.md) · [V1 Results](../RESULTS.md) |
-
-### Architecture & Reference
-| I want to… | Start here |
-| --- | --- |
-| Look up flags, commands, JSON streaming, and limits | [CLI reference](REFERENCE.md) |
-| Inspect split-screen QA TUI & headless `mcp serve` tools | [QA TUI & `mcp serve`](AGENT_TUI.md) |
-| Understand the crates, tools, and kernel | [Architecture](ARCHITECTURE.md), [tools](TOOLS.md), [names and status](NAMES.md), [decision kernel](KERNEL.md) |
-| Read product direction & remaining gaps | [Product direction](PRODUCT_DIRECTION.md) · [Competitive roadmap](COMPETITIVE_GAPS.md) |
-| Change, verify, or release Recodeing | [Contributing](CONTRIBUTING.md) · [Releasing](RELEASING.md) · [Launch checklist](LAUNCH_CHECKLIST.md) |
-| Review remote-worker design notes | [Remote execution note](REMOTE_EXECUTION.md) · [Combined project notes](MERGE_NOTES.md) |
-
-## Interactive Field Guide
-
-The interactive guide is a **local simulation**, not a live view of your agent. Open `docs/explorer.html` in a browser after cloning or downloading the repository, or serve it locally:
+**The frontier coding agent you actually own.** Recodeing ([Changelog (`v1.9.0`)](../CHANGELOG.md)) gives you an open-source Rust CLI, native macOS app (`Recodeing.app` + `◉` menu bar orb), Browser Studio, Cloud Orb Fleet, and QR Pocket Remote — powered by any API key, local Ollama/LM Studio model, or the **Claude, ChatGPT, and Gemini plans** you already pay for.
 
 ```sh
-python3 -m http.server 8000 --bind 127.0.0.1 --directory docs
+curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh
 ```
 
-Then visit `http://127.0.0.1:8000/explorer.html` and stop the server with Ctrl-C when finished. This uses only your local loopback connection; the page does not contact a model or provider.
+---
 
-## The two Swarm modes at a glance
+## 1. Start in 2 Minutes
 
-1. **Interactive Swarms (`/swarm` or **Swarms** tab):** Dynamic Coordinator + specialist workers communicating on a live `@mention` board, editing in optional isolated Git worktrees (`share` / `branch`) with live tool streaming, visual Captures, Inspector diff & merge, and an animated Flow & Mentions Graph.
-2. **CLI Swarm Proposals (`--swarm`):** Fixed isolated workflow where two read-only investigators inspect code and tests, a builder edits a separate copy, an optional check runs in a sandbox or VM, and a reviewer inspects the diff before you plan and apply.
+| Goal | Guide |
+| --- | --- |
+| Install `recode` + `Recodeing.app`, connect a model, and run your first task | [2-Minute Quickstart](TRY_IT.md) |
+| Connect your existing **Claude**, **ChatGPT**, or **Gemini** subscription | [Claude plan](CLAUDE_AGENT.md) · [ChatGPT plan](CHATGPT_PLAN.md) · [Gemini plan](GEMINI_AGENT.md) |
+| Understand how Recodeing works in plain English | [Recodeing, explained](EXPLAINED.md) · [FAQ](FAQ.md) |
+| Try an offline scripted demo or build from source | [Offline demo & source build](GETTING_STARTED.md) |
 
-## Safety defaults and limits
+---
 
-Recodeing defaults to `workspace` permission mode (works inside the project without asking) and confines shell commands inside the OS sandbox (`--booth required` — Seatbelt on macOS, confinement on Linux). Pass `--gate ask`, `--gate dev` (unreadable `.ssh`, `.aws`, `.env*`), `--no-push`, or `--full-auto` when appropriate. Snapshots are not operating-system sandboxes, and neither model reviews, redaction rules, nor passing checks guarantee correctness. See [safety and boundaries](SAFETY.md) and the [CLI reference](REFERENCE.md) for the exact boundaries.
+## 2. App Studio, Cloud Orbs & Team Workflows
+
+| Goal | Guide |
+| --- | --- |
+| Build full-stack apps (**✨ New App**, `/recode-app-sdk.js`), run **Cloud Orbs**, share **Multiplayer** rooms, or pair your phone via **QR** | [App Studio, Cloud Orbs & Phone](STUDIO_AND_CLOUD.md) |
+| Use the native Mac app, Browser Studio, inline E2E video player, and **Field** browser | [Mac App & Browser Dashboard](DASHBOARD.md) |
+| Coordinate parallel multi-agent **Swarms** (`/swarm`) across isolated Git worktrees | [Multi-Agent Swarms](SWARM_GUIDE.md) |
+| Run persistent background **Bots** for GitHub PR checks, Linear issues, and Slack | [Background Bots](BOTS.md) |
+| Host a 24/7 private Linux + Tailscale HTTPS cloud server (`recode cloud serve`) | [Self-Hosted Cloud Server](CLOUD.md) |
+| Enforce Git-committed team spend/sandbox rules and generate PR proof receipts | [Team Policies & PR Proofs](TEAM_AND_PROOF.md) |
+
+---
+
+## 3. CLI, Editors & Customization
+
+| Goal | Guide |
+| --- | --- |
+| Look up every CLI flag (`--full-auto`, `--until`, `--on-refusal`, `--effort`), slash command, and JSON setting | [CLI Reference](REFERENCE.md) |
+| Run Recodeing inside **Zed**, **VS Code**, **Neovim**, or **T3 Code** | [Editor Integrations (ACP)](ACP.md) |
+| Connect external **MCP** tool servers or publish versioned pages with **Pressings** | [MCP Guide](MCP_GUIDE.md) · [Pressings](PRESSINGS.md) |
+| Run frontier models in minimal single-tool **Unplugged** mode | [Unplugged Mode](UNPLUGGED.md) |
+| Customize the 12 glass/material looks, 24 live wallpapers, and color themes | [Looks & Materials](MATERIALS.md) · [Wallpapers](WALLPAPERS.md) · [Themes](THEMES_AND_MODS.md) |
+
+---
+
+## 4. Safety, Benchmarks & Architecture
+
+| Goal | Guide |
+| --- | --- |
+| Understand macOS Seatbelt / Linux sandboxing, blocked `git push`, secret redaction, and hard USD spend ceilings | [Safety & Boundaries](SAFETY.md) · [OS Sandbox](SANDBOX.md) · [Decision Kernel](KERNEL.md) |
+| Reproduce `-34.1%` token and `-67.5%` spend savings in 1 second (`recode bench --offline`) | [Token & Spend Benchmarks](BENCHMARKS.md) |
+| Inspect verified project lessons, context compaction, `recode top`, and Uphill targets | [Memory & Saved Sessions](MEMORY_AND_VAULT.md) · [Monitor](MONITOR.md) · [Uphill](UPHILL.md) |
+| Explore the Rust workspace crates, tool contracts, and release pipeline | [Architecture](ARCHITECTURE.md) · [Tools](TOOLS.md) · [Contributing](CONTRIBUTING.md) · [Releasing](RELEASING.md) |
+
+---
+
+## Limits
+
+Recodeing defaults to `workspace` permission mode (edits and commands inside your project run without prompting while writes outside the project and destructive or outward-facing commands still ask) and runs shell commands inside the OS sandbox (`--booth required` — Seatbelt on macOS, namespace confinement on Linux, network off by default). Sandboxes do not restrict file reads on Linux, MCP servers run outside the command sandbox, and passing checks or second-model reviews do not guarantee bug-free software. See [Safety & Boundaries](SAFETY.md) and each feature guide's **Limits** section for exact guarantees.

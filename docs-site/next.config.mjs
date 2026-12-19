@@ -10,6 +10,10 @@ const config = {
   output: 'export',
   ...(basePath ? { basePath } : {}),
   images: { unoptimized: true },
+  outputFileTracingRoot: import.meta.dirname,
+  turbopack: {
+    root: import.meta.dirname,
+  },
 };
 
 export default withMDX(config);

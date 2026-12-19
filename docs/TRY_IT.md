@@ -1,8 +1,11 @@
-# Try it in five minutes
+# 2-Minute Quickstart
 
-Recodeing is a coding agent you can leave running, with any model, including one on your own machine.
-This guide gets you from nothing to one real task, then asks what went wrong. It runs on macOS
-and Linux; there is no Windows build.
+**The frontier coding agent you actually own.** This guide gets you from zero to a working terminal, native Mac app, or full-stack App Studio session in two minutes on macOS or Linux.
+
+> **Quick summary**
+> 1. **Install:** `curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh`
+> 2. **Connect:** Run `recode` (auto-detects your signed-in Claude, ChatGPT, or Gemini plan, or run `recode setup`)
+> 3. **Build:** Open **Recodeing.app** (macOS), run `recode` in any repo, or run `recode desktop` for the Browser Studio.
 
 ## 1. Install
 
@@ -136,7 +139,7 @@ git branch -D try-recodeing
 
 `git stash drop` deletes the set-aside copy once you are sure.
 
-Prefer a window to the terminal? Run `recode desktop` in the project folder instead.
+Prefer a visual window, full-stack **✨ New App** builder, **Cloud Orbs**, or **📱 2-Second QR Phone Pairing**? Open `Recodeing.app` on macOS or run `recode desktop` in your project folder — see [App Studio, Cloud Orbs & Phone](STUDIO_AND_CLOUD.md).
 
 ## 5. Tell us how it went
 
