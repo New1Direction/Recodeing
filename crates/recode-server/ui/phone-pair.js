@@ -142,7 +142,7 @@
       img.width = 240;
       img.height = 240;
       img.alt = "Scan with iPhone or Android camera to pair";
-      img.src = qrImgSrc(selectedUrl);
+      img.src = (st.qr_data_urls && st.qr_data_urls[selectedUrl]) || st.qr_data_url || qrImgSrc(selectedUrl);
       img.style.borderRadius = "12px";
 
       const urlCode = make("code", "rc-phone-url", selectedUrl);

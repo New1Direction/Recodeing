@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="630" viewBox="0 0 1600 630" role="img" aria-labelledby="title description">
-  <title id="title">Recodeing v1.4 SOTA Cross-Model Orchestration</title>
+  <title id="title">Recodeing v1.9 SOTA Cross-Model Orchestration</title>
   <desc id="description">Choose Opus 5.5 + Gemini 4 Neon or Gemini 4 Neon + Opus 5.5 from the composer or CLI. The lead model executes inside Recodeing's approval gate and OS sandbox with Plan-to-Execute handoff. When Lead and Helper differ across providers, Second Ear automatically runs a pr-brief diff audit and either emits a receipt or triggers one repair loop.</desc>
   <defs>
     <radialGradient id="topGlow" cx="0.78" cy="0.06" r="0.65">

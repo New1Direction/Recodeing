@@ -1,8 +1,8 @@
 /**
  * Recodeing Standalone Browser OS Runtime (`recode-wasm` + OPFS + Unkernel Linux + ZIP export).
- * Compiled to ../browser_os.js via scripts/build-ui.sh (`bun build`).
- * Zero innerHTML, zero eval, strict CSP compliant.
+ * Compiled to ../browser_os.js via scripts/build-ui.sh (`bun build`). Zero eval, strict CSP safe.
  */
+import { handleBrowserStudioV19Api } from "./browser_studio_v19";
 
 export interface BrowserOsStatus {
   readonly wasmLoaded: boolean;
@@ -560,12 +560,8 @@ export async function installStandaloneFetch(): Promise<void> {
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     let pathname = urlStr;
-    try {
-      pathname = new URL(urlStr, window.location.href).pathname;
-    } catch {
-      // Keep raw string.
-    }
-    if (!pathname.startsWith("/api/")) {
+    try { pathname = new URL(urlStr, window.location.href).pathname; } catch {}
+    if (!pathname.startsWith("/api/") && !pathname.startsWith("/app-db/")) {
       return (nativeFetch as typeof window.fetch)(input, init);
     }
 
@@ -1324,10 +1320,12 @@ export async function installStandaloneFetch(): Promise<void> {
       lines.push("\nContinue from this checkpoint:");
       return jsonResp({ ok: true, title, forked_messages: msgs.length, seed_prompt: lines.join("\n") });
     }
-    if (pathname === "/api/takes/new") {
-      return jsonResp({ ok: true });
-    }
-    return jsonResp({ ok: true, mode: "browser_os" });
+    if (pathname === "/api/takes/new") return jsonResp({ ok: true });
+    const v19 = await handleBrowserStudioV19Api({
+      mod, pathname, method: String(init?.method || "GET").toUpperCase(), body: parsedBody, syncOpfs: syncOpfsFromWasm,
+      setProjectName: (n) => { activeWorkspaceLabel = n; }, getProjectName: () => activeWorkspaceLabel,
+    });
+    return v19 || jsonResp({ ok: true, mode: "browser_os" });
   };
 }
 

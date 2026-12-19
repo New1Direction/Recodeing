@@ -342,7 +342,7 @@
     }
 
     splitDock.hidden = false;
-    previewFrame.src = `${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`;
+    previewFrame.src = url.startsWith("blob:") || url.startsWith("data:") ? url : `${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`;
     void syncStoredTelemetry();
   }
 
@@ -401,6 +401,10 @@
     runtimeErrors = [];
     renderRuntimeState();
     void api("DELETE", "/api/runtime/telemetry").catch(() => {});
+    if (globalThis.RecodeBrowserOS?.isStandalone?.()) {
+      void api("GET", "/api/apps/preview").then((r) => { if (r?.preview_url && previewFrame) previewFrame.src = r.preview_url; }).catch(() => {});
+      return;
+    }
     const base = (previewFrame.src || "/app-preview/").split("?")[0];
     previewFrame.src = `${base}?t=${Date.now()}`;
   }

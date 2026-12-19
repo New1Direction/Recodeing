@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="620" viewBox="0 0 1600 620" role="img" aria-labelledby="title description">
+  <title id="title">Recodeing v1.9 App Studio, Cloud Orb Fleet, Multiplayer, and 2-Second QR Phone Architecture</title>
+  <desc id="description">Zero-repo App Studio with RecodeDB and Tap-to-Edit feeds into the OS-sandboxed local runtime with Work Receipts, inline HTTP 206 E2E video, and Behavioral Pins, fanning out cleanly to Cloud Orb Fleet (zero-mutation dirty-tree Git-bundle teleport), Live Multiplayer Rooms and 5-Chapter File Tour, and 2-Second QR Phone Pairing plus 1-Click Ship.</desc>
+  <defs>
+    <radialGradient id="topGlow" cx="0.78" cy="0.06" r="0.65">
+      <stop offset="0%" stop-color="#18181b" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#09090b" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dotGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="0.85" fill="#27272a" opacity="0.45"/>
+    </pattern>
+    <marker id="arrowEmerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M0 1L9 5L0 9Z" fill="#10b981"/>
+    </marker>
+    <marker id="arrowIndigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M0 1L9 5L0 9Z" fill="#818cf8"/>
+    </marker>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; }
+      .mono { font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace; }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="0.5" y="0.5" width="1599" height="619" rx="16" fill="#09090b" stroke="#27272a"/>
+  <rect x="1" y="1" width="1598" height="618" rx="16" fill="url(#dotGrid)"/>
+  <rect x="1" y="1" width="1598" height="618" rx="16" fill="url(#topGlow)"/>
+
+  <!-- Header -->
+  <text x="48" y="48" class="mono" fill="#71717a" font-size="11.5" font-weight="600" letter-spacing="1.6">RECODEING // APP STUDIO, CLOUD ORBS, MULTIPLAYER &amp; PHONE</text>
+  <rect x="1350" y="29" width="202" height="26" rx="6" fill="#141418" stroke="#27272a"/>
+  <circle cx="1366" cy="42" r="3.5" fill="#10b981"/>
+  <text x="1378" y="46" class="mono" fill="#a1a1aa" font-size="11" font-weight="600">v1.9 · STUDIO + CLOUD</text>
+  <text x="48" y="88" class="sans" fill="#fafafa" font-size="25" font-weight="600" letter-spacing="-0.4">Build full-stack apps locally, teleport dirty trees to Cloud Orbs, and test on your phone in 2s.</text>
+  <line x1="48" y1="112" x2="1552" y2="112" stroke="#1f1f23" stroke-width="1"/>
+
+  <!-- Column Eyebrows -->
+  <text x="48" y="144" class="mono" fill="#71717a" font-size="11" font-weight="600" letter-spacing="1.4">01 / STUDIO &amp; VISUAL INTAKE</text>
+  <text x="424" y="144" class="mono" fill="#71717a" font-size="11" font-weight="600" letter-spacing="1.4">02 / SANDBOXED ENGINE &amp; PROOFS</text>
+  <text x="812" y="144" class="mono" fill="#71717a" font-size="11" font-weight="600" letter-spacing="1.4">03 / CLOUD ORBS &amp; MULTIPLAYER</text>
+  <text x="1232" y="144" class="mono" fill="#71717a" font-size="11" font-weight="600" letter-spacing="1.4">04 / POCKET &amp; 1-CLICK SHIP</text>
+
+  <!-- Orthogonal Bus Connectors -->
+  <g fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Col 1 -> Col 2 -->
+    <path d="M376 320H418" stroke="#10b981" marker-end="url(#arrowEmerald)"/>
+    <!-- Col 2 -> Col 3 fan-out bus at x=786 -->
+    <path d="M760 320H786" stroke="#10b981"/>
+    <path d="M786 236V406" stroke="#10b981"/>
+    <path d="M786 236H806" stroke="#10b981" marker-end="url(#arrowEmerald)"/>
+    <path d="M786 406H806" stroke="#10b981" marker-end="url(#arrowEmerald)"/>
+    <!-- Col 3 -> Col 4 fan-in bus at x=1206 -->
+    <path d="M1182 236H1206M1182 406H1206" stroke="#3f3f46"/>
+    <path d="M1206 236V406" stroke="#3f3f46"/>
+    <path d="M1206 320H1226" stroke="#10b981" marker-end="url(#arrowEmerald)"/>
+    <!-- Closed-loop runtime / phone steer return bus -->
+    <path d="M1392 480V518H592V486" stroke="#818cf8" stroke-dasharray="5 4" marker-end="url(#arrowIndigo)"/>
+  </g>
+  <circle cx="786" cy="320" r="3.5" fill="#10b981"/>
+  <circle cx="1206" cy="320" r="3.5" fill="#10b981"/>
+  <circle cx="1392" cy="518" r="3" fill="#818cf8"/>
+  <circle cx="592" cy="518" r="3" fill="#818cf8"/>
+
+  <!-- Col 1: App Studio & Visual Intake -->
+  <rect x="48" y="164" width="328" height="316" rx="12" fill="#111114" stroke="#27272a"/>
+  <rect x="60" y="164" width="304" height="2" rx="1" fill="#a5b4fc"/>
+  <text x="70" y="196" class="mono" fill="#a5b4fc" font-size="11" font-weight="600" letter-spacing="1.2">ZERO-REPO BUILDER</text>
+  <text x="70" y="226" class="sans" fill="#fafafa" font-size="21" font-weight="600">App Studio</text>
+  <line x1="70" y1="244" x2="354" y2="244" stroke="#1f1f23"/>
+  <text x="70" y="274" class="sans" fill="#d4d4d8" font-size="13.5">· ✨ New App + Live Split Preview</text>
+  <text x="70" y="300" class="sans" fill="#d4d4d8" font-size="13.5">· 🎯 Tap-to-Edit DOM targeting</text>
+  <text x="70" y="326" class="sans" fill="#d4d4d8" font-size="13.5">· 📸 Screen Snap + URL Blueprint</text>
+  <text x="70" y="352" class="sans" fill="#d4d4d8" font-size="13.5">· ⚡ 2x Parallel Model Bake-Off</text>
+  <text x="70" y="378" class="sans" fill="#d4d4d8" font-size="13.5">· Closed-loop runtime error auto-fix</text>
+  <rect x="70" y="410" width="284" height="48" rx="8" fill="#15152a" stroke="#2e2c5c"/>
+  <text x="212" y="431" text-anchor="middle" class="mono" fill="#a5b4fc" font-size="11.5" font-weight="600">/recode-app-sdk.js (RecodeDB)</text>
+  <text x="212" y="448" text-anchor="middle" class="mono" fill="#71717a" font-size="11">Collections · KV · Live SSE sync</text>
+
+  <!-- Col 2: Sandboxed Local Engine & Proofs -->
+  <rect x="424" y="164" width="336" height="316" rx="12" fill="#111114" stroke="#27272a"/>
+  <rect x="436" y="164" width="312" height="2" rx="1" fill="#10b981"/>
+  <text x="446" y="196" class="mono" fill="#34d399" font-size="11" font-weight="600" letter-spacing="1.2">127.0.0.1 RUST CORE</text>
+  <text x="446" y="226" class="sans" fill="#fafafa" font-size="21" font-weight="600">Sandbox &amp; Receipts</text>
+  <line x1="446" y1="244" x2="738" y2="244" stroke="#1f1f23"/>
+  <text x="446" y="274" class="sans" fill="#d4d4d8" font-size="13.5">· Seatbelt / Linux confinement</text>
+  <text x="446" y="300" class="sans" fill="#d4d4d8" font-size="13.5">· Kani-proven USD Spend Fuse</text>
+  <text x="446" y="326" class="sans" fill="#d4d4d8" font-size="13.5">· Inline HTTP 206 E2E video player</text>
+  <text x="446" y="352" class="sans" fill="#d4d4d8" font-size="13.5">· 📌 1-Click Behavioral Pins</text>
+  <text x="446" y="378" class="sans" fill="#d4d4d8" font-size="13.5">· 🧠 Compaction-proof Lessons</text>
+  <rect x="446" y="410" width="292" height="48" rx="8" fill="#0b1f19" stroke="#14533f"/>
+  <text x="592" y="431" text-anchor="middle" class="mono" fill="#34d399" font-size="11.5" font-weight="600">Proof-Carrying Work Receipts</text>
+  <text x="592" y="448" text-anchor="middle" class="mono" fill="#71717a" font-size="11">&lt;100ms Cursor / Zed / VS Code bridge</text>
+
+  <!-- Col 3 Top: Cloud Orb Fleet -->
+  <rect x="812" y="164" width="370" height="148" rx="12" fill="#111114" stroke="#27272a"/>
+  <text x="834" y="195" class="sans" fill="#fafafa" font-size="18" font-weight="600">☁️ Cloud Orb Fleet</text>
+  <rect x="1044" y="177" width="118" height="23" rx="6" fill="#0b1f19" stroke="#14533f"/>
+  <text x="1103" y="193" text-anchor="middle" class="mono" fill="#34d399" font-size="10.5" font-weight="600">CLOSE LAPTOP</text>
+  <text x="834" y="224" class="sans" fill="#a1a1aa" font-size="13.5">Fly.io VMs · Remote SSH Docker · Local Worktrees</text>
+  <text x="834" y="248" class="sans" fill="#d4d4d8" font-size="13.5">Zero-mutation dirty-tree Git-bundle teleport</text>
+  <text x="834" y="274" class="mono" fill="#71717a" font-size="11.5">GitHub / Linear / HMAC webhook triggers</text>
+
+  <!-- Col 3 Bottom: Multiplayer, Librarian & 5-Chapter Tour -->
+  <rect x="812" y="332" width="370" height="148" rx="12" fill="#111114" stroke="#27272a"/>
+  <text x="834" y="363" class="sans" fill="#fafafa" font-size="18" font-weight="600">👥 Multiplayer &amp; File Tour</text>
+  <rect x="1062" y="345" width="100" height="23" rx="6" fill="#15152a" stroke="#2e2c5c"/>
+  <text x="1112" y="361" text-anchor="middle" class="mono" fill="#a5b4fc" font-size="10.5" font-weight="600">LIVE SSE</text>
+  <text x="834" y="392" class="sans" fill="#a1a1aa" font-size="13.5">/shared/{token} capability rooms + co-steer</text>
+  <text x="834" y="416" class="sans" fill="#d4d4d8" font-size="13.5">5-Chapter architectural Commit-Range File Tour</text>
+  <text x="834" y="442" class="mono" fill="#71717a" font-size="11.5">/librarian owner/repo read-only citations</text>
+
+  <!-- Col 4: 2s QR Phone Pairing & 1-Click Ship -->
+  <rect x="1232" y="164" width="320" height="316" rx="12" fill="#16161b" stroke="#3f3f46"/>
+  <rect x="1244" y="164" width="296" height="2" rx="1" fill="#fafafa"/>
+  <circle cx="1256" cy="192" r="4" fill="#10b981"/>
+  <text x="1268" y="196" class="mono" fill="#34d399" font-size="11" font-weight="600" letter-spacing="1.2">PHONE &amp; DELIVERY</text>
+  <text x="1254" y="226" class="sans" fill="#fafafa" font-size="21" font-weight="600">QR Remote &amp; Ship</text>
+  <line x1="1254" y1="244" x2="1530" y2="244" stroke="#27272a"/>
+  <text x="1254" y="274" class="sans" fill="#d4d4d8" font-size="13.5">· 📱 Local ISO 18004 SVG QR code</text>
+  <text x="1254" y="300" class="sans" fill="#d4d4d8" font-size="13.5">· 5m single-use ticket → HttpOnly</text>
+  <text x="1254" y="326" class="sans" fill="#d4d4d8" font-size="13.5">· Tailscale MagicDNS or Same-LAN</text>
+  <text x="1254" y="352" class="sans" fill="#d4d4d8" font-size="13.5">· Test live app on real iOS/Android</text>
+  <text x="1254" y="378" class="sans" fill="#d4d4d8" font-size="13.5">· Pre-flight secret scan before ship</text>
+  <rect x="1254" y="416" width="276" height="40" rx="8" fill="#fafafa"/>
+  <text x="1392" y="440" text-anchor="middle" class="mono" fill="#09090b" font-size="12" font-weight="700">PUBLISH LIVE APP OR 5-CH PR</text>
+
+  <!-- Return loop badge -->
+  <rect x="774" y="502" width="420" height="30" rx="8" fill="#15152a" stroke="#2e2c5c"/>
+  <text x="984" y="521" text-anchor="middle" class="mono" fill="#a5b4fc" font-size="11.5" font-weight="500">Phone prompts, team comments &amp; Orb commits sync back live</text>
+
+  <!-- Footer -->
+  <line x1="48" y1="548" x2="1552" y2="548" stroke="#1f1f23" stroke-width="1"/>
+  <text x="48" y="584" class="mono" fill="#71717a" font-size="12">0 LAN ports open by default — Phone Bridge opens ephemerally only on Pair Phone (60m TTL) with 1-click per-device revocation.</text>
+</svg>

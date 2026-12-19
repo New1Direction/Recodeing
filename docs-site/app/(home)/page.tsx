@@ -167,21 +167,23 @@ export default function HomePage() {
       <section className="portal-section" aria-labelledby="flow-title">
         <div className="portal-wrap">
           <div className="portal-section-head">
-            <h2 id="flow-title">How Recodeing executes safely</h2>
-            <p>OS sandbox confinement, verified spend ceilings, isolated worktrees, and auditable receipts.</p>
+            <h2 id="flow-title">Studio, Cloud Orbs, and OS-sandboxed execution</h2>
+            <p>One local Rust core powering App Studio, Cloud Orb teleportation, QR Phone Pairing, and auditable receipts.</p>
           </div>
 
           <figure className="portal-visual">
             <img
-              src={`${basePath}/assets/sota-orchestration.svg`}
-              alt="Multi-model orchestration, OS sandbox gate execution, and Second Ear diff verification."
+              src={`${basePath}/assets/studio-and-cloud.svg`}
+              alt="Recodeing v1.9 architecture connecting App Studio and RecodeDB to the OS-sandboxed Rust core, Cloud Orb Fleet, Multiplayer Rooms, and 2-Second QR Phone Pairing."
             />
             <figcaption>
-              <span>Every tool step runs through the permission gate and append-only receipt log.</span>
+              <span>0 LAN ports open by default — every tool step runs through the permission gate, spend fuse, and receipt log.</span>
               <span>
-                <Link href="/docs/safety">Read safety &amp; boundaries →</Link>
+                <Link href="/docs/studio-and-cloud">Studio &amp; Cloud guide →</Link>
                 {' · '}
-                <a href={`${basePath}/field-guide.html`}>Interactive workflow simulator →</a>
+                <Link href="/docs/safety">Safety &amp; boundaries →</Link>
+                {' · '}
+                <a href={`${basePath}/field-guide.html`}>Interactive simulator →</a>
               </span>
             </figcaption>
           </figure>
