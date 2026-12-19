@@ -233,26 +233,26 @@ impl LoopbackWs {
                 self.runtime_errors
                     .push(format!("Uncaught exception: {}", first_line(text)));
             }
-            "Runtime.consoleAPICalled" => {
-                if params.get("type").and_then(Value::as_str) == Some("error") {
-                    let joined = params
-                        .get("args")
-                        .and_then(Value::as_array)
-                        .map(|arr| {
-                            arr.iter()
-                                .filter_map(|a| {
-                                    a.get("value")
-                                        .and_then(Value::as_str)
-                                        .or_else(|| a.get("description").and_then(Value::as_str))
-                                })
-                                .collect::<Vec<_>>()
-                                .join(" ")
-                        })
-                        .unwrap_or_default();
-                    if !joined.trim().is_empty() {
-                        self.runtime_errors
-                            .push(format!("console.error: {}", first_line(&joined)));
-                    }
+            "Runtime.consoleAPICalled"
+                if params.get("type").and_then(Value::as_str) == Some("error") =>
+            {
+                let joined = params
+                    .get("args")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|a| {
+                                a.get("value")
+                                    .and_then(Value::as_str)
+                                    .or_else(|| a.get("description").and_then(Value::as_str))
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    })
+                    .unwrap_or_default();
+                if !joined.trim().is_empty() {
+                    self.runtime_errors
+                        .push(format!("console.error: {}", first_line(&joined)));
                 }
             }
             "Network.responseReceived" => {
