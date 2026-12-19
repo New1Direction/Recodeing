@@ -5,6 +5,9 @@
 //! bundle (with `localStorage` + `BroadcastChannel` `RecodeDB` fallback) and deploys it in one
 //! click to GitHub Pages (`gh`), Cloudflare Pages (`wrangler`), or Vercel (`vercel`).
 
+use crate::chat_visuals_assets::app_db_api::{
+    self, CLOUDFLARE_WORKER_KV_JS, CloudDbConfig, SUPABASE_SCHEMA_SQL,
+};
 use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::Router;
 use axum::body::Bytes;
@@ -36,13 +39,24 @@ pub(crate) struct PublicDeployReq {
     #[serde(default)]
     pub include_db_seed: Option<bool>,
     #[serde(default)]
+    pub cloud_db: Option<CloudDbConfig>,
+    #[serde(default)]
     pub allow_secret_override: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ProvisionCloudDbReq {
+    #[serde(default)]
+    slug: Option<String>,
+    #[serde(default)]
+    dry_run: Option<bool>,
 }
 
 pub(crate) fn routes() -> Router<Arc<Shared>> {
     Router::new()
         .route("/api/ship/providers", get(get_deploy_providers))
         .route("/api/ship/deploy-public", post(deploy_public_app))
+        .route("/api/ship/provision-cloud-db", post(provision_cloud_db))
 }
 
 pub(crate) fn inject_portable_sdk_into_bundle(
@@ -51,13 +65,10 @@ pub(crate) fn inject_portable_sdk_into_bundle(
     slug: &str,
     include_seed: bool,
     static_only: bool,
+    cloud_db: Option<&CloudDbConfig>,
 ) -> Result<(), String> {
-    let sdk = crate::chat_visuals_assets::app_db_api::export_portable_sdk_bundle_js(
-        state,
-        slug,
-        include_seed,
-        static_only,
-    );
+    let sdk =
+        app_db_api::export_portable_sdk_bundle_js(state, slug, include_seed, static_only, cloud_db);
     fs::write(files_dir.join("recode-app-sdk.js"), sdk).map_err(|e| e.to_string())?;
     let _ = fs::write(files_dir.join(".nojekyll"), b"");
 
@@ -384,12 +395,28 @@ async fn deploy_public_app(
         }
     };
 
+    let validated_cloud_db = match req.cloud_db.as_ref() {
+        Some(cfg) => match cfg.validate() {
+            Ok(valid) => Some(valid),
+            Err(msg) => {
+                let _ = fs::remove_dir_all(&stage_parent);
+                return json_response(
+                    &state,
+                    StatusCode::BAD_REQUEST,
+                    json!({ "error": "invalid_cloud_db", "message": msg }),
+                );
+            }
+        },
+        None => None,
+    };
+
     if let Err(e) = inject_portable_sdk_into_bundle(
         &state,
         &stage_parent,
         &slug,
         req.include_db_seed.unwrap_or(true),
         true,
+        validated_cloud_db.as_ref(),
     ) {
         let _ = fs::remove_dir_all(&stage_parent);
         return json_response(
@@ -457,6 +484,7 @@ async fn deploy_public_app(
                 "slug": slug,
                 "files_copied": copied + 1,
                 "portable_recode_db": true,
+                "cloud_db_active": validated_cloud_db.is_some(),
                 "public_url": public_url,
                 "logs": logs,
             }),
@@ -469,6 +497,155 @@ async fn deploy_public_app(
                 "provider": provider,
                 "message": msg,
             }),
+        ),
+    }
+}
+
+fn render_wrangler_toml(worker_name: &str, kv_id: &str) -> String {
+    format!(
+        "name = \"{worker_name}\"\n\
+main = \"worker.js\"\n\
+compatibility_date = \"2026-01-01\"\n\n\
+[[kv_namespaces]]\n\
+binding = \"RECODE_KV\"\n\
+id = \"{kv_id}\"\n"
+    )
+}
+
+fn parse_wrangler_kv_id(output: &str) -> Option<String> {
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if let Some(idx) = trimmed.find("id") {
+            for part in trimmed[idx..].split(['"', '\'', ' ', '=', ',', ':']) {
+                if part.len() == 32 && part.chars().all(|c| c.is_ascii_hexdigit()) {
+                    return Some(part.to_owned());
+                }
+            }
+        }
+    }
+    None
+}
+
+async fn provision_cloud_db(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !api_authenticated(&headers, &state, true) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    if body.len() > MAX_DEPLOY_BODY_BYTES {
+        return json_response(
+            &state,
+            StatusCode::PAYLOAD_TOO_LARGE,
+            json!({ "error": "body_too_large" }),
+        );
+    }
+    let Ok(req) = serde_json::from_slice::<ProvisionCloudDbReq>(&body) else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "invalid_json" }),
+        );
+    };
+    let project = state.current_project();
+    let default_slug = super::slugify(
+        project
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("app"),
+    );
+    let slug = super::slugify(req.slug.as_deref().unwrap_or(&default_slug));
+    let worker_name = format!("recode-db-{slug}");
+
+    if req.dry_run.unwrap_or(false) {
+        return json_response(
+            &state,
+            StatusCode::OK,
+            json!({
+                "ok": true,
+                "dry_run": true,
+                "worker_name": worker_name,
+                "worker_js": CLOUDFLARE_WORKER_KV_JS,
+                "wrangler_toml": render_wrangler_toml(&worker_name, "<YOUR_KV_NAMESPACE_ID>"),
+                "supabase_sql": SUPABASE_SCHEMA_SQL,
+            }),
+        );
+    }
+
+    let work_dir = std::env::temp_dir().join(format!(
+        "recode-worker-kv-{}-{}",
+        slug,
+        super::random_hex(6)
+    ));
+    if let Err(e) = fs::create_dir_all(&work_dir) {
+        return json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "temp_dir_failed", "message": e.to_string() }),
+        );
+    }
+    let _ = fs::write(work_dir.join("worker.js"), CLOUDFLARE_WORKER_KV_JS);
+    let _ = fs::write(
+        work_dir.join("wrangler.toml"),
+        render_wrangler_toml(&worker_name, "00000000000000000000000000000000"),
+    );
+
+    let kv_res = run_cmd_bounded(
+        "wrangler",
+        &["kv", "namespace", "create", "RECODE_KV"],
+        &work_dir,
+        45,
+    )
+    .await;
+    let kv_id = match kv_res {
+        Ok((true, ref out)) => parse_wrangler_kv_id(out),
+        _ => None,
+    };
+    let Some(kv_id) = kv_id else {
+        let _ = fs::remove_dir_all(&work_dir);
+        let detail = kv_res.map(|(_, l)| l).unwrap_or_else(|e| e);
+        return json_response(
+            &state,
+            StatusCode::BAD_GATEWAY,
+            json!({
+                "error": "wrangler_kv_failed",
+                "message": format!("Could not create Cloudflare KV namespace via `wrangler` (run `wrangler login` first): {detail}"),
+            }),
+        );
+    };
+    let _ = fs::write(
+        work_dir.join("wrangler.toml"),
+        render_wrangler_toml(&worker_name, &kv_id),
+    );
+    let deploy_res = run_cmd_bounded("wrangler", &["deploy"], &work_dir, 90).await;
+    let _ = fs::remove_dir_all(&work_dir);
+
+    match deploy_res {
+        Ok((true, logs)) => {
+            let url = extract_https_url(&logs)
+                .unwrap_or_else(|| format!("https://{worker_name}.workers.dev"));
+            json_response(
+                &state,
+                StatusCode::OK,
+                json!({
+                    "ok": true,
+                    "worker_name": worker_name,
+                    "kv_namespace_id": kv_id,
+                    "cloud_db": { "kind": "recode_rest", "url": url },
+                    "logs": logs,
+                }),
+            )
+        }
+        Ok((false, logs)) => json_response(
+            &state,
+            StatusCode::BAD_GATEWAY,
+            json!({ "error": "wrangler_deploy_failed", "message": logs }),
+        ),
+        Err(e) => json_response(
+            &state,
+            StatusCode::BAD_GATEWAY,
+            json!({ "error": "wrangler_deploy_failed", "message": e }),
         ),
     }
 }

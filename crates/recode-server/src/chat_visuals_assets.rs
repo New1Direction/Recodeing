@@ -36,6 +36,8 @@ pub(crate) mod runtime_telemetry_api;
 pub(crate) mod ship_api;
 #[path = "tool_stream_api.rs"]
 pub(crate) mod tool_stream_api;
+#[path = "update_api.rs"]
+pub(crate) mod update_api;
 #[path = "visual_audit_api.rs"]
 pub(crate) mod visual_audit_api;
 #[path = "visual_intake_api.rs"]
@@ -125,6 +127,7 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .merge(pins_api::routes())
         .merge(visual_intake_api::routes())
         .merge(phone_pair_api::routes())
+        .merge(update_api::routes())
         .merge(workspace_bridge_api::routes())
 }
 

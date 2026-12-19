@@ -476,11 +476,34 @@ fn modal_lines(
             wrap_lines(rows, text_width)
         })
         .unwrap_or_default();
+    let keys = wrap_lines(
+        vec![Line::from(Span::styled(
+            MODAL_KEYS,
+            Style::default().fg(p.muted),
+        ))],
+        text_width,
+    );
+
+    let total_opts = question.options.len();
+    let max_opt_rows = max_rows.saturating_sub(title.len() + keys.len() + 2).max(1);
+    let (win_start, win_end) = if total_opts > max_opt_rows {
+        let half = max_opt_rows / 2;
+        let start = modal
+            .selected
+            .saturating_sub(half)
+            .min(total_opts.saturating_sub(max_opt_rows));
+        (start, (start + max_opt_rows).min(total_opts))
+    } else {
+        (0, total_opts)
+    };
+
     let options = wrap_lines(
         question
             .options
             .iter()
             .enumerate()
+            .skip(win_start)
+            .take(win_end.saturating_sub(win_start))
             .map(|(idx, option)| {
                 let selected = idx == modal.selected;
                 let marker = if selected { "> " } else { "  " };
@@ -498,13 +521,6 @@ fn modal_lines(
                 ))
             })
             .collect(),
-        text_width,
-    );
-    let keys = wrap_lines(
-        vec![Line::from(Span::styled(
-            MODAL_KEYS,
-            Style::default().fg(p.muted),
-        ))],
         text_width,
     );
 
@@ -567,13 +583,18 @@ fn draw_modal(frame: &mut Frame<'_>, area: Rect, modal: &ModalPrompt, state: &Ap
     };
 
     frame.render_widget(Clear, popup);
+    let modal_title = if state.is_model_picker_open() {
+        " Switch model "
+    } else {
+        " Action required "
+    };
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(p.dim))
         .padding(Padding::horizontal(1))
         .title(Span::styled(
-            " Action required ",
+            modal_title,
             Style::default()
                 .fg(p.secondary)
                 .add_modifier(Modifier::BOLD),

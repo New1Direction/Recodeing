@@ -1,4 +1,5 @@
 use super::*;
+use crate::update_check::validate_release_tag;
 
 fn question(allow_other: bool) -> Question {
     Question {

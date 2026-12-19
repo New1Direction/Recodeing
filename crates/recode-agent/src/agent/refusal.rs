@@ -30,6 +30,23 @@ pub enum OnRefusal {
 }
 
 impl Agent {
+    /// Switch the session's active provider and model for subsequent turns, preserving the
+    /// conversation history and updating the active take's model record.
+    pub fn switch_model(
+        &mut self,
+        provider: Arc<dyn Provider>,
+        connection: impl Into<String>,
+        model: impl Into<String>,
+    ) {
+        let connection = connection.into();
+        let model = model.into();
+        self.provider = provider;
+        self.model = model.clone();
+        if let Some(session) = self.session.as_mut() {
+            session.model = ModelRef::new(connection, model);
+        }
+    }
+
     /// What to do when the provider declines a request. `None` ends the turn.
     pub fn set_on_refusal(&mut self, on_refusal: Option<OnRefusal>) {
         self.on_refusal = on_refusal;

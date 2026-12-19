@@ -39,13 +39,22 @@ const EFFORTS: [Effort; 5] = [
     Effort::Max,
 ];
 /// Flags these choices own: any copy in the dashboard's own child arguments is replaced.
-const OWN_FLAGS: [&str; 3] = ["--effort", "--until", "--until-minutes"];
+const OWN_VALUE_FLAGS: [&str; 3] = ["--effort", "--until", "--until-minutes"];
+const OWN_BOOL_FLAGS: [&str; 2] = ["--lock-tests", "--until-sandboxed"];
 
-/// Keep rolling: the check and how long a turn may keep going.
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+/// Keep rolling: the check, how long a turn may keep going, and optional safety locks.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct Until {
     pub(crate) command: String,
     pub(crate) minutes: u32,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) lock_tests: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) sandboxed: bool,
 }
 
 /// The effort and keep-rolling choices for every agent process the chat starts.
@@ -67,13 +76,14 @@ impl RunChoices {
                 continue;
             }
             let text = arg.to_string_lossy();
-            if OWN_FLAGS.contains(&text.as_ref()) {
+            if OWN_VALUE_FLAGS.contains(&text.as_ref()) {
                 skip_value = true;
                 continue;
             }
-            if OWN_FLAGS
-                .iter()
-                .any(|flag| text.starts_with(&format!("{flag}=")))
+            if OWN_BOOL_FLAGS.contains(&text.as_ref())
+                || OWN_VALUE_FLAGS
+                    .iter()
+                    .any(|flag| text.starts_with(&format!("{flag}=")))
             {
                 continue;
             }
@@ -85,6 +95,12 @@ impl RunChoices {
         if let Some(until) = &self.until {
             kept.push(format!("--until={}", until.command).into());
             kept.push(format!("--until-minutes={}", until.minutes).into());
+            if until.lock_tests {
+                kept.push("--lock-tests".into());
+            }
+            if until.sandboxed {
+                kept.push("--until-sandboxed".into());
+            }
         }
         *args = kept;
     }
@@ -175,9 +191,19 @@ fn parse_until(value: Value) -> Result<Until, &'static str> {
             .filter(|m| (1..=MAX_MINUTES).contains(m))
             .ok_or("Minutes must be a whole number from 1 to 1440.")?,
     };
+    let lock_tests = value
+        .get("lock_tests")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let sandboxed = value
+        .get("sandboxed")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     Ok(Until {
         command: command.to_string(),
         minutes,
+        lock_tests,
+        sandboxed,
     })
 }
 
@@ -317,12 +343,21 @@ mod tests {
 
     #[test]
     fn a_chosen_effort_and_check_reach_the_agent_arguments() {
-        let mut built = args(&["--live-input", "--effort", "low", "--until=old"]);
+        let mut built = args(&[
+            "--live-input",
+            "--effort",
+            "low",
+            "--until=old",
+            "--lock-tests",
+            "--until-sandboxed",
+        ]);
         RunChoices {
             effort: Some(Effort::High),
             until: Some(Until {
                 command: "-x cargo test".into(),
                 minutes: 30,
+                lock_tests: true,
+                sandboxed: true,
             }),
         }
         .add_to(&mut built);
@@ -332,7 +367,9 @@ mod tests {
                 "--live-input",
                 "--effort=high",
                 "--until=-x cargo test",
-                "--until-minutes=30"
+                "--until-minutes=30",
+                "--lock-tests",
+                "--until-sandboxed",
             ])
         );
         RunChoices::default().add_to(&mut built);

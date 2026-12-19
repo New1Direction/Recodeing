@@ -11,6 +11,7 @@ const ALLOWED_ACTIONS = new Set([
   "recode.openTerminal",
   "recode.askAboutSelection",
   "recode.openDemo",
+  "recode.updateCli",
 ]);
 
 function escapeHtml(value) {
@@ -127,6 +128,10 @@ function buildStudioHtml(nonce, state) {
     <button class="btn" data-cmd="recode.openTerminal">
       <span>Open Agent Terminal</span>
       <span class="hint">Interactive TUI with required OS booth sandbox</span>
+    </button>
+    <button class="btn" data-cmd="recode.updateCli">
+      <span>⬆ 1-Click Update Recodeing</span>
+      <span class="hint">Download &amp; SHA-256 verify latest CLI + Mac App release</span>
     </button>
   </div>
 

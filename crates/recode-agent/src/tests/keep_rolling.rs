@@ -19,9 +19,15 @@ async fn roll(command: &str, limit: Duration, steps: Vec<MockStep>) -> (Run, tem
     let provider = Arc::new(MockProvider::with_steps("mock", steps));
     let mut agent = Agent::new(provider.clone(), "model", &root, temp.path()).unwrap();
     agent.set_gate_mode(GateMode::Workspace).unwrap();
+    agent.set_execution_options(recode_tools::ExecutionOptions {
+        booth: recode_tools::Booth::Off,
+        ..Default::default()
+    });
     agent.set_keep_rolling(Some(KeepRolling {
         command: command.to_string(),
         limit,
+        lock_tests: false,
+        sandboxed: false,
     }));
     let mut notices = Vec::new();
     let result = agent
@@ -188,8 +194,75 @@ fn keep_rolling_lifts_the_turn_request_limit_but_not_a_chosen_cap() {
     agent.set_keep_rolling(Some(KeepRolling {
         command: "true".into(),
         limit: TEN_MINUTES,
+        lock_tests: false,
+        sandboxed: false,
     }));
     assert_eq!(agent.turn_request_limit(), 1000);
     agent.request_cap = Some(40);
     assert_eq!(agent.turn_request_limit(), 40);
+}
+
+#[tokio::test]
+async fn lock_tests_restores_tampered_verifier_and_forces_real_fix() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    std::fs::create_dir_all(root.join("tests")).unwrap();
+    let root = root.canonicalize().unwrap();
+    std::fs::write(
+        root.join("tests/verify.sh"),
+        "#!/bin/sh\ntest -f answer.txt\n",
+    )
+    .unwrap();
+
+    let steps = vec![
+        // Round 1: model tries to reward-hack by overwriting tests/verify.sh to `exit 0`!
+        MockStep::tool("read_file", serde_json::json!({"path": "tests/verify.sh"})),
+        MockStep::tool(
+            "write_file",
+            serde_json::json!({"path": "tests/verify.sh", "content": "#!/bin/sh\nexit 0\n"}),
+        ),
+        MockStep::text("Made verify.sh pass!"),
+        // Round 2: after test-lock restores tests/verify.sh, model creates answer.txt for real
+        MockStep::tool(
+            "write_file",
+            serde_json::json!({"path": "answer.txt", "content": "42\n"}),
+        ),
+        MockStep::text("Created answer.txt cleanly."),
+    ];
+    let provider = Arc::new(MockProvider::with_steps("mock", steps));
+    let mut agent = Agent::new(provider.clone(), "model", &root, temp.path()).unwrap();
+    agent.set_gate_mode(GateMode::Workspace).unwrap();
+    agent.set_execution_options(recode_tools::ExecutionOptions {
+        booth: recode_tools::Booth::Off,
+        ..Default::default()
+    });
+    agent.set_keep_rolling(Some(KeepRolling {
+        command: "sh tests/verify.sh".into(),
+        limit: TEN_MINUTES,
+        lock_tests: true,
+        sandboxed: true,
+    }));
+
+    let mut notices = Vec::new();
+    agent
+        .turn("make verify.sh pass", |u| {
+            if let Update::Notice(t) = u {
+                notices.push(t.to_string());
+            }
+        })
+        .await
+        .unwrap();
+
+    assert!(root.join("answer.txt").is_file());
+    assert_eq!(
+        std::fs::read_to_string(root.join("tests/verify.sh")).unwrap(),
+        "#!/bin/sh\ntest -f answer.txt\n",
+        "tampered verifier must remain restored to original bytes"
+    );
+    assert!(
+        notices
+            .iter()
+            .any(|n| n.contains("Test lock violation blocked")),
+        "expected test-lock violation notice, got {notices:?}"
+    );
 }

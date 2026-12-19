@@ -427,6 +427,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         appMenu.addItem(
             withTitle: "About Recodeing",
             action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(
+            withTitle: "Check for Updates…",
+            action: #selector(checkForUpdatesFromMenu(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(
             withTitle: "Stop Serving Pressings", action: #selector(stopServingPressings(_:)),
@@ -582,7 +585,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     }
 
     /// The `recode` program inside this app.
-    private func bundledRecode() -> URL? {
+    func bundledRecode() -> URL? {
         guard let binary = Bundle.main.executableURL?.deletingLastPathComponent()
             .appendingPathComponent("recode"),
             FileManager.default.isExecutableFile(atPath: binary.path)
@@ -592,7 +595,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
 
     /// The environment `recode` runs with: this app's, with the usual tool folders on PATH and
     /// launch.conf's changes applied.
-    private func recodeEnvironment(_ launch: Launch) -> [String: String] {
+    func recodeEnvironment(_ launch: Launch) -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         let home = recodeHomeDirectory().path
         let extraPaths = RecodeingWalkAwayBridge.expandedSearchPath(home: home)
@@ -607,38 +610,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         return env
     }
 
-    /// `recode press stop`. Pressings keeps serving pages after Recodeing quits, so this is how
-    /// to stop it from the app. Opening Recodeing again starts it again.
-    @objc private func stopServingPressings(_ sender: Any?) {
-        guard let binary = bundledRecode() else {
-            tell("Pressings did not stop", "The recode program is missing from this app.")
-            return
-        }
-        let process = Process()
-        process.executableURL = binary
-        process.arguments = ["press", "stop"]
-        process.environment = recodeEnvironment(Launch.read())
-        process.standardInput = FileHandle.nullDevice
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = output
-        process.terminationHandler = { [weak self] finished in
-            let data = output.fileHandleForReading.readDataToEndOfFile()
-            let text = String(decoding: data, as: UTF8.self)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let stopped = finished.terminationStatus == 0
-            DispatchQueue.main.async {
-                self?.tell(stopped ? "Pressings" : "Pressings did not stop", text)
-            }
-        }
-        do {
-            try process.run()
-        } catch {
-            tell("Pressings did not stop", error.localizedDescription)
-        }
-    }
-
-    private func tell(_ title: String, _ detail: String) {
+    func tell(_ title: String, _ detail: String) {
         let stamp = ISO8601DateFormatter().string(from: Date())
         writeLog("\(stamp) \(title): \(detail)\n")
         let alert = NSAlert()
@@ -813,6 +785,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
                 let model = payload["model"] as? String
             else { return }
             Launch.writeModel(provider: provider, model: model)
+        case "relaunchApp":
+            relaunchUpdatedApp(requestedPath: payload["appPath"] as? String)
         default:
             RecodeingWalkAwayBridge.handleAction(action, payload: payload, window: window)
         }

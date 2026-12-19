@@ -33,6 +33,7 @@ use std::sync::{Arc, Mutex};
 mod acp;
 mod bench_cli;
 mod booth_git;
+mod ci_cli;
 mod cloud;
 mod compact_batch;
 mod compact_draft;
@@ -51,6 +52,7 @@ mod line;
 mod live_input;
 mod mcp;
 mod mcp_serve;
+mod model_switch;
 mod monitor;
 mod needle;
 mod on_refusal;
@@ -190,6 +192,9 @@ struct Args {
     /// Require a passing targeted verification check after file edits before ending a turn.
     #[arg(long)]
     verify_before_done: bool,
+    /// Snapshot SHA-256 digests of existing test/verifier files before a turn; restore tampered tests and block newly added skip markers.
+    #[arg(long)]
+    lock_tests: bool,
     /// Keep rolling: after each reply, run this check in the project folder with `sh -c`. While it
     /// fails, the end of its output goes back to the model and the turn goes on. See docs/REFERENCE.md.
     #[arg(long, value_name = "COMMAND", value_parser = |s: &str| (!s.trim().is_empty()).then(|| s.to_string()).ok_or("the check command is empty"), conflicts_with_all = ["swarm", "eval", "worktree_task", "worker_batch", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
@@ -197,6 +202,9 @@ struct Args {
     /// How long a keep-rolling turn may go on, in minutes. Default 120.
     #[arg(long, value_name = "MINUTES", requires = "until", value_parser = clap::value_parser!(u32).range(1..=1440))]
     until_minutes: Option<u32>,
+    /// Run the `--until` check command inside the OS sandbox booth instead of unsandboxed on the host.
+    #[arg(long, requires = "until")]
+    until_sandboxed: bool,
     /// When the model declines a request, hand it to this model for the rest of the session: a
     /// connection (`deepseek`) or `connection/model`. Overrides `routing.on_refusal`.
     #[arg(long, value_name = "MODEL", value_parser = on_refusal::parse_flag)]
@@ -548,6 +556,8 @@ enum Command {
     Team(team_cli::TeamArgs),
     /// Scaffold or inspect `.github/workflows/recode.yml` (PR Proof Receipts + `@recode` comments).
     Github(github_cli::GithubArgs),
+    /// Inspect GitHub Actions runs (`status`) or self-heal failing branch checks in the OS sandbox (`fix`).
+    Ci(ci_cli::CiArgs),
     /// Build a verified PR Proof Receipt (diff SHA-256, test pass/fail, spend, secret scan, `--pr`).
     Proof(proof_cli::ProofArgs),
     /// Run the reproducible Cost & Token-Efficiency Benchmark (`--offline` or live `--provider`).
@@ -1109,82 +1119,15 @@ async fn run_cli() -> Result<()> {
                     },
                 )?;
                 let loaded_dash_settings = dash_settings.map(|(_, applied)| applied);
-                let mut available_models = Vec::new();
-                if mode == "live" {
-                    let mut push_model = |prov: &str, m: &str| {
-                        if !available_models
-                            .iter()
-                            .any(|item: &recode_server::ModelOption| {
-                                item.provider == prov && item.model == m
-                            })
-                        {
-                            available_models.push(recode_server::ModelOption {
-                                provider: prov.to_string(),
-                                model: m.to_string(),
-                                label: format!("{prov} / {m}"),
-                            });
-                        }
-                    };
-                    if let Some(m) = model.as_deref() {
-                        push_model(provider_name, m);
-                    }
-                    if resolve_credential("ANTHROPIC_API_KEY").is_some()
-                        || resolve_credential("ANTHROPIC_AUTH_TOKEN").is_some()
-                    {
-                        push_model("anthropic", "claude-opus-5-5");
-                        push_model("anthropic", "claude-sonnet-5-5");
-                    }
-                    if resolve_credential("OPENAI_API_KEY").is_some() {
-                        push_model("openai", "gpt-6-sol");
-                        push_model("openai", "gpt-5");
-                        push_model("openai", "gpt-5-mini");
-                    }
-                    if resolve_credential("GEMINI_API_KEY").is_some()
-                        || resolve_credential("GOOGLE_API_KEY").is_some()
-                    {
-                        push_model("gemini", "gemini-4-neon");
-                        push_model("gemini", "gemini-4-hydrogen");
-                        push_model("gemini", "gemini-3.5-flash-lite");
-                    }
-                    if resolve_credential("DEEPSEEK_API_KEY").is_some() {
-                        push_model("deepseek", "deepseek-flash");
-                        push_model("deepseek", "deepseek-chat");
-                        push_model("deepseek", "deepseek-reasoner");
-                    }
-                    if resolve_credential("OPENROUTER_API_KEY").is_some() {
-                        push_model("openrouter", "anthropic/claude-sonnet-4");
-                        push_model("openrouter", "deepseek/deepseek-v4.1-flash-1214");
-                    }
-                    if let Some(loaded) = &loaded_dash_settings {
-                        for entry in &loaded.ui.custom_models {
-                            push_model(&entry.provider, &entry.model);
-                        }
-                    }
-                    if let Ok(dirs) = Dirs::from_env() {
-                        if let Ok(state) = recode_llm::claude_agent::StateStore::new(
-                            dirs.claude_agent_state_file(),
-                        )
-                        .load()
-                            && state.enabled
-                        {
-                            for m in &state.models {
-                                if m.value != "default" {
-                                    push_model("claude-agent", &m.value);
-                                }
-                            }
-                        }
-                        if let Ok(state) = recode_llm::gemini_agent::StateStore::new(
-                            dirs.gemini_agent_state_file(),
-                        )
-                        .load()
-                            && state.enabled
-                        {
-                            for m in &state.models {
-                                push_model("gemini-agent", &m.value);
-                            }
-                        }
-                    }
-                }
+                let available_models = if mode == "live" {
+                    model_switch::discover_server_models(
+                        provider_name,
+                        model.as_deref(),
+                        loaded_dash_settings.as_ref(),
+                    )
+                } else {
+                    Vec::new()
+                };
                 let (
                     db_path,
                     initial_theme,
@@ -1314,7 +1257,7 @@ async fn run_cli() -> Result<()> {
                 }
                 // Held until the dashboard stops so the launch page outlives the browser start.
                 let launch_dir = if desktop_window {
-                    Some(open_desktop_window(&dashboard.url())?)
+                    Some(dashboard::open_desktop_window(&dashboard.url())?)
                 } else {
                     None
                 };
@@ -1337,7 +1280,7 @@ async fn run_cli() -> Result<()> {
                 version,
                 check,
                 dismiss,
-            } => run_update(version, check, dismiss),
+            } => update_check::run_update(version, check, dismiss),
             Command::Imorb { action } => imorb::run(action),
             Command::Cloud { action } => cloud::run(action).await,
             Command::Top(a) => monitor::run_top(a.project, a.interval_ms, a.once),
@@ -1346,6 +1289,7 @@ async fn run_cli() -> Result<()> {
             Command::Config { action } => config_sync::run(action),
             Command::Team(a) => team_cli::run(a),
             Command::Github(a) => github_cli::run(a),
+            Command::Ci(a) => ci_cli::run(a),
             Command::Proof(a) => proof_cli::run(a),
             Command::Bench(a) => bench_cli::run(a).await,
             Command::Acp(acp_args) => acp::run(acp_args).await,
@@ -2810,9 +2754,14 @@ async fn run_cli() -> Result<()> {
         agent.set_ultraspeed(true);
     }
     agent.set_effort(args.effort);
+    if args.lock_tests {
+        agent.set_lock_tests(true);
+    }
     agent.set_keep_rolling(args.until.clone().map(|command| recode_agent::KeepRolling {
         command,
         limit: std::time::Duration::from_secs(u64::from(args.until_minutes.unwrap_or(120)) * 60),
+        lock_tests: args.lock_tests,
+        sandboxed: args.until_sandboxed,
     }));
     if args.verify_before_done {
         agent.set_verify_before_done(true);
@@ -3201,6 +3150,15 @@ async fn run_cli() -> Result<()> {
                     recode_core::theme::builtin_themes(),
                 )
             };
+            let tui_available_models = model_switch::discover_tui_models(
+                Some(&tui_provider),
+                Some(&tui_model),
+                Some(settings),
+            );
+            let tui_model_switcher = model_switch::build_tui_hook(
+                settings.clone(),
+                args.mock.as_ref().map(|_| Arc::clone(&main_provider)),
+            );
             recode_tui::run(
                 &mut agent,
                 recode_tui::TuiConfig {
@@ -3217,6 +3175,8 @@ async fn run_cli() -> Result<()> {
                     checklist_path: effective_checklist.clone(),
                     mcp_socket: effective_mcp_socket.clone(),
                     unplugged: args.unplugged,
+                    available_models: tui_available_models,
+                    model_switcher: tui_model_switcher,
                 },
             )
             .await
@@ -3235,6 +3195,8 @@ async fn run_cli() -> Result<()> {
             {
                 eprintln!("[{}]", terminal_safe(&notice));
             }
+            let mut repl_provider = tui_provider.clone();
+            let mut repl_model = tui_model.clone();
             eprintln!("Enter a prompt, /help for commands, or /quit to exit.");
             loop {
                 eprint!("recode> ");
@@ -3253,6 +3215,17 @@ async fn run_cli() -> Result<()> {
                             Ok(riffs) => eprintln!("{}", riff_help(&riffs)),
                             Err(err) => eprintln!("[cannot list riffs: {}]", terminal_safe(&err.to_string())),
                         }
+                        continue;
+                    }
+                    PromptCommand::Model(target) => {
+                        model_switch::handle_repl_model_command(
+                            &target,
+                            &mut agent,
+                            &mut repl_provider,
+                            &mut repl_model,
+                            settings,
+                            args.mock.as_ref().map(|_| &main_provider),
+                        );
                         continue;
                     }
                     PromptCommand::Handoff(goal) => {
@@ -3451,6 +3424,7 @@ enum Paste {
 const PROMPT_HELP: &str = "\
 Commands, each on its own line:
   /help   Show this list. Nothing is sent to the model.
+  /model [provider/model]  List connected models or switch active model for this conversation.
   /paste  Enter several lines as one prompt; finish with /end, or discard with /cancel.
   /handoff [goal]  Summarize the conversation into a fresh thread.
   /mcp [off|on <server>]  List MCP servers, or turn one off or on for this conversation.
@@ -3484,6 +3458,7 @@ enum PromptCommand {
     Quit,
     Help,
     Paste,
+    Model(String),
     Handoff(Option<String>),
     /// `/mcp` and what followed it.
     Mcp(String),
@@ -3495,6 +3470,15 @@ enum PromptCommand {
 /// Classify a trimmed interactive line. Only a slash followed by ASCII letters is a command, so
 /// paths such as `/src/main.rs` and ordinary sentences remain prompts.
 fn prompt_command(line: &str) -> PromptCommand {
+    if line == "/model" || line == "/models" {
+        return PromptCommand::Model(String::new());
+    }
+    if let Some(rest) = line
+        .strip_prefix("/models ")
+        .or_else(|| line.strip_prefix("/model "))
+    {
+        return PromptCommand::Model(rest.trim().to_owned());
+    }
     if line == "/handoff" {
         return PromptCommand::Handoff(None);
     }
@@ -4053,118 +4037,6 @@ async fn run_setup(check: bool, auto: bool) -> Result<()> {
         format_setup_report(dirs.as_ref(), ollama.as_deref(), lmstudio.as_deref())
     );
 
-    Ok(())
-}
-
-const INSTALLER_URL: &str =
-    "https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh";
-
-fn validate_release_tag(tag: &str) -> Result<&str> {
-    let trimmed = tag.trim();
-    if trimmed.is_empty() || trimmed.len() > 64 {
-        bail!("release version tag must be 1-64 characters");
-    }
-    let valid_start =
-        trimmed.starts_with('v') || trimmed.bytes().next().is_some_and(|b| b.is_ascii_digit());
-    let valid_chars = trimmed
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
-    if !valid_start || !valid_chars {
-        bail!(
-            "release version tag must start with `v` or a digit and contain only letters, digits, `.`, `-`, or `_`"
-        );
-    }
-    Ok(trimmed)
-}
-
-fn run_update(version: Option<String>, check: bool, dismiss: bool) -> Result<()> {
-    let current = env!("CARGO_PKG_VERSION");
-    if dismiss {
-        let dirs = Dirs::from_env().context("cannot resolve Recodeing directories")?;
-        match update_check::dismiss_latest(&dirs, current)? {
-            Some(tag) => println!("Dismissed update notifications for {tag}."),
-            None => println!("No newer release found to dismiss (installed: v{current})."),
-        }
-        return Ok(());
-    }
-
-    let exe = std::env::current_exe().ok();
-    let method = update_check::detect_install_method(exe.as_deref());
-    print_local_install_summary(current, exe.as_deref());
-    let validated = match version.as_deref() {
-        Some(tag) => Some(validate_release_tag(tag)?.to_string()),
-        None => None,
-    };
-    let target = validated.as_deref().unwrap_or("latest");
-    if check {
-        println!("Target release: {target}");
-        if version.is_none() {
-            match update_check::fetch_latest_release_tag(5) {
-                Ok(latest) => {
-                    if let Ok(dirs) = Dirs::from_env() {
-                        update_check::record_latest(&dirs, &latest);
-                    }
-                    if update_check::is_newer(&latest, current) {
-                        println!(
-                            "{}",
-                            update_check::format_update_notice(current, &latest, method)
-                        );
-                    } else {
-                        println!("Up to date (v{current}).");
-                    }
-                }
-                Err(err) => {
-                    println!("Could not check latest GitHub release: {err}");
-                }
-            }
-        }
-        println!("Installer: {INSTALLER_URL}");
-        println!(
-            "Update command: `{}`.",
-            update_check::upgrade_command(method)
-        );
-        return Ok(());
-    }
-
-    if version.is_none() && method == update_check::InstallMethod::Homebrew {
-        if let Some(path) = &exe {
-            println!(
-                "Recodeing appears to be installed via Homebrew ({}).",
-                path.display()
-            );
-        } else {
-            println!("Recodeing appears to be installed via Homebrew.");
-        }
-        println!(
-            "Run `brew upgrade recode` to update without shadowing your Homebrew install (or pass `--version <tag>` to install into ~/.local/bin)."
-        );
-        return Ok(());
-    }
-
-    let temp = recode_tools::private_tempdir("recode-update-", None)
-        .context("cannot create temporary directory for update")?;
-    let script = temp.path().join("install.sh");
-    let dl_status = std::process::Command::new("curl")
-        .args(["-fsSL", "--proto", "=https", "--tlsv1.2", "-o"])
-        .arg(&script)
-        .arg(INSTALLER_URL)
-        .status()
-        .context("cannot run `curl` to download the Recodeing installer")?;
-    if !dl_status.success() {
-        bail!("could not download {INSTALLER_URL} (exit status {dl_status})");
-    }
-
-    let mut run_cmd = std::process::Command::new("sh");
-    run_cmd.arg(&script);
-    if let Some(tag) = &validated {
-        run_cmd.env("RECODE_VERSION", tag);
-    }
-    let install_status = run_cmd
-        .status()
-        .context("cannot run the Recodeing installer script")?;
-    if !install_status.success() {
-        bail!("Recodeing installer failed (exit status {install_status})");
-    }
     Ok(())
 }
 
@@ -5097,117 +4969,6 @@ fn print_role_worker_status(role: &str, report: &swarm::RoleReport) {
             "  [{} additional statuses omitted]",
             report.worker_statuses_omitted
         );
-    }
-}
-
-/// Write a page, readable only by this user, that sends the browser on to the private link.
-///
-/// Process arguments are visible to other local users and processes, so the link's secret is
-/// never passed to a browser on its command line. The browser is given this file instead.
-fn write_launch_page(dir: &Path, url: &str) -> Result<PathBuf> {
-    // The link is `http://127.0.0.1:PORT/#HEX`; anything else is refused rather than escaped.
-    let is_plain = url
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'/' | b'.' | b'#'));
-    if !is_plain {
-        bail!("dashboard link contains unexpected characters");
-    }
-    let page = dir.join("open.html");
-    let html = format!(
-        "<!doctype html>\n<meta charset=\"utf-8\">\n<title>Recodeing</title>\n\
-         <meta http-equiv=\"refresh\" content=\"0;url={url}\">\n\
-         <p><a href=\"{url}\">Open Recodeing</a></p>\n"
-    );
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options
-        .open(&page)
-        .context("cannot create the dashboard launch page")?;
-    std::io::Write::write_all(&mut file, html.as_bytes())
-        .context("cannot write the dashboard launch page")?;
-    Ok(page)
-}
-
-/// Open the dashboard in an app-style browser window, or the default browser as a fallback.
-/// The returned directory holds the launch page and must be kept until the dashboard stops.
-fn open_desktop_window(url: &str) -> Result<tempfile::TempDir> {
-    let launch_dir = recode_tools::private_tempdir("recode-open-", None)
-        .context("cannot create a private directory for the dashboard launch page")?;
-    let page = write_launch_page(launch_dir.path(), url)?;
-    let page_url = url::Url::from_file_path(&page)
-        .map_err(|()| anyhow::anyhow!("cannot form a file URL for the dashboard launch page"))?;
-    let app_flag = format!("--app={page_url}");
-    let app_candidates: &[&str] = if cfg!(target_os = "macos") {
-        &[
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-            "/Applications/Arc.app/Contents/MacOS/Arc",
-        ]
-    } else if cfg!(target_os = "linux") {
-        &[
-            "google-chrome",
-            "chromium",
-            "chromium-browser",
-            "microsoft-edge",
-        ]
-    } else {
-        &[]
-    };
-    for bin in app_candidates {
-        if let Ok(child) = std::process::Command::new(bin)
-            .arg(&app_flag)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-        {
-            drop(child);
-            return Ok(launch_dir);
-        }
-    }
-    let opener = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    // Best effort: the link is also printed above for the person to open by hand.
-    let _ = std::process::Command::new(opener)
-        .arg(&page)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
-    Ok(launch_dir)
-}
-
-#[cfg(test)]
-mod launch_page_tests {
-    use super::write_launch_page;
-
-    #[test]
-    fn launch_page_carries_the_link_and_is_private_to_the_owner() {
-        let dir = tempfile::tempdir().unwrap();
-        let url = "http://127.0.0.1:4321/#0123abcd";
-        let page = write_launch_page(dir.path(), url).unwrap();
-        let html = std::fs::read_to_string(&page).unwrap();
-        assert!(html.contains("content=\"0;url=http://127.0.0.1:4321/#0123abcd\""));
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&page).unwrap().permissions().mode();
-            assert_eq!(mode & 0o777, 0o600);
-        }
-    }
-
-    #[test]
-    fn launch_page_refuses_a_link_that_could_break_out_of_the_markup() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(write_launch_page(dir.path(), "http://127.0.0.1:1/#\"><script>").is_err());
     }
 }
 

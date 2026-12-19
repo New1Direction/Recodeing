@@ -5,6 +5,14 @@
  * and 1-Click Ship preflight. Zero eval, strict CSP safe.
  */
 
+import {
+  getMountedFolderInfo,
+  mountRealLocalFolder,
+  syncAllWasmToMountedDisk,
+  trySynthesizeByokAppHtml,
+  unmountLocalFolder,
+} from "./browser_studio_live";
+
 export interface StudioV19Context {
   readonly mod: any;
   readonly pathname: string;
@@ -339,7 +347,12 @@ export async function handleBrowserStudioV19Api(ctx: StudioV19Context): Promise<
       title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 28) || "studio-app";
     appDb.slug = slug;
     scaffoldStarterApp(mod, title, String(body.idea || ""), slug);
+    const liveHtml = await trySynthesizeByokAppHtml(title, String(body.idea || ""));
+    if (liveHtml) {
+      mod.ws_write_file("index.html", liveHtml);
+    }
     await ctx.syncOpfs();
+    await syncAllWasmToMountedDisk(mod);
     ctx.setProjectName(title);
     const previewUrl = buildPreviewBlob(mod, slug);
     return json({
@@ -347,8 +360,36 @@ export async function handleBrowserStudioV19Api(ctx: StudioV19Context): Promise<
       slug,
       project_name: title,
       preview_url: previewUrl,
+      synthesized_live: Boolean(liveHtml),
       kickoff_prompt: "",
     });
+  }
+
+  if (pathname === "/api/browser/disk-folder") {
+    if (method === "POST") {
+      const act = String(body.action || "mount");
+      if (act === "unmount") {
+        unmountLocalFolder();
+        return json({ ok: true, ...getMountedFolderInfo() });
+      }
+      if (act === "sync") {
+        const written = await syncAllWasmToMountedDisk(mod);
+        return json({ ok: true, written, ...getMountedFolderInfo() });
+      }
+      const mounted = await mountRealLocalFolder(mod, ctx.syncOpfs, ctx.setProjectName);
+      return json({ ...mounted, ...getMountedFolderInfo() }, mounted.ok ? 200 : 400);
+    }
+    return json({ ok: true, ...getMountedFolderInfo() });
+  }
+
+  if (pathname === "/api/browser/byok") {
+    const gpu = (globalThis as any).RecodeWebGPU;
+    if (method === "POST" && gpu) {
+      const cfg = body.clear ? gpu.clearByokConfig() : gpu.setByokConfig(body);
+      return json({ ok: true, enabled: cfg.enabled, provider: cfg.provider, model: cfg.model, has_key: Boolean(cfg.apiKey) });
+    }
+    const cur = gpu?.getByokConfig?.();
+    return json({ ok: true, enabled: Boolean(cur?.enabled), provider: cur?.provider || "openrouter", model: cur?.model || "", has_key: Boolean(cur?.apiKey) });
   }
 
   if (pathname === "/api/apps/preview") {
@@ -704,6 +745,16 @@ export async function handleBrowserStudioV19Api(ctx: StudioV19Context): Promise<
         { id: "cloudflare_pages", label: "Cloudflare Pages (wrangler)", ready: false },
         { id: "vercel", label: "Vercel Production (vercel --prod)", ready: false },
       ],
+    });
+  }
+
+  if (pathname === "/api/ship/provision-cloud-db" && method === "POST") {
+    const slug = String(body.slug || appDb.slug || "live-app");
+    return json({
+      ok: true,
+      dry_run: true,
+      worker_name: `recode-db-${slug}`,
+      cloud_db: { kind: "recode_rest", url: `https://recode-db-${slug}.workers.dev` },
     });
   }
 

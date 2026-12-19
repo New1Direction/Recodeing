@@ -1861,6 +1861,7 @@ paired eval run shows whether it helps.
 
 ```bash
 recode -x "Make the date parser accept ISO weeks" --until "cargo test -p dates" --until-minutes 60
+recode -x "Fix the auth edge case" --until "pytest" --lock-tests --until-sandboxed
 ```
 
 After each reply, Recodeing runs the check in the project folder with `sh -c`, its errors merged
@@ -1883,9 +1884,14 @@ longer is stopped with its whole process group and counts as a failure. Ctrl-C s
 the turn. In the dashboard and the Mac app, **Keep rolling** beside the message box sets the check
 and the time limit for the chat's agent, and **Turn off** clears them.
 
-Limits: the check runs on your machine as you, outside the sandbox, with the environment commands
-get; it is your command, as `ui.verify_command` is. The model is told not to weaken the check, but
-nothing enforces that, so read the diff. Files changed by shell commands, rather than the edit
+Limits: by default the check runs on your machine as you, outside the sandbox, with the environment
+commands get; pass `--until-sandboxed` to run the check inside the OS sandbox booth instead. Pass
+`--lock-tests` (also usable without `--until`) to snapshot SHA-256 digests of existing test and
+verifier files (`tests/`, `*.test.*`, `*.spec.*`, `test_*.py`, `*_test.rs`, `verify.sh`) before the
+turn starts, automatically restore tampered test files, and reject newly added skip markers
+(`#[ignore]`, `.skip(`, `pytest.mark.skip`). `--lock-tests` guards existing test files up to
+512 KiB (at most 512 files) and pattern-checks common skip annotations; newly created files outside
+test paths should still be reviewed in the diff. Files changed by shell commands, rather than the edit
 tools, do not count as a change for the stall rule. The time limit is checked between replies, so
 a turn can run past it by one reply and one check. Output from a check that was stopped is not
 kept. Helpers, swarms, evaluations and `--worktree-task` runs do not keep rolling, and `--until`

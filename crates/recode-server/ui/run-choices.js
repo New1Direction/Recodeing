@@ -42,7 +42,7 @@ function renderKeepRollingUi() {
     pill.dataset.on = keepRolling ? "true" : "false";
     pill.textContent = keepRolling ? "Rolling" : "Keep rolling";
     pill.title = keepRolling
-      ? `Keep rolling until \`${keepRolling.command}\` passes, up to ${keepRolling.minutes} min. Click to change.`
+      ? `Keep rolling until \`${keepRolling.command}\` passes, up to ${keepRolling.minutes} min${keepRolling.lock_tests ? " · tests locked" : ""}${keepRolling.sandboxed ? " · sandboxed" : ""}. Click to change.`
       : "Keep rolling: keep working until a check command passes.";
   }
   const off = document.getElementById("keep-rolling-off");
@@ -146,19 +146,28 @@ function initRunChoices() {
     if (runChoicesBusy() || !toggleRunChoiceMenu("keep-rolling-pop", "keep-rolling-btn")) return;
     const command = document.getElementById("keep-rolling-cmd");
     const minutes = document.getElementById("keep-rolling-min");
+    const lockBox = document.getElementById("keep-rolling-lock-tests");
+    const sandBox = document.getElementById("keep-rolling-sandboxed");
     if (command) command.value = keepRolling?.command || command.value;
     if (minutes) minutes.value = String(keepRolling?.minutes || minutes.value || KEEP_ROLLING_MINUTES);
+    if (lockBox) lockBox.checked = Boolean(keepRolling?.lock_tests);
+    if (sandBox) sandBox.checked = Boolean(keepRolling?.sandboxed);
     command?.focus();
   });
   document.getElementById("keep-rolling-on")?.addEventListener("click", () => {
     const command = document.getElementById("keep-rolling-cmd")?.value.trim() || "";
     const minutes = Number(document.getElementById("keep-rolling-min")?.value || KEEP_ROLLING_MINUTES);
+    const lockTests = Boolean(document.getElementById("keep-rolling-lock-tests")?.checked);
+    const sandboxed = Boolean(document.getElementById("keep-rolling-sandboxed")?.checked);
     if (!command) {
       entry("warning", "Keep rolling", "no check", "Type the command that passes when the work is done, such as `cargo test`.");
       return;
     }
     closeRunChoiceMenus();
-    if (!runChoicesBusy()) pendingAction = sendKeepRolling({ command, minutes });
+    const payload = { command, minutes };
+    if (lockTests) payload.lock_tests = true;
+    if (sandboxed) payload.sandboxed = true;
+    if (!runChoicesBusy()) pendingAction = sendKeepRolling(payload);
   });
   document.getElementById("keep-rolling-off")?.addEventListener("click", () => {
     closeRunChoiceMenus();

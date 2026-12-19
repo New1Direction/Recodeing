@@ -144,3 +144,28 @@ test("nothing changes while a turn runs, and the page says why", () => {
   assert.deepEqual([switches.length, posts.length], [0, 0]);
   assert.ok(entries.every((e) => e[1] === "Wait for this turn"));
 });
+
+test("keep rolling includes lock_tests and sandboxed when checked", async () => {
+  const { elements, posts, read } = page();
+  elements["keep-rolling-lock-tests"] = element("keep-rolling-lock-tests");
+  elements["keep-rolling-sandboxed"] = element("keep-rolling-sandboxed");
+  elements["keep-rolling-btn"].click();
+  elements["keep-rolling-cmd"].value = "cargo test";
+  elements["keep-rolling-min"].value = "60";
+  elements["keep-rolling-lock-tests"].checked = true;
+  elements["keep-rolling-sandboxed"].checked = true;
+  elements["keep-rolling-on"].click();
+  await read("pendingAction");
+  assert.deepEqual(posts, [
+    {
+      until: {
+        command: "cargo test",
+        minutes: 60,
+        lock_tests: true,
+        sandboxed: true,
+      },
+    },
+  ]);
+  assert.match(elements["keep-rolling-btn"].title, /tests locked/);
+  assert.match(elements["keep-rolling-btn"].title, /sandboxed/);
+});

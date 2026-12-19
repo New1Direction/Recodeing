@@ -1,6 +1,6 @@
 # Recodeing Documentation
 
-**The frontier coding agent you actually own.** Recodeing ([Changelog (`v1.9.0`)](../CHANGELOG.md)) gives you an open-source Rust CLI, native macOS app (`Recodeing.app` + `◉` menu bar orb), Browser Studio, Cloud Orb Fleet, and QR Pocket Remote — powered by any API key, local Ollama/LM Studio model, or the **Claude, ChatGPT, and Gemini plans** you already pay for.
+**The frontier coding agent you actually own.** Recodeing ([Changelog (`v1.10.0`)](../CHANGELOG.md)) gives you an open-source Rust CLI, native macOS app (`Recodeing.app` + `◉` menu bar orb), Browser Studio, Cloud Orb Fleet, and QR Pocket Remote — powered by any API key, local Ollama/LM Studio model, or the **Claude, ChatGPT, and Gemini plans** you already pay for.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh

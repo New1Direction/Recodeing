@@ -7804,16 +7804,10 @@ async function executeSlashCommand(parsed) {
       return;
     }
     case "mode": {
-      // Plain names map onto the stored mode ids, which stay as they were.
       const MODE_WORDS = { quick: "rush", standard: "smart", thorough: "deep" };
       const target = MODE_WORDS[args.toLowerCase()] || args.toLowerCase();
       if (!ORCHESTRATORS[target]) {
-        entry(
-          "warning",
-          "Unknown mode",
-          args || "(missing)",
-          "Use /mode quick, /mode standard, /mode thorough, /mode plan, or /mode auto.",
-        );
+        entry("warning", "Unknown mode", args || "(missing)", "Use /mode quick, /mode standard, /mode thorough, /mode plan, or /mode auto.");
         return;
       }
       await switchOrchestrator(target);
@@ -7821,6 +7815,11 @@ async function executeSlashCommand(parsed) {
       return;
     }
     case "model": {
+      if (args) {
+        const q = args.trim().toLowerCase();
+        const hit = availableModels.find((m) => `${m.provider}/${m.model}`.toLowerCase() === q || m.model.toLowerCase() === q || m.model.toLowerCase().includes(q) || String(m.label || "").toLowerCase().includes(q));
+        if (hit) { await switchModel(hit.provider, hit.model); return; }
+      }
       openModelsModal();
       return;
     }

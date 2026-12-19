@@ -15,12 +15,15 @@ final class RecodeMenuBarController: NSObject {
     private var statusMenu: NSMenu?
     private var summaryItem: NSMenuItem?
     private var toolItem: NSMenuItem?
+    private var updateItem: NSMenuItem?
     private var quickPanel: NSPanel?
     private var quickInput: NSTextField?
 
     private var origin: String?
     private var token: String = ""
     private var pollTimer: Timer?
+    private var pollTicks: Int = 0
+    private var hasPendingUpdate = false
     private var orbStates: [String: String] = [:]
     private var notificationsAuthorized = false
 
@@ -93,6 +96,14 @@ final class RecodeMenuBarController: NSObject {
         showWin.target = self
         menu.addItem(showWin)
 
+        let upd = NSMenuItem(
+            title: "Check for Updates…",
+            action: #selector(triggerUpdateAction(_:)),
+            keyEquivalent: "")
+        upd.target = self
+        menu.addItem(upd)
+        updateItem = upd
+
         let quitItem = NSMenuItem(
             title: "Quit Recodeing",
             action: #selector(quitApp(_:)),
@@ -110,6 +121,7 @@ final class RecodeMenuBarController: NSObject {
     func connect(origin: String, token: String) {
         self.origin = origin
         self.token = token
+        self.pollTicks = 0
         orbStates.removeAll()
         summaryItem?.title = "Recodeing · Connected"
         pollTimer?.invalidate()
@@ -180,6 +192,26 @@ final class RecodeMenuBarController: NSObject {
                 self.toolItem?.title = "Idle — ready for tasks"
             }
         }
+
+        let shouldCheckUpdate = (pollTicks % 15 == 0)
+        pollTicks += 1
+        if shouldCheckUpdate {
+            fetchJSON(path: "/api/update/status") { [weak self] json in
+                guard let self, let json else { return }
+                let avail = (json["update_available"] as? Bool) ?? false
+                let appOutdated = (json["mac_app_outdated"] as? Bool) ?? false
+                let latest = (json["latest_version"] as? String)
+                    ?? (json["current_version"] as? String)
+                    ?? "latest"
+                if avail || appOutdated {
+                    self.hasPendingUpdate = true
+                    self.updateItem?.title = "⬆ 1-Click Update to \(latest)…"
+                } else {
+                    self.hasPendingUpdate = false
+                    self.updateItem?.title = "Check for Updates…"
+                }
+            }
+        }
     }
 
     private func updateBadge(runningOrbs: Int) {
@@ -238,6 +270,16 @@ final class RecodeMenuBarController: NSObject {
 
     @objc private func triggerShip(_ sender: Any?) {
         runPageJS("window.RecodeShip && window.RecodeShip.openModal('app');")
+    }
+
+    @objc private func triggerUpdateAction(_ sender: Any?) {
+        if hasPendingUpdate {
+            runPageJS("window.RecodeStudioHub && window.RecodeStudioHub.applyOneClickUpdate();")
+        } else {
+            runPageJS(
+                "window.RecodeStudioHub && window.RecodeStudioHub.checkForUpdates({ refresh: true, notifyUpToDate: true });"
+            )
+        }
     }
 
     @objc private func openQuickPromptPanel(_ sender: Any?) {

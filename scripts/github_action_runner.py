@@ -20,6 +20,8 @@ from typing import Any
 PROOF_MARKER = "<!-- recode-proof-receipt -->"
 REVIEW_MARKER = "<!-- recode-ai-review -->"
 RESPOND_MARKER = "<!-- recode-agent-response -->"
+AUTOFIX_MARKER = "<!-- recode-autofix-ci -->"
+AUTOFIX_TAG = "[recode-autofix"
 
 
 def write_output(key: str, value: str) -> None:
@@ -64,6 +66,11 @@ def resolve_mode(raw_mode: str, event_name: str, event: dict[str, Any], prompt: 
     mention_task = extract_mention_task(body)
 
     if mode == "auto":
+        if event_name == "workflow_run":
+            wfr = event.get("workflow_run") if isinstance(event.get("workflow_run"), dict) else {}
+            if str(wfr.get("conclusion") or "").lower() == "failure":
+                return ("autofix-ci", None)
+            return ("skipped", None)
         if event_name in ("issue_comment", "pull_request_review_comment"):
             if mention_task:
                 return ("respond", mention_task)
@@ -75,9 +82,11 @@ def resolve_mode(raw_mode: str, event_name: str, event: dict[str, Any], prompt: 
     if mode == "respond":
         task = prompt.strip() or mention_task
         return ("respond" if task else "skipped", task)
-    if mode in ("proof", "review"):
+    if mode in ("proof", "review", "autofix-ci"):
         return (mode, prompt.strip() or None)
-    raise SystemExit(f"recode action: unsupported mode '{raw_mode}' (expected auto, proof, review, or respond)")
+    raise SystemExit(
+        f"recode action: unsupported mode '{raw_mode}' (expected auto, proof, review, respond, or autofix-ci)"
+    )
 
 
 def author_allowed(event: dict[str, Any], allow_csv: str) -> tuple[bool, str]:
@@ -382,6 +391,91 @@ def run_respond(
     return 0
 
 
+def can_autofix_workflow_run(event: dict[str, Any], repo: str) -> tuple[bool, str]:
+    wfr = event.get("workflow_run") if isinstance(event.get("workflow_run"), dict) else {}
+    if not wfr:
+        return (False, "no workflow_run payload in event")
+    if str(wfr.get("conclusion") or "").lower() != "failure":
+        return (False, f"workflow_run conclusion is '{wfr.get('conclusion')}', not failure")
+    head_repo = wfr.get("head_repository") if isinstance(wfr.get("head_repository"), dict) else {}
+    head_full = str(head_repo.get("full_name") or "").strip()
+    if repo and head_full and head_full.lower() != repo.lower():
+        return (False, f"refusing external fork workflow_run ({head_full})")
+    head_branch = str(wfr.get("head_branch") or "").strip()
+    if head_branch in ("", "main", "master"):
+        return (False, f"refusing autofix directly on protected branch '{head_branch}'")
+    head_commit = wfr.get("head_commit") if isinstance(wfr.get("head_commit"), dict) else {}
+    commit_msg = str(head_commit.get("message") or "")
+    author = head_commit.get("author") if isinstance(head_commit.get("author"), dict) else {}
+    author_name = str(author.get("name") or "").lower()
+    if AUTOFIX_TAG in commit_msg or "recode-bot" in author_name:
+        return (False, "1-attempt-per-SHA circuit breaker tripped (previous commit is already recode-autofix)")
+    return (True, "eligible")
+
+
+def run_autofix_ci(
+    env: dict[str, str],
+    work_dir: Path,
+    event: dict[str, Any],
+    comment_on_pr: bool,
+    push_changes: bool,
+) -> int:
+    repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+    eligible, reason = can_autofix_workflow_run(event, repo)
+    if not eligible:
+        msg = f"Skipping `autofix-ci`: {reason}."
+        print(msg)
+        append_summary(f"> {msg}")
+        write_output("resolved_mode", "skipped")
+        return 0
+
+    wfr = event["workflow_run"]
+    run_id = int(wfr.get("id") or 0)
+    head_branch = str(wfr.get("head_branch") or "").strip()
+    head_sha = str(wfr.get("head_sha") or "")[:7]
+    log_proc = subprocess.run(
+        ["gh", "run", "view", str(run_id), "--log-failed"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    raw_log = (log_proc.stdout or log_proc.stderr or "")[-10240:]
+    cmd = build_agent_cmd(
+        f"GitHub Actions run #{run_id} failed on branch `{head_branch}` ({head_sha}). "
+        f"Fix the root cause without weakening locked tests:\n\n```text\n{raw_log}\n```"
+    )
+    cmd.insert(-2, "--lock-tests")
+    proc = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    if proc.returncode != 0:
+        sys.stderr.write(proc.stderr or proc.stdout)
+        return proc.returncode or 1
+
+    status_proc = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True)
+    if not status_proc.stdout.strip():
+        append_summary(f"## `autofix-ci` Run #{run_id}\n\nNo file modifications produced.")
+        return 0
+
+    proof_rc = run_proof(env, work_dir, event, comment_on_pr=False)
+    if proof_rc != 0:
+        return proof_rc
+
+    summary_md = f"## Self-Healed CI Run #{run_id} (`{head_sha}`)\n\n{proc.stdout.strip()}"
+    if push_changes:
+        subprocess.run(["git", "config", "user.name", "recode-bot[bot]"], check=False)
+        subprocess.run(["git", "config", "user.email", "recode-bot[bot]@users.noreply.github.com"], check=False)
+        subprocess.run(["git", "add", "-A"], check=True)
+        title = f"fix(ci): self-heal run #{run_id} [recode-autofix:{head_sha}]"
+        subprocess.run(["git", "commit", "-m", title], check=True)
+        subprocess.run(["git", "push", "origin", f"HEAD:{head_branch}"], check=True)
+        summary_md += f"\n\nPushed verified repair commit `{title}` to `{head_branch}`."
+
+    append_summary(summary_md)
+    prs = wfr.get("pull_requests") if isinstance(wfr.get("pull_requests"), list) else []
+    if comment_on_pr and prs and isinstance(prs[0], dict) and isinstance(prs[0].get("number"), int):
+        upsert_github_comment(int(prs[0]["number"]), AUTOFIX_MARKER, summary_md)
+    return 0
+
+
 def main() -> int:
     event_name = os.environ.get("GITHUB_EVENT_NAME", "workflow_dispatch")
     event = load_event()
@@ -407,6 +501,8 @@ def main() -> int:
     if resolved == "respond":
         assert task is not None
         return run_respond(env, work_dir, event, task, comment_on_pr, push_changes)
+    if resolved == "autofix-ci":
+        return run_autofix_ci(env, work_dir, event, comment_on_pr, push_changes)
     return 0
 
 

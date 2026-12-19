@@ -32,8 +32,11 @@ const CHECK_TIMEOUT_MAX: Duration = Duration::from_secs(30 * 60);
 /// The least time a check gets, even when the turn's time limit has already passed.
 const CHECK_TIMEOUT_MIN: Duration = Duration::from_secs(60);
 
-/// One keep-rolling turn's progress.
+/// One keep-rolling / test-lock turn's progress.
 pub(crate) struct Rolling {
+    config: Option<KeepRolling>,
+    test_lock: Option<crate::test_lock::TestLockSnapshot>,
+    lock_violations: u8,
     started: Instant,
     /// Where the current round's messages start.
     round_start: usize,
@@ -98,29 +101,51 @@ impl Agent {
         Ok(true)
     }
 
-    /// Starts keep rolling for this turn when it is on, and tells the model how the turn ends.
+    /// Starts keep rolling (and/or SHA-256 test locking) for this turn when enabled.
     pub(crate) async fn start_rolling(
         &mut self,
         on_update: &mut impl FnMut(Update<'_>),
     ) -> Result<Option<Rolling>, AgentError> {
-        let Some(config) = self.keep_rolling.clone() else {
-            return Ok(None);
-        };
         if !matches!(self.profile, AgentProfile::Normal) {
             return Ok(None);
         }
-        let shown = clean_text(&config.command)?;
-        let minutes = config.limit.as_secs().div_ceil(60);
-        let text = format!(
-            "[Recodeing keep rolling] This turn goes on until the check `{shown}` exits 0, or {minutes} minute(s) pass. After each of your replies Recodeing runs the check in the project folder and sends you the end of its output. Keep working until it passes. Do not weaken the check or its tests to make it pass. If you need something only the person can do (a password, a login, a permission, a physical step), ask for all of it in one reply whose first line is `{NEEDS_YOU}`, then stop."
-        );
-        let message = Message::user(text).with_kind(recode_core::MessageKind::Harness);
-        self.append_message(&message).await?;
-        self.messages.push(message);
-        on_update(Update::Notice(&format!(
-            "Keep rolling: working until `{shown}` passes, for up to {minutes} min."
-        )));
+        let config = self.keep_rolling.clone();
+        let want_lock = self.lock_tests || config.as_ref().is_some_and(|c| c.lock_tests);
+        if config.is_none() && !want_lock {
+            return Ok(None);
+        }
+        let test_lock = if want_lock {
+            let snap = crate::test_lock::TestLockSnapshot::capture(&self.root);
+            on_update(Update::Notice(&format!(
+                "Test lock active: guarding {} existing test/verifier file(s) with SHA-256 integrity snapshots.",
+                snap.locked_count()
+            )));
+            Some(snap)
+        } else {
+            None
+        };
+        if let Some(cfg) = &config {
+            let shown = clean_text(&cfg.command)?;
+            let minutes = cfg.limit.as_secs().div_ceil(60);
+            let lock_note = if want_lock {
+                " Existing test and verifier files are SHA-256 locked and automatically restored if modified."
+            } else {
+                ""
+            };
+            let text = format!(
+                "[Recodeing keep rolling] This turn goes on until the check `{shown}` exits 0, or {minutes} minute(s) pass. After each of your replies Recodeing runs the check in the project folder and sends you the end of its output. Keep working until it passes. Do not weaken the check or its tests to make it pass.{lock_note} If you need something only the person can do (a password, a login, a permission, a physical step), ask for all of it in one reply whose first line is `{NEEDS_YOU}`, then stop."
+            );
+            let message = Message::user(text).with_kind(recode_core::MessageKind::Harness);
+            self.append_message(&message).await?;
+            self.messages.push(message);
+            on_update(Update::Notice(&format!(
+                "Keep rolling: working until `{shown}` passes, for up to {minutes} min."
+            )));
+        }
         Ok(Some(Rolling {
+            config,
+            test_lock,
+            lock_violations: 0,
             started: Instant::now(),
             round_start: self.messages.len(),
             rounds: 0,
@@ -129,10 +154,7 @@ impl Agent {
         }))
     }
 
-    /// Runs the check after a finished reply. `Ok(true)`: it failed and the turn goes on, with the
-    /// failure added for the model. `Ok(false)`: keep rolling is off for this turn, or the check
-    /// passed. An error says why the turn stopped with the check still failing.
-    /// `requests_left` is false when the reply used the turn's last request.
+    /// Runs test-lock verification and the keep-rolling check after a finished reply.
     pub(crate) async fn keep_rolling(
         &mut self,
         rolling: &mut Option<Rolling>,
@@ -140,7 +162,32 @@ impl Agent {
         on_update: &mut impl FnMut(Update<'_>),
         cancel: &CancellationToken,
     ) -> Result<bool, AgentError> {
-        let (Some(run), Some(config)) = (rolling.as_mut(), self.keep_rolling.clone()) else {
+        let Some(run) = rolling.as_mut() else {
+            return Ok(false);
+        };
+        if let Some(lock) = &run.test_lock
+            && let Some(violation) = lock.verify_and_restore(&self.root)
+        {
+            run.lock_violations = run.lock_violations.saturating_add(1);
+            let detail = clean_text(&violation.summary())?;
+            on_update(Update::Notice(&format!(
+                "Test lock violation blocked: {detail}."
+            )));
+            if !requests_left || run.lock_violations > 2 {
+                return Err(AgentError::Rolling(format!(
+                    "stopped due to repeated test-lock violation ({detail})."
+                )));
+            }
+            let msg = Message::user(format!(
+                "[Recodeing test-lock guard] Protected test integrity check failed ({detail}). Locked test files were restored to their pre-turn SHA-256 bytes. Fix the implementation without modifying locked tests or adding skip annotations."
+            ))
+            .with_kind(recode_core::MessageKind::Harness);
+            self.append_message(&msg).await?;
+            self.messages.push(msg);
+            run.round_start = self.messages.len();
+            return Ok(true);
+        }
+        let Some(config) = run.config.clone() else {
             return Ok(false);
         };
         run.rounds = run.rounds.saturating_add(1);
@@ -157,7 +204,18 @@ impl Agent {
         on_update(Update::Notice(&format!(
             "Keep rolling: running `{shown}` (round {round})."
         )));
-        let check = run_check(&self.root, &config.command, timeout, cancel).await?;
+        let check = if config.sandboxed {
+            run_check_sandboxed(
+                &self.root,
+                &config.command,
+                timeout,
+                &self.execution,
+                cancel,
+            )
+            .await?
+        } else {
+            run_check(&self.root, &config.command, timeout, cancel).await?
+        };
         if check.passed {
             on_update(Update::Notice(&format!(
                 "Keep rolling: `{shown}` passed in round {round}."
@@ -259,6 +317,59 @@ fn fence_for(text: &str) -> String {
         longest = longest.max(run);
     }
     "`".repeat(longest.max(2) + 1)
+}
+
+/// Runs the check inside Recodeing's OS sandbox booth (`Booth::Required` or `Booth::Auto`).
+async fn run_check_sandboxed(
+    root: &Path,
+    command: &str,
+    timeout: Duration,
+    base_exec: &recode_tools::ExecutionOptions,
+    cancel: &CancellationToken,
+) -> Result<CheckRun, AgentError> {
+    let started = Instant::now();
+    let timeout_ms = u64::try_from(timeout.as_millis())
+        .unwrap_or(1_800_000)
+        .min(1_800_000);
+    let call = ToolCall {
+        id: "keep_rolling_check".into(),
+        name: "execute_command".into(),
+        input: serde_json::json!({
+            "command": command,
+            "timeout_ms": timeout_ms,
+        }),
+    };
+    let prepared = recode_tools::prepare(&call, root)
+        .map_err(|e| AgentError::Rolling(format!("cannot prepare sandboxed check: {e}")))?;
+    let mut opts = base_exec.clone();
+    opts.cancel = Some(cancel.clone());
+    let root_buf = root.to_path_buf();
+    let output = tokio::task::spawn_blocking(move || prepared.run_with(&root_buf, &opts))
+        .await
+        .map_err(|e| AgentError::Rolling(format!("sandboxed check worker failed: {e}")))?;
+    if cancel.is_cancelled() {
+        return Err(AgentError::Stop(
+            "the turn was interrupted; review any changes before continuing".into(),
+        ));
+    }
+    let seconds = started.elapsed().as_secs();
+    let exit_code = output
+        .data
+        .get("exit_code")
+        .and_then(|v| v.as_i64())
+        .and_then(|c| i32::try_from(c).ok());
+    let timed_out = output
+        .data
+        .get("timed_out")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    Ok(CheckRun {
+        passed: !output.is_error && exit_code == Some(0),
+        exit_code,
+        timed_out,
+        output: output.text(),
+        seconds,
+    })
 }
 
 /// Runs the check in `root` with `sh -c`, its output and errors in one stream. On timeout or

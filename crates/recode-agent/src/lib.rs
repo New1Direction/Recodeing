@@ -51,6 +51,7 @@ pub mod solver;
 mod stream_filter;
 pub mod swarm;
 mod swarm_tool;
+mod test_lock;
 #[cfg(test)]
 mod tests;
 mod tool_support;
@@ -355,6 +356,10 @@ pub struct KeepRolling {
     pub command: String,
     /// How long the turn may go on, from its start.
     pub limit: std::time::Duration,
+    /// Snapshot SHA-256 digests of existing test/verifier files and restore tampered tests.
+    pub lock_tests: bool,
+    /// Run the check command inside the OS sandbox booth instead of unsandboxed on the host.
+    pub sandboxed: bool,
 }
 
 /// A conversation with one provider and a fixed project root.
@@ -466,6 +471,7 @@ pub struct Agent {
     notes: std::sync::Mutex<String>,
     checkpoints: std::sync::Mutex<checkpoint::CheckpointStore>,
     verify_before_done: bool,
+    lock_tests: bool,
     keep_rolling: Option<KeepRolling>,
     on_refusal: Option<OnRefusal>,
     last_dedicated_tool_failure: std::sync::Mutex<Option<(String, String)>>,

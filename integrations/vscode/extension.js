@@ -518,6 +518,22 @@ async function generateProof() {
   terminal.show();
 }
 
+async function updateCliOneClick() {
+  const configured = settings("demo");
+  if (!configured) return;
+  const folders = vscode.workspace.workspaceFolders || [];
+  const terminal = vscode.window.createTerminal({
+    name: "Recodeing: 1-Click Update",
+    cwd: folders[0]?.uri,
+    shellPath: configured.executable,
+    shellArgs: ["update"],
+  });
+  terminal.show();
+  vscode.window.showInformationMessage(
+    "Downloading & SHA-256 verifying the latest Recodeing release in the terminal.",
+  );
+}
+
 function currentStudioStatus() {
   const config = vscode.workspace.getConfiguration("recode");
   return {
@@ -549,6 +565,9 @@ function activate(context) {
     ),
     vscode.commands.registerCommand("recode.generateProof", () =>
       generateProof(),
+    ),
+    vscode.commands.registerCommand("recode.updateCli", () =>
+      updateCliOneClick(),
     ),
   );
   if (typeof vscode.window.registerWebviewViewProvider === "function") {

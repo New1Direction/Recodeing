@@ -67,6 +67,7 @@ impl Agent {
             notes: std::sync::Mutex::new(String::new()),
             checkpoints: std::sync::Mutex::new(checkpoint::CheckpointStore::default()),
             verify_before_done: false,
+            lock_tests: false,
             keep_rolling: None,
             on_refusal: None,
             last_dedicated_tool_failure: std::sync::Mutex::new(None),
@@ -325,6 +326,12 @@ impl Agent {
     /// may conclude a turn (nudges at most once per turn with exact modified files).
     pub fn set_verify_before_done(&mut self, enabled: bool) {
         self.verify_before_done = enabled;
+    }
+
+    /// Snapshot SHA-256 digests of existing test/verifier files at turn start; automatically
+    /// restore tampered test files and reject newly added skip markers before ending a turn.
+    pub fn set_lock_tests(&mut self, enabled: bool) {
+        self.lock_tests = enabled;
     }
 
     /// Keep each of this agent's own turns going until a check passes. `None` turns it off.

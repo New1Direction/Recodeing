@@ -121,6 +121,7 @@ pub enum PaneFocus {
 pub enum UiAction {
     None,
     SubmitPrompt(String),
+    SwitchModel(String),
     Handoff(Option<String>),
     /// `/mcp` and what followed it.
     Mcp(String),
@@ -136,6 +137,8 @@ pub enum UiAction {
 
 const TUI_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/help", "List commands & keybindings"),
+    ("/model", "Pick or switch active model & provider"),
+    ("/models", "Pick or switch active model & provider"),
     ("/clear", "Clear transcript (or Ctrl-L)"),
     ("/status", "Show session mode, model & tokens"),
     ("/cost", "Show session token usage"),
@@ -170,6 +173,7 @@ pub struct AppState {
     pub should_quit: bool,
     pub theme: ThemePack,
     pub available_themes: Vec<ThemePack>,
+    pub available_models: Vec<crate::TuiModelOption>,
     pub workspace_files: Vec<String>,
     pub checklist: Option<Checklist>,
     pub checklist_selected: usize,
@@ -178,7 +182,8 @@ pub struct AppState {
     /// Every step the agent took, with its output. Off by default: finished steps fold into one
     /// line, and Ctrl-O or `/steps` shows them.
     pub show_steps: bool,
-    active_thinking_idx: Option<usize>,
+    pub(crate) model_picker_open: bool,
+    pub(crate) active_thinking_idx: Option<usize>,
     active_text_idx: Option<usize>,
     active_tools: HashMap<String, usize>,
     pending_submit: Option<String>,
@@ -217,12 +222,14 @@ impl AppState {
             should_quit: false,
             theme,
             available_themes,
+            available_models: Vec::new(),
             workspace_files: Vec::new(),
             checklist: None,
             checklist_selected: 0,
             focus: PaneFocus::Agent,
             show_checklist: false,
             show_steps: false,
+            model_picker_open: false,
             active_thinking_idx: None,
             active_text_idx: None,
             active_tools: HashMap::new(),
@@ -774,6 +781,9 @@ impl AppState {
     }
 
     fn handle_modal_key(&mut self, key: KeyEvent) -> UiAction {
+        if self.model_picker_open {
+            return self.handle_model_picker_modal_key(key);
+        }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C')) {
             self.modal = None;
@@ -870,7 +880,7 @@ impl AppState {
         }
         if trimmed == "/help" {
             let mut help = String::from(
-                "Commands: /help, /clear, /status, /cost, /mode [name], /pair, /brief, /thinking, /diff, /shortcuts, /theme [name], /checklist, /sandbox [start|run|stop], /sb <cmd>, /handoff [goal], /mcp [off|on <server>], /update, /rewind, !<cmd>, /quit | Keys: Enter send, Shift+Tab mode, Up/Down history, Tab complete, Ctrl-L clear, Ctrl-C cancel",
+                "Commands: /help, /model [provider/model], /clear, /status, /cost, /mode [name], /pair, /brief, /thinking, /diff, /shortcuts, /theme [name], /checklist, /sandbox [start|run|stop], /sb <cmd>, /handoff [goal], /mcp [off|on <server>], /update, /rewind, !<cmd>, /quit | Keys: Enter send, Shift+Tab mode, Up/Down history, Tab complete, Ctrl-L clear, Ctrl-C cancel",
             );
             if let Some(riffs) = self.riffs.help_line() {
                 help.push_str(" | ");
@@ -879,44 +889,14 @@ impl AppState {
             self.push_notice(&help, false);
             return UiAction::None;
         }
+        if let Some(act) = self.try_handle_model_or_template_slash(trimmed) {
+            return act;
+        }
         if trimmed == "/mcp" {
             return UiAction::Mcp(String::new());
         }
         if let Some(args) = trimmed.strip_prefix("/mcp ") {
             return UiAction::Mcp(args.trim().to_owned());
-        }
-        if trimmed == "/pair" || trimmed.starts_with("/pair ") {
-            let arg = trimmed.strip_prefix("/pair").unwrap_or("").trim();
-            let note = if arg.is_empty() {
-                format!(
-                    "Active model: {} (mode={}). Launch cross-provider SOTA pairing with `recode --pair opus+neon` (Opus 5.5 + Gemini 4 Neon) or `recode --pair neon+opus`.",
-                    self.status.model, self.status.mode
-                )
-            } else {
-                format!(
-                    "SOTA pairing preset `{}` applies at launch: restart with `recode --pair {}` (or run `/pair` inside the Dashboard).",
-                    sanitize_terminal_text(arg),
-                    sanitize_terminal_text(arg)
-                )
-            };
-            self.push_notice(&note, false);
-            return UiAction::None;
-        }
-        if trimmed == "/brief" || trimmed.starts_with("/brief ") {
-            let focus = trimmed.strip_prefix("/brief").unwrap_or("").trim();
-            let scope_note = if focus.is_empty() {
-                "the current working-tree diff".to_string()
-            } else {
-                focus.to_owned()
-            };
-            let prompt = format!(
-                "Return a concise one-screen PR brief (`pr-brief` contract) for {scope_note}:\n1. `Verdict: READY | CHANGES REQUIRED | INSUFFICIENT EVIDENCE`\n2. `Scope`, `Confidence`, and `Risk` (with concrete reasons)\n3. `Findings:` prioritizing blocking bugs, security risks, or broken contracts with `file:line` references\n4. `Merge recommendation`"
-            );
-            self.entries.push(TranscriptEntry {
-                kind: EntryKind::User,
-                text: redact_and_sanitize(trimmed),
-            });
-            return UiAction::SubmitPrompt(prompt);
         }
         if trimmed == "/update" {
             self.push_notice(
@@ -1207,59 +1187,6 @@ impl AppState {
         if let Some(rest) = trimmed.strip_prefix("/handoff ") {
             let goal = rest.trim();
             return UiAction::Handoff((!goal.is_empty()).then(|| goal.to_owned()));
-        }
-        if trimmed == "/ralph" {
-            self.push_notice(
-                "Usage: /ralph <goal> — drives iterative verification until checks pass.",
-                true,
-            );
-            return UiAction::None;
-        }
-        if let Some(rest) = trimmed.strip_prefix("/ralph ") {
-            let goal = rest.trim();
-            if goal.is_empty() {
-                self.push_notice("Usage: /ralph <goal>", true);
-                return UiAction::None;
-            }
-            let prompt = format!(
-                "Run an autonomous Ralph verification loop for this goal until all relevant builds, lints, and tests pass:\n{goal}\n\nIterate systematically: inspect, implement cleanly, run checks, fix every failure, and summarize verified results."
-            );
-            self.entries.push(TranscriptEntry {
-                kind: EntryKind::User,
-                text: redact_and_sanitize(trimmed),
-            });
-            return UiAction::SubmitPrompt(prompt);
-        }
-        if trimmed == "/critique" || trimmed.starts_with("/critique ") {
-            let focus = trimmed.strip_prefix("/critique").unwrap_or("").trim();
-            let focus_note = if focus.is_empty() {
-                "the current UI and workspace".to_string()
-            } else {
-                focus.to_owned()
-            };
-            let prompt = format!(
-                "Read DESIGN.md if present and critique {focus_note} for visual slop, hierarchy flaws, weak contrast, clutter, or fragile UX. Fix real defects cleanly and verify with checks."
-            );
-            self.entries.push(TranscriptEntry {
-                kind: EntryKind::User,
-                text: redact_and_sanitize(trimmed),
-            });
-            return UiAction::SubmitPrompt(prompt);
-        }
-        if trimmed == "/graph" || trimmed.starts_with("/graph ") {
-            let q = trimmed.strip_prefix("/graph").unwrap_or("").trim();
-            let prompt = if q.is_empty() {
-                "Run the `code_graph` tool on the workspace and summarize key architectural hubs and dependencies concisely.".to_owned()
-            } else {
-                format!(
-                    "Run `code_graph` with query `{q}` and summarize relevant modules and dependencies cleanly."
-                )
-            };
-            self.entries.push(TranscriptEntry {
-                kind: EntryKind::User,
-                text: redact_and_sanitize(trimmed),
-            });
-            return UiAction::SubmitPrompt(prompt);
         }
         if let Some(word) = trimmed.strip_prefix('/')
             && !word.is_empty()
