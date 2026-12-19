@@ -140,6 +140,83 @@
 
     host.append(form);
 
+    if (preflight.is_web_app) {
+      const pubCard = make("div", "rebot-card");
+      pubCard.style.marginTop = "12px";
+      pubCard.append(
+        make("strong", null, "☁️ 1-Click Public Internet Deploy (Portable RecodeDB Included)"),
+        make(
+          "p",
+          "rebot-card-meta",
+          "Bundles a self-contained ./recode-app-sdk.js (with automatic localStorage + BroadcastChannel sync) and deploys to a live public HTTPS URL.",
+        ),
+      );
+      const deployRow = make("div", "orb-form-row");
+      const provSel = make("select", "rebot-input");
+      for (const [id, label] of [
+        ["github_pages", "GitHub Pages (gh CLI · Free)"],
+        ["cloudflare_pages", "Cloudflare Pages (wrangler)"],
+        ["vercel", "Vercel Production (vercel --prod)"],
+      ]) {
+        const o = make("option", null, label);
+        o.value = id;
+        provSel.append(o);
+      }
+      const deployBtn = btn("🌍 Deploy Public HTTPS URL →", "button primary", null);
+      deployRow.append(provSel, deployBtn);
+      const provHint = make("div", "rebot-card-meta", "Checking local deploy CLIs…");
+      const pubOut = make("div", "rc-ship-result");
+      pubOut.hidden = true;
+      pubCard.append(deployRow, provHint, pubOut);
+
+      void api("GET", "/api/ship/providers")
+        .then((d) => {
+          const list = Array.isArray(d.providers) ? d.providers : [];
+          const ready = list.filter((p) => p.ready).map((p) => p.id);
+          provHint.textContent = ready.length > 0
+            ? `Ready locally: ${ready.join(", ")}`
+            : "Sign in with `gh auth login`, `wrangler login`, or `vercel login` to push live.";
+        })
+        .catch(() => { provHint.textContent = ""; });
+
+      deployBtn.addEventListener("click", async () => {
+        deployBtn.disabled = true;
+        pubOut.hidden = true;
+        try {
+          const res = await api("POST", "/api/ship/deploy-public", {
+            provider: provSel.value,
+            slug: slugIn.value.trim(),
+            title: titleIn.value.trim(),
+            include_db_seed: true,
+          });
+          pubOut.replaceChildren();
+          pubOut.hidden = false;
+          pubOut.append(
+            make("strong", null, `✓ Deployed Publicly via ${res.provider} (${res.files_copied} files + portable RecodeDB)`),
+            make("code", "rc-ship-url", res.public_url),
+          );
+          const acts = make("div", "ft-nav-btns");
+          const openA = make("a", "button primary btn-xs", "🌍 Open Public URL ↗");
+          openA.href = res.public_url;
+          openA.target = "_blank";
+          openA.rel = "noopener";
+          const copyB = btn("📋 Copy Public URL", "button secondary btn-xs", async (b) => {
+            await navigator.clipboard?.writeText(res.public_url).catch(() => {});
+            b.textContent = "✓ Copied!";
+          });
+          acts.append(openA, copyB);
+          pubOut.append(acts);
+        } catch (err) {
+          pubOut.replaceChildren(make("span", null, `Public deploy error: ${err.message}`));
+          pubOut.hidden = false;
+        } finally {
+          deployBtn.disabled = false;
+        }
+      });
+
+      host.append(pubCard);
+    }
+
     if (Array.isArray(preflight.published_apps) && preflight.published_apps.length > 0) {
       const listWrap = make("div", "rebot-list");
       for (const app of preflight.published_apps.slice(0, 4)) {

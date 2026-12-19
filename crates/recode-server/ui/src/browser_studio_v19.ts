@@ -696,5 +696,31 @@ export async function handleBrowserStudioV19Api(ctx: StudioV19Context): Promise<
     });
   }
 
+  if (pathname === "/api/ship/providers") {
+    return json({
+      ok: true,
+      providers: [
+        { id: "github_pages", label: "GitHub Pages (Browser Preview)", ready: true },
+        { id: "cloudflare_pages", label: "Cloudflare Pages (wrangler)", ready: false },
+        { id: "vercel", label: "Vercel Production (vercel --prod)", ready: false },
+      ],
+    });
+  }
+
+  if (pathname === "/api/ship/deploy-public" && method === "POST") {
+    const slug = String(body.slug || appDb.slug || "live-app");
+    const liveUrl = buildPreviewBlob(mod, slug);
+    const files = listFiles(mod);
+    return json({
+      ok: true,
+      provider: String(body.provider || "github_pages"),
+      slug,
+      files_copied: files.length + 1,
+      portable_recode_db: true,
+      public_url: liveUrl,
+      logs: "Bundled portable RecodeDB static preview in Browser Studio.",
+    });
+  }
+
   return null;
 }

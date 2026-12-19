@@ -1,14 +1,20 @@
-//! Reproducible cost & token-efficiency benchmark (`recode bench`).
+//! Reproducible cost, token-efficiency & `--unplugged` polyglot benchmark (`recode bench`).
 //!
-//! Runs a self-contained 3-task multi-file coding suite through the real `Agent`, real
-//! `recode-tools`, real `RunBudget`, and real on-disk shell verifiers in two paired arms:
+//! Runs multi-file coding suites (`core`, `polyglot` Python/TypeScript/Rust, or `all`) through
+//! the real `Agent`, real `recode-tools`, real `RunBudget`, and real on-disk shell/compiler
+//! verifiers across up to three paired arms:
 //! - `naive`: legacy pre-optimization harness (per-step effort toggling that busts KV caches,
 //!   unchanged `read_file` re-read deduplication disabled, uncapped raw command output).
-//! - `recode`: current efficiency stack (invariant session effort prefix, insertion-time
+//! - `recode`: default efficiency stack (invariant session effort prefix, insertion-time
 //!   SHA-256 `read_file` deduplication, 12 KiB head+tail command output cap with overflow logs).
-//!
-//! Supports both deterministic zero-API-cost wire-prefix simulation (`--offline`) priced via
-//! `recode_llm::caps::request_cost_micro_usd` and live model execution (`--provider`/`--model`).
+//! - `unplugged`: minimal Bitter-Lesson harness (`agent.set_unplugged(true)` — short runtime
+//!   description, `execute_command` as the single built-in tool, meter line + editable `comp`).
+
+#[path = "bench_cases.rs"]
+mod bench_cases;
+
+pub use bench_cases::BenchSuite;
+use bench_cases::{BenchCase, cases_for_suite};
 
 use crate::budget::{RunBudget, RunLimits};
 use crate::{Agent, AgentError, TurnObservation};
@@ -35,6 +41,7 @@ pub const BENCH_FORMAT: &str = "recode-bench@v1";
 pub enum BenchArm {
     Naive,
     Recode,
+    Unplugged,
 }
 
 impl std::fmt::Display for BenchArm {
@@ -42,13 +49,21 @@ impl std::fmt::Display for BenchArm {
         match self {
             Self::Naive => f.write_str("naive"),
             Self::Recode => f.write_str("recode"),
+            Self::Unplugged => f.write_str("unplugged"),
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BenchOptions {
+    pub suite: BenchSuite,
+    pub include_unplugged: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BenchTaskMetrics {
     pub task: String,
+    pub language: String,
     pub arm: BenchArm,
     pub passed: bool,
     pub requests: u64,
@@ -95,6 +110,7 @@ pub struct BenchDelta {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BenchReport {
     pub format: String,
+    pub suite: BenchSuite,
     pub accounting: String,
     pub provider: String,
     pub model: String,
@@ -102,6 +118,8 @@ pub struct BenchReport {
     pub tasks: Vec<BenchTaskMetrics>,
     pub naive: BenchArmSummary,
     pub recode: BenchArmSummary,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unplugged: Option<BenchArmSummary>,
     pub delta: BenchDelta,
     pub receipt_sha256: String,
 }
@@ -197,207 +215,6 @@ impl Provider for MeteredBenchProvider {
     }
 }
 
-struct BenchCase {
-    id: &'static str,
-    prompt: &'static str,
-    setup: fn(&Path) -> Result<(), std::io::Error>,
-    script: fn() -> Vec<MockStep>,
-}
-
-fn cases() -> Vec<BenchCase> {
-    vec![
-        BenchCase {
-            id: "multi_file_bugfix",
-            prompt: "Fix the billing cap bug in src/ledger.txt and src/router.txt so `sh tests/verify.sh` passes. Inspect docs/schema.txt and src files first, then verify.",
-            setup: setup_multi_file_bugfix,
-            script: script_multi_file_bugfix,
-        },
-        BenchCase {
-            id: "large_module_refactor",
-            prompt: "Update protocol v2 flags in src/codec.txt and src/client.txt per docs/protocol.txt so `sh tests/verify.sh` passes cleanly.",
-            setup: setup_large_module_refactor,
-            script: script_large_module_refactor,
-        },
-        BenchCase {
-            id: "log_storm_regression",
-            prompt: "Diagnose the failing check at the end of `sh tests/verify.sh`, patch src/policy.txt and src/guard.txt, and re-run `sh tests/verify.sh` until it exits 0.",
-            setup: setup_log_storm_regression,
-            script: script_log_storm_regression,
-        },
-    ]
-}
-
-fn padded_doc(title: &str, lines: usize) -> String {
-    let mut s = format!("# {title}\n");
-    for i in 0..lines {
-        s.push_str(&format!(
-            "rule_{i:03}: invariant=strict_budget_bounds_v2 scope=workspace_only check=deterministic_{i:03}\n"
-        ));
-    }
-    s
-}
-
-fn noisy_verify_script(check_expr: &str, noise_lines: usize) -> String {
-    format!(
-        "#!/bin/sh\nset -e\ni=0\nwhile [ \"$i\" -lt {noise_lines} ]; do\n  echo \"[trace $i] checking module shard_$i checksum=ok latency_us=42 status=pass\"\n  i=$((i + 1))\ndone\nif {check_expr}; then\n  echo \"RESULT: ALL CHECKS PASSED\"\n  exit 0\nelse\n  echo \"ERROR: assertion failed for {check_expr}\"\n  exit 1\nfi\n"
-    )
-}
-
-fn setup_multi_file_bugfix(root: &Path) -> Result<(), std::io::Error> {
-    std::fs::create_dir_all(root.join("src"))?;
-    std::fs::create_dir_all(root.join("docs"))?;
-    std::fs::create_dir_all(root.join("tests"))?;
-    std::fs::write(
-        root.join("docs/schema.txt"),
-        padded_doc("Billing Schema", 220),
-    )?;
-    std::fs::write(
-        root.join("src/ledger.txt"),
-        format!(
-            "CAP_MODE=soft_warn\n{}\n",
-            padded_doc("Ledger Internals", 90)
-        ),
-    )?;
-    std::fs::write(
-        root.join("src/router.txt"),
-        format!("FAIL_CLOSED=false\n{}\n", padded_doc("Router Table", 90)),
-    )?;
-    std::fs::write(
-        root.join("tests/verify.sh"),
-        noisy_verify_script(
-            "grep -q 'CAP_MODE=hard_halt' src/ledger.txt && grep -q 'FAIL_CLOSED=true' src/router.txt",
-            360,
-        ),
-    )?;
-    Ok(())
-}
-
-fn script_multi_file_bugfix() -> Vec<MockStep> {
-    vec![
-        MockStep::tool("read_file", json!({"path": "docs/schema.txt"})),
-        MockStep::tool("read_file", json!({"path": "src/ledger.txt"})),
-        MockStep::tool("read_file", json!({"path": "src/router.txt"})),
-        MockStep::tool("execute_command", json!({"command": "sh tests/verify.sh"})),
-        // Realistic cross-reference re-read of unchanged large files before patching
-        MockStep::tool("read_file", json!({"path": "docs/schema.txt"})),
-        MockStep::tool("read_file", json!({"path": "src/ledger.txt"})),
-        MockStep::tool(
-            "patch",
-            json!({
-                "dry_run": false,
-                "edits": [
-                    {"path": "src/ledger.txt", "old_text": "CAP_MODE=soft_warn", "new_text": "CAP_MODE=hard_halt"},
-                    {"path": "src/router.txt", "old_text": "FAIL_CLOSED=false", "new_text": "FAIL_CLOSED=true"}
-                ]
-            }),
-        ),
-        MockStep::tool("execute_command", json!({"command": "sh tests/verify.sh"})),
-        MockStep::text(
-            "Patched ledger and router to enforce hard_halt and fail-closed bounds; verify.sh passed.",
-        ),
-    ]
-}
-
-fn setup_large_module_refactor(root: &Path) -> Result<(), std::io::Error> {
-    std::fs::create_dir_all(root.join("src"))?;
-    std::fs::create_dir_all(root.join("docs"))?;
-    std::fs::create_dir_all(root.join("tests"))?;
-    std::fs::write(
-        root.join("docs/protocol.txt"),
-        padded_doc("Wire Protocol Spec v2", 260),
-    )?;
-    std::fs::write(
-        root.join("src/codec.txt"),
-        format!("WIRE_VERSION=1\n{}\n", padded_doc("Codec Frames", 100)),
-    )?;
-    std::fs::write(
-        root.join("src/client.txt"),
-        format!("HANDSHAKE=legacy\n{}\n", padded_doc("Client State", 100)),
-    )?;
-    std::fs::write(
-        root.join("tests/verify.sh"),
-        noisy_verify_script(
-            "grep -q 'WIRE_VERSION=2' src/codec.txt && grep -q 'HANDSHAKE=v2_strict' src/client.txt",
-            340,
-        ),
-    )?;
-    Ok(())
-}
-
-fn script_large_module_refactor() -> Vec<MockStep> {
-    vec![
-        MockStep::tool("read_file", json!({"path": "docs/protocol.txt"})),
-        MockStep::tool("read_file", json!({"path": "src/codec.txt"})),
-        MockStep::tool("read_file", json!({"path": "src/client.txt"})),
-        MockStep::tool("execute_command", json!({"command": "sh tests/verify.sh"})),
-        MockStep::tool("read_file", json!({"path": "docs/protocol.txt"})),
-        MockStep::tool(
-            "patch",
-            json!({
-                "dry_run": false,
-                "edits": [{"path": "src/codec.txt", "old_text": "WIRE_VERSION=1", "new_text": "WIRE_VERSION=2"}]
-            }),
-        ),
-        MockStep::tool("read_file", json!({"path": "docs/protocol.txt"})),
-        MockStep::tool(
-            "patch",
-            json!({
-                "dry_run": false,
-                "edits": [{"path": "src/client.txt", "old_text": "HANDSHAKE=legacy", "new_text": "HANDSHAKE=v2_strict"}]
-            }),
-        ),
-        MockStep::tool("execute_command", json!({"command": "sh tests/verify.sh"})),
-        MockStep::text("Upgraded codec and client to protocol v2; verify.sh passed."),
-    ]
-}
-
-fn setup_log_storm_regression(root: &Path) -> Result<(), std::io::Error> {
-    std::fs::create_dir_all(root.join("src"))?;
-    std::fs::create_dir_all(root.join("tests"))?;
-    std::fs::write(
-        root.join("src/policy.txt"),
-        format!(
-            "EGRESS_DEFAULT=allow\n{}\n",
-            padded_doc("Policy Matrix", 140)
-        ),
-    )?;
-    std::fs::write(
-        root.join("src/guard.txt"),
-        format!("AUDIT_FLUSH=lazy\n{}\n", padded_doc("Audit Guard", 140)),
-    )?;
-    std::fs::write(
-        root.join("tests/verify.sh"),
-        noisy_verify_script(
-            "grep -q 'EGRESS_DEFAULT=deny' src/policy.txt && grep -q 'AUDIT_FLUSH=sync' src/guard.txt",
-            440,
-        ),
-    )?;
-    Ok(())
-}
-
-fn script_log_storm_regression() -> Vec<MockStep> {
-    vec![
-        MockStep::tool("execute_command", json!({"command": "sh tests/verify.sh"})),
-        MockStep::tool("read_file", json!({"path": "src/policy.txt"})),
-        MockStep::tool("read_file", json!({"path": "src/guard.txt"})),
-        MockStep::tool("read_file", json!({"path": "src/policy.txt"})),
-        MockStep::tool(
-            "patch",
-            json!({
-                "dry_run": false,
-                "edits": [
-                    {"path": "src/policy.txt", "old_text": "EGRESS_DEFAULT=allow", "new_text": "EGRESS_DEFAULT=deny"},
-                    {"path": "src/guard.txt", "old_text": "AUDIT_FLUSH=lazy", "new_text": "AUDIT_FLUSH=sync"}
-                ]
-            }),
-        ),
-        MockStep::tool("execute_command", json!({"command": "sh tests/verify.sh"})),
-        MockStep::text(
-            "Switched egress policy to deny-by-default and sync audit flush; verify.sh passed.",
-        ),
-    ]
-}
-
 fn grade_on_disk(root: &Path) -> bool {
     Command::new("/bin/sh")
         .arg("tests/verify.sh")
@@ -421,6 +238,11 @@ async fn run_one_task(
     std::fs::create_dir_all(&aux).map_err(|e| AgentError::Session(e.to_string()))?;
     (case.setup)(&root).map_err(|e| AgentError::Session(e.to_string()))?;
 
+    let steps_fn = if arm == BenchArm::Unplugged {
+        case.unplugged_script
+    } else {
+        case.script
+    };
     let (provider, offline_telemetry, model_name): (
         Arc<dyn Provider>,
         Option<Arc<Mutex<ArmTelemetry>>>,
@@ -428,7 +250,7 @@ async fn run_one_task(
     ) = match live {
         Some(target) => (target.provider.clone(), None, target.model.clone()),
         None => {
-            let (p, tel) = MeteredBenchProvider::new((case.script)(), price_model);
+            let (p, tel) = MeteredBenchProvider::new(steps_fn(), price_model);
             (Arc::new(p), Some(tel), price_model.to_owned())
         }
     };
@@ -451,6 +273,13 @@ async fn run_one_task(
         BenchArm::Recode => {
             agent.set_allow_followup_effort_shift(false);
             agent.set_dedup_unchanged_reads(true);
+            exec_opts.output_head_bytes = Some(4 * 1024);
+            exec_opts.output_tail_bytes = Some(8 * 1024);
+            exec_opts.overflow_log_dir = Some(log_dir);
+        }
+        BenchArm::Unplugged => {
+            agent.set_unplugged(true);
+            agent.set_allow_followup_effort_shift(false);
             exec_opts.output_head_bytes = Some(4 * 1024);
             exec_opts.output_tail_bytes = Some(8 * 1024);
             exec_opts.overflow_log_dir = Some(log_dir);
@@ -518,6 +347,7 @@ async fn run_one_task(
 
     Ok(BenchTaskMetrics {
         task: case.id.to_owned(),
+        language: case.language.to_owned(),
         arm,
         passed,
         requests: u64::from(usage.completed_requests),
@@ -581,19 +411,36 @@ fn pct_saved(before: u64, after: u64) -> f64 {
     ((delta / before as f64) * 1000.0).round() / 10.0
 }
 
-/// Run the full paired cost & token-efficiency benchmark (offline prefix simulation or live model).
+/// Run the default `core` paired cost & token-efficiency benchmark.
 pub async fn run_benchmark(
     price_model: &str,
     live: Option<&LiveBenchTarget>,
 ) -> Result<BenchReport, AgentError> {
-    let suite = cases();
-    let mut tasks = Vec::with_capacity(suite.len() * 2);
+    run_benchmark_with_options(price_model, live, BenchOptions::default()).await
+}
+
+/// Run the cost & token-efficiency benchmark with explicit suite (`core`, `polyglot`, `all`)
+/// and optional `--unplugged` third arm.
+pub async fn run_benchmark_with_options(
+    price_model: &str,
+    live: Option<&LiveBenchTarget>,
+    options: BenchOptions,
+) -> Result<BenchReport, AgentError> {
+    let suite = cases_for_suite(options.suite);
+    let arms_per_case = if options.include_unplugged { 3 } else { 2 };
+    let mut tasks = Vec::with_capacity(suite.len() * arms_per_case);
     for case in &suite {
         tasks.push(run_one_task(case, BenchArm::Naive, price_model, live).await?);
         tasks.push(run_one_task(case, BenchArm::Recode, price_model, live).await?);
+        if options.include_unplugged {
+            tasks.push(run_one_task(case, BenchArm::Unplugged, price_model, live).await?);
+        }
     }
     let naive = summarize_arm(BenchArm::Naive, &tasks);
     let recode = summarize_arm(BenchArm::Recode, &tasks);
+    let unplugged = options
+        .include_unplugged
+        .then(|| summarize_arm(BenchArm::Unplugged, &tasks));
     let cost_saved_micro_usd = match (naive.cost_micro_usd, recode.cost_micro_usd) {
         (Some(n), Some(r)) => Some(n as i64 - r as i64),
         _ => None,
@@ -624,37 +471,34 @@ pub async fn run_benchmark(
         ),
     };
 
+    let arm_json = |s: &BenchArmSummary| {
+        json!({
+            "passed": s.passed,
+            "total": s.total,
+            "total_input_tokens": s.total_input_tokens,
+            "cache_read_tokens": s.cache_read_tokens,
+            "cache_write_tokens": s.cache_write_tokens,
+            "cache_busts": s.cache_busts,
+            "tool_output_bytes": s.tool_output_bytes,
+            "cost_micro_usd": s.cost_micro_usd,
+        })
+    };
     let canonical_payload = json!({
         "format": BENCH_FORMAT,
+        "suite": options.suite,
         "accounting": accounting,
         "provider": provider_name,
         "model": model_name,
         "price_card": price_model,
-        "naive": {
-            "passed": naive.passed,
-            "total": naive.total,
-            "total_input_tokens": naive.total_input_tokens,
-            "cache_read_tokens": naive.cache_read_tokens,
-            "cache_write_tokens": naive.cache_write_tokens,
-            "cache_busts": naive.cache_busts,
-            "tool_output_bytes": naive.tool_output_bytes,
-            "cost_micro_usd": naive.cost_micro_usd,
-        },
-        "recode": {
-            "passed": recode.passed,
-            "total": recode.total,
-            "total_input_tokens": recode.total_input_tokens,
-            "cache_read_tokens": recode.cache_read_tokens,
-            "cache_write_tokens": recode.cache_write_tokens,
-            "cache_busts": recode.cache_busts,
-            "tool_output_bytes": recode.tool_output_bytes,
-            "cost_micro_usd": recode.cost_micro_usd,
-        },
+        "naive": arm_json(&naive),
+        "recode": arm_json(&recode),
+        "unplugged": unplugged.as_ref().map(arm_json),
     });
     let receipt_sha256 = crate::checked_hash(&canonical_payload)?;
 
     Ok(BenchReport {
         format: BENCH_FORMAT.to_owned(),
+        suite: options.suite,
         accounting,
         provider: provider_name,
         model: model_name,
@@ -662,6 +506,7 @@ pub async fn run_benchmark(
         tasks,
         naive,
         recode,
+        unplugged,
         delta,
         receipt_sha256,
     })
@@ -678,8 +523,54 @@ pub fn format_markdown(report: &BenchReport) -> String {
         None => "n/a".to_owned(),
     };
     let short_sha = &report.receipt_sha256[..16.min(report.receipt_sha256.len())];
+    if let Some(u) = &report.unplugged {
+        return format!(
+            "### Recodeing Cost & Token-Efficiency Benchmark (`{}` · suite `{}` · `{}`)\n\n\
+| Metric | Naive Loop (Baseline) | Recodeing Default | Recodeing `--unplugged` | Delta (Default vs Naive) |\n\
+| --- | ---: | ---: | ---: | ---: |\n\
+| **Tasks Passed (On-Disk Grader)** | {}/{} | {}/{} | {}/{} | 0 regressions |\n\
+| **Total Input Tokens** | {} | {} | {} | -{:.1}% |\n\
+| **Prompt Cache Hit Rate** | {:.1}% | {:.1}% | {:.1}% | {:+.1} pp |\n\
+| **Mid-Turn Cache Busts** | {} | {} | {} | -{} |\n\
+| **Tool Output Context Bytes** | {} B | {} B | {} B | -{:.1}% |\n\
+| **Total Spend (`{}`)** | {} | {} | {} | **{}** |\n\n\
+<sub>Reproduce locally (~1.5s, zero API spend): `recode bench --offline --suite {} --unplugged --price-as {} --markdown` · receipt SHA-256 `{short_sha}…`</sub>\n",
+            report.price_card,
+            report.suite,
+            report.accounting,
+            report.naive.passed,
+            report.naive.total,
+            report.recode.passed,
+            report.recode.total,
+            u.passed,
+            u.total,
+            report.naive.total_input_tokens,
+            report.recode.total_input_tokens,
+            u.total_input_tokens,
+            report.delta.total_input_saved_pct,
+            report.naive.cache_hit_pct,
+            report.recode.cache_hit_pct,
+            u.cache_hit_pct,
+            report.delta.cache_hit_gain_pp,
+            report.naive.cache_busts,
+            report.recode.cache_busts,
+            u.cache_busts,
+            report.delta.cache_busts_eliminated.max(0),
+            report.naive.tool_output_bytes,
+            report.recode.tool_output_bytes,
+            u.tool_output_bytes,
+            report.delta.tool_output_saved_pct,
+            report.price_card,
+            fmt_usd(report.naive.cost_micro_usd),
+            fmt_usd(report.recode.cost_micro_usd),
+            fmt_usd(u.cost_micro_usd),
+            cost_delta,
+            report.suite,
+            report.price_card,
+        );
+    }
     format!(
-        "### Recodeing Cost & Token-Efficiency Benchmark (`{}` · `{}`)\n\n\
+        "### Recodeing Cost & Token-Efficiency Benchmark (`{}` · suite `{}` · `{}`)\n\n\
 | Metric | Naive Loop (Baseline) | Recodeing Stack | Delta |\n\
 | --- | ---: | ---: | ---: |\n\
 | **Tasks Passed (On-Disk Grader)** | {}/{} | {}/{} | 0 regressions |\n\
@@ -688,8 +579,9 @@ pub fn format_markdown(report: &BenchReport) -> String {
 | **Mid-Turn Cache Busts** | {} | {} | -{} |\n\
 | **Tool Output Context Bytes** | {} B | {} B | -{:.1}% |\n\
 | **Total Spend (`{}`)** | {} | {} | **{}** |\n\n\
-<sub>Reproduce locally in ~1s (zero API spend): `recode bench --offline --price-as {} --markdown` · receipt SHA-256 `{short_sha}…`</sub>\n",
+<sub>Reproduce locally in ~1s (zero API spend): `recode bench --offline --suite {} --price-as {} --markdown` · receipt SHA-256 `{short_sha}…`</sub>\n",
         report.price_card,
+        report.suite,
         report.accounting,
         report.naive.passed,
         report.naive.total,
@@ -711,6 +603,7 @@ pub fn format_markdown(report: &BenchReport) -> String {
         fmt_usd(report.naive.cost_micro_usd),
         fmt_usd(report.recode.cost_micro_usd),
         cost_delta,
+        report.suite,
         report.price_card,
     )
 }
@@ -727,26 +620,39 @@ mod tests {
         assert_eq!(r1.naive.passed, 3);
         assert_eq!(r1.recode.passed, 3);
         assert_eq!(r1.receipt_sha256, r2.receipt_sha256);
-        assert!(
-            r1.naive.cache_busts > 0,
-            "baseline should exhibit effort cache busts"
-        );
-        assert_eq!(
-            r1.recode.cache_busts, 0,
-            "optimized arm must have zero cache busts"
-        );
-        assert!(
-            r1.delta.total_input_saved_pct >= 25.0,
-            "expected >=25% input token savings, got {}%",
-            r1.delta.total_input_saved_pct
-        );
-        assert!(
-            r1.delta.cost_saved_pct.unwrap_or(0.0) >= 35.0,
-            "expected >=35% cost savings on claude-sonnet-5-5, got {:?}",
-            r1.delta.cost_saved_pct
-        );
+        assert!(r1.naive.cache_busts > 0);
+        assert_eq!(r1.recode.cache_busts, 0);
+        assert!(r1.delta.total_input_saved_pct >= 25.0);
+        assert!(r1.delta.cost_saved_pct.unwrap_or(0.0) >= 35.0);
         let md = format_markdown(&r1);
         assert!(md.contains("Recodeing Cost & Token-Efficiency Benchmark"));
         assert!(md.contains("3/3"));
+    }
+
+    #[tokio::test]
+    async fn polyglot_and_unplugged_arms_pass_python_typescript_and_rust_graders() {
+        let report = run_benchmark_with_options(
+            "claude-sonnet-5-5",
+            None,
+            BenchOptions {
+                suite: BenchSuite::All,
+                include_unplugged: true,
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(report.naive.passed, 6);
+        assert_eq!(report.recode.passed, 6);
+        let unplugged = report.unplugged.as_ref().expect("unplugged summary");
+        assert_eq!(unplugged.passed, 6);
+        assert_eq!(unplugged.cache_busts, 0);
+        assert!(
+            unplugged.total_input_tokens < report.naive.total_input_tokens,
+            "unplugged harness should use far fewer input tokens than naive loop"
+        );
+        let md = format_markdown(&report);
+        assert!(md.contains("Recodeing `--unplugged`"));
+        assert!(md.contains("6/6"));
     }
 }

@@ -15,6 +15,7 @@ const CACHE_FILE_NAME: &str = "update-check.json";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InstallMethod {
     Homebrew,
+    Npm,
     Installer,
     CargoOrDev,
 }
@@ -46,6 +47,11 @@ pub(crate) fn detect_install_method(exe: Option<&Path>) -> InstallMethod {
     let s = path.to_string_lossy();
     if s.contains("/Cellar/") || s.contains("/homebrew/") || s.contains("/linuxbrew/") {
         InstallMethod::Homebrew
+    } else if s.contains("/Caches/recodeing/")
+        || s.contains("/.cache/recodeing/")
+        || s.contains("/node_modules/")
+    {
+        InstallMethod::Npm
     } else if s.contains("/target/debug/") || s.contains("/target/release/") {
         InstallMethod::CargoOrDev
     } else {
@@ -56,6 +62,7 @@ pub(crate) fn detect_install_method(exe: Option<&Path>) -> InstallMethod {
 pub(crate) fn upgrade_command(method: InstallMethod) -> &'static str {
     match method {
         InstallMethod::Homebrew => "brew upgrade recode",
+        InstallMethod::Npm => "npx recodeing@latest",
         InstallMethod::Installer | InstallMethod::CargoOrDev => "recode update",
     }
 }

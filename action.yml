@@ -1,0 +1,121 @@
+name: "Recodeing Proof, Review & @recode Agent"
+description: "Generate SHA-256 PR Proof Receipts, run spend-capped AI code reviews, and respond to @recode comments."
+author: "New1Direction"
+branding:
+  icon: "shield"
+  color: "green"
+
+inputs:
+  mode:
+    description: "Execution mode: auto (detects PR vs @recode comment), proof, review, or respond."
+    required: false
+    default: "auto"
+  verify_command:
+    description: "Verification command for proof/respond modes ('auto' detects Cargo/npm/Go/pytest, or pass a shell command)."
+    required: false
+    default: "auto"
+  provider:
+    description: "Model provider for review/respond modes (anthropic, openai, gemini, deepseek, openrouter)."
+    required: false
+    default: "anthropic"
+  model:
+    description: "Optional explicit model ID override."
+    required: false
+    default: ""
+  max_usd:
+    description: "Hard per-run spend ceiling in USD enforced by recode-kernel."
+    required: false
+    default: "5.00"
+  max_requests:
+    description: "Maximum model requests per review/respond run."
+    required: false
+    default: "25"
+  sandbox:
+    description: "OS sandbox policy inside CI runner: auto (recommended for ubuntu-latest) or required."
+    required: false
+    default: "auto"
+  prompt:
+    description: "Optional explicit prompt for review or workflow_dispatch runs."
+    required: false
+    default: ""
+  version:
+    description: "Recodeing release tag to install (e.g. 'latest', 'v1.9.0', or 'installed' to use preinstalled binary)."
+    required: false
+    default: "latest"
+  comment_on_pr:
+    description: "Post or update an idempotent PR comment with the Proof Receipt or review output."
+    required: false
+    default: "true"
+  push_changes:
+    description: "In respond mode (@recode), commit and push verified edits to the PR branch or a new recode/issue-<n> branch."
+    required: false
+    default: "true"
+  allowed_associations:
+    description: "Comma-separated GitHub author_association values permitted to trigger @recode respond runs."
+    required: false
+    default: "OWNER,MEMBER,COLLABORATOR"
+  github_token:
+    description: "GitHub token used to post PR comments or open pull requests."
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  resolved_mode:
+    description: "Mode executed (proof, review, respond, or skipped)."
+    value: ${{ steps.recode_run.outputs.resolved_mode }}
+  diff_sha256:
+    description: "Deterministic SHA-256 digest of the inspected git diff."
+    value: ${{ steps.recode_run.outputs.diff_sha256 }}
+  verify_passed:
+    description: "Whether the verification command succeeded (true/false)."
+    value: ${{ steps.recode_run.outputs.verify_passed }}
+  secret_findings:
+    description: "Count of secret findings detected in the diff."
+    value: ${{ steps.recode_run.outputs.secret_findings }}
+  receipt_json_path:
+    description: "Path to the generated machine-readable Proof Receipt JSON file."
+    value: ${{ steps.recode_run.outputs.receipt_json_path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install verified recode binary
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        ACTION_DIR: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        if [ "${INPUT_VERSION}" = "installed" ] && command -v recode >/dev/null 2>&1; then
+          echo "Using preinstalled recode: $(command -v recode)"
+          exit 0
+        fi
+        BIN_DIR="${RUNNER_TEMP}/recode-action-bin"
+        mkdir -p "${BIN_DIR}"
+        RECODE_VERSION="${INPUT_VERSION}" \
+          RECODE_INSTALL_DIR="${BIN_DIR}" \
+          RECODE_NO_MODIFY_PATH=1 \
+          RECODE_NO_APP=1 \
+          sh "${ACTION_DIR}/install.sh"
+        echo "${BIN_DIR}" >> "${GITHUB_PATH}"
+
+    - name: Run Recodeing workflow
+      id: recode_run
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github_token }}
+        GITHUB_TOKEN: ${{ inputs.github_token }}
+        RECODE_INPUT_MODE: ${{ inputs.mode }}
+        RECODE_INPUT_VERIFY: ${{ inputs.verify_command }}
+        RECODE_INPUT_PROVIDER: ${{ inputs.provider }}
+        RECODE_INPUT_MODEL: ${{ inputs.model }}
+        RECODE_INPUT_MAX_USD: ${{ inputs.max_usd }}
+        RECODE_INPUT_MAX_REQUESTS: ${{ inputs.max_requests }}
+        RECODE_INPUT_SANDBOX: ${{ inputs.sandbox }}
+        RECODE_INPUT_PROMPT: ${{ inputs.prompt }}
+        RECODE_INPUT_COMMENT_ON_PR: ${{ inputs.comment_on_pr }}
+        RECODE_INPUT_PUSH_CHANGES: ${{ inputs.push_changes }}
+        RECODE_INPUT_ALLOWED_ASSOC: ${{ inputs.allowed_associations }}
+        ACTION_DIR: ${{ github.action_path }}
+      run: |
+        python3 -I -B "${ACTION_DIR}/scripts/github_action_runner.py"

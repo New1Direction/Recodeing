@@ -39,6 +39,7 @@ const PLACES = [
   { file: "packages/recodeing/README.md", before: "`RECODE_VERSION=v", after: "`" },
   { file: "packages/recodeing/bin/recode.mjs", before: String.raw`RECODE_VERSION \|\| "v`, after: `"` },
   { file: "packages/recodeing/package.json", before: '^  "version": "', after: `"` },
+  { file: "integrations/vscode/package.json", before: '^  "version": "', after: `"` },
   { file: "packaging/homebrew/recode.rb", before: '^  version "', after: `"` },
 ];
 

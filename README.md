@@ -56,10 +56,12 @@ Pass environment variables before `sh` (for example `curl -fsSL … | RECODE_NO_
 | `RECODE_NO_MODIFY_PATH=1` | Do not edit shell startup files. |
 | `RECODE_NO_APP=1` | On macOS, install only the `recode` CLI binary. |
 
-### Homebrew
+### Zero-Install (`npx`), Homebrew & VS Code / Cursor / Windsurf
 
 ```sh
-brew install --formula packaging/homebrew/recode.rb
+npx recodeing@latest
+brew install New1Direction/tap/recode
+python3 scripts/package_vscode.py && code --install-extension integrations/vscode/dist/recodeing-1.9.0.vsix
 ```
 
 ### Local models (Ollama / LM Studio)
@@ -240,7 +242,7 @@ Zero tool-credit markup and zero paywalled governance. Commit team guardrails di
 
 ```sh
 recode team init --max-usd 5 --gate dev --network deny
-recode team status --json
+recode github init --max-usd 5 --verify auto --provider anthropic
 recode proof --verify auto --pr
 ```
 
@@ -254,7 +256,8 @@ Reproduce Recodeing's wire-prefix prompt-cache stability, unchanged `read_file` 
 
 ```sh
 recode bench --offline --price-as claude-sonnet-5-5 --markdown
-recode bench --provider anthropic --model claude-sonnet-5-5 --max-usd 2.0 --markdown
+recode bench --offline --suite polyglot --unplugged --price-as claude-sonnet-5-5 --markdown
+recode bench --provider anthropic --model claude-sonnet-5-5 --suite all --unplugged --max-usd 2.0 --markdown
 ```
 
 | Metric (`3/3` graded multi-file tasks) | Naive Loop | Recodeing Stack | Delta |

@@ -31,6 +31,9 @@ const MAX_PUBLISHED_ASSET_BYTES: u64 = 12 * 1024 * 1024;
 mod ship_preflight;
 use ship_preflight::{compute_preflight, detect_web_root, run_git, slugify};
 
+#[path = "ship_deploy.rs"]
+mod ship_deploy;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct PublishedAppRecord {
     slug: String,
@@ -86,6 +89,7 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route("/published/{slug}", get(serve_published_root))
         .route("/published/{slug}/", get(serve_published_root))
         .route("/published/{slug}/{*path}", get(serve_published_path))
+        .merge(ship_deploy::routes())
 }
 
 fn now_unix() -> u64 {
@@ -283,6 +287,8 @@ async fn publish_app(
             );
         }
     };
+    let _ =
+        ship_deploy::inject_portable_sdk_into_bundle(&state, &app_files_dir, &slug, true, false);
 
     let mut all = load_published_index(&state);
     let share_key = all

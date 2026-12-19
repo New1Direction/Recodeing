@@ -19,7 +19,13 @@ let commands,
   spawned,
   opened,
   launchUrl,
-  openResult;
+  openResult,
+  diagnosticsList,
+  quickPickChoice,
+  inputBoxValue,
+  openedDocs,
+  gitNumstatOutput,
+  webviewProviders;
 function fakeSpawn(executable, args, options) {
   const child = new EventEmitter();
   child.stdout = new PassThrough();
@@ -28,6 +34,16 @@ function fakeSpawn(executable, args, options) {
   child.exitCode = null;
   child.killed = false;
   child.input = "";
+  if (executable === "git") {
+    process.nextTick(() => {
+      if (gitNumstatOutput) child.stdout.write(gitNumstatOutput);
+      child.stdout.end();
+      child.exitCode = 0;
+      child.emit("exit", 0);
+    });
+    spawned.push({ executable, args, options, child });
+    return child;
+  }
   child.stdin.on("data", (data) => {
     child.input += data.toString();
   });
@@ -61,6 +77,15 @@ const vscode = {
     getWorkspaceFolder() {
       return folder;
     },
+    async openTextDocument(uri) {
+      openedDocs.push(uri);
+      return { uri };
+    },
+  },
+  languages: {
+    getDiagnostics() {
+      return diagnosticsList;
+    },
   },
   window: {
     get activeTextEditor() {
@@ -79,6 +104,19 @@ const vscode = {
     async showWorkspaceFolderPick() {
       return picked;
     },
+    async showQuickPick(items) {
+      return typeof quickPickChoice === "function" ? quickPickChoice(items) : quickPickChoice;
+    },
+    async showInputBox() {
+      return inputBoxValue;
+    },
+    async showTextDocument(doc) {
+      return doc;
+    },
+    registerWebviewViewProvider(id, provider) {
+      webviewProviders[id] = provider;
+      return { dispose() {} };
+    },
   },
   env: {
     async openExternal(uri) {
@@ -90,11 +128,18 @@ const vscode = {
     parse(value) {
       return value;
     },
+    file(value) {
+      return `file://${value}`;
+    },
   },
   commands: {
     registerCommand(name, callback) {
       commands[name] = callback;
       return { dispose() {} };
+    },
+    async executeCommand(name) {
+      if (commands[name]) return commands[name]();
+      return undefined;
     },
   },
 };
@@ -122,6 +167,12 @@ beforeEach(() => {
   opened = [];
   launchUrl = `http://127.0.0.1:12345/#${"a".repeat(64)}`;
   openResult = true;
+  diagnosticsList = [];
+  quickPickChoice = null;
+  inputBoxValue = "";
+  openedDocs = [];
+  gitNumstatOutput = "";
+  webviewProviders = {};
   extension.activate({ subscriptions: [] });
 });
 
@@ -333,4 +384,96 @@ test("supports all v1.4 subscription/cloud providers and --pair presets", async 
   settings = { pair: "bad+pair" };
   await commands["recode.openDashboard"]();
   assert.equal(errors.length, 1);
+});
+
+test("fixDiagnostics collects workspace errors/warnings prioritizing active file", async () => {
+  folder = { uri: { scheme: "file", fsPath: "/tmp/my project" } };
+  activeEditor = {
+    document: { uri: { scheme: "file", fsPath: "/tmp/my project/src/lib.rs" } },
+  };
+  diagnosticsList = [
+    [
+      { scheme: "file", fsPath: "/tmp/outside/leak.rs" },
+      [{ severity: 0, message: "should never leak outside workspace", range: { start: { line: 0, character: 0 } } }],
+    ],
+    [
+      { scheme: "file", fsPath: "/tmp/my project/src/other.rs" },
+      [{ severity: 1, message: "unused import", range: { start: { line: 4, character: 2 } } }],
+    ],
+    [
+      { scheme: "file", fsPath: "/tmp/my project/src/lib.rs" },
+      [{ severity: 0, message: "mismatched types: expected u32, found &str", range: { start: { line: 11, character: 8 } } }],
+    ],
+  ];
+  await commands["recode.fixDiagnostics"]();
+  assert.equal(terminals.length, 1);
+  assert.equal(terminals[0].name, "Recodeing: Fix Problems");
+  const prompt = terminals[0].shellArgs.at(-1);
+  assert.ok(prompt.includes("src/lib.rs:12:9"));
+  assert.ok(prompt.includes("src/other.rs:5:3"));
+  assert.ok(prompt.indexOf("src/lib.rs") < prompt.indexOf("src/other.rs"));
+  assert.ok(!prompt.includes("leak.rs"));
+});
+
+test("fileTour groups git diff into 5 architectural chapters and opens picked file", async () => {
+  folder = { uri: { scheme: "file", fsPath: "/tmp/my project" } };
+  gitNumstatOutput = [
+    "12\t3\ttests/auth.test.js",
+    "8\t1\tsrc/ui/panel.tsx",
+    "20\t4\tsrc/core/engine.rs",
+    "5\t0\t../escape.rs",
+  ].join("\n");
+  let presentedItems = [];
+  quickPickChoice = (items) => {
+    presentedItems = items;
+    return items[0];
+  };
+  await commands["recode.fileTour"]();
+  assert.equal(presentedItems.length, 3);
+  assert.equal(presentedItems[0].label, "src/core/engine.rs");
+  assert.match(presentedItems[0].description, /^1\. Core Logic & Domain/);
+  assert.equal(presentedItems[1].label, "src/ui/panel.tsx");
+  assert.match(presentedItems[1].description, /^3\. UI & Client Experience/);
+  assert.equal(presentedItems[2].label, "tests/auth.test.js");
+  assert.match(presentedItems[2].description, /^5\. Verification & Docs/);
+  assert.deepEqual(openedDocs, ["file:///tmp/my project/src/core/engine.rs"]);
+});
+
+test("launchCloudOrb and generateProof run in isolated worktree and proof terminals", async () => {
+  folder = { uri: { scheme: "file", fsPath: "/tmp/my project" } };
+  activeEditor = {
+    document: { uri: { scheme: "file", fsPath: "/tmp/my project/src/api.rs" } },
+    selection: { isEmpty: false, start: { line: 9, character: 0 }, end: { line: 19, character: 0 } },
+  };
+  inputBoxValue = "Add rate limiting middleware";
+  await commands["recode.launchCloudOrb"]();
+  assert.equal(terminals.length, 1);
+  assert.equal(terminals[0].name, "Recodeing: Worktree Orb");
+  assert.ok(terminals[0].shellArgs.includes("--worktree-task"));
+  assert.match(terminals[0].shellArgs.at(-1), /src\/api\.rs:10-20/);
+
+  await commands["recode.generateProof"]();
+  assert.equal(terminals.length, 2);
+  assert.deepEqual(terminals[1].shellArgs, ["proof", "--verify", "auto"]);
+});
+
+test("StudioViewProvider enforces strict CSP and command allowlist", async () => {
+  const provider = webviewProviders["recode.studioView"];
+  assert.ok(provider, "recode.studioView provider registered");
+  let handler = null;
+  const view = {
+    webview: {
+      options: {},
+      html: "",
+      onDidReceiveMessage(cb) {
+        handler = cb;
+      },
+    },
+  };
+  provider.resolveWebviewView(view);
+  assert.match(view.webview.html, /Content-Security-Policy" content="default-src 'none'/);
+  await handler({ command: "workbench.action.terminal.new" });
+  assert.equal(terminals.length, 0, "disallowed command ignored");
+  await handler({ command: "recode.generateProof" });
+  assert.equal(terminals.length, 1, "allowlisted command executed");
 });

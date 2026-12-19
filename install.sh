@@ -45,14 +45,15 @@ target() {
 }
 
 fetch() { # url file; fails without stopping the install
+  rm -f "$2"
   if command -v curl >/dev/null 2>&1; then
     if [ -n "${RECODE_DOWNLOAD_URL:-}" ]; then
-      curl -fsSL --retry 3 -o "$2" "$1"
+      curl -fsSL --retry 3 -o "$2" "$1" && [ -f "$2" ]
     else
-      curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$2" "$1"
+      curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$2" "$1" && [ -f "$2" ]
     fi
   elif command -v wget >/dev/null 2>&1; then
-    wget -q -O "$2" "$1"
+    wget -q -O "$2" "$1" && [ -f "$2" ]
   else
     fail "needs curl or wget"
   fi

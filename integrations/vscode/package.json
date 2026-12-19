@@ -1,21 +1,29 @@
 {
   "name": "recodeing",
   "displayName": "Recodeing",
-  "description": "Start a Recodeing dashboard or terminal in your trusted workspace.",
-  "version": "0.1.0",
+  "description": "Sandboxed coding agent Studio for VS Code, Cursor & Windsurf — Fix Problems, 5-Chapter File Tour, Worktree Orbs & PR Proof Receipts.",
+  "version": "1.9.0",
   "publisher": "recodeing-local",
   "engines": {
     "vscode": "^1.85.0"
   },
   "categories": [
+    "AI",
+    "Programming Languages",
     "Other"
   ],
+  "icon": "icon.svg",
   "main": "./extension.js",
   "activationEvents": [
+    "onView:recode.studioView",
     "onCommand:recode.openDashboard",
     "onCommand:recode.openTerminal",
     "onCommand:recode.openDemo",
-    "onCommand:recode.askAboutSelection"
+    "onCommand:recode.askAboutSelection",
+    "onCommand:recode.fixDiagnostics",
+    "onCommand:recode.fileTour",
+    "onCommand:recode.launchCloudOrb",
+    "onCommand:recode.generateProof"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
@@ -24,6 +32,24 @@
     }
   },
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "recodeing",
+          "title": "Recodeing Studio",
+          "icon": "icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "recodeing": [
+        {
+          "type": "webview",
+          "id": "recode.studioView",
+          "name": "Studio"
+        }
+      ]
+    },
     "commands": [
       {
         "command": "recode.openDashboard",
@@ -40,6 +66,22 @@
       {
         "command": "recode.askAboutSelection",
         "title": "Recodeing: Ask About Selection"
+      },
+      {
+        "command": "recode.fixDiagnostics",
+        "title": "Recodeing: Fix Active Problems"
+      },
+      {
+        "command": "recode.fileTour",
+        "title": "Recodeing: Open 5-Chapter File Tour"
+      },
+      {
+        "command": "recode.launchCloudOrb",
+        "title": "Recodeing: Teleport Task to Worktree Orb"
+      },
+      {
+        "command": "recode.generateProof",
+        "title": "Recodeing: Generate PR Proof Receipt"
       }
     ],
     "menus": {
@@ -47,7 +89,17 @@
         {
           "command": "recode.askAboutSelection",
           "when": "editorHasSelection && resourceScheme == file",
-          "group": "navigation"
+          "group": "navigation@1"
+        },
+        {
+          "command": "recode.fixDiagnostics",
+          "when": "resourceScheme == file",
+          "group": "navigation@2"
+        },
+        {
+          "command": "recode.launchCloudOrb",
+          "when": "resourceScheme == file",
+          "group": "navigation@3"
         }
       ]
     },
@@ -69,6 +121,7 @@
             "openai",
             "gemini",
             "gemini-agent",
+            "deepseek",
             "openrouter",
             "local"
           ],

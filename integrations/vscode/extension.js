@@ -3,6 +3,8 @@
 const vscode = require("vscode");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
+const { StudioViewProvider } = require("./studio_panel.js");
+
 const PROVIDERS = new Set([
   "anthropic",
   "claude-agent",
@@ -10,6 +12,7 @@ const PROVIDERS = new Set([
   "openai",
   "gemini",
   "gemini-agent",
+  "deepseek",
   "openrouter",
   "local",
 ]);
@@ -60,12 +63,20 @@ function settings(mode) {
   return { executable, provider, model, pair };
 }
 
+function appendProviderArgs(args, configured) {
+  if (configured.pair) {
+    args.push("--pair", configured.pair);
+  } else {
+    args.push("--provider", configured.provider);
+    if (configured.model.trim()) args.push("--model", configured.model);
+  }
+}
+
 async function launch(mode) {
   const folder = mode === "demo" ? null : await workspaceFolder();
   if (!folder && mode !== "demo") return;
   const configured = settings(mode);
   if (!configured) return;
-  const { executable, provider, model, pair } = configured;
   const args =
     mode === "demo"
       ? ["dashboard", "--demo"]
@@ -73,12 +84,7 @@ async function launch(mode) {
         ? ["dashboard"]
         : ["--gate", "workspace", "--booth", "required"];
   if (mode !== "demo") {
-    if (pair) {
-      args.push("--pair", pair);
-    } else {
-      args.push("--provider", provider);
-      if (model.trim()) args.push("--model", model);
-    }
+    appendProviderArgs(args, configured);
   }
   const terminal = vscode.window.createTerminal({
     name:
@@ -88,7 +94,7 @@ async function launch(mode) {
           ? "Recodeing: Live Dashboard"
           : "Recodeing: Agent",
     cwd: folder?.uri,
-    shellPath: executable,
+    shellPath: configured.executable,
     shellArgs: args,
   });
   terminal.show();
@@ -96,6 +102,23 @@ async function launch(mode) {
     vscode.window.showInformationMessage(
       "Open the private link printed in the Recodeing terminal. Keep the terminal open.",
     );
+}
+
+function safeRelativePath(folderPath, filePath) {
+  const relative = path.relative(folderPath, filePath);
+  if (
+    !relative ||
+    relative === ".." ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
+    return null;
+  }
+  const normalized = relative.split(path.sep).join("/");
+  if (!settingString(normalized) || Buffer.byteLength(normalized, "utf8") > 1024) {
+    return null;
+  }
+  return normalized;
 }
 
 function selectionInput() {
@@ -120,24 +143,12 @@ function selectionInput() {
       "Editor selection currently requires a local file in an open project folder.",
     );
   }
-  const relative = path.relative(folder.uri.fsPath, editor.document.uri.fsPath);
-  if (
-    !relative ||
-    relative === ".." ||
-    relative.startsWith(`..${path.sep}`) ||
-    path.isAbsolute(relative)
-  ) {
+  const relativePath = safeRelativePath(folder.uri.fsPath, editor.document.uri.fsPath);
+  if (!relativePath) {
     throw new Error("The selected file must be inside the project folder.");
   }
-  const relativePath = relative.split(path.sep).join("/");
   const text = editor.document.getText(editor.selection);
-  if (
-    !settingString(relativePath) ||
-    Buffer.byteLength(relativePath, "utf8") > 1024 ||
-    typeof text !== "string" ||
-    !text ||
-    Buffer.byteLength(text, "utf8") > 8192
-  ) {
+  if (typeof text !== "string" || !text || Buffer.byteLength(text, "utf8") > 8192) {
     throw new Error("Select up to 8 KiB of text from a project file.");
   }
   const firstLine = editor.selection.start.line + 1;
@@ -170,20 +181,9 @@ function stopDashboard(child) {
 
 function startSelectionDashboard(configured, selection) {
   return new Promise((resolve, reject) => {
-    const args = [
-      "dashboard",
-      "--project",
-      selection.folder.uri.fsPath,
-      ...(configured.pair
-        ? ["--pair", configured.pair]
-        : [
-            "--provider",
-            configured.provider,
-            ...(configured.model.trim() ? ["--model", configured.model] : []),
-          ]),
-      "--editor-context-stdin",
-      "--exit-after-session",
-    ];
+    const args = ["dashboard", "--project", selection.folder.uri.fsPath];
+    appendProviderArgs(args, configured);
+    args.push("--editor-context-stdin", "--exit-after-session");
     let child;
     try {
       child = spawn(configured.executable, args, {
@@ -298,6 +298,236 @@ async function askAboutSelection() {
   }
 }
 
+async function fixDiagnostics() {
+  const folder = await workspaceFolder();
+  if (!folder) return;
+  const configured = settings("terminal");
+  if (!configured) return;
+
+  const all =
+    vscode.languages && typeof vscode.languages.getDiagnostics === "function"
+      ? vscode.languages.getDiagnostics()
+      : [];
+  const activeFsPath = vscode.window.activeTextEditor?.document?.uri?.fsPath || "";
+  const items = [];
+  for (const [uri, diags] of all) {
+    if (!uri || uri.scheme !== "file" || !Array.isArray(diags)) continue;
+    const rel = safeRelativePath(folder.uri.fsPath, uri.fsPath);
+    if (!rel) continue;
+    for (const d of diags) {
+      const sev = typeof d.severity === "number" ? d.severity : 0;
+      if (sev > 1) continue; // 0 = Error, 1 = Warning
+      const line = (d.range?.start?.line ?? 0) + 1;
+      const col = (d.range?.start?.character ?? 0) + 1;
+      const label = sev === 0 ? "ERROR" : "WARN";
+      const msg = String(d.message || "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 240);
+      if (!msg) continue;
+      items.push({
+        active: uri.fsPath === activeFsPath ? 0 : 1,
+        sev,
+        entry: `- [${label}] ${rel}:${line}:${col} — ${msg}`,
+      });
+    }
+  }
+  if (items.length === 0) {
+    vscode.window.showInformationMessage(
+      "No active compiler or linter errors/warnings found in this workspace.",
+    );
+    return;
+  }
+  items.sort((a, b) => a.active - b.active || a.sev - b.sev);
+  const lines = [];
+  let bytes = 0;
+  for (const item of items.slice(0, 25)) {
+    const add = Buffer.byteLength(item.entry, "utf8") + 1;
+    if (bytes + add > 6144) break;
+    lines.push(item.entry);
+    bytes += add;
+  }
+  const prompt = `Diagnose and fix these active editor diagnostics, then run targeted verification:\n${lines.join("\n")}`;
+  const args = ["--gate", "workspace", "--booth", "required"];
+  appendProviderArgs(args, configured);
+  args.push("-x", prompt);
+  const terminal = vscode.window.createTerminal({
+    name: "Recodeing: Fix Problems",
+    cwd: folder.uri,
+    shellPath: configured.executable,
+    shellArgs: args,
+  });
+  terminal.show();
+}
+
+function classifyChapter(filePath) {
+  const lower = filePath.toLowerCase();
+  if (
+    /(^|\/)(tests?|__tests__|spec|eval)\//.test(lower) ||
+    /\.(test|spec)\.[a-z0-9]+$/.test(lower) ||
+    lower.endsWith(".md") ||
+    lower.startsWith("docs/")
+  ) {
+    return { order: 5, title: "5. Verification & Docs" };
+  }
+  if (
+    /(^|\/)(package\.json|cargo\.toml|pyproject\.toml|makefile|dockerfile|\.github\/)/.test(
+      lower,
+    ) ||
+    /\.(ya?ml|toml|json|lock|sh)$/.test(lower)
+  ) {
+    return { order: 4, title: "4. Configuration & Build" };
+  }
+  if (
+    /(^|\/)(ui|web|frontend|components|pages|styles|site)\//.test(lower) ||
+    /\.(tsx|jsx|css|scss|html|svg)$/.test(lower)
+  ) {
+    return { order: 3, title: "3. UI & Client Experience" };
+  }
+  if (/(^|\/)(server|api|routes|handlers|rpc|mcp)\//.test(lower) || /_api\.[a-z]+$/.test(lower)) {
+    return { order: 2, title: "2. API & Server Surface" };
+  }
+  return { order: 1, title: "1. Core Logic & Domain" };
+}
+
+function runGitNumstat(cwd, gitArgs) {
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn("git", gitArgs, {
+        cwd,
+        stdio: ["ignore", "pipe", "ignore"],
+        shell: false,
+        windowsHide: true,
+      });
+    } catch {
+      resolve("");
+      return;
+    }
+    let out = "";
+    const timer = setTimeout(() => {
+      if (child.exitCode === null && !child.killed) child.kill("SIGINT");
+      resolve("");
+    }, 5000);
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      if (out.length < 65536) out += chunk;
+    });
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve("");
+    });
+    child.on("exit", (code) => {
+      clearTimeout(timer);
+      resolve(code === 0 ? out : "");
+    });
+  });
+}
+
+async function openFileTour() {
+  const folder = await workspaceFolder();
+  if (!folder || !folder.uri?.fsPath) return;
+  let raw = await runGitNumstat(folder.uri.fsPath, ["diff", "--numstat", "HEAD"]);
+  if (!raw.trim()) {
+    raw = await runGitNumstat(folder.uri.fsPath, ["diff", "--numstat", "HEAD~1..HEAD"]);
+  }
+  const entries = [];
+  for (const line of raw.split("\n")) {
+    const parts = line.trim().split("\t");
+    if (parts.length < 3) continue;
+    const [added, deleted, relRaw] = parts;
+    const rel = safeRelativePath(folder.uri.fsPath, path.resolve(folder.uri.fsPath, relRaw));
+    if (!rel) continue;
+    const chapter = classifyChapter(rel);
+    entries.push({
+      order: chapter.order,
+      label: rel,
+      description: `${chapter.title} (+${added} / -${deleted})`,
+      fullPath: path.join(folder.uri.fsPath, rel),
+    });
+  }
+  if (entries.length === 0) {
+    vscode.window.showInformationMessage(
+      "No uncommitted or recent commit changes found for the 5-Chapter File Tour.",
+    );
+    return;
+  }
+  entries.sort((a, b) => a.order - b.order || a.label.localeCompare(b.label));
+  if (typeof vscode.window.showQuickPick !== "function") return;
+  const chosen = await vscode.window.showQuickPick(entries, {
+    placeHolder: `5-Chapter Architectural File Tour (${entries.length} changed files)`,
+    matchOnDescription: true,
+  });
+  if (!chosen) return;
+  if (
+    vscode.workspace.openTextDocument &&
+    vscode.window.showTextDocument &&
+    vscode.Uri.file
+  ) {
+    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(chosen.fullPath));
+    await vscode.window.showTextDocument(doc);
+  }
+}
+
+async function launchCloudOrb() {
+  const folder = await workspaceFolder();
+  if (!folder) return;
+  const configured = settings("terminal");
+  if (!configured) return;
+
+  let selectionNote = "";
+  const editor = vscode.window.activeTextEditor;
+  if (editor?.document?.uri?.scheme === "file" && folder.uri?.fsPath) {
+    const rel = safeRelativePath(folder.uri.fsPath, editor.document.uri.fsPath);
+    if (rel && editor.selection && !editor.selection.isEmpty) {
+      const first = editor.selection.start.line + 1;
+      const last = editor.selection.end.line + 1;
+      selectionNote = ` (focus on ${rel}:${first}-${last})`;
+    }
+  }
+  if (typeof vscode.window.showInputBox !== "function") return;
+  const task = await vscode.window.showInputBox({
+    prompt: `Describe the background task to teleport into an isolated Worktree Orb${selectionNote}`,
+    placeHolder: "e.g. Add unit tests for edge cases and verify all checks pass",
+  });
+  if (!task || !task.trim()) return;
+  const fullTask = `${task.trim()}${selectionNote}`;
+  const args = ["--gate", "workspace", "--booth", "required"];
+  appendProviderArgs(args, configured);
+  args.push("--worktree-task", fullTask);
+  const terminal = vscode.window.createTerminal({
+    name: "Recodeing: Worktree Orb",
+    cwd: folder.uri,
+    shellPath: configured.executable,
+    shellArgs: args,
+  });
+  terminal.show();
+}
+
+async function generateProof() {
+  const folder = await workspaceFolder();
+  if (!folder) return;
+  const configured = settings("demo");
+  if (!configured) return;
+  const terminal = vscode.window.createTerminal({
+    name: "Recodeing: PR Proof",
+    cwd: folder.uri,
+    shellPath: configured.executable,
+    shellArgs: ["proof", "--verify", "auto"],
+  });
+  terminal.show();
+}
+
+function currentStudioStatus() {
+  const config = vscode.workspace.getConfiguration("recode");
+  return {
+    trusted: !!vscode.workspace.isTrusted,
+    provider: String(config.get("provider", "anthropic")),
+    model: String(config.get("model", "")),
+    pair: String(config.get("pair", "")),
+  };
+}
+
 function activate(context) {
   context.subscriptions.push(
     vscode.commands.registerCommand("recode.openDashboard", () =>
@@ -310,11 +540,27 @@ function activate(context) {
     vscode.commands.registerCommand("recode.askAboutSelection", () =>
       askAboutSelection(),
     ),
+    vscode.commands.registerCommand("recode.fixDiagnostics", () =>
+      fixDiagnostics(),
+    ),
+    vscode.commands.registerCommand("recode.fileTour", () => openFileTour()),
+    vscode.commands.registerCommand("recode.launchCloudOrb", () =>
+      launchCloudOrb(),
+    ),
+    vscode.commands.registerCommand("recode.generateProof", () =>
+      generateProof(),
+    ),
   );
+  if (typeof vscode.window.registerWebviewViewProvider === "function") {
+    const provider = new StudioViewProvider(vscode, currentStudioStatus);
+    context.subscriptions.push(
+      vscode.window.registerWebviewViewProvider("recode.studioView", provider),
+    );
+  }
 }
 
 function deactivate() {
   for (const child of activeSelectionDashboards) stopDashboard(child);
 }
 
-module.exports = { activate, deactivate };
+module.exports = { activate, deactivate, classifyChapter };
