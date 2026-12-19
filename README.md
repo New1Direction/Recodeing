@@ -207,6 +207,16 @@ cd "$RECODE_DEMO"
   -x "Update hello.txt"
 ```
 
+```sh
+mkdir -p "$RECODE_DEMO/multi"
+printf 'first and third\n' > "$RECODE_DEMO/multi/a.txt"
+printf 'second\n' > "$RECODE_DEMO/multi/b.txt"
+cd "$RECODE_DEMO/multi"
+"$RECODE_CHECKOUT/target/debug/recode" --no-save --gate workspace \
+  --mock "$RECODE_CHECKOUT/examples/mock-multifile-edit.json" -x "Update both files"
+cat a.txt b.txt
+```
+
 ### Local swarm and durable container goals (`recode imorb`)
 
 ```sh
