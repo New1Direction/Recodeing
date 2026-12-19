@@ -273,16 +273,8 @@ fn place_function_patterns(version: usize, size: usize, base: &mut [bool], is_fn
     }
 
     if version >= 2 {
-        let pos = [6isize, s - 7];
-        for &r in &pos {
-            for &c in &pos {
-                let overlaps_finder =
-                    (r == 6 && c == 6) || (r == 6 && c == s - 7) || (r == s - 7 && c == 6);
-                if !overlaps_finder {
-                    place_alignment(size, base, is_fn, r, c);
-                }
-            }
-        }
+        // Versions 2..=6 carry a single non-finder alignment pattern at `(s - 7, s - 7)`.
+        place_alignment(size, base, is_fn, s - 7, s - 7);
     }
 
     // Reserve format areas + dark module `(4*V + 9, 8)`
