@@ -87,7 +87,7 @@
 1651 crates/recode-wasm/src/lib.rs
 932 crates/recode/src/evaluation.rs
 1879 crates/recode/src/line.rs
-5243 crates/recode/src/main.rs
+5216 crates/recode/src/main.rs
 859 crates/recode/src/mcp.rs
 1099 crates/recode/tests/capabilities.rs
 4678 crates/recode/tests/cli.rs

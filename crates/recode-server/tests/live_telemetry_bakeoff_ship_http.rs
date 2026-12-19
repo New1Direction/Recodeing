@@ -254,7 +254,7 @@ async fn live_stream_runtime_telemetry_bakeoff_and_ship_work_end_to_end() {
     .expect("write a");
     fs::write(
         wt_b.join("index.html"),
-        "<!doctype html><html><head></head><body><h1>Variant B Bold Winner</h1></body></html>",
+        "<!doctype html><html><head><script src=\"/recode-app-sdk.js\"></script></head><body><h1>Variant B Bold Winner</h1></body></html>",
     )
     .expect("write b");
 
@@ -310,6 +310,30 @@ async fn live_stream_runtime_telemetry_bakeoff_and_ship_work_end_to_end() {
         .await
         .expect("blocked publish");
     assert_eq!(blocked_pub.status(), reqwest::StatusCode::CONFLICT);
+
+    let providers_res: Value = client
+        .get(format!("{origin}/api/ship/providers"))
+        .header("Authorization", &auth_hdr)
+        .send()
+        .await
+        .expect("ship providers")
+        .json()
+        .await
+        .expect("ship providers json");
+    let providers = providers_res["providers"]
+        .as_array()
+        .expect("providers array");
+    assert_eq!(providers.len(), 3);
+
+    let blocked_deploy = client
+        .post(format!("{origin}/api/ship/deploy-public"))
+        .header("Authorization", &auth_hdr)
+        .header("Origin", &origin)
+        .json(&json!({ "provider": "github_pages", "slug": "pulse-live" }))
+        .send()
+        .await
+        .expect("blocked public deploy");
+    assert_eq!(blocked_deploy.status(), reqwest::StatusCode::CONFLICT);
     fs::remove_file(project.join("leak.txt")).expect("clean leak");
 
     //    b) Clean workspace publishes to live capability-gated `/published/pulse-live/?key=...` + `.tar.gz`
@@ -353,6 +377,21 @@ async fn live_stream_runtime_telemetry_bakeoff_and_ship_work_end_to_end() {
         .to_owned();
     let pub_html = pub_resp.text().await.expect("live app html");
     assert!(pub_html.contains("Variant B Bold Winner"));
+    assert!(
+        pub_html.contains("src=\"./recode-app-sdk.js\""),
+        "published app HTML should rewrite /recode-app-sdk.js to portable relative ./recode-app-sdk.js"
+    );
+    let portable_sdk = client
+        .get(format!("{origin}/published/pulse-live/recode-app-sdk.js"))
+        .header("Cookie", &set_cookie)
+        .send()
+        .await
+        .expect("portable sdk")
+        .text()
+        .await
+        .expect("portable sdk js");
+    assert!(portable_sdk.contains("BroadcastChannel"));
+    assert!(portable_sdk.contains("localStorage"));
     let sub_css = client
         .get(format!("{origin}/published/pulse-live/styles.css"))
         .header("Cookie", &set_cookie)

@@ -80,7 +80,10 @@ async function ensureBinary() {
 
 try {
   const binPath = await ensureBinary();
-  const child = spawnSync(binPath, process.argv.slice(2), { stdio: "inherit" });
+  const child = spawnSync(binPath, process.argv.slice(2), {
+    stdio: "inherit",
+    env: { ...process.env, RECODE_INSTALL_CHANNEL: "npm" },
+  });
   if (child.error) {
     throw child.error;
   }

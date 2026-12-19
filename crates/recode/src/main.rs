@@ -2,9 +2,11 @@
 
 use anyhow::{Context, Result, bail};
 use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
+use install_info::{
+    find_installed_macos_app, print_channel_and_deploy_readiness, print_local_install_summary,
+};
 #[cfg(test)]
-use install_info::find_installed_macos_app_in;
-use install_info::{find_installed_macos_app, format_install_lines, macos_app_version};
+use install_info::{find_installed_macos_app_in, format_install_lines};
 #[cfg(test)]
 use pair::resolve_pair_preset;
 use pair::{PairPresetArg, resolve_pair_from_env};
@@ -40,6 +42,7 @@ mod config_sync;
 mod context_take;
 mod dashboard;
 mod evaluation;
+mod github_cli;
 mod helper_print;
 mod hidden_input;
 mod imorb;
@@ -543,6 +546,8 @@ enum Command {
     },
     /// Git-native team governance (`.recode/settings.json`, SHA-256 trust, checked-in skills).
     Team(team_cli::TeamArgs),
+    /// Scaffold or inspect `.github/workflows/recode.yml` (PR Proof Receipts + `@recode` comments).
+    Github(github_cli::GithubArgs),
     /// Build a verified PR Proof Receipt (diff SHA-256, test pass/fail, spend, secret scan, `--pr`).
     Proof(proof_cli::ProofArgs),
     /// Run the reproducible Cost & Token-Efficiency Benchmark (`--offline` or live `--provider`).
@@ -1340,6 +1345,7 @@ async fn run_cli() -> Result<()> {
             Command::Worktrees { action } => worktrees::run(action),
             Command::Config { action } => config_sync::run(action),
             Command::Team(a) => team_cli::run(a),
+            Command::Github(a) => github_cli::run(a),
             Command::Proof(a) => proof_cli::run(a),
             Command::Bench(a) => bench_cli::run(a).await,
             Command::Acp(acp_args) => acp::run(acp_args).await,
@@ -3652,24 +3658,8 @@ fn print_local_readiness(args: &Args) {
         None
     });
     let exe = std::env::current_exe().ok();
-    let mac_app = if cfg!(target_os = "macos") {
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        find_installed_macos_app(home.as_deref()).map(|path| {
-            let version = macos_app_version(&path);
-            (path, version)
-        })
-    } else {
-        None
-    };
-    for line in format_install_lines(
-        env!("CARGO_PKG_VERSION"),
-        exe.as_deref(),
-        mac_app
-            .as_ref()
-            .map(|(path, version)| (path.as_path(), version.as_deref())),
-    ) {
-        println!("{line}");
-    }
+    print_local_install_summary(env!("CARGO_PKG_VERSION"), exe.as_deref());
+    print_channel_and_deploy_readiness(exe.as_deref());
     if let Some(path) = &args.mock {
         println!("Provider: scripted mock; no API key is needed.");
         if std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
@@ -4100,24 +4090,7 @@ fn run_update(version: Option<String>, check: bool, dismiss: bool) -> Result<()>
 
     let exe = std::env::current_exe().ok();
     let method = update_check::detect_install_method(exe.as_deref());
-    let mac_app = if cfg!(target_os = "macos") {
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        find_installed_macos_app(home.as_deref()).map(|path| {
-            let app_ver = macos_app_version(&path);
-            (path, app_ver)
-        })
-    } else {
-        None
-    };
-    for line in format_install_lines(
-        current,
-        exe.as_deref(),
-        mac_app
-            .as_ref()
-            .map(|(path, app_ver)| (path.as_path(), app_ver.as_deref())),
-    ) {
-        println!("{line}");
-    }
+    print_local_install_summary(current, exe.as_deref());
     let validated = match version.as_deref() {
         Some(tag) => Some(validate_release_tag(tag)?.to_string()),
         None => None,

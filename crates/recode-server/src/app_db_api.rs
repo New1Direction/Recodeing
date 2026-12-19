@@ -267,74 +267,28 @@ fn emit_change(slug: &str, kind: &str, target: &str) {
     let _ = bus().send(msg);
 }
 
-const SDK_JS: &str = r#""use strict";
-(() => {
-  function detectSlug() {
-    const m = /^\/published\/([a-z0-9_-]+)/i.exec(location.pathname || "");
-    return m ? m[1] : "workspace";
-  }
-  const slug = detectSlug();
-  const qKey = new URLSearchParams(location.search || "").get("key") || "";
-  const withKey = (p) => (qKey ? `${p}${p.includes("?") ? "&" : "?"}key=${encodeURIComponent(qKey)}` : p);
+#[path = "app_db_sdk.rs"]
+mod app_db_sdk;
+use app_db_sdk::{SDK_JS, build_portable_sdk_bundle};
 
-  async function req(method, path, body) {
-    const headers = {};
-    if (body !== undefined) headers["Content-Type"] = "application/json";
-    const res = await fetch(withKey(path), {
-      method,
-      credentials: "same-origin",
-      headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.message || data.error || `HTTP ${res.status}`);
-    return data;
-  }
-
-  globalThis.RecodeDB = {
-    slug,
-    collection(name) {
-      const col = encodeURIComponent(String(name || "items"));
-      const base = `/app-db/${encodeURIComponent(slug)}/${col}`;
-      return {
-        async list() {
-          const d = await req("GET", base);
-          return Array.isArray(d.items) ? d.items : [];
-        },
-        async add(doc) {
-          const d = await req("POST", base, doc || {});
-          return d.item;
-        },
-        async update(id, patch) {
-          const d = await req("PATCH", `${base}/${encodeURIComponent(id)}`, patch || {});
-          return d.item;
-        },
-        async remove(id) {
-          return req("DELETE", `${base}/${encodeURIComponent(id)}`);
-        },
-      };
-    },
-    kv: {
-      async get(key, fallback = null) {
-        const d = await req("GET", `/app-db/${encodeURIComponent(slug)}/_kv/${encodeURIComponent(key)}`);
-        return d.value === undefined || d.value === null ? fallback : d.value;
-      },
-      async set(key, value) {
-        const d = await req("PUT", `/app-db/${encodeURIComponent(slug)}/_kv/${encodeURIComponent(key)}`, { value });
-        return d.value;
-      },
-    },
-    subscribe(onEvent) {
-      if (typeof EventSource === "undefined") return () => {};
-      const es = new EventSource(withKey(`/app-db/${encodeURIComponent(slug)}/_events`));
-      es.onmessage = (ev) => {
-        try { onEvent(JSON.parse(ev.data)); } catch {}
-      };
-      return () => es.close();
-    },
-  };
-})();
-"#;
+pub(crate) fn export_portable_sdk_bundle_js(
+    state: &Shared,
+    slug: &str,
+    include_seed: bool,
+    static_only: bool,
+) -> String {
+    let seed = if include_seed {
+        let ws_slug = slugify_project(&state.current_project());
+        let db = load_db(state, &ws_slug);
+        Some(json!({
+            "kv": db.kv,
+            "collections": db.collections,
+        }))
+    } else {
+        None
+    };
+    build_portable_sdk_bundle(slug, seed, static_only)
+}
 
 async fn serve_sdk_js() -> Response {
     (

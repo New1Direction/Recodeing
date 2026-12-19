@@ -1,8 +1,10 @@
 //! CLI entrypoint for `recode bench` — reproducible Cost & Token-Efficiency Benchmark.
 
 use anyhow::{Context, Result, bail};
-use clap::Args;
-use recode_agent::bench::{LiveBenchTarget, format_markdown, run_benchmark};
+use clap::{Args, ValueEnum};
+use recode_agent::bench::{
+    BenchOptions, BenchSuite, LiveBenchTarget, format_markdown, run_benchmark_with_options,
+};
 use recode_agent::budget::RunUsage;
 use recode_core::paths::Dirs;
 use recode_ext::settings;
@@ -61,11 +63,38 @@ pub(crate) fn usage_summary_json(u: RunUsage) -> serde_json::Value {
     })
 }
 
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+pub(crate) enum BenchSuiteArg {
+    /// Core 3-task multi-file efficiency & log-storm suite.
+    #[default]
+    Core,
+    /// Polyglot 3-task Python (`unittest`), TypeScript (`node`), and Rust (`rustc --test`) suite.
+    Polyglot,
+    /// Combined 6-task suite (`core` + `polyglot`).
+    All,
+}
+
+impl From<BenchSuiteArg> for BenchSuite {
+    fn from(value: BenchSuiteArg) -> Self {
+        match value {
+            BenchSuiteArg::Core => Self::Core,
+            BenchSuiteArg::Polyglot => Self::Polyglot,
+            BenchSuiteArg::All => Self::All,
+        }
+    }
+}
+
 #[derive(Args, Debug)]
 pub(crate) struct BenchArgs {
     /// Run deterministic zero-API-cost wire-prefix simulation (default when no --provider is set).
     #[arg(long)]
     pub(crate) offline: bool,
+    /// Task suite to execute (`core`, `polyglot` Python/TypeScript/Rust, or `all`).
+    #[arg(long, value_enum, default_value_t = BenchSuiteArg::Core)]
+    pub(crate) suite: BenchSuiteArg,
+    /// Include the minimal Bitter-Lesson `--unplugged` harness (`execute_command` + meter + comp) as a third arm.
+    #[arg(long)]
+    pub(crate) unplugged: bool,
     /// Model rate card to price simulated tokens against in `--offline` mode
     /// (e.g. `claude-sonnet-5-5`, `claude-opus-5-5`, `deepseek-flash`, `gpt-6-sol`).
     #[arg(long, default_value = "claude-sonnet-5-5")]
@@ -159,9 +188,16 @@ pub(crate) async fn run(args: BenchArgs) -> Result<()> {
         .as_ref()
         .map(|t| t.model.as_str())
         .unwrap_or(args.price_as.as_str());
-    let report = run_benchmark(price_model, live_target.as_ref())
-        .await
-        .context("benchmark run failed")?;
+    let report = run_benchmark_with_options(
+        price_model,
+        live_target.as_ref(),
+        BenchOptions {
+            suite: args.suite.into(),
+            include_unplugged: args.unplugged,
+        },
+    )
+    .await
+    .context("benchmark run failed")?;
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
@@ -176,8 +212,9 @@ pub(crate) async fn run(args: BenchArgs) -> Result<()> {
                 .map(|m| format!("${:.4}", m as f64 / 1_000_000.0))
                 .unwrap_or_else(|| "unpriced".into());
             println!(
-                "  {:<24} {:<7} pass={} in={} cache={:.1}% busts={} tool_out={}B cost={}",
+                "  {:<24} [{:<10}] {:<9} pass={} in={} cache={:.1}% busts={} tool_out={}B cost={}",
                 t.task,
+                t.language,
                 t.arm,
                 t.passed,
                 t.total_input_tokens,

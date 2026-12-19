@@ -8,11 +8,10 @@ Recodeing ships a 1-command reproducible benchmark (`recode bench`) that runs a 
 ## Reproduce in 1 Second (Zero API Spend)
 
 ```sh
-# Deterministic wire-prefix LCP cache simulation priced via Recodeing's built-in rate cards:
+# Determine wire-prefix LCP cache simulation priced via Recodeing's built-in rate cards:
 recode bench --offline --price-as claude-sonnet-5-5 --markdown
-recode bench --offline --price-as claude-opus-5-5 --markdown
-recode bench --offline --price-as deepseek-flash --markdown
-recode bench --offline --json
+recode bench --offline --suite polyglot --unplugged --price-as claude-sonnet-5-5 --markdown
+recode bench --offline --suite all --unplugged --json
 ```
 
 ### Captured Offline Wire-Prefix Receipts
@@ -43,7 +42,7 @@ recode bench --provider anthropic --model claude-sonnet-5-5 --max-usd 2.0 --mark
 recode bench --provider chatgpt --model gpt-6.3-astra --max-usd 1.0 --markdown
 ```
 
-Live runs record `accounting: "live_provider_metered"` using exact provider-reported `Usage` and `recode-llm` rate cards.
+Live runs record `accounting: "live_provider_metered"` using exact provider-reported `Usage` and `recode-llm` rate cards. Pass `--suite polyglot` (or `--suite all`) to grade real **Python** (`python3 -m unittest`), **TypeScript/Node** (`node`), and **Rust** (`rustc --test`) multi-file tasks, and pass `--unplugged` to compare the full structured-tool stack against Recodeing's minimal single-tool (`execute_command` + meter + editable `comp`) harness side by side.
 
 ## Efficiency Mechanisms Verified
 
