@@ -583,11 +583,7 @@ fn draw_modal(frame: &mut Frame<'_>, area: Rect, modal: &ModalPrompt, state: &Ap
     };
 
     frame.render_widget(Clear, popup);
-    let modal_title = if state.is_model_picker_open() {
-        " Switch model "
-    } else {
-        " Action required "
-    };
+    let modal_title = state.local_picker_title().unwrap_or(" Action required ");
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)

@@ -5,7 +5,7 @@
 // Every site on the same origin shares one set of caches (on GitHub Pages, that is every
 // project under the same account), so cleanup only ever touches caches with this prefix.
 const CACHE_PREFIX = "recodeing-browser-os-";
-const CACHE_NAME = "recodeing-browser-os-v39";
+const CACHE_NAME = "recodeing-browser-os-v40";
 const CORE_ASSETS = [
   "./",
   "./index.html",
@@ -75,6 +75,7 @@ const CORE_ASSETS = [
   "./mobile.js",
   "./changes-panel.js",
   "./run-choices.js",
+  "./rc-icons.js",
   "./dashboard.js",
   "./cloud-onboard.js",
   "./rebot-home.js",

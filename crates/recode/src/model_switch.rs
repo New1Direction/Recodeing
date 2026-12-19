@@ -298,6 +298,36 @@ pub(crate) fn build_tui_hook(
     })
 }
 
+pub(crate) fn build_web_teleport_hook(project: std::path::PathBuf) -> recode_tui::WebTeleportHook {
+    recode_tui::WebTeleportHook::new(move |take_id, provider, model| {
+        let exe = std::env::current_exe()
+            .map_err(|e| format!("cannot resolve recode executable: {e}"))?;
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.arg("desktop")
+            .arg("--browser-window")
+            .arg("--project")
+            .arg(&project);
+        if !provider.trim().is_empty() {
+            cmd.arg("--provider").arg(provider);
+        }
+        if !model.trim().is_empty() {
+            cmd.arg("--model").arg(model);
+        }
+        if !take_id.trim().is_empty() {
+            cmd.env("RECODE_INITIAL_TAKE", take_id);
+        }
+        cmd.current_dir(&project)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        cmd.spawn()
+            .map_err(|e| format!("cannot spawn `recode desktop`: {e}"))?;
+        Ok(format!(
+            "Opening conversation {take_id} live in Recodeing Studio…"
+        ))
+    })
+}
+
 pub(crate) fn handle_repl_model_command(
     target: &str,
     agent: &mut recode_agent::Agent,

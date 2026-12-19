@@ -3150,18 +3150,14 @@ async fn run_cli() -> Result<()> {
                     recode_core::theme::builtin_themes(),
                 )
             };
-            let tui_available_models = model_switch::discover_tui_models(
-                Some(&tui_provider),
-                Some(&tui_model),
-                Some(settings),
-            );
-            let tui_model_switcher = model_switch::build_tui_hook(
-                settings.clone(),
-                args.mock.as_ref().map(|_| Arc::clone(&main_provider)),
-            );
             recode_tui::run(
                 &mut agent,
                 recode_tui::TuiConfig {
+                    available_models: model_switch::discover_tui_models(
+                        Some(&tui_provider),
+                        Some(&tui_model),
+                        Some(settings),
+                    ),
                     model: tui_model,
                     provider: tui_provider,
                     gate_mode: gate_label.into(),
@@ -3175,8 +3171,11 @@ async fn run_cli() -> Result<()> {
                     checklist_path: effective_checklist.clone(),
                     mcp_socket: effective_mcp_socket.clone(),
                     unplugged: args.unplugged,
-                    available_models: tui_available_models,
-                    model_switcher: tui_model_switcher,
+                    model_switcher: model_switch::build_tui_hook(
+                        settings.clone(),
+                        args.mock.as_ref().map(|_| Arc::clone(&main_provider)),
+                    ),
+                    web_teleporter: model_switch::build_web_teleport_hook(cwd.clone()),
                 },
             )
             .await

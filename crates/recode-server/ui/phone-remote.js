@@ -42,8 +42,8 @@
       if (previewLinkEl) {
         previewLinkEl.hidden = false;
         previewLinkEl.textContent = p.has_web_app
-          ? "⚡ Open Live App on Phone"
-          : "⚡ Preview Workspace HTML";
+          ? "Open Live App on Phone"
+          : "Preview Workspace HTML";
       }
       if (sharedLinkEl) {
         if (p.shared_room && p.shared_room.token) {
@@ -73,24 +73,24 @@
     pulseCard.append(make("h2", null, "Live Mac Workspace"));
     pulseMetaEl = make("p", "stat", "Loading workspace status…");
     const actionsRow = make("div", "row");
-    previewLinkEl = make("a", "btn primary", "⚡ Open Live App on Phone");
+    previewLinkEl = make("a", "btn primary", "Open Live App on Phone");
     previewLinkEl.href = "/app-preview/";
-    sharedLinkEl = make("a", "btn", "👥 Open Shared Room");
+    sharedLinkEl = make("a", "btn", "Open Shared Room");
     sharedLinkEl.hidden = true;
-    const pinsBtn = make("button", "btn", "📌 Run Pins");
+    const pinsBtn = make("button", "btn", "Run Pins");
     pinsBtn.type = "button";
     actionsRow.append(previewLinkEl, pinsBtn, sharedLinkEl);
     pulseCard.append(pulseMetaEl, actionsRow);
 
     const promptCard = make("section", "card");
-    promptCard.append(make("h2", null, "Send Task or Walk Away"));
+    promptCard.append(make("h2", null, "Send Task or Start Background Orb"));
     const input = make("textarea");
     input.placeholder = "Describe a change, dictate with iOS/Android mic, or spin up an Orb…";
     const sendRow = make("div", "row");
     sendRow.style.marginTop = "10px";
     const sendMacBtn = make("button", "btn primary", "Send to Mac Chat →");
     sendMacBtn.type = "button";
-    const sendOrbBtn = make("button", "btn", "☁️ Start Background Orb");
+    const sendOrbBtn = make("button", "btn", "Start Background Orb");
     sendOrbBtn.type = "button";
     sendRow.append(sendMacBtn, sendOrbBtn);
     feedbackEl = make("p", "stat", "");

@@ -62,6 +62,14 @@
     return api("POST", "/api/pins/verify", {});
   }
 
+  function setIco(el, iconName, label, size = 13) {
+    if (typeof globalThis.rcSetIconText === "function") {
+      return globalThis.rcSetIconText(el, iconName, label, size);
+    }
+    el.textContent = label;
+    return el;
+  }
+
   let modalEl = null;
   function closeModal() {
     if (modalEl) { modalEl.remove(); modalEl = null; }
@@ -75,8 +83,7 @@
       body.replaceChildren();
 
       const topActions = make("div", "ft-nav-btns");
-      topActions.append(
-        btn("📌 Auto-Pin Current UI (index.html)", "button primary btn-xs", async (b) => {
+      const autoPinBtn = btn("Auto-Pin Current UI (index.html)", "button primary btn-xs", async (b) => {
           b.disabled = true;
           try {
             await pinCurrentState();
@@ -84,15 +91,17 @@
           } catch (err) {
             b.textContent = err.message;
           } finally { b.disabled = false; }
-        }),
-        btn("▶ Re-Verify All Pins", "button secondary btn-xs", async (b) => {
+        });
+      setIco(autoPinBtn, "pin", "Auto-Pin Current UI (index.html)", 13);
+      const reverifyBtn = btn("Re-Verify All Pins", "button secondary btn-xs", async (b) => {
           b.disabled = true;
           try {
             await verifyAll();
             await renderPinsBody(body);
           } finally { b.disabled = false; }
-        }),
-      );
+        });
+      setIco(reverifyBtn, "refresh", "Re-Verify All Pins", 13);
+      topActions.append(autoPinBtn, reverifyBtn);
       body.append(topActions);
 
       const customForm = make("form", "orb-form-row");
@@ -149,12 +158,12 @@
         );
         const right = make("div", "ft-nav-btns");
         if (p.last_passed === false) {
-          right.append(
-            btn("🛠 Fix in Chat", "button primary btn-xs", () => {
+          const fixB = btn("Fix in Chat", "button primary btn-xs", () => {
               closeModal();
               sendRegressionToChat([{ title: p.title, target: p.target, detail: p.last_detail }]);
-            }),
-          );
+            });
+          setIco(fixB, "wrench", "Fix in Chat", 13);
+          right.append(fixB);
         }
         right.append(
           btn("Remove", "button quiet btn-xs", async () => {
@@ -162,7 +171,9 @@
             await renderPinsBody(body);
           }),
         );
-        top.append(make("strong", null, `📌 ${p.title}`), badge, right);
+        const titleEl = make("strong", null);
+        setIco(titleEl, "pin", p.title, 13);
+        top.append(titleEl, badge, right);
         const detailText = p.last_detail
           || (p.must_contain?.length ? `Landmarks: ${p.must_contain.join(", ")}` : p.target);
         c.append(top, make("div", "rebot-card-meta", detailText));
@@ -179,9 +190,11 @@
     const wrap = make("div", "rebot-sheet");
     const card = make("div", "rebot-sheet-card orb-modal-card");
     const head = make("div", "rebot-sheet-head");
+    const hTitle = make("h3", null);
+    setIco(hTitle, "pin", "Behavioral Pins (Zero-Code Regression Guards)", 16);
     head.append(
-      make("h3", null, "📌 Behavioral Pins (Zero-Code Regression Guards)"),
-      btn("✕", "button quiet btn-xs", closeModal, "Close"),
+      hTitle,
+      btn("Close", "button quiet btn-xs", closeModal, "Close"),
     );
     const body = make("div", "orb-modal-body");
     card.append(head, body);

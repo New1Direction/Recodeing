@@ -96,7 +96,10 @@
       toggleBtn.textContent = collapsed ? "▸ Output" : "▾ Output";
     });
 
-    const bakeBtn = el("button", "rc-mini-btn", "⚡ 2x Compare");
+    const bakeBtn = el("button", "rc-mini-btn", "2x Compare");
+    if (typeof globalThis.rcSetIconText === "function") {
+      globalThis.rcSetIconText(bakeBtn, "split", "2x Compare", 12);
+    }
     bakeBtn.type = "button";
     bakeBtn.title = "Fork a 2x side-by-side parallel model bake-off";
     bakeBtn.addEventListener("click", () => {
@@ -111,12 +114,21 @@
 
     // Mid-turn steer bar
     const steerRow = el("div", "rc-live-steer-bar");
-    const modeBtn = el("button", "rc-steer-mode-btn", "⚡ Steer Now");
+    const modeBtn = el("button", "rc-steer-mode-btn", "Steer Now");
+    if (typeof globalThis.rcSetIconText === "function") {
+      globalThis.rcSetIconText(modeBtn, "bolt", "Steer Now", 12);
+    }
     modeBtn.type = "button";
     modeBtn.title = "Toggle between injecting before the next step (punch_in) or queueing after turn (line_up)";
     modeBtn.addEventListener("click", () => {
       modeSelect = modeSelect === "punch_in" ? "line_up" : "punch_in";
-      modeBtn.textContent = modeSelect === "punch_in" ? "⚡ Steer Now" : "⏳ Queue Next";
+      const nextText = modeSelect === "punch_in" ? "Steer Now" : "Queue Next";
+      const nextIco = modeSelect === "punch_in" ? "bolt" : "clock";
+      if (typeof globalThis.rcSetIconText === "function") {
+        globalThis.rcSetIconText(modeBtn, nextIco, nextText, 12);
+      } else {
+        modeBtn.textContent = nextText;
+      }
       modeBtn.classList.toggle("is-queue", modeSelect === "line_up");
     });
 

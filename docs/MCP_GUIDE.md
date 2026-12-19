@@ -47,6 +47,19 @@ test server and calls its `echo` tool. In the JSON output, look for a `tool_resu
 known test server; fixed mock responses do not measure model quality. The
 temporary directory remains on disk; its path is printed so you can remove it when finished.
 
+## 1-Click MCP Integrations Catalog (`recode mcp presets | add | remove`)
+
+You can install curated personal MCP servers without hand-editing JSON — either from **✦ Studio → 🔌 1-Click Integrations (MCP)** in the dashboard/macOS app or from the CLI:
+
+```sh
+recode mcp presets
+recode mcp add playwright
+recode mcp add github --secret ghp_your_token
+recode mcp remove github
+```
+
+Built-in presets include `github`, `playwright`, `postgres`, `sqlite`, `linear`, `sentry`, `stripe`, and `recode-tui`. When `--secret` is provided (or pasted in Studio), the credential is saved inside the owner-only (`0600`) `mcp-secrets.json` lockbox in your Recodeing data directory while `settings.json` stores only a `${VAR_NAME}` reference.
+
 ## Choose where to configure a server
 
 | Server | Configuration | What to review |

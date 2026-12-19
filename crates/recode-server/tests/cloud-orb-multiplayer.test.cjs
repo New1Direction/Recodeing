@@ -7,6 +7,7 @@ const vm = require("node:vm");
 
 const UI_DIR = path.join(__dirname, "..", "ui");
 const NEW_FILES = [
+  "rc-icons.js",
   "file-tour.js",
   "orb-fleet.js",
   "multiplayer.js",
@@ -111,4 +112,19 @@ test("Browser Studio live folder bridge, Gemini/Ollama BYOK, and Cloud RecodeDB 
   assert.match(gpuSrc, /generativelanguage\.googleapis\.com/);
   assert.match(gpuSrc, /127\.0\.0\.1:11434/);
   assert.match(shipSrc, /\/api\/ship\/provision-cloud-db/);
+});
+
+test("Studio UI uses custom monochrome SVG icons (rc-icons.js) with zero color emojis", () => {
+  const emojiRe = /[\u{1F300}-\u{1FAFF}\u26A1\u2728\u2726]/u;
+  for (const file of [...NEW_FILES, "index.html", "rebot-home.js", "walkaway.js", "walkaway-app.js"]) {
+    const src = fs.readFileSync(path.join(UI_DIR, file), "utf8");
+    for (const line of src.split("\n")) {
+      if (line.trim().startsWith("//")) continue;
+      assert.equal(emojiRe.test(line), false, `${file} must not contain color emojis: ${line.trim()}`);
+    }
+  }
+  const html = fs.readFileSync(path.join(UI_DIR, "index.html"), "utf8");
+  const toolsBlock = html.slice(html.indexOf('id="rail-tools-list"'));
+  assert.ok(toolsBlock.includes('id="nav-walkaway"'), "Background Runs must live inside collapsed Tools");
+  assert.ok(toolsBlock.includes("Background Runs"), "Walk Away renamed to Background Runs");
 });

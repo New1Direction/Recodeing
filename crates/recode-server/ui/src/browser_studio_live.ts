@@ -209,11 +209,22 @@ function refreshToolbarBadge(): void {
   const gpu = (globalThis as any).RecodeWebGPU;
   const byok = gpu?.getByokConfig?.();
   const aiActive = Boolean(gpu?.isByokActive?.());
-  const parts = [
-    mountedHandle ? `📂 ${mountedName} (Live Disk)` : "📂 Open Local Folder",
-    aiActive ? `⚡ ${byok.provider}` : "🔑 Connect AI",
-  ];
-  toolbarBtn.textContent = parts.join(" · ");
+  const folderLabel = mountedHandle ? `${mountedName} (Live Disk)` : "Open Local Folder";
+  const aiLabel = aiActive ? `${byok.provider}` : "Connect AI";
+  const rcIcon = (globalThis as any).rcIcon;
+  if (typeof rcIcon === "function" && typeof toolbarBtn.replaceChildren === "function") {
+    const sep = document.createTextNode(" · ");
+    const s1 = document.createElement("span");
+    s1.textContent = folderLabel;
+    const s2 = document.createElement("span");
+    s2.textContent = aiLabel;
+    toolbarBtn.replaceChildren(rcIcon("folder", 13), s1, sep, rcIcon(aiActive ? "bolt" : "key", 13), s2);
+    toolbarBtn.style.display = "inline-flex";
+    toolbarBtn.style.alignItems = "center";
+    toolbarBtn.style.gap = "6px";
+  } else {
+    toolbarBtn.textContent = `${folderLabel} · ${aiLabel}`;
+  }
 }
 
 function openLiveBridgeModal(): void {
@@ -266,8 +277,13 @@ function openLiveBridgeModal(): void {
   const folderBtns = el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;" });
   const mountBtn = el("button", {
     type: "button",
-    style: "background:#10b981;color:#04130c;border:none;border-radius:8px;padding:7px 12px;font-weight:600;font-size:12.5px;cursor:pointer;",
-  }, "📂 Mount Local Folder (Read/Write)");
+    style: "background:#10b981;color:#04130c;border:none;border-radius:8px;padding:7px 12px;font-weight:600;font-size:12.5px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;",
+  }, "Mount Local Folder (Read/Write)");
+  const rcIconFn = (globalThis as any).rcIcon;
+  if (typeof rcIconFn === "function") {
+    const lbl = el("span", undefined, "Mount Local Folder (Read/Write)");
+    mountBtn.replaceChildren(rcIconFn("folder", 14), lbl);
+  }
   mountBtn.onclick = async () => {
     const res = await fetch("/api/browser/disk-folder", {
       method: "POST",

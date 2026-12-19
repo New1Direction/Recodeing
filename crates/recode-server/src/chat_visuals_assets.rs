@@ -24,6 +24,8 @@ pub(crate) mod file_tour_api;
 pub(crate) mod lessons_api;
 #[path = "librarian_api.rs"]
 pub(crate) mod librarian_api;
+#[path = "mcp_catalog_api.rs"]
+pub(crate) mod mcp_catalog_api;
 #[path = "phone_pair_api.rs"]
 pub(crate) mod phone_pair_api;
 #[path = "pins_api.rs"]
@@ -36,6 +38,8 @@ pub(crate) mod runtime_telemetry_api;
 pub(crate) mod ship_api;
 #[path = "tool_stream_api.rs"]
 pub(crate) mod tool_stream_api;
+#[path = "undo_api.rs"]
+pub(crate) mod undo_api;
 #[path = "update_api.rs"]
 pub(crate) mod update_api;
 #[path = "visual_audit_api.rs"]
@@ -56,6 +60,8 @@ static DIAGRAMS_JS: CachedAsset =
     CachedAsset::new("chat-diagrams.js", include_bytes!("../ui/chat-diagrams.js"));
 static VISUALS_CSS: CachedAsset =
     CachedAsset::new("chat-visuals.css", include_bytes!("../ui/chat-visuals.css"));
+static RC_ICONS_JS: CachedAsset =
+    CachedAsset::new("rc-icons.js", include_bytes!("../ui/rc-icons.js"));
 static ACTIVITY_JS: CachedAsset =
     CachedAsset::new("chat-activity.js", include_bytes!("../ui/chat-activity.js"));
 static IMAGES_JS: CachedAsset =
@@ -96,6 +102,7 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route("/chat-visuals.js", get(visuals_js))
         .route("/chat-diagrams.js", get(diagrams_js))
         .route("/chat-visuals.css", get(visuals_css))
+        .route("/rc-icons.js", get(rc_icons_js))
         .route("/studio-fullstack.css", get(studio_fullstack_css))
         .route("/chat-activity.js", get(activity_js))
         .route("/chat-images.js", get(images_js))
@@ -116,6 +123,7 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route("/studio-hub.js", get(studio_hub_js))
         .merge(project_media::routes())
         .merge(librarian_api::routes())
+        .merge(mcp_catalog_api::routes())
         .merge(file_tour_api::routes())
         .merge(lessons_api::routes())
         .merge(visual_audit_api::routes())
@@ -127,6 +135,7 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .merge(pins_api::routes())
         .merge(visual_intake_api::routes())
         .merge(phone_pair_api::routes())
+        .merge(undo_api::routes())
         .merge(update_api::routes())
         .merge(workspace_bridge_api::routes())
 }
@@ -138,6 +147,10 @@ async fn studio_fullstack_css(State(state): State<Arc<Shared>>, headers: HeaderM
         "text/css; charset=utf-8",
         &STUDIO_FULLSTACK_CSS,
     )
+}
+
+async fn rc_icons_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, JS, &RC_ICONS_JS)
 }
 
 async fn pins_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {

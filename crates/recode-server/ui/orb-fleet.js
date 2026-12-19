@@ -84,9 +84,13 @@
     const wrap = make("div", "rebot-sheet");
     const card = make("div", "rebot-sheet-card orb-modal-card");
     const head = make("div", "rebot-sheet-head");
+    const hTitle = make("h3", null, "Cloud Orb Fleet & Triggers");
+    if (typeof globalThis.rcSetIconText === "function") {
+      globalThis.rcSetIconText(hTitle, "cloud", "Cloud Orb Fleet & Triggers", 16);
+    }
     head.append(
-      make("h3", null, "☁️ Cloud Orb Fleet & Triggers"),
-      btn("✕", "button quiet btn-xs", closeModal, "Close"),
+      hTitle,
+      btn("Close", "button quiet btn-xs", closeModal, "Close"),
     );
 
     const tabs = make("div", "rebot-mode-seg orb-tabs");
@@ -368,7 +372,11 @@
     badge.id = "orb-fleet-badge";
     badge.hidden = true;
     badge.textContent = "0";
-    b.append(make("span", null, "☁️ Orbs"), badge);
+    const labelSpan = make("span", null, "Orbs");
+    if (typeof globalThis.rcSetIconText === "function") {
+      globalThis.rcSetIconText(labelSpan, "cloud", "Orbs", 13);
+    }
+    b.append(labelSpan, badge);
     b.addEventListener("click", () => void openFleetModal("", "orbs"));
     actions.insertBefore(b, actions.firstChild);
     void refreshTopbarBadge();

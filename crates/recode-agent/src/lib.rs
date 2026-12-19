@@ -46,6 +46,7 @@ mod scratch;
 mod search_subagent;
 mod second_ear;
 mod session;
+pub use session::SavedTakeSummary;
 mod skills;
 pub mod solver;
 mod stream_filter;
@@ -55,8 +56,11 @@ mod test_lock;
 #[cfg(test)]
 mod tests;
 mod tool_support;
+pub use recode_ext::turn_undo;
 mod unplugged;
 mod unplugged_comp;
+mod verify_ui;
+use verify_ui::verify_ui_spec;
 pub mod worktree;
 
 use lessons::*;

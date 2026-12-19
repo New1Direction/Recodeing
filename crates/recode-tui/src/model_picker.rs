@@ -1,11 +1,152 @@
-//! Interactive `/model` (`/models`, `/provider`) picker and built-in slash prompt templates for
-//! `AppState`.
+//! Interactive `/model`, `/resume`, `/effort`, `/until`, `/web`, and built-in slash prompt
+//! templates for `AppState`.
 
-use crate::TuiModelOption;
 use crate::sanitize::{redact_and_sanitize, sanitize_terminal_text};
 use crate::state::{AppState, EntryKind, ModalPrompt, TranscriptEntry, UiAction};
+use crate::{TuiModelOption, TuiTakeOption, TuiUntilSpec};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use recode_core::{Question, QuestionKind};
+use recode_core::{Block, Effort, Message, Question, QuestionKind, Role};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum LocalPicker {
+    Model,
+    Effort,
+    Resume(Vec<TuiTakeOption>),
+}
+
+pub(crate) const TUI_SLASH_COMMANDS: &[(&str, &str)] = &[
+    ("/help", "List commands & keybindings"),
+    ("/model", "Pick or switch active model & provider"),
+    ("/models", "Pick or switch active model & provider"),
+    ("/resume", "Pick or resume a saved project conversation"),
+    ("/effort", "Pick or set reasoning effort (auto|low..max)"),
+    (
+        "/until",
+        "Keep rolling until check passes (/until <cmd> | off)",
+    ),
+    (
+        "/web",
+        "Open active conversation live in Web / Desktop Studio",
+    ),
+    (
+        "/undo",
+        "Revert latest turn's file & App DB changes (/undo [list])",
+    ),
+    ("/redo", "Re-apply most recently undone turn"),
+    ("/clear", "Clear transcript (or Ctrl-L)"),
+    ("/status", "Show session mode, model & tokens"),
+    ("/cost", "Show session token usage"),
+    ("/mode", "Switch quick, standard, thorough, or plan"),
+    ("/pair", "Show SOTA pairing (opus+neon | neon+opus)"),
+    ("/brief", "Run PR brief review of current diff"),
+    ("/thinking", "Toggle thinking display"),
+    ("/steps", "Show or fold the agent's steps (Ctrl-O)"),
+    ("/diff", "Show git status & diff summary"),
+    ("/shortcuts", "Show keyboard shortcuts"),
+    ("/theme", "List or switch terminal theme"),
+    ("/checklist", "Toggle, load, or update QA checklist"),
+    ("/sandbox", "Control instant Linux sandbox"),
+    ("/handoff", "Carry context into a new take"),
+    ("/mcp", "List MCP servers; /mcp off|on <server>"),
+    ("/ralph", "Autonomous loop until checks pass"),
+    ("/critique", "Audit code/UI against DESIGN.md"),
+    ("/graph", "Inspect local codebase dependency graph"),
+    ("/update", "Check current version and update commands"),
+    ("/rewind", "Rewind to last saved checkpoint"),
+    ("/quit", "Exit Recode TUI"),
+];
+
+const EFFORT_CHOICES: &[(Option<Effort>, &str)] = &[
+    (None, "auto — use connection default"),
+    (Some(Effort::None), "none — disable extended thinking"),
+    (Some(Effort::Minimal), "minimal — minimal reasoning budget"),
+    (Some(Effort::Low), "low — fastest responses"),
+    (Some(Effort::Medium), "medium — balanced everyday coding"),
+    (Some(Effort::High), "high — deeper multi-file reasoning"),
+    (
+        Some(Effort::Xhigh),
+        "xhigh — thorough architectural reasoning",
+    ),
+    (Some(Effort::Max), "max — maximum reasoning budget"),
+];
+
+pub(crate) fn effort_label(effort: Option<Effort>) -> &'static str {
+    match effort {
+        None => "auto",
+        Some(Effort::None) => "none",
+        Some(Effort::Minimal) => "minimal",
+        Some(Effort::Low) => "low",
+        Some(Effort::Medium) => "medium",
+        Some(Effort::High) => "high",
+        Some(Effort::Xhigh) => "xhigh",
+        Some(Effort::Max) => "max",
+    }
+}
+
+fn parse_effort_arg(raw: &str) -> Result<Option<Effort>, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "auto" | "default" => Ok(None),
+        "none" | "off" => Ok(Some(Effort::None)),
+        "min" | "minimal" => Ok(Some(Effort::Minimal)),
+        "low" => Ok(Some(Effort::Low)),
+        "med" | "medium" => Ok(Some(Effort::Medium)),
+        "high" => Ok(Some(Effort::High)),
+        "xhigh" | "extra-high" | "extra_high" => Ok(Some(Effort::Xhigh)),
+        "max" => Ok(Some(Effort::Max)),
+        other => Err(format!(
+            "Unknown effort `{other}` — choose auto, none, minimal, low, medium, high, xhigh, or max."
+        )),
+    }
+}
+
+fn parse_until_arg(raw: &str) -> Result<Option<TuiUntilSpec>, String> {
+    let trimmed = raw.trim();
+    if matches!(
+        trimmed.to_ascii_lowercase().as_str(),
+        "off" | "stop" | "none" | "clear"
+    ) {
+        return Ok(None);
+    }
+    let mut lock_tests = false;
+    let mut sandboxed = false;
+    let mut minutes = 120u64;
+    let mut cmd_tokens = Vec::new();
+    let mut iter = trimmed.split_whitespace();
+    while let Some(tok) = iter.next() {
+        match tok {
+            "--lock-tests" => lock_tests = true,
+            "--sandboxed" | "--until-sandboxed" => sandboxed = true,
+            "--minutes" | "--until-minutes" => {
+                let Some(val) = iter.next() else {
+                    return Err(
+                        "`--minutes` expects a positive integer (e.g. `--minutes 45`)".into(),
+                    );
+                };
+                let parsed: u64 = val
+                    .parse()
+                    .map_err(|_| format!("invalid `--minutes` value `{val}`"))?;
+                if parsed == 0 || parsed > 1440 {
+                    return Err("`--minutes` must be between 1 and 1440".into());
+                }
+                minutes = parsed;
+            }
+            _ => cmd_tokens.push(tok),
+        }
+    }
+    let command = cmd_tokens.join(" ");
+    if command.is_empty() {
+        return Err(
+            "Usage: `/until <check-command> [--lock-tests] [--sandboxed] [--minutes N]` or `/until off`"
+                .into(),
+        );
+    }
+    Ok(Some(TuiUntilSpec {
+        command,
+        minutes,
+        lock_tests,
+        sandboxed,
+    }))
+}
 
 impl AppState {
     pub fn set_available_models(&mut self, models: Vec<TuiModelOption>) {
@@ -13,7 +154,19 @@ impl AppState {
     }
 
     pub fn is_model_picker_open(&self) -> bool {
-        self.model_picker_open && self.modal.is_some()
+        matches!(self.local_picker, Some(LocalPicker::Model)) && self.modal.is_some()
+    }
+
+    pub(crate) fn local_picker_title(&self) -> Option<&'static str> {
+        if self.modal.is_none() {
+            return None;
+        }
+        match self.local_picker {
+            Some(LocalPicker::Model) => Some(" Switch model "),
+            Some(LocalPicker::Effort) => Some(" Reasoning effort "),
+            Some(LocalPicker::Resume(_)) => Some(" Resume conversation "),
+            None => None,
+        }
     }
 
     pub fn apply_switched_model(&mut self, provider: &str, model: &str) {
@@ -40,20 +193,141 @@ impl AppState {
         );
     }
 
-    pub(crate) fn handle_model_picker_modal_key(&mut self, key: KeyEvent) -> UiAction {
+    pub fn apply_effort(&mut self, effort: Option<Effort>) {
+        self.current_effort = effort;
+        self.push_notice(
+            &format!("Reasoning effort set to {}.", effort_label(effort)),
+            false,
+        );
+    }
+
+    pub fn apply_until(&mut self, spec: Option<TuiUntilSpec>) {
+        self.current_until = spec.clone();
+        match spec {
+            Some(s) => {
+                let mut guards = Vec::new();
+                if s.lock_tests {
+                    guards.push("lock-tests");
+                }
+                if s.sandboxed {
+                    guards.push("sandboxed");
+                }
+                let guard_note = if guards.is_empty() {
+                    String::new()
+                } else {
+                    format!(" [{}]", guards.join(", "))
+                };
+                self.push_notice(
+                    &format!(
+                        "Keep rolling enabled: `{}` ({}m limit){guard_note}. Disable anytime with `/until off`.",
+                        sanitize_terminal_text(&s.command),
+                        s.minutes
+                    ),
+                    false,
+                );
+            }
+            None => {
+                self.push_notice("Keep rolling disabled.", false);
+            }
+        }
+    }
+
+    pub fn open_resume_picker(&mut self, takes: Vec<TuiTakeOption>) {
+        if takes.is_empty() {
+            self.push_notice("No saved conversations found for this project yet.", false);
+            return;
+        }
+        let mut selected = 0usize;
+        let options: Vec<String> = takes
+            .iter()
+            .enumerate()
+            .map(|(idx, t)| {
+                let active = t.id == self.status.take_id;
+                if active {
+                    selected = idx;
+                }
+                let tag = if active { " · active" } else { "" };
+                format!(
+                    "{}  ({} msgs · {} · {}){tag}",
+                    t.title, t.message_count, t.model, t.id
+                )
+            })
+            .collect();
+        self.modal = Some(ModalPrompt {
+            question: Question {
+                kind: QuestionKind::Choice,
+                title: "Resume saved project conversation".to_owned(),
+                detail: Some(
+                    "Use Up/Down (or 1-9) and Enter to load a conversation, or Esc to cancel."
+                        .to_owned(),
+                ),
+                options,
+                allow_other: false,
+            },
+            selected,
+        });
+        self.local_picker = Some(LocalPicker::Resume(takes));
+    }
+
+    pub fn apply_resumed_take(&mut self, take_id: &str, messages: &[Message]) {
+        self.entries.clear();
+        self.scroll_from_bottom = 0;
+        self.active_thinking_idx = None;
+        self.active_text_idx = None;
+        self.status.take_id = take_id.to_owned();
+        let mut rendered = 0usize;
+        for msg in messages {
+            if !msg.meta.kind.is_written_by_person() && msg.role == Role::User {
+                continue;
+            }
+            let mut buf = String::new();
+            for block in &msg.blocks {
+                if let Block::Text { text } = block
+                    && !text.trim().is_empty()
+                {
+                    if !buf.is_empty() {
+                        buf.push('\n');
+                    }
+                    buf.push_str(text);
+                }
+            }
+            if buf.trim().is_empty() {
+                continue;
+            }
+            let kind = match msg.role {
+                Role::User => EntryKind::User,
+                Role::Assistant => EntryKind::Assistant,
+                Role::System => EntryKind::Notice { is_error: false },
+            };
+            self.entries.push(TranscriptEntry {
+                kind,
+                text: redact_and_sanitize(&buf),
+            });
+            rendered += 1;
+        }
+        self.push_notice(
+            &format!(
+                "Resumed conversation {} ({rendered} messages loaded).",
+                sanitize_terminal_text(take_id)
+            ),
+            false,
+        );
+    }
+
+    pub(crate) fn handle_local_picker_modal_key(&mut self, key: KeyEvent) -> UiAction {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if (ctrl && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C')))
             || matches!(key.code, KeyCode::Esc)
         {
             self.modal = None;
-            self.model_picker_open = false;
+            self.local_picker = None;
             return UiAction::None;
         }
-        let len = self.available_models.len();
         let Some(modal) = &mut self.modal else {
-            self.model_picker_open = false;
+            self.local_picker = None;
             return UiAction::None;
         };
+        let len = modal.question.options.len();
         match key.code {
             KeyCode::Up | KeyCode::Left | KeyCode::BackTab => {
                 if len > 0 {
@@ -73,26 +347,40 @@ impl AppState {
             }
             KeyCode::Enter => {
                 let idx = modal.selected;
-                self.modal = None;
-                self.model_picker_open = false;
-                if let Some(opt) = self.available_models.get(idx) {
-                    UiAction::SwitchModel(format!("{}/{}", opt.provider, opt.model))
-                } else {
-                    UiAction::None
-                }
+                self.finish_local_picker_choice(idx)
             }
             KeyCode::Char(c) => {
                 if let Some(digit) = c.to_digit(10)
                     && let Some(idx) = digit.checked_sub(1)
-                    && let Some(opt) = self.available_models.get(idx as usize).cloned()
+                    && (idx as usize) < len
                 {
-                    self.modal = None;
-                    self.model_picker_open = false;
-                    return UiAction::SwitchModel(format!("{}/{}", opt.provider, opt.model));
+                    return self.finish_local_picker_choice(idx as usize);
                 }
                 UiAction::None
             }
             _ => UiAction::None,
+        }
+    }
+
+    fn finish_local_picker_choice(&mut self, idx: usize) -> UiAction {
+        self.modal = None;
+        let Some(kind) = self.local_picker.take() else {
+            return UiAction::None;
+        };
+        match kind {
+            LocalPicker::Model => self
+                .available_models
+                .get(idx)
+                .map(|opt| UiAction::SwitchModel(format!("{}/{}", opt.provider, opt.model)))
+                .unwrap_or(UiAction::None),
+            LocalPicker::Effort => EFFORT_CHOICES
+                .get(idx)
+                .map(|(eff, _)| UiAction::SetEffort(*eff))
+                .unwrap_or(UiAction::None),
+            LocalPicker::Resume(takes) => takes
+                .get(idx)
+                .map(|t| UiAction::ResumeTake(t.id.clone()))
+                .unwrap_or(UiAction::None),
         }
     }
 
@@ -106,6 +394,116 @@ impl AppState {
                 let arg = trimmed.strip_prefix(prefix).unwrap_or("").trim();
                 return Some(self.handle_model_slash(arg));
             }
+        }
+
+        if trimmed == "/resume" || trimmed.starts_with("/resume ") {
+            if self.status.running {
+                self.push_notice(
+                    "Wait for the active turn to finish before switching conversations.",
+                    true,
+                );
+                return Some(UiAction::None);
+            }
+            let arg = trimmed.strip_prefix("/resume").unwrap_or("").trim();
+            return Some(if arg.is_empty() {
+                UiAction::OpenResumePicker
+            } else {
+                UiAction::ResumeTake(arg.to_owned())
+            });
+        }
+
+        if trimmed == "/effort" || trimmed.starts_with("/effort ") {
+            if self.status.running {
+                self.push_notice(
+                    "Wait for the active turn to finish before changing effort.",
+                    true,
+                );
+                return Some(UiAction::None);
+            }
+            let arg = trimmed.strip_prefix("/effort").unwrap_or("").trim();
+            if arg.is_empty() {
+                return Some(self.open_effort_picker());
+            }
+            return Some(match parse_effort_arg(arg) {
+                Ok(eff) => UiAction::SetEffort(eff),
+                Err(msg) => {
+                    self.push_notice(&sanitize_terminal_text(&msg), true);
+                    UiAction::None
+                }
+            });
+        }
+
+        if trimmed == "/until" || trimmed.starts_with("/until ") {
+            if self.status.running {
+                self.push_notice(
+                    "Wait for the active turn to finish before changing Keep Rolling.",
+                    true,
+                );
+                return Some(UiAction::None);
+            }
+            let arg = trimmed.strip_prefix("/until").unwrap_or("").trim();
+            if arg.is_empty() {
+                match &self.current_until {
+                    Some(s) => self.push_notice(
+                        &format!(
+                            "Keep rolling active: `{}` ({}m, lock_tests={}, sandboxed={}). Disable with `/until off`.",
+                            sanitize_terminal_text(&s.command),
+                            s.minutes,
+                            s.lock_tests,
+                            s.sandboxed
+                        ),
+                        false,
+                    ),
+                    None => self.push_notice(
+                        "Keep rolling is off. Enable with `/until <check-cmd> [--lock-tests] [--sandboxed] [--minutes N]`.",
+                        false,
+                    ),
+                }
+                return Some(UiAction::None);
+            }
+            return Some(match parse_until_arg(arg) {
+                Ok(spec) => UiAction::SetUntil(spec),
+                Err(msg) => {
+                    self.push_notice(&sanitize_terminal_text(&msg), true);
+                    UiAction::None
+                }
+            });
+        }
+
+        if matches!(trimmed, "/web" | "/studio") {
+            if self.status.running {
+                self.push_notice(
+                    "Wait for the active turn to finish before teleporting to Studio.",
+                    true,
+                );
+                return Some(UiAction::None);
+            }
+            return Some(UiAction::TeleportWeb);
+        }
+
+        if trimmed == "/undo" || trimmed.starts_with("/undo ") {
+            if self.status.running {
+                self.push_notice(
+                    "Wait for the active turn to finish before undoing changes.",
+                    true,
+                );
+                return Some(UiAction::None);
+            }
+            let arg = trimmed.strip_prefix("/undo").unwrap_or("").trim();
+            return Some(UiAction::UndoTurn(
+                (!arg.is_empty()).then(|| arg.to_owned()),
+            ));
+        }
+
+        if trimmed == "/redo" {
+            if self.status.running {
+                self.push_notice(
+                    "Wait for the active turn to finish before redoing changes.",
+                    true,
+                );
+                return Some(UiAction::None);
+            }
+            return Some(UiAction::RedoTurn);
         }
 
         if trimmed == "/pair" || trimmed.starts_with("/pair ") {
@@ -202,6 +600,38 @@ impl AppState {
         None
     }
 
+    fn open_effort_picker(&mut self) -> UiAction {
+        let mut selected = 0usize;
+        let options: Vec<String> = EFFORT_CHOICES
+            .iter()
+            .enumerate()
+            .map(|(idx, (eff, desc))| {
+                let active = *eff == self.current_effort;
+                if active {
+                    selected = idx;
+                }
+                format!("{desc}{}", if active { " · active" } else { "" })
+            })
+            .collect();
+        self.modal = Some(ModalPrompt {
+            question: Question {
+                kind: QuestionKind::Choice,
+                title: format!(
+                    "Reasoning effort (active: {})",
+                    effort_label(self.current_effort)
+                ),
+                detail: Some(
+                    "Use Up/Down (or 1-6) and Enter to apply, or Esc to cancel.".to_owned(),
+                ),
+                options,
+                allow_other: false,
+            },
+            selected,
+        });
+        self.local_picker = Some(LocalPicker::Effort);
+        UiAction::None
+    }
+
     fn handle_model_slash(&mut self, arg: &str) -> UiAction {
         if self.status.running {
             self.push_notice(
@@ -267,7 +697,7 @@ impl AppState {
             },
             selected,
         });
-        self.model_picker_open = true;
+        self.local_picker = Some(LocalPicker::Model);
         UiAction::None
     }
 }

@@ -76,11 +76,27 @@
     }
   }
 
+  function icoBtn(iconName, label, cls, onClick, title) {
+    const b = btn(label, cls, onClick, title);
+    if (typeof globalThis.rcSetIconText === "function") {
+      globalThis.rcSetIconText(b, iconName, label, 13);
+    }
+    return b;
+  }
+
+  function setIco(el, iconName, label, size = 13) {
+    if (typeof globalThis.rcSetIconText === "function") {
+      return globalThis.rcSetIconText(el, iconName, label, size);
+    }
+    el.textContent = label;
+    return el;
+  }
+
   function renderRuntimeState() {
     if (!runtimeBadgeBtn) return;
     const n = runtimeErrors.length;
     runtimeBadgeBtn.hidden = n === 0;
-    runtimeBadgeBtn.textContent = `🔴 ${n} Error${n === 1 ? "" : "s"}`;
+    setIco(runtimeBadgeBtn, "alert", `${n} Error${n === 1 ? "" : "s"}`, 12);
     if (!runtimeDrawerEl) return;
     if (n === 0) {
       runtimeDrawerEl.hidden = true;
@@ -95,7 +111,7 @@
     );
     const actions = head.lastChild;
     actions.append(
-      btn("🛠 Fix All in Chat", "button primary btn-xs", () => {
+      icoBtn("wrench", "Fix All in Chat", "button primary btn-xs", () => {
         sendFixToChat(runtimeErrors);
       }),
       btn("Clear", "button quiet btn-xs", async () => {
@@ -144,9 +160,11 @@
     const wrap = make("div", "rebot-sheet");
     const card = make("div", "rebot-sheet-card orb-modal-card");
     const head = make("div", "rebot-sheet-head");
+    const hTitle = make("h3", null);
+    setIco(hTitle, "new-app", "Create a New App (Zero Repo Setup)", 16);
     head.append(
-      make("h3", null, "✨ Create a New App (Zero Repo Setup)"),
-      btn("✕", "button quiet btn-xs", closeModal, "Close"),
+      hTitle,
+      btn("Close", "button quiet btn-xs", closeModal, "Close"),
     );
 
     const form = make("form", "rebot-form");
@@ -165,7 +183,7 @@
     // Optional URL Blueprint Cloner
     const bpRow = make("div", "orb-form-row");
     const urlIn = make("input", "rebot-input");
-    urlIn.placeholder = "🌐 Optional: paste any website URL to extract its colors, fonts & layout blueprint…";
+    urlIn.placeholder = "Optional: paste any website URL to extract its colors, fonts & layout blueprint…";
     const bpMeta = make("div", "rebot-card-meta");
     bpMeta.hidden = true;
     const bpBtn = btn("Extract Blueprint", "button secondary btn-xs", async (b) => {
@@ -263,49 +281,50 @@
       splitDock.id = "app-live-dock";
 
       const bar = make("div", "app-live-bar");
-      const title = make("strong", "app-live-title", "⚡ Live App Preview");
+      const title = make("strong", "app-live-title");
+      setIco(title, "bolt", "Live App Preview", 14);
       const controls = make("div", "ft-nav-btns");
 
-      runtimeBadgeBtn = btn("🔴 0 Errors", "button secondary btn-xs rc-rt-pill", () => {
+      runtimeBadgeBtn = icoBtn("alert", "0 Errors", "button secondary btn-xs rc-rt-pill", () => {
         if (runtimeDrawerEl) runtimeDrawerEl.hidden = !runtimeDrawerEl.hidden;
       }, "Inspect live JS, console.error, and network errors captured in the preview");
       runtimeBadgeBtn.hidden = true;
 
-      const tapBtn = btn("🎯 Tap to Edit", "button secondary btn-xs", (b) => {
+      const tapBtn = icoBtn("target", "Tap to Edit", "button secondary btn-xs", (b) => {
         tapMode = !tapMode;
         b.classList.toggle("is-open", tapMode);
         previewFrame?.contentWindow?.postMessage({ type: "recode-tap-mode", enabled: tapMode }, "*");
       }, "Click any element in your live app to describe a change in Chat");
       tapBtn.id = "app-tap-edit-btn";
 
-      const sizeBtn = btn("📱 Mobile", "button quiet btn-xs", (b) => {
+      const sizeBtn = icoBtn("phone", "Mobile", "button quiet btn-xs", (b) => {
         mobileViewport = !mobileViewport;
         splitDock.classList.toggle("is-mobile-frame", mobileViewport);
-        b.textContent = mobileViewport ? "🖥 Desktop" : "📱 Mobile";
+        setIco(b, mobileViewport ? "desktop" : "phone", mobileViewport ? "Desktop" : "Mobile", 13);
       }, "Toggle mobile vs desktop preview width");
 
-      const dataBtn = btn("🗄 Data", "button quiet btn-xs", async () => {
+      const dataBtn = icoBtn("database", "Data", "button quiet btn-xs", async () => {
         if (!dataDrawerEl) return;
         dataDrawerEl.hidden = !dataDrawerEl.hidden;
         if (!dataDrawerEl.hidden) await refreshDataDrawer();
       }, "Inspect live built-in Full-Stack App DB collections & KV state");
 
-      const pinBtn = btn("📌 Pin", "button quiet btn-xs", async (b) => {
+      const pinBtn = icoBtn("pin", "Pin", "button quiet btn-xs", async (b) => {
         b.disabled = true;
         try {
           await globalThis.RecodePins?.pinCurrentState?.();
-          b.textContent = "📌 Pinned";
-          setTimeout(() => { b.textContent = "📌 Pin"; }, 1800);
+          setIco(b, "check", "Pinned", 13);
+          setTimeout(() => { setIco(b, "pin", "Pin", 13); }, 1800);
         } catch {
           globalThis.RecodePins?.openModal?.();
         } finally { b.disabled = false; }
       }, "Pin current working UI landmarks & 0-error invariant");
 
-      const annotBtn = btn("📸", "button quiet btn-xs", () => {
+      const annotBtn = icoBtn("camera", "Snap", "button quiet btn-xs", () => {
         globalThis.RecodeVisualIntake?.openAnnotator?.("");
       }, "Snap & draw arrows/boxes over the UI");
 
-      const criticBtn = btn("👁 Check", "button quiet btn-xs", async (b) => {
+      const criticBtn = icoBtn("eye", "Check", "button quiet btn-xs", async (b) => {
         b.disabled = true;
         try {
           const audit = await api("POST", "/api/visual/audit", {
@@ -315,12 +334,12 @@
         } catch {} finally { b.disabled = false; }
       }, "Capture a headless screenshot + DOM & runtime error check and drop it into Chat");
 
-      const shipBtn = btn("🚀 Ship", "button primary btn-xs", () => {
+      const shipBtn = icoBtn("ship", "Ship", "button primary btn-xs", () => {
         globalThis.RecodeShip?.openModal?.("app");
       }, "Publish this live app to a shareable URL or ship a GitHub PR");
 
-      const reloadBtn = btn("↻", "button quiet btn-xs", () => reloadPreview(), "Reload preview");
-      const closeBtn = btn("✕", "button quiet btn-xs", () => closeLivePreviewDock(), "Close live preview");
+      const reloadBtn = icoBtn("refresh", "Reload", "button quiet btn-xs", () => reloadPreview(), "Reload preview");
+      const closeBtn = btn("Close", "button quiet btn-xs", () => closeLivePreviewDock(), "Close live preview");
 
       controls.append(runtimeBadgeBtn, tapBtn, dataBtn, pinBtn, annotBtn, sizeBtn, criticBtn, shipBtn, reloadBtn, closeBtn);
       bar.append(title, controls);
@@ -353,8 +372,10 @@
       const db = await api("GET", "/api/app-db");
       dataDrawerEl.replaceChildren();
       const head = make("div", "rc-rt-drawer-head");
+      const dbTitle = make("strong", null);
+      setIco(dbTitle, "database", `Built-In App DB (${db.slug})`, 14);
       head.append(
-        make("strong", null, `🗄 Built-In App DB (${db.slug})`),
+        dbTitle,
         make("div", "ft-nav-btns"),
       );
       head.lastChild.append(
@@ -447,7 +468,7 @@
   function mountTopbarPreviewButton() {
     const actions = document.querySelector(".topbar .top-actions");
     if (!actions || document.getElementById("app-new-trigger")) return;
-    const newB = btn("✨ New App", "button quiet theme-trigger", () => openNewAppModal(), "Create a new app from an idea with live Split Preview");
+    const newB = icoBtn("new-app", "New App", "button quiet theme-trigger", () => openNewAppModal(), "Create a new app from an idea with live Split Preview");
     newB.id = "app-new-trigger";
     actions.insertBefore(newB, actions.firstChild);
   }

@@ -36,6 +36,7 @@ const CHECK_TIMEOUT_MIN: Duration = Duration::from_secs(60);
 pub(crate) struct Rolling {
     config: Option<KeepRolling>,
     test_lock: Option<crate::test_lock::TestLockSnapshot>,
+    _undo_guard: Option<crate::turn_undo::TurnUndoGuard>,
     lock_violations: u8,
     started: Instant,
     /// Where the current round's messages start.
@@ -111,7 +112,19 @@ impl Agent {
         }
         let config = self.keep_rolling.clone();
         let want_lock = self.lock_tests || config.as_ref().is_some_and(|c| c.lock_tests);
-        if config.is_none() && !want_lock {
+        let undo_guard = if self.session.is_some() {
+            let label = self
+                .messages
+                .iter()
+                .rev()
+                .find(|m| m.role == recode_core::Role::User && m.meta.kind.is_written_by_person())
+                .map(|m| m.text())
+                .unwrap_or_default();
+            crate::turn_undo::TurnUndoGuard::capture_for_project(&self.root, &label)
+        } else {
+            None
+        };
+        if config.is_none() && !want_lock && undo_guard.is_none() {
             return Ok(None);
         }
         let test_lock = if want_lock {
@@ -145,6 +158,7 @@ impl Agent {
         Ok(Some(Rolling {
             config,
             test_lock,
+            _undo_guard: undo_guard,
             lock_violations: 0,
             started: Instant::now(),
             round_start: self.messages.len(),

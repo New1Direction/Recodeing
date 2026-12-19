@@ -92,8 +92,8 @@ test("the sidebar keeps Bots with the views and only conversations under History
   const html = fs.readFileSync(path.join(UI_DIR, "index.html"), "utf8");
   const nav = html.slice(html.indexOf('<nav class="rail-nav"'), html.indexOf("</nav>", html.indexOf('<nav class="rail-nav"')));
   const order = [
-    "nav-home", "nav-session", "nav-bots", "nav-walkaway", "nav-files",
-    "rail-tools-toggle", "rail-tools-list", "nav-sessions", "rail-threads-list", "rail-convs-list",
+    "nav-home", "nav-session", "nav-bots", "nav-files",
+    "rail-tools-toggle", "rail-tools-list", "nav-walkaway", "nav-sessions", "rail-threads-list", "rail-convs-list",
   ].map((id) => nav.indexOf(`id="${id}"`));
   assert.ok(order.every((at) => at >= 0), "every sidebar entry must exist");
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
@@ -185,7 +185,7 @@ test("rebot-home hides cloud-server cards and zero-stat walls on local loopback"
 
   const localText = await runHome("http:", "127.0.0.1");
   assert.match(localText, /What should we build\?/);
-  assert.match(localText, /Walk Away branch/);
+  assert.match(localText, /Background branch/);
   assert.match(localText, /Projects/);
   assert.match(localText, /Recent sessions/);
   assert.match(localText, /Fix media player/);

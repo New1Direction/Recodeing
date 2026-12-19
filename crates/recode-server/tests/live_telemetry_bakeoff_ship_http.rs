@@ -579,5 +579,124 @@ async fn live_stream_runtime_telemetry_bakeoff_and_ship_work_end_to_end() {
         .expect("bad tag apply");
     assert_eq!(bad_tag_res.status(), reqwest::StatusCode::BAD_REQUEST);
 
+    // 8. Per-turn content-addressed Undo & Redo HTTP endpoints
+    let undo_base = temp.path().join("recode-home/data/undo");
+    let orig_css = fs::read_to_string(project.join("styles.css")).expect("orig css");
+    {
+        let _guard =
+            recode_ext::turn_undo::TurnUndoGuard::capture(&project, &undo_base, "Theme tweak");
+        fs::write(project.join("styles.css"), "body { background: #000; }\n").unwrap();
+        fs::create_dir_all(project.join(".recode")).unwrap();
+        fs::write(project.join(".recode/app-db.json"), "{\"items\":[42]}").unwrap();
+    }
+    let undo_st: Value = client
+        .get(format!("{origin}/api/undo"))
+        .header("Authorization", &auth_hdr)
+        .send()
+        .await
+        .expect("get undo")
+        .json()
+        .await
+        .expect("undo json");
+    assert_eq!(undo_st["can_undo"], true);
+
+    let applied_undo: Value = client
+        .post(format!("{origin}/api/undo/apply"))
+        .header("Authorization", &auth_hdr)
+        .header("Origin", &origin)
+        .json(&json!({}))
+        .send()
+        .await
+        .expect("apply undo")
+        .json()
+        .await
+        .expect("apply undo json");
+    assert_eq!(applied_undo["ok"], true);
+    assert_eq!(
+        fs::read_to_string(project.join("styles.css")).unwrap(),
+        orig_css
+    );
+    assert!(!project.join(".recode/app-db.json").exists());
+
+    let applied_redo: Value = client
+        .post(format!("{origin}/api/undo/redo"))
+        .header("Authorization", &auth_hdr)
+        .header("Origin", &origin)
+        .send()
+        .await
+        .expect("apply redo")
+        .json()
+        .await
+        .expect("apply redo json");
+    assert_eq!(applied_redo["ok"], true);
+    assert_eq!(
+        fs::read_to_string(project.join("styles.css")).unwrap(),
+        "body { background: #000; }\n"
+    );
+    assert!(project.join(".recode/app-db.json").exists());
+
+    // 9. 1-Click MCP Integrations Catalog & 0600 Lockbox isolation over HTTP
+    let mcp_cat: Value = client
+        .get(format!("{origin}/api/mcp/catalog"))
+        .header("Authorization", &auth_hdr)
+        .send()
+        .await
+        .expect("get mcp catalog")
+        .json()
+        .await
+        .expect("mcp catalog json");
+    assert!(mcp_cat["presets"].as_array().unwrap().len() >= 8);
+
+    let mcp_install: Value = client
+        .post(format!("{origin}/api/mcp/install"))
+        .header("Authorization", &auth_hdr)
+        .header("Origin", &origin)
+        .json(&json!({
+            "preset": "github",
+            "secret": "ghp_http_super_secret_999"
+        }))
+        .send()
+        .await
+        .expect("install mcp")
+        .json()
+        .await
+        .expect("install mcp json");
+    assert_eq!(mcp_install["ok"], true);
+    assert_eq!(mcp_install["catalog"]["active_count"], 1);
+    assert!(
+        !mcp_install
+            .to_string()
+            .contains("ghp_http_super_secret_999")
+    );
+    let settings_raw =
+        fs::read_to_string(temp.path().join("recode-home/config/settings.json")).unwrap();
+    assert!(!settings_raw.contains("ghp_http_super_secret_999"));
+
+    let mcp_toggle: Value = client
+        .post(format!("{origin}/api/mcp/toggle"))
+        .header("Authorization", &auth_hdr)
+        .header("Origin", &origin)
+        .json(&json!({ "name": "github", "disabled": true }))
+        .send()
+        .await
+        .expect("toggle mcp")
+        .json()
+        .await
+        .expect("toggle mcp json");
+    assert_eq!(mcp_toggle["catalog"]["active_count"], 0);
+
+    let mcp_rm: Value = client
+        .post(format!("{origin}/api/mcp/remove"))
+        .header("Authorization", &auth_hdr)
+        .header("Origin", &origin)
+        .json(&json!({ "name": "github" }))
+        .send()
+        .await
+        .expect("remove mcp")
+        .json()
+        .await
+        .expect("remove mcp json");
+    assert_eq!(mcp_rm["ok"], true);
+
     server_task.abort();
 }

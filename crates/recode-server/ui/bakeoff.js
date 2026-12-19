@@ -47,6 +47,14 @@
     if (modalEl) { modalEl.remove(); modalEl = null; }
   }
 
+  function setIco(el, iconName, label, size = 13) {
+    if (typeof globalThis.rcSetIconText === "function") {
+      return globalThis.rcSetIconText(el, iconName, label, size);
+    }
+    el.textContent = label;
+    return el;
+  }
+
   function buildVariantCard(bake, variant, statusBanner) {
     const card = make("div", "rc-bake-col");
     const head = make("div", "rc-bake-col-head");
@@ -119,10 +127,11 @@
     );
     keepBtn.disabled = variant.status === "RUNNING";
 
-    const tourBtn = btn("🧭 Tour Branch", "button quiet btn-xs", () => {
+    const tourBtn = btn("Tour Branch", "button quiet btn-xs", () => {
       closeModal();
       globalThis.RecodeFileTour?.open?.(`HEAD..${variant.branch}`);
     });
+    setIco(tourBtn, "compass", "Tour Branch", 13);
 
     foot.append(keepBtn, tourBtn);
     card.append(head, body, foot);
@@ -154,9 +163,11 @@
     const wrap = make("div", "rebot-sheet");
     const card = make("div", "rebot-sheet-card rc-bake-modal-card");
     const head = make("div", "rebot-sheet-head");
+    const hTitle = make("h3", null);
+    setIco(hTitle, "split", "2x Parallel Bake-Off (Side-by-Side Worktrees)", 16);
     head.append(
-      make("h3", null, "⚡ 2x Parallel Bake-Off (Side-by-Side Worktrees)"),
-      btn("✕", "button quiet btn-xs", closeModal, "Close"),
+      hTitle,
+      btn("Close", "button quiet btn-xs", closeModal, "Close"),
     );
 
     const intro = make(
@@ -201,7 +212,8 @@
     row.append(provA, provB);
 
     const launchRow = make("div", "ft-nav-btns");
-    const runBtn = btn("⚡ Fork & Run 2x Bake-Off →", "button primary", null);
+    const runBtn = btn("Fork & Run 2x Bake-Off →", "button primary", null);
+    setIco(runBtn, "split", "Fork & Run 2x Bake-Off →", 14);
     runBtn.type = "submit";
     launchRow.append(runBtn);
     form.append(promptIn, row, launchRow);
@@ -262,7 +274,8 @@
   function mountTopbarButton() {
     const actions = document.querySelector(".topbar .top-actions");
     if (!actions || document.getElementById("rc-bakeoff-trigger")) return;
-    const b = btn("⚡ 2x Compare", "button quiet theme-trigger", () => openModal(), "Fork a 2x parallel model/design bake-off in isolated worktrees");
+    const b = btn("2x Compare", "button quiet theme-trigger", () => openModal(), "Fork a 2x parallel model/design bake-off in isolated worktrees");
+    setIco(b, "split", "2x Compare", 13);
     b.id = "rc-bakeoff-trigger";
     const anchor = document.getElementById("app-new-trigger")?.nextSibling || actions.firstChild;
     actions.insertBefore(b, anchor);
