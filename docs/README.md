@@ -1,6 +1,6 @@
 # Recodeing Documentation
 
-**The frontier coding agent you actually own.** Recodeing ([Changelog (`v1.13.0`)](../CHANGELOG.md)) gives you an open-source Rust CLI, native macOS app (`Recodeing.app` + `◉` menu bar orb), Browser Studio, Cloud Orb Fleet, and QR Pocket Remote — powered by any API key, local Ollama/LM Studio model, or the **Claude, ChatGPT, and Gemini plans** you already pay for.
+**The frontier coding agent you actually own.** Recodeing ([Changelog (`v1.14.0`)](../CHANGELOG.md)) gives you an open-source Rust CLI, native macOS app (`Recodeing.app` + `◉` menu bar orb), Browser Studio, Cloud Orb Fleet, and QR Pocket Remote — powered by any API key, local Ollama/LM Studio model, or the **Claude, ChatGPT, and Gemini plans** you already pay for.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh
@@ -51,7 +51,7 @@ curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/instal
 | Understand macOS Seatbelt / Linux sandboxing, blocked `git push`, secret redaction, and hard USD spend ceilings | [Safety & Boundaries](SAFETY.md) · [OS Sandbox](SANDBOX.md) · [Decision Kernel](KERNEL.md) |
 | Reproduce `-34.1%` token and `-67.5%` spend savings in 1 second (`recode bench --offline`) | [Token & Spend Benchmarks](BENCHMARKS.md) |
 | Inspect verified project lessons, context compaction, `recode top`, and Uphill targets | [Memory & Saved Sessions](MEMORY_AND_VAULT.md) · [Monitor](MONITOR.md) · [Uphill](UPHILL.md) |
-| Explore the Rust workspace crates, tool contracts, and release pipeline | [Architecture](ARCHITECTURE.md) · [Tools](TOOLS.md) · [Contributing](CONTRIBUTING.md) · [Releasing](RELEASING.md) |
+| Explore the Rust workspace crates, tool contracts, and release pipeline | [Architecture](ARCHITECTURE.md) · [Tools](TOOLS.md) · [Contributing](CONTRIBUTING.md) · [Releasing](RELEASING.md) · [Launch Checklist](LAUNCH_CHECKLIST.md) |
 
 ---
 

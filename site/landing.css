@@ -162,6 +162,77 @@ h1 {
   max-width: 42rem;
 }
 
+.hero-cta-row {
+  margin-top: 1.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.hero-sub {
+  margin: 0.75rem 0 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.quiet-btn {
+  background: transparent;
+}
+
+.biz-starters,
+.plans-wrap {
+  margin-top: 2.75rem;
+}
+
+.biz-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16.5rem, 1fr));
+  gap: 0.95rem;
+}
+
+.biz-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 1.15rem 1.25rem;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  text-decoration: none;
+  color: var(--text);
+  transition: border-color 140ms ease, transform 140ms ease;
+}
+
+.biz-card:hover {
+  border-color: rgba(165, 180, 252, 0.45);
+  transform: translateY(-1px);
+}
+
+.biz-card span {
+  font-size: 0.93rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.biz-card em {
+  margin-top: auto;
+  padding-top: 0.35rem;
+  font-style: normal;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--ok);
+}
+
+.dev-cli-label {
+  margin: 0 0 0.65rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
 /* The install command: the page's one job. It gets the page's full width, so it fits on one
  * line wherever there is room for it. */
 .install {

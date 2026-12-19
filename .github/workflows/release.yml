@@ -31,6 +31,7 @@ on:
       - scripts/macos-signing.sh
       - scripts/package-macos-app.sh
       - scripts/package-macos-cli.sh
+      - scripts/package-macos-dmg.sh
       - scripts/version.cjs
   pull_request:
     paths:
@@ -41,6 +42,7 @@ on:
       - scripts/macos-signing.sh
       - scripts/package-macos-app.sh
       - scripts/package-macos-cli.sh
+      - scripts/package-macos-dmg.sh
       - scripts/version.cjs
   workflow_dispatch:
 
@@ -159,6 +161,7 @@ jobs:
             fi
             ./scripts/package-macos-app.sh "$target" "target/$target/release/recode" dist
             tar -tzf "dist/recode-app-$target.tar.gz" | head -5
+            ./scripts/package-macos-dmg.sh "$target" "dist/recode-app-$target.tar.gz" dist
           done
           ls -l dist
       - name: Delete the signing keychain
@@ -169,6 +172,7 @@ jobs:
           name: dist-macos
           path: |
             dist/*.tar.gz
+            dist/*.dmg
             dist/*.sha256
           if-no-files-found: error
           retention-days: 7
@@ -261,7 +265,7 @@ jobs:
         run: |
           python3 -I -B scripts/package_vscode.py --out "dist/recodeing-${VERSION}.vsix"
           (cd dist && sha256sum "recodeing-${VERSION}.vsix" > "recodeing-${VERSION}.vsix.sha256")
-      - name: Check all 14 files, dry-run Homebrew formula stamp, and write SHA256SUMS
+      - name: Check all 18 files, dry-run Homebrew formula stamp, and write SHA256SUMS
         env:
           VERSION: ${{ needs.plan.outputs.version }}
         working-directory: dist
@@ -276,18 +280,26 @@ jobs:
             fi
             sha256sum --check --strict "$name.sha256"
           done
+          for dmg in \
+            Recodeing-aarch64-apple-darwin.dmg Recodeing-x86_64-apple-darwin.dmg; do
+            if [ ! -f "$dmg" ] || [ ! -f "$dmg.sha256" ]; then
+              echo "::error::$dmg or $dmg.sha256 is missing"
+              exit 1
+            fi
+            sha256sum --check --strict "$dmg.sha256"
+          done
           if [ ! -f "recodeing-${VERSION}.vsix" ] || [ ! -f "recodeing-${VERSION}.vsix.sha256" ]; then
             echo "::error::recodeing-${VERSION}.vsix or its .sha256 is missing"
             exit 1
           fi
           sha256sum --check --strict "recodeing-${VERSION}.vsix.sha256"
           count=$(find . -maxdepth 1 -type f | wc -l)
-          if [ "$count" -ne 14 ]; then
-            echo "::error::expected 14 files, found $count"
+          if [ "$count" -ne 18 ]; then
+            echo "::error::expected 18 files, found $count"
             ls -l
             exit 1
           fi
-          sha256sum -- *.tar.gz *.vsix | LC_ALL=C sort -k 2 > SHA256SUMS
+          sha256sum -- *.tar.gz *.dmg *.vsix | LC_ALL=C sort -k 2 > SHA256SUMS
           cat SHA256SUMS
           python3 -I -B ../scripts/stamp_homebrew.py \
             --sums SHA256SUMS \
@@ -458,3 +470,19 @@ jobs:
           ' "$PAYLOAD"
           GH_TOKEN="$HOMEBREW_TAP_TOKEN" gh api --method PUT "repos/$TAP_REPO/contents/Formula/recode.rb" --input "$PAYLOAD" >/dev/null
           echo "Updated Formula/recode.rb in $TAP_REPO to v$VERSION"
+      - name: Publish VSIX to VS Code Marketplace & OpenVSX (when VSCE_PAT / OVSX_PAT are configured)
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          if [ -n "${VSCE_PAT:-}" ]; then
+            npx --yes @vscode/vsce publish --packagePath "dist/recodeing-${VERSION}.vsix" -p "$VSCE_PAT"
+          else
+            echo "VSCE_PAT not set; skipping VS Code Marketplace publish."
+          fi
+          if [ -n "${OVSX_PAT:-}" ]; then
+            npx --yes ovsx publish "dist/recodeing-${VERSION}.vsix" -p "$OVSX_PAT"
+          else
+            echo "OVSX_PAT not set; skipping OpenVSX (Cursor/Windsurf) publish."
+          fi

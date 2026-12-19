@@ -25,9 +25,12 @@ const NEW_FILES = [
   "composer-context.js",
   "plan-card.js",
   "home-quickstart.js",
+  "experience-mode.js",
+  "trial-gateway-client.js",
   "studio-hub.js",
   "cloud-multiplayer.css",
   "studio-fullstack.css",
+  "builder-launch.css",
 ];
 
 test("Cloud Orb, File Tour, and Multiplayer UI assets parse cleanly with zero DOM HTML sinks or legacy names", () => {
@@ -221,4 +224,58 @@ test("plan-card.js extracts executable plan steps and home-quickstart.js registe
     filename: "home-quickstart.js",
   });
   assert.equal(homeSb.RecodeHomeQuickstart.BLUEPRINTS.length, 4);
+});
+
+test("experience-mode.js registers 3 business templates and trial-gateway-client.js validates gateway URLs", () => {
+  const mk = (search = "") => {
+    const sb = {
+      location: { search, href: `https://example.test/app/${search}` },
+      localStorage: { getItem: () => null, setItem() {} },
+      sessionStorage: { getItem: () => null },
+      document: {
+        readyState: "complete",
+        body: { classList: { toggle() {} } },
+        getElementById: () => null,
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        createElement: (tag) => ({
+          tagName: tag,
+          dataset: {},
+          classList: { add() {}, remove() {}, toggle() {} },
+          append() {},
+          replaceChildren() {},
+          addEventListener() {},
+          setAttribute() {},
+        }),
+        addEventListener() {},
+      },
+      URLSearchParams,
+      URL,
+      setTimeout: () => 1,
+      clearTimeout() {},
+    };
+    sb.globalThis = sb;
+    return sb;
+  };
+
+  const expSb = mk("?mode=builder");
+  vm.runInNewContext(fs.readFileSync(path.join(UI_DIR, "experience-mode.js"), "utf8"), expSb, {
+    filename: "experience-mode.js",
+  });
+  assert.equal(expSb.RecodeExperienceMode.getMode(), "builder");
+  assert.deepEqual(Object.keys(expSb.RecodeExperienceMode.BUSINESS_TEMPLATES), [
+    "quotes",
+    "inventory",
+    "booking",
+  ]);
+
+  const gwSb = mk("");
+  vm.runInNewContext(fs.readFileSync(path.join(UI_DIR, "trial-gateway-client.js"), "utf8"), gwSb, {
+    filename: "trial-gateway-client.js",
+  });
+  assert.equal(
+    gwSb.RecodeTrialGateway.normalizeGatewayUrl("https://cloud.recodeing.com/v1/"),
+    "https://cloud.recodeing.com",
+  );
+  assert.equal(gwSb.RecodeTrialGateway.normalizeGatewayUrl("http://evil.example.com"), "");
 });
