@@ -2,9 +2,9 @@
 
 # Recodeing
 
-**A coding agent you can leave running.**
+**The frontier coding agent you actually own.**
 
-Give it a task and walk away. Its commands run in your operating system's sandbox with the network off, it can't push to your remote, and a spend ceiling you set stops it once it has spent that much. Every action goes into a log the model can't rewrite, so when you come back you can trust the record of what it did. It works with Claude, GPT, Gemini and OpenRouter keys, your Claude, Gemini or ChatGPT plan, or a local model through Ollama or LM Studio.
+Run autonomous repo tasks, Cloud Orbs, and full-stack app previews on any model or the AI plans you already pay for—OS-sandboxed, budget-capped, and open source across CLI, native Mac app, Browser Studio, and phone.
 
 [![Release v1.9.0](https://img.shields.io/badge/Release-v1.9.0-10b981?style=flat-square)](https://github.com/New1Direction/Recodeing/releases/tag/v1.9.0)
 [![Rust 1.92+](https://img.shields.io/badge/Rust-1.92%2B-orange?style=flat-square&logo=rust)](Cargo.toml)
