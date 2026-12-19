@@ -458,6 +458,7 @@ fn describe_ui_action(action: &UiAction) -> &'static str {
     match action {
         UiAction::None => "none",
         UiAction::SubmitPrompt(_) => "submit_prompt",
+        UiAction::SwitchModel(_) => "switch_model",
         UiAction::Handoff(_) => "handoff",
         UiAction::Mcp(_) => "mcp",
         UiAction::Sandbox(_) => "sandbox",

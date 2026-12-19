@@ -52,6 +52,7 @@ mod line;
 mod live_input;
 mod mcp;
 mod mcp_serve;
+mod model_switch;
 mod monitor;
 mod needle;
 mod on_refusal;
@@ -1118,82 +1119,15 @@ async fn run_cli() -> Result<()> {
                     },
                 )?;
                 let loaded_dash_settings = dash_settings.map(|(_, applied)| applied);
-                let mut available_models = Vec::new();
-                if mode == "live" {
-                    let mut push_model = |prov: &str, m: &str| {
-                        if !available_models
-                            .iter()
-                            .any(|item: &recode_server::ModelOption| {
-                                item.provider == prov && item.model == m
-                            })
-                        {
-                            available_models.push(recode_server::ModelOption {
-                                provider: prov.to_string(),
-                                model: m.to_string(),
-                                label: format!("{prov} / {m}"),
-                            });
-                        }
-                    };
-                    if let Some(m) = model.as_deref() {
-                        push_model(provider_name, m);
-                    }
-                    if resolve_credential("ANTHROPIC_API_KEY").is_some()
-                        || resolve_credential("ANTHROPIC_AUTH_TOKEN").is_some()
-                    {
-                        push_model("anthropic", "claude-opus-5-5");
-                        push_model("anthropic", "claude-sonnet-5-5");
-                    }
-                    if resolve_credential("OPENAI_API_KEY").is_some() {
-                        push_model("openai", "gpt-6-sol");
-                        push_model("openai", "gpt-5");
-                        push_model("openai", "gpt-5-mini");
-                    }
-                    if resolve_credential("GEMINI_API_KEY").is_some()
-                        || resolve_credential("GOOGLE_API_KEY").is_some()
-                    {
-                        push_model("gemini", "gemini-4-neon");
-                        push_model("gemini", "gemini-4-hydrogen");
-                        push_model("gemini", "gemini-3.5-flash-lite");
-                    }
-                    if resolve_credential("DEEPSEEK_API_KEY").is_some() {
-                        push_model("deepseek", "deepseek-flash");
-                        push_model("deepseek", "deepseek-chat");
-                        push_model("deepseek", "deepseek-reasoner");
-                    }
-                    if resolve_credential("OPENROUTER_API_KEY").is_some() {
-                        push_model("openrouter", "anthropic/claude-sonnet-4");
-                        push_model("openrouter", "deepseek/deepseek-v4.1-flash-1214");
-                    }
-                    if let Some(loaded) = &loaded_dash_settings {
-                        for entry in &loaded.ui.custom_models {
-                            push_model(&entry.provider, &entry.model);
-                        }
-                    }
-                    if let Ok(dirs) = Dirs::from_env() {
-                        if let Ok(state) = recode_llm::claude_agent::StateStore::new(
-                            dirs.claude_agent_state_file(),
-                        )
-                        .load()
-                            && state.enabled
-                        {
-                            for m in &state.models {
-                                if m.value != "default" {
-                                    push_model("claude-agent", &m.value);
-                                }
-                            }
-                        }
-                        if let Ok(state) = recode_llm::gemini_agent::StateStore::new(
-                            dirs.gemini_agent_state_file(),
-                        )
-                        .load()
-                            && state.enabled
-                        {
-                            for m in &state.models {
-                                push_model("gemini-agent", &m.value);
-                            }
-                        }
-                    }
-                }
+                let available_models = if mode == "live" {
+                    model_switch::discover_server_models(
+                        provider_name,
+                        model.as_deref(),
+                        loaded_dash_settings.as_ref(),
+                    )
+                } else {
+                    Vec::new()
+                };
                 let (
                     db_path,
                     initial_theme,
@@ -3216,6 +3150,15 @@ async fn run_cli() -> Result<()> {
                     recode_core::theme::builtin_themes(),
                 )
             };
+            let tui_available_models = model_switch::discover_tui_models(
+                Some(&tui_provider),
+                Some(&tui_model),
+                Some(settings),
+            );
+            let tui_model_switcher = model_switch::build_tui_hook(
+                settings.clone(),
+                args.mock.as_ref().map(|_| Arc::clone(&main_provider)),
+            );
             recode_tui::run(
                 &mut agent,
                 recode_tui::TuiConfig {
@@ -3232,6 +3175,8 @@ async fn run_cli() -> Result<()> {
                     checklist_path: effective_checklist.clone(),
                     mcp_socket: effective_mcp_socket.clone(),
                     unplugged: args.unplugged,
+                    available_models: tui_available_models,
+                    model_switcher: tui_model_switcher,
                 },
             )
             .await
@@ -3250,6 +3195,8 @@ async fn run_cli() -> Result<()> {
             {
                 eprintln!("[{}]", terminal_safe(&notice));
             }
+            let mut repl_provider = tui_provider.clone();
+            let mut repl_model = tui_model.clone();
             eprintln!("Enter a prompt, /help for commands, or /quit to exit.");
             loop {
                 eprint!("recode> ");
@@ -3268,6 +3215,17 @@ async fn run_cli() -> Result<()> {
                             Ok(riffs) => eprintln!("{}", riff_help(&riffs)),
                             Err(err) => eprintln!("[cannot list riffs: {}]", terminal_safe(&err.to_string())),
                         }
+                        continue;
+                    }
+                    PromptCommand::Model(target) => {
+                        model_switch::handle_repl_model_command(
+                            &target,
+                            &mut agent,
+                            &mut repl_provider,
+                            &mut repl_model,
+                            settings,
+                            args.mock.as_ref().map(|_| &main_provider),
+                        );
                         continue;
                     }
                     PromptCommand::Handoff(goal) => {
@@ -3466,6 +3424,7 @@ enum Paste {
 const PROMPT_HELP: &str = "\
 Commands, each on its own line:
   /help   Show this list. Nothing is sent to the model.
+  /model [provider/model]  List connected models or switch active model for this conversation.
   /paste  Enter several lines as one prompt; finish with /end, or discard with /cancel.
   /handoff [goal]  Summarize the conversation into a fresh thread.
   /mcp [off|on <server>]  List MCP servers, or turn one off or on for this conversation.
@@ -3499,6 +3458,7 @@ enum PromptCommand {
     Quit,
     Help,
     Paste,
+    Model(String),
     Handoff(Option<String>),
     /// `/mcp` and what followed it.
     Mcp(String),
@@ -3510,6 +3470,15 @@ enum PromptCommand {
 /// Classify a trimmed interactive line. Only a slash followed by ASCII letters is a command, so
 /// paths such as `/src/main.rs` and ordinary sentences remain prompts.
 fn prompt_command(line: &str) -> PromptCommand {
+    if line == "/model" || line == "/models" {
+        return PromptCommand::Model(String::new());
+    }
+    if let Some(rest) = line
+        .strip_prefix("/models ")
+        .or_else(|| line.strip_prefix("/model "))
+    {
+        return PromptCommand::Model(rest.trim().to_owned());
+    }
     if line == "/handoff" {
         return PromptCommand::Handoff(None);
     }

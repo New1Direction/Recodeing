@@ -5,6 +5,7 @@ mod chrome;
 mod error;
 pub mod headless;
 mod markdown;
+mod model_picker;
 pub mod monitor;
 mod palette;
 pub mod render;
@@ -15,6 +16,55 @@ pub mod state;
 mod transcript;
 
 pub use runtime::{TuiError, run};
+
+/// One switchable provider + model entry shown in `/model`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TuiModelOption {
+    pub provider: String,
+    pub model: String,
+    pub label: String,
+}
+
+/// Result of resolving and building a live provider backend for `/model`.
+pub type TuiModelSwitchOutcome =
+    Result<(std::sync::Arc<dyn recode_core::Provider>, String, String), String>;
+
+type SwitchFn =
+    dyn Fn(&str, &str, &[TuiModelOption]) -> TuiModelSwitchOutcome + Send + Sync + 'static;
+
+/// Cloneable callback hook allowing `recode-tui` to build new provider backends on `/model`.
+#[derive(Clone, Default)]
+pub struct ModelSwitchHook(Option<std::sync::Arc<SwitchFn>>);
+
+impl ModelSwitchHook {
+    pub fn new<F>(f: F) -> Self
+    where
+        F: Fn(&str, &str, &[TuiModelOption]) -> TuiModelSwitchOutcome + Send + Sync + 'static,
+    {
+        Self(Some(std::sync::Arc::new(f)))
+    }
+
+    pub fn switch(
+        &self,
+        target: &str,
+        current_provider: &str,
+        available: &[TuiModelOption],
+    ) -> Option<TuiModelSwitchOutcome> {
+        self.0
+            .as_ref()
+            .map(|f| f(target, current_provider, available))
+    }
+}
+
+impl std::fmt::Debug for ModelSwitchHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() {
+            "ModelSwitchHook(Some)"
+        } else {
+            "ModelSwitchHook(None)"
+        })
+    }
+}
 
 /// Configuration for running the interactive terminal UI.
 #[derive(Clone, Debug)]
@@ -35,4 +85,8 @@ pub struct TuiConfig {
     pub mcp_socket: Option<std::path::PathBuf>,
     /// Unplugged mode is on (`--unplugged`); the screen says so wherever the gate is shown.
     pub unplugged: bool,
+    /// Connected models offered by the interactive `/model` picker.
+    pub available_models: Vec<TuiModelOption>,
+    /// Live provider factory invoked when the user switches models via `/model`.
+    pub model_switcher: ModelSwitchHook,
 }
