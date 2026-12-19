@@ -129,6 +129,36 @@ class ReleaseAndActionTests(unittest.TestCase):
             self.assertIn("verify_passed=true", outputs)
             self.assertIn("Verified Proof Receipt", summary_file.read_text(encoding="utf-8"))
 
+    def test_autofix_ci_circuit_breaker_blocks_forks_main_and_repeat_loops(self) -> None:
+        base_wfr = {
+            "id": 991,
+            "conclusion": "failure",
+            "head_branch": "feat/auth-fix",
+            "head_sha": "abcdef123456",
+            "head_repository": {"full_name": "New1Direction/Recodeing"},
+            "head_commit": {
+                "message": "feat: add auth middleware",
+                "author": {"name": "Alex"},
+            },
+        }
+        ok, reason = runner.can_autofix_workflow_run({"workflow_run": base_wfr}, "New1Direction/Recodeing")
+        self.assertTrue(ok, reason)
+
+        fork_wfr = {**base_wfr, "head_repository": {"full_name": "attacker/Recodeing"}}
+        self.assertFalse(runner.can_autofix_workflow_run({"workflow_run": fork_wfr}, "New1Direction/Recodeing")[0])
+
+        main_wfr = {**base_wfr, "head_branch": "main"}
+        self.assertFalse(runner.can_autofix_workflow_run({"workflow_run": main_wfr}, "New1Direction/Recodeing")[0])
+
+        loop_wfr = {
+            **base_wfr,
+            "head_commit": {
+                "message": "fix(ci): self-heal run #990 [recode-autofix:abcdef1]",
+                "author": {"name": "recode-bot[bot]"},
+            },
+        }
+        self.assertFalse(runner.can_autofix_workflow_run({"workflow_run": loop_wfr}, "New1Direction/Recodeing")[0])
+
 
 if __name__ == "__main__":
     unittest.main()

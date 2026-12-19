@@ -62,8 +62,8 @@
 857 crates/recode-server/ui/bots.js
 14310 crates/recode-server/ui/dashboard.js
 894 crates/recode-server/ui/models-panel.js
-1462 crates/recode-server/ui/src/browser_os.ts
-1020 crates/recode-server/ui/src/webgpu.ts
+1446 crates/recode-server/ui/src/browser_os.ts
+1019 crates/recode-server/ui/src/webgpu.ts
 2421 crates/recode-server/ui/swarms.js
 4581 crates/recode-server/ui/wallpaper-scenes.js
 1258 crates/recode-store/src/journal.rs
@@ -87,7 +87,7 @@
 1651 crates/recode-wasm/src/lib.rs
 932 crates/recode/src/evaluation.rs
 1879 crates/recode/src/line.rs
-5216 crates/recode/src/main.rs
+5120 crates/recode/src/main.rs
 859 crates/recode/src/mcp.rs
 1099 crates/recode/tests/capabilities.rs
 4678 crates/recode/tests/cli.rs

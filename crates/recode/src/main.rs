@@ -33,6 +33,7 @@ use std::sync::{Arc, Mutex};
 mod acp;
 mod bench_cli;
 mod booth_git;
+mod ci_cli;
 mod cloud;
 mod compact_batch;
 mod compact_draft;
@@ -190,6 +191,9 @@ struct Args {
     /// Require a passing targeted verification check after file edits before ending a turn.
     #[arg(long)]
     verify_before_done: bool,
+    /// Snapshot SHA-256 digests of existing test/verifier files before a turn; restore tampered tests and block newly added skip markers.
+    #[arg(long)]
+    lock_tests: bool,
     /// Keep rolling: after each reply, run this check in the project folder with `sh -c`. While it
     /// fails, the end of its output goes back to the model and the turn goes on. See docs/REFERENCE.md.
     #[arg(long, value_name = "COMMAND", value_parser = |s: &str| (!s.trim().is_empty()).then(|| s.to_string()).ok_or("the check command is empty"), conflicts_with_all = ["swarm", "eval", "worktree_task", "worker_batch", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
@@ -197,6 +201,9 @@ struct Args {
     /// How long a keep-rolling turn may go on, in minutes. Default 120.
     #[arg(long, value_name = "MINUTES", requires = "until", value_parser = clap::value_parser!(u32).range(1..=1440))]
     until_minutes: Option<u32>,
+    /// Run the `--until` check command inside the OS sandbox booth instead of unsandboxed on the host.
+    #[arg(long, requires = "until")]
+    until_sandboxed: bool,
     /// When the model declines a request, hand it to this model for the rest of the session: a
     /// connection (`deepseek`) or `connection/model`. Overrides `routing.on_refusal`.
     #[arg(long, value_name = "MODEL", value_parser = on_refusal::parse_flag)]
@@ -548,6 +555,8 @@ enum Command {
     Team(team_cli::TeamArgs),
     /// Scaffold or inspect `.github/workflows/recode.yml` (PR Proof Receipts + `@recode` comments).
     Github(github_cli::GithubArgs),
+    /// Inspect GitHub Actions runs (`status`) or self-heal failing branch checks in the OS sandbox (`fix`).
+    Ci(ci_cli::CiArgs),
     /// Build a verified PR Proof Receipt (diff SHA-256, test pass/fail, spend, secret scan, `--pr`).
     Proof(proof_cli::ProofArgs),
     /// Run the reproducible Cost & Token-Efficiency Benchmark (`--offline` or live `--provider`).
@@ -1314,7 +1323,7 @@ async fn run_cli() -> Result<()> {
                 }
                 // Held until the dashboard stops so the launch page outlives the browser start.
                 let launch_dir = if desktop_window {
-                    Some(open_desktop_window(&dashboard.url())?)
+                    Some(dashboard::open_desktop_window(&dashboard.url())?)
                 } else {
                     None
                 };
@@ -1346,6 +1355,7 @@ async fn run_cli() -> Result<()> {
             Command::Config { action } => config_sync::run(action),
             Command::Team(a) => team_cli::run(a),
             Command::Github(a) => github_cli::run(a),
+            Command::Ci(a) => ci_cli::run(a),
             Command::Proof(a) => proof_cli::run(a),
             Command::Bench(a) => bench_cli::run(a).await,
             Command::Acp(acp_args) => acp::run(acp_args).await,
@@ -2810,9 +2820,14 @@ async fn run_cli() -> Result<()> {
         agent.set_ultraspeed(true);
     }
     agent.set_effort(args.effort);
+    if args.lock_tests {
+        agent.set_lock_tests(true);
+    }
     agent.set_keep_rolling(args.until.clone().map(|command| recode_agent::KeepRolling {
         command,
         limit: std::time::Duration::from_secs(u64::from(args.until_minutes.unwrap_or(120)) * 60),
+        lock_tests: args.lock_tests,
+        sandboxed: args.until_sandboxed,
     }));
     if args.verify_before_done {
         agent.set_verify_before_done(true);
@@ -5097,117 +5112,6 @@ fn print_role_worker_status(role: &str, report: &swarm::RoleReport) {
             "  [{} additional statuses omitted]",
             report.worker_statuses_omitted
         );
-    }
-}
-
-/// Write a page, readable only by this user, that sends the browser on to the private link.
-///
-/// Process arguments are visible to other local users and processes, so the link's secret is
-/// never passed to a browser on its command line. The browser is given this file instead.
-fn write_launch_page(dir: &Path, url: &str) -> Result<PathBuf> {
-    // The link is `http://127.0.0.1:PORT/#HEX`; anything else is refused rather than escaped.
-    let is_plain = url
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'/' | b'.' | b'#'));
-    if !is_plain {
-        bail!("dashboard link contains unexpected characters");
-    }
-    let page = dir.join("open.html");
-    let html = format!(
-        "<!doctype html>\n<meta charset=\"utf-8\">\n<title>Recodeing</title>\n\
-         <meta http-equiv=\"refresh\" content=\"0;url={url}\">\n\
-         <p><a href=\"{url}\">Open Recodeing</a></p>\n"
-    );
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options
-        .open(&page)
-        .context("cannot create the dashboard launch page")?;
-    std::io::Write::write_all(&mut file, html.as_bytes())
-        .context("cannot write the dashboard launch page")?;
-    Ok(page)
-}
-
-/// Open the dashboard in an app-style browser window, or the default browser as a fallback.
-/// The returned directory holds the launch page and must be kept until the dashboard stops.
-fn open_desktop_window(url: &str) -> Result<tempfile::TempDir> {
-    let launch_dir = recode_tools::private_tempdir("recode-open-", None)
-        .context("cannot create a private directory for the dashboard launch page")?;
-    let page = write_launch_page(launch_dir.path(), url)?;
-    let page_url = url::Url::from_file_path(&page)
-        .map_err(|()| anyhow::anyhow!("cannot form a file URL for the dashboard launch page"))?;
-    let app_flag = format!("--app={page_url}");
-    let app_candidates: &[&str] = if cfg!(target_os = "macos") {
-        &[
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-            "/Applications/Arc.app/Contents/MacOS/Arc",
-        ]
-    } else if cfg!(target_os = "linux") {
-        &[
-            "google-chrome",
-            "chromium",
-            "chromium-browser",
-            "microsoft-edge",
-        ]
-    } else {
-        &[]
-    };
-    for bin in app_candidates {
-        if let Ok(child) = std::process::Command::new(bin)
-            .arg(&app_flag)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-        {
-            drop(child);
-            return Ok(launch_dir);
-        }
-    }
-    let opener = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    // Best effort: the link is also printed above for the person to open by hand.
-    let _ = std::process::Command::new(opener)
-        .arg(&page)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
-    Ok(launch_dir)
-}
-
-#[cfg(test)]
-mod launch_page_tests {
-    use super::write_launch_page;
-
-    #[test]
-    fn launch_page_carries_the_link_and_is_private_to_the_owner() {
-        let dir = tempfile::tempdir().unwrap();
-        let url = "http://127.0.0.1:4321/#0123abcd";
-        let page = write_launch_page(dir.path(), url).unwrap();
-        let html = std::fs::read_to_string(&page).unwrap();
-        assert!(html.contains("content=\"0;url=http://127.0.0.1:4321/#0123abcd\""));
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&page).unwrap().permissions().mode();
-            assert_eq!(mode & 0o777, 0o600);
-        }
-    }
-
-    #[test]
-    fn launch_page_refuses_a_link_that_could_break_out_of_the_markup() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(write_launch_page(dir.path(), "http://127.0.0.1:1/#\"><script>").is_err());
     }
 }
 

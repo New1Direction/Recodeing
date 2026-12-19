@@ -3,6 +3,12 @@
  * Compiled to ../browser_os.js via scripts/build-ui.sh (`bun build`). Zero eval, strict CSP safe.
  */
 import { handleBrowserStudioV19Api } from "./browser_studio_v19";
+import {
+  deleteMountedDiskFile,
+  mountBrowserStudioLiveToolbar,
+  mountRealLocalFolder,
+  writeMountedDiskFile,
+} from "./browser_studio_live";
 
 export interface BrowserOsStatus {
   readonly wasmLoaded: boolean;
@@ -343,46 +349,19 @@ async function applyImportedWorkspace(
 }
 
 export async function importLocalFolder(): Promise<ImportWorkspaceResult> {
-  const picker = (window as any).showDirectoryPicker;
-  if (typeof picker !== "function") {
-    return {
-      ok: false,
-      filesCount: 0,
-      source: "folder",
-      error: "File System Access API (showDirectoryPicker) is unavailable in this browser; use Import .zip or GitHub URL.",
-    };
-  }
-  try {
-    const dirHandle = await picker();
-    const collected: Record<string, string> = {};
-    let total = 0;
-    const walk = async (dir: any, prefix: string): Promise<void> => {
-      for await (const [name, handle] of dir.entries()) {
-        if (total >= 200) break;
-        if (handle.kind === "directory") {
-          if (SKIP_IMPORT_DIRS.has(name)) continue;
-          await walk(handle, prefix ? `${prefix}/${name}` : name);
-        } else if (handle.kind === "file") {
-          const f = await handle.getFile();
-          if (f.size > 256 * 1024) continue;
-          const buf = new Uint8Array(await f.arrayBuffer());
-          if (!isLikelyTextBytes(buf)) continue;
-          const rel = prefix ? `${prefix}/${name}` : name;
-          collected[rel] = new TextDecoder("utf-8", { fatal: false }).decode(buf);
-          total += 1;
-        }
-      }
-    };
-    await walk(dirHandle, "");
-    return await applyImportedWorkspace(collected, `folder:${dirHandle.name || "local"}`);
-  } catch (err) {
-    return {
-      ok: false,
-      filesCount: 0,
-      source: "folder",
-      error: String(err || "Folder selection cancelled."),
-    };
-  }
+  const mod = await ensureWasm();
+  const res = await mountRealLocalFolder(mod, async () => {
+    await clearOpfsWorkspace();
+    await syncOpfsFromWasm();
+  }, (name) => {
+    activeWorkspaceLabel = name;
+  });
+  return {
+    ok: res.ok,
+    filesCount: res.filesCount,
+    source: res.name ? `disk:${res.name}` : "folder",
+    error: res.error,
+  };
 }
 
 export async function importGithubRepo(repoSpec: string): Promise<ImportWorkspaceResult> {
@@ -553,6 +532,7 @@ export async function installStandaloneFetch(): Promise<void> {
   await restoreOpfsIntoWasm();
   nativeFetch = window.fetch.bind(window);
   standaloneInstalled = true;
+  mountBrowserStudioLiveToolbar();
   if (window.location.protocol !== "file:" && navigator.serviceWorker?.register) {
     navigator.serviceWorker.register("./sw.js").catch(() => {});
   }
@@ -793,6 +773,7 @@ export async function installStandaloneFetch(): Promise<void> {
         );
       }
       await syncOpfsFromWasm();
+      await writeMountedDiskFile(String(saved.path || targetPath), content);
       return jsonResp({
         ok: true,
         path: String(saved.path || targetPath),
@@ -810,6 +791,7 @@ export async function installStandaloneFetch(): Promise<void> {
         );
       }
       await syncOpfsFromWasm();
+      await deleteMountedDiskFile(String(del.path || targetPath));
       return jsonResp({ ok: true, path: String(del.path || targetPath) });
     }
     if (pathname === "/api/files/rename") {
@@ -835,6 +817,8 @@ export async function installStandaloneFetch(): Promise<void> {
       }
       mod.ws_delete_file(fromPath);
       await syncOpfsFromWasm();
+      await writeMountedDiskFile(String(written.path || toPath), String(read.content || ""));
+      await deleteMountedDiskFile(fromPath);
       return jsonResp({ ok: true, from: fromPath, to: String(written.path || toPath) });
     }
     if (pathname === "/api/files/search") {

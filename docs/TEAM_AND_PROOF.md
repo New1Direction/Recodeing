@@ -64,11 +64,18 @@ Scaffold `.github/workflows/recode.yml` in one command so every pull request get
 
 ```sh
 recode github init --max-usd 5.0 --verify auto --provider anthropic
+recode github init --max-usd 5.0 --verify auto --provider anthropic --autofix-ci --force
 recode github status
+
+# Pull failing GitHub Actions logs locally, repair inside the OS sandbox with --lock-tests,
+# and verify via `recode proof`:
+recode ci status
+recode ci fix --verify auto --lock-tests true
 ```
 
 - **PR Proof Receipts (`mode: proof`):** Verifies the release binary's SHA-256 checksum, runs `recode proof --verify <cmd>`, fails closed on leaked secrets or failing tests, and updates an idempotent PR comment (`<!-- recode-proof-receipt -->`).
 - **Spend-Capped `@recode` Agent (`mode: respond`):** Reads event payloads strictly from `GITHUB_EVENT_PATH` JSON (never YAML shell interpolation), restricts execution to `OWNER,MEMBER,COLLABORATOR` (`allowed_associations`), enforces `limits.max_cost_micro_usd`, verifies edits with `recode proof`, and pushes a commit or opens a PR.
+- **Self-Healing CI (`recode ci fix` & `mode: autofix-ci`):** Extracts high-signal compiler/test failure blocks (`<= 10 KiB`), repairs with `--lock-tests`, and enforces a 3-layer loop-breaker in CI (same-repo check, protected-branch block, and 1-attempt-per-SHA `[recode-autofix` circuit breaker).
 
 ---
 

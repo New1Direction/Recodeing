@@ -34,7 +34,7 @@ export type LinuxExecFn = (
   cmd: string,
 ) => Promise<{ ok: boolean; stdout: string; stderr: string; exit_code: number }>;
 
-export type ByokProvider = "openrouter" | "anthropic" | "openai";
+export type ByokProvider = "openrouter" | "anthropic" | "openai" | "gemini" | "ollama";
 
 export interface ByokConfig {
   readonly enabled: boolean;
@@ -60,6 +60,7 @@ export interface RecodeWebGpuApi {
   setByokConfig(cfg: Partial<ByokConfig>): ByokConfig;
   clearByokConfig(): ByokConfig;
   isByokActive(): boolean;
+  callByokText?(prompt: string, systemPrompt?: string): Promise<string | null>;
   unloadModel(): Promise<void>;
   probeWebGpu(): Promise<WebGpuHardwareStatus>;
   runComputeBenchmark(): Promise<WebGpuBenchResult>;
@@ -126,12 +127,19 @@ let lastTokS = 0;
 let lastProbe: WebGpuHardwareStatus | null = null;
 const chatHistory: Array<{ role: "user" | "assistant"; content: string }> = [];
 
+const BYOK_PROVIDERS = new Set<ByokProvider>(["openrouter", "anthropic", "openai", "gemini", "ollama"]);
 const BYOK_STORAGE_KEY = "recode.byok.v1";
 const DEFAULT_BYOK_MODELS: Record<ByokProvider, string> = {
   openrouter: "anthropic/claude-sonnet-4",
   anthropic: "claude-sonnet-4-20250514",
   openai: "gpt-4.1-mini",
+  gemini: "gemini-2.5-flash",
+  ollama: "qwen3:8b",
 };
+
+function hasUsableByokAuth(prov: ByokProvider, apiKey: string): boolean {
+  return prov === "ollama" || Boolean(apiKey.trim());
+}
 
 function readInitialByok(): ByokConfig {
   for (const store of [
@@ -142,25 +150,18 @@ function readInitialByok(): ByokConfig {
       const raw = store();
       if (!raw) continue;
       const p = JSON.parse(raw);
-      const prov = p?.provider === "anthropic" || p?.provider === "openai" ? p.provider : "openrouter";
+      const prov: ByokProvider = BYOK_PROVIDERS.has(p?.provider) ? p.provider : "openrouter";
+      const apiKey = String(p?.apiKey || "");
       return {
-        enabled: Boolean(p?.enabled && p?.apiKey),
+        enabled: Boolean(p?.enabled && hasUsableByokAuth(prov, apiKey)),
         provider: prov,
         model: String(p?.model || DEFAULT_BYOK_MODELS[prov]),
-        apiKey: String(p?.apiKey || ""),
+        apiKey,
         persistLocal: Boolean(p?.persistLocal),
       };
-    } catch {
-      // Ignore storage parse failures.
-    }
+    } catch {}
   }
-  return {
-    enabled: false,
-    provider: "openrouter",
-    model: DEFAULT_BYOK_MODELS.openrouter,
-    apiKey: "",
-    persistLocal: false,
-  };
+  return { enabled: false, provider: "openrouter", model: DEFAULT_BYOK_MODELS.openrouter, apiKey: "", persistLocal: false };
 }
 
 let byokConfig: ByokConfig = readInitialByok();
@@ -170,35 +171,27 @@ export function getByokConfig(): ByokConfig {
 }
 
 export function isByokActive(): boolean {
-  return Boolean(byokConfig.enabled && byokConfig.apiKey.trim());
+  return Boolean(byokConfig.enabled && hasUsableByokAuth(byokConfig.provider, byokConfig.apiKey));
 }
 
 export function setByokConfig(next: Partial<ByokConfig>): ByokConfig {
-  const prov =
-    next.provider === "anthropic" || next.provider === "openai" || next.provider === "openrouter"
-      ? next.provider
-      : byokConfig.provider;
+  const prov: ByokProvider = next.provider && BYOK_PROVIDERS.has(next.provider) ? next.provider : byokConfig.provider;
   const apiKey = next.apiKey !== undefined ? String(next.apiKey).trim() : byokConfig.apiKey;
   const model = next.model !== undefined && String(next.model).trim()
     ? String(next.model).trim()
     : next.provider && next.provider !== byokConfig.provider
       ? DEFAULT_BYOK_MODELS[prov]
       : byokConfig.model || DEFAULT_BYOK_MODELS[prov];
-  const persistLocal =
-    next.persistLocal !== undefined ? Boolean(next.persistLocal) : byokConfig.persistLocal;
-  const enabled = next.enabled !== undefined ? Boolean(next.enabled && apiKey) : Boolean(apiKey);
+  const persistLocal = next.persistLocal !== undefined ? Boolean(next.persistLocal) : byokConfig.persistLocal;
+  const usable = hasUsableByokAuth(prov, apiKey);
+  const enabled = next.enabled !== undefined ? Boolean(next.enabled && usable) : usable;
   byokConfig = { enabled, provider: prov, model, apiKey, persistLocal };
   try {
     const serialized = JSON.stringify(byokConfig);
     window.sessionStorage?.setItem(BYOK_STORAGE_KEY, serialized);
-    if (persistLocal) {
-      window.localStorage?.setItem(BYOK_STORAGE_KEY, serialized);
-    } else {
-      window.localStorage?.removeItem(BYOK_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore storage quota errors.
-  }
+    if (persistLocal) window.localStorage?.setItem(BYOK_STORAGE_KEY, serialized);
+    else window.localStorage?.removeItem(BYOK_STORAGE_KEY);
+  } catch {}
   return byokConfig;
 }
 
@@ -265,14 +258,14 @@ async function callByokCompletion(
   const endpoint =
     cfg.provider === "openai"
       ? "https://api.openai.com/v1/chat/completions"
-      : "https://openrouter.ai/api/v1/chat/completions";
-  const headers: Record<string, string> = {
-    "content-type": "application/json",
-    authorization: `Bearer ${cfg.apiKey}`,
-  };
-  if (cfg.provider === "openrouter") {
-    headers["x-title"] = "Recodeing Browser OS";
-  }
+      : cfg.provider === "gemini"
+        ? "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+        : cfg.provider === "ollama"
+          ? "http://127.0.0.1:11434/v1/chat/completions"
+          : "https://openrouter.ai/api/v1/chat/completions";
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (cfg.apiKey.trim()) headers.authorization = `Bearer ${cfg.apiKey}`;
+  if (cfg.provider === "openrouter") headers["x-title"] = "Recodeing Browser OS";
   const res = await fetch(endpoint, {
     method: "POST",
     headers,
@@ -1009,6 +1002,12 @@ const recodeWebGpu: RecodeWebGpuApi = {
   setByokConfig,
   clearByokConfig,
   isByokActive,
+  async callByokText(prompt: string, systemPrompt?: string): Promise<string | null> {
+    if (!isByokActive()) return null;
+    const msgs: Array<{ role: string; content: string }> = systemPrompt ? [{ role: "system", content: systemPrompt }] : [];
+    msgs.push({ role: "user", content: prompt });
+    return await callByokCompletion(byokConfig, msgs);
+  },
   unloadModel,
   probeWebGpu,
   runComputeBenchmark,

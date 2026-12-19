@@ -98,3 +98,17 @@ test("Studio Hub wires 2-Second QR Phone Pairing and RecodePhonePair", () => {
   assert.match(studio, /RecodePhonePair\?\.openModal/);
   assert.match(pair, /\/api\/phone-pair\/qr\.svg/);
 });
+
+test("Browser Studio live folder bridge, Gemini/Ollama BYOK, and Cloud RecodeDB ship UI stay clean", () => {
+  const liveSrc = fs.readFileSync(path.join(UI_DIR, "src", "browser_studio_live.ts"), "utf8");
+  const gpuSrc = fs.readFileSync(path.join(UI_DIR, "src", "webgpu.ts"), "utf8");
+  const shipSrc = fs.readFileSync(path.join(UI_DIR, "ship.js"), "utf8");
+  const forbidden = "inner" + "HTML";
+  assert.equal(liveSrc.includes(forbidden), false);
+  assert.equal(shipSrc.includes(forbidden), false);
+  assert.match(liveSrc, /showDirectoryPicker/);
+  assert.match(liveSrc, /mode:\s*"readwrite"/);
+  assert.match(gpuSrc, /generativelanguage\.googleapis\.com/);
+  assert.match(gpuSrc, /127\.0\.0\.1:11434/);
+  assert.match(shipSrc, /\/api\/ship\/provision-cloud-db/);
+});

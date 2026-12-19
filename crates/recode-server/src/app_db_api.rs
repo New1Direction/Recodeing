@@ -269,6 +269,7 @@ fn emit_change(slug: &str, kind: &str, target: &str) {
 
 #[path = "app_db_sdk.rs"]
 mod app_db_sdk;
+pub(crate) use app_db_sdk::{CLOUDFLARE_WORKER_KV_JS, CloudDbConfig, SUPABASE_SCHEMA_SQL};
 use app_db_sdk::{SDK_JS, build_portable_sdk_bundle};
 
 pub(crate) fn export_portable_sdk_bundle_js(
@@ -276,6 +277,7 @@ pub(crate) fn export_portable_sdk_bundle_js(
     slug: &str,
     include_seed: bool,
     static_only: bool,
+    cloud_db: Option<&CloudDbConfig>,
 ) -> String {
     let seed = if include_seed {
         let ws_slug = slugify_project(&state.current_project());
@@ -287,7 +289,7 @@ pub(crate) fn export_portable_sdk_bundle_js(
     } else {
         None
     };
-    build_portable_sdk_bundle(slug, seed, static_only)
+    build_portable_sdk_bundle(slug, seed, static_only, cloud_db)
 }
 
 async fn serve_sdk_js() -> Response {

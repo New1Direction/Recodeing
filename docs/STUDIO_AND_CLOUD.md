@@ -43,6 +43,13 @@ RecodeDB.subscribe((event) => {
 
 Open the **Data** tab in the preview toolbar at any time to inspect collections and keys stored in your app database.
 
+### Zero-Install Browser Studio: Real Local Folders & Live BYOK
+
+Inside standalone [**Browser Studio**](https://new1direction.github.io/Recodeing/app/), click the **`📂 Open Local Folder · 🔑 Connect AI`** pill in the bottom-right corner to:
+
+- **Mount a real folder on your laptop (`readwrite`):** Uses the browser File System Access API (`window.showDirectoryPicker({ mode: "readwrite" })`) in Chrome, Edge, or Arc so file edits and **✨ New App** creations write directly back to disk with zero CLI installed.
+- **Connect your own live model (`sessionStorage` only):** Connect **Google Gemini**, **OpenRouter**, **Anthropic**, **OpenAI**, or **Local Ollama (`http://127.0.0.1:11434`)** directly from your browser tab—keys stay in `sessionStorage` and never transit a Recodeing proxy.
+
 ---
 
 ## 2. Visual Intake: Screen Snap, URL Blueprint & 2x Bake-Off
@@ -85,8 +92,8 @@ For a dedicated 24/7 self-hosted Linux server behind Tailscale HTTPS with persis
 - **🧾 Proof-Carrying Work Receipts & Inline E2E Videos:** Completed turns summarize verified file edits, test/E2E exit codes, and metered spend. Playwright, Cypress, Maestro, Vitest, Pytest, and `.recode/captures/` videos play inline in chat with HTTP `206` byte-range scrubbing, single-frame stepping, and **Grab frame to chat**.
 - **📌 1-Click Behavioral Pins (`✦ Studio` → *Behavioral Pins*):** Pin critical DOM landmarks or shell assertions on any Work Receipt so future edits continuously verify zero regressions.
 - **🧠 Verified Project Lessons (`✦ Studio` → *Project Lessons & Bounce*):** Save verified repository facts (`.recode/lessons.json`) that survive automatic context compaction.
-- **🚀 1-Click Ship & Public URL Hosting (`🚀 Ship` button in the top bar):** Runs a preflight secret scan across changed files, publishes a capability-shared web app (`/published/{slug}/` + downloadable `.tar.gz` bundle with portable offline-capable `RecodeDB` backed by `localStorage` + `BroadcastChannel`), deploys a live public `https://` URL in one click via **GitHub Pages** (`gh`), **Cloudflare Pages** (`wrangler`), or **Vercel** (`vercel`), or commits and opens a 5-chapter GitHub Pull Request.
-- **🧩 VS Code, Cursor & Windsurf Studio Extension (`integrations/vscode` `v1.9.0`):** Install `recodeing-1.9.0.vsix` (`python3 scripts/package_vscode.py`) for an in-editor Activity Bar Studio panel, **Fix Active Problems** (compiler/linter diagnostics repair), **5-Chapter File Tour**, **Teleport Task to Worktree Orb**, and **Generate PR Proof Receipt**.
+- **🚀 1-Click Ship, Public URL Hosting & Shared Cloud `RecodeDB` (`🚀 Ship` button in the top bar):** Runs a preflight secret scan across changed files, publishes a capability-shared web app (`/published/{slug}/` + `.tar.gz`), deploys a live public `https://` URL via **GitHub Pages** (`gh`), **Cloudflare Pages** (`wrangler`), or **Vercel** (`vercel`), and optionally wires **Shared Multi-User Cloud `RecodeDB`** (either 1-click auto-provisioned **Cloudflare Worker KV** via `wrangler` or **BYO Supabase / REST URL**—zero app code changes and zero platform markup).
+- **🧩 VS Code, Cursor & Windsurf Studio Extension (`integrations/vscode` `v1.9.0`):** Install `recodeing-1.10.0.vsix` (`python3 scripts/package_vscode.py`) for an in-editor Activity Bar Studio panel, **Fix Active Problems** (compiler/linter diagnostics repair), **5-Chapter File Tour**, **Teleport Task to Worktree Orb**, and **Generate PR Proof Receipt**.
 
 ---
 
@@ -105,6 +112,7 @@ Test your live app on physical iPhone or Android hardware — or steer your Mac 
 ## Limits
 
 - **Loopback-first Phone Bridge:** `recode dashboard` listens only on `127.0.0.1` until you explicitly open **Pair Phone**. The Phone Bridge expires automatically after 60 minutes (or when stopped) and requires Tailscale or same-LAN client isolation off (guest Wi-Fi networks that block peer-to-peer traffic should use Tailscale).
-- **Single-node local & portable static App DB:** `/recode-app-sdk.js` stores up to 32 collections (500 documents each, 32 KiB per document) and 200 KV keys in local JSON storage (`0600`) when served by Recodeing, and automatically falls back to per-browser `localStorage` + `BroadcastChannel` tab sync (with optional initial seed snapshot) when deployed to static hosts (GitHub Pages, Cloudflare Pages, Vercel). Static-host fallback persists data per visitor browser rather than sharing a multi-user cloud SQL database.
+- **Single-node local, portable static & BYO Cloud App DB:** `/recode-app-sdk.js` stores up to 32 collections (500 documents each, 32 KiB per document) and 200 KV keys in local JSON storage (`0600`) when served by Recodeing, falls back to per-browser `localStorage` + `BroadcastChannel` on static hosts by default, and supports shared multi-user persistence when configured with a Cloudflare Worker KV or Supabase PostgREST endpoint (`globalThis.__RECODE_CLOUD_DB__`). Never embed a privileged Supabase `service_role` secret in client bundles—use only a public `anon` key with Row-Level Security (RLS) policies.
+- **Browser Studio File System Access & CORS boundaries:** Direct local-disk read/write mounting requires a browser supporting `window.showDirectoryPicker` (Chromium-based browsers; Safari/Firefox use OPFS + `.zip` export), and Local Ollama browser calls require `OLLAMA_ORIGINS=*` when invoked from an HTTPS origin.
 - **Host CLI prerequisites for remote targets:** Fly.io Orbs, SSH Docker Orbs, 1-click public URL deploys, and automated GitHub PR creation use your local `flyctl`, `ssh`, `docker`, `gh`, `wrangler`, or `vercel` binaries and logged-in credentials when selected.
 - **SSRF & read-only boundaries:** URL Blueprint intake refuses loopback, RFC1918 private-network, and link-local addresses and parses HTML/CSS tokens without executing third-party scripts. External-Repo Librarian clones public HTTPS repositories read-only (up to 50 sparse-checkout files) and runs no shell commands.

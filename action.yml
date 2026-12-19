@@ -7,7 +7,7 @@ branding:
 
 inputs:
   mode:
-    description: "Execution mode: auto (detects PR vs @recode comment), proof, review, or respond."
+    description: "Execution mode: auto (detects PR vs @recode comment vs failed workflow_run), proof, review, respond, or autofix-ci."
     required: false
     default: "auto"
   verify_command:

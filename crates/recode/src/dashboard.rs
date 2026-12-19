@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 use recode_server::EditorSelection;
 use serde::Deserialize;
 use std::io::Read;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 pub const EDITOR_INPUT_MAX_BYTES: u64 = 32 * 1024;
 pub const SELECTION_MAX_BYTES: usize = 8 * 1024;
@@ -158,6 +158,83 @@ pub fn read_editor_selection(reader: impl Read) -> Result<EditorSelection> {
     })
 }
 
+pub(crate) fn write_launch_page(dir: &Path, url: &str) -> Result<PathBuf> {
+    let is_plain = url
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'/' | b'.' | b'#'));
+    if !is_plain {
+        bail!("dashboard link contains unexpected characters");
+    }
+    let page = dir.join("open.html");
+    let html = format!(
+        "<!doctype html>\n<meta charset=\"utf-8\">\n<title>Recodeing</title>\n\
+         <meta http-equiv=\"refresh\" content=\"0;url={url}\">\n\
+         <p><a href=\"{url}\">Open Recodeing</a></p>\n"
+    );
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(&page)
+        .context("cannot create the dashboard launch page")?;
+    std::io::Write::write_all(&mut file, html.as_bytes())
+        .context("cannot write the dashboard launch page")?;
+    Ok(page)
+}
+
+pub(crate) fn open_desktop_window(url: &str) -> Result<tempfile::TempDir> {
+    let launch_dir = recode_tools::private_tempdir("recode-open-", None)
+        .context("cannot create a private directory for the dashboard launch page")?;
+    let page = write_launch_page(launch_dir.path(), url)?;
+    let page_url = url::Url::from_file_path(&page)
+        .map_err(|()| anyhow::anyhow!("cannot form a file URL for the dashboard launch page"))?;
+    let app_flag = format!("--app={page_url}");
+    let app_candidates: &[&str] = if cfg!(target_os = "macos") {
+        &[
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "/Applications/Arc.app/Contents/MacOS/Arc",
+        ]
+    } else if cfg!(target_os = "linux") {
+        &[
+            "google-chrome",
+            "chromium",
+            "chromium-browser",
+            "microsoft-edge",
+        ]
+    } else {
+        &[]
+    };
+    for bin in app_candidates {
+        if let Ok(child) = std::process::Command::new(bin)
+            .arg(&app_flag)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        {
+            drop(child);
+            return Ok(launch_dir);
+        }
+    }
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let _ = std::process::Command::new(opener)
+        .arg(&page)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    Ok(launch_dir)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,5 +306,26 @@ mod tests {
                 "seeded {rel} missing expected snippet"
             );
         }
+    }
+
+    #[test]
+    fn launch_page_carries_the_link_and_is_private_to_the_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = "http://127.0.0.1:4321/#0123abcd";
+        let page = super::write_launch_page(dir.path(), url).unwrap();
+        let html = std::fs::read_to_string(&page).unwrap();
+        assert!(html.contains("content=\"0;url=http://127.0.0.1:4321/#0123abcd\""));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&page).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+    }
+
+    #[test]
+    fn launch_page_refuses_a_link_that_could_break_out_of_the_markup() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(super::write_launch_page(dir.path(), "http://127.0.0.1:1/#\"><script>").is_err());
     }
 }

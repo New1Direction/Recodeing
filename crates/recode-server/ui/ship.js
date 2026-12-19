@@ -164,10 +164,60 @@
       }
       const deployBtn = btn("🌍 Deploy Public HTTPS URL →", "button primary", null);
       deployRow.append(provSel, deployBtn);
+
+      const dbModeRow = make("div", "orb-form-row");
+      dbModeRow.style.marginTop = "8px";
+      const dbModeSel = make("select", "rebot-input");
+      for (const [id, label] of [
+        ["portable", "RecodeDB: Per-Browser Offline Store (Default · Zero Setup)"],
+        ["recode_rest", "RecodeDB: Shared Multi-User Cloud Worker / REST URL"],
+        ["supabase", "RecodeDB: Shared BYO Supabase URL + Public Anon Key"],
+      ]) {
+        const opt = make("option", null, label);
+        opt.value = id;
+        dbModeSel.append(opt);
+      }
+      const provisionBtn = btn("⚡ 1-Click Provision Worker KV", "button secondary btn-xs", null);
+      provisionBtn.hidden = true;
+      dbModeRow.append(dbModeSel, provisionBtn);
+
+      const cloudFields = make("div", "orb-form-row");
+      cloudFields.style.marginTop = "6px";
+      cloudFields.hidden = true;
+      const cloudUrlIn = make("input", "rebot-input");
+      cloudUrlIn.placeholder = "https://recode-db-app.workers.dev (or https://xyz.supabase.co)";
+      const cloudTokenIn = make("input", "rebot-input");
+      cloudTokenIn.placeholder = "Optional public anon key / bearer token";
+      cloudFields.append(cloudUrlIn, cloudTokenIn);
+
+      dbModeSel.addEventListener("change", () => {
+        const isCloud = dbModeSel.value !== "portable";
+        cloudFields.hidden = !isCloud;
+        provisionBtn.hidden = dbModeSel.value !== "recode_rest";
+      });
+
       const provHint = make("div", "rebot-card-meta", "Checking local deploy CLIs…");
       const pubOut = make("div", "rc-ship-result");
       pubOut.hidden = true;
-      pubCard.append(deployRow, provHint, pubOut);
+      pubCard.append(deployRow, dbModeRow, cloudFields, provHint, pubOut);
+
+      provisionBtn.addEventListener("click", async () => {
+        provisionBtn.disabled = true;
+        try {
+          const res = await api("POST", "/api/ship/provision-cloud-db", {
+            slug: slugIn.value.trim(),
+            dry_run: false,
+          });
+          if (res?.cloud_db?.url) {
+            cloudUrlIn.value = res.cloud_db.url;
+            provHint.textContent = `✓ Provisioned Cloudflare Worker KV: ${res.cloud_db.url}`;
+          }
+        } catch (err) {
+          provHint.textContent = `Worker KV provision note: ${err.message}`;
+        } finally {
+          provisionBtn.disabled = false;
+        }
+      });
 
       void api("GET", "/api/ship/providers")
         .then((d) => {
@@ -183,12 +233,20 @@
         deployBtn.disabled = true;
         pubOut.hidden = true;
         try {
-          const res = await api("POST", "/api/ship/deploy-public", {
+          const body = {
             provider: provSel.value,
             slug: slugIn.value.trim(),
             title: titleIn.value.trim(),
             include_db_seed: true,
-          });
+          };
+          if (dbModeSel.value !== "portable" && cloudUrlIn.value.trim()) {
+            body.cloud_db = {
+              kind: dbModeSel.value,
+              url: cloudUrlIn.value.trim(),
+              token: cloudTokenIn.value.trim() || undefined,
+            };
+          }
+          const res = await api("POST", "/api/ship/deploy-public", body);
           pubOut.replaceChildren();
           pubOut.hidden = false;
           pubOut.append(

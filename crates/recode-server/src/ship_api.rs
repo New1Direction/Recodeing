@@ -57,6 +57,8 @@ struct PublishAppReq {
     #[serde(default)]
     title: Option<String>,
     #[serde(default)]
+    cloud_db: Option<crate::chat_visuals_assets::app_db_api::CloudDbConfig>,
+    #[serde(default)]
     allow_secret_override: Option<bool>,
 }
 
@@ -287,8 +289,27 @@ async fn publish_app(
             );
         }
     };
-    let _ =
-        ship_deploy::inject_portable_sdk_into_bundle(&state, &app_files_dir, &slug, true, false);
+    let validated_cloud = match req.cloud_db.as_ref() {
+        Some(cfg) => match cfg.validate() {
+            Ok(valid) => Some(valid),
+            Err(msg) => {
+                return json_response(
+                    &state,
+                    StatusCode::BAD_REQUEST,
+                    json!({ "error": "invalid_cloud_db", "message": msg }),
+                );
+            }
+        },
+        None => None,
+    };
+    let _ = ship_deploy::inject_portable_sdk_into_bundle(
+        &state,
+        &app_files_dir,
+        &slug,
+        true,
+        validated_cloud.is_some(),
+        validated_cloud.as_ref(),
+    );
 
     let mut all = load_published_index(&state);
     let share_key = all

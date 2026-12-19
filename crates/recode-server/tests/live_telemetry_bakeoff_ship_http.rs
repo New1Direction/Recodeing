@@ -392,6 +392,86 @@ async fn live_stream_runtime_telemetry_bakeoff_and_ship_work_end_to_end() {
         .expect("portable sdk js");
     assert!(portable_sdk.contains("BroadcastChannel"));
     assert!(portable_sdk.contains("localStorage"));
+
+    // Verify 1-Click Cloud RecodeDB Worker KV blueprint & multi-user cloud_db bundle injection
+    let prov_blueprint: Value = client
+        .post(format!("{origin}/api/ship/provision-cloud-db"))
+        .header("Authorization", &auth_hdr)
+        .header("Origin", &origin)
+        .json(&json!({ "slug": "pulse-live", "dry_run": true }))
+        .send()
+        .await
+        .expect("provision dry run")
+        .json()
+        .await
+        .expect("provision dry run json");
+    assert_eq!(prov_blueprint["ok"], true);
+    assert!(
+        prov_blueprint["worker_js"]
+            .as_str()
+            .unwrap_or("")
+            .contains("recode-worker-kv")
+    );
+    assert!(
+        prov_blueprint["supabase_sql"]
+            .as_str()
+            .unwrap_or("")
+            .contains("create table if not exists public.recode_app_db")
+    );
+
+    let bad_cloud_pub = client
+        .post(format!("{origin}/api/ship/publish-app"))
+        .header("Authorization", &auth_hdr)
+        .header("Origin", &origin)
+        .json(&json!({
+            "slug": "pulse-live",
+            "cloud_db": { "kind": "recode_rest", "url": "ftp://insecure.example.com" }
+        }))
+        .send()
+        .await
+        .expect("bad cloud_db");
+    assert_eq!(bad_cloud_pub.status(), reqwest::StatusCode::BAD_REQUEST);
+
+    let cloud_pub: Value = client
+        .post(format!("{origin}/api/ship/publish-app"))
+        .header("Authorization", &auth_hdr)
+        .header("Origin", &origin)
+        .json(&json!({
+            "slug": "pulse-cloud",
+            "title": "Pulse Cloud",
+            "cloud_db": { "kind": "recode_rest", "url": "https://recode-db-pulse.workers.dev" }
+        }))
+        .send()
+        .await
+        .expect("cloud publish")
+        .json()
+        .await
+        .expect("cloud publish json");
+    let cloud_live = cloud_pub["live_path"].as_str().expect("cloud live_path");
+    let cloud_cookie = client
+        .get(format!("{origin}{cloud_live}"))
+        .send()
+        .await
+        .expect("cloud live html")
+        .headers()
+        .get("set-cookie")
+        .and_then(|v| v.to_str().ok())
+        .expect("cloud cookie")
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let cloud_sdk = client
+        .get(format!("{origin}/published/pulse-cloud/recode-app-sdk.js"))
+        .header("Cookie", &cloud_cookie)
+        .send()
+        .await
+        .expect("cloud sdk")
+        .text()
+        .await
+        .expect("cloud sdk text");
+    assert!(cloud_sdk.contains("https://recode-db-pulse.workers.dev"));
+    assert!(cloud_sdk.contains("\"kind\":\"recode_rest\""));
     let sub_css = client
         .get(format!("{origin}/published/pulse-live/styles.css"))
         .header("Cookie", &set_cookie)
