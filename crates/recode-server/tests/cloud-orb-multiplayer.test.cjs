@@ -1,0 +1,90 @@
+"use strict";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const vm = require("node:vm");
+
+const UI_DIR = path.join(__dirname, "..", "ui");
+const NEW_FILES = [
+  "file-tour.js",
+  "orb-fleet.js",
+  "multiplayer.js",
+  "shared-room.js",
+  "app-creator.js",
+  "work-receipt.js",
+  "live-steer.js",
+  "bakeoff.js",
+  "ship.js",
+  "pins.js",
+  "visual-intake.js",
+  "studio-hub.js",
+  "cloud-multiplayer.css",
+  "studio-fullstack.css",
+];
+
+test("Cloud Orb, File Tour, and Multiplayer UI assets parse cleanly with zero DOM HTML sinks or legacy names", () => {
+  for (const file of NEW_FILES) {
+    const src = fs.readFileSync(path.join(UI_DIR, file), "utf8");
+    if (file.endsWith(".js")) {
+      new vm.Script(src, { filename: file });
+    }
+    assert.equal(src.includes("inner" + "HTML"), false, `${file} must use pure DOM APIs`);
+    assert.equal(src.includes("outer" + "HTML"), false, `${file} must use pure DOM APIs`);
+    assert.equal(/\bPuck\b/i.test(src), false, `${file} must not reference legacy name`);
+  }
+});
+
+test("file-tour.js routes external owner/repo /librarian queries while preserving local symbol queries", () => {
+  const src = fs.readFileSync(path.join(UI_DIR, "file-tour.js"), "utf8");
+  const sandbox = {
+    location: { origin: "http://127.0.0.1:4190", pathname: "/" },
+    sessionStorage: { getItem: () => null },
+    document: {
+      readyState: "complete",
+      getElementById: () => null,
+      querySelector: () => null,
+      createElement: (tag) => ({
+        tagName: tag,
+        style: {},
+        classList: { add() {}, remove() {}, toggle() {} },
+        append() {},
+        replaceChildren() {},
+        addEventListener() {},
+        setAttribute() {},
+      }),
+      addEventListener() {},
+    },
+    window: {},
+    Event: class {},
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(src, sandbox, { filename: "file-tour.js" });
+
+  const parse = sandbox.RecodeFileTour.parseExternalLibrarianInput;
+  assert.deepEqual(
+    { ...parse("/librarian tokio-rs/axum how does Router::merge work?") },
+    { repo: "tokio-rs/axum", query: "how does Router::merge work?" },
+  );
+  assert.deepEqual(
+    { ...parse("/lib https://github.com/serde-rs/json Value enum") },
+    { repo: "https://github.com/serde-rs/json", query: "Value enum" },
+  );
+  assert.equal(parse("/librarian parse_line_local_symbol"), null);
+});
+
+test("rebot-home.js exposes Cloud Orb mode alongside Chat, Walk Away, and Swarm", () => {
+  const src = fs.readFileSync(path.join(UI_DIR, "rebot-home.js"), "utf8");
+  assert.match(src, /label:\s*"Cloud Orb"/);
+  assert.match(src, /\["chat",\s*"walkaway",\s*"swarm",\s*"orb"\]/);
+});
+
+test("macOS native Menu Bar Orb and gemini-agent provider whitelist are wired", () => {
+  const macDir = path.join(__dirname, "..", "..", "..", "packaging", "macos");
+  const appSwift = fs.readFileSync(path.join(macDir, "RecodeingApp.swift"), "utf8");
+  const menuSwift = fs.readFileSync(path.join(macDir, "RecodeingMenuBar.swift"), "utf8");
+  assert.match(appSwift, /"gemini-agent"/);
+  assert.match(appSwift, /RecodeMenuBarController\.shared\.install/);
+  assert.match(menuSwift, /NSStatusBar\.system\.statusItem/);
+  assert.match(menuSwift, /UNUserNotificationCenter/);
+});

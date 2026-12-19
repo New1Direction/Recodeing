@@ -20,12 +20,18 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+#[path = "app_creator_api.rs"]
+pub(crate) mod app_creator_api;
 #[path = "boxes_api.rs"]
 pub(crate) mod boxes_api;
 #[path = "cloud_alerts_api.rs"]
 pub(crate) mod cloud_alerts_api;
 #[path = "cloud_projects_api.rs"]
 pub(crate) mod cloud_projects_api;
+#[path = "multiplayer_api.rs"]
+pub(crate) mod multiplayer_api;
+#[path = "orb_fleet_api.rs"]
+pub(crate) mod orb_fleet_api;
 #[path = "portal_proxy.rs"]
 pub(crate) mod portal_proxy;
 #[path = "puck_api.rs"]
@@ -207,6 +213,9 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
             "/api/bots/{id}/boxes",
             get(boxes_api::list_bot_boxes).post(boxes_api::create_box),
         )
+        .merge(orb_fleet_api::routes())
+        .merge(multiplayer_api::routes())
+        .merge(app_creator_api::routes())
 }
 
 pub(crate) fn detect_orbd_home() -> Option<PathBuf> {

@@ -1,0 +1,338 @@
+// Ambient macOS Presence for Recodeing:
+// 1) Native `NSStatusBar` Menu Bar Orb (`◉`) showing active Cloud Orbs, live tool runs, and runtime alerts.
+// 2) Global floating Quick-Prompt & Cloud Orb launcher panel (`NSPanel`).
+// 3) Native macOS completion notifications (`UNUserNotificationCenter`) when background Cloud Orbs finish.
+
+import Cocoa
+import UserNotifications
+import WebKit
+
+final class RecodeMenuBarController: NSObject {
+    static let shared = RecodeMenuBarController()
+
+    private weak var appDelegate: AppDelegate?
+    private var statusItem: NSStatusItem?
+    private var statusMenu: NSMenu?
+    private var summaryItem: NSMenuItem?
+    private var toolItem: NSMenuItem?
+    private var quickPanel: NSPanel?
+    private var quickInput: NSTextField?
+
+    private var origin: String?
+    private var token: String = ""
+    private var pollTimer: Timer?
+    private var orbStates: [String: String] = [:]
+    private var notificationsAuthorized = false
+
+    func install(delegate: AppDelegate) {
+        appDelegate = delegate
+        guard statusItem == nil else { return }
+
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = item.button {
+            button.title = "◉"
+            button.toolTip = "Recodeing Studio — Quick Prompt, Cloud Orbs & Live Status"
+        }
+
+        let menu = NSMenu()
+        let summary = NSMenuItem(title: "Recodeing · Starting…", action: nil, keyEquivalent: "")
+        summary.isEnabled = false
+        menu.addItem(summary)
+        summaryItem = summary
+
+        let tool = NSMenuItem(title: "Idle — ready for tasks", action: nil, keyEquivalent: "")
+        tool.isEnabled = false
+        menu.addItem(tool)
+        toolItem = tool
+
+        menu.addItem(.separator())
+
+        let quick = NSMenuItem(
+            title: "Quick Prompt / Dispatch Orb…",
+            action: #selector(openQuickPromptPanel(_:)),
+            keyEquivalent: "k")
+        quick.keyEquivalentModifierMask = [.command, .shift]
+        quick.target = self
+        menu.addItem(quick)
+
+        let newApp = NSMenuItem(
+            title: "✨ Create New App (Live Split)…",
+            action: #selector(triggerNewApp(_:)),
+            keyEquivalent: "")
+        newApp.target = self
+        menu.addItem(newApp)
+
+        let snap = NSMenuItem(
+            title: "📸 Snap Screen & Draw-Over…",
+            action: #selector(triggerScreenAnnotate(_:)),
+            keyEquivalent: "s")
+        snap.keyEquivalentModifierMask = [.command, .shift]
+        snap.target = self
+        menu.addItem(snap)
+
+        let bakeoff = NSMenuItem(
+            title: "⚡ 2x Parallel Bake-Off…",
+            action: #selector(triggerBakeoff(_:)),
+            keyEquivalent: "")
+        bakeoff.target = self
+        menu.addItem(bakeoff)
+
+        let ship = NSMenuItem(
+            title: "🚀 Ship & Publish…",
+            action: #selector(triggerShip(_:)),
+            keyEquivalent: "")
+        ship.target = self
+        menu.addItem(ship)
+
+        menu.addItem(.separator())
+
+        let showWin = NSMenuItem(
+            title: "Open Recodeing Window",
+            action: #selector(bringMainWindowFront(_:)),
+            keyEquivalent: "")
+        showWin.target = self
+        menu.addItem(showWin)
+
+        let quitItem = NSMenuItem(
+            title: "Quit Recodeing",
+            action: #selector(quitApp(_:)),
+            keyEquivalent: "q")
+        quitItem.target = self
+        menu.addItem(quitItem)
+
+        item.menu = menu
+        statusItem = item
+        statusMenu = menu
+
+        requestNotificationPermissionIfBundled()
+    }
+
+    func connect(origin: String, token: String) {
+        self.origin = origin
+        self.token = token
+        orbStates.removeAll()
+        summaryItem?.title = "Recodeing · Connected"
+        pollTimer?.invalidate()
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 4.0, repeats: true) { [weak self] _ in
+            self?.pollLiveStatus()
+        }
+        pollLiveStatus()
+    }
+
+    private func requestNotificationPermissionIfBundled() {
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) {
+            [weak self] granted, _ in
+            DispatchQueue.main.async {
+                self?.notificationsAuthorized = granted
+            }
+        }
+    }
+
+    private func postCompletionNotification(title: String, body: String) {
+        guard Bundle.main.bundleIdentifier != nil, notificationsAuthorized else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        let req = UNNotificationRequest(
+            identifier: "recode-\(UUID().uuidString)",
+            content: content,
+            trigger: nil)
+        UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
+    }
+
+    private func pollLiveStatus() {
+        guard origin != nil, !token.isEmpty else { return }
+        fetchJSON(path: "/api/orbs") { [weak self] json in
+            guard let self, let orbs = json?["orbs"] as? [[String: Any]] else { return }
+            var runningCount = 0
+            for orb in orbs {
+                guard let id = orb["id"] as? String,
+                    let status = orb["status"] as? String
+                else { continue }
+                let title = (orb["title"] as? String) ?? id
+                if status == "RUNNING" || status == "QUEUED" {
+                    runningCount += 1
+                }
+                if let previous = self.orbStates[id],
+                    previous == "RUNNING" || previous == "QUEUED",
+                    status != previous
+                {
+                    let label = status == "FAILED" ? "Cloud Orb Failed" : "Cloud Orb Ready"
+                    self.postCompletionNotification(
+                        title: label,
+                        body: "\(title) finished with status \(status).")
+                }
+                self.orbStates[id] = status
+            }
+            self.updateBadge(runningOrbs: runningCount)
+        }
+
+        fetchJSON(path: "/api/tools/stream") { [weak self] json in
+            guard let self else { return }
+            let running = (json?["running"] as? Bool) ?? false
+            let cmd = (json?["command"] as? String) ?? ""
+            if running && !cmd.isEmpty {
+                let clipped = String(cmd.prefix(44))
+                self.toolItem?.title = "● Running: \(clipped)"
+            } else {
+                self.toolItem?.title = "Idle — ready for tasks"
+            }
+        }
+    }
+
+    private func updateBadge(runningOrbs: Int) {
+        let winTitle = appDelegate?.window?.title ?? "Recodeing"
+        summaryItem?.title = runningOrbs > 0
+            ? "\(winTitle) · \(runningOrbs) Orb(s) active"
+            : winTitle
+        statusItem?.button?.title = runningOrbs > 0 ? "◉ \(runningOrbs)" : "◉"
+    }
+
+    private func fetchJSON(path: String, completion: @escaping ([String: Any]?) -> Void) {
+        guard let origin, let url = URL(string: origin + path) else {
+            completion(nil)
+            return
+        }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 3.0
+        if !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        URLSession.shared.dataTask(with: req) { data, resp, _ in
+            guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
+                let data,
+                let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            DispatchQueue.main.async { completion(obj) }
+        }.resume()
+    }
+
+    @objc func bringMainWindowFront(_ sender: Any?) {
+        guard let win = appDelegate?.window else { return }
+        if win.isMiniaturized { win.deminiaturize(nil) }
+        win.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func runPageJS(_ js: String) {
+        bringMainWindowFront(nil)
+        appDelegate?.webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    @objc private func triggerNewApp(_ sender: Any?) {
+        runPageJS("window.RecodeAppCreator && window.RecodeAppCreator.openNewApp('');")
+    }
+
+    @objc private func triggerScreenAnnotate(_ sender: Any?) {
+        runPageJS("window.RecodeVisualIntake && window.RecodeVisualIntake.snapScreenAndAnnotate();")
+    }
+
+    @objc private func triggerBakeoff(_ sender: Any?) {
+        runPageJS("window.RecodeBakeoff && window.RecodeBakeoff.openModal('');")
+    }
+
+    @objc private func triggerShip(_ sender: Any?) {
+        runPageJS("window.RecodeShip && window.RecodeShip.openModal('app');")
+    }
+
+    @objc private func openQuickPromptPanel(_ sender: Any?) {
+        if quickPanel == nil {
+            let panel = NSPanel(
+                contentRect: NSRect(x: 0, y: 0, width: 520, height: 150),
+                styleMask: [.titled, .closable, .utilityWindow],
+                backing: .buffered,
+                defer: false)
+            panel.title = "Recodeing Quick Prompt & Cloud Orb"
+            panel.isFloatingPanel = true
+            panel.level = .floating
+            panel.appearance = NSAppearance(named: .darkAqua)
+            panel.center()
+
+            let container = NSView(frame: NSRect(x: 0, y: 0, width: 520, height: 150))
+            let label = NSTextField(
+                labelWithString: "Send a prompt to Main Chat (or steer a running turn) or spin up a detached Cloud Orb:")
+            label.frame = NSRect(x: 18, y: 112, width: 484, height: 20)
+            label.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+
+            let input = NSTextField(frame: NSRect(x: 18, y: 66, width: 484, height: 34))
+            input.placeholderString = "Describe a feature, fix, or background Cloud Orb task…"
+            input.font = NSFont.systemFont(ofSize: 13)
+            quickInput = input
+
+            let chatBtn = NSButton(
+                title: "Send / Steer Chat ↵",
+                target: self,
+                action: #selector(submitQuickToChat(_:)))
+            chatBtn.bezelStyle = .rounded
+            chatBtn.keyEquivalent = "\r"
+            chatBtn.frame = NSRect(x: 332, y: 18, width: 170, height: 32)
+
+            let orbBtn = NSButton(
+                title: "☁️ Dispatch Cloud Orb",
+                target: self,
+                action: #selector(submitQuickToOrb(_:)))
+            orbBtn.bezelStyle = .rounded
+            orbBtn.frame = NSRect(x: 156, y: 18, width: 168, height: 32)
+
+            container.addSubview(label)
+            container.addSubview(input)
+            container.addSubview(orbBtn)
+            container.addSubview(chatBtn)
+            panel.contentView = container
+            quickPanel = panel
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        quickPanel?.makeKeyAndOrderFront(nil)
+        if let input = quickInput {
+            quickPanel?.makeFirstResponder(input)
+        }
+    }
+
+    @objc private func submitQuickToChat(_ sender: Any?) {
+        guard let text = quickInput?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
+            !text.isEmpty
+        else { return }
+        quickInput?.stringValue = ""
+        quickPanel?.orderOut(nil)
+        guard let encoded = try? JSONSerialization.data(withJSONObject: [text]),
+            let jsonArr = String(data: encoded, encoding: .utf8)
+        else { return }
+        runPageJS(
+            "(() => { const t = (\(jsonArr))[0]; if (window.RecodeLiveSteer) { window.RecodeLiveSteer.steerNow(t); } })()"
+        )
+    }
+
+    @objc private func submitQuickToOrb(_ sender: Any?) {
+        guard let prompt = quickInput?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
+            !prompt.isEmpty,
+            let origin,
+            let url = URL(string: origin + "/api/orbs")
+        else { return }
+        quickInput?.stringValue = ""
+        quickPanel?.orderOut(nil)
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "prompt": prompt,
+            "driver": "local_orb",
+        ])
+        URLSession.shared.dataTask(with: req) { [weak self] _, _, _ in
+            DispatchQueue.main.async {
+                self?.pollLiveStatus()
+            }
+        }.resume()
+    }
+
+    @objc private func quitApp(_ sender: Any?) {
+        NSApp.terminate(sender)
+    }
+}

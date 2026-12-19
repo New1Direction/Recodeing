@@ -1,0 +1,330 @@
+"use strict";
+// Zero-Ops Last Mile `🚀 1-Click Ship & Publish` UI (`ship.js`).
+// Supports both:
+//   1) Consumer / Web Mode: 1-click Live Shareable App (`/published/<slug>/?key=...`) + downloadable
+//      `.tar.gz` static release bundle.
+//   2) Developer Git / PR Mode: Pre-flight secret scanner + auto-drafted 5-Chapter File-Tour PR
+//      Markdown + explicit user-triggered `git commit` / `gh pr create`.
+(() => {
+  const token = () => {
+    try { return sessionStorage.getItem("recode-session-token") || ""; } catch { return ""; }
+  };
+
+  async function api(method, path, body) {
+    const headers = {};
+    const tok = token();
+    if (tok) headers.Authorization = `Bearer ${tok}`;
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    const res = await fetch(path, {
+      method,
+      credentials: "same-origin",
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.message || data.error || `HTTP ${res.status}`);
+    return data;
+  }
+
+  function make(tag, cls, text) {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text !== undefined && text !== null) el.textContent = String(text);
+    return el;
+  }
+
+  function btn(label, cls, onClick, title) {
+    const b = make("button", cls || "button quiet btn-xs", label);
+    b.type = "button";
+    if (title) b.title = title;
+    if (onClick) b.addEventListener("click", () => onClick(b));
+    return b;
+  }
+
+  let modalEl = null;
+
+  function closeModal() {
+    if (modalEl) { modalEl.remove(); modalEl = null; }
+  }
+
+  function buildSecretBadge(preflight) {
+    const clean = preflight.secret_scan_clean !== false;
+    const pill = make(
+      "div",
+      `rc-ship-preflight ${clean ? "is-clean" : "is-warn"}`,
+      clean
+        ? `✓ Pre-flight secret scan clean · ${preflight.changed_files?.length || 0} uncommitted file(s) (+${preflight.insertions || 0} / -${preflight.deletions || 0})`
+        : `⚠ Credential pattern flagged: ${(preflight.secret_findings || []).join("; ")}`,
+    );
+    return pill;
+  }
+
+  function renderPublishTab(host, preflight) {
+    host.replaceChildren();
+    const form = make("form", "rebot-form");
+    form.append(
+      make(
+        "p",
+        "rebot-card-meta",
+        preflight.is_web_app
+          ? "Publish a clean snapshot of your live web app to an instant capability-protected share link and export a portable release .tar.gz bundle (ready for Cloudflare Pages, Netlify, Vercel, or GitHub Pages)."
+          : "Add an index.html (or create a New App) to publish an interactive web app, or switch to the Commit & Ship PR tab for code repositories.",
+      ),
+    );
+
+    const row = make("div", "orb-form-row");
+    const slugIn = make("input", "rebot-input");
+    slugIn.value = preflight.suggested_slug || "live-app";
+    slugIn.placeholder = "app-slug";
+    const titleIn = make("input", "rebot-input");
+    titleIn.value = preflight.project_name || "My App";
+    titleIn.placeholder = "Display title";
+    row.append(slugIn, titleIn);
+
+    const pubBtn = btn("🚀 Publish Live Shareable App →", "button primary", null);
+    pubBtn.type = "submit";
+    pubBtn.disabled = !preflight.is_web_app;
+
+    const resultBox = make("div", "rc-ship-result");
+    resultBox.hidden = true;
+
+    form.append(row, pubBtn, resultBox);
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      pubBtn.disabled = true;
+      resultBox.hidden = true;
+      try {
+        const res = await api("POST", "/api/ship/publish-app", {
+          slug: slugIn.value.trim(),
+          title: titleIn.value.trim(),
+        });
+        resultBox.replaceChildren();
+        resultBox.hidden = false;
+        resultBox.append(
+          make("strong", null, `✓ Live App Published (${res.files_copied} asset(s))`),
+          make("code", "rc-ship-url", res.share_url),
+        );
+        const actions = make("div", "ft-nav-btns");
+        const openLink = make("a", "button primary btn-xs", "🌐 Open Live App ↗");
+        openLink.href = res.live_path;
+        openLink.target = "_blank";
+        openLink.rel = "noopener";
+
+        const copyBtn = btn("📋 Copy Share Link", "button secondary btn-xs", async (b) => {
+          await navigator.clipboard?.writeText(res.share_url).catch(() => {});
+          b.textContent = "✓ Copied!";
+        });
+
+        const dlBtn = btn("⬇ Download .tar.gz Bundle", "button quiet btn-xs", async () => {
+          const headers = {};
+          const tok = token();
+          if (tok) headers.Authorization = `Bearer ${tok}`;
+          const r = await fetch(res.bundle_url, { headers, credentials: "same-origin" });
+          if (!r.ok) return;
+          const blob = await r.blob();
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          a.download = `${res.slug}-release.tar.gz`;
+          a.click();
+        });
+
+        actions.append(openLink, copyBtn, dlBtn);
+        resultBox.append(actions);
+      } catch (err) {
+        resultBox.replaceChildren(make("span", null, `Publish error: ${err.message}`));
+        resultBox.hidden = false;
+      } finally {
+        pubBtn.disabled = false;
+      }
+    });
+
+    host.append(form);
+
+    if (Array.isArray(preflight.published_apps) && preflight.published_apps.length > 0) {
+      const listWrap = make("div", "rebot-list");
+      for (const app of preflight.published_apps.slice(0, 4)) {
+        const c = make("div", "rebot-card");
+        const top = make("div", "rebot-card-top");
+        const link = make("a", "button quiet btn-xs", "Open ↗");
+        link.href = `/published/${encodeURIComponent(app.slug)}/?key=${encodeURIComponent(app.share_key)}`;
+        link.target = "_blank";
+        link.rel = "noopener";
+        top.append(make("strong", null, `${app.title} (/published/${app.slug}/)`), link);
+        c.append(top);
+        listWrap.append(c);
+      }
+      host.append(listWrap);
+    }
+  }
+
+  function renderGitPrTab(host, preflight) {
+    host.replaceChildren();
+    const form = make("form", "rebot-form");
+
+    const row = make("div", "orb-form-row");
+    const branchIn = make("input", "rebot-input");
+    branchIn.value = preflight.branch || "main";
+    branchIn.placeholder = "Branch (e.g. feat/new-flow)";
+    const commitIn = make("input", "rebot-input");
+    commitIn.required = true;
+    commitIn.value = preflight.suggested_commit_message || "Ship updates";
+    commitIn.placeholder = "Commit message";
+    row.append(branchIn, commitIn);
+
+    const prTitleIn = make("input", "rebot-input");
+    prTitleIn.value = preflight.suggested_pr_title || commitIn.value;
+    prTitleIn.placeholder = "Pull Request title";
+
+    const prBodyIn = make("textarea", "rebot-input");
+    prBodyIn.rows = 7;
+    prBodyIn.value = preflight.suggested_pr_body || "";
+
+    const resultBox = make("div", "rc-ship-result");
+    resultBox.hidden = true;
+
+    const btnRow = make("div", "ft-nav-btns");
+    const commitOnlyBtn = btn("✓ Commit Locally", "button secondary", async (b) => {
+      b.disabled = true;
+      try {
+        const res = await api("POST", "/api/ship/git-pr", {
+          branch: branchIn.value.trim(),
+          commit_message: commitIn.value.trim(),
+          pr_title: prTitleIn.value.trim(),
+          pr_body: prBodyIn.value,
+          create_pr: false,
+          push_remote: false,
+        });
+        resultBox.replaceChildren(
+          make(
+            "strong",
+            null,
+            `✓ Committed on branch \`${res.branch}\` (${res.commit_sha || "HEAD"})`,
+          ),
+        );
+        resultBox.hidden = false;
+      } catch (err) {
+        resultBox.replaceChildren(make("span", null, `Commit failed: ${err.message}`));
+        resultBox.hidden = false;
+      } finally {
+        b.disabled = false;
+      }
+    });
+
+    const copyMdBtn = btn("📋 Copy 5-Chapter PR Body", "button quiet", async (b) => {
+      await navigator.clipboard?.writeText(prBodyIn.value).catch(() => {});
+      b.textContent = "✓ Copied PR Markdown";
+    });
+
+    const prBtn = btn("🚀 Commit, Push & Open GitHub PR", "button primary", null);
+    prBtn.type = "submit";
+    if (!preflight.has_remote) {
+      prBtn.title = "Add a git `origin` remote to push & create a GitHub PR, or use Commit Locally";
+    }
+
+    btnRow.append(commitOnlyBtn, copyMdBtn, prBtn);
+    form.append(row, prTitleIn, prBodyIn, btnRow, resultBox);
+
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      prBtn.disabled = true;
+      try {
+        const res = await api("POST", "/api/ship/git-pr", {
+          branch: branchIn.value.trim(),
+          commit_message: commitIn.value.trim(),
+          pr_title: prTitleIn.value.trim(),
+          pr_body: prBodyIn.value,
+          create_pr: true,
+          push_remote: true,
+        });
+        resultBox.replaceChildren();
+        resultBox.hidden = false;
+        if (res.pr_url) {
+          const a = make("a", "button primary btn-xs", `↗ Open PR: ${res.pr_url}`);
+          a.href = res.pr_url;
+          a.target = "_blank";
+          a.rel = "noopener";
+          resultBox.append(make("strong", null, "✓ GitHub Pull Request Created! "), a);
+        } else {
+          resultBox.append(
+            make(
+              "span",
+              null,
+              res.note || `Committed on ${res.branch} (${res.commit_sha}).`,
+            ),
+          );
+        }
+      } catch (err) {
+        resultBox.replaceChildren(make("span", null, `Ship error: ${err.message}`));
+        resultBox.hidden = false;
+      } finally {
+        prBtn.disabled = false;
+      }
+    });
+
+    host.append(form);
+  }
+
+  async function openModal(preferredTab = "") {
+    closeModal();
+    const wrap = make("div", "rebot-sheet");
+    const card = make("div", "rebot-sheet-card orb-modal-card");
+    const head = make("div", "rebot-sheet-head");
+    head.append(
+      make("h3", null, "🚀 Ship & Publish (Live App URL or GitHub PR)"),
+      btn("✕", "button quiet btn-xs", closeModal, "Close"),
+    );
+
+    const body = make("div", "orb-modal-body");
+    body.append(make("div", "rebot-empty", "Running pre-flight secret scan & workspace check…"));
+    card.append(head, body);
+    wrap.append(card);
+    wrap.addEventListener("click", (ev) => { if (ev.target === wrap) closeModal(); });
+    document.body.append(wrap);
+    modalEl = wrap;
+
+    try {
+      const preflight = await api("GET", "/api/ship/preflight");
+      body.replaceChildren();
+      body.append(buildSecretBadge(preflight));
+
+      const tabs = make("div", "ft-nav-btns");
+      const tabContent = make("div", "rc-ship-tab-body");
+      const defaultApp = preferredTab === "app" || (preferredTab !== "pr" && preflight.is_web_app);
+
+      const appTabBtn = btn("🌐 Publish Live App", defaultApp ? "button primary btn-xs" : "button quiet btn-xs", () => {
+        appTabBtn.className = "button primary btn-xs";
+        prTabBtn.className = "button quiet btn-xs";
+        renderPublishTab(tabContent, preflight);
+      });
+      const prTabBtn = btn("🔀 Commit & Ship PR", !defaultApp ? "button primary btn-xs" : "button quiet btn-xs", () => {
+        prTabBtn.className = "button primary btn-xs";
+        appTabBtn.className = "button quiet btn-xs";
+        renderGitPrTab(tabContent, preflight);
+      });
+
+      tabs.append(appTabBtn, prTabBtn);
+      body.append(tabs, tabContent);
+      if (defaultApp) renderPublishTab(tabContent, preflight);
+      else renderGitPrTab(tabContent, preflight);
+    } catch (err) {
+      body.replaceChildren(make("div", "rebot-empty", `Pre-flight check failed: ${err.message}`));
+    }
+  }
+
+  function mountTopbarButton() {
+    const actions = document.querySelector(".topbar .top-actions");
+    if (!actions || document.getElementById("rc-ship-trigger")) return;
+    const b = btn("🚀 Ship", "button quiet theme-trigger", () => openModal(""), "Publish live shareable app or ship a verified GitHub PR");
+    b.id = "rc-ship-trigger";
+    const anchor = document.getElementById("rc-bakeoff-trigger")?.nextSibling || actions.firstChild;
+    actions.insertBefore(b, anchor);
+  }
+
+  function boot() {
+    mountTopbarButton();
+    globalThis.RecodeShip = { openModal };
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot, { once: true });
+  else boot();
+})();

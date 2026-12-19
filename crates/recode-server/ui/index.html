@@ -25,6 +25,8 @@
     <link rel="stylesheet" href="/rebot-home.css" />
     <link rel="stylesheet" href="/agent-ready.css" />
     <link rel="stylesheet" href="/chat-visuals.css" />
+    <link rel="stylesheet" href="/cloud-multiplayer.css" />
+    <link rel="stylesheet" href="/studio-fullstack.css" />
     <link rel="stylesheet" href="/mobile.css" />
     <script src="/receipt.js" defer></script>
     <script src="/change-review.js" defer></script>
@@ -57,6 +59,7 @@
     <script src="/bots.js" defer></script>
     <script src="/chat-activity.js" defer></script>
     <script src="/chat-images.js" defer></script>
+    <script src="/chat-media.js" defer></script>
     <script src="/chat-visuals.js" defer></script>
     <script src="/chat-diagrams.js" defer></script>
     <script src="/mobile.js" defer></script>
@@ -67,6 +70,17 @@
     <script src="/cloud-onboard.js" defer></script>
     <script src="/rebot-home.js" defer></script>
     <script src="/agent-ready.js" defer></script>
+    <script src="/file-tour.js" defer></script>
+    <script src="/orb-fleet.js" defer></script>
+    <script src="/multiplayer.js" defer></script>
+    <script src="/app-creator.js" defer></script>
+    <script src="/work-receipt.js" defer></script>
+    <script src="/live-steer.js" defer></script>
+    <script src="/bakeoff.js" defer></script>
+    <script src="/ship.js" defer></script>
+    <script src="/pins.js" defer></script>
+    <script src="/visual-intake.js" defer></script>
+    <script src="/studio-hub.js" defer></script>
   </head>
   <body>
     <div class="backdrop-layer" id="backdrop-layer" aria-hidden="true" hidden></div>
@@ -847,7 +861,7 @@
                     </p>
                     <div class="main-chat-card" id="main-chat-card" hidden>
                       <div class="main-chat-info">
-                        <strong>Continue Project Main Chat</strong>
+                        <strong>Previous session</strong>
                         <small id="main-chat-meta">Latest continuous conversation in this workspace</small>
                       </div>
                       <div class="main-chat-controls">
@@ -855,8 +869,8 @@
                           <input type="checkbox" id="main-chat-auto-toggle" />
                           <span>Auto-resume</span>
                         </label>
-                        <button type="button" class="button btn-xs" id="main-chat-resume-btn">
-                          Continue Main Chat
+                        <button type="button" class="button secondary btn-xs" id="main-chat-resume-btn">
+                          Resume →
                         </button>
                       </div>
                     </div>

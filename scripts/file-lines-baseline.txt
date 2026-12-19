@@ -18,7 +18,6 @@
 1156 crates/recode-ext/tests/charts.rs
 883 crates/recode-ext/tests/riffs.rs
 1339 crates/recode-ext/tests/settings.rs
-842 crates/recode-ffi/src/process.rs
 3575 crates/recode-gate/src/command.rs
 933 crates/recode-gate/src/command/tests.rs
 2054 crates/recode-gate/src/gate.rs
@@ -61,7 +60,7 @@
 2152 crates/recode-server/src/trace_vault_api.rs
 2646 crates/recode-server/src/worktree_api.rs
 857 crates/recode-server/ui/bots.js
-14323 crates/recode-server/ui/dashboard.js
+14310 crates/recode-server/ui/dashboard.js
 894 crates/recode-server/ui/models-panel.js
 1464 crates/recode-server/ui/src/browser_os.ts
 1020 crates/recode-server/ui/src/webgpu.ts
@@ -74,7 +73,7 @@
 1085 crates/recode-store/tests/suite/journal.rs
 1057 crates/recode-store/tests/suite/reel.rs
 1409 crates/recode-store/tests/suite/review.rs
-1184 crates/recode-tools/src/command.rs
+1178 crates/recode-tools/src/command.rs
 1186 crates/recode-tools/src/files.rs
 2819 crates/recode-tools/src/files/patch.rs
 843 crates/recode-tools/src/graph.rs
@@ -123,7 +122,7 @@
 7234 orbd/tests/agent.rs
 2951 orbd/tests/platform.rs
 1684 orbd/tests/runners.rs
-858 packaging/macos/RecodeingApp.swift
+851 packaging/macos/RecodeingApp.swift
 892 tests/e2e/harness.test.mjs
 1153 tests/e2e/lib/mock_providers.mjs
 912 tests/e2e/tier1_f14_f15.test.mjs

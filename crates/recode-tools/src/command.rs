@@ -1,3 +1,4 @@
+use crate::live_stream::run_with_live_stream;
 use recode_core::config::BoothNetwork;
 use recode_core::{Display, ToolOutput};
 use recode_ffi::{NativeError, ProcessOptions};
@@ -14,14 +15,10 @@ pub type ReadPolicy = dyn Fn(&Path) -> bool + Send + Sync;
 /// How commands are confined.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Booth {
-    /// Commands have the user's ordinary permissions.
     #[default]
     Off,
-    /// Try confinement; report explicitly if it is unsupported and run unconfined.
     Auto,
-    /// Refuse the command if confinement is unavailable.
     Required,
-    /// Run inside the explicitly configured disposable software-emulated VM.
     Vm,
 }
 
@@ -166,10 +163,7 @@ pub(crate) fn run_command(
         cwd: cwd.to_path_buf(),
         timeout_ms,
     };
-    let run = match &options.cancel {
-        Some(cancel) => recode_ffi::run_cancellable(&process_options, &|| cancel.is_cancelled()),
-        None => recode_ffi::run(&process_options),
-    };
+    let run = run_with_live_stream(root, command, &process_options, options.cancel.as_ref());
     let result = match run {
         Ok(result) => result,
         Err(NativeError::CancelledBeforeStart) => {

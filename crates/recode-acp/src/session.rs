@@ -4,7 +4,7 @@ use crate::mapping::{self, ToolCalls};
 use crate::prompt::{PromptError, prompt_text};
 use agent_client_protocol::v1::schema::{
     ContentBlock, PromptResponse, RequestPermissionRequest, SessionId, SessionNotification,
-    StopReason, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
+    SessionUpdate, StopReason, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
 };
 use agent_client_protocol::v1::{ConnectionTo, Responder};
 use agent_client_protocol::{Client, Error, ErrorCode};
@@ -181,11 +181,28 @@ async fn turn(
     let (choices, _) = mpsc::channel::<ChoiceRequest>(1);
     let (approvals, mut approval_requests) = mpsc::channel::<ApprovalRequest>(1);
     let mut permissions = JoinSet::new();
+    let active_exec_call: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let mut last_stream_seq = 0u64;
+    let stream_file = resolve_acp_live_stream_file(root);
+    let mut progress_tick = tokio::time::interval(std::time::Duration::from_millis(260));
+    progress_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
     let result = {
         let observe = {
             let calls = calls.clone();
             let notify = notify.clone();
+            let active_exec = active_exec_call.clone();
             move |observation: TurnObservation<'_>| {
+                match &observation {
+                    TurnObservation::ToolStarted { call, .. } if call.name == "execute_command" => {
+                        *active_exec.lock().unwrap_or_else(PoisonError::into_inner) =
+                            Some(call.id.clone());
+                    }
+                    TurnObservation::ToolFinished { .. } => {
+                        *active_exec.lock().unwrap_or_else(PoisonError::into_inner) = None;
+                    }
+                    _ => {}
+                }
                 let updates = calls
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -208,6 +225,17 @@ async fn turn(
                 Some(request) = approval_requests.recv() => {
                     ask_permission(request, id, connection, calls, &notify, &mut permissions);
                 }
+                _ = progress_tick.tick() => {
+                    let cur_id = active_exec_call.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                    if let (Some(call_id), Some(sf)) = (cur_id, stream_file.as_deref())
+                        && let Some(tail) = read_live_stream_tail(sf, &mut last_stream_seq)
+                    {
+                        let fields = ToolCallUpdateFields::new()
+                            .status(ToolCallStatus::InProgress)
+                            .content(vec![tail.into()]);
+                        notify(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(call_id, fields)));
+                    }
+                }
             }
         }
     };
@@ -229,6 +257,52 @@ fn report_notice(update: Update<'_>) {
         let flat: String = text.chars().filter(|ch| !ch.is_control()).collect();
         eprintln!("[acp notice] {flat}");
     }
+}
+
+fn resolve_acp_live_stream_file(root: &Path) -> Option<PathBuf> {
+    let base = if let Some(custom) = std::env::var_os("RECODE_LIVE_STREAM_DIR") {
+        PathBuf::from(custom)
+    } else {
+        recode_core::paths::Dirs::from_env()
+            .ok()
+            .map(|d| d.data.join("live-tool-stream"))?
+    };
+    let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in canonical.to_string_lossy().as_bytes() {
+        hash ^= u64::from(*b);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    Some(base.join(format!("{hash:016x}.json")))
+}
+
+fn read_live_stream_tail(path: &Path, last_seq: &mut u64) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    let val: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    if val.get("running").and_then(serde_json::Value::as_bool) != Some(true) {
+        return None;
+    }
+    let lines = val.get("lines")?.as_array()?;
+    let mut max_seq = *last_seq;
+    let mut tail = Vec::new();
+    for item in lines {
+        let seq = item
+            .get("seq")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
+        if seq > max_seq {
+            max_seq = seq;
+        }
+        if let Some(t) = item.get("text").and_then(serde_json::Value::as_str) {
+            tail.push(t);
+        }
+    }
+    if max_seq <= *last_seq || tail.is_empty() {
+        return None;
+    }
+    *last_seq = max_seq;
+    let start = tail.len().saturating_sub(15);
+    Some(tail[start..].join("\n"))
 }
 
 fn ask_permission(

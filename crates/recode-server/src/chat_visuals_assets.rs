@@ -14,6 +14,33 @@ use axum::response::Response;
 use axum::routing::get;
 use std::sync::Arc;
 
+#[path = "app_db_api.rs"]
+pub(crate) mod app_db_api;
+#[path = "bakeoff_api.rs"]
+pub(crate) mod bakeoff_api;
+#[path = "file_tour_api.rs"]
+pub(crate) mod file_tour_api;
+#[path = "lessons_api.rs"]
+pub(crate) mod lessons_api;
+#[path = "librarian_api.rs"]
+pub(crate) mod librarian_api;
+#[path = "pins_api.rs"]
+pub(crate) mod pins_api;
+#[path = "project_media.rs"]
+pub(crate) mod project_media;
+#[path = "runtime_telemetry_api.rs"]
+pub(crate) mod runtime_telemetry_api;
+#[path = "ship_api.rs"]
+pub(crate) mod ship_api;
+#[path = "tool_stream_api.rs"]
+pub(crate) mod tool_stream_api;
+#[path = "visual_audit_api.rs"]
+pub(crate) mod visual_audit_api;
+#[path = "visual_intake_api.rs"]
+pub(crate) mod visual_intake_api;
+#[path = "workspace_bridge_api.rs"]
+pub(crate) mod workspace_bridge_api;
+
 /// Set to `1` for the agent a live dashboard starts, so its model is told this page draws these
 /// blocks (`recode_agent::CHAT_VISUALS_ENV`). Mock and demo sessions have no model to tell.
 pub(crate) const AGENT_ENV: &str = "RECODE_CHAT_VISUALS";
@@ -29,6 +56,8 @@ static ACTIVITY_JS: CachedAsset =
     CachedAsset::new("chat-activity.js", include_bytes!("../ui/chat-activity.js"));
 static IMAGES_JS: CachedAsset =
     CachedAsset::new("chat-images.js", include_bytes!("../ui/chat-images.js"));
+static MEDIA_JS: CachedAsset =
+    CachedAsset::new("chat-media.js", include_bytes!("../ui/chat-media.js"));
 static RECEIPT_JS: CachedAsset = CachedAsset::new("receipt.js", include_bytes!("../ui/receipt.js"));
 static CHANGE_REVIEW_JS: CachedAsset =
     CachedAsset::new("change-review.js", include_bytes!("../ui/change-review.js"));
@@ -36,18 +65,110 @@ static CHANGES_PANEL_JS: CachedAsset =
     CachedAsset::new("changes-panel.js", include_bytes!("../ui/changes-panel.js"));
 static RUN_CHOICES_JS: CachedAsset =
     CachedAsset::new("run-choices.js", include_bytes!("../ui/run-choices.js"));
+static FILE_TOUR_JS: CachedAsset =
+    CachedAsset::new("file-tour.js", include_bytes!("../ui/file-tour.js"));
+static APP_CREATOR_JS: CachedAsset =
+    CachedAsset::new("app-creator.js", include_bytes!("../ui/app-creator.js"));
+static WORK_RECEIPT_JS: CachedAsset =
+    CachedAsset::new("work-receipt.js", include_bytes!("../ui/work-receipt.js"));
+static LIVE_STEER_JS: CachedAsset =
+    CachedAsset::new("live-steer.js", include_bytes!("../ui/live-steer.js"));
+static BAKEOFF_JS: CachedAsset = CachedAsset::new("bakeoff.js", include_bytes!("../ui/bakeoff.js"));
+static SHIP_JS: CachedAsset = CachedAsset::new("ship.js", include_bytes!("../ui/ship.js"));
+static PINS_JS: CachedAsset = CachedAsset::new("pins.js", include_bytes!("../ui/pins.js"));
+static VISUAL_INTAKE_JS: CachedAsset =
+    CachedAsset::new("visual-intake.js", include_bytes!("../ui/visual-intake.js"));
+static STUDIO_HUB_JS: CachedAsset =
+    CachedAsset::new("studio-hub.js", include_bytes!("../ui/studio-hub.js"));
+static STUDIO_FULLSTACK_CSS: CachedAsset = CachedAsset::new(
+    "studio-fullstack.css",
+    include_bytes!("../ui/studio-fullstack.css"),
+);
 
 pub(crate) fn routes() -> Router<Arc<Shared>> {
     Router::new()
         .route("/chat-visuals.js", get(visuals_js))
         .route("/chat-diagrams.js", get(diagrams_js))
         .route("/chat-visuals.css", get(visuals_css))
+        .route("/studio-fullstack.css", get(studio_fullstack_css))
         .route("/chat-activity.js", get(activity_js))
         .route("/chat-images.js", get(images_js))
+        .route("/chat-media.js", get(media_js))
         .route("/receipt.js", get(receipt_js))
         .route("/change-review.js", get(change_review_js))
         .route("/changes-panel.js", get(changes_panel_js))
         .route("/run-choices.js", get(run_choices_js))
+        .route("/file-tour.js", get(file_tour_js))
+        .route("/app-creator.js", get(app_creator_js))
+        .route("/work-receipt.js", get(work_receipt_js))
+        .route("/live-steer.js", get(live_steer_js))
+        .route("/bakeoff.js", get(bakeoff_js))
+        .route("/ship.js", get(ship_js))
+        .route("/pins.js", get(pins_js))
+        .route("/visual-intake.js", get(visual_intake_js))
+        .route("/studio-hub.js", get(studio_hub_js))
+        .merge(project_media::routes())
+        .merge(librarian_api::routes())
+        .merge(file_tour_api::routes())
+        .merge(lessons_api::routes())
+        .merge(visual_audit_api::routes())
+        .merge(tool_stream_api::routes())
+        .merge(runtime_telemetry_api::routes())
+        .merge(bakeoff_api::routes())
+        .merge(ship_api::routes())
+        .merge(app_db_api::routes())
+        .merge(pins_api::routes())
+        .merge(visual_intake_api::routes())
+        .merge(workspace_bridge_api::routes())
+}
+
+async fn studio_fullstack_css(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(
+        &headers,
+        &state,
+        "text/css; charset=utf-8",
+        &STUDIO_FULLSTACK_CSS,
+    )
+}
+
+async fn pins_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, JS, &PINS_JS)
+}
+
+async fn visual_intake_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, JS, &VISUAL_INTAKE_JS)
+}
+
+async fn studio_hub_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, JS, &STUDIO_HUB_JS)
+}
+
+async fn live_steer_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, JS, &LIVE_STEER_JS)
+}
+
+async fn bakeoff_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, JS, &BAKEOFF_JS)
+}
+
+async fn ship_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, JS, &SHIP_JS)
+}
+
+async fn file_tour_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, JS, &FILE_TOUR_JS)
+}
+
+async fn app_creator_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, JS, &APP_CREATOR_JS)
+}
+
+async fn work_receipt_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, JS, &WORK_RECEIPT_JS)
+}
+
+async fn media_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, JS, &MEDIA_JS)
 }
 
 async fn visuals_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {

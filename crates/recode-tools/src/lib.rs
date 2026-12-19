@@ -17,6 +17,7 @@ mod find;
 mod graph;
 mod graph_cache;
 mod impact;
+pub mod live_stream;
 pub mod sandbox;
 mod search;
 mod symbols;

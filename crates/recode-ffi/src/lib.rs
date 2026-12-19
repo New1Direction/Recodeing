@@ -19,6 +19,6 @@ pub use process::{
     ProcessResult, can_hide_reads, clone_or_copy_file, file_has_acls, file_has_visible_xattrs,
     jail_main, list_directory, list_directory_prefix, mount_overlayfs, open_child_directory,
     open_directory, open_regular_beneath, probe_jail, reflink_file, register_staged_mount, run,
-    run_cancellable, sha256, unmount_overlayfs, unregister_staged_mount, wrap_jail,
+    run_cancellable, run_streaming, sha256, unmount_overlayfs, unregister_staged_mount, wrap_jail,
     wrap_jail_with_policy, wrap_jail_with_protected,
 };

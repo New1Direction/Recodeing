@@ -511,6 +511,74 @@ The built-in browser, **Field**, accepts only `http` and `https` addresses and r
 and cloud-metadata addresses, including their IPv6-mapped forms. A `deny` policy, global or for
 one site, blocks clicks and typing as well as navigation.
 
+### Inline project images and E2E videos in chat
+
+Project-relative Markdown images and videos render inline in the conversation:
+
+```markdown
+![Homepage screenshot](shots/home.png)
+![Login E2E run](test-results/login/video.webm)
+[Replay](.recode/captures/flow.mp4)
+```
+
+When `inspect_media` views a project screenshot or an E2E verification
+command (`playwright`, `cypress`, `maestro`, `vitest`, `pytest`, or files under `.recode/captures/`)
+produces recordings or failure screenshots, the page surfaces an evidence card directly in the chat
+timeline. Video cards support HTTP `Range` scrubbing (`206 Partial Content`), playback speed
+controls (`0.5×`, `1×`, `2×`), single-frame stepping (`◀ Frame` / `Frame ▶`), and **Grab frame to
+chat**, which snapshots the current decoded `<video>` frame as a PNG attachment in the composer.
+
+**Limits:** Only plain project-relative paths without symbolic links and outside protected
+credential paths (`recode_core::paths::sensitive_project_path`, except `.recode/attachments/` and
+`.recode/captures/`) are served, up to 20 MiB for images (`png`, `jpg`, `jpeg`, `webp`, `gif`) and
+256 MiB for videos (`mp4`, `webm`, `mov`). Stream URLs use 30-minute per-session tickets rather than
+putting the dashboard token in a query string, and serve single byte ranges only. Container bytes
+are not transcoded, so playback depends on codecs the host WebKit or Chromium view decodes. Recent
+artifact scanning inspects bounded depth (4 levels, up to 256 entries) across standard E2E folders
+during live sessions only.
+
+### Studio Hub, Cloud Orb Fleet, Multiplayer Rooms, and App Builder
+
+The top bar groups advanced creation, review, cloud, and shipping tools under the **✦ Studio**
+popover (and **`⌘K`**) while keeping active status badges (**📌 Pins**, **⚡ Bake-Off**, **☁️ Orbs**,
+**👥 Share**) visible whenever a feature is active:
+
+- **✨ New App & Built-In Full-Stack Store (`/api/apps/*`, `/recode-app-sdk.js`):** Scaffolds a
+  runnable application in `~/RecodeingApps/<slug>` without requiring an existing Git repository,
+  opens a live split preview with **🎯 Tap to Edit** and closed-loop runtime error capture
+  (`/api/telemetry/runtime`), and provides zero-setup per-app JSON collections, key-value state,
+  append-only events, and live Server-Sent Events sync stored in `.recode/app-db.json` (`0600`).
+- **📸 Screen Snap & 🌐 URL Blueprint Cloner (`/api/intake/*`):** Captures an interactive macOS
+  screen region (`screencapture -i`) or fetches a public `http`/`https` page's structural design
+  tokens (colors, fonts, headings, landmarks) into an HTML5 annotation canvas before attaching the
+  annotated image and brief to the composer.
+- **⚡ 2x Parallel Bake-Off (`/api/bakeoff/*`):** Runs two isolated Git worktrees side by side with
+  live preview frames and promotes the chosen variant cleanly onto the workspace branch.
+- **☁️ Cloud Orb Fleet, Git-Bundle Teleportation, and Triggers (`/api/orbs/*`):** Launches isolated
+  Debian/Ubuntu Orb environments (local Docker, remote SSH Docker host, or Fly.io Machine), exports
+  and imports dirty working trees without mutating `HEAD` or the user's index via a temporary
+  `GIT_INDEX_FILE` Git bundle, and accepts HMAC-verified GitHub, Linear, and generic webhooks.
+- **👥 Live Multiplayer Rooms (`/shared/{token}`, `/api/multiplayer/*`):** Shares a live read-only
+  or comment-enabled room with instant presence, SSE timeline updates, file-line review notes, and
+  1-click handoff or revocation.
+- **📚 External-Repo Librarian (`/api/librarian/*`) & 🗺️ Commit-Range File Tour (`/api/tour`):**
+  Clones upstream public repositories with `--filter=blob:none --no-checkout` into an isolated cache
+  for read-only `file:line` citation answers, and groups commit ranges into a 5-chapter architectural
+  reading tour with `<100ms` editor deep links (`/api/workspace/open`, `/api/workspace/events`).
+- **🧾 Proof-Carrying Work Receipts, 📌 Behavioral Pins, 🧠 Verified Lessons, and 🚀 1-Click Ship:**
+  Turns verified runs into canonical `WorkReceipt` cards (`receipt.js`) with 1-click behavioral
+  regression pins (`.recode/pins.json`), persists verified project lessons (`.recode/lessons.json`)
+  across context auto-compaction, streams redacted live command output (`/api/tools/live`), and runs
+  secret/verification preflight checks before publishing a static bundle or opening a pull request.
+
+**Limits:** `/recode-app-sdk.js` collections cap payloads at 256 KiB per write and store JSON on
+local disk (`.recode/app-db.json`), not a multi-node SQL cluster. URL Blueprint cloning blocks
+loopback, link-local, RFC1918 private, and `.local`/`.internal` hosts (SSRF guard) and extracts CSS
+and HTML tokens rather than executing third-party JavaScript. Interactive screen capture requires
+macOS Screen Recording permission. Remote SSH/Fly Orb drivers and GitHub PR creation require the
+corresponding local CLI credentials (`docker`, `ssh`, `flyctl`, or `gh`). Behavioral pins run inside
+the workspace with a 30-second timeout per pin and run as your local user.
+
 Field keeps a project's notes (`memory.md`), saved routines (`routines.json`) and, with **Keep
 session** on, its Chrome profile in `.recode/field/`. Field used to be called Aside and kept them
 in `.recode/aside/`; the first time Field opens that folder after the rename, it moves

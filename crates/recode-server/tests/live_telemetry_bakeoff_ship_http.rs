@@ -1,0 +1,403 @@
+//! End-to-end HTTP integration tests for the 5 next-wave First-Principles capabilities:
+//! 1. Live Redacted Tool Output Streaming (`/api/tools/stream` + `recode_tools::live_stream`)
+//! 2. Closed-Loop Runtime Error Telemetry (`/api/runtime/telemetry` + `/app-preview/` bridge + `/api/visual/audit`)
+//! 3. `⚡ 2x Parallel Bake-Off` (`/api/bakeoff`, live worktree previews, diff metrics, and `/apply`)
+//! 4. UI assets `/live-steer.js`, `/bakeoff.js`, `/ship.js`
+//! 5. Zero-Ops Last Mile `🚀 1-Click Ship & Publish` (`/api/ship/preflight` secret scan,
+//!    `/api/ship/publish-app` capability-gated `/published/{slug}/` + `.tar.gz`, and `/api/ship/git-pr`)
+
+use recode_server::cloud_auth::CloudBindOptions;
+use recode_server::{Dashboard, DashboardConfig, SessionIntro};
+use serde_json::{Value, json};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn run_git(dir: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_AUTHOR_NAME", "Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.com")
+        .env("GIT_COMMITTER_NAME", "Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.com")
+        .status()
+        .expect("git");
+    assert!(status.success(), "git {args:?} failed");
+}
+
+#[tokio::test]
+async fn live_stream_runtime_telemetry_bakeoff_and_ship_work_end_to_end() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let project = temp.path().join("web-studio");
+    fs::create_dir_all(&project).expect("project dir");
+    run_git(&project, &["init"]);
+    fs::write(
+        project.join("index.html"),
+        "<!doctype html><html><head><title>Pulse</title><link rel=\"stylesheet\" href=\"styles.css\"></head><body><h1>Pulse v1</h1></body></html>",
+    )
+    .expect("index");
+    fs::write(
+        project.join("styles.css"),
+        "body { background: #111; color: #eee; }\n",
+    )
+    .expect("css");
+    run_git(&project, &["add", "."]);
+    run_git(&project, &["commit", "-m", "Initial web app"]);
+
+    let dashboard = Dashboard::bind_with_cloud(
+        DashboardConfig {
+            executable: PathBuf::from("/usr/bin/true"),
+            project: project.clone(),
+            child_args: Vec::new(),
+            intro: SessionIntro {
+                mode: "demo".into(),
+                provider: Some("fixture".into()),
+                model: Some("fixture-http".into()),
+                gate: "ask".into(),
+                booth: "off".into(),
+                editor: None,
+            },
+            db_path: None,
+            available_models: Vec::new(),
+            port: 0,
+            exit_after_session: false,
+            initial_theme: None,
+            initial_font: None,
+            initial_subagent_provider: None,
+            initial_subagent_model: None,
+            ui_dir: None,
+            pressings_origin: None,
+        },
+        CloudBindOptions {
+            recode_home: Some(temp.path().join("recode-home")),
+            ..CloudBindOptions::default()
+        },
+    )
+    .await
+    .expect("bind dashboard");
+
+    let url = dashboard.url();
+    let (origin, token) = url.split_once("/#").expect("origin and token");
+    let origin = origin.to_string();
+    let auth_hdr = format!("Bearer {token}");
+    let server_task = tokio::spawn(async move {
+        let _ = dashboard.serve().await;
+    });
+    let client = reqwest::Client::new();
+
+    // 1. Verify all 3 new UI assets load with HTTP 200
+    for asset in ["/live-steer.js", "/bakeoff.js", "/ship.js"] {
+        let r = client
+            .get(format!("{origin}{asset}"))
+            .send()
+            .await
+            .expect("asset");
+        assert_eq!(r.status(), reqwest::StatusCode::OK, "failed {asset}");
+    }
+
+    // 2. Verify `/app-preview/` injects BOTH the runtime telemetry head bridge and tap-to-edit bridge
+    let preview_html = client
+        .get(format!("{origin}/app-preview/"))
+        .send()
+        .await
+        .expect("preview")
+        .text()
+        .await
+        .expect("preview text");
+    assert!(preview_html.contains("/api/runtime/telemetry"));
+    assert!(preview_html.contains("recode-element-picked"));
+
+    // 3. Verify Runtime Telemetry accepts same-origin `/app-preview/` Referer reports WITHOUT needing
+    //    the admin Bearer token, deduplicates spam, and surfaces inside `/api/visual/audit` findings!
+    let rt_post: Value = client
+        .post(format!("{origin}/api/runtime/telemetry"))
+        .header("Origin", &origin)
+        .header("Referer", format!("{origin}/app-preview/index.html"))
+        .json(&json!({
+            "kind": "uncaught_error",
+            "message": "TypeError: Cannot read properties of null (reading 'addEventListener')",
+            "source": "/app-preview/app.js",
+            "line": 42,
+            "stack": "at initApp (/app-preview/app.js:42:9)"
+        }))
+        .send()
+        .await
+        .expect("telemetry post")
+        .json()
+        .await
+        .expect("telemetry json");
+    assert_eq!(rt_post["ok"], true);
+    assert_eq!(rt_post["count"], 1);
+
+    let rt_list: Value = client
+        .get(format!("{origin}/api/runtime/telemetry"))
+        .header("Authorization", &auth_hdr)
+        .send()
+        .await
+        .expect("telemetry list")
+        .json()
+        .await
+        .expect("telemetry list json");
+    assert_eq!(rt_list["count"], 1);
+    assert!(
+        rt_list["errors"][0]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("TypeError")
+    );
+
+    let audit: Value = client
+        .post(format!("{origin}/api/visual/audit"))
+        .header("Authorization", &auth_hdr)
+        .header("Origin", &origin)
+        .json(&json!({ "synthesize": false }))
+        .send()
+        .await
+        .expect("audit")
+        .json()
+        .await
+        .expect("audit json");
+    assert_eq!(audit["runtime_error_count"], 1);
+    let findings = audit["findings"].as_array().expect("findings array");
+    assert!(
+        findings.iter().any(|f| f
+            .as_str()
+            .unwrap_or("")
+            .contains("Runtime [uncaught_error]")),
+        "expected runtime error in visual audit findings: {findings:?}"
+    );
+
+    // 4. Verify Live Tool Stream endpoint reads redacted command stream snapshots
+    let recode_home = temp.path().join("recode-home");
+    if let Ok(dirs) = recode_core::paths::Dirs::resolve(|k| {
+        (k == "RECODE_HOME").then(|| recode_home.to_string_lossy().into_owned())
+    }) {
+        let stream_dir = dirs.data.join("live-tool-stream");
+        let _ = fs::create_dir_all(&stream_dir);
+        let canonical = project.canonicalize().unwrap_or_else(|_| project.clone());
+        let mut hash: u64 = 0xcbf29ce484222325;
+        for b in canonical.to_string_lossy().as_bytes() {
+            hash ^= u64::from(*b);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        let stream_file = stream_dir.join(format!("{hash:016x}.json"));
+        fs::write(
+            &stream_file,
+            serde_json::to_vec(&json!({
+                "run_seq": 77,
+                "command": "cargo test -p web-studio",
+                "running": true,
+                "started_ms": 1000,
+                "updated_ms": 1200,
+                "elapsed_ms": 200,
+                "exit_code": null,
+                "total_lines": 2,
+                "lines": [
+                    { "seq": 1, "stream": "stdout", "text": "running 4 tests" },
+                    { "seq": 2, "stream": "stdout", "text": "test ui_renders ... ok" }
+                ]
+            }))
+            .expect("json"),
+        )
+        .expect("write stream");
+
+        let stream_res: Value = client
+            .get(format!("{origin}/api/tools/stream?after_seq=1"))
+            .header("Authorization", &auth_hdr)
+            .send()
+            .await
+            .expect("stream get")
+            .json()
+            .await
+            .expect("stream json");
+        assert_eq!(stream_res["active"], true);
+        assert_eq!(stream_res["running"], true);
+        assert_eq!(stream_res["lines"].as_array().map(Vec::len), Some(1));
+        assert_eq!(stream_res["lines"][0]["text"], "test ui_renders ... ok");
+        let _ = fs::remove_file(&stream_file);
+    }
+
+    // 5. Verify `⚡ 2x Parallel Bake-Off`: spawns two isolated git worktrees, serves live side-by-side
+    //    HTML previews with `<base href>`, tracks diff stats, and applies the chosen winner cleanly!
+    let bake_res: Value = client
+        .post(format!("{origin}/api/bakeoff"))
+        .header("Authorization", &auth_hdr)
+        .header("Origin", &origin)
+        .json(&json!({
+            "prompt": "Redesign hero header",
+            "auto_run": false
+        }))
+        .send()
+        .await
+        .expect("start bakeoff")
+        .json()
+        .await
+        .expect("bakeoff json");
+    assert_eq!(bake_res["ok"], true);
+    let bake_id = bake_res["bakeoff"]["id"].as_str().expect("bake id");
+    let wt_a = PathBuf::from(
+        bake_res["bakeoff"]["variant_a"]["worktree_dir"]
+            .as_str()
+            .expect("wt_a"),
+    );
+    let wt_b = PathBuf::from(
+        bake_res["bakeoff"]["variant_b"]["worktree_dir"]
+            .as_str()
+            .expect("wt_b"),
+    );
+    fs::write(
+        wt_a.join("index.html"),
+        "<!doctype html><html><head></head><body><h1>Variant A Minimal</h1></body></html>",
+    )
+    .expect("write a");
+    fs::write(
+        wt_b.join("index.html"),
+        "<!doctype html><html><head></head><body><h1>Variant B Bold Winner</h1></body></html>",
+    )
+    .expect("write b");
+
+    let prev_b = client
+        .get(format!("{origin}/api/bakeoff/{bake_id}/preview/b"))
+        .send()
+        .await
+        .expect("preview b")
+        .text()
+        .await
+        .expect("preview b text");
+    assert!(prev_b.contains("Variant B Bold Winner"));
+    assert!(prev_b.contains(&format!(
+        "<base href=\"/api/bakeoff/{bake_id}/preview/b/\" />"
+    )));
+
+    let apply_res: Value = client
+        .post(format!("{origin}/api/bakeoff/{bake_id}/apply"))
+        .header("Authorization", &auth_hdr)
+        .header("Origin", &origin)
+        .json(&json!({ "winner": "b" }))
+        .send()
+        .await
+        .expect("apply winner")
+        .json()
+        .await
+        .expect("apply json");
+    assert_eq!(apply_res["applied"], true);
+    let workspace_html = fs::read_to_string(project.join("index.html")).expect("workspace html");
+    assert!(workspace_html.contains("Variant B Bold Winner"));
+
+    // 6. Verify `🚀 1-Click Ship & Publish`:
+    //    a) Pre-flight secret scan catches leaked credential before shipping
+    let fake_key = format!("sk-ant-api03-{}", "A".repeat(48));
+    fs::write(project.join("leak.txt"), format!("TOKEN={fake_key}\n")).expect("write leak");
+    let preflight_dirty: Value = client
+        .get(format!("{origin}/api/ship/preflight"))
+        .header("Authorization", &auth_hdr)
+        .send()
+        .await
+        .expect("preflight dirty")
+        .json()
+        .await
+        .expect("preflight dirty json");
+    assert_eq!(preflight_dirty["secret_scan_clean"], false);
+
+    let blocked_pub = client
+        .post(format!("{origin}/api/ship/publish-app"))
+        .header("Authorization", &auth_hdr)
+        .header("Origin", &origin)
+        .json(&json!({ "slug": "pulse-live", "title": "Pulse Live" }))
+        .send()
+        .await
+        .expect("blocked publish");
+    assert_eq!(blocked_pub.status(), reqwest::StatusCode::CONFLICT);
+    fs::remove_file(project.join("leak.txt")).expect("clean leak");
+
+    //    b) Clean workspace publishes to live capability-gated `/published/pulse-live/?key=...` + `.tar.gz`
+    let pub_res: Value = client
+        .post(format!("{origin}/api/ship/publish-app"))
+        .header("Authorization", &auth_hdr)
+        .header("Origin", &origin)
+        .json(&json!({ "slug": "pulse-live", "title": "Pulse Live" }))
+        .send()
+        .await
+        .expect("publish ok")
+        .json()
+        .await
+        .expect("publish json");
+    assert_eq!(pub_res["ok"], true);
+    let live_path = pub_res["live_path"].as_str().expect("live_path");
+
+    // Unauthenticated client without capability key gets 403
+    let anon = reqwest::Client::new();
+    let denied = anon
+        .get(format!("{origin}/published/pulse-live/"))
+        .send()
+        .await
+        .expect("denied");
+    assert_eq!(denied.status(), reqwest::StatusCode::FORBIDDEN);
+
+    // Capability link works AND sets cookie so sub-assets (`styles.css`) load cleanly!
+    let pub_resp = client
+        .get(format!("{origin}{live_path}"))
+        .send()
+        .await
+        .expect("live app");
+    let set_cookie = pub_resp
+        .headers()
+        .get("set-cookie")
+        .and_then(|v| v.to_str().ok())
+        .expect("set-cookie header")
+        .split(';')
+        .next()
+        .expect("cookie kv")
+        .to_owned();
+    let pub_html = pub_resp.text().await.expect("live app html");
+    assert!(pub_html.contains("Variant B Bold Winner"));
+    let sub_css = client
+        .get(format!("{origin}/published/pulse-live/styles.css"))
+        .header("Cookie", &set_cookie)
+        .send()
+        .await
+        .expect("sub css");
+    assert_eq!(sub_css.status(), reqwest::StatusCode::OK);
+
+    let tar_res = client
+        .get(format!(
+            "{origin}/api/ship/published/pulse-live/bundle.tar.gz"
+        ))
+        .header("Authorization", &auth_hdr)
+        .send()
+        .await
+        .expect("tar bundle");
+    assert_eq!(tar_res.status(), reqwest::StatusCode::OK);
+    assert!(!tar_res.bytes().await.expect("tar bytes").is_empty());
+
+    //    c) Developer Git Commit & 5-Chapter File-Tour PR Markdown ship flow
+    let git_ship: Value = client
+        .post(format!("{origin}/api/ship/git-pr"))
+        .header("Authorization", &auth_hdr)
+        .header("Origin", &origin)
+        .json(&json!({
+            "branch": "feat/bold-hero",
+            "commit_message": "Apply Variant B bold hero redesign",
+            "create_pr": false,
+            "push_remote": false
+        }))
+        .send()
+        .await
+        .expect("git ship")
+        .json()
+        .await
+        .expect("git ship json");
+    assert_eq!(git_ship["ok"], true);
+    assert_eq!(git_ship["committed"], true);
+    assert_eq!(git_ship["branch"], "feat/bold-hero");
+    assert!(
+        git_ship["pr_markdown"]
+            .as_str()
+            .unwrap_or("")
+            .contains("5-Chapter Architectural File Tour")
+    );
+
+    server_task.abort();
+}

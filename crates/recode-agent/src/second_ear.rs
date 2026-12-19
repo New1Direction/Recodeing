@@ -1,6 +1,9 @@
 //! The Second Ear: an adversarial review of the turn's diff before it is done.
 
 use crate::*;
+use base64::Engine;
+use recode_core::ImageSource;
+use std::time::{Duration, SystemTime};
 
 const SECOND_EAR_SYSTEM: &str = "You are Recodeing's Second Ear adversarial diff reviewer (`pr-brief` contract).\n\
 Inspect ONLY the user goal and the provided diff or file excerpts.\n\
@@ -104,20 +107,32 @@ impl Agent {
         let Ok(clean_goal) = clean_text(truncate_utf8_bytes(turn_goal.trim(), 1500)) else {
             return Ok(None);
         };
+        let caps = ear_provider.caps(ear_model);
+        let ui_touched = modified_files.iter().any(|f| is_ui_surface_path(f));
+        let visual_blocks = if caps.vision && ui_touched {
+            collect_recent_visual_captures(&self.root, &self.guarded)
+        } else {
+            Vec::new()
+        };
+        let visual_note = if visual_blocks.is_empty() {
+            ""
+        } else {
+            "\n\nRendered UI screenshot(s) from this workspace are attached: also check for clipped elements, broken contrast, overlapping layout, or unstyled browser-default controls."
+        };
         let user_prompt = format!(
-            "Goal:\n{clean_goal}\n\nModified files: {}\n\nChanges to review:\n```diff\n{diff_payload}\n```",
+            "Goal:\n{clean_goal}\n\nModified files: {}\n\nChanges to review:\n```diff\n{diff_payload}\n```{visual_note}",
             modified_files.join(", ")
         );
+        let mut msg_blocks = vec![Block::text(user_prompt)];
+        msg_blocks.extend(visual_blocks);
         let mut request = ModelRequest::simple(
             ear_model,
             Channel::Ear,
             SECOND_EAR_SYSTEM,
-            vec![Message::user(user_prompt)],
+            vec![Message::user_blocks(msg_blocks)],
         );
         request.max_output_tokens = 1500;
         request.effort = Some(recode_core::Effort::Medium);
-
-        let caps = ear_provider.caps(ear_model);
         let mut permit = match &self.budget {
             Some(budget) => {
                 let worst_case =
@@ -208,6 +223,86 @@ pub(crate) fn turn_goal(messages: &[Message]) -> String {
         .rfind(|m| m.role == recode_core::Role::User && m.meta.kind.is_written_by_person())
         .map(Message::text)
         .unwrap_or_default()
+}
+
+fn is_ui_surface_path(path: &str) -> bool {
+    let low = path.to_ascii_lowercase();
+    [
+        ".html", ".htm", ".css", ".scss", ".js", ".jsx", ".ts", ".tsx", ".vue", ".svelte", ".swift",
+    ]
+    .iter()
+    .any(|ext| low.ends_with(ext))
+}
+
+fn collect_recent_visual_captures(root: &Path, guarded: &GuardedSet) -> Vec<Block> {
+    const MAX_IMAGES: usize = 2;
+    const MAX_IMAGE_BYTES: u64 = 1_536 * 1024;
+    let cutoff = SystemTime::now()
+        .checked_sub(Duration::from_secs(600))
+        .unwrap_or(SystemTime::UNIX_EPOCH);
+    let mut candidates: Vec<(SystemTime, PathBuf)> = Vec::new();
+    for dir_rel in [
+        ".recode/captures",
+        "test-results",
+        "playwright-report",
+        "screenshots",
+    ] {
+        let base = root.join(dir_rel);
+        let Ok(rd) = std::fs::read_dir(&base) else {
+            continue;
+        };
+        for entry in rd.flatten().take(32) {
+            let p = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_file() && meta.len() <= MAX_IMAGE_BYTES {
+                let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                if mtime >= cutoff && !guarded.is_guarded(&p) {
+                    candidates.push((mtime, p));
+                }
+            } else if meta.is_dir()
+                && let Ok(sub) = std::fs::read_dir(&p)
+            {
+                for sub_e in sub.flatten().take(16) {
+                    let sp = sub_e.path();
+                    if let Ok(sm) = std::fs::symlink_metadata(&sp)
+                        && !sm.file_type().is_symlink()
+                        && sm.is_file()
+                        && sm.len() <= MAX_IMAGE_BYTES
+                    {
+                        let mtime = sm.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                        if mtime >= cutoff && !guarded.is_guarded(&sp) {
+                            candidates.push((mtime, sp));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    candidates.sort_by_key(|a| std::cmp::Reverse(a.0));
+    let mut blocks = Vec::new();
+    for (_, path) in candidates {
+        if blocks.len() >= MAX_IMAGES {
+            break;
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        if let Some(media_type) = recode_tools::detect_valid_image(&bytes) {
+            let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            blocks.push(Block::Image {
+                source: ImageSource::Base64 {
+                    media_type: media_type.to_owned(),
+                    data,
+                },
+            });
+        }
+    }
+    blocks
 }
 
 #[cfg(test)]
