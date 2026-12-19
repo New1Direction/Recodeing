@@ -134,7 +134,12 @@ async fn dev_proxy_provider_ping_hunk_stage_and_context_suggest_work_end_to_end(
         .expect("http client");
 
     // 1. UI JS assets serve cleanly.
-    for path in ["/provider-connect.js", "/composer-context.js"] {
+    for path in [
+        "/provider-connect.js",
+        "/composer-context.js",
+        "/plan-card.js",
+        "/home-quickstart.js",
+    ] {
         let r = client
             .get(format!("{origin}{path}"))
             .send()
@@ -155,6 +160,26 @@ async fn dev_proxy_provider_ping_hunk_stage_and_context_suggest_work_end_to_end(
         .expect("dev-servers json");
     assert_eq!(dev_info["can_start_dev"], true);
     assert_eq!(dev_info["dev_command"], "npm run dev");
+
+    let dev_logs: Value = client
+        .get(format!("{origin}/api/dev-servers/logs"))
+        .header("Authorization", &auth_hdr)
+        .send()
+        .await
+        .expect("dev logs")
+        .json()
+        .await
+        .expect("dev logs json");
+    assert!(dev_logs["lines"].is_array());
+
+    let clear_logs = client
+        .delete(format!("{origin}/api/dev-servers/logs"))
+        .header("Authorization", &auth_hdr)
+        .header("Origin", &origin)
+        .send()
+        .await
+        .expect("clear dev logs");
+    assert!(clear_logs.status().is_success());
 
     let proxied_html = client
         .get(format!("{origin}/dev-proxy/{vite_port}/"))
@@ -221,6 +246,23 @@ async fn dev_proxy_provider_ping_hunk_stage_and_context_suggest_work_end_to_end(
         items
             .iter()
             .any(|i| i["kind"] == "symbol" && i["insert_text"] == "@src/billing.rs:1")
+    );
+
+    let git_suggest: Value = client
+        .get(format!("{origin}/api/context/suggest?q=diff&limit=6"))
+        .header("Authorization", &auth_hdr)
+        .send()
+        .await
+        .expect("git suggest")
+        .json()
+        .await
+        .expect("git suggest json");
+    assert!(
+        git_suggest["items"]
+            .as_array()
+            .expect("git suggest items")
+            .iter()
+            .any(|i| i["insert_text"] == "@diff")
     );
 
     let env_suggest: Value = client

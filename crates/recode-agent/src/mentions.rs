@@ -1,19 +1,23 @@
-//! Safe, bounded inline `@file` reference expansion for user prompts.
+//! Safe, bounded inline `@file`, `@file:line`, `@file:start-end`, `@diff`, and `@git`
+//! reference expansion for user prompts across both Terminal TUI and Web/Desktop Studio.
 
 use crate::{AgentError, clean_text};
 use base64::Engine;
 use recode_core::{Block, ImageSource};
-use recode_ext::charts::extract_mentions;
 use recode_gate::GuardedSet;
 use std::collections::HashSet;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 pub(crate) const MAX_MENTION_FILE_BYTES: usize = 128 * 1024;
 pub(crate) const MAX_MENTION_TOTAL_BYTES: usize = 200 * 1024;
 pub(crate) const MAX_MENTION_IMAGE_BYTES: usize = 2 * 1024 * 1024;
 pub(crate) const MAX_MENTION_IMAGES: usize = 4;
+const MAX_VIRTUAL_GIT_BYTES: usize = 32 * 1024;
+const SINGLE_LINE_CONTEXT_RADIUS: usize = 25;
+const MAX_LINE_RANGE_SPAN: usize = 250;
 
 const TRUNCATION_NOTICE: &str = "\n[file truncated to fit inline reference limit]";
 
@@ -21,6 +25,204 @@ pub(crate) struct ExpandedMentions {
     pub blocks: Vec<Block>,
     pub read_paths: Vec<PathBuf>,
     pub notices: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LineSlice {
+    start: usize,
+    end: usize,
+    focus: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PromptMention {
+    raw_label: String,
+    path_token: String,
+    slice: Option<LineSlice>,
+}
+
+fn mask_code_spans(text: &str) -> Vec<u8> {
+    let bytes = text.as_bytes();
+    let mut masked = bytes.to_vec();
+    let mut i = 0usize;
+    let mut line_start = true;
+    while i < bytes.len() {
+        if line_start {
+            let mut j = i;
+            while j < bytes.len() && matches!(bytes[j], b' ' | b'\t') {
+                j += 1;
+            }
+            if j + 3 <= bytes.len() && (&bytes[j..j + 3] == b"```" || &bytes[j..j + 3] == b"~~~") {
+                let fence = bytes[j];
+                let mut k = j + 3;
+                while k < bytes.len() && bytes[k] != b'\n' {
+                    k += 1;
+                }
+                let mut close = k;
+                while close < bytes.len() {
+                    if bytes[close] == b'\n' {
+                        let mut m = close + 1;
+                        while m < bytes.len() && matches!(bytes[m], b' ' | b'\t') {
+                            m += 1;
+                        }
+                        if m + 3 <= bytes.len()
+                            && bytes[m] == fence
+                            && bytes[m + 1] == fence
+                            && bytes[m + 2] == fence
+                        {
+                            let mut end_line = m + 3;
+                            while end_line < bytes.len() && bytes[end_line] != b'\n' {
+                                end_line += 1;
+                            }
+                            for b in &mut masked[i..end_line] {
+                                if *b != b'\n' {
+                                    *b = b' ';
+                                }
+                            }
+                            i = end_line;
+                            line_start = true;
+                            break;
+                        }
+                    }
+                    close += 1;
+                }
+                if close >= bytes.len() {
+                    for b in &mut masked[i..] {
+                        if *b != b'\n' {
+                            *b = b' ';
+                        }
+                    }
+                    break;
+                }
+                continue;
+            }
+        }
+        if bytes[i] == b'`' {
+            let mut ticks = 1usize;
+            while i + ticks < bytes.len() && bytes[i + ticks] == b'`' {
+                ticks += 1;
+            }
+            let mut k = i + ticks;
+            let mut closed = None;
+            while k < bytes.len() {
+                if bytes[k] == b'`' {
+                    let mut run = 1usize;
+                    while k + run < bytes.len() && bytes[k + run] == b'`' {
+                        run += 1;
+                    }
+                    if run == ticks {
+                        closed = Some(k + run);
+                        break;
+                    }
+                    k += run;
+                } else {
+                    k += 1;
+                }
+            }
+            if let Some(end_span) = closed {
+                for b in &mut masked[i..end_span] {
+                    if *b != b'\n' {
+                        *b = b' ';
+                    }
+                }
+                i = end_span;
+                line_start = false;
+                continue;
+            }
+        }
+        line_start = bytes[i] == b'\n';
+        i += 1;
+    }
+    masked
+}
+
+fn parse_line_num(raw: &str) -> Option<usize> {
+    let digits = raw
+        .strip_prefix('L')
+        .or_else(|| raw.strip_prefix('l'))
+        .unwrap_or(raw);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<usize>().ok().filter(|&n| n >= 1)
+}
+
+fn split_optional_line_slice(raw: &str) -> (&str, Option<LineSlice>) {
+    let Some((base, suffix)) = raw.rsplit_once(':') else {
+        return (raw, None);
+    };
+    if base.is_empty() {
+        return (raw, None);
+    }
+    if let Some((a, b)) = suffix.split_once('-') {
+        if let (Some(start), Some(end)) = (parse_line_num(a), parse_line_num(b)) {
+            let lo = start.min(end);
+            let hi = start.max(end).min(lo.saturating_add(MAX_LINE_RANGE_SPAN));
+            return (
+                base,
+                Some(LineSlice {
+                    start: lo,
+                    end: hi,
+                    focus: None,
+                }),
+            );
+        }
+    } else if let Some(line) = parse_line_num(suffix) {
+        return (
+            base,
+            Some(LineSlice {
+                start: line.saturating_sub(SINGLE_LINE_CONTEXT_RADIUS).max(1),
+                end: line.saturating_add(SINGLE_LINE_CONTEXT_RADIUS),
+                focus: Some(line),
+            }),
+        );
+    }
+    (raw, None)
+}
+
+fn extract_prompt_mentions(text: &str) -> Vec<PromptMention> {
+    let masked = mask_code_spans(text);
+    let mut out = Vec::new();
+    for (idx, &byte) in masked.iter().enumerate() {
+        if byte != b'@' {
+            continue;
+        }
+        let (Some(before), Some(after)) = (text.get(..idx), text.get(idx + 1..)) else {
+            continue;
+        };
+        let glued = before.chars().next_back().is_some_and(|prev| {
+            prev.is_alphanumeric()
+                || matches!(
+                    prev,
+                    '_' | '.' | '-' | '/' | '@' | '\\' | '$' | '+' | '=' | '#'
+                )
+        });
+        if glued {
+            continue;
+        }
+        let mut end = 0usize;
+        for (at, c) in after.char_indices() {
+            if c.is_alphanumeric() || matches!(c, '.' | '_' | '~' | '/' | '-' | '+' | ':') {
+                end = at + c.len_utf8();
+            } else {
+                break;
+            }
+        }
+        let trimmed = after
+            .get(..end)
+            .unwrap_or("")
+            .trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
+        if trimmed.is_empty() {
+            continue;
+        }
+        let (path_part, slice) = split_optional_line_slice(trimmed);
+        out.push(PromptMention {
+            raw_label: trimmed.to_owned(),
+            path_token: path_part.to_owned(),
+            slice,
+        });
+    }
+    out
 }
 
 fn normalized_relative(token: &str) -> Option<PathBuf> {
@@ -84,6 +286,71 @@ fn truncate_and_clean(raw: &str, cap: usize, force_truncated: bool) -> Result<St
     clean_text(&cut)
 }
 
+fn run_git_capture(root: &Path, args: &[&str]) -> Option<String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn expand_virtual_git_mention(root: &Path, token: &str) -> Option<(String, String)> {
+    match token {
+        "diff" | "changes" => {
+            let status = run_git_capture(root, &["status", "-sb"])?;
+            let diff = run_git_capture(root, &["diff", "HEAD"])
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| run_git_capture(root, &["diff"]))
+                .unwrap_or_default();
+            let body = if diff.trim().is_empty() {
+                format!("{status}\n(no uncommitted tracked diffs)")
+            } else {
+                format!("{status}\n{diff}")
+            };
+            Some(("\n\n[Inline @diff: working-tree changes]\n".into(), body))
+        }
+        "git" | "commits" => {
+            let status = run_git_capture(root, &["status", "-sb"])?;
+            let log = run_git_capture(root, &["log", "-n", "10", "--oneline", "--decorate"])
+                .unwrap_or_default();
+            Some((
+                "\n\n[Inline @git: branch & recent commits]\n".into(),
+                format!("{status}\n{log}"),
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn format_line_slice(text: &str, slice: LineSlice) -> String {
+    let total_lines = text.lines().count();
+    let end = slice.end.min(total_lines.max(1));
+    let mut out = String::new();
+    for (idx, line) in text.lines().enumerate() {
+        let line_no = idx + 1;
+        if line_no < slice.start {
+            continue;
+        }
+        if line_no > end {
+            break;
+        }
+        let marker = if slice.focus == Some(line_no) {
+            ">"
+        } else {
+            " "
+        };
+        out.push_str(&format!("{marker}{line_no:>4} | {line}\n"));
+    }
+    out
+}
+
 pub(crate) async fn expand_prompt_mentions(
     root: PathBuf,
     guarded: Arc<GuardedSet>,
@@ -112,15 +379,31 @@ fn expand_blocking(
             out_blocks.push(block);
             continue;
         };
-        let tokens = extract_mentions(&text);
+        let mentions = extract_prompt_mentions(&text);
         let mut appended = String::new();
-        for token in tokens {
-            if !seen_tokens.insert(token.clone()) {
+        for mention in mentions {
+            if !seen_tokens.insert(mention.raw_label.clone()) {
                 continue;
             }
-            let Some(relative) = normalized_relative(&token) else {
+            if mention.slice.is_none()
+                && let Some((header, raw_git)) =
+                    expand_virtual_git_mention(root, &mention.path_token)
+            {
+                let avail = text_budget.saturating_sub(header.len());
+                let cap = MAX_VIRTUAL_GIT_BYTES.min(avail);
+                if cap > TRUNCATION_NOTICE.len() + 16 {
+                    let body = truncate_and_clean(&raw_git, cap, raw_git.len() > cap)?;
+                    let section = format!("{header}{body}");
+                    text_budget = text_budget.saturating_sub(section.len());
+                    appended.push_str(&section);
+                    continue;
+                }
+            }
+
+            let Some(relative) = normalized_relative(&mention.path_token) else {
                 notices.push(format!(
-                    "Ignored inline reference `@{token}` because paths must be relative inside the workspace."
+                    "Ignored inline reference `@{}` because paths must be relative inside the workspace.",
+                    mention.raw_label
                 ));
                 continue;
             };
@@ -128,7 +411,8 @@ fn expand_blocking(
             let normal = recode_gate::paths::normalize(&full, root);
             if guarded.check(&normal).is_some() {
                 notices.push(format!(
-                    "Blocked inline reference `@{token}` because it targets a protected path."
+                    "Blocked inline reference `@{}` because it targets a protected path.",
+                    mention.raw_label
                 ));
                 continue;
             }
@@ -156,7 +440,8 @@ fn expand_blocking(
                     read_paths.push(full);
                 } else {
                     notices.push(format!(
-                        "Skipped inline image `@{token}` because it exceeded image limits."
+                        "Skipped inline image `@{}` because it exceeded image limits.",
+                        mention.raw_label
                     ));
                 }
                 continue;
@@ -164,20 +449,13 @@ fn expand_blocking(
             if bytes.contains(&0) {
                 continue;
             }
-            let raw_truncated = bytes.len() > MAX_MENTION_FILE_BYTES;
-            // Read up to 512 KiB of UTF-8 if valid so complete secrets are redacted before truncation,
-            // falling back to a UTF-8 char boundary up to MAX_MENTION_FILE_BYTES.
+            let raw_truncated = bytes.len() > MAX_MENTION_FILE_BYTES && mention.slice.is_none();
             let pre_slice_limit = bytes.len().min(512 * 1024);
             let utf8_text = match std::str::from_utf8(&bytes[..pre_slice_limit]) {
                 Ok(s) => s.to_owned(),
                 Err(err) => {
                     let valid = err.valid_up_to();
-                    if valid == 0 {
-                        continue;
-                    }
-                    // If invalid UTF-8 occurred far before pre_slice_limit, reject binary-ish data
-                    // unless it only clipped a trailing multi-byte char at the cap.
-                    if pre_slice_limit.saturating_sub(valid) >= 4 {
+                    if valid == 0 || pre_slice_limit.saturating_sub(valid) >= 4 {
                         continue;
                     }
                     match std::str::from_utf8(&bytes[..valid]) {
@@ -187,20 +465,37 @@ fn expand_blocking(
                 }
             };
 
-            let header = format!("\n\n[Inline file reference: {token}]\n");
+            let (header, candidate_body, mark_full_read) = match mention.slice {
+                Some(slice) => (
+                    format!(
+                        "\n\n[Inline file slice: {} (lines {}-{})]\n",
+                        mention.path_token, slice.start, slice.end
+                    ),
+                    format_line_slice(&utf8_text, slice),
+                    false,
+                ),
+                None => (
+                    format!("\n\n[Inline file reference: {}]\n", mention.path_token),
+                    utf8_text,
+                    true,
+                ),
+            };
             let avail_total = text_budget.saturating_sub(header.len());
             let cap = MAX_MENTION_FILE_BYTES.min(avail_total);
             if cap <= TRUNCATION_NOTICE.len() + 16 {
                 notices.push(format!(
-                    "Omitted inline reference `@{token}` because the inline reference budget is full."
+                    "Omitted inline reference `@{}` because the inline reference budget is full.",
+                    mention.raw_label
                 ));
                 continue;
             }
-            let body = truncate_and_clean(&utf8_text, cap, raw_truncated)?;
+            let body = truncate_and_clean(&candidate_body, cap, raw_truncated)?;
             let section = format!("{header}{body}");
             text_budget = text_budget.saturating_sub(section.len());
             appended.push_str(&section);
-            read_paths.push(full);
+            if mark_full_read {
+                read_paths.push(full);
+            }
         }
         if !appended.is_empty() {
             text.push_str(&appended);
@@ -267,18 +562,83 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn expands_line_slices_and_git_diff_mentions() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("repo");
+        fs::create_dir(&project).unwrap();
+        let _ = Command::new("git")
+            .arg("-C")
+            .arg(&project)
+            .arg("init")
+            .status();
+        let mut lines = String::new();
+        for i in 1..=80 {
+            lines.push_str(&format!("line_{i}\n"));
+        }
+        fs::write(project.join("app.rs"), &lines).unwrap();
+        let _ = Command::new("git")
+            .arg("-C")
+            .arg(&project)
+            .args(["add", "app.rs"])
+            .status();
+        let _ = Command::new("git")
+            .arg("-C")
+            .arg(&project)
+            .env("GIT_AUTHOR_NAME", "T")
+            .env("GIT_AUTHOR_EMAIL", "t@e.co")
+            .env("GIT_COMMITTER_NAME", "T")
+            .env("GIT_COMMITTER_EMAIL", "t@e.co")
+            .args(["commit", "-m", "init"])
+            .status();
+        fs::write(project.join("app.rs"), format!("{lines}added_tail\n")).unwrap();
+
+        let guard = Arc::new(
+            GuardedSet::new(
+                &GateSettings::default(),
+                &GuardDirs {
+                    home: vec![dir.path().to_path_buf()],
+                    roots: vec![project.clone()],
+                    ..GuardDirs::default()
+                },
+                true,
+            )
+            .unwrap(),
+        );
+        let res = expand_prompt_mentions(
+            project.clone(),
+            guard,
+            vec![Block::text("Explain @app.rs:50-52 and @diff and @git")],
+        )
+        .await
+        .unwrap();
+        let combined = match &res.blocks[0] {
+            Block::Text { text } => text.clone(),
+            _ => String::new(),
+        };
+        assert!(combined.contains("  50 | line_50"));
+        assert!(combined.contains("  52 | line_52"));
+        assert!(!combined.contains("   1 | line_1"));
+        assert!(combined.contains("[Inline @diff: working-tree changes]"));
+        assert!(combined.contains("+added_tail"));
+        assert!(combined.contains("[Inline @git: branch & recent commits]"));
+        assert!(
+            res.read_paths.is_empty(),
+            "partial slice must not dedup whole file"
+        );
+    }
+
+    #[tokio::test]
     async fn expands_attachment_image_mention_to_image_block() {
         let dir = tempfile::tempdir().unwrap();
         let project = dir.path().to_path_buf();
         let attach_dir = project.join(".recode").join("attachments");
         std::fs::create_dir_all(&attach_dir).unwrap();
-        // Minimal valid 1x1 PNG header + signature bytes for extension/byte checks.
         let png_bytes: &[u8] = &[
             0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, b'I', b'H',
             b'D', b'R', 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
             0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, b'I', b'D', b'A', b'T', 0x78,
-            0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
-            0x00, 0x00, 0x00, b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82,
+            0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 00, 0x00,
+            0x00, 0x00, b'I', b'E', b'N', b'D', b'\xAE', 0x42, 0x60, 0x82,
         ];
         std::fs::write(attach_dir.join("shot.png"), png_bytes).unwrap();
         let guard = Arc::new(

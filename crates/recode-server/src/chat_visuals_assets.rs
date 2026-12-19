@@ -106,6 +106,12 @@ static COMPOSER_CONTEXT_JS: CachedAsset = CachedAsset::new(
     "composer-context.js",
     include_bytes!("../ui/composer-context.js"),
 );
+static PLAN_CARD_JS: CachedAsset =
+    CachedAsset::new("plan-card.js", include_bytes!("../ui/plan-card.js"));
+static HOME_QUICKSTART_JS: CachedAsset = CachedAsset::new(
+    "home-quickstart.js",
+    include_bytes!("../ui/home-quickstart.js"),
+);
 static STUDIO_HUB_JS: CachedAsset =
     CachedAsset::new("studio-hub.js", include_bytes!("../ui/studio-hub.js"));
 static STUDIO_FULLSTACK_CSS: CachedAsset = CachedAsset::new(
@@ -138,6 +144,8 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route("/phone-pair.js", get(phone_pair_js))
         .route("/provider-connect.js", get(provider_connect_js))
         .route("/composer-context.js", get(composer_context_js))
+        .route("/plan-card.js", get(plan_card_js))
+        .route("/home-quickstart.js", get(home_quickstart_js))
         .route("/studio-hub.js", get(studio_hub_js))
         .merge(project_media::routes())
         .merge(provider_connect_api::routes())
@@ -193,6 +201,14 @@ async fn provider_connect_js(State(state): State<Arc<Shared>>, headers: HeaderMa
 
 async fn composer_context_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(&headers, &state, JS, &COMPOSER_CONTEXT_JS)
+}
+
+async fn plan_card_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, JS, &PLAN_CARD_JS)
+}
+
+async fn home_quickstart_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, JS, &HOME_QUICKSTART_JS)
 }
 
 async fn studio_hub_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {

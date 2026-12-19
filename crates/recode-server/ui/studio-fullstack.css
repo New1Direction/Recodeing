@@ -601,3 +601,146 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.rc-dev-logs-list {
+  max-height: 190px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.35);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.rc-dev-log-line {
+  color: var(--muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.rc-dev-log-line.is-error {
+  color: #fca5a5;
+}
+
+.rc-plan-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rc-plan-head {
+  align-items: center;
+}
+
+.rc-plan-title {
+  margin-right: auto;
+}
+
+.rc-plan-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rc-plan-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rc-plan-row.is-unchecked {
+  opacity: 0.52;
+}
+
+.rc-plan-num {
+  font-size: 11.5px;
+  font-family: var(--font-mono);
+  color: var(--muted);
+  min-width: 18px;
+}
+
+.rc-plan-step-input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  font-size: 12.5px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: rgba(0, 0, 0, 0.24);
+  color: var(--text);
+}
+
+.rc-home-quick-connect {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.rc-qc-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.rc-qc-actions,
+.rc-qc-key-form {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.rc-qc-prov-sel {
+  width: auto;
+  min-width: 136px;
+}
+
+.rc-qc-key-input {
+  flex: 1;
+  min-width: 180px;
+}
+
+.rc-home-blueprints {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  gap: 9px;
+}
+
+.rc-blueprint-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 11px 13px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.rc-blueprint-card:hover {
+  background: rgba(255, 255, 255, 0.055);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.rc-blueprint-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+}
+
+.rc-blueprint-meta {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.35;
+}

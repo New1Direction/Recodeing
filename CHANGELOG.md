@@ -2,6 +2,15 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [1.13.0] - 2026-12-19
+
+### Added
+- **Interactive Multi-Step Browser Verification & Inline E2E Video Proof (`verify_ui` `steps` via Local CDP).** `verify_ui` now accepts up to 16 interactive browser actions (`click`, `fill`, `press`, `wait_for`, `assert_text`, `screenshot`) driven over a dependency-free loopback Chrome DevTools Protocol WebSocket (`127.0.0.1` / `localhost` / workspace `.html` only), capturing step-by-step Retina PNG proofs (and stitching `.mp4` E2E clips into `.recode/captures/` when `ffmpeg` is installed) while recording uncaught JS exceptions, `console.error`, and HTTP `4xx`/`5xx` failures. Limits: refuses all non-loopback hosts; interactive `steps` require a local Chrome, Chromium, Brave, or Edge binary.
+- **Zero-Turn Precision `@file:line`, `@file:start-end`, `@diff`, and `@git` Prompt Mentions.** `recode-agent` now expands `@path:line` (`±25` numbered lines), `@path:start-end` (up to 250 numbered lines), `@diff` / `@changes` (working-tree git status + diff), and `@git` / `@commits` (branch + last 10 commits) directly into user prompts across both Terminal TUI and Web / Desktop Studio—guarded by `GuardedSet` and secret-redacted—and surfaces `@diff` and `@git` in Studio's `@` autocomplete.
+- **Closed-Loop Dev-Server stdout/stderr Log Ring Buffer & 1-Click Auto-Fix (`GET` / `DELETE /api/dev-servers/logs`).** Managed local dev servers now stream ANSI-stripped, secret-redacted `stdout`/`stderr` into a 160-line ring buffer surfaced in Live App Preview's **Logs** drawer, flagging backend panics, tracebacks, and compile errors with a 1-click **Fix Server Error in Chat** action.
+- **Interactive Executable Plan Cards in Chat (`plan-card.js`).** Multi-step plans produced in **Plan** mode (or under a structured plan heading / checklist) render an interactive **Executable Plan** card with per-step checkboxes, inline step text editing, **+ Add Step**, **Approve & Build Checked Steps** (automatically switching from `Plan` to `Standard`), and **Run in Worktree / Orb**.
+- **`<15s` Zero-Config Home Quick Connect & 4 Curated Starter Blueprints (`home-quickstart.js`).** When `0` accounts are connected, **Home** renders a 1-click **Connect a model** card (ChatGPT, Claude, or Gemini plan sign-in, Local Ollama auto-connect, or inline API key save) alongside 4 monochrome-SVG starter blueprints (**Full-Stack App + DB**, **Landing Page + Waitlist**, **Audit & Fix Failing Tests**, **5-Chapter Codebase Tour**).
+
 ## [1.12.0] - 2026-12-19
 
 ### Added
