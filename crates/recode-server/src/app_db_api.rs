@@ -253,7 +253,9 @@ fn app_db_authorized(
         && headers
             .get(header::REFERER)
             .and_then(|v| v.to_str().ok())
-            .is_some_and(|r| r.contains("/app-preview") || r.contains("/bakeoff/"))
+            .is_some_and(|r| {
+                r.contains("/app-preview") || r.contains("/dev-proxy/") || r.contains("/bakeoff/")
+            })
 }
 
 fn emit_change(slug: &str, kind: &str, target: &str) {

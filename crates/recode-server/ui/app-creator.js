@@ -41,6 +41,10 @@
   let modalEl = null;
   let splitDock = null;
   let previewFrame = null;
+  let devSourceSel = null;
+  let devServerBtn = null;
+  let activePreviewUrl = "/app-preview/";
+  let customPorts = [];
   let runtimeBadgeBtn = null;
   let runtimeDrawerEl = null;
   let dataDrawerEl = null;
@@ -271,6 +275,95 @@
     ideaIn.focus();
   }
 
+  function setPreviewUrl(url) {
+    activePreviewUrl = url || "/app-preview/";
+    if (devSourceSel && Array.from(devSourceSel.options).some((o) => o.value === activePreviewUrl)) {
+      devSourceSel.value = activePreviewUrl;
+    }
+    if (previewFrame) {
+      previewFrame.src =
+        activePreviewUrl.startsWith("blob:") || activePreviewUrl.startsWith("data:")
+          ? activePreviewUrl
+          : `${activePreviewUrl}${activePreviewUrl.includes("?") ? "&" : "?"}t=${Date.now()}`;
+    }
+  }
+
+  async function refreshDevServers(opts = {}) {
+    if (!devSourceSel || globalThis.RecodeBrowserOS?.isStandalone?.()) return;
+    try {
+      const info = await api("GET", "/api/dev-servers");
+      const servers = Array.isArray(info.servers) ? info.servers : [];
+      devSourceSel.replaceChildren();
+      const staticOpt = make("option", null, "Static (/app-preview/)");
+      staticOpt.value = "/app-preview/";
+      devSourceSel.append(staticOpt);
+
+      const seenUrls = new Set(["/app-preview/"]);
+      for (const srv of servers) {
+        if (!srv?.proxy_url || seenUrls.has(srv.proxy_url)) continue;
+        seenUrls.add(srv.proxy_url);
+        const opt = make("option", null, srv.hint || `Localhost (:${srv.port})`);
+        opt.value = srv.proxy_url;
+        devSourceSel.append(opt);
+      }
+      for (const port of customPorts) {
+        const proxyUrl = `/dev-proxy/${port}/`;
+        if (seenUrls.has(proxyUrl)) continue;
+        seenUrls.add(proxyUrl);
+        const opt = make("option", null, `Localhost (:${port})`);
+        opt.value = proxyUrl;
+        devSourceSel.append(opt);
+      }
+      const customOpt = make("option", null, "Attach :port...");
+      customOpt.value = "__custom__";
+      devSourceSel.append(customOpt);
+
+      if (devServerBtn) {
+        const running = Boolean(info.managed_running);
+        const canStart = Boolean(info.can_start_dev);
+        devServerBtn.hidden = !(running || canStart);
+        devServerBtn.dataset.running = running ? "1" : "0";
+        if (running) {
+          setIco(devServerBtn, "close", "Stop Dev", 12);
+          devServerBtn.title = `Stop ${info.managed_command || "dev server"}`;
+        } else {
+          setIco(devServerBtn, "bolt", "Start Dev", 12);
+          devServerBtn.title = `Start ${info.dev_command || "dev server"} and attach Live Preview`;
+        }
+      }
+
+      if (
+        servers.length > 0 &&
+        (opts.forceAttachFirst ||
+          (opts.autoAttachIfDefault &&
+            activePreviewUrl === "/app-preview/" &&
+            (info.can_start_dev || !info.has_static_index)))
+      ) {
+        setPreviewUrl(servers[0].proxy_url);
+      } else if (seenUrls.has(activePreviewUrl)) {
+        devSourceSel.value = activePreviewUrl;
+      }
+    } catch {}
+  }
+
+  async function toggleManagedDevServer(b) {
+    if (!b) return;
+    b.disabled = true;
+    try {
+      if (b.dataset.running === "1") {
+        await api("POST", "/api/dev-servers/stop", {});
+        await refreshDevServers({ autoAttachIfDefault: false });
+      } else {
+        setIco(b, "refresh", "Starting...", 12);
+        const res = await api("POST", "/api/dev-servers/start", {});
+        const first = Array.isArray(res?.servers) && res.servers[0]?.proxy_url;
+        await refreshDevServers({ forceAttachFirst: Boolean(first) });
+      }
+    } catch {} finally {
+      b.disabled = false;
+    }
+  }
+
   function openLivePreviewDock(url = "/app-preview/") {
     const views = document.getElementById("workspace-views");
     if (!views) return;
@@ -284,6 +377,35 @@
       const title = make("strong", "app-live-title");
       setIco(title, "bolt", "Live App Preview", 14);
       const controls = make("div", "ft-nav-btns");
+
+      devSourceSel = make("select", "rebot-input rc-dev-source-sel");
+      devSourceSel.id = "app-dev-source-sel";
+      devSourceSel.title = "Switch preview between static /app-preview/ and live localhost dev servers (/dev-proxy/{port}/)";
+      const initOpt = make("option", null, "Static (/app-preview/)");
+      initOpt.value = "/app-preview/";
+      devSourceSel.append(initOpt);
+      devSourceSel.addEventListener("change", () => {
+        if (devSourceSel.value === "__custom__") {
+          const raw = globalThis.prompt?.("Attach localhost dev-server port (1024-65535):", "5173");
+          const port = Number.parseInt(String(raw || "").trim(), 10);
+          if (Number.isInteger(port) && port >= 1024 && port <= 65535) {
+            if (!customPorts.includes(port)) customPorts.push(port);
+            const targetUrl = `/dev-proxy/${port}/`;
+            setPreviewUrl(targetUrl);
+            void refreshDevServers({ autoAttachIfDefault: false });
+          } else {
+            devSourceSel.value = activePreviewUrl;
+          }
+          return;
+        }
+        setPreviewUrl(devSourceSel.value);
+      });
+
+      devServerBtn = icoBtn("bolt", "Start Dev", "button secondary btn-xs", (b) => {
+        void toggleManagedDevServer(b);
+      }, "Start or stop workspace package.json dev server");
+      devServerBtn.id = "app-dev-server-btn";
+      devServerBtn.hidden = true;
 
       runtimeBadgeBtn = icoBtn("alert", "0 Errors", "button secondary btn-xs rc-rt-pill", () => {
         if (runtimeDrawerEl) runtimeDrawerEl.hidden = !runtimeDrawerEl.hidden;
@@ -341,7 +463,7 @@
       const reloadBtn = icoBtn("refresh", "Reload", "button quiet btn-xs", () => reloadPreview(), "Reload preview");
       const closeBtn = btn("Close", "button quiet btn-xs", () => closeLivePreviewDock(), "Close live preview");
 
-      controls.append(runtimeBadgeBtn, tapBtn, dataBtn, pinBtn, annotBtn, sizeBtn, criticBtn, shipBtn, reloadBtn, closeBtn);
+      controls.append(devSourceSel, devServerBtn, runtimeBadgeBtn, tapBtn, dataBtn, pinBtn, annotBtn, sizeBtn, criticBtn, shipBtn, reloadBtn, closeBtn);
       bar.append(title, controls);
 
       runtimeDrawerEl = make("div", "rc-rt-drawer");
@@ -361,7 +483,8 @@
     }
 
     splitDock.hidden = false;
-    previewFrame.src = url.startsWith("blob:") || url.startsWith("data:") ? url : `${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`;
+    setPreviewUrl(url);
+    void refreshDevServers({ autoAttachIfDefault: url === "/app-preview/" });
     void syncStoredTelemetry();
   }
 
@@ -386,7 +509,7 @@
           });
           await refreshDataDrawer();
         }),
-        btn("↻", "button quiet btn-xs", () => refreshDataDrawer()),
+        icoBtn("refresh", "Refresh", "button quiet btn-xs", () => refreshDataDrawer()),
       );
       dataDrawerEl.append(head);
       const cols = Array.isArray(db.collections) ? db.collections : [];
@@ -426,8 +549,9 @@
       void api("GET", "/api/apps/preview").then((r) => { if (r?.preview_url && previewFrame) previewFrame.src = r.preview_url; }).catch(() => {});
       return;
     }
-    const base = (previewFrame.src || "/app-preview/").split("?")[0];
+    const base = (activePreviewUrl || previewFrame.src || "/app-preview/").split("?")[0];
     previewFrame.src = `${base}?t=${Date.now()}`;
+    void refreshDevServers({ autoAttachIfDefault: false });
   }
 
   function closeLivePreviewDock() {

@@ -46,12 +46,44 @@
 
       <section class="install" aria-labelledby="install-title">
         <h2 id="install-title" class="visually-hidden">Install</h2>
+        <div class="install-tabs" role="tablist" aria-label="Operating system">
+          <button
+            type="button"
+            class="install-tab active"
+            role="tab"
+            aria-selected="true"
+            data-cmd="curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh"
+            data-after="Paste into Terminal on macOS or Linux. Installs recode and, on a Mac, Recodeing.app (with the ◉ menu bar orb). Your signed-in Claude, ChatGPT, or Gemini plan connects automatically on first launch."
+          >
+            macOS &amp; Linux
+          </button>
+          <button
+            type="button"
+            class="install-tab"
+            role="tab"
+            aria-selected="false"
+            data-cmd="irm https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.ps1 | iex"
+            data-after="Paste into Windows PowerShell 5.1 or 7+. Verifies SHA-256 checksums, installs the Linux bwrap/Landlock sandboxed binary inside WSL2, and puts recode.cmd on your Windows PATH."
+          >
+            Windows (PowerShell)
+          </button>
+          <button
+            type="button"
+            class="install-tab"
+            role="tab"
+            aria-selected="false"
+            data-cmd="brew install New1Direction/tap/recode   # or: npx recodeing@latest"
+            data-after="Install via Homebrew on macOS &amp; Linux, or launch immediately with zero global install via npx recodeing@latest (macOS, Linux, and Windows WSL2)."
+          >
+            Homebrew &amp; npx
+          </button>
+        </div>
         <div class="command">
           <code id="command">curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh</code>
           <button id="copy" type="button">Copy</button>
         </div>
         <p id="copy-status" class="visually-hidden" aria-live="polite"></p>
-        <p class="after">
+        <p class="after" id="install-after">
           Paste into Terminal on macOS or Linux. Installs <code>recode</code> and, on a Mac,
           <code>Recodeing.app</code> (with the <code>◉</code> menu bar orb). Your signed-in Claude,
           ChatGPT, or Gemini plan connects automatically on first launch, or via
@@ -69,7 +101,7 @@
         <h2 id="pillars-title" class="section-heading">Built from first principles for developers and builders</h2>
         <div class="pillar-grid">
           <article class="pillar-card">
-            <h3>Walk Away with Hard Proofs</h3>
+            <h3>Autonomous Runs with Hard Proofs</h3>
             <p>
               Commands run inside macOS Seatbelt or Linux namespace confinement with network denied
               by default and a Kani-verified USD spend fuse. Completed turns emit canonical
@@ -196,7 +228,7 @@
 
     <footer class="links">
       <a href="./docs/">Documentation</a>
-      <a href="https://github.com/New1Direction/Recodeing/blob/main/CHANGELOG.md">Changelog (v1.11.0)</a>
+      <a href="https://github.com/New1Direction/Recodeing/blob/main/CHANGELOG.md">Changelog (v1.12.0)</a>
       <a href="https://github.com/New1Direction/Recodeing/blob/main/docs/STUDIO_AND_CLOUD.md">Studio &amp; Cloud</a>
       <a href="https://github.com/New1Direction/Recodeing/blob/main/docs/BENCHMARKS.md">Benchmarks</a>
       <a href="https://github.com/New1Direction/Recodeing#build-from-source">Build from source</a>

@@ -280,7 +280,7 @@
   }
 
   function consolidateSecondaryTriggers() {
-    for (const id of ["orb-fleet-trigger", "mp-share-trigger", "rc-bakeoff-trigger"]) {
+    for (const id of ["app-new-trigger", "orb-fleet-trigger", "mp-share-trigger", "rc-bakeoff-trigger"]) {
       const el = document.getElementById(id);
       if (el) el.classList.add("rc-consolidated-in-studio");
     }
@@ -332,9 +332,16 @@
     secCreate.append(
       make("div", "rc-studio-heading", "Create & Visual"),
       buildMenuItem(
+        "new-app",
+        "Create a New App",
+        "Zero-repo full-stack app in ~/RecodeingApps with live Split Preview",
+        "",
+        () => globalThis.RecodeAppCreator?.openNewApp?.(""),
+      ),
+      buildMenuItem(
         "bolt",
         "Live Split App Preview",
-        "Interactive desktop/mobile preview + Tap-to-Edit & App DB",
+        "Interactive desktop/mobile preview + localhost dev-server proxy",
         "",
         () => globalThis.RecodeAppCreator?.openPreview?.("/app-preview/"),
       ),
@@ -405,6 +412,13 @@
         "Verified project memory & automatic context compaction",
         "",
         () => globalThis.RecodeWorkReceipt?.openLessonsModal?.(),
+      ),
+      buildMenuItem(
+        "ship",
+        "Ship & Publish",
+        "Deploy live public HTTPS URL (Cloud RecodeDB) or open a 5-chapter GitHub PR",
+        "",
+        () => globalThis.RecodeShip?.openModal?.(""),
       ),
     );
 

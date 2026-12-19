@@ -386,7 +386,7 @@ async fn serve_preview_path(
     serve_preview_file(&state, &headers, &target)
 }
 
-const RUNTIME_TELEMETRY_HEAD_BRIDGE: &str = r##"<script>
+pub(crate) const RUNTIME_TELEMETRY_HEAD_BRIDGE: &str = r##"<script>
 (() => {
   const sendRuntimeError = (payload) => {
     try {
@@ -462,7 +462,7 @@ const RUNTIME_TELEMETRY_HEAD_BRIDGE: &str = r##"<script>
 })();
 </script>"##;
 
-const TAP_TO_COMMENT_BRIDGE: &str = r##"<script>
+pub(crate) const TAP_TO_COMMENT_BRIDGE: &str = r##"<script>
 (() => {
   let tapMode = false;
   window.addEventListener("message", (ev) => {

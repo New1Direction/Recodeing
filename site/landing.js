@@ -13,8 +13,28 @@
     const button = doc.getElementById("copy");
     const command = doc.getElementById("command");
     const status = doc.getElementById("copy-status");
+    const after = doc.getElementById("install-after");
     if (!button || !command || !status) return;
     let timer = 0;
+
+    if (typeof doc.querySelectorAll === "function") {
+      const tabs = Array.from(doc.querySelectorAll(".install-tab[data-cmd]"));
+      for (const tab of tabs) {
+        tab.addEventListener("click", () => {
+          for (const t of tabs) {
+            const active = t === tab;
+            t.classList.toggle("active", active);
+            t.setAttribute("aria-selected", active ? "true" : "false");
+          }
+          command.textContent = tab.getAttribute("data-cmd") || "";
+          if (after && tab.getAttribute("data-after")) {
+            after.textContent = tab.getAttribute("data-after");
+          }
+          button.textContent = "Copy";
+          delete button.dataset.state;
+        });
+      }
+    }
 
     button.addEventListener("click", async () => {
       const text = command.textContent.trim();

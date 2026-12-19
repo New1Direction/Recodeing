@@ -169,6 +169,37 @@ h1 {
   max-width: 57rem;
 }
 
+.install-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.65rem;
+}
+
+.install-tab {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 0.84rem;
+  font-weight: 500;
+  padding: 0.32rem 0.82rem;
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease, background 140ms ease;
+}
+
+.install-tab:hover {
+  color: var(--text);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.install-tab.active {
+  color: var(--text);
+  background: rgba(165, 180, 252, 0.14);
+  border-color: rgba(165, 180, 252, 0.42);
+}
+
 .command {
   display: flex;
   align-items: stretch;
