@@ -366,6 +366,26 @@ test("a PATH entry with a trailing slash counts as the install folder", () => {
   assert.equal(read(path.join(home, ".bashrc")), "");
 });
 
+test("RECODE_APP_DIR updates Recodeing.app in a custom Applications folder on macOS", () => {
+  const { root, home } = scratch();
+  const release = makeRelease(root, MAC, { version: "1.10.0" });
+  const customApps = path.join(root, "CustomApps");
+  fs.mkdirSync(path.join(customApps, "Recodeing.app", "Contents"), { recursive: true });
+  fs.writeFileSync(path.join(customApps, "Recodeing.app", "Contents", "Info.plist"), "1.8.0");
+
+  const r = install({
+    root,
+    home,
+    machine: MAC,
+    release,
+    env: { RECODE_APP_DIR: customApps, RECODE_NO_MODIFY_PATH: "1" },
+  });
+
+  assert.equal(r.status, 0, r.err);
+  assert.equal(read(path.join(customApps, "Recodeing.app", "Contents", "Info.plist")), "1.10.0");
+  assert.ok(!fs.existsSync(path.join(home, "Applications", "Recodeing.app")));
+});
+
 test("every published release starts the clean-install check", () => {
   // A release made with github.token starts no workflow through a `release` trigger, so the
   // release workflow itself must ask for the run, with only the permission that needs.

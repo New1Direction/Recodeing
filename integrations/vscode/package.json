@@ -23,7 +23,8 @@
     "onCommand:recode.fixDiagnostics",
     "onCommand:recode.fileTour",
     "onCommand:recode.launchCloudOrb",
-    "onCommand:recode.generateProof"
+    "onCommand:recode.generateProof",
+    "onCommand:recode.updateCli"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
@@ -82,6 +83,10 @@
       {
         "command": "recode.generateProof",
         "title": "Recodeing: Generate PR Proof Receipt"
+      },
+      {
+        "command": "recode.updateCli",
+        "title": "Recodeing: 1-Click Update CLI & Mac App"
       }
     ],
     "menus": {

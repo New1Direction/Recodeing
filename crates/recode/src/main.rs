@@ -1346,7 +1346,7 @@ async fn run_cli() -> Result<()> {
                 version,
                 check,
                 dismiss,
-            } => run_update(version, check, dismiss),
+            } => update_check::run_update(version, check, dismiss),
             Command::Imorb { action } => imorb::run(action),
             Command::Cloud { action } => cloud::run(action).await,
             Command::Top(a) => monitor::run_top(a.project, a.interval_ms, a.once),
@@ -4068,118 +4068,6 @@ async fn run_setup(check: bool, auto: bool) -> Result<()> {
         format_setup_report(dirs.as_ref(), ollama.as_deref(), lmstudio.as_deref())
     );
 
-    Ok(())
-}
-
-const INSTALLER_URL: &str =
-    "https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh";
-
-fn validate_release_tag(tag: &str) -> Result<&str> {
-    let trimmed = tag.trim();
-    if trimmed.is_empty() || trimmed.len() > 64 {
-        bail!("release version tag must be 1-64 characters");
-    }
-    let valid_start =
-        trimmed.starts_with('v') || trimmed.bytes().next().is_some_and(|b| b.is_ascii_digit());
-    let valid_chars = trimmed
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
-    if !valid_start || !valid_chars {
-        bail!(
-            "release version tag must start with `v` or a digit and contain only letters, digits, `.`, `-`, or `_`"
-        );
-    }
-    Ok(trimmed)
-}
-
-fn run_update(version: Option<String>, check: bool, dismiss: bool) -> Result<()> {
-    let current = env!("CARGO_PKG_VERSION");
-    if dismiss {
-        let dirs = Dirs::from_env().context("cannot resolve Recodeing directories")?;
-        match update_check::dismiss_latest(&dirs, current)? {
-            Some(tag) => println!("Dismissed update notifications for {tag}."),
-            None => println!("No newer release found to dismiss (installed: v{current})."),
-        }
-        return Ok(());
-    }
-
-    let exe = std::env::current_exe().ok();
-    let method = update_check::detect_install_method(exe.as_deref());
-    print_local_install_summary(current, exe.as_deref());
-    let validated = match version.as_deref() {
-        Some(tag) => Some(validate_release_tag(tag)?.to_string()),
-        None => None,
-    };
-    let target = validated.as_deref().unwrap_or("latest");
-    if check {
-        println!("Target release: {target}");
-        if version.is_none() {
-            match update_check::fetch_latest_release_tag(5) {
-                Ok(latest) => {
-                    if let Ok(dirs) = Dirs::from_env() {
-                        update_check::record_latest(&dirs, &latest);
-                    }
-                    if update_check::is_newer(&latest, current) {
-                        println!(
-                            "{}",
-                            update_check::format_update_notice(current, &latest, method)
-                        );
-                    } else {
-                        println!("Up to date (v{current}).");
-                    }
-                }
-                Err(err) => {
-                    println!("Could not check latest GitHub release: {err}");
-                }
-            }
-        }
-        println!("Installer: {INSTALLER_URL}");
-        println!(
-            "Update command: `{}`.",
-            update_check::upgrade_command(method)
-        );
-        return Ok(());
-    }
-
-    if version.is_none() && method == update_check::InstallMethod::Homebrew {
-        if let Some(path) = &exe {
-            println!(
-                "Recodeing appears to be installed via Homebrew ({}).",
-                path.display()
-            );
-        } else {
-            println!("Recodeing appears to be installed via Homebrew.");
-        }
-        println!(
-            "Run `brew upgrade recode` to update without shadowing your Homebrew install (or pass `--version <tag>` to install into ~/.local/bin)."
-        );
-        return Ok(());
-    }
-
-    let temp = recode_tools::private_tempdir("recode-update-", None)
-        .context("cannot create temporary directory for update")?;
-    let script = temp.path().join("install.sh");
-    let dl_status = std::process::Command::new("curl")
-        .args(["-fsSL", "--proto", "=https", "--tlsv1.2", "-o"])
-        .arg(&script)
-        .arg(INSTALLER_URL)
-        .status()
-        .context("cannot run `curl` to download the Recodeing installer")?;
-    if !dl_status.success() {
-        bail!("could not download {INSTALLER_URL} (exit status {dl_status})");
-    }
-
-    let mut run_cmd = std::process::Command::new("sh");
-    run_cmd.arg(&script);
-    if let Some(tag) = &validated {
-        run_cmd.env("RECODE_VERSION", tag);
-    }
-    let install_status = run_cmd
-        .status()
-        .context("cannot run the Recodeing installer script")?;
-    if !install_status.success() {
-        bail!("Recodeing installer failed (exit status {install_status})");
-    }
     Ok(())
 }
 

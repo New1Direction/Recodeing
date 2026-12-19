@@ -37,6 +37,219 @@
   let menuPopoverEl = null;
   let activityDotEl = null;
   let watchSource = null;
+  let updateState = null;
+  let updatePillWrapEl = null;
+  let updateMainBtnEl = null;
+  let updateDismissBtnEl = null;
+  let updateBusy = false;
+  let toastEl = null;
+  let toastTimer = null;
+
+  function showUpdateToast(message, isError = false, actionLabel = "", onAction = null) {
+    if (toastTimer) clearTimeout(toastTimer);
+    if (!toastEl) {
+      toastEl = make("div", "rc-update-toast");
+      document.body.appendChild(toastEl);
+    }
+    toastEl.className = isError ? "rc-update-toast rc-update-toast-err" : "rc-update-toast";
+    toastEl.replaceChildren(make("span", null, message));
+    if (actionLabel && typeof onAction === "function") {
+      const act = make("button", "button quiet", actionLabel);
+      act.type = "button";
+      act.addEventListener("click", () => {
+        toastEl.hidden = true;
+        onAction();
+      });
+      toastEl.appendChild(act);
+    }
+    toastEl.hidden = false;
+    toastTimer = setTimeout(() => {
+      if (toastEl) toastEl.hidden = true;
+    }, isError ? 8000 : 4500);
+  }
+
+  function hasActionableUpdate(st) {
+    if (!st) return false;
+    return Boolean((st.update_available || st.mac_app_outdated) && !st.dismissed);
+  }
+
+  function targetUpdateLabel(st) {
+    if (!st) return "latest";
+    return st.latest_version || st.current_version || "latest";
+  }
+
+  function ensureUpdatePill() {
+    const actions = document.querySelector(".topbar .top-actions");
+    if (!actions) return null;
+    if (!updatePillWrapEl) {
+      updatePillWrapEl = make("div", "rc-update-pill-wrap");
+      updatePillWrapEl.id = "rc-update-pill-wrap";
+      updatePillWrapEl.hidden = true;
+
+      updateMainBtnEl = make("button", "rc-update-btn");
+      updateMainBtnEl.type = "button";
+      updateMainBtnEl.id = "rc-update-one-click-btn";
+      updateMainBtnEl.title = "1-Click SHA-256 verified update and automatic restart";
+      updateMainBtnEl.addEventListener("click", () => {
+        applyOneClickUpdate();
+      });
+
+      updateDismissBtnEl = make("button", "rc-update-dismiss", "×");
+      updateDismissBtnEl.type = "button";
+      updateDismissBtnEl.id = "rc-update-dismiss-btn";
+      updateDismissBtnEl.title = "Dismiss update notice for this version";
+      updateDismissBtnEl.setAttribute("aria-label", "Dismiss update notice");
+      updateDismissBtnEl.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        if (updateBusy) return;
+        updatePillWrapEl.hidden = true;
+        try {
+          await api("POST", "/api/update/dismiss");
+          if (updateState) updateState.dismissed = true;
+          syncActivityDot();
+        } catch {}
+      });
+
+      updatePillWrapEl.append(updateMainBtnEl, updateDismissBtnEl);
+      const anchor = document.getElementById("rc-studio-hub-wrap") || actions.firstChild;
+      actions.insertBefore(updatePillWrapEl, anchor);
+    }
+    return updatePillWrapEl;
+  }
+
+  function renderUpdatePill() {
+    const wrap = ensureUpdatePill();
+    if (!wrap || updateBusy) return;
+    if (hasActionableUpdate(updateState)) {
+      const ver = targetUpdateLabel(updateState);
+      updateMainBtnEl.textContent = `⬆ Update to ${ver}`;
+      updateMainBtnEl.disabled = false;
+      updateDismissBtnEl.hidden = false;
+      wrap.hidden = false;
+    } else {
+      wrap.hidden = true;
+    }
+    syncActivityDot();
+  }
+
+  async function waitForRelaunchedServerAndReload() {
+    const tok = token();
+    for (let i = 0; i < 28; i += 1) {
+      await new Promise((r) => setTimeout(r, 350));
+      try {
+        const st = await api("GET", "/api/update/status");
+        if (st && st.current_version) {
+          if (tok) {
+            window.location.replace(`${window.location.pathname}${window.location.search}#${tok}`);
+          }
+          window.location.reload();
+          return;
+        }
+      } catch {}
+    }
+    showUpdateToast("Update installed. Reload this tab to open the new version.", false, "Reload", () => {
+      const tok2 = token();
+      if (tok2) {
+        window.location.replace(`${window.location.pathname}${window.location.search}#${tok2}`);
+      }
+      window.location.reload();
+    });
+  }
+
+  async function applyOneClickUpdate() {
+    if (updateBusy) return;
+    updateBusy = true;
+    const ver = targetUpdateLabel(updateState);
+    const wrap = ensureUpdatePill();
+    if (wrap) {
+      wrap.hidden = false;
+      updateMainBtnEl.disabled = true;
+      updateMainBtnEl.textContent = `⏳ Updating to ${ver}…`;
+      updateDismissBtnEl.hidden = true;
+    }
+    showUpdateToast(`Downloading & verifying Recodeing ${ver}…`);
+    try {
+      const res = await api("POST", "/api/update/apply", {});
+      const installed = res.installed_version || ver;
+      if (wrap) {
+        updateMainBtnEl.textContent = `✓ Updated to ${installed} — Restarting…`;
+      }
+      const isMacShell =
+        document.documentElement.dataset.shell === "mac-app" &&
+        Boolean(globalThis.webkit?.messageHandlers?.recodeWindow);
+      if (isMacShell) {
+        showUpdateToast(`✓ Updated to ${installed} — Relaunching Recodeing…`);
+        setTimeout(() => {
+          globalThis.webkit.messageHandlers.recodeWindow.postMessage({
+            action: "relaunchApp",
+            appPath: res.mac_app_path || "",
+          });
+        }, 450);
+        return;
+      }
+      if (res.can_relaunch_server) {
+        showUpdateToast(`✓ Updated to ${installed} — Restarting Studio server…`);
+        await api("POST", "/api/update/relaunch", {});
+        await waitForRelaunchedServerAndReload();
+        return;
+      }
+      updateBusy = false;
+      if (updateState) {
+        updateState.current_version = installed;
+        updateState.update_available = false;
+        updateState.mac_app_outdated = false;
+      }
+      renderUpdatePill();
+      showUpdateToast(`✓ Installed Recodeing ${installed}. Restart Recodeing to use the new build.`);
+    } catch (err) {
+      updateBusy = false;
+      renderUpdatePill();
+      showUpdateToast(
+        `Update failed: ${err?.message || "check connection"}`,
+        true,
+        "Retry",
+        () => applyOneClickUpdate(),
+      );
+    }
+  }
+
+  async function checkForUpdates(opts = {}) {
+    const refresh = Boolean(opts.refresh);
+    const notifyUpToDate = Boolean(opts.notifyUpToDate);
+    const autoApply = Boolean(opts.autoApply);
+    if (!token()) return null;
+    try {
+      if (notifyUpToDate) showUpdateToast("Checking GitHub Releases for updates…");
+      const path = refresh ? "/api/update/status?refresh=1" : "/api/update/status";
+      const st = await api("GET", path);
+      updateState = st;
+      if (refresh && (st.update_available || st.mac_app_outdated)) {
+        st.dismissed = false;
+      }
+      renderUpdatePill();
+      if (st.update_available || st.mac_app_outdated) {
+        const ver = targetUpdateLabel(st);
+        if (autoApply) {
+          await applyOneClickUpdate();
+        } else if (notifyUpToDate) {
+          showUpdateToast(
+            `Recodeing ${ver} is available (installed: ${st.current_version}).`,
+            false,
+            `Update to ${ver}`,
+            () => applyOneClickUpdate(),
+          );
+        }
+      } else if (notifyUpToDate) {
+        showUpdateToast(`✓ Recodeing ${st.current_version || ""} is up to date.`);
+      }
+      return st;
+    } catch (err) {
+      if (notifyUpToDate) {
+        showUpdateToast(`Could not check for updates: ${err?.message || "offline"}`, true);
+      }
+      return null;
+    }
+  }
 
   function syncActivityDot() {
     if (!activityDotEl) return;
@@ -46,7 +259,8 @@
     const hasOrb = orbBadge && !orbBadge.hidden && Number(orbBadge.textContent || 0) > 0;
     const hasMp = mpBadge && !mpBadge.hidden;
     const hasPhone = phoneBadge && !phoneBadge.hidden;
-    activityDotEl.hidden = !(hasOrb || hasMp || hasPhone);
+    const hasUpd = hasActionableUpdate(updateState);
+    activityDotEl.hidden = !(hasOrb || hasMp || hasPhone || hasUpd);
   }
 
   function consolidateSecondaryTriggers() {
@@ -169,7 +383,34 @@
       ),
     );
 
-    menuPopoverEl.append(secCreate, secPro);
+    const secSys = make("div", "rc-studio-section");
+    const curVer = updateState?.current_version || "";
+    if (updateState && (updateState.update_available || updateState.mac_app_outdated)) {
+      const nextVer = targetUpdateLabel(updateState);
+      secSys.append(
+        make("div", "rc-studio-heading", "System & Updates"),
+        buildMenuItem(
+          "⬆️",
+          `1-Click Update to ${nextVer}`,
+          `Installed ${curVer || "older build"} — SHA-256 verify, install & auto-restart`,
+          "NEW",
+          () => applyOneClickUpdate(),
+        ),
+      );
+    } else {
+      secSys.append(
+        make("div", "rc-studio-heading", "System & Updates"),
+        buildMenuItem(
+          "🔄",
+          "Check for Updates",
+          "Verify latest GitHub Release and update CLI + Mac App in 1 click",
+          curVer,
+          () => checkForUpdates({ refresh: true, notifyUpToDate: true }),
+        ),
+      );
+    }
+
+    menuPopoverEl.append(secCreate, secPro, secSys);
   }
 
   function mountStudioHub() {
@@ -252,9 +493,13 @@
   function boot() {
     // Run right after sibling scripts mount their triggers so we consolidate cleanly
     setTimeout(mountStudioHub, 0);
+    setTimeout(() => checkForUpdates({ refresh: false }), 1400);
+    setInterval(() => checkForUpdates({ refresh: false }), 30 * 60 * 1000);
     startWorkspaceWatch();
     globalThis.RecodeStudioHub = {
       openInEditor,
+      checkForUpdates,
+      applyOneClickUpdate,
       openPopover: () => {
         mountStudioHub();
         populateStudioPopover();

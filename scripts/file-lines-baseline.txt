@@ -87,7 +87,7 @@
 1651 crates/recode-wasm/src/lib.rs
 932 crates/recode/src/evaluation.rs
 1879 crates/recode/src/line.rs
-5120 crates/recode/src/main.rs
+5008 crates/recode/src/main.rs
 859 crates/recode/src/mcp.rs
 1099 crates/recode/tests/capabilities.rs
 4678 crates/recode/tests/cli.rs
@@ -122,7 +122,7 @@
 7234 orbd/tests/agent.rs
 2951 orbd/tests/platform.rs
 1684 orbd/tests/runners.rs
-851 packaging/macos/RecodeingApp.swift
+825 packaging/macos/RecodeingApp.swift
 892 tests/e2e/harness.test.mjs
 1153 tests/e2e/lib/mock_providers.mjs
 912 tests/e2e/tier1_f14_f15.test.mjs

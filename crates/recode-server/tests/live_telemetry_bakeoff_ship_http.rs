@@ -518,5 +518,66 @@ async fn live_stream_runtime_telemetry_bakeoff_and_ship_work_end_to_end() {
             .contains("5-Chapter Architectural File Tour")
     );
 
+    // 7. 1-Click Self-Update status, dismiss, and tag validation endpoints
+    let cache_dir = temp.path().join("recode-home/cache");
+    std::fs::create_dir_all(&cache_dir).unwrap();
+    std::fs::write(
+        cache_dir.join("update-check.json"),
+        serde_json::to_vec(&json!({
+            "checked_at_ms": u64::MAX / 2,
+            "latest_version": "v99.0.0"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let upd_status: Value = client
+        .get(format!("{origin}/api/update/status"))
+        .header("Authorization", &auth_hdr)
+        .send()
+        .await
+        .expect("update status")
+        .json()
+        .await
+        .expect("update status json");
+    assert_eq!(upd_status["can_one_click_update"], true);
+    if upd_status["latest_version"] == "v99.0.0" {
+        assert_eq!(upd_status["update_available"], true);
+        assert_eq!(upd_status["dismissed"], false);
+
+        let dismiss_res: Value = client
+            .post(format!("{origin}/api/update/dismiss"))
+            .header("Authorization", &auth_hdr)
+            .header("Origin", &origin)
+            .send()
+            .await
+            .expect("update dismiss")
+            .json()
+            .await
+            .expect("update dismiss json");
+        assert_eq!(dismiss_res["ok"], true);
+
+        let after_dismiss: Value = client
+            .get(format!("{origin}/api/update/status"))
+            .header("Authorization", &auth_hdr)
+            .send()
+            .await
+            .expect("update status after dismiss")
+            .json()
+            .await
+            .expect("update status after dismiss json");
+        assert_eq!(after_dismiss["dismissed"], true);
+    }
+
+    let bad_tag_res = client
+        .post(format!("{origin}/api/update/apply"))
+        .header("Authorization", &auth_hdr)
+        .header("Origin", &origin)
+        .json(&json!({ "version": "../invalid" }))
+        .send()
+        .await
+        .expect("bad tag apply");
+    assert_eq!(bad_tag_res.status(), reqwest::StatusCode::BAD_REQUEST);
+
     server_task.abort();
 }

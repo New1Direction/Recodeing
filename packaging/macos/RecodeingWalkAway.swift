@@ -65,3 +65,89 @@ enum RecodeingWalkAwayBridge {
         }
     }
 }
+
+extension AppDelegate {
+    /// `recode press stop`. Pressings keeps serving pages after Recodeing quits, so this is how
+    /// to stop it from the app. Opening Recodeing again starts it again.
+    @objc func stopServingPressings(_ sender: Any?) {
+        guard let binary = bundledRecode() else {
+            tell("Pressings did not stop", "The recode program is missing from this app.")
+            return
+        }
+        let process = Process()
+        process.executableURL = binary
+        process.arguments = ["press", "stop"]
+        process.environment = recodeEnvironment(Launch.read())
+        process.standardInput = FileHandle.nullDevice
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = output
+        process.terminationHandler = { [weak self] finished in
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            let text = String(decoding: data, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let stopped = finished.terminationStatus == 0
+            DispatchQueue.main.async {
+                self?.tell(stopped ? "Pressings" : "Pressings did not stop", text)
+            }
+        }
+        do {
+            try process.run()
+        } catch {
+            tell("Pressings did not stop", error.localizedDescription)
+        }
+    }
+
+    /// Triggers the live 1-Click Self-Update check inside the Studio UI.
+    @objc func checkForUpdatesFromMenu(_ sender: Any?) {
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        webView?.evaluateJavaScript(
+            "window.RecodeStudioHub && window.RecodeStudioHub.checkForUpdates({ refresh: true, notifyUpToDate: true });",
+            completionHandler: nil)
+    }
+
+    /// Stops the child server and relaunches the newly updated `Recodeing.app` bundle in 1 click.
+    func relaunchUpdatedApp(requestedPath: String?) {
+        let fm = FileManager.default
+        let userApps = recodeHomeDirectory().appendingPathComponent("Applications").standardizedFileURL.path
+        let allowedParents: Set<String> = [userApps, "/Applications"]
+
+        var targetBundle: URL?
+        if let raw = requestedPath?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            let candidate = URL(fileURLWithPath: raw).standardizedFileURL
+            let parent = candidate.deletingLastPathComponent().path
+            let exePath = candidate.appendingPathComponent("Contents/MacOS/Recodeing").path
+            if candidate.lastPathComponent == "Recodeing.app"
+                && allowedParents.contains(parent)
+                && fm.isExecutableFile(atPath: exePath)
+            {
+                targetBundle = candidate
+            }
+        }
+        if targetBundle == nil {
+            let current = Bundle.main.bundleURL.standardizedFileURL
+            if current.pathExtension == "app"
+                && fm.isExecutableFile(atPath: current.appendingPathComponent("Contents/MacOS/Recodeing").path)
+            {
+                targetBundle = current
+            }
+        }
+
+        guard let appURL = targetBundle else {
+            tell("Update Installed", "Quit and reopen Recodeing to finish switching to the updated build.")
+            return
+        }
+
+        stopServer()
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/bin/sh")
+        helper.arguments = ["-c", "sleep 0.4; /usr/bin/open -n \"$1\"", "recode-relaunch", appURL.path]
+        helper.standardInput = FileHandle.nullDevice
+        helper.standardOutput = FileHandle.nullDevice
+        helper.standardError = FileHandle.nullDevice
+        try? helper.run()
+        NSApp.terminate(nil)
+    }
+}

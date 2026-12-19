@@ -476,4 +476,7 @@ test("StudioViewProvider enforces strict CSP and command allowlist", async () =>
   assert.equal(terminals.length, 0, "disallowed command ignored");
   await handler({ command: "recode.generateProof" });
   assert.equal(terminals.length, 1, "allowlisted command executed");
+  await handler({ command: "recode.updateCli" });
+  assert.equal(terminals.length, 2, "1-click update command executed");
+  assert.deepEqual(terminals[1].shellArgs, ["update"]);
 });

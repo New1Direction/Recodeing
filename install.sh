@@ -11,13 +11,14 @@
 # Settings, all optional:
 #   RECODE_VERSION=v1.10.0      a release tag. Default: the latest release
 #   RECODE_INSTALL_DIR=~/bin   where to put `recode`. Default: ~/.local/bin
+#   RECODE_APP_DIR=~/Apps      on a Mac, folder for Recodeing.app. Default: ~/Applications
 #   RECODE_NO_MODIFY_PATH=1    leave shell startup files alone
 #   RECODE_NO_APP=1            on a Mac, install only the command
 set -eu
 
 REPO="New1Direction/Recodeing"
 INSTALL_DIR="${RECODE_INSTALL_DIR:-$HOME/.local/bin}"
-APP_DIR="$HOME/Applications"
+APP_DIR="${RECODE_APP_DIR:-$HOME/Applications}"
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'recode install: %s\n' "$*" >&2; exit 1; }
@@ -176,6 +177,13 @@ check_install_dir() {
   esac
   case "$INSTALL_DIR" in
     *:*) fail "RECODE_INSTALL_DIR can't contain ':', which separates PATH entries. Nothing was installed." ;;
+  esac
+  case "$APP_DIR" in
+    ?*/) APP_DIR=${APP_DIR%/} ;;
+  esac
+  case "$APP_DIR" in
+    /*) ;;
+    *) fail "RECODE_APP_DIR must be an absolute path, not '$APP_DIR'. Nothing was installed." ;;
   esac
 }
 
