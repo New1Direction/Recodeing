@@ -4,7 +4,9 @@ Recodeing pairs its local CLI and OS sandbox with a calm visual **Studio** insid
 
 ![Recodeing v1.9 App Studio, Cloud Orb Fleet, Multiplayer Rooms, and 2-Second QR Phone Pairing architecture.](assets/studio-and-cloud.svg)
 
-![Four live v1.9 Studio surfaces: Home with the Studio menu open, Live Split App Studio with Built-In RecodeDB, Cloud Orb Fleet, and 2-Second QR Phone Pairing.](assets/studio-showcase.jpg)
+![Recodeing v1.9 App Studio running a multi-file coding turn alongside Live Split App Preview and RecodeDB.](assets/hero-studio-v19.png)
+
+![Cloud Orb Fleet dirty-tree teleportation beside 2-Second QR Phone Pairing.](assets/cloud-orbs-and-phone.png)
 
 ---
 

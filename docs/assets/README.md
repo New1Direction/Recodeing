@@ -5,7 +5,9 @@
 | `terminal-ui.png` | Screenshot of the terminal UI (`recode`) in the Studio Black theme, recorded with VHS from the real binary (main after `v1.5.0`). The model is scripted (`--mock`) on a small Rust project; the file read, the patch and `cargo test` inside the booth ran for real. |
 | `orb-swarm-hero.png` | AI-generated conceptual artwork of a team around a shared workspace. |
 | `orb-workspace.png` | AI-generated conceptual artwork for the plain-English explainer. |
-| `live-dashboard.png` | Screenshot of the `v1.9` workspace dashboard with `Space Grotesk` typography, Studio top bar, and a completed multi-file turn. |
+| `hero-studio-v19.png` | Framed 2x Retina (`2000×1280`) hero screenshot of `v1.9` running a multi-file coding turn beside **Live Split App Preview** + `RecodeDB`. |
+| `cloud-orbs-and-phone.png` | Framed 2x Retina (`2000×1140`) side-by-side showcase of **Cloud Orb Fleet** and **2-Second QR Phone Pairing** (local ISO 18004 SVG QR). |
+| `live-dashboard.png` | Framed 2x Retina screenshot of the `v1.9` workspace dashboard with `Space Grotesk` typography, Studio top bar, and a completed multi-file turn. |
 | `studio-showcase.jpg` | Four `v1.9` Studio screenshots: Home with the `✦ Studio` menu open, standalone Browser Studio running Live Split App Preview + `RecodeDB`, Cloud Orb Fleet, and 2-Second QR Phone Pairing. |
 | `swarms-graph.png` | Screenshot of the `v1.9` Interactive Swarms Flow & Mentions Graph over the offline demo swarm (`recode dashboard --demo`), showing member lanes and the timeline scrubber. |
 | `sota-composer.png` | Screenshot of the `v1.9` composer Orchestrator popover over the offline demo (`recode dashboard --demo`), showing Agent modes and 1-click `Opus 5.5 + Gemini 4 Neon` presets. |
