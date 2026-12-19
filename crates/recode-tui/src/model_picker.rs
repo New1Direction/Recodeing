@@ -158,9 +158,7 @@ impl AppState {
     }
 
     pub(crate) fn local_picker_title(&self) -> Option<&'static str> {
-        if self.modal.is_none() {
-            return None;
-        }
+        self.modal.as_ref()?;
         match self.local_picker {
             Some(LocalPicker::Model) => Some(" Switch model "),
             Some(LocalPicker::Effort) => Some(" Reasoning effort "),
