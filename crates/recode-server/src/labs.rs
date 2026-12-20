@@ -79,7 +79,7 @@ pub(crate) const FEATURES: [Feature; 5] = [
         name: "Preview links",
         limit: "A preview link's page is served on the dashboard's own origin, and its session \
                 value is sent to every server on 127.0.0.1.",
-        roots: &["/portal", "/box"],
+        roots: &["/portal", "/box", "/api/bots/cloud/ports"],
         bot_segments: &["portals", "portal-feedback"],
     },
 ];
@@ -247,6 +247,7 @@ mod tests {
             ("/api/bots/bot_1/portals", "portals"),
             ("/api/bots/bot_1/portals/p-1/stop", "portals"),
             ("/api/bots/bot_1/portal-feedback", "portals"),
+            ("/api/bots/cloud/ports", "portals"),
         ] {
             assert_eq!(key_for(path), Some(key), "{path}");
         }

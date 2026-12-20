@@ -9,7 +9,7 @@ use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Path as AxumPath, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use recode_ext::settings;
@@ -499,7 +499,8 @@ pub(crate) const TAP_TO_COMMENT_BRIDGE: &str = r##"<script>
 </script>"##;
 
 fn serve_preview_file(state: &Shared, headers: &HeaderMap, raw_rel: &str) -> Response {
-    if let Some(refused) = crate::preview_origin::refuse(headers, state) {
+    // This route answers GET only.
+    if let Some(refused) = crate::preview_origin::refuse(&Method::GET, headers, state) {
         return refused;
     }
     let rel = Path::new(raw_rel.trim_start_matches('/'));
@@ -569,7 +570,7 @@ fn serve_preview_file(state: &Shared, headers: &HeaderMap, raw_rel: &str) -> Res
         [
             (header::CONTENT_TYPE, HeaderValue::from_static(mime)),
             (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
-            crate::preview_origin::only_the_dashboard_frames(state),
+            crate::preview_origin::who_may_frame_a_preview(state),
         ],
         final_body,
     )

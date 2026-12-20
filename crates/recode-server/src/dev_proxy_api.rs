@@ -387,7 +387,7 @@ async fn forward_dev_proxy(
     headers: &HeaderMap,
     body: Bytes,
 ) -> Response {
-    if let Some(refused) = crate::preview_origin::refuse(headers, state) {
+    if let Some(refused) = crate::preview_origin::refuse(&method, headers, state) {
         return refused;
     }
     if port < 1024 || Some(port) == dashboard_self_port(state) {
@@ -483,7 +483,7 @@ async fn forward_dev_proxy(
         out_bytes,
     )
         .into_response();
-    let (name, value) = crate::preview_origin::only_the_dashboard_frames(state);
+    let (name, value) = crate::preview_origin::who_may_frame_a_preview(state);
     response.headers_mut().insert(name, value);
     response
 }

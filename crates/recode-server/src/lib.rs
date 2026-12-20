@@ -857,14 +857,14 @@ pub(crate) fn host_matches(headers: &HeaderMap, state: &Shared) -> bool {
     headers
         .get(header::HOST)
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|h| state.cloud_access.host_allowed(&state.host, h))
+        .is_some_and(|h| preview_origin::is_dashboard_host(state, h))
 }
 
 pub(crate) fn origin_matches(headers: &HeaderMap, state: &Shared) -> bool {
     headers
         .get(header::ORIGIN)
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|o| state.cloud_access.origin_allowed(&state.origin, o))
+        .is_some_and(|o| preview_origin::is_dashboard_origin(state, o))
 }
 
 pub(crate) use cloud_auth::secret_eq;

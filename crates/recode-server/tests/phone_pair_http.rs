@@ -122,6 +122,27 @@ async fn qr_phone_pairing_single_use_ticket_remote_proxy_and_revocation_work_end
     let svg_text = qr_res.text().await.expect("svg text");
     assert!(svg_text.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""));
 
+    // The token in the address opens the QR on the dashboard's own host name only. Under
+    // another name for the same listener, such as the preview origin's, it is refused.
+    let port = origin.rsplit(':').next().expect("port");
+    let token = auth_hdr.trim_start_matches("Bearer ");
+    let qr_with_token_on = |host: String| {
+        no_redirect_client
+            .get(format!(
+                "{origin}/api/phone-pair/qr.svg?url={encoded_url}&token={token}"
+            ))
+            .header("Host", host)
+            .send()
+    };
+    let on_the_dashboard_host = qr_with_token_on(format!("127.0.0.1:{port}"))
+        .await
+        .expect("qr on dashboard host");
+    let on_the_preview_host = qr_with_token_on(format!("localhost:{port}"))
+        .await
+        .expect("qr on preview host");
+    assert_eq!(on_the_dashboard_host.status(), reqwest::StatusCode::OK);
+    assert_eq!(on_the_preview_host.status(), reqwest::StatusCode::FORBIDDEN);
+
     // 3. Unpaired requests on the Phone Bridge are strictly 403 Forbidden
     for path in ["/mobile", "/remote-api/pulse", "/app-preview/"] {
         let r = no_redirect_client

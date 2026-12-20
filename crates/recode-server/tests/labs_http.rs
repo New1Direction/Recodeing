@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// One request for each labs feature, and for each kind of path it answers on.
-const LABS_REQUESTS: [(&str, &str); 10] = [
+const LABS_REQUESTS: [(&str, &str); 11] = [
     ("GET", "/api/orbs/status"),
     ("POST", "/api/orbs/webhook/some-token"),
     ("GET", "/api/walkaway/runs"),
@@ -20,6 +20,7 @@ const LABS_REQUESTS: [(&str, &str); 10] = [
     ("GET", "/box/demo/"),
     ("POST", "/api/bots/bot_1/portals"),
     ("POST", "/api/bots/bot_1/portal-feedback"),
+    ("GET", "/api/bots/cloud/ports"),
 ];
 
 /// Routes that are not labs features and sit next to ones that are.

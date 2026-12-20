@@ -59,6 +59,18 @@ impl Running {
 }
 
 async fn start() -> Running {
+    start_on(0, Vec::new()).await
+}
+
+/// A port nothing listens on. Another program could take it before it is used; the tests that
+/// need a known port accept that.
+fn free_port() -> u16 {
+    let unused = std::net::TcpListener::bind("127.0.0.1:0").expect("port");
+    unused.local_addr().expect("address").port()
+}
+
+/// Starts a dashboard on `port` (0 picks one) that also answers to `allowed_origins`.
+async fn start_on(port: u16, allowed_origins: Vec<String>) -> Running {
     let temp = tempfile::tempdir().expect("tempdir");
     let project: PathBuf = temp.path().join("demo-app");
     fs::create_dir_all(&project).expect("project");
@@ -80,7 +92,7 @@ async fn start() -> Running {
             },
             db_path: None,
             available_models: Vec::new(),
-            port: 0,
+            port,
             exit_after_session: false,
             initial_theme: None,
             initial_font: None,
@@ -91,6 +103,7 @@ async fn start() -> Running {
         },
         CloudBindOptions {
             recode_home: Some(temp.path().join("recode-home")),
+            allowed_origins,
             ..CloudBindOptions::default()
         },
     )
@@ -99,7 +112,7 @@ async fn start() -> Running {
 
     let url = dashboard.url();
     let (origin, token) = url.split_once("/#").expect("origin and token");
-    let (origin, token) = (origin.to_owned(), token.to_owned());
+    let token = token.to_owned();
     let port = origin.rsplit(':').next().expect("port").to_owned();
     tokio::spawn(async move {
         let _ = dashboard.serve().await;
@@ -109,7 +122,7 @@ async fn start() -> Running {
         dashboard_host: format!("127.0.0.1:{port}"),
         preview_origin: format!("http://localhost:{port}"),
         preview_host: format!("localhost:{port}"),
-        dashboard: origin,
+        dashboard: format!("http://127.0.0.1:{port}"),
         token,
         client: Client::new(),
         _temp: temp,
@@ -178,7 +191,7 @@ async fn preview_cannot_reach_the_api() {
 }
 
 #[tokio::test]
-async fn only_the_dashboard_may_frame_a_preview() {
+async fn only_the_dashboard_and_the_preview_itself_may_frame_a_preview() {
     let app = start().await;
 
     let page = app
@@ -195,7 +208,12 @@ async fn only_the_dashboard_may_frame_a_preview() {
     let page_policy = page.headers()["content-security-policy"]
         .to_str()
         .expect("policy");
-    assert_eq!(page_policy, format!("frame-ancestors {}", app.dashboard));
+    // `'self'` is the preview origin: a previewed page may frame its own pages, as Storybook
+    // does. Every other embedder but the dashboard is refused.
+    assert_eq!(
+        page_policy,
+        format!("frame-ancestors 'self' {}", app.dashboard)
+    );
     let dashboard_policy = dashboard.headers()["content-security-policy"]
         .to_str()
         .expect("policy");
@@ -234,12 +252,57 @@ async fn another_site_cannot_load_preview_files() {
 }
 
 #[tokio::test]
+async fn a_form_on_another_site_cannot_post_into_a_preview() {
+    let app = start().await;
+    // Nothing listens here, so a request that gets past the gate fails as a bad gateway.
+    let path = format!("/dev-proxy/{}/orders", free_port());
+    let post_from = |site: &str| {
+        app.on_preview(app.post(&path))
+            .header("Sec-Fetch-Site", site)
+            .header("Sec-Fetch-Dest", "iframe")
+            .header("Sec-Fetch-Mode", "navigate")
+    };
+
+    // A page on any site can aim a form at a frame. Only a frame's first load, a GET, may
+    // come from another site; the dashboard never posts into a preview.
+    let from_another_site = status(post_from("cross-site")).await;
+    let from_the_preview_itself = status(post_from("same-origin")).await;
+
+    assert_eq!(from_another_site, StatusCode::FORBIDDEN);
+    assert_ne!(from_the_preview_itself, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn the_preview_origin_cannot_be_made_a_dashboard_origin() {
+    // Someone lists the preview origin among the origins the dashboard answers to. If that
+    // held, the dashboard and a previewed app would share one origin again.
+    let port = free_port();
+    let app = start_on(port, vec![format!("http://localhost:{port}")]).await;
+
+    let api_on_the_preview_host = status(
+        app.on_preview(app.run_echo())
+            .header("Origin", &app.preview_origin)
+            .bearer_auth(&app.token),
+    )
+    .await;
+    let api_from_the_preview_origin = status(
+        app.on_dashboard(app.run_echo())
+            .header("Origin", &app.preview_origin)
+            .bearer_auth(&app.token),
+    )
+    .await;
+    let preview_still_loads = status(app.on_preview(app.get("/app-preview/"))).await;
+
+    assert_eq!(api_on_the_preview_host, StatusCode::FORBIDDEN);
+    assert_eq!(api_from_the_preview_origin, StatusCode::FORBIDDEN);
+    assert_eq!(preview_still_loads, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn the_dev_server_proxy_answers_only_on_the_preview_origin() {
     let app = start().await;
     // Nothing listens here, so a request that gets past the gate fails as a bad gateway.
-    let unused = std::net::TcpListener::bind("127.0.0.1:0").expect("port");
-    let port = unused.local_addr().expect("address").port();
-    drop(unused);
+    let port = free_port();
     let path = format!("/dev-proxy/{port}/");
 
     let on_dashboard_origin = status(app.on_dashboard(app.get(&path))).await;

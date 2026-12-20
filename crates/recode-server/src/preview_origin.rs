@@ -19,7 +19,7 @@
 //!   that needs no token.
 
 use crate::{Shared, status_response};
-use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::response::Response;
 
 /// The host name previews are served under. The dashboard's is `127.0.0.1`.
@@ -66,9 +66,23 @@ pub(crate) fn from_preview_origin(headers: &HeaderMap, state: &Shared) -> bool {
     header_is(headers, header::ORIGIN, &origin(state))
 }
 
-/// Whether a browser would send this request from the preview's own pages, or as the
-/// navigation of a frame. A request with no `Sec-Fetch-Site` is not from a current browser.
-fn sent_by_the_preview_or_a_frame(headers: &HeaderMap) -> bool {
+/// Whether `candidate` is a host name the dashboard answers on. The preview's host name never
+/// is, even when someone lists it among the allowed origins: the dashboard and a previewed app
+/// must stay on different origins.
+pub(crate) fn is_dashboard_host(state: &Shared, candidate: &str) -> bool {
+    !candidate.eq_ignore_ascii_case(&host(state))
+        && state.cloud_access.host_allowed(&state.host, candidate)
+}
+
+/// Whether `candidate` is an origin the dashboard's own pages have. The preview origin never is.
+pub(crate) fn is_dashboard_origin(state: &Shared, candidate: &str) -> bool {
+    !candidate.eq_ignore_ascii_case(&origin(state))
+        && state.cloud_access.origin_allowed(&state.origin, candidate)
+}
+
+/// Whether a browser would send this request from the preview's own pages, or as the first
+/// load of a frame. A request with no `Sec-Fetch-Site` is not from a current browser.
+fn sent_by_the_preview_or_a_frame(method: &Method, headers: &HeaderMap) -> bool {
     let Some(site) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) else {
         return true;
     };
@@ -76,22 +90,26 @@ fn sent_by_the_preview_or_a_frame(headers: &HeaderMap) -> bool {
         return true;
     }
     // Another site, or another port on localhost. The dashboard is such a site, and it loads
-    // previews in a frame. `frame-ancestors` on the page then admits no other embedder.
-    header_is(headers, HeaderName::from_static("sec-fetch-dest"), "iframe")
+    // previews in a frame: a GET. A form on any site can aim at a frame too, so nothing but a
+    // read comes in this way. `frame-ancestors` on the page then admits no embedder but the
+    // dashboard and the preview itself.
+    (method == Method::GET || method == Method::HEAD)
+        && header_is(headers, HeaderName::from_static("sec-fetch-dest"), "iframe")
 }
 
 /// Refuses a request for preview content unless it is addressed to the preview origin and a
-/// browser would have sent it from there or as a frame's navigation. `None` lets it through.
-pub(crate) fn refuse(headers: &HeaderMap, state: &Shared) -> Option<Response> {
-    if is_preview_host(headers, state) && sent_by_the_preview_or_a_frame(headers) {
+/// browser would have sent it from there or as a frame's first load. `None` lets it through.
+pub(crate) fn refuse(method: &Method, headers: &HeaderMap, state: &Shared) -> Option<Response> {
+    if is_preview_host(headers, state) && sent_by_the_preview_or_a_frame(method, headers) {
         return None;
     }
     Some(status_response(state, StatusCode::FORBIDDEN))
 }
 
-/// The header for preview content: only the dashboard may put it in a frame.
-pub(crate) fn only_the_dashboard_frames(state: &Shared) -> (HeaderName, HeaderValue) {
-    let policy = format!("frame-ancestors {}", state.origin);
+/// The header for preview content: only the dashboard and the preview's own pages (`'self'`)
+/// may put it in a frame. A previewed app may frame its own pages, as Storybook does.
+pub(crate) fn who_may_frame_a_preview(state: &Shared) -> (HeaderName, HeaderValue) {
+    let policy = format!("frame-ancestors 'self' {}", state.origin);
     let value = HeaderValue::from_str(&policy)
         .unwrap_or_else(|_| HeaderValue::from_static("frame-ancestors 'none'"));
     (header::CONTENT_SECURITY_POLICY, value)
@@ -144,7 +162,11 @@ mod tests {
     fn a_request_to_the_dashboard_host_is_refused() {
         let state = test_state("demo", None);
 
-        let refused = refuse(&headers(&[("host", "127.0.0.1:1234")]), &state);
+        let refused = refuse(
+            &Method::GET,
+            &headers(&[("host", "127.0.0.1:1234")]),
+            &state,
+        );
 
         assert_eq!(refused.map(|r| r.status()), Some(StatusCode::FORBIDDEN));
     }
@@ -165,7 +187,10 @@ mod tests {
         ]);
 
         for request in [plain, own_page, typed_address, framed] {
-            assert!(refuse(&request, &state).is_none(), "{request:?}");
+            assert!(
+                refuse(&Method::GET, &request, &state).is_none(),
+                "{request:?}"
+            );
         }
     }
 
@@ -184,7 +209,32 @@ mod tests {
                 ("sec-fetch-dest", dest),
             ]);
 
-            assert!(refuse(&request, &state).is_some(), "{site} {dest}");
+            assert!(
+                refuse(&Method::GET, &request, &state).is_some(),
+                "{site} {dest}"
+            );
+        }
+    }
+
+    #[test]
+    fn another_site_may_load_a_frame_and_may_not_post_into_one() {
+        let state = test_state("demo", None);
+        let framed = headers(&[
+            ("host", "localhost:1234"),
+            ("sec-fetch-site", "cross-site"),
+            ("sec-fetch-dest", "iframe"),
+        ]);
+        let own_form = headers(&[
+            ("host", "localhost:1234"),
+            ("sec-fetch-site", "same-origin"),
+            ("sec-fetch-dest", "iframe"),
+        ]);
+
+        assert!(refuse(&Method::GET, &framed, &state).is_none());
+        assert!(refuse(&Method::HEAD, &framed, &state).is_none());
+        for method in [Method::POST, Method::PUT, Method::DELETE, Method::PATCH] {
+            assert!(refuse(&method, &framed, &state).is_some(), "{method}");
+            assert!(refuse(&method, &own_form, &state).is_none(), "{method}");
         }
     }
 

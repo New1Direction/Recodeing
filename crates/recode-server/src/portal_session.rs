@@ -12,9 +12,11 @@ const SESSION_COOKIE: &str = "recode_cloud_session";
 ///
 /// A browser sends a cookie to every server on the same host name, whatever the port. So the
 /// cookie must not be the token: a dev server on another port would receive it and could then
-/// call the whole API. This value opens `/portal` and `/box` and nothing else.
+/// call the whole API. This value opens `/portal` and `/box`, and lets a page there send its
+/// tap-to-comment feedback to the bot (`POST /api/bots/{id}/portal-feedback`). Nothing else.
 ///
-/// Limits: a server on another port still receives this value and can open the portals with it.
+/// Limits: a server on another port still receives this value. With it that server can open
+/// the portals and send feedback, which reaches the bot as a message.
 /// It lasts as long as the token does. The link that mints the cookie still carries the token
 /// in its query string.
 fn portal_session_value(token: &str) -> String {
