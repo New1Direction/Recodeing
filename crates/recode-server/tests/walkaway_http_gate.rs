@@ -1,6 +1,7 @@
 //! Real loopback HTTP end-to-end verification of `Dashboard` Walk Away routes, auth enforcement,
 //! UI asset serving, fuse halt + resume, and retina PNG Proof Card export.
 
+use recode_server::cloud_auth::CloudBindOptions;
 use recode_server::{Dashboard, DashboardConfig, SessionIntro};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -32,7 +33,7 @@ fn init_test_git_repo() -> tempfile::TempDir {
 #[tokio::test]
 async fn gate_http_dashboard_end_to_end_api_and_png_export() {
     let repo = init_test_git_repo();
-    let dashboard = Dashboard::bind(DashboardConfig {
+    let config = DashboardConfig {
         executable: std::path::PathBuf::from("/usr/bin/true"),
         project: repo.path().to_path_buf(),
         child_args: Vec::new(),
@@ -54,9 +55,15 @@ async fn gate_http_dashboard_end_to_end_api_and_png_export() {
         initial_subagent_model: None,
         ui_dir: None,
         pressings_origin: None,
-    })
-    .await
-    .expect("bind dashboard");
+    };
+    // Walk Away is a labs feature, so this run turns labs on.
+    let labs_on = CloudBindOptions {
+        labs: Some(true),
+        ..CloudBindOptions::from_env()
+    };
+    let dashboard = Dashboard::bind_with_cloud(config, labs_on)
+        .await
+        .expect("bind dashboard");
 
     let url = dashboard.url();
     let (origin, token) = url.split_once("/#").expect("origin and token");

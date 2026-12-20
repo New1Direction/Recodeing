@@ -69,6 +69,7 @@ async fn portals_tap_to_comment_puck_home_and_boxes_work_end_to_end() {
         token_file: Some(tmp.path().join("cloud.token")),
         // Bots, settings and recent projects stay in the temporary folder.
         recode_home: Some(tmp.path().join("recode-home")),
+        labs: Some(true),
         ..CloudBindOptions::default()
     };
 

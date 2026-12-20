@@ -23,6 +23,9 @@ pub struct CloudBindOptions {
     /// Keep settings, Bots and Walk Away data under this folder, as `RECODE_HOME` does, instead
     /// of the person's own folders. `None` reads the environment.
     pub recode_home: Option<PathBuf>,
+    /// Turn the labs features on or off for this run, whatever choice is saved (`RECODE_LABS`).
+    /// `None` uses the saved choice, which starts as off. See `labs.rs`.
+    pub labs: Option<bool>,
 }
 
 impl CloudBindOptions {
@@ -51,18 +54,50 @@ impl CloudBindOptions {
             token_file,
             force_bots: false,
             recode_home: None,
+            labs: labs_choice(std::env::var("RECODE_LABS").ok().as_deref()),
         }
     }
 }
 
-/// Validated Host and Origin allowlist held in `Shared`.
+/// What `RECODE_LABS` asks for: `1`, `true` or `on` turns labs on for this run, `0`, `false` or
+/// `off` turns it off, and anything else leaves the saved choice in charge.
+pub(crate) fn labs_choice(value: Option<&str>) -> Option<bool> {
+    match value?.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "on" => Some(true),
+        "0" | "false" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+/// Compare two secrets without stopping at the first different byte.
+pub(crate) fn secret_eq(candidate: &str, secret: &str) -> bool {
+    let (a, b) = (candidate.as_bytes(), secret.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b).fold(0_u8, |diff, (x, y)| diff | (x ^ y)) == 0
+}
+
+/// Validated Host and Origin allowlist held in `Shared`, and the labs choice for this run.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct CloudAccess {
     pub(crate) allowed_origins: Vec<String>,
     pub(crate) allowed_hosts: Vec<String>,
+    /// `Some` when labs was set on or off for this run; `None` uses the saved choice.
+    pub(crate) labs_for_this_run: Option<bool>,
 }
 
 impl CloudAccess {
+    /// The access the in-crate tests run with: no remote origins, labs on, so the tests of the
+    /// labs features run. Tests of the switch itself set the field.
+    #[cfg(test)]
+    pub(crate) fn for_tests_with_labs_on() -> Self {
+        Self {
+            labs_for_this_run: Some(true),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn from_origins(origins: &[String]) -> Result<Self, String> {
         let mut allowed_origins = Vec::with_capacity(origins.len());
         let mut allowed_hosts = Vec::with_capacity(origins.len());
@@ -78,6 +113,7 @@ impl CloudAccess {
         Ok(Self {
             allowed_origins,
             allowed_hosts,
+            labs_for_this_run: None,
         })
     }
 
@@ -224,7 +260,9 @@ pub(crate) async fn bind_endpoint(
             hex::encode(secret)
         }
     };
-    let access = CloudAccess::from_origins(&opts.allowed_origins).map_err(DashboardError::Bots)?;
+    let mut access =
+        CloudAccess::from_origins(&opts.allowed_origins).map_err(DashboardError::Bots)?;
+    access.labs_for_this_run = opts.labs;
     let host = format!("127.0.0.1:{}", address.port());
     let origin = format!("http://{host}");
     Ok(BoundEndpoint {

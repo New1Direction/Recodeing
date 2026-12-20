@@ -141,24 +141,25 @@ fn preview_or_api_allowed(headers: &HeaderMap, state: &Shared) -> bool {
     if api_authenticated(headers, state, true) {
         return true;
     }
-    if !host_matches(headers, state) || !origin_matches(headers, state) {
-        return false;
-    }
     if let Some(sec_site) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok())
         && !sec_site.eq_ignore_ascii_case("same-origin")
     {
         return false;
     }
+    // Previews live on the preview origin. Portals and boxes are proxied on the dashboard's.
+    let pages: &[&str] = if crate::preview_origin::is_preview_host(headers, state)
+        && crate::preview_origin::from_preview_origin(headers, state)
+    {
+        &["/app-preview", "/dev-proxy/", "/bakeoff/"]
+    } else if host_matches(headers, state) && origin_matches(headers, state) {
+        &["/portal/", "/box/"]
+    } else {
+        return false;
+    };
     headers
         .get(header::REFERER)
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|r| {
-            r.contains("/app-preview")
-                || r.contains("/dev-proxy/")
-                || r.contains("/portal/")
-                || r.contains("/box/")
-                || r.contains("/bakeoff/")
-        })
+        .is_some_and(|referrer| pages.iter().any(|page| referrer.contains(page)))
 }
 
 fn clean_opt(raw: Option<String>, max_chars: usize) -> Option<String> {

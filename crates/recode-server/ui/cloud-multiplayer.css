@@ -489,6 +489,15 @@ body.rc-mode-builder .app-live-url-pill {
   background: #0b0e14;
 }
 
+.app-live-note {
+  margin: 0;
+  padding: 24px;
+  max-width: 60ch;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 .app-live-dock.is-mobile-frame .app-live-stage {
   padding: 16px;
 }

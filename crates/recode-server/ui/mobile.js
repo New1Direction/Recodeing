@@ -267,6 +267,7 @@
       const btn = el("button", "mobile-tab");
       btn.type = "button";
       btn.dataset.mobileTab = spec.id;
+      if (spec.id === "walkaway") btn.dataset.labs = "";
       const iconWrap = el("span", "mobile-tab-icon");
       iconWrap.append(svgIcon(spec.icon));
       const lbl = el("span", null, spec.label);

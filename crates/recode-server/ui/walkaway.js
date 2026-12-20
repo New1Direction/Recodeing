@@ -184,10 +184,12 @@
     }, 350);
   }
 
+  // A labs feature: it starts when the labs switch is on (labs.js).
+  const start = () => (globalThis.RecodeLabs ? globalThis.RecodeLabs.whenOn(init) : init());
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
+    document.addEventListener("DOMContentLoaded", start);
   } else {
-    init();
+    start();
   }
 
   window.RecodeWalkAway = { open: activateWalkAway, ensureLoaded };

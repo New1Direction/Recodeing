@@ -387,10 +387,8 @@ async fn forward_dev_proxy(
     headers: &HeaderMap,
     body: Bytes,
 ) -> Response {
-    if let Some(sec_site) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok())
-        && sec_site.eq_ignore_ascii_case("cross-site")
-    {
-        return status_response(state, StatusCode::FORBIDDEN);
+    if let Some(refused) = crate::preview_origin::refuse(headers, state) {
+        return refused;
     }
     if port < 1024 || Some(port) == dashboard_self_port(state) {
         return json_response(
@@ -476,7 +474,7 @@ async fn forward_dev_proxy(
         bytes
     };
 
-    (
+    let mut response = (
         status,
         [
             (header::CONTENT_TYPE, content_type),
@@ -484,7 +482,10 @@ async fn forward_dev_proxy(
         ],
         out_bytes,
     )
-        .into_response()
+        .into_response();
+    let (name, value) = crate::preview_origin::only_the_dashboard_frames(state);
+    response.headers_mut().insert(name, value);
+    response
 }
 
 #[cfg(test)]

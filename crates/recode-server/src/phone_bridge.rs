@@ -410,15 +410,25 @@ async fn proxy_to_loopback(
     }
     let pq = uri.path_and_query().map(|p| p.as_str()).unwrap_or("/");
     let target = format!("{}{}", st.dashboard.origin, pq);
+    // A previewed app answers on the preview origin; shared rooms answer on the dashboard's.
+    let (as_host, as_origin) = if crate::preview_origin::is_preview_path(uri.path()) {
+        let dashboard = &st.dashboard;
+        (
+            crate::preview_origin::host(dashboard),
+            crate::preview_origin::origin(dashboard),
+        )
+    } else {
+        (st.dashboard.host.clone(), st.dashboard.origin.clone())
+    };
     let mut req = st
         .dashboard
         .http_client
         .request(method, target)
-        .header(header::HOST, &st.dashboard.host)
-        .header(header::ORIGIN, &st.dashboard.origin)
+        .header(header::HOST, &as_host)
+        .header(header::ORIGIN, &as_origin)
         .header(
             header::REFERER,
-            format!("{}/app-preview/index.html", st.dashboard.origin),
+            format!("{as_origin}/app-preview/index.html"),
         );
     if let Some(ct) = headers.get(header::CONTENT_TYPE) {
         req = req.header(header::CONTENT_TYPE, ct);

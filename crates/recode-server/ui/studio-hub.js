@@ -26,6 +26,9 @@
     return data;
   }
 
+  // Marks an element as part of a labs feature: hidden until the labs switch is on (labs.js).
+  const labsOnly = (el) => { el.dataset.labs = ""; return el; };
+
   function make(tag, cls, text) {
     const el = document.createElement(tag);
     if (cls) el.className = cls;
@@ -371,27 +374,27 @@
     const secPro = make("div", "rc-studio-section");
     secPro.append(
       make("div", "rc-studio-heading", "Cloud, Guards & Team"),
-      buildMenuItem(
+      labsOnly(buildMenuItem(
         "cloud",
         "Cloud Orb Fleet",
         "Zero-setup Fly.io / SSH / Hosted / Local Orbs & issue triggers",
         orbCount ? `${orbCount} active` : "",
         () => globalThis.RecodeOrbFleet?.open?.("", "orbs"),
-      ),
-      buildMenuItem(
+      )),
+      labsOnly(buildMenuItem(
         "users",
         "Live Multiplayer Room",
         "Share live thread & collaborative File-Tour review link",
         mpLive,
         () => globalThis.RecodeMultiplayer?.openShareModal?.(),
-      ),
-      buildMenuItem(
+      )),
+      labsOnly(buildMenuItem(
         "phone",
         "2-Second QR Phone Pairing",
         "Scan single-use QR to test live apps & steer from iPhone or Android",
         phoneLive,
         () => globalThis.RecodePhonePair?.openModal?.(),
-      ),
+      )),
       buildMenuItem(
         "pin",
         "Behavioral Pins",

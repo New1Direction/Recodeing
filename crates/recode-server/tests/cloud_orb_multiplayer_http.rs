@@ -107,6 +107,7 @@ async fn librarian_file_tour_cloud_orbs_and_multiplayer_work_end_to_end() {
         },
         CloudBindOptions {
             recode_home: Some(recode_home),
+            labs: Some(true),
             ..CloudBindOptions::default()
         },
     )

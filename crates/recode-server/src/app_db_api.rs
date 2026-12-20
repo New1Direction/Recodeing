@@ -227,6 +227,9 @@ fn app_db_authorized(
     if api_authenticated(headers, state, is_write) {
         return true;
     }
+    if crate::preview_origin::is_preview_host(headers, state) {
+        return preview_may_use_workspace_db(headers, state, slug, is_write);
+    }
     if !host_matches(headers, state) {
         return false;
     }
@@ -243,14 +246,27 @@ fn app_db_authorized(
     {
         return true;
     }
-    if let Some(ck) = cookie_share_key(headers, slug)
-        && published_share_key_matches(state, slug, &ck)
-    {
-        return true;
+    cookie_share_key(headers, slug).is_some_and(|ck| published_share_key_matches(state, slug, &ck))
+}
+
+/// A page on the preview origin may use the database of the project being previewed, and no
+/// other. It holds no token, so it is known by where it is: the preview host, a preview page
+/// as the referrer, and for writes the preview origin.
+fn preview_may_use_workspace_db(
+    headers: &HeaderMap,
+    state: &Shared,
+    slug: &str,
+    is_write: bool,
+) -> bool {
+    if is_write && !crate::preview_origin::from_preview_origin(headers, state) {
+        return false;
     }
-    // Same-origin `/app-preview/` or `/published/` iframe access for active workspace slug
-    let ws_slug = slugify_project(&state.current_project());
-    slug == ws_slug
+    if let Some(sec_site) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok())
+        && !sec_site.eq_ignore_ascii_case("same-origin")
+    {
+        return false;
+    }
+    slug == slugify_project(&state.current_project())
         && headers
             .get(header::REFERER)
             .and_then(|v| v.to_str().ok())

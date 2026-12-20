@@ -53,6 +53,7 @@
       badgeEl = make("button", "button quiet theme-trigger");
       badgeEl.type = "button";
       badgeEl.id = "rc-phone-pair-badge";
+      badgeEl.dataset.labs = "";
       badgeEl.hidden = true;
       badgeEl.title = "Manage paired phones & QR bridge";
       badgeEl.addEventListener("click", () => openModal());
@@ -364,9 +365,11 @@
     setTimeout(pollBackground, 800);
   }
 
+  // A labs feature: it starts when the labs switch is on (labs.js).
+  const start = () => (globalThis.RecodeLabs ? globalThis.RecodeLabs.whenOn(boot) : boot());
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", boot, { once: true });
+    document.addEventListener("DOMContentLoaded", start, { once: true });
   } else {
-    boot();
+    start();
   }
 })();

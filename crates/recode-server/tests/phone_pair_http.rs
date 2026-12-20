@@ -49,6 +49,7 @@ async fn qr_phone_pairing_single_use_ticket_remote_proxy_and_revocation_work_end
         },
         CloudBindOptions {
             recode_home: Some(temp.path().join("recode-home")),
+            labs: Some(true),
             ..CloudBindOptions::default()
         },
     )

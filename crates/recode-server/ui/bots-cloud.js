@@ -83,6 +83,9 @@
     });
   };
 
+  // Marks an element as part of a labs feature: hidden until the labs switch is on (labs.js).
+  const labsOnly = (el) => { el.dataset.labs = ""; return el; };
+
   function makeCard(ctx, title, badgeText, badgeTone) {
     const card = ctx.make("article", "bots-item");
     const top = ctx.make("div", "bots-item-top");
@@ -474,7 +477,7 @@
       root.append(
         renderRebotCard(ctx, payload.home),
         renderNeedsSection(ctx, payload.home),
-        renderPortalsSection(ctx, payload.home, payload.ports),
+        labsOnly(renderPortalsSection(ctx, payload.home, payload.ports)),
         renderBoxesSection(ctx, payload.home),
         renderSatellitesSection(ctx, payload.home, payload.satInfo),
       );

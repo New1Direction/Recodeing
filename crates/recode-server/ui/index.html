@@ -69,6 +69,7 @@
     <script src="/changes-panel.js" defer></script>
     <script src="/run-choices.js" defer></script>
     <script src="/dashboard.js" defer></script>
+    <script src="/labs.js" defer></script>
     <script src="/walkaway.js" defer></script>
     <script src="/cloud-onboard.js" defer></script>
     <script src="/rebot-home.js" defer></script>
@@ -76,6 +77,7 @@
     <script src="/file-tour.js" defer></script>
     <script src="/orb-fleet.js" defer></script>
     <script src="/multiplayer.js" defer></script>
+    <script src="/preview-origin.js" defer></script>
     <script src="/app-creator.js" defer></script>
     <script src="/work-receipt.js" defer></script>
     <script src="/live-steer.js" defer></script>
@@ -206,6 +208,7 @@
               type="button"
               class="rail-item"
               id="nav-walkaway"
+              data-labs
               role="tab"
               aria-selected="false"
               aria-controls="walkaway-view"
@@ -461,7 +464,7 @@
             </button>
             <span class="orch-pill" id="top-orch-pill" hidden>Fast</span>
             <span class="session-state is-idle" id="state">Starting</span>
-            <button type="button" class="wa-topbar-hud" id="wa-topbar-hud" hidden title="Open parallel background worktree runs">Background Runs</button>
+            <button type="button" class="wa-topbar-hud" id="wa-topbar-hud" data-labs hidden title="Open parallel background worktree runs">Background Runs</button>
                 <span
                   class="session-state live-ui-pill"
                   id="live-ui-pill"
@@ -1943,6 +1946,24 @@
                 </div>
                 <span class="session-state">Labs</span>
               </div>
+
+              <section class="orch-config-card labs-switch-card" aria-labelledby="labs-switch-title">
+                <div class="swarm-section-head">
+                  <h3 id="labs-switch-title">Labs features</h3>
+                  <span class="provider-badge" id="labs-switch-state">Off</span>
+                </div>
+                <p>
+                  These features are off until you turn them on here. They have had less use and testing than the
+                  rest of Recodeing, and each keeps one limit fewer:
+                </p>
+                <ul id="labs-switch-list"></ul>
+                <label class="threads-wt-pill">
+                  <input type="checkbox" id="labs-switch" class="threads-wt-input" />
+                  <span class="threads-wt-dot" aria-hidden="true"></span>
+                  <span>Turn on labs features</span>
+                </label>
+                <p id="labs-switch-note" role="status" hidden></p>
+              </section>
 
               <div class="orch-subtabs" role="tablist" aria-label="Labs tools">
                 <button

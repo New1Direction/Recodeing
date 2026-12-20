@@ -1,6 +1,7 @@
 //! Authenticated reverse proxy for Live Portals (`/portal/{id}/*`) and Always-On Boxes
 //! (`/box/{slug}/*`) with HTML Tap-to-Comment overlay injection and local dev-port discovery.
 
+use super::portal_session::{mint_session_redirect, portal_session_authenticated};
 use crate::bots_api::{blocking, guard, parse, read_allowed};
 use crate::{Shared, host_matches, json_response, origin_matches, secret_eq};
 use axum::body::Bytes;
@@ -16,7 +17,6 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
-const SESSION_COOKIE: &str = "recode_cloud_session";
 const MAX_HTML_INJECT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_PROXY_BODY_BYTES: usize = 8 * 1024 * 1024;
 const PROXY_TIMEOUT: Duration = Duration::from_secs(20);
@@ -25,67 +25,6 @@ const PROXY_TIMEOUT: Duration = Duration::from_secs(20);
 pub(crate) struct TokenQuery {
     #[serde(default)]
     token: Option<String>,
-}
-
-fn cookie_token(headers: &HeaderMap) -> Option<&str> {
-    let raw = headers.get(header::COOKIE)?.to_str().ok()?;
-    for pair in raw.split(';') {
-        let trimmed = pair.trim();
-        if let Some(val) = trimmed.strip_prefix(&format!("{SESSION_COOKIE}="))
-            && !val.is_empty()
-        {
-            return Some(val);
-        }
-    }
-    None
-}
-
-fn bearer_token(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get(header::AUTHORIZATION)?
-        .to_str()
-        .ok()?
-        .strip_prefix("Bearer ")
-        .map(str::trim)
-}
-
-pub(crate) fn portal_session_authenticated(headers: &HeaderMap, state: &Shared) -> bool {
-    if !host_matches(headers, state) {
-        return false;
-    }
-    if bearer_token(headers).is_some_and(|cand| secret_eq(cand, &state.token)) {
-        return true;
-    }
-    cookie_token(headers).is_some_and(|cand| secret_eq(cand, &state.token))
-}
-
-fn is_https_request(headers: &HeaderMap, state: &Shared) -> bool {
-    headers
-        .get("x-forwarded-proto")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|p| p.eq_ignore_ascii_case("https"))
-        || !state.cloud_access.allowed_origins.is_empty()
-}
-
-fn mint_session_redirect(state: &Shared, headers: &HeaderMap, redirect_to: &str) -> Response {
-    let secure = if is_https_request(headers, state) {
-        "; Secure"
-    } else {
-        ""
-    };
-    let cookie = format!(
-        "{SESSION_COOKIE}={}; Path=/; HttpOnly; SameSite=Lax{secure}",
-        state.token
-    );
-    let mut resp = Response::new(axum::body::Body::empty());
-    *resp.status_mut() = StatusCode::FOUND;
-    if let Ok(val) = HeaderValue::from_str(&cookie) {
-        resp.headers_mut().insert(header::SET_COOKIE, val);
-    }
-    if let Ok(val) = HeaderValue::from_str(redirect_to) {
-        resp.headers_mut().insert(header::LOCATION, val);
-    }
-    resp
 }
 
 fn escape_attr(input: &str) -> String {

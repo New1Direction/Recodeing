@@ -41,6 +41,7 @@
   let modalEl = null;
   let splitDock = null;
   let previewFrame = null;
+  let previewNote = null;
   let devSourceSel = null;
   let devServerBtn = null;
   let activePreviewUrl = "/app-preview/";
@@ -291,17 +292,27 @@
     ideaIn.focus();
   }
 
+  // Points the frame at `url` on the preview origin (ui/preview-origin.js), with a fresh copy of
+  // a served page. When the address cannot be loaded, the reason is shown in place of the frame.
+  function loadPreviewFrame(url) {
+    if (!previewFrame) return;
+    const builtHere = /^(blob|data):/i.test(url);
+    const fresh = builtHere ? url : `${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`;
+    const target = globalThis.RecodePreviewOrigin.frameTarget(fresh, location, { hasSession: Boolean(token()) });
+    previewFrame.hidden = Boolean(target.error);
+    previewNote.hidden = !target.error;
+    previewNote.textContent = target.error || "";
+    if (target.error) return;
+    previewFrame.setAttribute("sandbox", target.sandbox);
+    previewFrame.src = target.src;
+  }
+
   function setPreviewUrl(url) {
     activePreviewUrl = url || "/app-preview/";
     if (devSourceSel && Array.from(devSourceSel.options).some((o) => o.value === activePreviewUrl)) {
       devSourceSel.value = activePreviewUrl;
     }
-    if (previewFrame) {
-      previewFrame.src =
-        activePreviewUrl.startsWith("blob:") || activePreviewUrl.startsWith("data:")
-          ? activePreviewUrl
-          : `${activePreviewUrl}${activePreviewUrl.includes("?") ? "&" : "?"}t=${Date.now()}`;
-    }
+    loadPreviewFrame(activePreviewUrl);
   }
 
   async function refreshDevServers(opts = {}) {
@@ -525,8 +536,10 @@
       const stage = make("div", "app-live-stage");
       previewFrame = make("iframe", "app-live-iframe");
       previewFrame.title = "Live App Preview";
-      previewFrame.setAttribute("sandbox", "allow-scripts allow-forms allow-same-origin allow-modals");
-      stage.append(previewFrame);
+      previewFrame.setAttribute("sandbox", "");
+      previewNote = make("p", "app-live-note");
+      previewNote.hidden = true;
+      stage.append(previewFrame, previewNote);
 
       splitDock.append(bar, runtimeDrawerEl, serverLogsDrawerEl, dataDrawerEl, stage);
       views.append(splitDock);
@@ -704,11 +717,10 @@
     renderRuntimeState();
     void api("DELETE", "/api/runtime/telemetry").catch(() => {});
     if (globalThis.RecodeBrowserOS?.isStandalone?.()) {
-      void api("GET", "/api/apps/preview").then((r) => { if (r?.preview_url && previewFrame) previewFrame.src = r.preview_url; }).catch(() => {});
+      void api("GET", "/api/apps/preview").then((r) => { if (r?.preview_url) loadPreviewFrame(r.preview_url); }).catch(() => {});
       return;
     }
-    const base = (activePreviewUrl || previewFrame.src || "/app-preview/").split("?")[0];
-    previewFrame.src = `${base}?t=${Date.now()}`;
+    loadPreviewFrame((activePreviewUrl || "/app-preview/").split("?")[0]);
     void refreshDevServers({ autoAttachIfDefault: false });
   }
 
@@ -721,6 +733,7 @@
   function listenPreviewMessages() {
     window.addEventListener("message", (ev) => {
       if (!ev.data || typeof ev.data !== "object") return;
+      if (!globalThis.RecodePreviewOrigin.isFromFrame(ev, previewFrame)) return;
       if (ev.data.type === "recode-runtime-error" && ev.data.entry) {
         const entry = ev.data.entry;
         const prev = runtimeErrors[runtimeErrors.length - 1];

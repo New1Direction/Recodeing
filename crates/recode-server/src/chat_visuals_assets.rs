@@ -94,6 +94,10 @@ static WORK_RECEIPT_JS: CachedAsset =
 static LIVE_STEER_JS: CachedAsset =
     CachedAsset::new("live-steer.js", include_bytes!("../ui/live-steer.js"));
 static BAKEOFF_JS: CachedAsset = CachedAsset::new("bakeoff.js", include_bytes!("../ui/bakeoff.js"));
+static PREVIEW_ORIGIN_JS: CachedAsset = CachedAsset::new(
+    "preview-origin.js",
+    include_bytes!("../ui/preview-origin.js"),
+);
 static SHIP_JS: CachedAsset = CachedAsset::new("ship.js", include_bytes!("../ui/ship.js"));
 static PINS_JS: CachedAsset = CachedAsset::new("pins.js", include_bytes!("../ui/pins.js"));
 static VISUAL_INTAKE_JS: CachedAsset =
@@ -157,6 +161,7 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route("/work-receipt.js", get(work_receipt_js))
         .route("/live-steer.js", get(live_steer_js))
         .route("/bakeoff.js", get(bakeoff_js))
+        .route("/preview-origin.js", get(preview_origin_js))
         .route("/ship.js", get(ship_js))
         .route("/pins.js", get(pins_js))
         .route("/visual-intake.js", get(visual_intake_js))
@@ -182,6 +187,7 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .merge(trial_gateway_proxy::routes())
         .merge(runtime_telemetry_api::routes())
         .merge(bakeoff_api::routes())
+        .merge(crate::labs::routes())
         .merge(dev_proxy_api::routes())
         .merge(ship_api::routes())
         .merge(app_db_api::routes())
@@ -265,6 +271,10 @@ async fn live_steer_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> 
 
 async fn bakeoff_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(&headers, &state, JS, &BAKEOFF_JS)
+}
+
+async fn preview_origin_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, JS, &PREVIEW_ORIGIN_JS)
 }
 
 async fn ship_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {

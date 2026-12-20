@@ -9,7 +9,7 @@ use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Path as AxumPath, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use recode_ext::settings;
@@ -499,10 +499,8 @@ pub(crate) const TAP_TO_COMMENT_BRIDGE: &str = r##"<script>
 </script>"##;
 
 fn serve_preview_file(state: &Shared, headers: &HeaderMap, raw_rel: &str) -> Response {
-    if let Some(sec_site) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok())
-        && sec_site.eq_ignore_ascii_case("cross-site")
-    {
-        return status_response(state, StatusCode::FORBIDDEN);
+    if let Some(refused) = crate::preview_origin::refuse(headers, state) {
+        return refused;
     }
     let rel = Path::new(raw_rel.trim_start_matches('/'));
     for comp in rel.components() {
@@ -569,8 +567,9 @@ fn serve_preview_file(state: &Shared, headers: &HeaderMap, raw_rel: &str) -> Res
     (
         StatusCode::OK,
         [
-            (header::CONTENT_TYPE, mime),
-            (header::CACHE_CONTROL, "no-store"),
+            (header::CONTENT_TYPE, HeaderValue::from_static(mime)),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            crate::preview_origin::only_the_dashboard_frames(state),
         ],
         final_body,
     )
