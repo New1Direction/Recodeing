@@ -1,6 +1,6 @@
-# 2-Minute Quickstart
+# Quickstart
 
-**The frontier coding agent you actually own.** This guide gets you from zero to a working terminal, native Mac app, or full-stack App Studio session in two minutes on macOS or Linux.
+**A coding agent you can leave running.** This guide takes you from nothing to a first task in the terminal or the Mac app, on macOS or Linux.
 
 > **Quick summary**
 > 1. **Install:** `curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh`

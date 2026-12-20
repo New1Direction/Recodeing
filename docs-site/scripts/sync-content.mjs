@@ -13,8 +13,8 @@ const publicDir = path.join(root, 'public');
 const basePath = process.env.NEXT_PUBLIC_DOCS_BASE_PATH || '';
 
 const pages = [
-  ['README.md', 'index', 'Documentation Hub', 'Guides, 2-minute quickstart, App Studio, Cloud Orbs, CLI reference, and safety boundaries.'],
-  ['TRY_IT.md', 'try-it', '2-Minute Quickstart', 'Install Recodeing, connect your existing AI plan or API key, and run your first task.'],
+  ['README.md', 'index', 'Documentation Hub', 'Guides, quickstart, App Studio, Cloud Orbs, CLI reference, and safety boundaries.'],
+  ['TRY_IT.md', 'try-it', 'Quickstart', 'Install Recodeing, connect your existing AI plan or API key, and run your first task.'],
   ['STUDIO_AND_CLOUD.md', 'studio-and-cloud', 'App Studio, Cloud Orbs & Phone', 'Build full-stack web apps with live preview, teleport tasks to Cloud Orbs, collaborate in multiplayer rooms, and pair your phone via QR.'],
   ['CLAUDE_AGENT.md', 'claude-agent', 'Use a Claude plan', 'Connect Recodeing through an existing Claude Code subscription.'],
   ['CHATGPT_PLAN.md', 'chatgpt-plan', 'Use a ChatGPT plan', 'Sign in with a ChatGPT account instead of pasting an OpenAI API key.'],

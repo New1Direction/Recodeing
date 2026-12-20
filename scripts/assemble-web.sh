@@ -53,12 +53,7 @@ if [[ -f "$ROOT_DIR/site/CNAME" ]]; then
   cp "$ROOT_DIR/site/CNAME" "$OUT/CNAME"
 fi
 cp "$UI/orb.png" "$UI/space-grotesk.woff2" "$OUT/"
-cp "$ROOT_DIR/docs/assets/looks.jpg" "$OUT/"
-for media in hero-demo.mp4 hero-poster.jpg; do
-  if [[ -f "$ROOT_DIR/docs/assets/$media" ]]; then
-    cp "$ROOT_DIR/docs/assets/$media" "$OUT/"
-  fi
-done
+cp "$ROOT_DIR/docs/assets/terminal-ui.png" "$OUT/"
 
 # Placeholder docs directory for standalone assemble-web builds; pages.yml replaces dist-web/docs
 # with the full Next.js + Fumadocs static export from docs-site/out.

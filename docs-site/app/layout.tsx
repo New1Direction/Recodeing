@@ -5,9 +5,9 @@ import type { Metadata } from 'next';
 const basePath = process.env.NEXT_PUBLIC_DOCS_BASE_PATH || '';
 
 export const metadata: Metadata = {
-  title: { default: 'Recodeing Docs — The frontier coding agent you actually own', template: '%s | Recodeing Docs' },
+  title: { default: 'Recodeing Docs: a coding agent you can leave running', template: '%s | Recodeing Docs' },
   description:
-    'Documentation for Recodeing: 2-minute quickstart, Claude/ChatGPT/Gemini plans, App Studio, Cloud Orbs, multiplayer rooms, QR phone pairing, and CLI reference.',
+    'Documentation for Recodeing: the quickstart, Claude, ChatGPT and Gemini plans, safety and limits, swarms, and the CLI reference.',
   icons: {
     icon: `${basePath}/orb.png`,
   },
