@@ -926,17 +926,12 @@ async fn run_cli() -> Result<()> {
                             browser_window,
                             has_session_overrides,
                         ) {
-                            let target_project = if let Some(proj) = &project {
-                                let canonical = proj
-                                    .canonicalize()
-                                    .context("cannot open dashboard project")?;
-                                if !canonical.is_dir() {
-                                    bail!("the dashboard project must be a directory");
-                                }
-                                Some(canonical)
-                            } else {
-                                None
-                            };
+                            let cwd = std::env::current_dir().ok();
+                            let target_project = dashboard::resolve_mac_handoff_project(
+                                project.as_deref(),
+                                cwd.as_deref(),
+                                home.as_deref(),
+                            )?;
                             let mut open_cmd = std::process::Command::new("open");
                             open_cmd.arg("-a").arg(&app_path);
                             if let Some(proj) = &target_project {

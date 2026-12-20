@@ -2,6 +2,11 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [1.22.0] - 2026-12-20
+
+### Changed
+- **Bracketed Multi-Line Paste & Word Editing in `recode` TUI, `$PWD`-Aware `recode open`, Native Folder Picker Everywhere & Hands-On-Keyboard Approvals (`crates/recode-tui`, `crates/recode`, `crates/recode-server`, `agent-ready.js`, `dashboard.js`).** Enabled `EnableBracketedPaste` / `Event::Paste` in `recode-tui` so pasting multi-line stack traces or code snippets inserts cleanly into the draft without firing embedded `Enter` submits, and added Mac/Unix word-navigation & word-delete keys (`Option+Delete` / `Ctrl-W`, `Option+←/→`, `Alt-b/f`, `Ctrl-K`); defaulted `recode open` to `$PWD` (`resolve_mac_handoff_project`) so `cd my-repo && recode open` immediately switches `Recodeing.app` to `my-repo` while safely skipping `/` and `$HOME`; added `POST /api/workspaces/pick` so **Choose folder…** works in one click even outside the `.app` wrapper; and added keyboard-first approval & question shortcuts (`⌘Enter`, `y` / `n`, `1–5`, `Esc`) with `<kbd>` keycap hints inside `Recodeing.app`.
+
 ## [1.21.0] - 2026-12-20
 
 ### Changed

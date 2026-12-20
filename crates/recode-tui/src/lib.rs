@@ -4,6 +4,7 @@ pub mod bridge;
 mod chrome;
 mod error;
 pub mod headless;
+mod input_edit;
 mod markdown;
 mod model_picker;
 pub mod monitor;

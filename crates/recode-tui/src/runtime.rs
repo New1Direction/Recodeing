@@ -5,7 +5,7 @@ use crate::bridge::{BridgeEnvelope, BridgeServer};
 use crate::render::draw;
 use crate::state::{AppState, SandboxCommand, StatusInfo, UiAction, display_path};
 use crossterm::cursor::{Hide, Show};
-use crossterm::event::{Event, EventStream};
+use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste, Event, EventStream};
 use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
@@ -82,7 +82,7 @@ impl TerminalGuard {
     pub(crate) fn enter() -> io::Result<Self> {
         enable_raw_mode()?;
         let mut stdout = io::stdout();
-        if let Err(err) = execute!(stdout, EnterAlternateScreen, Hide) {
+        if let Err(err) = execute!(stdout, EnterAlternateScreen, EnableBracketedPaste, Hide) {
             let _ = disable_raw_mode();
             return Err(err);
         }
@@ -91,7 +91,7 @@ impl TerminalGuard {
             Ok(terminal) => Ok(Self { terminal }),
             Err(err) => {
                 let mut out = io::stdout();
-                let _ = execute!(out, Show, LeaveAlternateScreen);
+                let _ = execute!(out, Show, DisableBracketedPaste, LeaveAlternateScreen);
                 let _ = disable_raw_mode();
                 Err(err)
             }
@@ -101,7 +101,12 @@ impl TerminalGuard {
 
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
-        let _ = execute!(self.terminal.backend_mut(), Show, LeaveAlternateScreen);
+        let _ = execute!(
+            self.terminal.backend_mut(),
+            Show,
+            DisableBracketedPaste,
+            LeaveAlternateScreen
+        );
         let _ = disable_raw_mode();
     }
 }
@@ -291,6 +296,10 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
                 maybe_ev = term_events.next() => {
                     match maybe_ev {
                         Some(Ok(Event::Key(key))) => state.handle_key(key),
+                        Some(Ok(Event::Paste(text))) => {
+                            state.handle_paste(&text);
+                            UiAction::None
+                        }
                         Some(Ok(Event::Resize(_, _))) => {
                             guard.terminal.autoresize()?;
                             UiAction::None
@@ -422,6 +431,10 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
                                             }
                                             _ => {}
                                         }
+                                        guard.terminal.draw(|frame| draw(frame, &state))?;
+                                    }
+                                    Some(Ok(Event::Paste(text))) => {
+                                        state.handle_paste(&text);
                                         guard.terminal.draw(|frame| draw(frame, &state))?;
                                     }
                                     Some(Ok(Event::Resize(_, _))) => {
@@ -654,6 +667,10 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
                                         {
                                             queue.extend(typed);
                                         }
+                                        guard.terminal.draw(|frame| draw(frame, &state))?;
+                                    }
+                                    Some(Ok(Event::Paste(text))) => {
+                                        state.handle_paste(&text);
                                         guard.terminal.draw(|frame| draw(frame, &state))?;
                                     }
                                     Some(Ok(Event::Resize(_, _))) => {

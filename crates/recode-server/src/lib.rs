@@ -1,6 +1,4 @@
-//! A loopback-only browser client for local `recode-line@v1` sessions.
-//!
-//! This is not a remote control service or a sandbox. See `docs/DASHBOARD.md` for its limits.
+//! A loopback-only browser client for local `recode-line@v1` sessions. See `docs/DASHBOARD.md` for its limits.
 
 mod appearance_assets;
 mod arena_api;
@@ -759,6 +757,7 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/api/files/search", post(files_api::search_files))
         .route("/api/graph", get(files_api::get_graph))
         .route("/api/workspaces", get(workspace_api::get_workspaces))
+        .route("/api/workspaces/pick", post(workspace_api::pick_workspace))
         .route(
             "/api/workspaces/switch",
             post(workspace_api::switch_workspace),

@@ -572,6 +572,17 @@ body.rc-mode-builder .app-live-url-pill {
   }
 }
 
+.rc-q-kbd {
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: 600;
+  opacity: 0.78;
+}
+
 /* Live Command Output Strip (shown only during active foreground shell commands) */
 .rc-live-steer-dock {
   margin: 0 0 6px;

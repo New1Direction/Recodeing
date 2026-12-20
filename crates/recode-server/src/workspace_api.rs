@@ -139,6 +139,9 @@ pub(crate) async fn get_workspaces(
     }
 
     let needs_setup = !has_provider_key && installed_clis.is_empty();
+    let native_picker = cfg!(target_os = "macos")
+        || which::which("zenity").is_ok()
+        || which::which("kdialog").is_ok();
 
     json_response(
         &state,
@@ -146,6 +149,7 @@ pub(crate) async fn get_workspaces(
         json!({
             "current": current_str,
             "current_name": dir_display_name(&current),
+            "native_picker": native_picker,
             "recent": recent,
             "onboarding": {
                 "has_provider_key": has_provider_key,
@@ -159,6 +163,79 @@ pub(crate) async fn get_workspaces(
                 "install_cmd": DOGU_INSTALL_CMD,
             }
         }),
+    )
+}
+
+/// Opens a native OS directory chooser on the local host (macOS `osascript` `choose folder`, or
+/// Linux `zenity`/`kdialog`) and returns `{ cancelled, path }` so the person can switch workspaces
+/// in one click even when running `recode dashboard` in a browser outside `Recodeing.app`.
+pub(crate) async fn pick_workspace(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+) -> Response {
+    if !api_authenticated(&headers, &state, true) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+
+    let mut cmd = if cfg!(target_os = "macos") {
+        let mut c = Command::new("/usr/bin/osascript");
+        c.args([
+            "-e",
+            "POSIX path of (choose folder with prompt \"Choose a project folder to open in Recodeing:\")",
+        ]);
+        c
+    } else if which::which("zenity").is_ok() {
+        let mut c = Command::new("zenity");
+        c.args([
+            "--file-selection",
+            "--directory",
+            "--title=Choose a project folder",
+        ]);
+        c
+    } else if which::which("kdialog").is_ok() {
+        let mut c = Command::new("kdialog");
+        c.args(["--getexistingdirectory", "."]);
+        c
+    } else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "picker_unavailable", "message": "No native folder picker available on this system; paste a folder path below." }),
+        );
+    };
+
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+
+    let Ok(child) = cmd.spawn() else {
+        return json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "picker_failed", "message": "Could not open native folder picker." }),
+        );
+    };
+
+    let Ok(Ok(out)) =
+        tokio::time::timeout(Duration::from_secs(120), child.wait_with_output()).await
+    else {
+        return json_response(&state, StatusCode::OK, json!({ "cancelled": true }));
+    };
+
+    if !out.status.success() {
+        return json_response(&state, StatusCode::OK, json!({ "cancelled": true }));
+    }
+
+    let chosen = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if chosen.is_empty() {
+        return json_response(&state, StatusCode::OK, json!({ "cancelled": true }));
+    }
+
+    json_response(
+        &state,
+        StatusCode::OK,
+        json!({ "cancelled": false, "path": chosen }),
     )
 }
 
