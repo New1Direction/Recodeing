@@ -2919,33 +2919,7 @@
               hidden
             >
               <div class="panel-card files-panel-card">
-                <div class="panel-header files-header">
-                  <div>
-                    <h2 id="files-root-label">Files</h2>
-                    <p class="files-subtitle">
-                      Edit files, import a folder or GitHub repo, and run in Sandbox.
-                    </p>
-                  </div>
-                  <div class="files-header-actions">
-                    <span class="session-state" id="files-count-pill">0 files</span>
-                    <button type="button" class="button quiet btn-xs" id="files-tree-toggle">
-                      Hide tree
-                    </button>
-                    <button type="button" class="button secondary btn-xs" id="files-new-btn">
-                      + New
-                    </button>
-                    <button type="button" class="button quiet btn-xs" id="files-import-toggle">
-                      Import
-                    </button>
-                    <button type="button" class="button quiet btn-xs" id="files-export-btn">
-                      Export .zip
-                    </button>
-                    <button type="button" class="button quiet btn-xs" id="files-refresh-btn">
-                      Refresh
-                    </button>
-                  </div>
-                </div>
-
+                <span id="files-root-label" hidden>Files</span>
                 <div class="files-import-bar" id="files-import-bar" hidden>
                   <div class="files-import-actions">
                     <button type="button" class="button secondary btn-xs" id="import-folder-btn">
@@ -2986,12 +2960,31 @@
                           Graph
                         </button>
                       </div>
-                      <button type="button" class="button quiet tiny" id="files-changed-only-btn" title="Show only modified or untracked Git files">
-                        Changed
-                      </button>
-                      <button type="button" class="button quiet tiny" id="files-collapse-all-btn" title="Collapse or expand all folders">
-                        Collapse
-                      </button>
+                      <div class="files-explorer-icons">
+                        <button
+                          type="button"
+                          class="files-icon-btn"
+                          id="files-new-btn"
+                          title="New file"
+                          aria-label="New file"
+                        >
+                          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                            <path d="M8 3.2v9.6M3.2 8h9.6" />
+                          </svg>
+                        </button>
+                        <button
+                          type="button"
+                          class="files-icon-btn"
+                          id="files-refresh-btn"
+                          title="Refresh workspace files"
+                          aria-label="Refresh workspace files"
+                        >
+                          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M13.2 8a5.2 5.2 0 1 1-1.4-3.6" />
+                            <path d="M13.2 2.8v2.6h-2.6" />
+                          </svg>
+                        </button>
+                      </div>
                     </div>
 
                     <form class="files-inline-create" id="files-inline-create" hidden>
@@ -3000,20 +2993,41 @@
                         id="files-new-path-input"
                         maxlength="240"
                         autocomplete="off"
-                        placeholder="src/utils.py"
+                        placeholder="path/to/file.rs (Enter)"
                         aria-label="New file relative path"
                       />
                       <button type="submit" class="button primary tiny" id="files-new-confirm-btn">Create</button>
-                      <button type="button" class="button quiet tiny" id="files-new-cancel-btn">Cancel</button>
+                      <button type="button" class="files-icon-btn" id="files-new-cancel-btn" title="Cancel" aria-label="Cancel">×</button>
                     </form>
 
                     <div id="files-tree-panel" class="files-subpanel">
-                      <input
-                        type="search"
-                        id="files-filter"
-                        placeholder="Filter by filename…"
-                        aria-label="Filter files"
-                      />
+                      <div class="files-filter-row">
+                        <input
+                          type="search"
+                          id="files-filter"
+                          placeholder="Filter files…"
+                          aria-label="Filter files"
+                        />
+                        <button
+                          type="button"
+                          class="files-chip-btn"
+                          id="files-changed-only-btn"
+                          title="Show only modified or untracked Git files"
+                        >
+                          Git
+                        </button>
+                        <button
+                          type="button"
+                          class="files-icon-btn"
+                          id="files-collapse-all-btn"
+                          title="Collapse or expand all folders"
+                          aria-label="Collapse or expand all folders"
+                        >
+                          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M5 3.2L8 6l3-2.8M5 12.8L8 10l3 2.8" />
+                          </svg>
+                        </button>
+                      </div>
                       <ul id="files-tree" class="files-tree-list"></ul>
                     </div>
 
@@ -3026,7 +3040,7 @@
                           placeholder="Search in workspace…"
                           aria-label="Search text across workspace files"
                         />
-                        <button type="button" class="button quiet tiny mono" id="files-search-case-btn" aria-pressed="false" title="Match case">
+                        <button type="button" class="files-chip-btn mono" id="files-search-case-btn" aria-pressed="false" title="Match case">
                           Aa
                         </button>
                       </div>
@@ -3050,51 +3064,98 @@
                   </aside>
 
                   <div class="files-editor-pane">
-                    <div class="editor-tabs" id="editor-tabs" role="tablist" aria-label="Open files" hidden></div>
-                    <div class="files-editor-head">
-                      <div class="files-editor-title">
-                        <code id="ide-editor-path">Select a file…</code>
-                        <button type="button" class="button quiet tiny" id="editor-copy-path-btn" hidden title="Copy file path">
-                          Copy
-                        </button>
-                        <button type="button" class="button quiet tiny" id="editor-rename-btn" hidden title="Rename or move file">
-                          Rename
-                        </button>
-                        <span class="editor-dirty-pill" id="editor-dirty-pill" hidden>Modified</span>
-                        <span class="editor-meta" id="editor-meta">0 lines · 0 B</span>
-                      </div>
+                    <div class="editor-topstrip">
+                      <button
+                        type="button"
+                        class="files-icon-btn editor-sidebar-btn"
+                        id="files-tree-toggle"
+                        aria-pressed="false"
+                        title="Toggle file explorer"
+                        aria-label="Toggle file explorer"
+                      >
+                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <rect x="2" y="2.5" width="12" height="11" rx="2" />
+                          <path d="M6 2.5v11" />
+                        </svg>
+                      </button>
+                      <div class="editor-tabs" id="editor-tabs" role="tablist" aria-label="Open files"></div>
                       <div class="files-editor-actions">
-                        <button type="button" class="button primary btn-xs" id="editor-save-btn" disabled title="Save file (⌘S)">
-                          Save
+                        <button type="button" class="editor-ghost-btn" id="editor-preview-btn" hidden title="Toggle rendered Markdown preview">
+                          Preview
                         </button>
-                        <button type="button" class="button quiet btn-xs" id="editor-discard-btn" hidden title="Revert unsaved edits">
+                        <button type="button" class="editor-ghost-btn" id="editor-discard-btn" hidden title="Revert unsaved edits">
                           Discard
                         </button>
-                        <button type="button" class="button quiet btn-xs" id="editor-find-btn" disabled title="Find & replace in file (⌘F)">
-                          Find
-                        </button>
-                        <button type="button" class="button secondary btn-xs" id="editor-preview-btn" hidden title="Toggle rendered Markdown preview">
-                          Preview
+                        <button type="button" class="button primary btn-xs editor-save-pill" id="editor-save-btn" hidden disabled title="Save file (⌘S)">
+                          Save
                         </button>
                         <button
                           type="button"
-                          class="button secondary btn-xs"
+                          class="editor-ghost-btn editor-ask-pill"
                           id="editor-ask-btn"
                           disabled
                           title="Send selection or file to Chat (⌘L)"
                         >
-                          Ask Chat
+                          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M3 3.5h10a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5H6.5L3 14v-2.5A1.5 1.5 0 0 1 1.5 10V5A1.5 1.5 0 0 1 3 3.5z" />
+                          </svg>
+                          <span>Ask Chat</span>
                         </button>
-                        <button type="button" class="button secondary btn-xs" id="editor-run-btn" disabled>
-                          Run
-                        </button>
-                        <button type="button" class="button quiet btn-xs" id="editor-duplicate-btn" disabled title="Duplicate file">
-                          Duplicate
-                        </button>
-                        <button type="button" class="button quiet btn-xs" id="editor-delete-btn" disabled>
-                          Delete
-                        </button>
+                        <div class="editor-more-wrap" id="editor-more-wrap">
+                          <button
+                            type="button"
+                            class="files-icon-btn"
+                            id="editor-more-btn"
+                            aria-haspopup="menu"
+                            aria-expanded="false"
+                            title="File actions"
+                            aria-label="File actions"
+                          >
+                            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                              <circle cx="3.5" cy="8" r="1.25" />
+                              <circle cx="8" cy="8" r="1.25" />
+                              <circle cx="12.5" cy="8" r="1.25" />
+                            </svg>
+                          </button>
+                          <div class="editor-more-menu" id="editor-more-menu" role="menu" hidden>
+                            <button type="button" class="editor-menu-item" id="editor-find-btn" role="menuitem" disabled>
+                              <span>Find &amp; Replace</span>
+                              <kbd>⌘F</kbd>
+                            </button>
+                            <button type="button" class="editor-menu-item" id="editor-run-btn" role="menuitem" disabled>
+                              <span>Run in Sandbox</span>
+                            </button>
+                            <button type="button" class="editor-menu-item" id="editor-rename-btn" role="menuitem" disabled>
+                              <span>Rename or Move…</span>
+                            </button>
+                            <button type="button" class="editor-menu-item" id="editor-duplicate-btn" role="menuitem" disabled>
+                              <span>Duplicate File</span>
+                            </button>
+                            <button type="button" class="editor-menu-item" id="editor-copy-path-btn" role="menuitem" disabled>
+                              <span>Copy Relative Path</span>
+                            </button>
+                            <div class="editor-menu-sep" id="editor-browser-sep" hidden></div>
+                            <button type="button" class="editor-menu-item" id="files-import-toggle" role="menuitem" hidden>
+                              <span>Import Folder or Repo…</span>
+                            </button>
+                            <button type="button" class="editor-menu-item" id="files-export-btn" role="menuitem" hidden>
+                              <span>Export Workspace .zip</span>
+                            </button>
+                            <div class="editor-menu-sep"></div>
+                            <button type="button" class="editor-menu-item is-danger" id="editor-delete-btn" role="menuitem" disabled>
+                              <span>Delete File…</span>
+                            </button>
+                          </div>
+                        </div>
                       </div>
+                    </div>
+
+                    <div class="files-editor-head">
+                      <div class="files-editor-title">
+                        <code id="ide-editor-path" title="Click to copy file path">Select a file…</code>
+                        <span class="editor-dirty-pill" id="editor-dirty-pill" hidden>Unsaved</span>
+                      </div>
+                      <span class="editor-meta" id="editor-meta"></span>
                     </div>
 
                     <form class="editor-inline-bar" id="editor-rename-bar" hidden>
@@ -3125,8 +3186,8 @@
                           aria-label="Find in current file"
                         />
                         <span class="editor-find-count mono" id="editor-find-count">0/0</span>
-                        <button type="button" class="button quiet tiny" id="editor-find-prev-btn" title="Previous match">↑</button>
-                        <button type="button" class="button quiet tiny" id="editor-find-next-btn" title="Next match">↓</button>
+                        <button type="button" class="files-icon-btn" id="editor-find-prev-btn" title="Previous match">↑</button>
+                        <button type="button" class="files-icon-btn" id="editor-find-next-btn" title="Next match">↓</button>
                       </div>
                       <div class="editor-find-group">
                         <input
@@ -3135,9 +3196,9 @@
                           placeholder="Replace with…"
                           aria-label="Replace text"
                         />
-                        <button type="button" class="button secondary tiny" id="editor-replace-btn">Replace</button>
-                        <button type="button" class="button secondary tiny" id="editor-replace-all-btn">All</button>
-                        <button type="button" class="button quiet tiny" id="editor-find-close-btn" aria-label="Close find">×</button>
+                        <button type="button" class="editor-ghost-btn" id="editor-replace-btn">Replace</button>
+                        <button type="button" class="editor-ghost-btn" id="editor-replace-all-btn">All</button>
+                        <button type="button" class="files-icon-btn" id="editor-find-close-btn" aria-label="Close find">×</button>
                       </div>
                     </div>
 
@@ -3151,7 +3212,7 @@
                           spellcheck="false"
                           autocomplete="off"
                           autocapitalize="off"
-                          placeholder="Select a file from the explorer, drop a file here, or click + New…"
+                          placeholder="Select a file from the explorer, drop a file here, or press + to create one…"
                           aria-label="Code editor"
                         ></textarea>
                       </div>
@@ -3162,13 +3223,14 @@
                       <div class="editor-status-left">
                         <span class="mono" id="editor-cursor-pos">Ln 1, Col 1</span>
                         <span class="editor-status-sep" id="editor-selection-info"></span>
+                        <span class="editor-status-count" id="files-count-pill">0 files</span>
                       </div>
                       <div class="editor-status-right">
                         <span class="editor-lang-pill" id="editor-lang-pill">Plain Text</span>
-                        <button type="button" class="button quiet tiny" id="editor-wrap-btn" aria-pressed="false">
-                          Wrap: Off
+                        <button type="button" class="editor-status-btn" id="editor-wrap-btn" aria-pressed="false" title="Toggle word wrap">
+                          Wrap
                         </button>
-                        <span class="editor-shortcuts-hint">⌘S Save · ⌘F Find · ⌘/ Comment · ⌘L Ask Chat</span>
+                        <span class="editor-shortcuts-hint">⌘S · ⌘F · ⌘/ · ⌘L</span>
                       </div>
                     </div>
                   </div>

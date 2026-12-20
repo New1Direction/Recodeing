@@ -550,6 +550,7 @@ test("opening Models, Themes, or Studio mutually closes every other transient po
     closeRunChoiceMenus: () => { state.runChoicesClosed += 1; },
     closeOrchestratorMenu() {},
     closeSplitMenu() {},
+    closeEditorMoreMenu() {},
     closeThemePopover: () => { state.themeHidden = true; state.themeExpanded = "false"; },
     closeModelsModal: () => { state.modelsHidden = true; state.modelsExpanded = "false"; },
     closeWorkspacePopover() {},
@@ -613,6 +614,43 @@ test("opening Models, Themes, or Studio mutually closes every other transient po
   assert.equal(state.modelsHidden, true);
   assert.equal(studioPopover.hidden, false);
   assert.equal(studioTrigger.getAttribute("aria-expanded"), "true");
+});
+
+test("Files & Editor view uses a flush single-surface IDE layout with contextual dirty-only Save and a consolidated file menu", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const html = fs.readFileSync(path.join(__dirname, "../ui/index.html"), "utf8");
+  const dashboard = fs.readFileSync(path.join(__dirname, "../ui/dashboard.js"), "utf8");
+  const filesSection = html.slice(html.indexOf('id="files-view"'), html.indexOf('id="splitter-pane"'));
+
+  // Redundant outer title banner is gone; unified tab strip + overflow menu are present.
+  assert.doesNotMatch(filesSection, /class="panel-header files-header"/);
+  assert.match(filesSection, /class="editor-topstrip"/);
+  assert.match(filesSection, /id="editor-more-btn"/);
+  assert.match(filesSection, /id="editor-more-menu"/);
+
+  // Secondary file operations live inside #editor-more-menu rather than crowding the primary toolbar.
+  const menuSlice = filesSection.slice(filesSection.indexOf('id="editor-more-menu"'), filesSection.indexOf('class="files-editor-head"'));
+  for (const id of [
+    "editor-find-btn",
+    "editor-run-btn",
+    "editor-rename-btn",
+    "editor-duplicate-btn",
+    "editor-copy-path-btn",
+    "editor-delete-btn",
+  ]) {
+    assert.ok(menuSlice.includes(`id="${id}"`), `${id} consolidated into #editor-more-menu`);
+  }
+
+  // Explorer mode tabs lay out all 3 tabs (Files, Search, Graph) in a single 3-column row.
+  const [modeRule] = rulesWith("dashboard.css", ".files-mode-tabs");
+  assert.ok(modeRule, ".files-mode-tabs rule exists");
+  assert.match(modeRule.body, /repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
+
+  // Save button hides when clean (editorDirty is false) and editor-more-menu participates in closeTransientPopovers.
+  const dirtyFn = dashboard.slice(dashboard.indexOf("function updateEditorDirtyState("), dashboard.indexOf("function updateEditorGutter("));
+  assert.match(dirtyFn, /ui\["editor-save-btn"\]\.hidden\s*=\s*!editorDirty/);
+  assert.match(dashboard, /if \(except !== "editor-more-menu"\) closeEditorMoreMenu\(\);/);
 });
 
 // ---- controls on glass -----------------------------------------------------------------------
