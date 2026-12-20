@@ -529,35 +529,16 @@ impl AppState {
                     return UiAction::None;
                 }
                 KeyCode::Char('p') | KeyCode::Char('P') => return self.open_model_picker(),
-                KeyCode::Char('a') | KeyCode::Char('A') => { self.cursor = 0; return UiAction::None; }
-                KeyCode::Char('e') | KeyCode::Char('E') => { self.cursor = self.input.len(); return UiAction::None; }
-                KeyCode::Char('l') | KeyCode::Char('L') => {
-                    self.entries.clear();
-                    self.scroll_from_bottom = 0;
-                    self.active_thinking_idx = None;
-                    self.active_text_idx = None;
-                    self.active_tools.clear();
+                KeyCode::Char('a') | KeyCode::Char('A') => {
+                    self.cursor = 0;
                     return UiAction::None;
                 }
-                KeyCode::Char('b') | KeyCode::Char('B') => {
-                    if self.checklist.is_some() {
-                        if !self.show_checklist {
-                            self.show_checklist = true;
-                            self.focus = PaneFocus::Checklist;
-                        } else {
-                            self.focus = match self.focus {
-                                PaneFocus::Agent => PaneFocus::Checklist,
-                                PaneFocus::Checklist => PaneFocus::Agent,
-                            };
-                        }
-                    } else {
-                        self.push_notice(
-                            "No QA checklist loaded. Run `/checklist load <FILE>` or pass `--checklist <FILE>`.",
-                            false,
-                        );
-                    }
+                KeyCode::Char('e') | KeyCode::Char('E') => {
+                    self.cursor = self.input.len();
                     return UiAction::None;
                 }
+                KeyCode::Char('l') | KeyCode::Char('L') => return self.clear_transcript_key(),
+                KeyCode::Char('b') | KeyCode::Char('B') => return self.toggle_checklist_key(),
                 _ => {}
             }
         }

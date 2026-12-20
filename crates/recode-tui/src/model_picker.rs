@@ -2,7 +2,7 @@
 //! templates for `AppState`.
 
 use crate::sanitize::{redact_and_sanitize, sanitize_terminal_text};
-use crate::state::{AppState, EntryKind, ModalPrompt, TranscriptEntry, UiAction};
+use crate::state::{AppState, EntryKind, ModalPrompt, PaneFocus, TranscriptEntry, UiAction};
 use crate::{TuiModelOption, TuiTakeOption, TuiUntilSpec};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use recode_core::{Block, Effort, Message, Question, QuestionKind, Role};
@@ -636,6 +636,35 @@ impl AppState {
 
     pub(crate) fn open_model_picker(&mut self) -> UiAction {
         self.handle_model_slash("")
+    }
+
+    pub(crate) fn clear_transcript_key(&mut self) -> UiAction {
+        self.entries.clear();
+        self.scroll_from_bottom = 0;
+        self.active_thinking_idx = None;
+        self.active_text_idx = None;
+        self.active_tools.clear();
+        UiAction::None
+    }
+
+    pub(crate) fn toggle_checklist_key(&mut self) -> UiAction {
+        if self.checklist.is_some() {
+            if !self.show_checklist {
+                self.show_checklist = true;
+                self.focus = PaneFocus::Checklist;
+            } else {
+                self.focus = match self.focus {
+                    PaneFocus::Agent => PaneFocus::Checklist,
+                    PaneFocus::Checklist => PaneFocus::Agent,
+                };
+            }
+        } else {
+            self.push_notice(
+                "No QA checklist loaded. Run `/checklist load <FILE>` or pass `--checklist <FILE>`.",
+                false,
+            );
+        }
+        UiAction::None
     }
 
     fn handle_model_slash(&mut self, arg: &str) -> UiAction {
