@@ -169,7 +169,7 @@ pub struct AppState {
     pub(crate) current_until: Option<crate::TuiUntilSpec>,
     pub(crate) active_thinking_idx: Option<usize>,
     pub(crate) active_text_idx: Option<usize>,
-    active_tools: HashMap<String, usize>,
+    pub(crate) active_tools: HashMap<String, usize>,
     pending_submit: Option<String>,
     /// Messages typed while the agent works, waiting to be handed to the running turn.
     steer_outbox: Vec<String>,
