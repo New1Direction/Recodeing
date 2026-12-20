@@ -222,7 +222,7 @@ recode proof --verify auto --pr
 
 ## Benchmarks
 
-**Against Claude Code.** There is no current published number. The last published comparison ([`RESULTS_V2.md`](RESULTS_V2.md), 2 December 2026) was recorded before its graders ([#88](https://github.com/New1Direction/Recodeing/pull/88), [#91](https://github.com/New1Direction/Recodeing/pull/91)) and the Codex runner ([#85](https://github.com/New1Direction/Recodeing/pull/85)) were fixed, and it has not been rerun since, so its figures are not quoted here.
+**Against Claude Code.** No measured difference. On 20 December 2026, Recodeing 1.23.1 and Claude Code 2.1.353 each ran the 32-task hard suite twice with Claude Sonnet 5.5. Recodeing passed 45 of 64 trials and Claude Code passed 48 of 64: a difference of −4.7 points, with a 95% interval from −14.1 to +4.7. Tokens and time show no difference outside their intervals either. **Limits:** one run on one Mac, both tools on a Claude plan, and no trial came near the request limit, so this says nothing about long turns. Numbers, per-task results, the trial records and every limit are in [`RESULTS_2026-12-20.md`](RESULTS_2026-12-20.md).
 
 **`recode bench` is a simulation.** `recode bench --offline` replays scripted tool calls through the real agent loop and estimates tokens as bytes divided by four. It compares Recodeing with its own savings turned off, not with another tool, and it calls no model. Use it to catch a change that breaks prompt caching; it does not tell you what a real task costs ([method and limits](docs/BENCHMARKS.md)).
 
@@ -262,7 +262,7 @@ Browse the [documentation site](https://new1direction.github.io/Recodeing/docs/)
 | **Start here** | [Quickstart](docs/TRY_IT.md) · [Use a Claude plan](docs/CLAUDE_AGENT.md) · [Use a ChatGPT plan](docs/CHATGPT_PLAN.md) · [Use a Gemini plan](docs/GEMINI_AGENT.md) · [Recodeing, explained](docs/EXPLAINED.md) · [FAQ](docs/FAQ.md) · [Changelog (v1.23.1)](CHANGELOG.md) |
 | **Safety and reference** | [Safety and boundaries](docs/SAFETY.md) · [Decision kernel](docs/KERNEL.md) · [CLI reference](docs/REFERENCE.md) · [Architecture](docs/ARCHITECTURE.md) · [Tool contracts](docs/TOOLS.md) · [Unplugged mode](docs/UNPLUGGED.md) · [Memory and Trace Vault](docs/MEMORY_AND_VAULT.md) |
 | **Working with it** | [Swarm guide](docs/SWARM_GUIDE.md) · [Team limits and proof PRs](docs/TEAM_AND_PROOF.md) · [Background Bots](docs/BOTS.md) · [MCP guide](docs/MCP_GUIDE.md) · [ACP editors (Zed and T3 Code)](docs/ACP.md) · [Mac app and dashboard](docs/DASHBOARD.md) · [Themes and mods](docs/THEMES_AND_MODS.md) |
-| **Benchmarks** | [`recode bench` method and limits](docs/BENCHMARKS.md) · [2 December results, superseded](RESULTS_V2.md) |
+| **Benchmarks** | [`recode bench` method and limits](docs/BENCHMARKS.md) · [20 December comparison with Claude Code](RESULTS_2026-12-20.md) |
 | **Newer features** | [App Studio, Cloud Orbs and phone](docs/STUDIO_AND_CLOUD.md) · [Self-hosted cloud server](docs/CLOUD.md) · [Instant sandbox (Wasm Linux)](docs/SANDBOX.md) · [Offline demo and build from source](docs/GETTING_STARTED.md) · [Docs hub](docs/README.md) |
 
 Run the docs portal locally from [`docs-site/`](docs-site/README.md).

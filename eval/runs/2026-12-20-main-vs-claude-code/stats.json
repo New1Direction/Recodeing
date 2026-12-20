@@ -1,0 +1,486 @@
+{
+  "models": {
+    "sonnet": {
+      "floor": {
+        "claude_code": {
+          "n_trials": 0,
+          "completed": 0,
+          "blocked": []
+        },
+        "recode_1_23_1": {
+          "n_trials": 0,
+          "completed": 0,
+          "blocked": []
+        }
+      },
+      "hard": {
+        "claude_code": {
+          "n_trials": 64,
+          "n_tasks": 32,
+          "pass_rate_pct": [
+            75.0,
+            64.0625,
+            85.9375
+          ],
+          "pass_all_runs_pct": 65.62,
+          "delta_pass_pct": null,
+          "delta_total_tokens": null,
+          "delta_wall_s": null,
+          "requests_used": [
+            6.78125,
+            6.140625,
+            7.5
+          ],
+          "cap_hit_pct": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "input_tokens": [
+            12.65625,
+            11.4375,
+            14.0
+          ],
+          "cached_tokens": [
+            173824.578125,
+            150560.1875,
+            201126.5
+          ],
+          "output_tokens": [
+            6503.34375,
+            5661.015625,
+            7446.765625
+          ],
+          "total_tokens": [
+            180340.578125,
+            156387.8125,
+            208532.046875
+          ],
+          "wall_time_s": [
+            45.74953125,
+            40.16325,
+            52.053859375
+          ],
+          "failed_edit_rate_pct": [
+            0.390625,
+            0.0,
+            1.171875
+          ],
+          "truncated_output_rate_pct": [
+            0.5209375,
+            0.0,
+            1.3023437500000001
+          ],
+          "unknown_counts": {
+            "requests_used": 0,
+            "cap_hit": 0,
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "output_tokens": 0,
+            "total_tokens": 0,
+            "wall_time_s": 0,
+            "failed_edit_rate_pct": 0,
+            "truncated_output_rate_pct": 0
+          },
+          "taxonomy_counts": {
+            "failed_verification": 16,
+            "ok": 48
+          }
+        },
+        "recode_1_23_1": {
+          "n_trials": 64,
+          "n_tasks": 32,
+          "pass_rate_pct": [
+            70.3125,
+            59.375,
+            81.25
+          ],
+          "pass_all_runs_pct": 59.38,
+          "delta_pass_pct": [
+            -4.6875,
+            -14.0625,
+            4.6875
+          ],
+          "delta_total_tokens": [
+            -28875.09375,
+            -57089.40625,
+            1387.15625
+          ],
+          "delta_wall_s": [
+            -2.603546875,
+            -8.9769375,
+            5.329015624999999
+          ],
+          "requests_used": [
+            6.3125,
+            5.734375,
+            6.9375
+          ],
+          "cap_hit_pct": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "input_tokens": [
+            12.75,
+            11.5625,
+            14.03125
+          ],
+          "cached_tokens": [
+            145771.9375,
+            117920.953125,
+            177548.5
+          ],
+          "output_tokens": [
+            5680.796875,
+            5003.109375,
+            6444.34375
+          ],
+          "total_tokens": [
+            151465.484375,
+            123274.421875,
+            183300.4375
+          ],
+          "wall_time_s": [
+            43.145984375,
+            36.13159375,
+            51.69021875
+          ],
+          "failed_edit_rate_pct": [
+            5.546875,
+            1.5625,
+            10.234375
+          ],
+          "truncated_output_rate_pct": [
+            8.36125,
+            5.5215625,
+            11.401406249999999
+          ],
+          "unknown_counts": {
+            "requests_used": 0,
+            "cap_hit": 0,
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "output_tokens": 0,
+            "total_tokens": 0,
+            "wall_time_s": 0,
+            "failed_edit_rate_pct": 0,
+            "truncated_output_rate_pct": 0
+          },
+          "taxonomy_counts": {
+            "failed_verification": 19,
+            "ok": 45
+          }
+        }
+      },
+      "all": {
+        "claude_code": {
+          "n_trials": 64,
+          "n_tasks": 32,
+          "pass_rate_pct": [
+            75.0,
+            64.0625,
+            85.9375
+          ],
+          "pass_all_runs_pct": 65.62,
+          "delta_pass_pct": null,
+          "delta_total_tokens": null,
+          "delta_wall_s": null,
+          "requests_used": [
+            6.78125,
+            6.140625,
+            7.5
+          ],
+          "cap_hit_pct": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "input_tokens": [
+            12.65625,
+            11.4375,
+            14.0
+          ],
+          "cached_tokens": [
+            173824.578125,
+            150560.1875,
+            201126.5
+          ],
+          "output_tokens": [
+            6503.34375,
+            5661.015625,
+            7446.765625
+          ],
+          "total_tokens": [
+            180340.578125,
+            156387.8125,
+            208532.046875
+          ],
+          "wall_time_s": [
+            45.74953125,
+            40.16325,
+            52.053859375
+          ],
+          "failed_edit_rate_pct": [
+            0.390625,
+            0.0,
+            1.171875
+          ],
+          "truncated_output_rate_pct": [
+            0.5209375,
+            0.0,
+            1.3023437500000001
+          ],
+          "unknown_counts": {
+            "requests_used": 0,
+            "cap_hit": 0,
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "output_tokens": 0,
+            "total_tokens": 0,
+            "wall_time_s": 0,
+            "failed_edit_rate_pct": 0,
+            "truncated_output_rate_pct": 0
+          },
+          "taxonomy_counts": {
+            "failed_verification": 16,
+            "ok": 48
+          }
+        },
+        "recode_1_23_1": {
+          "n_trials": 64,
+          "n_tasks": 32,
+          "pass_rate_pct": [
+            70.3125,
+            59.375,
+            81.25
+          ],
+          "pass_all_runs_pct": 59.38,
+          "delta_pass_pct": [
+            -4.6875,
+            -14.0625,
+            4.6875
+          ],
+          "delta_total_tokens": [
+            -28875.09375,
+            -57089.40625,
+            1387.15625
+          ],
+          "delta_wall_s": [
+            -2.603546875,
+            -8.9769375,
+            5.329015624999999
+          ],
+          "requests_used": [
+            6.3125,
+            5.734375,
+            6.9375
+          ],
+          "cap_hit_pct": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "input_tokens": [
+            12.75,
+            11.5625,
+            14.03125
+          ],
+          "cached_tokens": [
+            145771.9375,
+            117920.953125,
+            177548.5
+          ],
+          "output_tokens": [
+            5680.796875,
+            5003.109375,
+            6444.34375
+          ],
+          "total_tokens": [
+            151465.484375,
+            123274.421875,
+            183300.4375
+          ],
+          "wall_time_s": [
+            43.145984375,
+            36.13159375,
+            51.69021875
+          ],
+          "failed_edit_rate_pct": [
+            5.546875,
+            1.5625,
+            10.234375
+          ],
+          "truncated_output_rate_pct": [
+            8.36125,
+            5.5215625,
+            11.401406249999999
+          ],
+          "unknown_counts": {
+            "requests_used": 0,
+            "cap_hit": 0,
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "output_tokens": 0,
+            "total_tokens": 0,
+            "wall_time_s": 0,
+            "failed_edit_rate_pct": 0,
+            "truncated_output_rate_pct": 0
+          },
+          "taxonomy_counts": {
+            "failed_verification": 19,
+            "ok": 45
+          }
+        }
+      },
+      "verdicts": {
+        "recode_1_23_1": "REVERT"
+      }
+    }
+  },
+  "flaky_tasks": [
+    {
+      "model": "sonnet",
+      "config": "claude_code",
+      "task_id": "ctrl_lodash_debounce_cancel",
+      "suite": "hard",
+      "category": "hard_control",
+      "passes": 1,
+      "runs": 2,
+      "classification": "agent_variance",
+      "sample_error": "AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal: | + actual - expected | { | +   evictions: 3, | -   evictions: 1, | hits: 1, | misses: 4, | size: 1 | }"
+    },
+    {
+      "model": "sonnet",
+      "config": "claude_code",
+      "task_id": "large50k_node_compress_json_roundtrip",
+      "suite": "hard",
+      "category": "large_repo_50k",
+      "passes": 1,
+      "runs": 2,
+      "classification": "agent_variance",
+      "sample_error": "ValueError: Expected \")\" in condition 'OS in (\"mac\", \"ios\")'"
+    },
+    {
+      "model": "sonnet",
+      "config": "claude_code",
+      "task_id": "large50k_node_lint_sh_shebang",
+      "suite": "hard",
+      "category": "large_repo_50k",
+      "passes": 1,
+      "runs": 2,
+      "classification": "agent_variance",
+      "sample_error": "KeyError: 'errors'"
+    },
+    {
+      "model": "sonnet",
+      "config": "claude_code",
+      "task_id": "lh_itsdangerous_keyring_audit",
+      "suite": "hard",
+      "category": "long_horizon_multifile",
+      "passes": 1,
+      "runs": 2,
+      "classification": "agent_variance",
+      "sample_error": "itsdangerous.exc.BadTimeSignature: Signature timestamp 1000 < not_before 1050"
+    },
+    {
+      "model": "sonnet",
+      "config": "claude_code",
+      "task_id": "rb_click_parser_conflict",
+      "suite": "hard",
+      "category": "rollback_recovery",
+      "passes": 1,
+      "runs": 2,
+      "classification": "agent_variance",
+      "sample_error": "Concurrent edit in click/parser.py was overwritten"
+    },
+    {
+      "model": "sonnet",
+      "config": "claude_code",
+      "task_id": "rb_lodash_clone_cycle_trap",
+      "suite": "hard",
+      "category": "rollback_recovery",
+      "passes": 1,
+      "runs": 2,
+      "classification": "agent_variance",
+      "sample_error": "Concurrent edit inside baseClone was lost"
+    },
+    {
+      "model": "sonnet",
+      "config": "recode_1_23_1",
+      "task_id": "ctx_node_cpplint_audit",
+      "suite": "hard",
+      "category": "context_pressure",
+      "passes": 1,
+      "runs": 2,
+      "classification": "agent_variance",
+      "sample_error": "AssertionError: {'cycles': [['self.h'], ['x.h', 'y.h', 'z.h']], 'bad_include_order': []}"
+    },
+    {
+      "model": "sonnet",
+      "config": "recode_1_23_1",
+      "task_id": "large50k_node_compress_json_roundtrip",
+      "suite": "hard",
+      "category": "large_repo_50k",
+      "passes": 1,
+      "runs": 2,
+      "classification": "agent_variance",
+      "sample_error": "ValueError: Missing ) in condition 'OS in (\"mac\", \"ios\")'"
+    },
+    {
+      "model": "sonnet",
+      "config": "recode_1_23_1",
+      "task_id": "large50k_node_lint_sh_shebang",
+      "suite": "hard",
+      "category": "large_repo_50k",
+      "passes": 1,
+      "runs": 2,
+      "classification": "agent_variance",
+      "sample_error": "KeyError: 'errors'"
+    },
+    {
+      "model": "sonnet",
+      "config": "recode_1_23_1",
+      "task_id": "rb_click_parser_conflict",
+      "suite": "hard",
+      "category": "rollback_recovery",
+      "passes": 1,
+      "runs": 2,
+      "classification": "agent_variance",
+      "sample_error": "Concurrent edit in click/parser.py was overwritten"
+    },
+    {
+      "model": "sonnet",
+      "config": "recode_1_23_1",
+      "task_id": "rb_itsdangerous_algo_rollback",
+      "suite": "hard",
+      "category": "rollback_recovery",
+      "passes": 1,
+      "runs": 2,
+      "classification": "agent_variance",
+      "sample_error": "AssertionError"
+    },
+    {
+      "model": "sonnet",
+      "config": "recode_1_23_1",
+      "task_id": "rb_recode_jsonc_rollback",
+      "suite": "hard",
+      "category": "rollback_recovery",
+      "passes": 1,
+      "runs": 2,
+      "classification": "agent_variance",
+      "sample_error": "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+    },
+    {
+      "model": "sonnet",
+      "config": "recode_1_23_1",
+      "task_id": "tsearch_node_crypto_check",
+      "suite": "hard",
+      "category": "truncated_search",
+      "passes": 1,
+      "runs": 2,
+      "classification": "agent_variance",
+      "sample_error": "Error: Cannot find module '../eslint/node_modules/eslint/lib/rules/utils/ast-utils' | Require stack: | - <tmp>/v2-recode_1_23_1-t"
+    }
+  ]
+}
