@@ -112,6 +112,18 @@ static HOME_QUICKSTART_JS: CachedAsset = CachedAsset::new(
     "home-quickstart.js",
     include_bytes!("../ui/home-quickstart.js"),
 );
+static EXPERIENCE_MODE_JS: CachedAsset = CachedAsset::new(
+    "experience-mode.js",
+    include_bytes!("../ui/experience-mode.js"),
+);
+static TRIAL_GATEWAY_CLIENT_JS: CachedAsset = CachedAsset::new(
+    "trial-gateway-client.js",
+    include_bytes!("../ui/trial-gateway-client.js"),
+);
+static BUILDER_LAUNCH_CSS: CachedAsset = CachedAsset::new(
+    "builder-launch.css",
+    include_bytes!("../ui/builder-launch.css"),
+);
 static STUDIO_HUB_JS: CachedAsset =
     CachedAsset::new("studio-hub.js", include_bytes!("../ui/studio-hub.js"));
 static STUDIO_FULLSTACK_CSS: CachedAsset = CachedAsset::new(
@@ -126,6 +138,7 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route("/chat-visuals.css", get(visuals_css))
         .route("/rc-icons.js", get(rc_icons_js))
         .route("/studio-fullstack.css", get(studio_fullstack_css))
+        .route("/builder-launch.css", get(builder_launch_css))
         .route("/chat-activity.js", get(activity_js))
         .route("/chat-images.js", get(images_js))
         .route("/chat-media.js", get(media_js))
@@ -146,6 +159,8 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route("/composer-context.js", get(composer_context_js))
         .route("/plan-card.js", get(plan_card_js))
         .route("/home-quickstart.js", get(home_quickstart_js))
+        .route("/experience-mode.js", get(experience_mode_js))
+        .route("/trial-gateway-client.js", get(trial_gateway_client_js))
         .route("/studio-hub.js", get(studio_hub_js))
         .merge(project_media::routes())
         .merge(provider_connect_api::routes())
@@ -209,6 +224,23 @@ async fn plan_card_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> R
 
 async fn home_quickstart_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(&headers, &state, JS, &HOME_QUICKSTART_JS)
+}
+
+async fn experience_mode_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, JS, &EXPERIENCE_MODE_JS)
+}
+
+async fn trial_gateway_client_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, JS, &TRIAL_GATEWAY_CLIENT_JS)
+}
+
+async fn builder_launch_css(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(
+        &headers,
+        &state,
+        "text/css; charset=utf-8",
+        &BUILDER_LAUNCH_CSS,
+    )
 }
 
 async fn studio_hub_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {

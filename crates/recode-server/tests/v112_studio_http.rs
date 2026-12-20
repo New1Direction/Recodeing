@@ -139,6 +139,9 @@ async fn dev_proxy_provider_ping_hunk_stage_and_context_suggest_work_end_to_end(
         "/composer-context.js",
         "/plan-card.js",
         "/home-quickstart.js",
+        "/experience-mode.js",
+        "/trial-gateway-client.js",
+        "/builder-launch.css",
     ] {
         let r = client
             .get(format!("{origin}{path}"))

@@ -49,6 +49,9 @@ PY
 # The landing page, with the few files it shares with the app and the README.
 cp "$ROOT_DIR/site/index.html" "$ROOT_DIR/site/landing.css" "$ROOT_DIR/site/landing.js" \
   "$ROOT_DIR/site/sw.js" "$OUT/"
+if [[ -f "$ROOT_DIR/site/CNAME" ]]; then
+  cp "$ROOT_DIR/site/CNAME" "$OUT/CNAME"
+fi
 cp "$UI/orb.png" "$UI/space-grotesk.woff2" "$OUT/"
 cp "$ROOT_DIR/docs/assets/looks.jpg" "$OUT/"
 

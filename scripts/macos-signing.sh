@@ -44,9 +44,9 @@ die() {
 usage() {
   cat >&2 <<'USAGE'
 usage: scripts/macos-signing.sh mode
-       scripts/macos-signing.sh sign app|cli <path>
+       scripts/macos-signing.sh sign app|cli|dmg <path>
        scripts/macos-signing.sh notarize <path>
-       scripts/macos-signing.sh verify app|cli <path>
+       scripts/macos-signing.sh verify app|cli|dmg <path>
 USAGE
   exit 2
 }
@@ -117,6 +117,10 @@ cmd_sign() {
       [[ -f "$target" ]] || die "no program at $target"
       codesign_with_identity "$target" --identifier "$IDENTIFIER_PREFIX$(basename "$target")"
       ;;
+    dmg)
+      [[ -f "$target" ]] || die "no disk image at $target"
+      codesign_with_identity "$target" --identifier "${IDENTIFIER_PREFIX}dmg"
+      ;;
     app)
       [[ -f "$target/Contents/Info.plist" ]] || die "no app at $target"
       local main exe
@@ -169,15 +173,20 @@ cmd_notarize() {
   [[ -f "$RECODE_NOTARY_KEY_FILE" ]] || die "RECODE_NOTARY_KEY_FILE names no file"
   [[ -e "$target" ]] || die "nothing to notarize at $target"
 
-  local name work status id rc
+  local name work status id rc submit_path
   name="$(basename "$target")"
   work="$(mktemp -d)"
   # shellcheck disable=SC2064 # the path is fixed now, on purpose
   trap "rm -rf '$work'" EXIT
-  ditto -c -k --keepParent "$target" "$work/$name.zip"
+  if [[ "$target" == *.dmg ]]; then
+    submit_path="$target"
+  else
+    ditto -c -k --keepParent "$target" "$work/$name.zip"
+    submit_path="$work/$name.zip"
+  fi
   echo "Sending $name to Apple's notary service and waiting (at most $NOTARY_TIMEOUT)."
   set +e
-  notary submit "$work/$name.zip" --wait --timeout "$NOTARY_TIMEOUT" --output-format json \
+  notary submit "$submit_path" --wait --timeout "$NOTARY_TIMEOUT" --output-format json \
     >"$work/result.json"
   rc=$?
   set -e
@@ -193,7 +202,7 @@ cmd_notarize() {
   if [[ "$rc" -ne 0 ]]; then
     die "notarytool reported Accepted but exited $rc; stopping because the outcome is unclear"
   fi
-  if [[ "$target" == *.app ]]; then
+  if [[ "$target" == *.app || "$target" == *.dmg ]]; then
     with_ticket_retries "Stapling the ticket to $name" xcrun stapler staple "$target"
   fi
 }
@@ -236,6 +245,11 @@ cmd_verify() {
       # A bare program cannot hold a stapled ticket; Gatekeeper looks its ticket up online.
       with_ticket_retries "The online notarization check of $(basename "$target")" \
         codesign --verify --check-notarization -R=notarized "$target"
+      ;;
+    dmg)
+      codesign --verify --strict --verbose=2 "$target" || die "codesign rejects $target"
+      xcrun stapler validate "$target" || die "$target has no valid stapled ticket"
+      check_signer "$target"
       ;;
     *) usage ;;
   esac

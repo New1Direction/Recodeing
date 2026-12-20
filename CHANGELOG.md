@@ -2,6 +2,13 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [1.14.0] - 2026-12-19
+
+### Added
+- **Simple `Builder` vs Pro `Dev` Mode Switcher & 3 Business App Starters (`experience-mode.js`, `builder-launch.css`).** Added a 1-click **Builder | Dev** switcher in the Studio top bar (and `?mode=builder&template=quotes|inventory|booking` deep links). **Builder** mode hides Git hunks, terminal panes, raw file trees, and CLI chrome—surfacing **Chat**, **Preview App**, **Phone QR**, **Publish**, and 3 vertical business starters (**Client Quotes & Invoices**, **Inventory & Order Tracker**, **Booking & Lead Portal**)—while **Dev** mode preserves the full engineering studio.
+- **Download-First Landing Page (`site/index.html`) & Notarized macOS `.dmg` Release Pipeline (`scripts/package-macos-dmg.sh`, `scripts/macos-signing.sh`, `scripts/launch-preflight.sh`).** Elevated direct **Download for Mac (`.dmg`)** and **Build Free in Browser** CTAs + 1-click Business Starters and `$0 / $20 / $39` plan transparency above the fold while keeping developer CLI commands right underneath. Release builds now package drag-to-Applications `Recodeing-aarch64-apple-darwin.dmg` and `Recodeing-x86_64-apple-darwin.dmg` with Developer ID signing, notarization, and ticket stapling, automated VS Code Marketplace (`VSCE_PAT`) & OpenVSX (`OVSX_PAT`) publishing, `site/CNAME` custom domain passthrough, and `./scripts/launch-preflight.sh` (`docs/LAUNCH_CHECKLIST.md`).
+- **Turnkey Hosted "First 3 Builds Free" + Stripe `$20/mo` Pro & `$39/seat` Team Cloudflare Worker Gateway (`cloud/trial-gateway/`, `trial-gateway-client.js`).** Zero-dependency Cloudflare Worker enforcing per-device 3-build free trial quotas, a hard global daily free-build circuit breaker (`DAILY_FREE_BUILD_CAP`), WebCrypto HMAC-SHA256 signed `rc_pro_...` subscription tokens, Stripe Checkout session creation & claim (`/api/billing/checkout`, `/api/billing/claim`), and `Stripe-Signature`-verified webhook revocation (`/api/billing/webhook`).
+
 ## [1.13.0] - 2026-12-19
 
 ### Added
