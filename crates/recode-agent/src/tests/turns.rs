@@ -232,6 +232,25 @@ async fn every_normal_run_is_told_to_batch_and_the_advice_names_only_offered_too
 }
 
 #[tokio::test]
+async fn a_turn_can_take_more_than_twenty_model_requests() {
+    use recode_llm::{MockProvider, MockStep};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("a.txt"), "a").unwrap();
+    let root = root.canonicalize().unwrap();
+    let mut steps: Vec<_> = (0..30)
+        .map(|_| MockStep::tool("read_file", serde_json::json!({"path": "a.txt"})))
+        .collect();
+    steps.push(MockStep::text("Done."));
+    let provider = Arc::new(MockProvider::with_steps("mock", steps));
+    let mut agent = Agent::new(provider.clone(), "main-model", &root, temp.path()).unwrap();
+    agent.turn("read it often", |_| {}).await.unwrap();
+    assert_eq!(provider.requests().len(), 31);
+}
+
+#[tokio::test]
 async fn a_chosen_effort_is_sent_with_every_request_and_none_leaves_the_default() {
     use recode_llm::{MockProvider, MockStep};
 

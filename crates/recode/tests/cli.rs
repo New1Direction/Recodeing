@@ -1396,7 +1396,7 @@ fn an_explicit_larger_request_budget_allows_a_longer_agent_turn() {
     let project = temp.path().join("project");
     fs::create_dir(&project).unwrap();
     let script = temp.path().join("script.json");
-    let mut steps = (0..20)
+    let mut steps = (0..100)
         .map(|_| serde_json::json!({"tool_calls":[{"name":"list_files","input":{}}]}))
         .collect::<Vec<_>>();
     steps.push(serde_json::json!({"text":"Finished the longer task."}));
@@ -1418,7 +1418,7 @@ fn an_explicit_larger_request_budget_allows_a_longer_agent_turn() {
         ],
     );
     assert!(!default.status.success());
-    assert!(String::from_utf8_lossy(&default.stderr).contains("20"));
+    assert!(String::from_utf8_lossy(&default.stderr).contains("limit of 100 model requests"));
 
     let extended = run(
         temp.path(),
@@ -1426,7 +1426,7 @@ fn an_explicit_larger_request_budget_allows_a_longer_agent_turn() {
         &[
             "--no-save",
             "--max-requests",
-            "25",
+            "105",
             "--mock",
             script.to_str().unwrap(),
             "-x",
@@ -1439,7 +1439,7 @@ fn an_explicit_larger_request_budget_allows_a_longer_agent_turn() {
         String::from_utf8_lossy(&extended.stderr)
     );
     assert!(String::from_utf8_lossy(&extended.stdout).contains("Finished the longer task."));
-    assert!(String::from_utf8_lossy(&extended.stderr).contains("model requests admitted: 21"));
+    assert!(String::from_utf8_lossy(&extended.stderr).contains("model requests admitted: 101"));
 }
 
 #[test]
