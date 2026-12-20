@@ -1,7 +1,7 @@
 //! Worktree apply and live HTML/CSS/JS preview serving helpers for `bakeoff_api.rs`.
 
 use crate::{Shared, status_response};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -65,10 +65,9 @@ pub(super) fn serve_worktree_file(
     wt_str: &str,
     raw_rel: &str,
 ) -> Response {
-    if let Some(sec_site) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok())
-        && sec_site.eq_ignore_ascii_case("cross-site")
-    {
-        return status_response(state, StatusCode::FORBIDDEN);
+    // This route answers GET only.
+    if let Some(refused) = crate::preview_origin::refuse(&Method::GET, headers, state) {
+        return refused;
     }
     let rel = Path::new(raw_rel.trim_start_matches('/'));
     for comp in rel.components() {
@@ -125,8 +124,9 @@ pub(super) fn serve_worktree_file(
     (
         StatusCode::OK,
         [
-            (header::CONTENT_TYPE, mime),
-            (header::CACHE_CONTROL, "no-store"),
+            (header::CONTENT_TYPE, HeaderValue::from_static(mime)),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            crate::preview_origin::who_may_frame_a_preview(state),
         ],
         body,
     )

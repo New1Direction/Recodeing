@@ -83,11 +83,18 @@
 
     const body = make("div", "rc-bake-stage");
     if (variant.has_web_preview) {
-      const frame = make("iframe", "rc-bake-iframe");
-      frame.title = `${variant.spec?.label || variant.side} Live Preview`;
-      frame.setAttribute("sandbox", "allow-scripts allow-forms allow-same-origin");
-      frame.src = `/api/bakeoff/${encodeURIComponent(bake.id)}/preview/${encodeURIComponent(variant.side)}/?t=${bake.created_unix}`;
-      body.append(frame);
+      // Bake-off previews load from the preview origin, like every live preview (ui/preview-origin.js).
+      const path = `/api/bakeoff/${encodeURIComponent(bake.id)}/preview/${encodeURIComponent(variant.side)}/?t=${bake.created_unix}`;
+      const target = globalThis.RecodePreviewOrigin.frameTarget(path, location, { hasSession: Boolean(token()) });
+      if (target.error) {
+        body.append(make("pre", "rc-bake-log", target.error));
+      } else {
+        const frame = make("iframe", "rc-bake-iframe");
+        frame.title = `${variant.spec?.label || variant.side} Live Preview`;
+        frame.setAttribute("sandbox", target.sandbox);
+        frame.src = target.src;
+        body.append(frame);
+      }
     } else {
       const pre = make(
         "pre",

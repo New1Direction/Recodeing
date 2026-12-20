@@ -306,6 +306,7 @@
     const b = make("button", "button quiet theme-trigger");
     b.type = "button";
     b.id = "mp-share-trigger";
+    b.dataset.labs = "";
     b.title = "Share live Multiplayer thread & Team File Tour";
     const badge = make("span", "changes-badge");
     badge.id = "mp-topbar-badge";
@@ -328,6 +329,8 @@
     };
   }
 
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot, { once: true });
-  else boot();
+  // A labs feature: it starts when the labs switch is on (labs.js).
+  const start = () => (globalThis.RecodeLabs ? globalThis.RecodeLabs.whenOn(boot) : boot());
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, { once: true });
+  else start();
 })();

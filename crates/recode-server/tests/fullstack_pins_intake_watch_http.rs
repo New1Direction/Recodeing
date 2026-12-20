@@ -88,9 +88,13 @@ async fn fullstack_app_db_behavioral_pins_url_blueprint_and_workspace_watch_work
         assert_eq!(r.status(), reqwest::StatusCode::OK, "failed {asset}");
     }
 
+    // Previews are served on their own origin: the same port under the name `localhost`.
+    let preview_origin = origin.replacen("127.0.0.1", "localhost", 1);
+    let preview_host = preview_origin.trim_start_matches("http://").to_owned();
     // `/app-preview/` injects `/recode-app-sdk.js`
     let preview_html = client
         .get(format!("{origin}/app-preview/"))
+        .header("Host", &preview_host)
         .send()
         .await
         .expect("preview")
@@ -102,8 +106,12 @@ async fn fullstack_app_db_behavioral_pins_url_blueprint_and_workspace_watch_work
     // 2. Full-Stack App DB CRUD + KV from `/app-preview/` Referer AND Data Inspector (`/api/app-db`)
     let inserted: Value = client
         .post(format!("{origin}/app-db/workspace/cards"))
-        .header("Origin", &origin)
-        .header("Referer", format!("{origin}/app-preview/index.html"))
+        .header("Host", &preview_host)
+        .header("Origin", &preview_origin)
+        .header(
+            "Referer",
+            format!("{preview_origin}/app-preview/index.html"),
+        )
         .json(&json!({ "title": "Launch App DB", "status": "doing" }))
         .send()
         .await
@@ -116,8 +124,12 @@ async fn fullstack_app_db_behavioral_pins_url_blueprint_and_workspace_watch_work
 
     let updated: Value = client
         .patch(format!("{origin}/app-db/workspace/cards/{doc_id}"))
-        .header("Origin", &origin)
-        .header("Referer", format!("{origin}/app-preview/index.html"))
+        .header("Host", &preview_host)
+        .header("Origin", &preview_origin)
+        .header(
+            "Referer",
+            format!("{preview_origin}/app-preview/index.html"),
+        )
         .json(&json!({ "status": "done" }))
         .send()
         .await
@@ -129,8 +141,12 @@ async fn fullstack_app_db_behavioral_pins_url_blueprint_and_workspace_watch_work
 
     let kv_put: Value = client
         .put(format!("{origin}/app-db/workspace/_kv/sprint_number"))
-        .header("Origin", &origin)
-        .header("Referer", format!("{origin}/app-preview/index.html"))
+        .header("Host", &preview_host)
+        .header("Origin", &preview_origin)
+        .header(
+            "Referer",
+            format!("{preview_origin}/app-preview/index.html"),
+        )
         .json(&json!({ "value": 14 }))
         .send()
         .await

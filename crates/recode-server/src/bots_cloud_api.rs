@@ -34,6 +34,8 @@ pub(crate) mod multiplayer_api;
 pub(crate) mod orb_fleet_api;
 #[path = "portal_proxy.rs"]
 pub(crate) mod portal_proxy;
+#[path = "portal_session.rs"]
+pub(crate) mod portal_session;
 #[path = "puck_api.rs"]
 pub(crate) mod puck_api;
 #[path = "satellites_api.rs"]

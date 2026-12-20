@@ -185,8 +185,12 @@ async fn dev_proxy_provider_ping_hunk_stage_and_context_suggest_work_end_to_end(
         .expect("clear dev logs");
     assert!(clear_logs.status().is_success());
 
+    // Previews are served on their own origin: the same port under the name `localhost`.
+    let preview_origin = origin.replacen("127.0.0.1", "localhost", 1);
+    let preview_host = preview_origin.trim_start_matches("http://").to_owned();
     let proxied_html = client
         .get(format!("{origin}/dev-proxy/{vite_port}/"))
+        .header("Host", &preview_host)
         .send()
         .await
         .expect("proxied html")
@@ -200,6 +204,7 @@ async fn dev_proxy_provider_ping_hunk_stage_and_context_suggest_work_end_to_end(
 
     let proxied_js = client
         .get(format!("{origin}/dev-proxy/{vite_port}/src/main.ts"))
+        .header("Host", &preview_host)
         .send()
         .await
         .expect("proxied js")

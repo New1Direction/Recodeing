@@ -97,9 +97,13 @@ async fn live_stream_runtime_telemetry_bakeoff_and_ship_work_end_to_end() {
         assert_eq!(r.status(), reqwest::StatusCode::OK, "failed {asset}");
     }
 
+    // Previews are served on their own origin: the same port under the name `localhost`.
+    let preview_origin = origin.replacen("127.0.0.1", "localhost", 1);
+    let preview_host = preview_origin.trim_start_matches("http://").to_owned();
     // 2. Verify `/app-preview/` injects BOTH the runtime telemetry head bridge and tap-to-edit bridge
     let preview_html = client
         .get(format!("{origin}/app-preview/"))
+        .header("Host", &preview_host)
         .send()
         .await
         .expect("preview")
@@ -113,8 +117,12 @@ async fn live_stream_runtime_telemetry_bakeoff_and_ship_work_end_to_end() {
     //    the admin Bearer token, deduplicates spam, and surfaces inside `/api/visual/audit` findings!
     let rt_post: Value = client
         .post(format!("{origin}/api/runtime/telemetry"))
-        .header("Origin", &origin)
-        .header("Referer", format!("{origin}/app-preview/index.html"))
+        .header("Host", &preview_host)
+        .header("Origin", &preview_origin)
+        .header(
+            "Referer",
+            format!("{preview_origin}/app-preview/index.html"),
+        )
         .json(&json!({
             "kind": "uncaught_error",
             "message": "TypeError: Cannot read properties of null (reading 'addEventListener')",
@@ -260,6 +268,7 @@ async fn live_stream_runtime_telemetry_bakeoff_and_ship_work_end_to_end() {
 
     let prev_b = client
         .get(format!("{origin}/api/bakeoff/{bake_id}/preview/b"))
+        .header("Host", &preview_host)
         .send()
         .await
         .expect("preview b")

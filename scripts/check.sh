@@ -38,6 +38,8 @@ node --test crates/recode-press/tests/gallery.test.cjs
 node --test crates/recode-server/tests/pressings-view.test.cjs
 node --test crates/recode-server/tests/swarms.test.cjs
 node --test crates/recode-server/tests/walkaway.test.cjs
+node --test crates/recode-server/tests/labs.test.cjs
+node --test crates/recode-server/tests/preview-origin.test.cjs
 node --test crates/recode-server/tests/toolbox-review.test.cjs
 node --test crates/recode-server/tests/bots-no-project.test.cjs
 node --test tests/install.test.cjs

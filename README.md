@@ -237,11 +237,17 @@ recode bench --provider anthropic --model claude-sonnet-5-5 --suite all --unplug
 
 Recodeing **`v1.23.1`** also carries newer features built on the same agent: an app builder with a live preview (App Studio), agents on remote machines (Cloud Orbs), Walk Away runs, phone pairing and shared rooms. The guide is [STUDIO_AND_CLOUD.md](docs/STUDIO_AND_CLOUD.md).
 
-**Limits:** these have had far less use and testing than the command line, and they keep fewer of the limits in the table at the top:
+**Limits:** these have had far less use and testing than the command line, and they keep fewer of the limits in the table at the top. Cloud agents, Walk Away, phone pairing, shared rooms and preview links are off until you turn them on, on the dashboard's Labs page or with `RECODE_LABS=1`:
 
 - A remote agent does not enforce the spend ceiling: the setting is passed to it and nothing reads it.
 - A Walk Away run records its cost as zero instead of unknown.
 - Phone pairing listens on every network interface for as long as it is on.
+- Anyone who has a shared room's link can read that thread and post to it.
+- A preview link's page is served on the dashboard's own origin.
+
+The rest are on without a switch:
+
+- A live preview runs on its own origin (`localhost`, where the dashboard is `127.0.0.1`), so the app being previewed cannot read the dashboard's session token. This rests on the browser's same-origin rule, and previews do not load when the dashboard is opened under a remote host name.
 - The dashboard's shell pane runs commands outside the sandbox.
 - Publishing a site through the hosted gateway is switched off.
 

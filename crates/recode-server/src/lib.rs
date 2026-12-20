@@ -19,6 +19,7 @@ pub mod cloud_auth;
 mod field_api;
 mod files_api;
 mod gemini_agent_api;
+mod labs;
 pub mod live_ui;
 mod live_ui_css;
 mod materials_api;
@@ -26,6 +27,7 @@ mod memory_api;
 mod oracle_model;
 mod permissions_api;
 mod pressings_api;
+mod preview_origin;
 mod project_fs;
 mod project_settings;
 mod protein_api;
@@ -844,6 +846,10 @@ fn router(state: Arc<Shared>) -> Router {
         .merge(swarm_assets::swarm_routes())
         .merge(chat_visuals_assets::routes())
         .merge(walkaway::router())
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            labs::gate,
+        ))
         .with_state(state)
 }
 
@@ -851,24 +857,17 @@ pub(crate) fn host_matches(headers: &HeaderMap, state: &Shared) -> bool {
     headers
         .get(header::HOST)
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|h| state.cloud_access.host_allowed(&state.host, h))
+        .is_some_and(|h| preview_origin::is_dashboard_host(state, h))
 }
 
 pub(crate) fn origin_matches(headers: &HeaderMap, state: &Shared) -> bool {
     headers
         .get(header::ORIGIN)
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|o| state.cloud_access.origin_allowed(&state.origin, o))
+        .is_some_and(|o| preview_origin::is_dashboard_origin(state, o))
 }
 
-/// Compare two secrets without stopping at the first different byte.
-pub(crate) fn secret_eq(candidate: &str, secret: &str) -> bool {
-    let (a, b) = (candidate.as_bytes(), secret.as_bytes());
-    if a.len() != b.len() {
-        return false;
-    }
-    a.iter().zip(b).fold(0_u8, |diff, (x, y)| diff | (x ^ y)) == 0
-}
+pub(crate) use cloud_auth::secret_eq;
 
 fn has_valid_bearer(headers: &HeaderMap, state: &Shared) -> bool {
     let Some(raw) = headers
@@ -929,10 +928,8 @@ fn authenticated(headers: &HeaderMap, state: &Shared) -> bool {
 }
 
 pub(crate) fn apply_security_headers(response: &mut Response, state: &Shared) {
-    let frames = match pressings_api::frame_origin(&state.config) {
-        Some(origin) => format!("'self' {origin}"),
-        None => "'self'".to_owned(),
-    };
+    let gallery = pressings_api::frame_origin(&state.config);
+    let frames = preview_origin::dashboard_frame_sources(state, gallery);
     let csp = format!(
         "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; connect-src 'self' {}; img-src 'self' data:; media-src 'self'; frame-src {frames}; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         state.cloud_access.connect_src_tokens(&state.host)
@@ -1469,7 +1466,7 @@ mod tests {
         Arc::new(Shared {
             host: "127.0.0.1:1234".into(),
             origin: "http://127.0.0.1:1234".into(),
-            cloud_access: cloud_auth::CloudAccess::default(),
+            cloud_access: cloud_auth::CloudAccess::for_tests_with_labs_on(),
             token: "secret".into(),
             protocol: "recode-v1.secret".into(),
             config: DashboardConfig {
@@ -1551,13 +1548,14 @@ mod tests {
         let mut state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
         state.config.pressings_origin = Some("http://127.0.0.1:4567".into());
         assert!(
-            csp_of(&state).contains("frame-src 'self' http://127.0.0.1:4567;"),
+            csp_of(&state)
+                .contains("frame-src 'self' http://localhost:1234 http://127.0.0.1:4567;"),
             "{}",
             csp_of(&state)
         );
         state.config.pressings_origin = Some("http://evil.example; script-src *".into());
         assert!(
-            csp_of(&state).contains("frame-src 'self';"),
+            csp_of(&state).contains("frame-src 'self' http://localhost:1234;"),
             "{}",
             csp_of(&state)
         );
@@ -1567,7 +1565,7 @@ mod tests {
     fn frame_src_is_self_only_without_pressings() {
         let state = test_state("demo", None);
         assert!(
-            csp_of(&state).contains("frame-src 'self';"),
+            csp_of(&state).contains("frame-src 'self' http://localhost:1234;"),
             "{}",
             csp_of(&state)
         );

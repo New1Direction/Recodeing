@@ -13,6 +13,10 @@ use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
+#[path = "orb_ssh_command.rs"]
+mod orb_ssh_command;
+use orb_ssh_command::{SshOrbRun, docker_run_line, download_line, is_safe_ssh_host, upload_line};
+
 fn encode_base64(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
@@ -157,6 +161,13 @@ pub(super) async fn run_orb_driver(
                 update_orb(state, &orb.id, |o| o.status = "NEEDS_CONFIG".into());
                 return;
             }
+            if !is_safe_ssh_host(&cfg.ssh_host) {
+                append_log(
+                    "Error: the SSH Docker host starts with `-`, so ssh would read it as an option. Nothing was run.",
+                );
+                update_orb(state, &orb.id, |o| o.status = "NEEDS_CONFIG".into());
+                return;
+            }
             append_log(&format!(
                 "Streaming Git bundle over SSH to `{}` and launching isolated container...",
                 cfg.ssh_host
@@ -176,7 +187,7 @@ pub(super) async fn run_orb_driver(
                         "-o",
                         "ConnectTimeout=10",
                         &cfg.ssh_host,
-                        &format!("cat > {remote_in}"),
+                        &upload_line(&remote_in),
                     ])
                     .stdin(Stdio::piped())
                     .stdout(Stdio::null())
@@ -189,13 +200,14 @@ pub(super) async fn run_orb_driver(
                 let _ = upload.wait().await;
             }
 
-            let container_cmd = format!(
-                "set -e; git clone {remote_in} /work 2>/dev/null || mkdir -p /work; cd /work; \
-                 git checkout -B {} 2>/dev/null || true; \
-                 if command -v recode >/dev/null 2>&1; then recode --full-auto --no-push -p {:?}; fi; \
-                 if [ -d .git ]; then git bundle create {remote_out} HEAD; fi",
-                orb.branch, orb.prompt
-            );
+            let remote_line = docker_run_line(&SshOrbRun {
+                image: &cfg.orb_image,
+                max_cost_micro_usd: micro_usd,
+                bundle_in: &remote_in,
+                bundle_out: &remote_out,
+                branch: &orb.branch,
+                prompt: &orb.prompt,
+            });
             let out = Command::new("ssh")
                 .args([
                     "-o",
@@ -203,17 +215,7 @@ pub(super) async fn run_orb_driver(
                     "-o",
                     "ConnectTimeout=10",
                     &cfg.ssh_host,
-                    "docker",
-                    "run",
-                    "--rm",
-                    "-v",
-                    "/tmp:/tmp",
-                    "-e",
-                    &format!("RECODE_MAX_COST_MICRO_USD={micro_usd}"),
-                    &cfg.orb_image,
-                    "sh",
-                    "-lc",
-                    &container_cmd,
+                    &remote_line,
                 ])
                 .stdin(Stdio::null())
                 .output()
@@ -227,7 +229,7 @@ pub(super) async fn run_orb_driver(
                             "-o",
                             "BatchMode=yes",
                             &cfg.ssh_host,
-                            &format!("cat {remote_out}"),
+                            &download_line(&remote_out),
                         ])
                         .stdin(Stdio::null())
                         .output()

@@ -4,7 +4,7 @@
 //! open a time-boxed, 1-click revocable LAN/Tailscale Phone Bridge (`phone_bridge.rs`) gated by a
 //! single-use 5-minute QR ticket (`/pair/{ticket}`).
 
-use crate::{Shared, api_authenticated, json_response, secret_eq, status_response};
+use crate::{Shared, api_authenticated, host_matches, json_response, secret_eq, status_response};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Path as AxumPath, Query, State};
@@ -369,10 +369,14 @@ async fn get_qr_svg(
     headers: HeaderMap,
     Query(q): Query<QrQuery>,
 ) -> Response {
+    // The page shows the QR in an `img`, which cannot send a header, so the token may come in
+    // the address. It still has to be asked of the dashboard's own host name.
+    let token_in_address = q
+        .token
+        .as_deref()
+        .is_some_and(|t| secret_eq(t, &state.token));
     let authed = api_authenticated(&headers, &state, false)
-        || q.token
-            .as_deref()
-            .is_some_and(|t| secret_eq(t, &state.token));
+        || (host_matches(&headers, &state) && token_in_address);
     if !authed {
         return status_response(&state, StatusCode::FORBIDDEN);
     }

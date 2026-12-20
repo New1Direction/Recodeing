@@ -66,6 +66,7 @@ async fn first_principles_pillars_work_end_to_end() {
         },
         CloudBindOptions {
             recode_home: Some(temp.path().join("recode-home")),
+            labs: Some(true),
             ..CloudBindOptions::default()
         },
     )
@@ -113,8 +114,12 @@ async fn first_principles_pillars_work_end_to_end() {
     assert!(app_path.join(".git").is_dir());
     assert!(app_path.join("index.html").is_file());
 
+    // Previews are served on their own origin: the same port under the name `localhost`.
+    let preview_origin = origin.replacen("127.0.0.1", "localhost", 1);
+    let preview_host = preview_origin.trim_start_matches("http://").to_owned();
     let preview_html = client
         .get(format!("{origin}/app-preview/"))
+        .header("Host", &preview_host)
         .send()
         .await
         .expect("preview get")
@@ -129,6 +134,7 @@ async fn first_principles_pillars_work_end_to_end() {
     for blocked in ["/app-preview/.env", "/app-preview/.git/config"] {
         let res = client
             .get(format!("{origin}{blocked}"))
+            .header("Host", &preview_host)
             .send()
             .await
             .expect("blocked get");
