@@ -312,6 +312,13 @@ extension AppDelegate {
         let viewItem = NSMenuItem()
         let viewMenu = NSMenu(title: "View")
         viewMenu.addItem(
+            withTitle: "Command Palette…",
+            action: #selector(openCommandPaletteFromMenu(_:)), keyEquivalent: "k")
+        viewMenu.addItem(
+            withTitle: "Toggle Sidebar",
+            action: #selector(toggleSidebarFromMenu(_:)), keyEquivalent: "b")
+        viewMenu.addItem(.separator())
+        viewMenu.addItem(
             withTitle: "Reload Page", action: #selector(reloadPage(_:)), keyEquivalent: "r")
         let clearLabelsItem = NSMenuItem(
             title: "Clear Labels Mode", action: #selector(toggleClearLabelsMode(_:)),
@@ -352,6 +359,30 @@ extension AppDelegate {
     @objc func toggleClearLabelsMode(_ sender: Any?) {
         activePage.evaluateJavaScript(
             "window.RecodeAgentReady?.setClearLabels(!window.RecodeAgentReady.isClearLabelsOn(), true)",
+            completionHandler: nil)
+    }
+
+    @objc func openModelsSettingsFromMenu(_ sender: Any?) {
+        activePage.evaluateJavaScript(
+            "document.getElementById('models-trigger')?.click()",
+            completionHandler: nil)
+    }
+
+    @objc func newConversationFromMenu(_ sender: Any?) {
+        activePage.evaluateJavaScript(
+            "document.getElementById('rail-new-chat-btn')?.click(); document.getElementById('prompt')?.focus();",
+            completionHandler: nil)
+    }
+
+    @objc func openCommandPaletteFromMenu(_ sender: Any?) {
+        activePage.evaluateJavaScript(
+            "document.getElementById('rail-cmdk-btn')?.click()",
+            completionHandler: nil)
+    }
+
+    @objc func toggleSidebarFromMenu(_ sender: Any?) {
+        activePage.evaluateJavaScript(
+            "document.getElementById('rail-toggle')?.click()",
             completionHandler: nil)
     }
 }

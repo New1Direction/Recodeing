@@ -1,20 +1,21 @@
 "use strict";
-// Live Tool Output Streaming Terminal & Mid-Turn Steering HUD (`live-steer.js`).
-// Displays real-time redacted stdout/stderr lines from `/api/tools/stream` while foreground
-// commands run, and provides 1-click mid-turn steering (`punch_in` vs `line_up`) without
-// hard-killing the running turn.
+// Compact Live Command Stream Strip & Programmatic Mid-Turn Steering API (`live-steer.js`).
+// Zero idle HTTP polling: watches `#state` / `#cut` via MutationObserver and polls
+// `/api/tools/stream` ONLY while an active turn is running. Appears above `#composer` ONLY when a
+// foreground shell command is actively executing (no duplicate text box, no layout jump on normal
+// turns; mid-turn steering lives directly in `#composer`).
 (() => {
   const SESSION_TOKEN_KEY = "recode-session-token";
   let dockEl = null;
   let termBodyEl = null;
   let cmdLabelEl = null;
   let statusBadgeEl = null;
-  let steerInputEl = null;
-  let modeSelect = "punch_in";
-  let collapsed = false;
+  let toggleBtnEl = null;
+  let expanded = false;
   let currentRunSeq = 0;
   let lastLineSeq = 0;
   let pollTimer = null;
+  let pollBusy = false;
 
   function token() {
     try {
@@ -41,6 +42,11 @@
   }
 
   function isTurnWorking() {
+    const stateEl = document.getElementById("state");
+    if (stateEl && !stateEl.classList.contains("is-idle")) {
+      const txt = (stateEl.textContent || "").toLowerCase();
+      if (/working|running|thinking|streaming/.test(txt)) return true;
+    }
     const statusEl = document.getElementById("status-label");
     if (statusEl && /working|running|thinking/i.test(statusEl.textContent || "")) {
       return true;
@@ -83,94 +89,25 @@
 
     const topBar = el("div", "rc-live-steer-head");
     const leftGroup = el("div", "rc-live-steer-title");
-    statusBadgeEl = el("span", "rc-live-pill is-running", "● Live");
-    cmdLabelEl = el("code", "rc-live-cmd", "Agent working…");
+    statusBadgeEl = el("span", "rc-live-pill is-running", "Running");
+    cmdLabelEl = el("code", "rc-live-cmd", "");
     leftGroup.append(statusBadgeEl, cmdLabelEl);
 
     const rightGroup = el("div", "rc-live-steer-actions");
-    const toggleBtn = el("button", "rc-mini-btn", "▾ Output");
-    toggleBtn.type = "button";
-    toggleBtn.addEventListener("click", () => {
-      collapsed = !collapsed;
-      if (termBodyEl) termBodyEl.hidden = collapsed || termBodyEl.childElementCount === 0;
-      toggleBtn.textContent = collapsed ? "▸ Output" : "▾ Output";
+    toggleBtnEl = el("button", "rc-mini-btn", "Output");
+    toggleBtnEl.type = "button";
+    toggleBtnEl.addEventListener("click", () => {
+      expanded = !expanded;
+      if (termBodyEl) termBodyEl.hidden = !expanded || termBodyEl.childElementCount === 0;
+      toggleBtnEl.textContent = expanded ? "Hide output" : "Output";
     });
-
-    const bakeBtn = el("button", "rc-mini-btn", "2x Compare");
-    if (typeof globalThis.rcSetIconText === "function") {
-      globalThis.rcSetIconText(bakeBtn, "split", "2x Compare", 12);
-    }
-    bakeBtn.type = "button";
-    bakeBtn.title = "Fork a 2x side-by-side parallel model bake-off";
-    bakeBtn.addEventListener("click", () => {
-      window.RecodeBakeoff?.openModal("");
-    });
-
-    rightGroup.append(bakeBtn, toggleBtn);
+    rightGroup.append(toggleBtnEl);
     topBar.append(leftGroup, rightGroup);
 
     termBodyEl = el("div", "rc-live-term-body");
     termBodyEl.hidden = true;
 
-    // Mid-turn steer bar
-    const steerRow = el("div", "rc-live-steer-bar");
-    const modeBtn = el("button", "rc-steer-mode-btn", "Steer Now");
-    if (typeof globalThis.rcSetIconText === "function") {
-      globalThis.rcSetIconText(modeBtn, "bolt", "Steer Now", 12);
-    }
-    modeBtn.type = "button";
-    modeBtn.title = "Toggle between injecting before the next step (punch_in) or queueing after turn (line_up)";
-    modeBtn.addEventListener("click", () => {
-      modeSelect = modeSelect === "punch_in" ? "line_up" : "punch_in";
-      const nextText = modeSelect === "punch_in" ? "Steer Now" : "Queue Next";
-      const nextIco = modeSelect === "punch_in" ? "bolt" : "clock";
-      if (typeof globalThis.rcSetIconText === "function") {
-        globalThis.rcSetIconText(modeBtn, nextIco, nextText, 12);
-      } else {
-        modeBtn.textContent = nextText;
-      }
-      modeBtn.classList.toggle("is-queue", modeSelect === "line_up");
-    });
-
-    steerInputEl = el("input", "rc-steer-input");
-    steerInputEl.type = "text";
-    steerInputEl.placeholder = "Nudge the running turn without stopping (e.g. 'skip slow integration tests')…";
-
-    const sendSteerBtn = el("button", "rc-steer-send-btn", "↳ Send");
-    sendSteerBtn.type = "button";
-    const submitSteer = () => {
-      if (!steerInputEl) return;
-      const val = steerInputEl.value.trim();
-      if (!val) return;
-      if (dispatchSteer(val, modeSelect)) {
-        steerInputEl.value = "";
-      }
-    };
-    sendSteerBtn.addEventListener("click", submitSteer);
-    steerInputEl.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        submitSteer();
-      }
-    });
-
-    steerRow.append(modeBtn, steerInputEl, sendSteerBtn);
-
-    const chipsRow = el("div", "rc-steer-chips");
-    for (const [label, prompt] of [
-      ["↳ Skip slow tests", "Skip slow integration tests for now and focus on fast unit checks."],
-      ["↳ Minimal surgical diff", "Keep the diff minimal and surgical—avoid unrelated refactors."],
-      ["↳ Verify & wrap up", "Run the verification check now and summarize what changed."],
-    ]) {
-      const chip = el("button", "rc-steer-chip", label);
-      chip.type = "button";
-      chip.addEventListener("click", () => {
-        dispatchSteer(prompt, "punch_in");
-      });
-      chipsRow.append(chip);
-    }
-
-    dockEl.append(topBar, termBodyEl, steerRow, chipsRow);
+    dockEl.append(topBar, termBodyEl);
     composer.parentElement.insertBefore(dockEl, composer);
     return dockEl;
   }
@@ -191,70 +128,105 @@
         termBodyEl.firstElementChild?.remove();
       }
     }
-    if (!collapsed && termBodyEl.childElementCount > 0) {
+    if (expanded && termBodyEl.childElementCount > 0) {
       termBodyEl.hidden = false;
       termBodyEl.scrollTop = termBodyEl.scrollHeight;
     }
   }
 
+  function stopPolling() {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    if (dockEl) dockEl.hidden = true;
+  }
+
   async function pollStream() {
-    const working = isTurnWorking();
+    if (pollBusy || document.hidden) return;
+    if (!isTurnWorking()) {
+      stopPolling();
+      return;
+    }
     const dock = ensureDock();
     if (!dock) return;
 
-    const snap = await apiGet(`/api/tools/stream?after_seq=${currentRunSeq ? lastLineSeq : 0}`).catch(
-      () => null,
-    );
-    const cmdRunning = Boolean(snap && snap.active && snap.running);
+    pollBusy = true;
+    try {
+      const snap = await apiGet(`/api/tools/stream?after_seq=${currentRunSeq ? lastLineSeq : 0}`).catch(
+        () => null,
+      );
+      const cmdRunning = Boolean(snap && snap.active && snap.running && snap.command);
+      if (!cmdRunning) {
+        dock.hidden = true;
+        return;
+      }
 
-    if (!working && !cmdRunning) {
-      dock.hidden = true;
-      return;
-    }
-
-    dock.hidden = false;
-    if (snap && snap.active && snap.run_seq) {
       if (snap.run_seq !== currentRunSeq) {
         currentRunSeq = snap.run_seq;
         lastLineSeq = 0;
-        if (termBodyEl) termBodyEl.replaceChildren();
-        // Reload all lines for the fresh run_seq if after_seq filtered them
+        if (termBodyEl) {
+          termBodyEl.replaceChildren();
+          termBodyEl.hidden = true;
+        }
         const full = await apiGet("/api/tools/stream?after_seq=0").catch(() => null);
         if (full && Array.isArray(full.lines)) appendLines(full.lines);
       } else if (Array.isArray(snap.lines) && snap.lines.length > 0) {
         appendLines(snap.lines);
       }
+
       const secs = ((snap.elapsed_ms || 0) / 1000).toFixed(1);
-      const shortCmd = String(snap.command || "").slice(0, 76);
-      if (cmdLabelEl) {
-        cmdLabelEl.textContent = snap.running
-          ? `$ ${shortCmd} · ${secs}s`
-          : `$ ${shortCmd} · exit ${snap.exit_code ?? 0} (${secs}s)`;
-      }
+      const shortCmd = String(snap.command || "").slice(0, 78);
+      if (cmdLabelEl) cmdLabelEl.textContent = `$ ${shortCmd} · ${secs}s`;
       if (statusBadgeEl) {
-        statusBadgeEl.textContent = snap.running ? "● Running tool" : "✓ Tool finished";
-        statusBadgeEl.className = `rc-live-pill ${snap.running ? "is-running" : "is-done"}`;
-      }
-    } else {
-      if (cmdLabelEl) cmdLabelEl.textContent = "Agent thinking & planning…";
-      if (statusBadgeEl) {
-        statusBadgeEl.textContent = "● Active turn";
+        statusBadgeEl.textContent = "Running";
         statusBadgeEl.className = "rc-live-pill is-running";
       }
+      if (toggleBtnEl) {
+        toggleBtnEl.hidden = !termBodyEl || termBodyEl.childElementCount === 0;
+      }
+      dock.hidden = false;
+    } finally {
+      pollBusy = false;
     }
   }
 
-  function startLoop() {
-    if (pollTimer) clearInterval(pollTimer);
-    pollTimer = setInterval(() => {
+  function syncPollingState() {
+    if (document.hidden || !isTurnWorking()) {
+      stopPolling();
+      return;
+    }
+    if (!pollTimer) {
       void pollStream();
-    }, 320);
+      pollTimer = setInterval(() => {
+        void pollStream();
+      }, 400);
+    }
+  }
+
+  function boot() {
+    if (typeof MutationObserver !== "undefined") {
+      const obs = new MutationObserver(() => syncPollingState());
+      for (const id of ["state", "cut", "status-label"]) {
+        const node = document.getElementById(id);
+        if (node) {
+          obs.observe(node, {
+            attributes: true,
+            childList: true,
+            characterData: true,
+            subtree: true,
+          });
+        }
+      }
+    }
+    document.addEventListener("visibilitychange", syncPollingState);
+    syncPollingState();
   }
 
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", startLoop);
+    document.addEventListener("DOMContentLoaded", boot, { once: true });
   } else {
-    startLoop();
+    boot();
   }
 
   window.RecodeLiveSteer = {

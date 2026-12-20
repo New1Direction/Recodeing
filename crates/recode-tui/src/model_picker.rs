@@ -16,8 +16,8 @@ pub(crate) enum LocalPicker {
 
 pub(crate) const TUI_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/help", "List commands & keybindings"),
-    ("/model", "Pick or switch active model & provider"),
-    ("/models", "Pick or switch active model & provider"),
+    ("/model", "Pick or switch active model & provider (Ctrl-P)"),
+    ("/models", "Pick or switch active model & provider (Ctrl-P)"),
     ("/resume", "Pick or resume a saved project conversation"),
     ("/effort", "Pick or set reasoning effort (auto|low..max)"),
     (
@@ -314,7 +314,11 @@ impl AppState {
 
     pub(crate) fn handle_local_picker_modal_key(&mut self, key: KeyEvent) -> UiAction {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        if (ctrl && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C')))
+        if (ctrl
+            && matches!(
+                key.code,
+                KeyCode::Char('c') | KeyCode::Char('C') | KeyCode::Char('p') | KeyCode::Char('P')
+            ))
             || matches!(key.code, KeyCode::Esc)
         {
             self.modal = None;
@@ -628,6 +632,10 @@ impl AppState {
         });
         self.local_picker = Some(LocalPicker::Effort);
         UiAction::None
+    }
+
+    pub(crate) fn open_model_picker(&mut self) -> UiAction {
+        self.handle_model_slash("")
     }
 
     fn handle_model_slash(&mut self, arg: &str) -> UiAction {

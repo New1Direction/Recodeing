@@ -572,17 +572,17 @@ body.rc-mode-builder .app-live-url-pill {
   }
 }
 
-/* Live Tool Output Streaming & Mid-Turn Steer HUD */
+/* Live Command Output Strip (shown only during active foreground shell commands) */
 .rc-live-steer-dock {
-  margin: 0 0 10px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  border: 1px solid var(--mint-border);
+  margin: 0 0 6px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
   background: color-mix(in srgb, var(--panel) 92%, transparent);
-  backdrop-filter: blur(14px);
+  backdrop-filter: blur(12px);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 .rc-live-steer-head {
   display: flex;

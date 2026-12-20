@@ -448,3 +448,57 @@ test("Native harness auto-activates Trial Gateway only when zero providers exist
   assert.equal(previewReloads, 1, "Live Split Preview reloads automatically after workspace write_file");
   assert.match(out.text, /Apex Plumbing/);
 });
+
+test("live-steer.js performs zero idle HTTP polling and injects no duplicate second text input", async () => {
+  let fetches = 0;
+  const created = [];
+  const mkNode = (tag) => {
+    const node = {
+      tagName: tag.toUpperCase(),
+      className: "",
+      id: "",
+      hidden: false,
+      textContent: "",
+      childElementCount: 0,
+      children: [],
+      classList: { contains: (c) => c === "is-idle", toggle() {} },
+      append(...kids) { this.children.push(...kids); this.childElementCount = this.children.length; },
+      replaceChildren(...kids) { this.children = [...kids]; this.childElementCount = kids.length; },
+      insertBefore(n) { this.children.push(n); this.childElementCount = this.children.length; },
+      addEventListener() {},
+      isConnected: true,
+    };
+    created.push(node);
+    return node;
+  };
+  const composerParent = mkNode("div");
+  const composer = mkNode("form");
+  composer.parentElement = composerParent;
+  const stateNode = mkNode("span");
+  stateNode.textContent = "Ready";
+
+  const sb = {
+    sessionStorage: { getItem: () => "tok" },
+    fetch: async () => { fetches += 1; return { ok: true, json: async () => ({ active: false }) }; },
+    setInterval: () => { throw new Error("must not start polling interval while idle"); },
+    clearInterval() {},
+    document: {
+      readyState: "complete",
+      hidden: false,
+      createElement: mkNode,
+      getElementById: (id) => (id === "composer" ? composer : id === "state" ? stateNode : null),
+      addEventListener() {},
+    },
+  };
+  sb.window = sb;
+  sb.globalThis = sb;
+  vm.runInNewContext(fs.readFileSync(path.join(UI_DIR, "live-steer.js"), "utf8"), sb);
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(fetches, 0, "zero HTTP requests to /api/tools/stream while idle");
+  assert.equal(
+    created.some((n) => n.tagName === "INPUT"),
+    false,
+    "must not create a duplicate second text input above #composer",
+  );
+  assert.equal(typeof sb.RecodeLiveSteer.steerNow, "function");
+});

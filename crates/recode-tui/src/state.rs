@@ -528,14 +528,9 @@ impl AppState {
                     self.show_steps = !self.show_steps;
                     return UiAction::None;
                 }
-                KeyCode::Char('a') | KeyCode::Char('A') => {
-                    self.cursor = 0;
-                    return UiAction::None;
-                }
-                KeyCode::Char('e') | KeyCode::Char('E') => {
-                    self.cursor = self.input.len();
-                    return UiAction::None;
-                }
+                KeyCode::Char('p') | KeyCode::Char('P') => return self.open_model_picker(),
+                KeyCode::Char('a') | KeyCode::Char('A') => { self.cursor = 0; return UiAction::None; }
+                KeyCode::Char('e') | KeyCode::Char('E') => { self.cursor = self.input.len(); return UiAction::None; }
                 KeyCode::Char('l') | KeyCode::Char('L') => {
                     self.entries.clear();
                     self.scroll_from_bottom = 0;
@@ -985,7 +980,7 @@ impl AppState {
         }
         if trimmed == "/shortcuts" {
             self.push_notice(
-                "Shortcuts: Enter send · Shift+Enter newline · Up/Down history · Tab complete /cmd or @file · Shift+Tab cycle mode · !<cmd> shell · Ctrl-O show or fold steps · Ctrl-L clear · Ctrl-C cancel · Ctrl-D or /quit exit",
+                "Shortcuts: Enter send · Shift+Enter newline · Ctrl-P switch model · Up/Down history · Tab complete /cmd or @file · Shift+Tab cycle mode · !<cmd> shell · Ctrl-O show or fold steps · Ctrl-L clear · Ctrl-C cancel · Ctrl-D or /quit exit",
                 false,
             );
             return UiAction::None;
