@@ -6,18 +6,18 @@
 
 Run autonomous repo tasks, Cloud Orbs, and full-stack app previews on any model or the AI plans you already pay for—OS-sandboxed, budget-capped, and open source across CLI, native Mac app, Browser Studio, and phone.
 
-[![Release v1.19.0](https://img.shields.io/badge/Release-v1.19.0-10b981?style=flat-square)](https://github.com/New1Direction/Recodeing/releases/tag/v1.19.0)
+[![Release v1.20.0](https://img.shields.io/badge/Release-v1.20.0-10b981?style=flat-square)](https://github.com/New1Direction/Recodeing/releases/tag/v1.20.0)
 [![Rust 1.92+](https://img.shields.io/badge/Rust-1.92%2B-orange?style=flat-square&logo=rust)](Cargo.toml)
 [![Unsafe Forbidden](https://img.shields.io/badge/unsafe-denied-brightgreen?style=flat-square)](Cargo.toml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue?style=flat-square)](LICENSE-MIT)
 
-[Website](https://new1direction.github.io/Recodeing/) · [Docs](https://new1direction.github.io/Recodeing/docs/) · [Browser Studio](https://new1direction.github.io/Recodeing/app/) · [Install](#install) · [Studio & Cloud](#app-studio-cloud-orbs--phone-remote) · [Models](#models-and-plans) · [Swarms](#swarms) · [Benchmarks](#benchmarks)
+[Website](https://new1direction.github.io/Recodeing/) · [Docs](https://new1direction.github.io/Recodeing/docs/) · [Install](#install) · [Native App & Cloud Orbs](#native-app-studio-cloud-orbs--phone-remote) · [Models](#models-and-plans) · [Swarms](#swarms) · [Benchmarks](#benchmarks)
 
 <br/>
 
-<img src="docs/assets/hero-demo.gif" alt="Recodeing live walkthrough: open-canvas Home, 1-click Client Quotes & Invoices app in Live Split Preview with persisted RecodeDB & CSV export, 0ms turbo glass Appearance Presets, and 1-click live HTTPS publishing." width="100%">
+<img src="docs/assets/hero-demo.gif" alt="Recodeing.app native macOS Studio walkthrough: open-canvas Home, 1-click Live Split App Preview with persisted RecodeDB & CSV export, 0ms turbo glass Appearance Presets, and 1-click live HTTPS publishing." width="100%">
 
-<sub><code>Recodeing.app</code> (macOS) &amp; Browser Studio — 1-click working business apps in <code>&lt;1s</code>, <code>0ms</code> glass Appearance Presets, CSV export, and 1-click live HTTPS publishing.</sub>
+<sub><code>Recodeing.app</code> (native macOS) &amp; <code>recode</code> CLI — OS-sandboxed Rust agent harness, <code>&lt;1s</code> Live Split Preview, <code>0ms</code> glass Appearance Presets, and 1-click live publishing.</sub>
 
 </div>
 
@@ -44,7 +44,7 @@ recode open             # open the native desktop app / Studio on this project
 recode update           # upgrade CLI + Recodeing.app in place
 ```
 
-Want to explore right now with nothing installed? Open [**Browser Studio**](https://new1direction.github.io/Recodeing/app/) or follow the [**2-Minute Quickstart**](https://new1direction.github.io/Recodeing/docs/docs/try-it).
+Follow the [**2-Minute Quickstart**](https://new1direction.github.io/Recodeing/docs/docs/try-it) or open the lightweight [**Web Preview**](https://new1direction.github.io/Recodeing/app/).
 
 <details>
 <summary><strong>Installer flags, Homebrew, local Ollama, and building from source</strong></summary>
@@ -55,7 +55,7 @@ Pass environment variables before `sh` (for example `curl -fsSL … | RECODE_NO_
 
 | Setting | What it does |
 | --- | --- |
-| `RECODE_VERSION=v1.19.0` | Install an exact release tag instead of latest. |
+| `RECODE_VERSION=v1.20.0` | Install an exact release tag instead of latest. |
 | `RECODE_INSTALL_DIR=~/bin` | Install `recode` into a custom directory. |
 | `RECODE_NO_MODIFY_PATH=1` | Do not edit shell startup files. |
 | `RECODE_NO_APP=1` | On macOS, install only the `recode` CLI binary. |
@@ -65,7 +65,7 @@ Pass environment variables before `sh` (for example `curl -fsSL … | RECODE_NO_
 ```sh
 npx recodeing@latest
 brew install New1Direction/tap/recode
-python3 scripts/package_vscode.py && code --install-extension integrations/vscode/dist/recodeing-1.19.0.vsix
+python3 scripts/package_vscode.py && code --install-extension integrations/vscode/dist/recodeing-1.20.0.vsix
 ```
 
 ### Local models (Ollama / LM Studio)
@@ -117,44 +117,35 @@ Prefer minimal harness prompting for frontier models? Pass `recode --unplugged -
 
 ---
 
-## App Studio, Cloud Orbs & Phone Remote
+## Native App Studio, Cloud Orbs & Phone Remote
 
-Recodeing **`v1.19.0`** unifies terminal autonomy with a full-stack visual **App Studio**, zero-mutation **Cloud Orb Fleet**, **Live Multiplayer Rooms**, and **2-Second QR Phone Pairing** ([full guide](docs/STUDIO_AND_CLOUD.md)):
+Recodeing **`v1.20.0`** pairs its OS-sandboxed Rust CLI & harness with a native macOS **App Studio** (`Recodeing.app`), zero-mutation **Cloud Orb Fleet**, **Live Multiplayer Rooms**, and **2-Second QR Phone Pairing** ([full guide](docs/STUDIO_AND_CLOUD.md)):
 
-![Recodeing v1.9 architecture connecting App Studio and RecodeDB to the OS-sandboxed Rust core, Cloud Orb Fleet, Multiplayer Rooms, and 2-Second QR Phone Pairing.](docs/assets/studio-and-cloud.svg)
+![Recodeing architecture connecting native App Studio and RecodeDB to the OS-sandboxed Rust core, Cloud Orb Fleet, Multiplayer Rooms, and 2-Second QR Phone Pairing.](docs/assets/studio-and-cloud.svg)
 
 | Capability | What you can do |
 | --- | --- |
-| **✨ Zero-Repo App Studio & `RecodeDB`** | Click **New App** to scaffold a web app with **Live Split Preview**, **🎯 Tap-to-Edit** DOM targeting, closed-loop runtime error auto-fix, and built-in `/recode-app-sdk.js` JSON collections + KV + live SSE sync. |
-| **☁️ Cloud Orb Fleet & Dirty-Tree Teleport** | Offload tasks to **Fly.io VMs**, **SSH Docker hosts**, or **local worktrees** via temporary-index Git bundles (exporting tracked *and* untracked edits with zero working-tree mutation) or GitHub/Linear/HMAC webhooks. |
-| **📱 2-Second QR Phone Pairing** | Scan a locally generated ISO 18004 SVG QR code over Tailscale MagicDNS or LAN (`0` open LAN ports by default; single-use 5m ticket → revocable `HttpOnly` Pocket Remote) to test live apps on real iOS/Android hardware or steer from the couch. |
-| **👥 Multiplayer, Librarian & 5-Chapter Tour** | Share `/shared/{token}` live SSE rooms with co-steering, query upstream repos read-only via `/librarian owner/repo`, and review diffs in 5 architectural chapters with `<100ms` Cursor / VS Code / Zed / Xcode jumps. |
-| **🧾 Work Receipts, E2E Video & Pins** | Scrub Playwright/Cypress/Maestro videos inline over HTTP `206`, grab video frames into chat, pin UI/shell invariants with **📌 Behavioral Pins**, and publish via **🚀 1-Click Ship** after a pre-flight secret scan. |
+| **Native App Studio & `RecodeDB`** | Scaffold or attach any web app with **Live Split Preview**, **Tap-to-Edit** DOM targeting, closed-loop runtime error auto-fix, and built-in `/recode-app-sdk.js` JSON collections + KV + live SSE sync. |
+| **Cloud Orb Fleet & Dirty-Tree Teleport** | Offload tasks to **Fly.io VMs**, **SSH Docker hosts**, or **local worktrees** via temporary-index Git bundles (exporting tracked *and* untracked edits with zero working-tree mutation) or GitHub/Linear/HMAC webhooks. |
+| **2-Second QR Phone Pairing** | Scan a locally generated ISO 18004 SVG QR code over Tailscale MagicDNS or LAN (`0` open LAN ports by default; single-use 5m ticket → revocable `HttpOnly` Pocket Remote) to test live apps on real iOS/Android hardware or steer remotely. |
+| **Multiplayer, Librarian & 5-Chapter Tour** | Share `/shared/{token}` live SSE rooms with co-steering, query upstream repos read-only via `/librarian owner/repo`, and review diffs in 5 architectural chapters with `<100ms` Cursor / VS Code / Zed / Xcode jumps. |
+| **Work Receipts, E2E Video & Pins** | Scrub Playwright/Cypress/Maestro videos inline over HTTP `206`, grab video frames into chat, pin UI/shell invariants with **Behavioral Pins**, and publish via **1-Click Publish & Ship PR** after a pre-flight secret scan. |
 
-<img src="docs/assets/cloud-orbs-and-phone.png" alt="Cloud Orb Fleet modal launching isolated Fly.io or SSH Docker Orbs with a $5 Spend Fuse beside 2-Second QR Phone Pairing with a local ISO 18004 SVG QR code." width="100%">
-
-<br/>
-
-<img src="docs/assets/history-threads.png" alt="Walk Away parallel isolated Git worktree fleet showing a $0.07 / $2.00 hard spend cap, 10 passing tests, and 2x Race proof comparison." width="100%">
+<img src="docs/assets/cloud-orbs-and-phone.png" alt="Recodeing.app Cloud Orb Fleet and 2-Second QR Phone Pairing with local ISO 18004 SVG QR code." width="100%">
 
 <br/>
 
-<img src="docs/assets/files-ide.png" alt="Recodeing v1.9 built-in Files and Editor IDE editing src/cache.py with syntax highlighting, git change badges, and 1-click Ask Chat." width="100%">
+<img src="docs/assets/history-threads.png" alt="Recodeing.app parallel isolated Git worktree runs with hard USD spend caps and verified test receipts." width="100%">
 
 <br/>
 
-<img src="docs/assets/looks.jpg" alt="Recodeing v1.9 in four of its 12 glass and material presets: Event Horizon, Koi Pond, Northern Lights, and Night Surf." width="100%">
-
-<sub>Four of Recodeing's 12 material presets and 24 GPU wallpapers: <b>Event Horizon</b>, <b>Koi Pond</b>, <b>Northern Lights</b>, and <b>Night Surf</b> (<a href="docs/MATERIALS.md">Looks guide</a>).</sub>
-
-<details>
-<summary><strong>Zero-install Browser Studio (WebAssembly + OPFS + RecodeDB)</strong></summary>
+<img src="docs/assets/files-ide.png" alt="Recodeing.app built-in Files and Editor pane in Pro Dev mode with syntax highlighting, git change badges, and 1-click Ask Chat." width="100%">
 
 <br/>
 
-<img src="docs/assets/browser-os.png" alt="Zero-install Browser Studio running in WebAssembly + OPFS with Live Split App Preview and RecodeDB." width="100%">
+<img src="docs/assets/looks.jpg" alt="Recodeing.app in four of its 12 glass and material presets: Event Horizon, Koi Pond, Northern Lights, and Night Surf." width="100%">
 
-</details>
+<sub>Four of Recodeing's 12 material presets and 24 GPU wallpapers in <code>Recodeing.app</code>: <b>Event Horizon</b>, <b>Koi Pond</b>, <b>Northern Lights</b>, and <b>Night Surf</b> (<a href="docs/MATERIALS.md">Looks guide</a>).</sub>
 
 ---
 
@@ -305,7 +296,7 @@ Browse the searchable [**Recodeing Documentation Site**](https://new1direction.g
 
 | Category | Guides |
 | --- | --- |
-| **Start Here** | [**2-Minute Quickstart**](docs/TRY_IT.md) · [**Use a Claude Plan**](docs/CLAUDE_AGENT.md) · [**Use a ChatGPT Plan**](docs/CHATGPT_PLAN.md) · [**Use a Gemini Plan**](docs/GEMINI_AGENT.md) · [**Recodeing, Explained**](docs/EXPLAINED.md) · [**FAQ**](docs/FAQ.md) · [**Changelog (v1.19.0)**](CHANGELOG.md) |
+| **Start Here** | [**2-Minute Quickstart**](docs/TRY_IT.md) · [**Use a Claude Plan**](docs/CLAUDE_AGENT.md) · [**Use a ChatGPT Plan**](docs/CHATGPT_PLAN.md) · [**Use a Gemini Plan**](docs/GEMINI_AGENT.md) · [**Recodeing, Explained**](docs/EXPLAINED.md) · [**FAQ**](docs/FAQ.md) · [**Changelog (v1.20.0)**](CHANGELOG.md) |
 | **Studio, Cloud & Team** | [**App Studio, Cloud Orbs & Phone**](docs/STUDIO_AND_CLOUD.md) · [**Mac App & Live Dashboard**](docs/DASHBOARD.md) · [**Swarm Guide (`/swarm` & `--swarm`)**](docs/SWARM_GUIDE.md) · [**Background Bots**](docs/BOTS.md) · [**Self-Hosted Cloud Server**](docs/CLOUD.md) · [**Team Governance & Proof PRs**](docs/TEAM_AND_PROOF.md) |
 | **CLI, Editors & Customization** | [**CLI Reference**](docs/REFERENCE.md) · [**ACP Editors (Zed & T3 Code)**](docs/ACP.md) · [**MCP Guide**](docs/MCP_GUIDE.md) · [**Unplugged Mode**](docs/UNPLUGGED.md) · [**Pressings**](docs/PRESSINGS.md) · [**Looks & Materials**](docs/MATERIALS.md) · [**Wallpapers**](docs/WALLPAPERS.md) · [**Themes & Mods**](docs/THEMES_AND_MODS.md) |
 | **Safety, Benchmarks & Reference** | [**Safety & Boundaries**](docs/SAFETY.md) · [**Instant Sandbox (Wasm Linux)**](docs/SANDBOX.md) · [**Cost Benchmarks (`recode bench`)**](docs/BENCHMARKS.md) · [**Benchmarks (V2)**](RESULTS_V2.md) · [**Memory & Trace Vault**](docs/MEMORY_AND_VAULT.md) · [**Offline Demo & Build from Source**](docs/GETTING_STARTED.md) · [**Architecture**](docs/ARCHITECTURE.md) · [**Tool Contracts**](docs/TOOLS.md) · [**Decision Kernel**](docs/KERNEL.md) · [**Docs Hub**](docs/README.md) |

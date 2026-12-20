@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const VERSION = process.env.RECODE_VERSION || "v1.19.0";
+const VERSION = process.env.RECODE_VERSION || "v1.20.0";
 const REPO = process.env.RECODE_REPO || "New1Direction/Recodeing";
 
 export function targetTriple(platform = process.platform, arch = process.arch) {

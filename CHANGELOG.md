@@ -2,6 +2,11 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [1.20.0] - 2026-12-20
+
+### Changed
+- **First-Launch Native Harness Trial Activation, Live Preview Hot-Reload & Refreshed `v1.20` Native App Screenshots (`trial-gateway-client.js`, `app-creator.js`, `src/webgpu.ts`, `site/index.html`, `README.md`, `scripts/capture-docs-screenshots.mjs`).** Auto-activates the 3-free-build Trial Gateway in the native macOS App & Rust server only when zero existing providers (`claude-agent`, `gemini-agent`, `chatgpt`, API keys, or Ollama) are configured, wires Trial Gateway `/v1/chat/completions` + automatic Live Split Preview hot-reload on workspace file writes, expands the CLI & OS-Sandboxed Rust Harness section front-and-center on the landing page, removes remaining emojis from `README.md`, and replaces all stale `v1.9` screenshots (`looks.jpg`, `files-ide.png`, `history-threads.png`, `swarms-graph.png`, `cloud-orbs-and-phone.png`, `browser-os.png`) with clean Retina `v1.20` captures.
+
 ## [1.19.0] - 2026-12-20
 
 ### Changed
