@@ -4,51 +4,13 @@
  * Zero innerHTML, zero eval, strict CSP compliant.
  */
 
-export interface WebGpuModelSpec {
-  readonly id: string;
-  readonly label: string;
-  readonly vramMb: number;
-  readonly contextLen: number;
-  readonly note: string;
-}
-
-export interface WebGpuHardwareStatus {
-  readonly supported: boolean;
-  readonly reason: string;
-  readonly vendor: string;
-  readonly architecture: string;
-  readonly deviceName: string;
-  readonly hasF16: boolean;
-  readonly maxStorageMb: number;
-}
-
-export interface WebGpuBenchResult {
-  readonly ok: boolean;
-  readonly elapsedMs: number;
-  readonly gflops: number;
-  readonly maxError: number;
-  readonly message: string;
-}
-
-export type LinuxExecFn = (
-  cmd: string,
-) => Promise<{ ok: boolean; stdout: string; stderr: string; exit_code: number }>;
-
+export interface WebGpuModelSpec { readonly id: string; readonly label: string; readonly vramMb: number; readonly contextLen: number; readonly note: string; }
+export interface WebGpuHardwareStatus { readonly supported: boolean; readonly reason: string; readonly vendor: string; readonly architecture: string; readonly deviceName: string; readonly hasF16: boolean; readonly maxStorageMb: number; }
+export interface WebGpuBenchResult { readonly ok: boolean; readonly elapsedMs: number; readonly gflops: number; readonly maxError: number; readonly message: string; }
+export type LinuxExecFn = (cmd: string) => Promise<{ ok: boolean; stdout: string; stderr: string; exit_code: number }>;
 export type ByokProvider = "openrouter" | "anthropic" | "openai" | "gemini" | "ollama";
-
-export interface ByokConfig {
-  readonly enabled: boolean;
-  readonly provider: ByokProvider;
-  readonly model: string;
-  readonly apiKey: string;
-  readonly persistLocal: boolean;
-}
-
-export interface VisionAttachment {
-  readonly name: string;
-  readonly mime: string;
-  readonly dataUrl: string;
-}
+export interface ByokConfig { readonly enabled: boolean; readonly provider: ByokProvider; readonly model: string; readonly apiKey: string; readonly persistLocal: boolean; }
+export interface VisionAttachment { readonly name: string; readonly mime: string; readonly dataUrl: string; }
 
 export interface RecodeWebGpuApi {
   readonly models: readonly WebGpuModelSpec[];
@@ -88,34 +50,10 @@ declare global {
 }
 
 const RAW_MODELS: readonly WebGpuModelSpec[] = [
-  {
-    id: "Qwen2.5-Coder-0.5B-Instruct-q4f16_1-MLC",
-    label: "Qwen2.5-Coder 0.5B (q4f16 · ~390 MB VRAM)",
-    vramMb: 390,
-    contextLen: 32768,
-    note: "Instant local GPU code edits, diffs & test scaffolding",
-  },
-  {
-    id: "Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC",
-    label: "Qwen2.5-Coder 1.5B (q4f16 · ~1.0 GB VRAM)",
-    vramMb: 1020,
-    contextLen: 32768,
-    note: "Recommended balanced local WebGPU coding brain",
-  },
-  {
-    id: "SmolLM2-1.7B-Instruct-q4f16_1-MLC",
-    label: "SmolLM2 1.7B (q4f16 · ~1.1 GB VRAM)",
-    vramMb: 1120,
-    contextLen: 8192,
-    note: "Strong instruction following for tool calls",
-  },
-  {
-    id: "Llama-3.2-1B-Instruct-q4f16_1-MLC",
-    label: "Llama 3.2 1B (q4f16 · ~780 MB VRAM)",
-    vramMb: 780,
-    contextLen: 16384,
-    note: "Lightweight general & coding assistant",
-  },
+  { id: "Qwen2.5-Coder-0.5B-Instruct-q4f16_1-MLC", label: "Qwen2.5-Coder 0.5B (q4f16 · ~390 MB VRAM)", vramMb: 390, contextLen: 32768, note: "Instant local GPU code edits, diffs & test scaffolding" },
+  { id: "Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC", label: "Qwen2.5-Coder 1.5B (q4f16 · ~1.0 GB VRAM)", vramMb: 1020, contextLen: 32768, note: "Recommended balanced local WebGPU coding brain" },
+  { id: "SmolLM2-1.7B-Instruct-q4f16_1-MLC", label: "SmolLM2 1.7B (q4f16 · ~1.1 GB VRAM)", vramMb: 1120, contextLen: 8192, note: "Strong instruction following for tool calls" },
+  { id: "Llama-3.2-1B-Instruct-q4f16_1-MLC", label: "Llama 3.2 1B (q4f16 · ~780 MB VRAM)", vramMb: 780, contextLen: 16384, note: "Lightweight general & coding assistant" },
 ];
 
 const VALIDATED_MODELS: readonly WebGpuModelSpec[] = RAW_MODELS;
@@ -747,8 +685,26 @@ async function parseToolBlocks(
     } catch {
       // Ignore OPFS sync errors.
     }
+    try {
+      (globalThis as any).RecodeAppCreator?.reloadPreview?.();
+    } catch {
+      // Ignore preview reload errors.
+    }
   }
   return results;
+}
+
+async function tryTrialGatewayProbe(): Promise<boolean> {
+  try {
+    const gw = (globalThis as any).RecodeTrialGateway;
+    const gwUrl = gw?.getGatewayUrl?.();
+    if (!gwUrl || typeof gw?.fetchGatewayStatus !== "function") return false;
+    const st = await gw.fetchGatewayStatus(gwUrl, true);
+    if (!st || st.ai_ready === false) return false;
+    return st.tier === "pro" || st.tier === "team" || Number(st.free_remaining) > 0;
+  } catch {
+    return false;
+  }
 }
 
 export async function runBrowserPrompt(
@@ -762,9 +718,10 @@ export async function runBrowserPrompt(
   const lower = clean.toLowerCase();
   const toolsUsed: string[] = [];
 
-  // 1. Live BYOK Frontier Model OR @mlc-ai/web-llm WebGPU 4-step autonomous agent loop
+  // 1. Live BYOK Frontier Model, Hosted Trial Gateway, OR @mlc-ai/web-llm WebGPU 4-step loop
   const useByok = isByokActive();
-  if (useByok || (mlcEngine && mlcLive)) {
+  const useTrialGw = !useByok && !(mlcEngine && mlcLive) && (await tryTrialGatewayProbe());
+  if (useByok || useTrialGw || (mlcEngine && mlcLive)) {
     let filesList: string[] = [];
     let agentsNote = "";
     if (wasmApi) {
@@ -789,7 +746,11 @@ export async function runBrowserPrompt(
     const activeMode = String(prefs.mode || "smart").toLowerCase();
     const activeEffort = String(prefs.effort || "medium").toLowerCase();
     const maxSteps = activeMode === "rush" ? 2 : activeMode === "deep" ? 6 : 4;
-    const runtimeLabel = useByok ? `BYOK ${byokConfig.provider}/${byokConfig.model}` : "WebGPU";
+    const runtimeLabel = useByok
+      ? `BYOK ${byokConfig.provider}/${byokConfig.model}`
+      : useTrialGw
+        ? "Recodeing Cloud Trial"
+        : "WebGPU";
     const sysPrompt =
       `You are Recodeing running inside the user's browser (${runtimeLabel}, mode=${activeMode}, effort=${activeEffort}) with access to \`/work\` files: ${filesList.join(", ")}. ` +
       `You may invoke tools using \`\`\`tool JSON blocks: ` +
@@ -800,9 +761,11 @@ export async function runBrowserPrompt(
 
     const userContent: ChatMessageContent = useByok
       ? buildMultimodalUserContent(byokConfig.provider, clean, attachments)
-      : attachments && attachments.length > 0
-        ? `${clean}\n\n[Attached images (${attachments.length}): ${attachments.map((a) => a.name).join(", ")}]`
-        : clean;
+      : useTrialGw
+        ? buildMultimodalUserContent("openrouter", clean, attachments)
+        : attachments && attachments.length > 0
+          ? `${clean}\n\n[Attached images (${attachments.length}): ${attachments.map((a) => a.name).join(", ")}]`
+          : clean;
 
     const messages: Array<{ role: string; content: ChatMessageContent }> = [
       { role: "system", content: sysPrompt },
@@ -820,6 +783,15 @@ export async function runBrowserPrompt(
         let acc = "";
         if (useByok) {
           acc = await callByokCompletion(byokConfig, messages);
+          const words = acc.split(/\s+/).filter(Boolean).length;
+          tokens = Math.max(1, words);
+          onDelta?.(acc);
+        } else if (useTrialGw) {
+          const gwOut = await (globalThis as any).RecodeTrialGateway.chatCompletion(messages);
+          if (!gwOut || typeof gwOut.text !== "string") {
+            throw new Error("Trial gateway unavailable");
+          }
+          acc = gwOut.text;
           const words = acc.split(/\s+/).filter(Boolean).length;
           tokens = Math.max(1, words);
           onDelta?.(acc);
@@ -872,10 +844,10 @@ export async function runBrowserPrompt(
       while (chatHistory.length > 16) chatHistory.shift();
       return { text: fullTranscript, toolsUsed, tokPerSec: lastTokS, steps: stepCount };
     } catch (err) {
-      if (!useByok) mlcLive = false;
+      if (!useByok && !useTrialGw) mlcLive = false;
       const errNote = `\n(${runtimeLabel} request failed: ${String(err)})\n`;
       onDelta?.(errNote);
-      if (useByok) {
+      if (useByok || useTrialGw) {
         return { text: fullTranscript + errNote, toolsUsed, tokPerSec: 0, steps: stepCount };
       }
     }

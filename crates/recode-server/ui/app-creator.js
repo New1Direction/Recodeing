@@ -742,6 +742,7 @@
       if (promptBox) {
         const label = text ? `\`${selector}\` ("${text}")` : `\`${selector}\``;
         promptBox.value = `Update ${label}: `;
+        promptBox.dispatchEvent(new Event("input", { bubbles: true }));
         promptBox.focus();
       }
     });

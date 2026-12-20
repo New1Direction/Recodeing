@@ -351,3 +351,100 @@ test("Home/Topbar stay decluttered and backgrounds/themes include turbo GPU & 0m
   assert.equal(bkSb.RecodeBackdrop.render(container, "rainy-studio", "night"), true);
   assert.equal(container.firstElementChild, firstSvg, "identical (scene, moment) render reuses existing SVG DOM");
 });
+
+test("Native harness auto-activates Trial Gateway only when zero providers exist, and WebGPU tool loop hot-reloads preview", async () => {
+  const mkNativeSb = (existingModels) => {
+    const calls = [];
+    const sb = {
+      calls,
+      location: { search: "", href: "http://127.0.0.1:4999/" },
+      localStorage: { getItem: () => null, setItem() {} },
+      sessionStorage: { getItem: () => "tok-1" },
+      crypto: { getRandomValues: (arr) => arr.fill(7) },
+      fetch: async (url, init = {}) => {
+        const body = init.body ? JSON.parse(init.body) : undefined;
+        calls.push({ url, method: init.method || "GET", body });
+        if (url === "/api/providers") {
+          return { ok: true, json: async () => ({ available_models: existingModels }) };
+        }
+        if (url === "/api/cloud-gateway/request" && body?.path === "/api/trial/status") {
+          return {
+            ok: true,
+            json: async () => ({
+              tier: "free",
+              ai_ready: true,
+              free_remaining: 3,
+              free_limit: 3,
+              free_model: "gemini-2.5-flash",
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ ok: true }) };
+      },
+      document: {
+        readyState: "complete",
+        getElementById: () => null,
+        addEventListener() {},
+      },
+      URLSearchParams,
+      URL,
+    };
+    sb.globalThis = sb;
+    return sb;
+  };
+
+  // 1. Existing user with Claude/Gemini/ChatGPT plan: zero auto-overwrite of native provider.
+  const withPlan = mkNativeSb([{ provider: "claude-agent", model: "claude-opus-5.5" }]);
+  vm.runInNewContext(fs.readFileSync(path.join(UI_DIR, "trial-gateway-client.js"), "utf8"), withPlan);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(
+    withPlan.calls.some((c) => c.url === "/api/providers/connect"),
+    false,
+    "must not overwrite an existing native provider",
+  );
+
+  // 2. Brand-new Mac install with zero configured providers: auto-connects 3 Free Builds in native Rust harness.
+  const cleanMac = mkNativeSb([]);
+  vm.runInNewContext(fs.readFileSync(path.join(UI_DIR, "trial-gateway-client.js"), "utf8"), cleanMac);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(
+    cleanMac.calls.some((c) => c.url === "/api/providers/connect"),
+    true,
+    "auto-activates Trial Gateway in native harness when zero providers are configured",
+  );
+
+  // 3. WebGPU prompt loop routes through RecodeTrialGateway when ai_ready and hot-reloads Live Preview on file edits.
+  let previewReloads = 0;
+  const files = { "index.html": "<h1>Old Brand</h1>" };
+  const wgSb = {
+    window: { sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} }, localStorage: { getItem: () => null, setItem() {}, removeItem() {} } },
+    navigator: {},
+    performance: { now: () => 100 },
+    RecodeAppCreator: { reloadPreview: () => { previewReloads += 1; } },
+    RecodeTrialGateway: {
+      getGatewayUrl: () => "https://recodeing-trial-gateway.rebaserh-web.workers.dev",
+      fetchGatewayStatus: async () => ({ tier: "free", ai_ready: true, free_remaining: 3 }),
+      chatCompletion: async (messages) => {
+        const last = String(messages[messages.length - 1]?.content || "");
+        if (last.startsWith("Tool outputs from step")) {
+          return { text: "Updated brand heading to Apex Plumbing.", model: "gemini-2.5-flash" };
+        }
+        return {
+          text: 'Updating heading:\n```tool\n{"tool":"write_file","path":"index.html","content":"<h1>Apex Plumbing</h1>"}\n```',
+          model: "gemini-2.5-flash",
+        };
+      },
+    },
+  };
+  wgSb.globalThis = wgSb;
+  vm.runInNewContext(fs.readFileSync(path.join(UI_DIR, "webgpu.js"), "utf8"), wgSb);
+  const wasmMock = {
+    ws_list_files: () => JSON.stringify(Object.keys(files)),
+    ws_read_file: (p) => JSON.stringify({ ok: Boolean(files[p]), content: files[p] || "" }),
+    ws_write_file: (p, c) => { files[p] = c; return JSON.stringify({ ok: true }); },
+  };
+  const out = await wgSb.RecodeWebGPU.runBrowserPrompt("Set company name to Apex Plumbing", wasmMock);
+  assert.equal(files["index.html"], "<h1>Apex Plumbing</h1>");
+  assert.equal(previewReloads, 1, "Live Split Preview reloads automatically after workspace write_file");
+  assert.match(out.text, /Apex Plumbing/);
+});

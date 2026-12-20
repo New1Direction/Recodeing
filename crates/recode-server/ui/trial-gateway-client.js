@@ -146,8 +146,41 @@
     }
   }
 
-  async function fetchGatewayStatus(gwUrl) {
-    return gatewayFetch(gwUrl, "/api/trial/status");
+  let cachedTrialStatus = null;
+  let cachedTrialAt = 0;
+
+  async function fetchGatewayStatus(gwUrl, useCache = false) {
+    if (useCache && cachedTrialStatus && Date.now() - cachedTrialAt < 25000) {
+      return cachedTrialStatus;
+    }
+    const st = await gatewayFetch(gwUrl, "/api/trial/status");
+    cachedTrialStatus = st;
+    cachedTrialAt = Date.now();
+    return st;
+  }
+
+  async function chatCompletion(messages) {
+    const gwUrl = getGatewayUrl();
+    if (!gwUrl) return null;
+    const st = await fetchGatewayStatus(gwUrl, true).catch(() => null);
+    if (!st || st.ai_ready === false) return null;
+    const paid = st.tier === "pro" || st.tier === "team";
+    if (!paid && !(Number(st.free_remaining) > 0)) return null;
+    const model = paid
+      ? (st.pro_model || "anthropic/claude-sonnet-4.5")
+      : (st.free_model || "google/gemini-2.5-flash");
+    const data = await gatewayFetch(gwUrl, "/v1/chat/completions", {
+      method: "POST",
+      payload: {
+        model,
+        messages,
+        temperature: 0.25,
+        max_tokens: 1400,
+      },
+    });
+    cachedTrialAt = 0;
+    const text = String(data?.choices?.[0]?.message?.content || "");
+    return { text, model };
   }
 
   async function activateGatewayInStudio(gwUrl, licenseTok = "", modelHint = "") {
@@ -166,6 +199,25 @@
       }).catch(() => {});
       globalThis.RecodeRebotHome?.refresh?.();
     }
+  }
+
+  async function maybeAutoActivateNativeHarness() {
+    if (globalThis.RecodeBrowserOS?.isStandalone?.()) return;
+    const gwUrl = getGatewayUrl();
+    if (!gwUrl) return;
+    try {
+      const prov = await localApi("GET", "/api/providers");
+      if (Array.isArray(prov?.available_models) && prov.available_models.length > 0) return;
+      const st = await fetchGatewayStatus(gwUrl, true);
+      if (!st || st.ai_ready === false) return;
+      const paid = st.tier === "pro" || st.tier === "team";
+      if (!paid && !(Number(st.free_remaining) > 0)) return;
+      await activateGatewayInStudio(
+        gwUrl,
+        getSavedLicense(),
+        paid ? (st.pro_model || "") : (st.free_model || ""),
+      );
+    } catch {}
   }
 
   async function maybeClaimCheckoutReturn() {
@@ -297,6 +349,7 @@
 
   function boot() {
     void maybeClaimCheckoutReturn();
+    void maybeAutoActivateNativeHarness();
     injectGatewayStrips();
     const modelsModal = document.getElementById("models-modal");
     if (modelsModal && typeof MutationObserver !== "undefined") {
@@ -316,6 +369,8 @@
     getGatewayUrl,
     getAuthHeaders,
     gatewayFetch,
+    fetchGatewayStatus,
+    chatCompletion,
     openBillingPortal,
   };
 })();
