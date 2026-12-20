@@ -11,7 +11,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const ROOT = path.join(__dirname, "..");
-const HEADLINE = "A coding agent you can leave running.";
+const HEADLINE = "The frontier coding agent you actually own.";
 const INSTALL_COMMAND =
   "curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh";
 const FIRST_SCREEN_LINES = 30;
