@@ -396,4 +396,34 @@ test("Trial Gateway hosts zero-CLI 1-click published business sites, shared mult
   ).text();
   assert.match(proLiveHtml, /Apex Pro/);
   assert.doesNotMatch(proLiveHtml, /Built with Recodeing/);
+
+  // 8. Key-prefix auto-routing maps Google Gemini (`AIza...`) and OpenAI (`sk-proj-...`) keys automatically.
+  let seenUrl = "";
+  let seenModel = "";
+  const routeHandler = mod.createGatewayHandler(async (url, init = {}) => {
+    seenUrl = String(url);
+    seenModel = JSON.parse(init.body || "{}").model || "";
+    return new Response(JSON.stringify({ id: "cmpl-g", choices: [] }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  });
+  const geminiStatus = await (
+    await routeHandler(new Request("https://gw.recodeing.test/api/trial/status"), {
+      RECODE_TRIAL_KV: kv,
+      UPSTREAM_API_KEY: "AIzaSyTestKey123456",
+    })
+  ).json();
+  assert.equal(geminiStatus.ai_ready, true);
+  assert.equal(geminiStatus.free_model, "gemini-2.5-flash");
+  await routeHandler(
+    new Request("https://gw.recodeing.test/v1/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Recode-Device": "gem-dev" },
+      body: JSON.stringify({ messages: [{ role: "user", content: "hi" }] }),
+    }),
+    { RECODE_TRIAL_KV: kv, UPSTREAM_API_KEY: "AIzaSyTestKey123456" },
+  );
+  assert.equal(seenUrl, "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions");
+  assert.equal(seenModel, "gemini-2.5-flash");
 });

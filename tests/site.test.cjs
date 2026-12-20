@@ -84,6 +84,10 @@ test("the landing page loads nothing from other sites", () => {
   assert.doesNotMatch(landing, /(?:src|href)="https?:\/\/(?!github\.com\/New1Direction\/Recodeing)/);
   assert.doesNotMatch(css, /url\(\s*["']?https?:/);
   assert.match(landing, /http-equiv="Content-Security-Policy"/);
+  assert.match(landing, /media-src 'self'/);
+  assert.match(landing, /src="hero-demo\.mp4"/);
+  assert.ok(fs.existsSync(path.join(site(), "hero-demo.mp4")), "hero-demo.mp4 copied to assembled site");
+  assert.ok(fs.existsSync(path.join(site(), "hero-poster.jpg")), "hero-poster.jpg copied to assembled site");
 });
 
 // Runs landing.js against a small stand-in for the page.

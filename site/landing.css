@@ -561,12 +561,22 @@ h1 {
   margin: clamp(3rem, 7vw, 5rem) 0 0;
 }
 
-.shot img {
+.shot.hero-showcase {
+  margin-top: clamp(2rem, 4.5vw, 3rem);
+}
+
+.shot img,
+.hero-video {
   display: block;
   width: 100%;
   height: auto;
   border: 1px solid var(--border);
   border-radius: 14px;
+  background: var(--panel);
+}
+
+.hero-video {
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
 }
 
 .shot figcaption {

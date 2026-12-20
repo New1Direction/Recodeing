@@ -2,6 +2,12 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [1.18.0] - 2026-12-20
+
+### Added
+- **Live Retina Hero Demo Video, Animated README Showcase & Ready-to-Send Launch Posts (`site/index.html`, `README.md`, `docs/assets/hero-demo.mp4`, `docs/assets/hero-demo.gif`, `scripts/record-hero-demo.mjs`, `docs/LAUNCH_POSTS.md`).** Added an automated loopback CDP + `ffmpeg` Retina demo recorder (`scripts/record-hero-demo.mjs`) and embedded a real 18-second walkthrough video above the fold on the landing page (under strict `media-src 'self'` CSP) and in `README.md`—showing the serene decluttered Home, `<1s` **Client Quotes & Invoices** app with live `Records & CSV` export, `0ms` WebGL glass Appearance Preset switching, and 1-click HTTPS publishing—alongside ready-to-post Show HN, X, Product Hunt, and SMB outreach copy.
+- **1-Command Hidden-Input Live Launch Wizard & Multi-Provider Gateway Auto-Routing (`scripts/configure-live-launch.sh`, `cloud/trial-gateway/worker.js`, `scripts/launch-preflight.sh`).** Added `./scripts/configure-live-launch.sh` (`--all | --gateway | --domain | --apple | --marketplaces`) for zero-echo hidden-input configuration of Cloudflare Worker secrets, GitHub Pages `site/CNAME` + DNS records, Apple Developer ID `.dmg` notarization secrets, and npm/VS Code/OpenVSX/Homebrew tokens; upgraded `cloud/trial-gateway/worker.js` to auto-route Google Gemini (`AIza...`), OpenRouter (`sk-or-...`), and OpenAI (`sk-proj-...`) `UPSTREAM_API_KEY` values automatically and expose live `ai_ready` readiness on `/api/trial/status`.
+
 ## [1.17.0] - 2026-12-20
 
 ### Changed

@@ -150,7 +150,7 @@
     return gatewayFetch(gwUrl, "/api/trial/status");
   }
 
-  async function activateGatewayInStudio(gwUrl, licenseTok = "") {
+  async function activateGatewayInStudio(gwUrl, licenseTok = "", modelHint = "") {
     const v1 = `${gwUrl}/v1`;
     if (!globalThis.RecodeBrowserOS?.isStandalone?.()) {
       await localApi("POST", "/api/providers/connect", {
@@ -161,7 +161,7 @@
       await localApi("POST", "/api/providers/custom-models", {
         action: "add",
         provider: "local",
-        model: licenseTok ? "anthropic/claude-sonnet-4.5" : "google/gemini-2.5-flash",
+        model: modelHint || (licenseTok ? "anthropic/claude-sonnet-4.5" : "google/gemini-2.5-flash"),
         label: licenseTok ? "Recodeing Pro Cloud" : "Instant Free Trial (3 builds)",
       }).catch(() => {});
       globalThis.RecodeRebotHome?.refresh?.();
@@ -241,14 +241,21 @@
         if (st.tier === "pro" || st.tier === "team") {
           badge.className = "rc-mcp-pill ok";
           badge.textContent = st.tier === "team" ? "Team Plan Active" : "Pro Plan Active";
+          if (st.ai_ready !== false) {
+            actions.append(
+              icoBtn("check", "Use Hosted Pro", "button primary btn-xs", async () => {
+                await activateGatewayInStudio(gwUrl, getSavedLicense(), st.pro_model || "");
+              }),
+            );
+          }
           actions.append(
-            icoBtn("check", "Use Hosted Pro", "button primary btn-xs", async () => {
-              await activateGatewayInStudio(gwUrl, getSavedLicense());
-            }),
             icoBtn("list", "Billing & Invoices", "button secondary btn-xs", (b) => {
               void openBillingPortal(gwUrl, b);
             }, "Manage subscription, payment method, seats, and tax invoices in Stripe"),
           );
+        } else if (st.ai_ready === false) {
+          badge.className = "rc-mcp-pill ok";
+          badge.textContent = "Cloud Publishing Live (1 Free Site)";
         } else {
           badge.className = st.free_remaining > 0 ? "rc-mcp-pill ok" : "rc-mcp-pill warn";
           badge.textContent = `${st.free_remaining} of ${st.free_limit} Free Builds Left`;
@@ -256,7 +263,7 @@
             actions.append(
               icoBtn("bolt", "Use 3 Free Builds", "button primary btn-xs", async (b) => {
                 b.disabled = true;
-                try { await activateGatewayInStudio(gwUrl, ""); } finally { b.disabled = false; }
+                try { await activateGatewayInStudio(gwUrl, "", st.free_model || ""); } finally { b.disabled = false; }
               }),
             );
           }
