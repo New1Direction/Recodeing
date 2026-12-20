@@ -112,3 +112,90 @@ test("Clear Labels mode persists state and WebMCP registers Rebot & Walk Away to
   const state = await sandbox.RecodeAgentTools.invoke("recode.get_ui_state");
   assert.equal(state.clear_labels, true);
 });
+
+test("Hands-on-keyboard approval shortcuts (⌘Enter, y/n, 1-5, Esc) and native workspace picker work cleanly", async () => {
+  const clicked = [];
+  const mkBtn = (label) => ({
+    tagName: "BUTTON",
+    textContent: label,
+    disabled: false,
+    dataset: {},
+    style: {},
+    children: [],
+    append(child) { this.children.push(child); },
+    click() { clicked.push(label); },
+  });
+
+  const allowBtn = mkBtn("Allow once");
+  const denyBtn = mkBtn("Deny");
+  const dismissBtn = mkBtn("Dismiss");
+  const optsEl = {
+    querySelectorAll: (sel) => (sel === "button" ? [allowBtn, denyBtn, dismissBtn] : []),
+  };
+  const qCard = { hidden: false };
+  const promptEl = { tagName: "TEXTAREA", value: "" };
+  let switchedTo = null;
+
+  const { sandbox } = loadAgentReady();
+  sandbox.recodeSwitchWorkspace = (p) => { switchedTo = p; };
+  sandbox.fetch = async () => ({
+    ok: true,
+    json: async () => ({ cancelled: false, path: "/tmp/my-repo" }),
+  });
+  sandbox.document.activeElement = promptEl;
+  sandbox.document.getElementById = (id) => {
+    if (id === "question") return qCard;
+    if (id === "question-options") return optsEl;
+    if (id === "prompt") return promptEl;
+    return null;
+  };
+
+  sandbox.RecodeAgentReady.decorateQuestionButtons(optsEl);
+  assert.equal(allowBtn.dataset.rcOptionLabel, "Allow once");
+  assert.equal(allowBtn.children[0].textContent, "⌘↵");
+  assert.equal(denyBtn.children[0].textContent, "N");
+  assert.equal(dismissBtn.children[0].textContent, "Esc");
+
+  // ⌘Enter approves even when empty #prompt is focused, but NOT when #prompt has draft text
+  let prevented = false;
+  assert.equal(
+    sandbox.RecodeAgentReady.handleQuestionShortcut({
+      metaKey: true, ctrlKey: false, shiftKey: false, altKey: false, key: "Enter",
+      preventDefault() { prevented = true; },
+    }),
+    true,
+  );
+  assert.equal(prevented, true);
+  assert.deepEqual(clicked, ["Allow once"]);
+
+  promptEl.value = "still typing my prompt";
+  assert.equal(
+    sandbox.RecodeAgentReady.handleQuestionShortcut({
+      metaKey: true, ctrlKey: false, shiftKey: false, altKey: false, key: "Enter",
+      preventDefault() {},
+    }),
+    false,
+  );
+
+  // When no editable input is focused, 'n' denies and 'Escape' dismisses
+  sandbox.document.activeElement = { tagName: "BODY" };
+  assert.equal(
+    sandbox.RecodeAgentReady.handleQuestionShortcut({
+      metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, key: "n",
+      preventDefault() {},
+    }),
+    true,
+  );
+  assert.equal(
+    sandbox.RecodeAgentReady.handleQuestionShortcut({
+      metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, key: "Escape",
+      preventDefault() {},
+    }),
+    true,
+  );
+  assert.deepEqual(clicked, ["Allow once", "Deny", "Dismiss"]);
+
+  // Native workspace picker switches to chosen folder
+  await sandbox.RecodeAgentReady.pickNativeWorkspace();
+  assert.equal(switchedTo, "/tmp/my-repo");
+});

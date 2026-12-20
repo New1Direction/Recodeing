@@ -495,8 +495,8 @@ impl AppState {
         }
 
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let shift_or_alt = key.modifiers.contains(KeyModifiers::SHIFT)
-            || key.modifiers.contains(KeyModifiers::ALT);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        let shift_or_alt = key.modifiers.contains(KeyModifiers::SHIFT) || alt;
 
         if ctrl {
             match key.code {
@@ -522,6 +522,14 @@ impl AppState {
                 KeyCode::Char('u') | KeyCode::Char('U') => {
                     self.input.clear();
                     self.cursor = 0;
+                    return UiAction::None;
+                }
+                KeyCode::Char('w') | KeyCode::Char('W') => {
+                    self.delete_word_backward();
+                    return UiAction::None;
+                }
+                KeyCode::Char('k') | KeyCode::Char('K') => {
+                    self.delete_to_end();
                     return UiAction::None;
                 }
                 KeyCode::Char('o') | KeyCode::Char('O') => {
@@ -603,7 +611,11 @@ impl AppState {
                 }
             }
             KeyCode::Backspace => {
-                self.backspace();
+                if alt {
+                    self.delete_word_backward();
+                } else {
+                    self.backspace();
+                }
                 UiAction::None
             }
             KeyCode::Delete => {
@@ -611,11 +623,19 @@ impl AppState {
                 UiAction::None
             }
             KeyCode::Left => {
-                self.move_left();
+                if alt || ctrl {
+                    self.move_word_left();
+                } else {
+                    self.move_left();
+                }
                 UiAction::None
             }
             KeyCode::Right => {
-                self.move_right();
+                if alt || ctrl {
+                    self.move_word_right();
+                } else {
+                    self.move_right();
+                }
                 UiAction::None
             }
             KeyCode::Home => {
@@ -645,7 +665,11 @@ impl AppState {
                 UiAction::None
             }
             KeyCode::Char(c) => {
-                if !ctrl && !c.is_control() {
+                if alt && matches!(c, 'b' | 'B') {
+                    self.move_word_left();
+                } else if alt && matches!(c, 'f' | 'F') {
+                    self.move_word_right();
+                } else if !ctrl && !c.is_control() {
                     self.insert_char(c);
                 }
                 UiAction::None
@@ -1411,59 +1435,6 @@ impl AppState {
             .take()
             .map(|pending| self.submit_text(pending))
             .filter(|action| !matches!(action, UiAction::None))
-    }
-
-    fn insert_char(&mut self, ch: char) {
-        if self.cursor > self.input.len() || !self.input.is_char_boundary(self.cursor) {
-            self.cursor = self.input.len();
-        }
-        self.input.insert(self.cursor, ch);
-        self.cursor += ch.len_utf8();
-    }
-
-    fn backspace(&mut self) {
-        if self.cursor == 0 || self.input.is_empty() {
-            return;
-        }
-        let mut prev = self.cursor.saturating_sub(1);
-        while prev > 0 && !self.input.is_char_boundary(prev) {
-            prev -= 1;
-        }
-        self.input.drain(prev..self.cursor);
-        self.cursor = prev;
-    }
-
-    fn delete_at_cursor(&mut self) {
-        if self.cursor >= self.input.len() {
-            return;
-        }
-        let mut next = self.cursor + 1;
-        while next < self.input.len() && !self.input.is_char_boundary(next) {
-            next += 1;
-        }
-        self.input.drain(self.cursor..next);
-    }
-
-    fn move_left(&mut self) {
-        if self.cursor == 0 {
-            return;
-        }
-        let mut prev = self.cursor.saturating_sub(1);
-        while prev > 0 && !self.input.is_char_boundary(prev) {
-            prev -= 1;
-        }
-        self.cursor = prev;
-    }
-
-    fn move_right(&mut self) {
-        if self.cursor >= self.input.len() {
-            return;
-        }
-        let mut next = self.cursor + 1;
-        while next < self.input.len() && !self.input.is_char_boundary(next) {
-            next += 1;
-        }
-        self.cursor = next;
     }
 }
 

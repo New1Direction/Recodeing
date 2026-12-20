@@ -93,6 +93,42 @@ pub fn desktop_should_handoff_to_mac_app(
     is_macos && !browser_window && !has_session_overrides
 }
 
+/// Resolve which directory `recode open` / `recode desktop` hands to `Recodeing.app`.
+/// Explicit `--project` always wins; otherwise `$PWD` is used unless `$PWD` is `/` or `$HOME`
+/// (or an ancestor of `$HOME`), in which case `Recodeing.app` opens its saved workspace.
+pub fn resolve_mac_handoff_project(
+    explicit_project: Option<&Path>,
+    cwd: Option<&Path>,
+    home: Option<&Path>,
+) -> Result<Option<PathBuf>> {
+    if let Some(proj) = explicit_project {
+        let canonical = proj
+            .canonicalize()
+            .context("cannot open dashboard project")?;
+        if !canonical.is_dir() {
+            bail!("the dashboard project must be a directory");
+        }
+        return Ok(Some(canonical));
+    }
+    let Some(cur) = cwd else {
+        return Ok(None);
+    };
+    let Ok(canonical) = cur.canonicalize() else {
+        return Ok(None);
+    };
+    if !canonical.is_dir() || canonical.parent().is_none() {
+        return Ok(None);
+    }
+    let canonical_home = home.and_then(|h| h.canonicalize().ok());
+    if canonical_home
+        .as_deref()
+        .is_some_and(|h| h.starts_with(&canonical))
+    {
+        return Ok(None);
+    }
+    Ok(Some(canonical))
+}
+
 /// Extract a `<string>` value for `<key>` from a macOS `Info.plist`.
 pub fn read_plist_string(plist_xml: &str, key: &str) -> Option<String> {
     let needle = format!("<key>{key}</key>");
@@ -264,6 +300,35 @@ mod tests {
                 input("src/app.rs", &"x".repeat(SELECTION_MAX_BYTES + 1)).as_slice()
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn resolve_mac_handoff_project_uses_cwd_for_real_repos_and_skips_home_or_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fake_home = tmp.path().join("home");
+        let repo = fake_home.join("my-repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let canonical_repo = repo.canonicalize().unwrap();
+
+        // `cd ~/my-repo && recode open` opens `~/my-repo`
+        assert_eq!(
+            resolve_mac_handoff_project(None, Some(&repo), Some(&fake_home)).unwrap(),
+            Some(canonical_repo.clone())
+        );
+        // Explicit `--project` wins even when cwd is $HOME
+        assert_eq!(
+            resolve_mac_handoff_project(Some(&repo), Some(&fake_home), Some(&fake_home)).unwrap(),
+            Some(canonical_repo)
+        );
+        // Running `recode open` from bare `$HOME` or `/` returns `None` so Recodeing.app opens its saved project
+        assert_eq!(
+            resolve_mac_handoff_project(None, Some(&fake_home), Some(&fake_home)).unwrap(),
+            None
+        );
+        assert_eq!(
+            resolve_mac_handoff_project(None, Some(Path::new("/")), Some(&fake_home)).unwrap(),
+            None
         );
     }
 

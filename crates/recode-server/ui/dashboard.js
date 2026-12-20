@@ -6268,7 +6268,8 @@ function openWorkspacePopover() {
   closeChangesModal();
   if (!ui["workspace-popover"]) return;
   if (ui["workspace-native-picker"]) {
-    ui["workspace-native-picker"].hidden = document.documentElement.dataset.shell !== "mac-app";
+    ui["workspace-native-picker"].hidden =
+      standaloneBrowserOs || !(document.documentElement.dataset.shell === "mac-app" || workspacesState?.native_picker);
   }
   ui["workspace-popover"].hidden = false;
   ui["workspace-trigger"]?.setAttribute("aria-expanded", "true");
@@ -6342,11 +6343,11 @@ function renderOnboarding(data) {
 function renderWorkspacesUi(data) {
   if (!data) return;
   workspacesState = data;
-  if (ui["workspace-name"]) {
-    ui["workspace-name"].textContent = safe(data.current_name || "Project");
-  }
-  if (data.current_name) {
-    document.title = `Recodeing — ${safe(data.current_name)}`;
+  if (ui["workspace-name"]) ui["workspace-name"].textContent = safe(data.current_name || "Project");
+  if (data.current_name) document.title = `Recodeing — ${safe(data.current_name)}`;
+  if (ui["workspace-native-picker"]) {
+    ui["workspace-native-picker"].hidden =
+      standaloneBrowserOs || !(document.documentElement.dataset.shell === "mac-app" || data.native_picker);
   }
   const currentPath = data.current_path || data.current;
   if (ui.project && currentPath) {
@@ -6381,18 +6382,10 @@ function renderWorkspacesUi(data) {
 
   const dogu = data.dogu || {};
   if (ui["dogu-status-badge"]) {
-    ui["dogu-status-badge"].textContent = dogu.enabled
-      ? "Enabled"
-      : dogu.installed
-        ? "Installed"
-        : "Not installed";
-    ui["dogu-status-badge"].className = dogu.enabled
-      ? "provider-badge connected"
-      : "provider-badge";
+    ui["dogu-status-badge"].textContent = dogu.enabled ? "Enabled" : dogu.installed ? "Installed" : "Not installed";
+    ui["dogu-status-badge"].className = dogu.enabled ? "provider-badge connected" : "provider-badge";
   }
-  if (ui["dogu-toggle-btn"]) {
-    ui["dogu-toggle-btn"].textContent = dogu.enabled ? "Disable dogu MCP" : "Enable dogu MCP";
-  }
+  if (ui["dogu-toggle-btn"]) ui["dogu-toggle-btn"].textContent = dogu.enabled ? "Disable dogu MCP" : "Enable dogu MCP";
   if (ui["dogu-hint"]) {
     ui["dogu-hint"].textContent = dogu.installed
       ? "Run MCP servers as TypeScript code-mode tools via dogu serve (74% cheaper)."
@@ -6987,8 +6980,12 @@ ui["workspace-trigger"]?.addEventListener("click", (event) => {
 });
 ui["workspace-close"]?.addEventListener("click", closeWorkspacePopover);
 ui["workspace-choose-folder-btn"]?.addEventListener("click", () => {
-  closeWorkspacePopover();
-  postMacShellMessage({ action: "chooseProject" });
+  if (document.documentElement.dataset.shell === "mac-app") {
+    closeWorkspacePopover();
+    postMacShellMessage({ action: "chooseProject" });
+  } else {
+    void globalThis.RecodeAgentReady?.pickNativeWorkspace?.();
+  }
 });
 ui["workspace-path-form"]?.addEventListener("submit", (event) => {
   event.preventDefault();

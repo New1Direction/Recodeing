@@ -333,3 +333,36 @@ fn ctrl_p_opens_model_picker_and_preserves_in_progress_prompt_draft() {
     assert!(!state.is_model_picker_open());
     assert_eq!(state.input, "Refactor @src/lib.rs without losing draft");
 }
+
+#[test]
+fn bracketed_paste_and_word_editing_insert_and_edit_without_auto_submitting() {
+    let mut state = AppState::new(test_status(), Vec::new());
+
+    // Multi-line stack trace with CRLF + tabs inserts cleanly without firing Enter
+    state.handle_paste("error[E0308]: mismatched types\r\n\t--> src/main.rs:42:9\n    |");
+    assert_eq!(
+        state.input,
+        "error[E0308]: mismatched types\n    --> src/main.rs:42:9\n    |"
+    );
+    assert!(state.entries.is_empty(), "paste must never auto-submit");
+
+    // Clear and verify word navigation & word delete (Alt+Left/Right, Alt+b/f, Ctrl-W, Alt+Backspace, Ctrl-K)
+    state.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    assert_eq!(state.input, "");
+
+    state.handle_paste("fix alpha_beta gamma");
+    // Option+Delete (Alt+Backspace) removes "gamma"
+    state.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::ALT));
+    assert_eq!(state.input, "fix alpha_beta ");
+    // Ctrl-W removes "alpha_beta "
+    state.handle_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+    assert_eq!(state.input, "fix ");
+
+    state.handle_paste("one two three\nnext line");
+    // Move to start, jump 2 words right via Alt+Right + Alt+'f', then Ctrl-K kills to newline only
+    state.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL));
+    state.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::ALT));
+    state.handle_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::ALT));
+    state.handle_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    assert_eq!(state.input, "fix one\nnext line");
+}
