@@ -34,6 +34,7 @@ extension AppDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         status.isHidden = true
+        restartButton?.isHidden = true
         webView.isHidden = false
         window.makeFirstResponder(webView)
     }
@@ -67,6 +68,16 @@ extension AppDelegate {
             return
         }
         let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+        if isMainFrame, webView === self.webView, let url = navigationAction.request.url, url.isFileURL {
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+                DispatchQueue.main.async { [weak self] in
+                    self?.switchProject(to: url)
+                }
+                decisionHandler(.cancel)
+                return
+            }
+        }
         if isMainFrame && !isOwnPage(navigationAction.request.url) {
             openOutside(navigationAction.request.url)
             decisionHandler(.cancel)
@@ -125,6 +136,24 @@ extension AppDelegate {
         }
     }
 
+    func webView(
+        _ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String,
+        defaultText: String?, initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping (String?) -> Void
+    ) {
+        let alert = NSAlert()
+        alert.messageText = prompt
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        field.stringValue = defaultText ?? ""
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: webView.window ?? window) { response in
+            completionHandler(response == .alertFirstButtonReturn ? field.stringValue : nil)
+        }
+    }
+
     /// The microphone button. Only Recodeing's own page may ask; macOS still asks the person.
     func webView(
         _ webView: WKWebView, requestMediaCapturePermissionFor securityOrigin: WKSecurityOrigin,
@@ -162,5 +191,45 @@ extension AppDelegate {
         panel.beginSheetModal(for: download.webView?.window ?? window) { response in
             completionHandler(response == .OK ? panel.url : nil)
         }
+    }
+
+    @objc func restartLocalSession(_ sender: Any?) {
+        guard server == nil else { return }
+        restartButton?.isHidden = true
+        status.stringValue = "Restarting Recodeing…"
+        status.isHidden = false
+        origin = nil
+        pending = Data()
+        startServer()
+    }
+
+    /// Full screen hides the empty toolbar and restores it on exit.
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        window.toolbar?.isVisible = false
+        webView.evaluateJavaScript("document.documentElement.dataset.shellFullscreen = 'true'")
+    }
+
+    func windowWillExitFullScreen(_ notification: Notification) {
+        window.toolbar?.isVisible = true
+        webView.evaluateJavaScript("delete document.documentElement.dataset.shellFullscreen")
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        window.toolbar?.isVisible = true
+        if minimizeAfterFullScreen {
+            minimizeAfterFullScreen = false
+            window.miniaturize(nil)
+        }
+    }
+
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        window.toolbar?.isVisible = false
+    }
+
+    func window(
+        _ window: NSWindow,
+        willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions = []
+    ) -> NSApplication.PresentationOptions {
+        [.fullScreen, .autoHideMenuBar, .autoHideDock, .autoHideToolbar]
     }
 }

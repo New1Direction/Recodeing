@@ -169,7 +169,7 @@ pub struct AppState {
     pub(crate) current_until: Option<crate::TuiUntilSpec>,
     pub(crate) active_thinking_idx: Option<usize>,
     pub(crate) active_text_idx: Option<usize>,
-    active_tools: HashMap<String, usize>,
+    pub(crate) active_tools: HashMap<String, usize>,
     pending_submit: Option<String>,
     /// Messages typed while the agent works, waiting to be handed to the running turn.
     steer_outbox: Vec<String>,
@@ -528,6 +528,7 @@ impl AppState {
                     self.show_steps = !self.show_steps;
                     return UiAction::None;
                 }
+                KeyCode::Char('p') | KeyCode::Char('P') => return self.open_model_picker(),
                 KeyCode::Char('a') | KeyCode::Char('A') => {
                     self.cursor = 0;
                     return UiAction::None;
@@ -536,33 +537,8 @@ impl AppState {
                     self.cursor = self.input.len();
                     return UiAction::None;
                 }
-                KeyCode::Char('l') | KeyCode::Char('L') => {
-                    self.entries.clear();
-                    self.scroll_from_bottom = 0;
-                    self.active_thinking_idx = None;
-                    self.active_text_idx = None;
-                    self.active_tools.clear();
-                    return UiAction::None;
-                }
-                KeyCode::Char('b') | KeyCode::Char('B') => {
-                    if self.checklist.is_some() {
-                        if !self.show_checklist {
-                            self.show_checklist = true;
-                            self.focus = PaneFocus::Checklist;
-                        } else {
-                            self.focus = match self.focus {
-                                PaneFocus::Agent => PaneFocus::Checklist,
-                                PaneFocus::Checklist => PaneFocus::Agent,
-                            };
-                        }
-                    } else {
-                        self.push_notice(
-                            "No QA checklist loaded. Run `/checklist load <FILE>` or pass `--checklist <FILE>`.",
-                            false,
-                        );
-                    }
-                    return UiAction::None;
-                }
+                KeyCode::Char('l') | KeyCode::Char('L') => return self.clear_transcript_key(),
+                KeyCode::Char('b') | KeyCode::Char('B') => return self.toggle_checklist_key(),
                 _ => {}
             }
         }
@@ -985,7 +961,7 @@ impl AppState {
         }
         if trimmed == "/shortcuts" {
             self.push_notice(
-                "Shortcuts: Enter send · Shift+Enter newline · Up/Down history · Tab complete /cmd or @file · Shift+Tab cycle mode · !<cmd> shell · Ctrl-O show or fold steps · Ctrl-L clear · Ctrl-C cancel · Ctrl-D or /quit exit",
+                "Shortcuts: Enter send · Shift+Enter newline · Ctrl-P switch model · Up/Down history · Tab complete /cmd or @file · Shift+Tab cycle mode · !<cmd> shell · Ctrl-O show or fold steps · Ctrl-L clear · Ctrl-C cancel · Ctrl-D or /quit exit",
                 false,
             );
             return UiAction::None;

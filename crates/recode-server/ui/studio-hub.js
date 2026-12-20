@@ -268,7 +268,7 @@
   }
 
   function syncActivityDot() {
-    if (!activityDotEl) return;
+    if (!activityDotEl || document.hidden) return;
     const orbBadge = document.getElementById("orb-fleet-badge");
     const mpBadge = document.getElementById("mp-topbar-badge");
     const phoneBadge = document.getElementById("rc-phone-pair-badge");

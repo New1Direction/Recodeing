@@ -14,10 +14,11 @@ use unicode_width::UnicodeWidthStr;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const WORDMARK: &str = "RECODEING";
-const DEFAULT_TIPS: &str = "Type a task · / commands · @ file · ! shell";
+const DEFAULT_TIPS: &str = "Type a task · Ctrl-P model · / commands · @ file · ! shell";
 const DEFAULT_PLACEHOLDER: &str = "Ask Recodeing to do something";
 const DEFAULT_PROMPT_PREFIX: &str = "❯ ";
 const HINTS: &[(&str, &str)] = &[
+    ("Ctrl-P", "model"),
     ("Shift+Tab", "mode"),
     ("/", "commands"),
     ("@", "file"),

@@ -2,6 +2,11 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [1.21.0] - 2026-12-20
+
+### Changed
+- **Zero-Jump Live Command Strip, `0 req/min` Idle Polling, Native `Recodeing.app` Sheets/Shortcuts & `Ctrl-P` TUI Model Switcher (`live-steer.js`, `phone-pair.js`, `studio-hub.js`, `packaging/macos/RecodeingPage.swift`, `packaging/macos/RecodeingApp.swift`, `packaging/macos/RecodeingCloud.swift`, `crates/recode-tui`).** Removed the duplicate second input box and prompt chips above `#composer` so normal turns cause zero layout jump and `#rc-live-steer-dock` renders as a compact 1-line command strip only while a foreground shell command is running; switched `live-steer.js` and `phone-pair.js` from 24/7 `setInterval` loops to `MutationObserver`/active-bridge wakeups (`0` HTTP requests/min at rest) and fixed Phone-to-Mac `#prompt` delivery; added native `WKUIDelegate` `window.prompt` sheets (`NSAlert` + `NSTextField`), `⌘,` / `⌘N` / `⌘K` / `⌘B` macOS menu shortcuts, 1-click `Restart Session` recovery, and Finder drag-a-folder project switching in `Recodeing.app`; and added a 1-keystroke `Ctrl-P` interactive model picker toggle in `recode` Terminal TUI that preserves any in-progress prompt draft.
+
 ## [1.20.0] - 2026-12-20
 
 ### Changed

@@ -290,3 +290,46 @@ fn prompt_history_slash_commands_and_ctrl_l_work() {
             .contains("recode update --check")
     );
 }
+
+#[test]
+fn ctrl_p_opens_model_picker_and_preserves_in_progress_prompt_draft() {
+    use crate::TuiModelOption;
+
+    let mut state = AppState::new(test_status(), Vec::new());
+    state.set_available_models(vec![
+        TuiModelOption {
+            provider: "claude-agent".into(),
+            model: "opus".into(),
+            label: "Claude Opus 5.5".into(),
+        },
+        TuiModelOption {
+            provider: "gemini-agent".into(),
+            model: "gemini-2.5-pro".into(),
+            label: "Gemini 2.5 Pro".into(),
+        },
+    ]);
+    for ch in "Refactor @src/lib.rs without losing draft".chars() {
+        state.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+    }
+    assert_eq!(state.input, "Refactor @src/lib.rs without losing draft");
+
+    // 1-keystroke Ctrl-P opens the interactive model picker without touching self.input
+    assert_eq!(
+        state.handle_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL)),
+        UiAction::None
+    );
+    assert!(state.is_model_picker_open());
+    assert_eq!(state.input, "Refactor @src/lib.rs without losing draft");
+
+    // Choose option 2 via Down + Enter -> emits SwitchModel while draft remains intact
+    assert_eq!(
+        state.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)),
+        UiAction::None
+    );
+    assert_eq!(
+        state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+        UiAction::SwitchModel("gemini-agent/gemini-2.5-pro".into())
+    );
+    assert!(!state.is_model_picker_open());
+    assert_eq!(state.input, "Refactor @src/lib.rs without losing draft");
+}

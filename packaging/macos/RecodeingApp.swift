@@ -237,6 +237,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     var window: NSWindow!
     var webView: WKWebView!
     var status: NSTextField!
+    var restartButton: NSButton!
     var cloudWindow: CloudWindow?
     private var recentMenu: NSMenu!
     var server: Process?
@@ -246,7 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     private var isQuitting = false
     var isRestarting = false
     private var pendingLaunchProject: URL?
-    private var minimizeAfterFullScreen = false
+    var minimizeAfterFullScreen = false
     private var log: FileHandle?
 
     // MARK: Start
@@ -386,10 +387,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         content.layer?.backgroundColor = backgroundColor.cgColor
         content.addSubview(webView)
         content.addSubview(status)
+
+        restartButton = NSButton(
+            title: "Restart Session", target: self, action: #selector(restartLocalSession(_:)))
+        restartButton.bezelStyle = .rounded
+        restartButton.keyEquivalent = "\r"
+        restartButton.translatesAutoresizingMaskIntoConstraints = false
+        restartButton.isHidden = true
+        content.addSubview(restartButton)
+
         NSLayoutConstraint.activate([
             status.centerXAnchor.constraint(equalTo: content.centerXAnchor),
-            status.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            status.centerYAnchor.constraint(equalTo: content.centerYAnchor, constant: -14),
             status.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor, constant: -80),
+            restartButton.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            restartButton.topAnchor.constraint(equalTo: status.bottomAnchor, constant: 14),
         ])
         window.contentView = content
         recodeOrderFront(window)
@@ -408,6 +420,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             action: #selector(checkForUpdatesFromMenu(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(
+            withTitle: "Settings & Models…",
+            action: #selector(openModelsSettingsFromMenu(_:)), keyEquivalent: ",")
+        appMenu.addItem(.separator())
+        appMenu.addItem(
             withTitle: "Stop Serving Pressings", action: #selector(stopServingPressings(_:)),
             keyEquivalent: "")
         appMenu.addItem(.separator())
@@ -422,6 +438,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
 
         let fileItem = NSMenuItem()
         let fileMenu = NSMenu(title: "File")
+        fileMenu.addItem(
+            withTitle: "New Conversation",
+            action: #selector(newConversationFromMenu(_:)), keyEquivalent: "n")
+        fileMenu.addItem(.separator())
         fileMenu.addItem(
             withTitle: "Open Project…", action: #selector(openProjectPanel(_:)),
             keyEquivalent: "o")
@@ -535,6 +555,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         let name = directory.lastPathComponent
         window.title = "Recodeing — \(name)"
         webView.isHidden = true
+        restartButton?.isHidden = true
         status.stringValue = "Opening \(name)…"
         status.isHidden = false
         isRestarting = false
@@ -686,7 +707,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         guard !isQuitting && !isRestarting else { return }
         show(
             problem:
-                "Recodeing stopped (code \(code)). The reason is at the end of ~/Library/Logs/Recodeing.log. Quit and open the app again to start a new session."
+                "Recodeing stopped (code \(code)). Press Restart Session below to resume, or check ~/Library/Logs/Recodeing.log."
         )
     }
 
@@ -699,6 +720,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         webView.isHidden = true
         status.stringValue = problem
         status.isHidden = false
+        restartButton?.isHidden = false
     }
 
     // MARK: Window
@@ -766,36 +788,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         default:
             RecodeingWalkAwayBridge.handleAction(action, payload: payload, window: window)
         }
-    }
-
-    /// Full screen hides the empty toolbar and restores it on exit.
-    func windowWillEnterFullScreen(_ notification: Notification) {
-        window.toolbar?.isVisible = false
-        webView.evaluateJavaScript("document.documentElement.dataset.shellFullscreen = 'true'")
-    }
-
-    func windowWillExitFullScreen(_ notification: Notification) {
-        window.toolbar?.isVisible = true
-        webView.evaluateJavaScript("delete document.documentElement.dataset.shellFullscreen")
-    }
-
-    // Re-apply toolbar visibility after animation.
-    func windowDidExitFullScreen(_ notification: Notification) {
-        window.toolbar?.isVisible = true
-        if minimizeAfterFullScreen {
-            minimizeAfterFullScreen = false
-            window.miniaturize(nil)
-        }
-    }
-
-    func windowDidEnterFullScreen(_ notification: Notification) {
-        window.toolbar?.isVisible = false
-    }
-
-    func window(
-        _ window: NSWindow,
-        willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions = []
-    ) -> NSApplication.PresentationOptions {
-        [.fullScreen, .autoHideMenuBar, .autoHideDock, .autoHideToolbar]
     }
 }

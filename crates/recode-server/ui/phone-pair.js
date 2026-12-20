@@ -36,6 +36,7 @@
   let badgeEl = null;
   let activeState = null;
   let selectedUrl = "";
+  let phonePollTimer = null;
 
   function setIco(el, iconName, label, size = 13) {
     if (typeof globalThis.rcSetIconText === "function") {
@@ -67,18 +68,36 @@
   }
 
   function deliverPhonePrompt(item) {
-    const composer = document.getElementById("composer");
-    if (!composer || !item || !item.prompt) return;
-    composer.value = item.prompt;
-    composer.dispatchEvent(new Event("input", { bubbles: true }));
+    const promptEl = document.getElementById("prompt");
+    const composerForm = document.getElementById("composer");
+    if (!promptEl || !item || !item.prompt) return;
+    promptEl.value = item.prompt;
+    promptEl.dispatchEvent(new Event("input", { bubbles: true }));
     if (item.auto_send) {
-      const sendBtn = document.getElementById("send") || document.querySelector("#composer-form button[type='submit']");
-      sendBtn?.click();
+      if (composerForm && typeof composerForm.requestSubmit === "function") {
+        composerForm.requestSubmit();
+      } else {
+        const sendBtn = document.getElementById("send");
+        sendBtn?.click();
+      }
+    }
+  }
+
+  function ensurePhonePolling() {
+    if (!phonePollTimer) {
+      phonePollTimer = setInterval(pollBackground, 3000);
+    }
+  }
+
+  function stopPhonePolling() {
+    if (phonePollTimer) {
+      clearInterval(phonePollTimer);
+      phonePollTimer = null;
     }
   }
 
   async function pollBackground() {
-    if (!token()) return;
+    if (!token() || document.hidden) return;
     try {
       const st = await api("GET", "/api/phone-pair");
       activeState = st;
@@ -90,10 +109,18 @@
           deliverPhonePrompt(item);
         }
       }
-      if (modalEl && !modalEl.hidden) {
+      const modalOpen = Boolean(modalEl && !modalEl.hidden);
+      if (modalOpen) {
         renderModalBody(st);
       }
-    } catch {}
+      if (st.active || devices.length > 0 || modalOpen) {
+        ensurePhonePolling();
+      } else {
+        stopPhonePolling();
+      }
+    } catch {
+      stopPhonePolling();
+    }
   }
 
   function qrImgSrc(pairUrl) {
@@ -322,6 +349,7 @@
     const el = ensureModal();
     el.hidden = false;
     el.style.display = "flex";
+    ensurePhonePolling();
     const body = el.querySelector(".rc-phone-modal-body");
     if (body) body.replaceChildren(make("p", null, "Generating single-use QR pairing ticket…"));
     try {
@@ -333,7 +361,6 @@
 
   function boot() {
     globalThis.RecodePhonePair = { openModal, refresh: pollBackground };
-    setInterval(pollBackground, 3000);
     setTimeout(pollBackground, 800);
   }
 
