@@ -1389,23 +1389,16 @@ function resetStreaming() {
   }
   if (streaming.textEl) streaming.textEl.classList.remove("streaming");
   streaming = {
-    thinkingEl: null,
-    thinkingBody: null,
-    thinkingText: "",
-    dirtyThinking: false,
-    textEl: null,
-    textBody: null,
-    textContent: "",
-    dirtyText: false,
-    rafId: 0,
+    thinkingEl: null, thinkingBody: null, thinkingText: "", dirtyThinking: false,
+    textEl: null, textBody: null, textContent: "", dirtyText: false, rafId: 0,
   };
 }
 
 function setStatus(label, description = "One local agent session") {
-  // The wallpaper doubles as ambient status: it follows every status change.
   wallpaper?.setStatus(label);
   if (label === "Ready" && ui.state.textContent === "Working") wallpaper?.turnFinished();
   ui.state.textContent = label;
+  ui.state.classList.toggle("is-idle", /^(ready|starting|preparing)$/i.test(String(label || "").trim()));
   ui["summary-state"].textContent = label;
   ui["summary-detail"].textContent = description;
 }
@@ -12697,11 +12690,7 @@ function notifyUser(title, body = "") {
 
 ui["notify-toggle-btn"]?.addEventListener("click", async () => {
   if (!desktopNotifyEnabled && typeof window.Notification === "function" && Notification.permission === "default") {
-    try {
-      await Notification.requestPermission();
-    } catch {
-      // Ignore permission errors.
-    }
+    try { await Notification.requestPermission(); } catch {}
   }
   desktopNotifyEnabled = !desktopNotifyEnabled;
   ui["notify-toggle-btn"]?.setAttribute("aria-pressed", desktopNotifyEnabled ? "true" : "false");
@@ -12713,13 +12702,19 @@ ui["notify-toggle-btn"]?.addEventListener("click", async () => {
 });
 
 function syncPromptRows() {
-  if (!ui.prompt) return;
-  const lineCount = String(ui.prompt.value || "").split("\n").length;
-  ui.prompt.rows = Math.min(6, Math.max(1, lineCount));
+  const ta = ui.prompt;
+  if (!ta) return;
+  ta.style.height = "auto";
+  if (!ta.value) { ta.rows = 1; ta.style.height = ""; return; }
+  const sh = Number(ta.scrollHeight || 0);
+  if (sh > 0) ta.style.height = `${Math.min(180, Math.max(32, sh))}px`;
+  else ta.rows = Math.min(6, Math.max(1, ta.value.split("\n").length));
 }
+if (ui.composer && typeof ResizeObserver !== "undefined") new ResizeObserver(syncPromptRows).observe(ui.composer);
 
 function syncBangShellState() {
   if (!ui.prompt) return;
+  if (!ui.prompt.value) syncPromptRows();
   const isBang = ui.prompt.value.trimStart().startsWith("!");
   ui.composer?.classList.toggle("is-shell-mode", isBang);
   if (ui["composer-bang-pill"]) ui["composer-bang-pill"].hidden = !isBang;

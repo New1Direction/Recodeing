@@ -195,6 +195,8 @@ async function main() {
 
     // Prepare initial serene state: open Appearance briefly to load preset stills + apply Northern Lights glass, then open Home.
     await cdp.eval(`(async () => {
+      const livePill = document.getElementById("live-ui-pill");
+      if (livePill) livePill.hidden = true;
       document.getElementById("theme-trigger")?.click();
       await new Promise((r) => setTimeout(r, 450));
       document.querySelector('[data-preset="northern-lights"]')?.click();
@@ -235,6 +237,7 @@ async function main() {
     await captureBeats(2600);
 
     // Save crisp Retina poster frame right here (Chat + Live Split Quotes App over Aurora Glass)
+    await cdp.eval(`(() => { const p = document.getElementById("live-ui-pill"); if (p) p.hidden = true; })()`);
     const posterShot = await cdp.send("Page.captureScreenshot", {
       format: "jpeg",
       quality: 90,
@@ -247,17 +250,15 @@ async function main() {
       { stdio: "inherit" },
     );
 
-    // Open Records & CSV drawer inside Live App Preview to show real persisted business records!
+    // Open Data (Records & CSV) drawer inside Live App Preview to show real persisted business records!
     await cdp.eval(`(() => {
-      const btns = Array.from(document.querySelectorAll(".app-live-bar button"));
-      const recBtn = btns.find((b) => (b.textContent || "").includes("Records"));
-      recBtn?.click();
+      const livePill = document.getElementById("live-ui-pill");
+      if (livePill) livePill.hidden = true;
+      document.getElementById("app-records-csv-btn")?.click();
     })()`);
     await captureBeats(2200);
     await cdp.eval(`(() => {
-      const btns = Array.from(document.querySelectorAll(".app-live-bar button"));
-      const recBtn = btns.find((b) => (b.textContent || "").includes("Records"));
-      recBtn?.click();
+      document.getElementById("app-records-csv-btn")?.click();
     })()`);
 
     console.log("Beat 3: 0ms Turbo Appearance Presets & Glass Theme Switching...");
