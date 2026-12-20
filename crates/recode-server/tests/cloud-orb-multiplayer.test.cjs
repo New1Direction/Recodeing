@@ -502,3 +502,100 @@ test("live-steer.js performs zero idle HTTP polling and injects no duplicate sec
   );
   assert.equal(typeof sb.RecodeLiveSteer.steerNow, "function");
 });
+
+test("provider-connect.js unifies Test button into Lead model header and embeds Ollama/CLI actions in Accounts without duplicate bar", () => {
+  const byId = new Map();
+  const mkNode = (tag) => {
+    const node = {
+      tagName: String(tag).toUpperCase(),
+      id: "",
+      className: "",
+      hidden: false,
+      textContent: "",
+      dataset: {},
+      children: [],
+      parentElement: null,
+      classList: {
+        _set: new Set(),
+        add(...cs) { cs.forEach((c) => this._set.add(c)); },
+        contains(c) { return this._set.has(c) || String(node.className).split(/\s+/).includes(c); },
+      },
+      setAttribute() {},
+      addEventListener() {},
+      append(...kids) {
+        for (const k of kids) { if (k && typeof k === "object") k.parentElement = this; this.children.push(k); if (k?.id) byId.set(k.id, k); }
+      },
+      replaceChildren(...kids) { this.children = []; this.append(...kids); },
+      insertBefore(n, ref) {
+        n.parentElement = this;
+        const idx = this.children.indexOf(ref);
+        if (idx >= 0) this.children.splice(idx, 0, n);
+        else this.children.push(n);
+        if (n?.id) byId.set(n.id, n);
+      },
+      querySelector(sel) {
+        const walk = (el) => {
+          for (const ch of el.children || []) {
+            if (sel === ".mp-row-body" && String(ch.className).includes("mp-row-body")) return ch;
+            if (sel === ".mp-hint" && String(ch.className).includes("mp-hint")) return ch;
+            if (sel === "[data-rc-cli-launch]" && ch.dataset?.rcCliLaunch) return ch;
+            if (sel === "[data-rc-ollama-box]" && ch.dataset?.rcOllamaBox) return ch;
+            if (sel === "[data-rc-trial-strip]" && ch.dataset?.rcTrialStrip) return ch;
+            const m = sel.match(/^details\[data-provider="([^"]+)"\]$/);
+            if (m && ch.tagName === "DETAILS" && ch.dataset?.provider === m[1]) return ch;
+            const sub = walk(ch);
+            if (sub) return sub;
+          }
+          return null;
+        };
+        return walk(this);
+      },
+    };
+    return node;
+  };
+
+  const leadField = mkNode("div");
+  const leadLabel = mkNode("span");
+  leadLabel.id = "orch-lead-label";
+  leadField.append(leadLabel);
+
+  const list = mkNode("div");
+  list.id = "providers-list";
+  byId.set("providers-list", list);
+
+  for (const pid of ["claude-agent", "gemini-agent", "local"]) {
+    const row = mkNode("details");
+    row.className = "mp-row acct";
+    row.dataset.provider = pid;
+    const body = mkNode("div");
+    body.className = "mp-row-body";
+    const hint = mkNode("p");
+    hint.className = "mp-hint";
+    body.append(hint);
+    row.append(body);
+    list.append(row);
+  }
+
+  const sb = {
+    sessionStorage: { getItem: () => "tok" },
+    localStorage: { getItem: () => "", setItem() {} },
+    location: { search: "", href: "http://127.0.0.1:4190/" },
+    fetch: async () => ({ ok: true, json: async () => ({ ollama_running: true, ollama_models: ["qwen3:8b"] }) }),
+    document: {
+      readyState: "complete",
+      createElement: mkNode,
+      getElementById: (id) => byId.get(id) || null,
+      querySelector: () => null,
+      addEventListener() {},
+    },
+  };
+  sb.window = sb;
+  sb.globalThis = sb;
+  vm.runInNewContext(fs.readFileSync(path.join(UI_DIR, "provider-connect.js"), "utf8"), sb);
+  assert.equal(byId.has("rc-provider-connect-bar"), false, "no duplicate setup card above Accounts");
+  assert.equal(byId.has("rc-conn-ping-btn"), true, "Test button mounted in Lead model header");
+  assert.equal(leadLabel.parentElement.className, "rc-lead-head-row");
+  assert.ok(list.querySelector('details[data-provider="claude-agent"]').querySelector("[data-rc-cli-launch]"));
+  assert.ok(list.querySelector('details[data-provider="local"]').querySelector("[data-rc-ollama-box]"));
+  assert.equal(byId.has("rc-ollama-pull-btn"), true);
+});

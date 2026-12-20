@@ -3,6 +3,7 @@
 pub mod bridge;
 mod chrome;
 mod error;
+pub(crate) mod file_copy;
 pub mod headless;
 mod input_edit;
 mod markdown;

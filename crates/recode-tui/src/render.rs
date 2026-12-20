@@ -84,7 +84,8 @@ pub(crate) fn compute_layout(area: Rect, state: &AppState) -> LayoutGeometry {
         (None, body)
     };
 
-    let show_slash_hint = area.height >= 8 && !state.matching_slash_commands().is_empty();
+    let show_slash_hint = area.height >= 8
+        && (!state.matching_slash_commands().is_empty() || !state.matching_at_files().is_empty());
     let show_activity = state.status.running && area.height >= ACTIVITY_MIN_HEIGHT;
     let show_hints = area.height >= HINTS_MIN_HEIGHT && area.width >= HINTS_MIN_WIDTH;
     let mut constraints = vec![Constraint::Min(1)];
@@ -214,7 +215,12 @@ pub fn draw(frame: &mut Frame<'_>, state: &AppState) {
     draw_transcript(frame, geom.transcript, state, &p);
     if let Some(hint_area) = geom.slash_hint {
         let slash_matches = state.matching_slash_commands();
-        draw_slash_hint_bar(frame, hint_area, &slash_matches, state);
+        if !slash_matches.is_empty() {
+            draw_slash_hint_bar(frame, hint_area, &slash_matches, state);
+        } else {
+            let at_matches = state.matching_at_files();
+            draw_at_file_hint_bar(frame, hint_area, &at_matches, state);
+        }
     }
     if let Some(activity) = geom.activity {
         draw_activity(frame, activity, state, &p);
@@ -624,6 +630,39 @@ fn draw_slash_hint_bar(
         spans.push(Span::styled(
             cmd.clone(),
             if idx == 0 {
+                Style::default().fg(accent).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(muted)
+            },
+        ));
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+fn draw_at_file_hint_bar(frame: &mut Frame<'_>, area: Rect, matches: &[String], state: &AppState) {
+    if area.width == 0 || area.height == 0 || matches.is_empty() {
+        return;
+    }
+    let c = &state.theme.colors;
+    let accent = theme_color(&c.accent, Color::Cyan);
+    let muted = theme_color(&c.muted, Color::DarkGray);
+    let selected = state.at_selected_index(matches.len());
+    let win_size = 4usize.min(matches.len());
+    let start = selected
+        .saturating_sub(win_size / 2)
+        .min(matches.len().saturating_sub(win_size));
+    let mut spans = vec![Span::styled(
+        " @file (↑↓ Tab): ",
+        Style::default().fg(muted),
+    )];
+    for (offset, path) in matches.iter().skip(start).take(win_size).enumerate() {
+        if offset > 0 {
+            spans.push(Span::styled(" · ", Style::default().fg(muted)));
+        }
+        let is_sel = start + offset == selected;
+        spans.push(Span::styled(
+            format!("@{path}"),
+            if is_sel {
                 Style::default().fg(accent).add_modifier(Modifier::BOLD)
             } else {
                 Style::default().fg(muted)

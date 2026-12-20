@@ -472,6 +472,7 @@ fn describe_ui_action(action: &UiAction) -> &'static str {
         UiAction::InlineShell(_) => "inline_shell",
         UiAction::LoadChecklist(_) => "load_checklist",
         UiAction::SaveChecklist => "save_checklist",
+        UiAction::CopyClipboard { .. } => "copy_clipboard",
         UiAction::Rewind => "rewind",
         UiAction::CancelTurn => "cancel_turn",
         UiAction::AnswerModal(_) => "answer_modal",

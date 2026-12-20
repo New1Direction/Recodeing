@@ -7,7 +7,7 @@ import Cocoa
 import UserNotifications
 import WebKit
 
-final class RecodeMenuBarController: NSObject {
+final class RecodeMenuBarController: NSObject, UNUserNotificationCenterDelegate {
     static let shared = RecodeMenuBarController()
 
     private weak var appDelegate: AppDelegate?
@@ -25,6 +25,8 @@ final class RecodeMenuBarController: NSObject {
     private var pollTicks: Int = 0
     private var hasPendingUpdate = false
     private var orbStates: [String: String] = [:]
+    private var lastRunningOrbs: Int = 0
+    private var pendingAttentionBadge: String?
     private var notificationsAuthorized = false
 
     func install(delegate: AppDelegate) {
@@ -119,6 +121,12 @@ final class RecodeMenuBarController: NSObject {
         statusItem = item
         statusMenu = menu
 
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(appDidBecomeActive(_:)),
+            name: NSApplication.didBecomeActiveNotification,
+            object: nil)
+
         requestNotificationPermissionIfBundled()
     }
 
@@ -137,12 +145,74 @@ final class RecodeMenuBarController: NSObject {
 
     private func requestNotificationPermissionIfBundled() {
         guard Bundle.main.bundleIdentifier != nil else { return }
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) {
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        center.requestAuthorization(options: [.alert, .sound, .badge]) {
             [weak self] granted, _ in
             DispatchQueue.main.async {
                 self?.notificationsAuthorized = granted
             }
         }
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        DispatchQueue.main.async { [weak self] in
+            self?.bringMainWindowFront(nil)
+            completionHandler()
+        }
+    }
+
+    static func attentionBadge(forKind kind: String, isActive: Bool, currentBadge: String? = nil) -> String? {
+        if kind == "clear" { return nil }
+        guard !isActive else { return currentBadge }
+        switch kind {
+        case "approval":
+            return "!"
+        case "completed", "failed":
+            return currentBadge == "!" ? "!" : "1"
+        default:
+            return currentBadge
+        }
+    }
+
+    func handleLocalAttention(kind: String, title: String, body: String) {
+        if kind == "clear" {
+            clearAttentionBadge()
+            return
+        }
+        guard !NSApp.isActive else { return }
+        guard let badge = Self.attentionBadge(
+            forKind: kind,
+            isActive: false,
+            currentBadge: pendingAttentionBadge)
+        else { return }
+        pendingAttentionBadge = badge
+        applyDockBadge(badge)
+        updateBadge(runningOrbs: lastRunningOrbs)
+        if kind == "approval", NSApp.activationPolicy() == .regular {
+            _ = NSApp.requestUserAttention(.informationalRequest)
+        }
+        postCompletionNotification(title: title, body: body)
+    }
+
+    @objc private func appDidBecomeActive(_ notification: Notification) {
+        clearAttentionBadge()
+    }
+
+    private func clearAttentionBadge() {
+        guard pendingAttentionBadge != nil else { return }
+        pendingAttentionBadge = nil
+        applyDockBadge(nil)
+        updateBadge(runningOrbs: lastRunningOrbs)
+    }
+
+    private func applyDockBadge(_ label: String?) {
+        guard NSApp.activationPolicy() == .regular else { return }
+        NSApp.dockTile.badgeLabel = label
     }
 
     private func postCompletionNotification(title: String, body: String) {
@@ -219,11 +289,16 @@ final class RecodeMenuBarController: NSObject {
     }
 
     private func updateBadge(runningOrbs: Int) {
+        lastRunningOrbs = runningOrbs
         let winTitle = appDelegate?.window?.title ?? "Recodeing"
         summaryItem?.title = runningOrbs > 0
             ? "\(winTitle) · \(runningOrbs) Orb(s) active"
             : winTitle
-        statusItem?.button?.title = runningOrbs > 0 ? "◉ \(runningOrbs)" : "◉"
+        if pendingAttentionBadge == "!" {
+            statusItem?.button?.title = "◉ !"
+        } else {
+            statusItem?.button?.title = runningOrbs > 0 ? "◉ \(runningOrbs)" : "◉"
+        }
     }
 
     private func fetchJSON(path: String, completion: @escaping ([String: Any]?) -> Void) {

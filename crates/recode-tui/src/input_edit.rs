@@ -35,6 +35,7 @@ impl AppState {
         }
         self.input.insert(self.cursor, ch);
         self.cursor += ch.len_utf8();
+        self.at_selected = 0;
     }
 
     /// Inserts bracketed-paste text at the cursor without auto-submitting on embedded newlines.
@@ -79,6 +80,7 @@ impl AppState {
         let prev = prev_char_boundary(&self.input, self.cursor);
         self.input.drain(prev..self.cursor);
         self.cursor = prev;
+        self.at_selected = 0;
     }
 
     pub(crate) fn delete_at_cursor(&mut self) {
@@ -87,6 +89,7 @@ impl AppState {
         }
         let next = next_char_boundary(&self.input, self.cursor);
         self.input.drain(self.cursor..next);
+        self.at_selected = 0;
     }
 
     pub(crate) fn move_left(&mut self) {
