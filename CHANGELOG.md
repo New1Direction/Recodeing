@@ -2,7 +2,7 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
-## [Unreleased]
+## [1.24.0] - 2026-12-20
 
 ### Added
 - **A current comparison with Claude Code ([`RESULTS_2026-12-20.md`](RESULTS_2026-12-20.md)).** Recodeing 1.23.1 and Claude Code 2.1.353 each ran the 32-task hard suite twice with Claude Sonnet 5.5 on 20 December 2026. Recodeing passed 45 of 64 trials and Claude Code 48 of 64; the difference is −4.7 points with a 95% interval from −14.1 to +4.7, so the run shows no difference in pass rate, and none in tokens or time. The per-trial records are in `eval/runs/2026-12-20-main-vs-claude-code/`. **Limits:** one run on one Mac, both tools on a Claude plan, no trial near the request limit, and both tools passed less often than in unpublished runs ten days earlier for a reason that is not established. The README's benchmark section now quotes this run and no older one.
