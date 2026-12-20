@@ -2,6 +2,11 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [Unreleased]
+
+### Security
+- **Site hosting on the trial gateway is off by default (`cloud/trial-gateway/worker.js`).** `/api/sites/*`, `/s/*` and `/app-db/*` now answer 410 unless the worker is deployed with `SITES_ENABLED = "1"`. `/app-db/*` has no caller check, so anyone who knew a site's name could read, change or delete its records. The gateway tests (`tests/trial-gateway*.test.cjs`) now run in CI; before this they were run by nothing.
+
 ## [1.23.1] - 2026-12-20
 
 ### Fixed
