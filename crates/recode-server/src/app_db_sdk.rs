@@ -126,7 +126,7 @@ alter table public.recode_app_db enable row level security;
 pub(crate) const SDK_JS: &str = r#""use strict";
 (() => {
   function detectSlug() {
-    const m = /^\/published\/([a-z0-9_-]+)/i.exec(location.pathname || "");
+    const m = /^\/(?:published|s)\/([a-z0-9_-]+)/i.exec(location.pathname || "");
     return m ? m[1] : (globalThis.__RECODE_APP_SLUG__ || "workspace");
   }
   const slug = detectSlug();
@@ -394,14 +394,20 @@ pub(crate) fn build_portable_sdk_bundle(
     let seed_json = seed
         .and_then(|v| serde_json::to_string(&v).ok())
         .unwrap_or_else(|| "null".into());
-    let cloud_json = cloud_db
-        .and_then(|c| serde_json::to_string(c).ok())
-        .unwrap_or_else(|| "null".into());
+    let cloud_expr = match cloud_db.and_then(|c| serde_json::to_string(c).ok()) {
+        Some(explicit) => explicit,
+        None => "globalThis.__RECODE_CLOUD_DB__ || null".into(),
+    };
+    let static_expr = if static_only {
+        "!globalThis.__RECODE_CLOUD_DB__"
+    } else {
+        "false"
+    };
     format!(
-        "globalThis.__RECODE_STATIC_HOST__ = {};\nglobalThis.__RECODE_APP_SLUG__ = {};\nglobalThis.__RECODE_CLOUD_DB__ = {};\nglobalThis.__RECODE_DB_SEED__ = {};\n{}",
-        if static_only { "true" } else { "false" },
+        "globalThis.__RECODE_APP_SLUG__ = globalThis.__RECODE_APP_SLUG__ || {};\nglobalThis.__RECODE_CLOUD_DB__ = {};\nglobalThis.__RECODE_STATIC_HOST__ = {};\nglobalThis.__RECODE_DB_SEED__ = {};\n{}",
         serde_json::to_string(slug).unwrap_or_else(|_| "\"app\"".into()),
-        cloud_json,
+        cloud_expr,
+        static_expr,
         seed_json,
         SDK_JS
     )

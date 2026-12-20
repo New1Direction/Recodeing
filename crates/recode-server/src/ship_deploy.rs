@@ -27,6 +27,9 @@ use tokio::process::Command;
 
 const MAX_DEPLOY_BODY_BYTES: usize = 32 * 1024;
 
+#[path = "ship_bundle_json.rs"]
+mod ship_bundle_json;
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct PublicDeployReq {
     pub provider: String,
@@ -55,6 +58,10 @@ struct ProvisionCloudDbReq {
 pub(crate) fn routes() -> Router<Arc<Shared>> {
     Router::new()
         .route("/api/ship/providers", get(get_deploy_providers))
+        .route(
+            "/api/ship/export-bundle",
+            get(ship_bundle_json::export_web_bundle),
+        )
         .route("/api/ship/deploy-public", post(deploy_public_app))
         .route("/api/ship/provision-cloud-db", post(provision_cloud_db))
 }

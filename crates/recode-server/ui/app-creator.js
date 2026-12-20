@@ -448,13 +448,14 @@
         setIco(b, mobileViewport ? "desktop" : "phone", mobileViewport ? "Desktop" : "Mobile", 13);
       }, "Toggle mobile vs desktop preview width");
 
-      const dataBtn = icoBtn("database", "Data", "button quiet btn-xs", async () => {
+      const dataBtn = icoBtn("database", "Records & CSV", "button quiet btn-xs", async () => {
         if (!dataDrawerEl) return;
         dataDrawerEl.hidden = !dataDrawerEl.hidden;
         if (!dataDrawerEl.hidden) await refreshDataDrawer();
-      }, "Inspect live built-in Full-Stack App DB collections & KV state");
+      }, "View live customer submissions, orders, or bookings and export CSV backups");
+      dataBtn.id = "app-records-csv-btn";
 
-      const pinBtn = icoBtn("pin", "Pin", "button quiet btn-xs", async (b) => {
+      const pinBtn = icoBtn("pin", "Pin", "button quiet btn-xs rc-dev-only-ctrl", async (b) => {
         b.disabled = true;
         try {
           await globalThis.RecodePins?.pinCurrentState?.();
@@ -465,11 +466,11 @@
         } finally { b.disabled = false; }
       }, "Pin current working UI landmarks & 0-error invariant");
 
-      const annotBtn = icoBtn("camera", "Snap", "button quiet btn-xs", () => {
+      const annotBtn = icoBtn("camera", "Snap", "button quiet btn-xs rc-dev-only-ctrl", () => {
         globalThis.RecodeVisualIntake?.openAnnotator?.("");
       }, "Snap & draw arrows/boxes over the UI");
 
-      const criticBtn = icoBtn("eye", "Check", "button quiet btn-xs", async (b) => {
+      const criticBtn = icoBtn("eye", "Check", "button quiet btn-xs rc-dev-only-ctrl", async (b) => {
         b.disabled = true;
         try {
           const audit = await api("POST", "/api/visual/audit", {
@@ -572,52 +573,103 @@
     }
   }
 
-  async function refreshDataDrawer() {
-    if (!dataDrawerEl) return;
-    dataDrawerEl.replaceChildren(make("span", "rebot-card-meta", "Loading App DB…"));
+  function loadBrowserPortableDb() {
+    const active = globalThis.RecodeBusinessStarters?.getCurrentBundle?.();
+    const slug = active?.slug || "starter";
     try {
-      const db = await api("GET", "/api/app-db");
+      const raw = localStorage.getItem(`recode_portable_db_${slug}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") return { slug, ...parsed };
+      }
+    } catch {}
+    return {
+      slug,
+      kv: active?.seed?.kv || {},
+      collections: active?.seed?.collections || {},
+    };
+  }
+
+  async function loadCloudPublishedDb() {
+    try {
+      const saved = JSON.parse(localStorage.getItem("recode.last_published_site") || "null");
+      const gwUrl = saved?.gateway_url || globalThis.RecodeTrialGateway?.getGatewayUrl?.() || "";
+      const slug = saved?.slug || "";
+      if (!gwUrl || !slug) return null;
+      const res = await fetch(`${gwUrl}/api/sites/${encodeURIComponent(slug)}/export`, {
+        headers: globalThis.RecodeTrialGateway?.getAuthHeaders?.() || {},
+      });
+      if (!res.ok) return null;
+      const data = await res.json().catch(() => null);
+      return data && data.collections ? data : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function refreshDataDrawer(useCloud = false) {
+    if (!dataDrawerEl) return;
+    dataDrawerEl.replaceChildren(make("span", "rebot-card-meta", "Loading business records…"));
+    try {
+      let db = null;
+      if (useCloud) {
+        db = await loadCloudPublishedDb();
+        if (!db) throw new Error("Publish your app to Cloud first to sync live customer submissions.");
+      } else if (globalThis.RecodeBrowserOS?.isStandalone?.()) {
+        db = loadBrowserPortableDb();
+      } else {
+        db = await api("GET", "/api/app-db/export");
+      }
       dataDrawerEl.replaceChildren();
       const head = make("div", "rc-rt-drawer-head");
       const dbTitle = make("strong", null);
-      setIco(dbTitle, "database", `Built-In App DB (${db.slug})`, 14);
-      head.append(
+      setIco(
         dbTitle,
-        make("div", "ft-nav-btns"),
+        "database",
+        `${useCloud ? "Live Cloud Submissions" : "App Records"} (${db.slug})`,
+        14,
       );
-      head.lastChild.append(
-        btn("+ Test Row", "button secondary btn-xs", async () => {
-          await api("POST", `/app-db/${encodeURIComponent(db.slug)}/items`, {
-            title: "Sample persisted item",
-            done: false,
-          });
-          await refreshDataDrawer();
-        }),
-        icoBtn("refresh", "Refresh", "button quiet btn-xs", () => refreshDataDrawer()),
+      const barBtns = make("div", "ft-nav-btns");
+      barBtns.append(
+        icoBtn("cloud", "Sync Cloud Site", "button secondary btn-xs", () => refreshDataDrawer(true)),
+        icoBtn("refresh", "Local DB", "button quiet btn-xs", () => refreshDataDrawer(false)),
       );
+      head.append(dbTitle, barBtns);
       dataDrawerEl.append(head);
-      const cols = Array.isArray(db.collections) ? db.collections : [];
+
+      const colsObj = db.collections && typeof db.collections === "object" ? db.collections : {};
+      const colEntries = Array.isArray(colsObj)
+        ? colsObj.map((c) => [c.name, c.sample || []])
+        : Object.entries(colsObj);
       const kvKeys = Object.keys(db.kv || {});
-      if (cols.length === 0 && kvKeys.length === 0) {
+      if (colEntries.length === 0 && kvKeys.length === 0) {
         dataDrawerEl.append(
           make(
             "div",
             "rebot-card-meta",
-            "Empty DB — apps using `RecodeDB.collection('items').add(...)` or `RecodeDB.kv.set(...)` persist and sync live here.",
+            "No records yet — entries added in your preview or live published site appear here for 1-click CSV export.",
           ),
         );
         return;
       }
-      for (const c of cols) {
+      for (const [colName, rows] of colEntries) {
+        const list = Array.isArray(rows) ? rows : [];
         const line = make("div", "rc-db-col-row");
+        const csvBtn = icoBtn("copy", "Export CSV", "button primary btn-xs", () => {
+          globalThis.RecodeBusinessStarters?.downloadCsv?.(
+            `${db.slug}-${colName}.csv`,
+            list,
+          );
+        });
         line.append(
-          make("strong", null, `${c.name} (${c.count})`),
-          make("code", "rc-rt-msg", JSON.stringify((c.sample || []).slice(0, 2))),
+          make("strong", null, `${colName} (${list.length} record${list.length === 1 ? "" : "s"})`),
+          make("code", "rc-rt-msg", JSON.stringify(list.slice(-2))),
+          csvBtn,
         );
         dataDrawerEl.append(line);
       }
       if (kvKeys.length > 0) {
-        dataDrawerEl.append(make("code", "rc-rt-msg", `KV: ${JSON.stringify(db.kv)}`));
+        dataDrawerEl.append(make("code", "rc-rt-msg", `Settings KV: ${JSON.stringify(db.kv)}`));
       }
     } catch (e) {
       dataDrawerEl.replaceChildren(make("span", "rebot-card-meta", e.message));

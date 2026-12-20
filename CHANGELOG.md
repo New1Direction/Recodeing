@@ -2,6 +2,13 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [1.15.0] - 2026-12-20
+
+### Added
+- **Zero-Cliff `.dmg` First Open & `<1s` Interactive Business Starter Apps (`RecodeingFirstOpen.swift`, `business_templates.rs`, `business-starters.js`).** Opening `Recodeing.app` on a fresh Mac now auto-creates a writable `~/RecodeingApps/welcome` workspace and boots straight into live **Builder** mode instead of a read-only `--demo` or raw Finder folder dialog. Clicking **Client Quotes & Invoices**, **Inventory & Order Tracker**, or **Booking & Lead Portal** (on Mac or in standalone Browser Studio) renders a complete, working, `RecodeDB`-persisted business app in `<1s` before burning a single AI token.
+- **Zero-CLI 1-Click Cloud Site Publishing & Shared Multi-User Customer DB (`cloud/trial-gateway/sites.js`, `/api/ship/export-bundle`, `ship.js`).** Added `POST /api/sites/publish`, `GET /s/:slug/*`, and `ALL /app-db/:slug/:col(/:id)` to the Cloudflare Worker gateway so users can publish live HTTPS business apps with a shared customer database in 1 click from Mac or Browser—zero `gh`, `wrangler`, or `vercel` CLI setup required (1 free live site per device; up to 25 sites on `$20/mo` Pro / `$39/seat` Team).
+- **Business Owner `Records & CSV` Submission Exporter & Self-Serve Stripe Billing Portal (`app-creator.js`, `/api/app-db/export`, `/api/sites/:slug/export`, `/api/billing/portal`).** Added a 1-click **Records & CSV** drawer on the Live Preview toolbar that syncs local, browser, or cloud-published customer submissions into formula-injection-safe `.csv` downloads, alongside a self-serve **Billing & Invoices** button opening the Stripe Customer Billing Portal.
+
 ## [1.14.0] - 2026-12-19
 
 ### Added

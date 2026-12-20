@@ -266,13 +266,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             startServer()
             return
         }
+        _ = RecodeingFirstOpen.ensureDefaultWorkspace()
         if Launch.hasConnectedModel() {
-            askForFirstProject()
+            startServer()
             return
         }
-        connectSignedInPlans { [weak self] connected in
-            guard let self else { return }
-            if connected { self.askForFirstProject() } else { self.startServer() }
+        connectSignedInPlans { [weak self] _ in
+            self?.startServer()
         }
     }
 
@@ -315,30 +315,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
                 self?.status.stringValue = ""
                 done(connected && Launch.hasConnectedModel())
             }
-        }
-    }
-
-    /// A model is set up but no project is chosen yet: ask for a folder rather than opening the
-    /// demo, which has no model and no Bots. Cancel opens the demo, as before.
-    private func askForFirstProject() {
-        status.stringValue = "Choose a project folder to start."
-        status.isHidden = false
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Open"
-        panel.message = "Choose a project folder to work in. Cancel opens the demo instead."
-        panel.beginSheetModal(for: window) { [weak self] response in
-            guard let self else { return }
-            if response == .OK, let url = panel.url {
-                Launch.writeProject(url)
-                recordRecentProject(url)
-                self.status.stringValue = "Opening \(url.lastPathComponent)…"
-            } else {
-                self.status.stringValue = "Starting Recodeing…"
-            }
-            self.startServer()
         }
     }
 

@@ -68,6 +68,7 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
     Router::new()
         .route("/recode-app-sdk.js", get(serve_sdk_js))
         .route("/api/app-db", get(inspect_workspace_db))
+        .route("/api/app-db/export", get(export_workspace_db_http))
         .route("/app-db/{slug}/_events", get(subscribe_events))
         .route("/app-db/{slug}/_kv/{key}", get(get_kv).put(put_kv))
         .route(
@@ -304,6 +305,27 @@ async fn serve_sdk_js() -> Response {
         SDK_JS,
     )
         .into_response()
+}
+
+pub(crate) fn export_workspace_db_json(state: &Shared) -> Value {
+    let ws_slug = slugify_project(&state.current_project());
+    let db = load_db(state, &ws_slug);
+    json!({
+        "slug": ws_slug,
+        "updated_unix": db.updated_unix,
+        "kv": db.kv,
+        "collections": db.collections,
+    })
+}
+
+async fn export_workspace_db_http(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+) -> Response {
+    if !api_authenticated(&headers, &state, false) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    json_response(&state, StatusCode::OK, export_workspace_db_json(&state))
 }
 
 async fn inspect_workspace_db(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {

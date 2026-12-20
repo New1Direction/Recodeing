@@ -1,10 +1,9 @@
 "use strict";
-// Zero-Ops Last Mile `🚀 1-Click Ship & Publish` UI (`ship.js`).
-// Supports both:
-//   1) Consumer / Web Mode: 1-click Live Shareable App (`/published/<slug>/?key=...`) + downloadable
-//      `.tar.gz` static release bundle.
-//   2) Developer Git / PR Mode: Pre-flight secret scanner + auto-drafted 5-Chapter File-Tour PR
-//      Markdown + explicit user-triggered `git commit` / `gh pr create`.
+// Zero-Ops Last Mile 1-Click Ship & Publish UI (`ship.js`).
+// Supports:
+//   1) Zero-CLI 1-Click Cloud Publish (`POST <gateway>/api/sites/publish` -> `/s/<slug>/` + shared DB).
+//   2) Local Shareable Snapshot (`/published/<slug>/?key=...`) + `.tar.gz` bundle.
+//   3) Developer Git / PR Mode: Pre-flight secret scanner + 5-Chapter File-Tour PR Markdown.
 (() => {
   const token = () => {
     try { return sessionStorage.getItem("recode-session-token") || ""; } catch { return ""; }
@@ -72,8 +71,127 @@
     return pill;
   }
 
+  function renderZeroCliCloudCard(host, preflight) {
+    const card = make("div", "rebot-card");
+    card.style.marginBottom = "12px";
+    const heading = make("strong", null);
+    setIco(heading, "globe", "1-Click Cloud Publish (Zero CLI · Public Link + Shared Customer DB)", 14);
+    card.append(
+      heading,
+      make(
+        "p",
+        "rebot-card-meta",
+        "Publish directly to your Recodeing Cloud Gateway with a real shared customer database — no Terminal, GitHub, or Vercel login needed.",
+      ),
+    );
+
+    const row = make("div", "orb-form-row");
+    const slugIn = make("input", "rebot-input");
+    slugIn.id = "rc-cloud-pub-slug";
+    slugIn.value = preflight.suggested_slug || "my-business-app";
+    slugIn.placeholder = "business-slug";
+    const titleIn = make("input", "rebot-input");
+    titleIn.id = "rc-cloud-pub-title";
+    titleIn.value = preflight.project_name || "My Business App";
+    titleIn.placeholder = "Business App Title";
+    row.append(slugIn, titleIn);
+
+    const gwRow = make("div", "orb-form-row");
+    gwRow.style.marginTop = "8px";
+    const gwIn = make("input", "rebot-input");
+    gwIn.id = "rc-cloud-pub-gw";
+    gwIn.value = globalThis.RecodeTrialGateway?.getGatewayUrl?.() || "";
+    gwIn.placeholder = "Cloud Gateway URL (https://your-gateway.workers.dev)";
+    const pubBtn = icoBtn("ship", "Publish Public Customer Link", "button primary", null);
+    pubBtn.id = "rc-cloud-pub-submit";
+    pubBtn.disabled = !preflight.is_web_app;
+    gwRow.append(gwIn, pubBtn);
+
+    const out = make("div", "rc-ship-result");
+    out.hidden = true;
+
+    pubBtn.addEventListener("click", async () => {
+      const gwUrl = globalThis.RecodeTrialGateway?.normalizeGatewayUrl?.(gwIn.value) || "";
+      if (!gwUrl) {
+        out.replaceChildren(make("span", null, "Enter your https:// Cloud Gateway URL above first."));
+        out.hidden = false;
+        gwIn.focus();
+        return;
+      }
+      try { localStorage.setItem("recode.trial_gateway_url", gwUrl); } catch {}
+      pubBtn.disabled = true;
+      out.hidden = true;
+      try {
+        let bundle = null;
+        if (!preflight.standalone_browser) {
+          bundle = await api(
+            "GET",
+            `/api/ship/export-bundle?slug=${encodeURIComponent(slugIn.value.trim())}`,
+          );
+        } else {
+          const active =
+            globalThis.RecodeBusinessStarters?.getCurrentBundle?.() ||
+            globalThis.RecodeBusinessStarters?.getStarterBundle?.("quotes");
+          if (!active) throw new Error("Open a Business Starter or create an app first.");
+          bundle = { files: active.files, seed: active.seed };
+        }
+        const headers = {
+          "Content-Type": "application/json",
+          ...(globalThis.RecodeTrialGateway?.getAuthHeaders?.() || {}),
+        };
+        const res = await fetch(`${gwUrl}/api/sites/publish`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            slug: slugIn.value.trim(),
+            title: titleIn.value.trim(),
+            files: bundle.files,
+            seed: bundle.seed,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `Gateway HTTP ${res.status}`);
+
+        try {
+          localStorage.setItem(
+            "recode.last_published_site",
+            JSON.stringify({ slug: data.slug, url: data.url, gateway_url: gwUrl }),
+          );
+        } catch {}
+
+        out.replaceChildren(
+          make("strong", null, `Live Site Published (${data.files_published} files · Shared DB Ready)`),
+          make("code", "rc-ship-url", data.url),
+        );
+        const actions = make("div", "ft-nav-btns");
+        const openA = make("a", "button primary btn-xs");
+        setIco(openA, "globe", "Open Live Customer Link", 13);
+        openA.href = data.url;
+        openA.target = "_blank";
+        openA.rel = "noopener";
+        const copyB = icoBtn("copy", "Copy Link", "button secondary btn-xs", async (b) => {
+          await navigator.clipboard?.writeText(data.url).catch(() => {});
+          setIco(b, "check", "Copied", 13);
+        });
+        actions.append(openA, copyB);
+        out.append(actions);
+        out.hidden = false;
+      } catch (err) {
+        out.replaceChildren(make("span", null, `Cloud publish note: ${err.message}`));
+        out.hidden = false;
+      } finally {
+        pubBtn.disabled = false;
+      }
+    });
+
+    card.append(row, gwRow, out);
+    host.append(card);
+  }
+
   function renderPublishTab(host, preflight) {
     host.replaceChildren();
+    renderZeroCliCloudCard(host, preflight);
+    if (preflight.standalone_browser) return;
     const form = make("form", "rebot-form");
     form.append(
       make(
@@ -437,7 +555,24 @@
     modalEl = wrap;
 
     try {
-      const preflight = await api("GET", "/api/ship/preflight");
+      let preflight = null;
+      if (globalThis.RecodeBrowserOS?.isStandalone?.()) {
+        const active =
+          globalThis.RecodeBusinessStarters?.getCurrentBundle?.() ||
+          globalThis.RecodeBusinessStarters?.getStarterBundle?.("quotes");
+        preflight = {
+          standalone_browser: true,
+          is_web_app: true,
+          secret_scan_clean: true,
+          changed_files: [],
+          insertions: 0,
+          deletions: 0,
+          suggested_slug: active?.slug || "my-business-app",
+          project_name: active?.title || "My Business App",
+        };
+      } else {
+        preflight = await api("GET", "/api/ship/preflight");
+      }
       body.replaceChildren();
       body.append(buildSecretBadge(preflight));
 
@@ -455,6 +590,7 @@
         appTabBtn.className = "button quiet btn-xs rc-ico-inline";
         renderGitPrTab(tabContent, preflight);
       });
+      if (preflight.standalone_browser) prTabBtn.hidden = true;
 
       tabs.append(appTabBtn, prTabBtn);
       body.append(tabs, tabContent);

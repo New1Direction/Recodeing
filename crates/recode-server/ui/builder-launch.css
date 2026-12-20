@@ -50,7 +50,11 @@ body.rc-mode-builder #changes-trigger,
 body.rc-mode-builder #top-orch-pill,
 body.rc-mode-builder #chat-changes-bar,
 body.rc-mode-builder #composer-bang-pill,
-body.rc-mode-builder #composer-slash-btn {
+body.rc-mode-builder #composer-slash-btn,
+body.rc-mode-builder #app-dev-source-sel,
+body.rc-mode-builder #app-dev-server-btn,
+body.rc-mode-builder #app-server-logs-btn,
+body.rc-mode-builder .rc-dev-only-ctrl {
   display: none !important;
 }
 
