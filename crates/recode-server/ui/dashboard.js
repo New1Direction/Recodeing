@@ -1854,6 +1854,13 @@ function appendAddressText(parent, text, enabled) {
   parent.append(document.createTextNode(text.slice(offset)));
 }
 
+function parseInlineFileRef(token) {
+  const m = String(token || "").match(
+    /^((?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,8}|README\.md|Cargo\.toml|package\.json|install\.sh|Makefile)(?:(?::(\d+)(?::\d+|-\d+)?)|(?:#L(\d+)(?:-L?\d+)?))?$/,
+  );
+  return m ? { path: m[1], line: Number(m[2] || m[3] || 0) } : null;
+}
+
 function appendInlineMarkdown(parent, rawText, allowPills = true) {
   const tokenRe = /`([^`\n]+)`|(!?)\[([^\]\n]*)\]\(([^)\s]+)\)|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*/g;
   let last = 0;
@@ -1862,23 +1869,27 @@ function appendInlineMarkdown(parent, rawText, allowPills = true) {
     if (match.index > last) appendAddressText(parent, rawText.slice(last, match.index), allowPills);
     if (match[1] !== undefined) {
       const token = match[1];
-      const looksLikePath =
-        /^(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,8}$/.test(token) ||
-        /^(?:README\.md|Cargo\.toml|package\.json|install\.sh)$/.test(token);
-      if (looksLikePath && allowPills && typeof openEditorFile === "function") {
+      const fileRef = parseInlineFileRef(token);
+      if (fileRef && allowPills && typeof openEditorFile === "function") {
         const pill = document.createElement("button");
         pill.type = "button";
         pill.className = "md-file-pill";
         pill.textContent = token;
-        pill.title = `Open ${token} in Files`;
-        pill.addEventListener("click", () => { switchView("files"); void openEditorFile(token, true); });
+        pill.title = fileRef.line > 0 ? `Open ${fileRef.path} at line ${fileRef.line}` : `Open ${fileRef.path} in Files`;
+        pill.addEventListener("click", () => { switchView("files"); void openEditorFile(fileRef.path, true, fileRef.line); });
         parent.append(pill);
       } else {
         const code = document.createElement("code");
         code.textContent = token;
+        if (allowPills) {
+          code.className = "md-inline-code";
+          code.title = "Click to copy";
+          code.addEventListener("click", () => {
+            void navigator.clipboard?.writeText(token).then(() => showMagicToast("Copied", token.slice(0, 48)));
+          });
+        }
         parent.append(code);
       }
-      if (allowPills) parent.append(inlineCopy(token, "inline value"));
     } else if (match[3] !== undefined && match[4] !== undefined) {
       const isBang = match[2] === "!";
       const localMedia = isBang ? globalThis.RecodeChatMedia?.normalizeMediaPath(match[4]) : null;
@@ -1948,6 +1959,8 @@ function renderMarkdown(rawText) {
       code.textContent = codeLines.join("\n");
       pre.append(code);
       const block = document.createElement("div");
+      block.className = "md-code-block";
+      block.dataset.lang = (lang || "code").slice(0, 24);
       // A button input's label does not leak into Copy response's textContent.
       const copy = document.createElement("input");
       copy.type = "button";
@@ -1957,6 +1970,8 @@ function renderMarkdown(rawText) {
       copy.addEventListener("click", async () => {
         try {
           await navigator.clipboard.writeText(code.textContent);
+          copy.value = "Copied";
+          setTimeout(() => { copy.value = "Copy"; }, 1400);
           showMagicToast("Code copied", "");
         } catch {
           const selection = window.getSelection();
@@ -2047,9 +2062,19 @@ function renderDiff(diff) {
 
   const header = document.createElement("div");
   header.className = "diff-header";
-  const pathEl = document.createElement("span");
-  pathEl.className = "diff-path mono";
-  pathEl.textContent = safe(diff.path || "File diff");
+  const rawPath = typeof diff.path === "string" ? diff.path.trim() : "";
+  const hunkMatch = String(diff.unified || "").match(/^@@ -\d+(?:,\d+)? \+(\d+)/m);
+  const hunkLine = hunkMatch ? Number(hunkMatch[1]) : 0;
+  const pathEl = document.createElement(rawPath ? "button" : "span");
+  if (rawPath) {
+    pathEl.type = "button";
+    pathEl.className = "diff-path diff-path-btn mono";
+    pathEl.title = hunkLine > 0 ? `Open ${rawPath} at line ${hunkLine}` : `Open ${rawPath} in Files`;
+    pathEl.addEventListener("click", () => { switchView("files"); void openEditorFile(rawPath, true, hunkLine); });
+  } else {
+    pathEl.className = "diff-path mono";
+  }
+  pathEl.textContent = safe(rawPath || "File diff");
   const counts = document.createElement("span");
   counts.className = "diff-counts mono";
   const added = Number.isSafeInteger(diff.added) ? diff.added : 0;
@@ -2199,7 +2224,34 @@ function createEntryElement(kind, title, tag, text, detail, options = {}) {
     if (strip.childElementCount > 0) body.append(strip);
   }
 
-  if (options.forkable !== false && kind === "assistant") {
+  if (kind === "user" && text && tag !== "!shell") {
+    row.dataset.userPrompt = String(text);
+    const footer = document.createElement("div");
+    footer.className = "entry-footer";
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "entry-action-btn";
+    copyBtn.textContent = "Copy";
+    copyBtn.title = "Copy prompt";
+    copyBtn.addEventListener("click", () => {
+      void navigator.clipboard?.writeText(String(text)).then(() => showMagicToast("Copied prompt", ""));
+    });
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "entry-action-btn";
+    editBtn.textContent = "Edit";
+    editBtn.title = "Load prompt into composer to edit and resend";
+    editBtn.addEventListener("click", () => {
+      if (!ui.prompt) return;
+      ui.prompt.value = String(text);
+      syncBangShellState();
+      syncPromptRows();
+      ui.prompt.focus();
+      ui.prompt.setSelectionRange(ui.prompt.value.length, ui.prompt.value.length);
+    });
+    footer.append(copyBtn, editBtn);
+    body.append(footer);
+  } else if (options.forkable !== false && kind === "assistant") {
     const footer = document.createElement("div");
     footer.className = "entry-footer";
     const copyBtn = document.createElement("button");
@@ -2213,6 +2265,19 @@ function createEntryElement(kind, title, tag, text, detail, options = {}) {
         void navigator.clipboard.writeText(txt).then(() => showMagicToast("Copied reply", ""));
       }
     });
+    const retryBtn = document.createElement("button");
+    retryBtn.type = "button";
+    retryBtn.className = "entry-action-btn";
+    retryBtn.textContent = "Retry";
+    retryBtn.title = "Re-run the preceding prompt";
+    retryBtn.addEventListener("click", () => {
+      let prev = row.previousElementSibling;
+      while (prev && !prev.dataset?.userPrompt) prev = prev.previousElementSibling;
+      const promptText = prev?.dataset?.userPrompt || "";
+      if (!promptText) return;
+      if (!active) void submitPromptText(promptText);
+      else if (ui.prompt) { ui.prompt.value = promptText; syncPromptRows(); ui.prompt.focus(); }
+    });
     const forkBtn = document.createElement("button");
     forkBtn.type = "button";
     forkBtn.className = "entry-action-btn entry-fork-btn";
@@ -2222,7 +2287,7 @@ function createEntryElement(kind, title, tag, text, detail, options = {}) {
     const timeSpan = document.createElement("span");
     timeSpan.className = "entry-time";
     timeSpan.textContent = "just now";
-    footer.append(copyBtn, forkBtn, timeSpan);
+    footer.append(copyBtn, retryBtn, forkBtn, timeSpan);
     body.append(footer);
   }
 
@@ -3052,28 +3117,28 @@ function send(value) {
   return true;
 }
 
+function postNativeAttention(kind, title = "", body = "") {
+  try { window.webkit?.messageHandlers?.recodeWindow?.postMessage({ action: "localAttention", kind, title, body }); } catch {}
+}
+
 function answer(value, dismiss = false) {
   if (!question || answerLine !== null) return;
   const payload = { type: "answer", id: question.id };
   if (dismiss) payload.dismissed = true;
   else payload.value = value;
   if (send(payload)) {
+    postNativeAttention("clear");
     answerLine = linesSent;
-    for (const button of ui["question-options"].querySelectorAll("button"))
-      button.disabled = true;
-    for (const input of ui["other-answer"].querySelectorAll("input, button"))
-      input.disabled = true;
-    ui["question-hint"].textContent =
-      "Answer sent. Waiting for the agent to confirm it closed the request.";
+    for (const button of ui["question-options"].querySelectorAll("button")) button.disabled = true;
+    for (const input of ui["other-answer"].querySelectorAll("input, button")) input.disabled = true;
+    ui["question-hint"].textContent = "Answer sent. Waiting for the agent to confirm it closed the request.";
   }
 }
 
 function validOption(value) {
   return (
-    typeof value === "string" &&
-    value.length > 0 &&
-    new TextEncoder().encode(value).length <= 2048 &&
-    !/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(value)
+    typeof value === "string" && value.length > 0 &&
+    new TextEncoder().encode(value).length <= 2048 && !/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(value)
   );
 }
 
@@ -3081,42 +3146,19 @@ function showQuestion(event) {
   const q = event.question;
   const kind = q && (q.kind || "permission");
   if (
-    question ||
-    typeof event.id !== "string" ||
-    !event.id ||
-    new TextEncoder().encode(event.id).length > 256 ||
-    !q ||
-    !["choice", "permission"].includes(kind) ||
-    typeof q.title !== "string" ||
-    (q.detail !== undefined &&
-      q.detail !== null &&
-      typeof q.detail !== "string") ||
-    !Array.isArray(q.options) ||
-    q.options.length < 2 ||
-    q.options.length > 5 ||
-    !q.options.every(validOption) ||
+    question || typeof event.id !== "string" || !event.id || new TextEncoder().encode(event.id).length > 256 ||
+    !q || !["choice", "permission"].includes(kind) || typeof q.title !== "string" ||
+    (q.detail !== undefined && q.detail !== null && typeof q.detail !== "string") ||
+    !Array.isArray(q.options) || q.options.length < 2 || q.options.length > 5 || !q.options.every(validOption) ||
     typeof q.allow_other !== "boolean" ||
-    (kind === "permission" &&
-      (q.allow_other ||
-        q.options.length !== 2 ||
-        q.options[0] !== "Allow once" ||
-        q.options[1] !== "Deny"))
+    (kind === "permission" && (q.allow_other || q.options.length !== 2 || q.options[0] !== "Allow once" || q.options[1] !== "Deny"))
   ) {
-    entry(
-      "warning",
-      "Unsupported decision",
-      "no approval sent",
-      "The agent requested a decision this dashboard cannot safely display. Stop the turn and inspect the session.",
-    );
+    entry("warning", "Unsupported decision", "no approval sent", "The agent requested a decision this dashboard cannot safely display. Stop the turn and inspect the session.");
     setStatus("Needs attention");
     return;
   }
-  question = {
-    id: event.id,
-    kind,
-    options: q.options,
-    allowOther: q.allow_other,
-  };
+  question = { id: event.id, kind, options: q.options, allowOther: q.allow_other };
+  postNativeAttention("approval", kind === "permission" ? "Approval needed" : "Question waiting", safe(q.title));
   answerLine = null;
   ui.question.hidden = false;
   ui["question-kind"].textContent =
@@ -3191,78 +3233,41 @@ function showQuestionDetail(kind, detail) {
 function textBlocks(content) {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
-  return content
-    .filter(
-      (block) =>
-        block && block.type === "text" && typeof block.text === "string",
-    )
-    .map((block) => block.text)
-    .join("\n");
+  return content.filter((b) => b && b.type === "text" && typeof b.text === "string").map((b) => b.text).join("\n");
 }
 
 function numberOrUnknown(value) {
-  return Number.isSafeInteger(value) && value >= 0
-    ? value.toLocaleString()
-    : "—";
+  return Number.isSafeInteger(value) && value >= 0 ? value.toLocaleString() : "—";
 }
 
 function showMeter(event) {
   const total = event.total_usage || {};
   ui["input-tokens"].textContent = numberOrUnknown(total.input_tokens);
   ui["cache-read"].textContent = numberOrUnknown(total.cache_read_input_tokens);
-  ui["cache-write"].textContent = numberOrUnknown(
-    total.cache_creation_input_tokens,
-  );
+  ui["cache-write"].textContent = numberOrUnknown(total.cache_creation_input_tokens);
   ui["output-tokens"].textContent = numberOrUnknown(total.output_tokens);
-  ui.cost.textContent =
-    typeof event.total_cost_usd === "number" &&
-    Number.isFinite(event.total_cost_usd) &&
-    event.total_cost_usd >= 0
-      ? `$${event.total_cost_usd.toFixed(4)}`
-      : "—";
-  const used = event.context_used,
-    windowSize = event.context_window;
-  const pct =
-    Number.isSafeInteger(used) &&
-    used >= 0 &&
-    Number.isSafeInteger(windowSize) &&
-    windowSize > 0
-      ? Math.min(100, (used / windowSize) * 100)
-      : null;
+  const validCost = typeof event.total_cost_usd === "number" && Number.isFinite(event.total_cost_usd) && event.total_cost_usd >= 0;
+  ui.cost.textContent = validCost ? `$${event.total_cost_usd.toFixed(4)}` : "—";
+  const used = event.context_used;
+  const windowSize = event.context_window;
+  const hasWin = Number.isSafeInteger(windowSize) && windowSize > 0;
   const hasContext = Number.isSafeInteger(used) && used >= 0;
-  ui.context.textContent = hasContext
-    ? `${numberOrUnknown(used)}${Number.isSafeInteger(windowSize) && windowSize > 0 ? ` / ${numberOrUnknown(windowSize)}` : ""}`
-    : "—";
-  if (ui["context-label"]) {
-    ui["context-label"].hidden = !hasContext;
-  }
+  const pct = hasContext && hasWin ? Math.min(100, (used / windowSize) * 100) : null;
+  ui.context.textContent = hasContext ? `${numberOrUnknown(used)}${hasWin ? ` / ${numberOrUnknown(windowSize)}` : ""}` : "—";
+  if (ui["context-label"]) ui["context-label"].hidden = !hasContext;
   ui["context-bar"].style.width = pct !== null ? `${pct}%` : "0%";
   globalThis.RecodeSnow?.setContext(pct);
-  const tokTotal =
-    Number(total.input_tokens || 0) +
-    Number(total.output_tokens || 0);
+  const tokTotal = Number(total.input_tokens || 0) + Number(total.output_tokens || 0);
   latestMeterSnapshot = {
     pct: pct !== null ? `${Math.round(pct)}%` : "--",
-    tokens:
-      tokTotal >= 1000
-        ? `${(tokTotal / 1000).toFixed(1)}k`
-        : String(Math.max(0, tokTotal)),
-    cost:
-      typeof event.total_cost_usd === "number" &&
-      Number.isFinite(event.total_cost_usd) &&
-      event.total_cost_usd >= 0
-        ? `$${event.total_cost_usd.toFixed(2)}`
-        : "$0.00",
+    tokens: tokTotal >= 1000 ? `${(tokTotal / 1000).toFixed(1)}k` : String(Math.max(0, tokTotal)),
+    cost: validCost ? `$${event.total_cost_usd.toFixed(2)}` : "$0.00",
   };
   window.RecodeBackdrop?.updateGasStationBoard(latestMeterSnapshot);
 }
 
 function renderStoredOrLiveMessage(event) {
-  if (
-    event.type === "user" &&
-    event.message &&
-    Array.isArray(event.message.content)
-  ) {
+  if (event.type === "user" && event.message && Array.isArray(event.message.content)) {
     for (const block of event.message.content) {
       if (block.type === "text" && typeof block.text === "string") {
         if (ui["session-config"]) ui["session-config"].open = false;
@@ -3285,20 +3290,12 @@ function renderStoredOrLiveMessage(event) {
         void chatMediaTracker?.handleToolResult(document, callKey, event.tool?.name, Boolean(block.is_error), content, insertTimelineCard);
       }
     }
-  } else if (
-    event.type === "assistant" &&
-    event.message &&
-    Array.isArray(event.message.content)
-  ) {
+  } else if (event.type === "assistant" && event.message && Array.isArray(event.message.content)) {
     flushStreamingNow();
     let usedThinkingEl = false;
     let usedTextEl = false;
     for (const block of event.message.content) {
-      if (
-        block.type === "thinking" &&
-        typeof block.thinking === "string" &&
-        block.thinking
-      ) {
+      if (block.type === "thinking" && typeof block.thinking === "string" && block.thinking) {
         if (!usedThinkingEl && streaming.thinkingEl) {
           const content = streaming.thinkingEl.querySelector(".entry-body");
           if (content) content.textContent = displayText(block.thinking);
@@ -3321,9 +3318,7 @@ function renderStoredOrLiveMessage(event) {
           streaming.textContent = "";
           usedTextEl = true;
         } else {
-          entry("assistant", "Recode", "agent", block.text, "", {
-            markdown: true,
-          });
+          entry("assistant", "Recode", "agent", block.text, "", { markdown: true });
         }
       } else if (block.type === "tool_use") {
         const useKey = block.id || block.name || null;
@@ -3332,11 +3327,7 @@ function renderStoredOrLiveMessage(event) {
       }
     }
     resetStreaming();
-  } else if (
-    event.type === "system" &&
-    event.subtype === "notice" &&
-    typeof event.text === "string"
-  ) {
+  } else if (event.type === "system" && event.subtype === "notice" && typeof event.text === "string") {
     showNotice(event.level, event.text);
   }
 }
@@ -3352,26 +3343,16 @@ function onEvent(event) {
       entry("warning", "Input not accepted", "not sent", event.message);
       if (sessionMode !== "live") {
         finishing = true;
-        for (const input of ui.question.querySelectorAll("button, input"))
-          input.disabled = true;
-        setStatus(
-          "Needs attention",
-          "Stop the turn or close this session",
-        );
+        for (const input of ui.question.querySelectorAll("button, input")) input.disabled = true;
+        setStatus("Needs attention", "Stop the turn or close this session");
       }
       controls();
     } else if (event.subtype === "error") {
       resetStreaming();
-      entry(
-        "warning",
-        "Session interrupted",
-        "inspect before retrying",
-        event.message,
-      );
+      entry("warning", "Session interrupted", "inspect before retrying", event.message);
       finishing = true;
       active = false;
-      for (const input of ui.question.querySelectorAll("button, input"))
-        input.disabled = true;
+      for (const input of ui.question.querySelectorAll("button, input")) input.disabled = true;
       setStatus("Interrupted");
       controls();
     } else if (event.subtype === "closed") {
@@ -3389,17 +3370,9 @@ function onEvent(event) {
     if (event.parent_tool_use_id) return;
     const inner = event.event;
     if (inner && inner.type === "content_block_delta" && inner.delta) {
-      if (
-        inner.delta.type === "thinking_delta" &&
-        typeof inner.delta.thinking === "string" &&
-        inner.delta.thinking
-      ) {
+      if (inner.delta.type === "thinking_delta" && typeof inner.delta.thinking === "string" && inner.delta.thinking) {
         updateLiveStreamingEntry("thinking", inner.delta.thinking);
-      } else if (
-        inner.delta.type === "text_delta" &&
-        typeof inner.delta.text === "string" &&
-        inner.delta.text
-      ) {
+      } else if (inner.delta.type === "text_delta" && typeof inner.delta.text === "string" && inner.delta.text) {
         updateLiveStreamingEntry("text", inner.delta.text);
       }
     }
@@ -3418,6 +3391,7 @@ function onEvent(event) {
           question = null;
           answerLine = null;
           ui.question.hidden = true;
+          postNativeAttention("clear");
           setStatus("Working", "The agent is processing your task");
         }
         break;
@@ -3472,13 +3446,9 @@ function onEvent(event) {
       case "turn_failed":
         resetStreaming();
         finalizeActiveToolRows();
-        entry(
-          "warning",
-          "Turn failed",
-          event.error_code || "error",
-          event.error || "The turn ended with an error.",
-        );
+        entry("warning", "Turn failed", event.error_code || "error", event.error || "The turn ended with an error.");
         setStatus("Turn failed");
+        postNativeAttention("failed", "Turn failed", safe(event.error || "The turn ended with an error."));
         break;
       case "turn_finished":
         resetStreaming();
@@ -3487,14 +3457,11 @@ function onEvent(event) {
         void loadChanges(false);
         if (event.stop_reason === "cancelled") {
           active = false;
-          entry(
-            "warning",
-            "Turn stopped",
-            "cancellation requested",
-            "Earlier actions may still have had effects. Inspect the project before retrying.",
-          );
+          entry("warning", "Turn stopped", "cancellation requested", "Earlier actions may still have had effects. Inspect the project before retrying.");
           setStatus("Stopped", "Turn cancelled");
           controls();
+        } else {
+          postNativeAttention("completed", "Turn finished", safe(activeThreadTitle || "Ready for your review."));
         }
         break;
       case "input_error":
@@ -11518,10 +11485,27 @@ async function loadFilesList() {
   }
 }
 
-async function openEditorFile(path, force = false) {
+function scrollEditorToLine(targetLine) {
+  const ta = ui["editor-textarea"];
+  if (!ta || !(targetLine > 0)) return;
+  const lines = (ta.value || "").split("\n");
+  const clamped = Math.min(lines.length, Math.max(1, Math.floor(targetLine)));
+  let start = 0;
+  for (let idx = 0; idx < clamped - 1; idx++) start += lines[idx].length + 1;
+  const end = start + (lines[clamped - 1] || "").length;
+  ta.focus();
+  ta.setSelectionRange(start, end);
+  ta.scrollTop = Math.max(0, Math.round((ta.scrollHeight * (clamped - 1)) / Math.max(1, lines.length) - ta.clientHeight * 0.32));
+  if (ui["editor-gutter"]) ui["editor-gutter"].scrollTop = ta.scrollTop;
+  if (ui["editor-highlight"]) ui["editor-highlight"].scrollTop = ta.scrollTop;
+  updateEditorCursorStatus();
+}
+
+async function openEditorFile(path, force = false, line = 0) {
   if (!path) return;
   if (!force && openEditorTabs.has(path)) {
     activateEditorTab(path);
+    if (line > 0) scrollEditorToLine(line);
     return;
   }
   try {
@@ -11533,15 +11517,14 @@ async function openEditorFile(path, force = false) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      if (ui["files-import-status"]) {
-        ui["files-import-status"].textContent = safe(data.message || "Could not open file.");
-      }
+      if (ui["files-import-status"]) ui["files-import-status"].textContent = safe(data.message || "Could not open file.");
       return;
     }
     const canonicalPath = String(data.path || path);
     const body = String(data.content || "");
     openEditorTabs.set(canonicalPath, { saved: body, draft: body });
     activateEditorTab(canonicalPath);
+    if (line > 0) scrollEditorToLine(line);
   } catch {
     // Ignore read errors.
   }

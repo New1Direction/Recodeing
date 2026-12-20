@@ -297,6 +297,28 @@ enum CloudWindowTestRunner {
         check(app.server?.isRunning == true && app.server?.processIdentifier == localPID,
             "local server must remain untouched throughout regular HTTPS cloud lifecycle")
 
+        // Backgrounded local attention badge rules: silent when active, '!' on approval, '1' on completion, clear resets.
+        check(
+            RecodeMenuBarController.attentionBadge(forKind: "approval", isActive: true) == nil,
+            "focused app must never badge Dock on approval")
+        check(
+            RecodeMenuBarController.attentionBadge(forKind: "completed", isActive: true) == nil,
+            "focused app must never badge Dock on turn completion")
+        check(
+            RecodeMenuBarController.attentionBadge(forKind: "approval", isActive: false) == "!",
+            "backgrounded approval must badge '!'")
+        check(
+            RecodeMenuBarController.attentionBadge(forKind: "completed", isActive: false) == "1",
+            "backgrounded completion must badge '1'")
+        check(
+            RecodeMenuBarController.attentionBadge(
+                forKind: "completed", isActive: false, currentBadge: "!") == "!",
+            "approval '!' badge must take priority over completion '1'")
+        check(
+            RecodeMenuBarController.attentionBadge(
+                forKind: "clear", isActive: false, currentBadge: "!") == nil,
+            "clear must remove pending attention badge")
+
         shutdown(app)
     }
 }

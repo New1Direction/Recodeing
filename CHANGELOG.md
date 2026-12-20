@@ -2,6 +2,11 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [1.23.0] - 2026-12-20
+
+### Changed
+- **Chat Reading & Code-Jump Craft, Unified `Models` (`⌘,`) Modal, Backgrounded `Recodeing.app` Alerts & `recode` TUI `@file` Fuzzy Picker + `Ctrl-Y` Copy (`dashboard.js`, `dashboard.css`, `provider-connect.js`, `trial-gateway-client.js`, `packaging/macos/RecodeingMenuBar.swift`, `packaging/macos/RecodeingWalkAway.swift`, `crates/recode-tui`).** Upgraded inline markdown and diff rendering to turn `path:line` / `path#Lline` mentions and diff file headers into 1-click editor jumps at the exact target line while removing inline `⧉` button clutter from prose (`<code>` chips now copy on click), adding integrated language + `Copy → Copied` headers on fenced code blocks, and adding whisper-quiet `Edit` / `Retry` turn actions; unified the `Models` (`⌘,`) modal by folding `Test` (`ms` latency) into the **Lead model** header row and placing local Ollama pull, CLI browser sign-in, and Hosted Cloud directly inside **Accounts** instead of a duplicate stacked card; added native macOS notifications and Dock badging (`!` on approval, `1` on completion, auto-cleared on focus) when `Recodeing.app` is in the background (`!NSApp.isActive`); and added a live `@file` fuzzy popup picker (`↑`/`↓` + `Tab`) plus `/copy [code|reply]` and `Ctrl-Y` clipboard copy (system clipboard + OSC 52) in `recode-tui`.
+
 ## [1.22.0] - 2026-12-20
 
 ### Changed

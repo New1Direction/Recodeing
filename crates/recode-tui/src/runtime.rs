@@ -383,6 +383,13 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
                 }
                 guard.terminal.draw(|frame| draw(frame, &state))?;
             }
+            UiAction::CopyClipboard { text, summary } => {
+                match crate::file_copy::write_system_clipboard(&text) {
+                    Ok(()) => state.push_notice(&summary, false),
+                    Err(err) => state.push_notice(&err, true),
+                }
+                guard.terminal.draw(|frame| draw(frame, &state))?;
+            }
             UiAction::InlineShell(cmd) => {
                 let (output, ok) = run_inline_shell(&workspace_root, &cmd).await;
                 state.push_shell_output(&cmd, &output, ok);

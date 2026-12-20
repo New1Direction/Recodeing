@@ -136,6 +136,10 @@ pub enum UiAction {
     InlineShell(String),
     LoadChecklist(PathBuf),
     SaveChecklist,
+    CopyClipboard {
+        text: String,
+        summary: String,
+    },
     Rewind,
     CancelTurn,
     AnswerModal(Answer),
@@ -165,6 +169,7 @@ pub struct AppState {
     /// line, and Ctrl-O or `/steps` shows them.
     pub show_steps: bool,
     pub(crate) local_picker: Option<crate::model_picker::LocalPicker>,
+    pub(crate) at_selected: usize,
     pub(crate) current_effort: Option<recode_core::Effort>,
     pub(crate) current_until: Option<crate::TuiUntilSpec>,
     pub(crate) active_thinking_idx: Option<usize>,
@@ -214,6 +219,7 @@ impl AppState {
             show_checklist: false,
             show_steps: false,
             local_picker: None,
+            at_selected: 0,
             current_effort: None,
             current_until: None,
             active_thinking_idx: None,
@@ -299,65 +305,6 @@ impl AppState {
         .to_owned();
         let label = crate::chrome::mode_label(&self.status.mode);
         self.push_notice(&format!("Mode switched to {label}."), false);
-    }
-
-    fn complete_at_mention(&mut self) -> bool {
-        if self.cursor > self.input.len() || !self.input.is_char_boundary(self.cursor) {
-            return false;
-        }
-        let before = &self.input[..self.cursor];
-        let Some(at_offset) = before.rfind('@') else {
-            return false;
-        };
-        if at_offset > 0
-            && let Some(ch) = before[..at_offset].chars().next_back()
-            && !ch.is_whitespace()
-        {
-            return false;
-        }
-        let prefix = &before[at_offset + 1..];
-        if prefix.contains(char::is_whitespace) {
-            return false;
-        }
-        let matches: Vec<&str> = self
-            .workspace_files
-            .iter()
-            .map(String::as_str)
-            .filter(|p| p.starts_with(prefix))
-            .collect();
-        let Some(first) = matches.first().copied() else {
-            return false;
-        };
-        let replacement = if matches.len() == 1 {
-            first.to_owned()
-        } else {
-            let mut lcp = first.to_owned();
-            for candidate in &matches[1..] {
-                while !candidate.starts_with(&lcp) {
-                    lcp.pop();
-                }
-            }
-            if lcp.len() > prefix.len() {
-                lcp
-            } else {
-                let preview: Vec<&str> = matches.iter().copied().take(6).collect();
-                self.push_notice(&format!("Files: {}", preview.join(", ")), false);
-                return false;
-            }
-        };
-        let after = self.input[self.cursor..].to_owned();
-        let mut next = String::with_capacity(at_offset + 1 + replacement.len() + after.len() + 1);
-        next.push_str(&self.input[..at_offset + 1]);
-        next.push_str(&replacement);
-        let mut new_cursor = next.len();
-        if matches.len() == 1 && !after.starts_with(' ') {
-            next.push(' ');
-            new_cursor += 1;
-        }
-        next.push_str(&after);
-        self.input = next;
-        self.cursor = new_cursor;
-        true
     }
 
     /// The riffs the agent can run by name: `(name, description, came with the project)`.
@@ -537,6 +484,9 @@ impl AppState {
                     return UiAction::None;
                 }
                 KeyCode::Char('p') | KeyCode::Char('P') => return self.open_model_picker(),
+                KeyCode::Char('y') | KeyCode::Char('Y') => {
+                    return self.copy_latest_to_clipboard("auto");
+                }
                 KeyCode::Char('a') | KeyCode::Char('A') => {
                     self.cursor = 0;
                     return UiAction::None;
@@ -565,13 +515,13 @@ impl AppState {
                 UiAction::None
             }
             KeyCode::Up => {
-                if !self.status.running {
+                if !self.status.running && !self.move_at_selection(-1) {
                     self.history_up();
                 }
                 UiAction::None
             }
             KeyCode::Down => {
-                if !self.status.running {
+                if !self.status.running && !self.move_at_selection(1) {
                     self.history_down();
                 }
                 UiAction::None
@@ -867,7 +817,7 @@ impl AppState {
         }
         if trimmed == "/help" {
             let mut help = String::from(
-                "Commands: /help, /model [provider/model], /resume [id], /effort [level], /until <cmd>|off, /web, /undo, /redo, /clear, /status, /cost, /mode [name], /pair, /brief, /thinking, /diff, /shortcuts, /theme [name], /checklist, /sandbox, /handoff [goal], /mcp, /update, /rewind, !<cmd>, /quit",
+                "Commands: /help, /model [provider/model], /copy [code|reply], /resume [id], /effort [level], /until <cmd>|off, /web, /undo, /redo, /clear, /status, /cost, /mode [name], /pair, /brief, /thinking, /diff, /shortcuts, /theme [name], /checklist, /sandbox, /handoff [goal], /mcp, /update, /rewind, !<cmd>, /quit",
             );
             if let Some(riffs) = self.riffs.help_line() {
                 help.push_str(" | ");
@@ -878,6 +828,12 @@ impl AppState {
         }
         if let Some(act) = self.try_handle_model_or_template_slash(trimmed) {
             return act;
+        }
+        if trimmed == "/copy" {
+            return self.copy_latest_to_clipboard("auto");
+        }
+        if let Some(arg) = trimmed.strip_prefix("/copy ") {
+            return self.copy_latest_to_clipboard(arg);
         }
         if trimmed == "/mcp" {
             return UiAction::Mcp(String::new());
@@ -985,7 +941,7 @@ impl AppState {
         }
         if trimmed == "/shortcuts" {
             self.push_notice(
-                "Shortcuts: Enter send · Shift+Enter newline · Ctrl-P switch model · Up/Down history · Tab complete /cmd or @file · Shift+Tab cycle mode · !<cmd> shell · Ctrl-O show or fold steps · Ctrl-L clear · Ctrl-C cancel · Ctrl-D or /quit exit",
+                "Shortcuts: Enter send · Shift+Enter newline · Ctrl-P switch model · Ctrl-Y copy code/reply · Up/Down history or @file · Tab complete /cmd or @file · Shift+Tab cycle mode · !<cmd> shell · Ctrl-O show or fold steps · Ctrl-L clear · Ctrl-C cancel · Ctrl-D or /quit exit",
                 false,
             );
             return UiAction::None;

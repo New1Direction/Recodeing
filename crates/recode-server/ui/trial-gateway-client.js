@@ -259,21 +259,35 @@
     }
   }
 
-  function buildGatewayStrip() {
-    const strip = make("div", "rc-trial-bar");
-    strip.dataset.rcTrialStrip = "1";
-    const badge = make("span", "rc-mcp-pill", "Hosted Cloud");
-    const actions = make("div", "rc-qc-actions");
-    strip.append(badge, actions);
+  function buildGatewayAccountRow() {
+    const row = make("details", "mp-row acct");
+    row.name = "models-acc";
+    row.dataset.provider = "hosted-cloud";
+    row.dataset.rcTrialStrip = "1";
 
-    const refreshStrip = async () => {
+    const summary = make("summary");
+    const mark = make("span", "acct-mark", "Hc");
+    const title = make("span", "acct-title");
+    const nameEl = make("span", "mp-row-name", "Hosted Cloud");
+    const subEl = make("span", "acct-sub", "Starter builds, Pro & Team gateway");
+    title.append(nameEl, subEl);
+    const stateEl = make("span", "acct-state is-off", "Ready");
+    summary.append(mark, title, stateEl);
+
+    const body = make("div", "mp-row-body");
+    const actions = make("div", "mp-actions");
+    body.append(actions);
+    row.append(summary, body);
+
+    const refreshRow = async (preferCache = true) => {
       actions.replaceChildren();
       const gwUrl = getGatewayUrl();
       if (!gwUrl) {
-        badge.className = "rc-mcp-pill";
-        badge.textContent = "Hosted Cloud / Team Gateway";
+        subEl.textContent = "Connect a hosted or team gateway URL";
+        stateEl.className = "acct-state is-off";
+        stateEl.textContent = "Connect";
         actions.append(
-          icoBtn("cloud", "Connect Cloud Gateway...", "button quiet btn-xs", async () => {
+          icoBtn("cloud", "Connect Cloud Gateway...", "mp-btn", async () => {
             const entered = globalThis.prompt?.(
               "Enter your Recodeing Cloud / Team Gateway URL (https://...):",
               "https://",
@@ -282,38 +296,42 @@
             if (!clean) return;
             try { localStorage.setItem(GW_URL_KEY, clean); } catch {}
             await activateGatewayInStudio(clean, getSavedLicense()).catch(() => {});
-            await refreshStrip();
+            await refreshRow(false);
           }),
         );
         return;
       }
 
       try {
-        const st = await fetchGatewayStatus(gwUrl);
+        const st = await fetchGatewayStatus(gwUrl, preferCache);
         if (st.tier === "pro" || st.tier === "team") {
-          badge.className = "rc-mcp-pill ok";
-          badge.textContent = st.tier === "team" ? "Team Plan Active" : "Pro Plan Active";
+          row.classList.add("is-on");
+          subEl.textContent = st.tier === "team" ? "Team Plan active" : "Pro Plan active";
+          stateEl.className = "acct-state is-on";
+          stateEl.textContent = "Connected";
           if (st.ai_ready !== false) {
             actions.append(
-              icoBtn("check", "Use Hosted Pro", "button primary btn-xs", async () => {
+              icoBtn("check", "Use Hosted Pro", "mp-btn is-primary", async () => {
                 await activateGatewayInStudio(gwUrl, getSavedLicense(), st.pro_model || "");
               }),
             );
           }
           actions.append(
-            icoBtn("list", "Billing & Invoices", "button secondary btn-xs", (b) => {
+            icoBtn("list", "Billing & Invoices", "mp-btn", (b) => {
               void openBillingPortal(gwUrl, b);
             }, "Manage subscription, payment method, seats, and tax invoices in Stripe"),
           );
         } else if (st.ai_ready === false) {
-          badge.className = "rc-mcp-pill ok";
-          badge.textContent = "Cloud Publishing Live (1 Free Site)";
+          subEl.textContent = "Cloud publishing active (1 free site)";
+          stateEl.className = "acct-state is-on";
+          stateEl.textContent = "Ready";
         } else {
-          badge.className = st.free_remaining > 0 ? "rc-mcp-pill ok" : "rc-mcp-pill warn";
-          badge.textContent = `${st.free_remaining} of ${st.free_limit} Free Builds Left`;
+          subEl.textContent = `${st.free_remaining} of ${st.free_limit} free builds remaining`;
+          stateEl.className = st.free_remaining > 0 ? "acct-state is-on" : "acct-state is-off";
+          stateEl.textContent = st.free_remaining > 0 ? `${st.free_remaining} free` : "Upgrade";
           if (st.free_remaining > 0) {
             actions.append(
-              icoBtn("bolt", "Use 3 Free Builds", "button primary btn-xs", async (b) => {
+              icoBtn("bolt", "Use Free Builds", "mp-btn is-primary", async (b) => {
                 b.disabled = true;
                 try { await activateGatewayInStudio(gwUrl, "", st.free_model || ""); } finally { b.disabled = false; }
               }),
@@ -321,29 +339,30 @@
           }
           if (st.upgrade_available) {
             actions.append(
-              icoBtn("ship", "Upgrade Pro ($20/mo)", "button secondary btn-xs", (b) => {
+              icoBtn("ship", "Upgrade Pro ($20/mo)", "mp-btn", (b) => {
                 void startStripeUpgrade(gwUrl, "pro", b);
               }),
-              icoBtn("layers", "Team ($39/seat)", "button quiet btn-xs", (b) => {
+              icoBtn("layers", "Team ($39/seat)", "mp-btn", (b) => {
                 void startStripeUpgrade(gwUrl, "team", b);
               }),
             );
           }
         }
       } catch {
-        badge.className = "rc-mcp-pill warn";
-        badge.textContent = "Gateway unreachable";
+        subEl.textContent = "Gateway unreachable";
+        stateEl.className = "acct-state is-off";
+        stateEl.textContent = "Offline";
       }
     };
 
-    void refreshStrip();
-    return strip;
+    void refreshRow(true);
+    return row;
   }
 
   function injectGatewayStrips() {
-    const mpBar = document.getElementById("rc-provider-connect-bar");
-    if (mpBar && !mpBar.querySelector("[data-rc-trial-strip]")) {
-      mpBar.append(buildGatewayStrip());
+    const list = document.getElementById("providers-list");
+    if (list && !list.querySelector("[data-rc-trial-strip]")) {
+      list.append(buildGatewayAccountRow());
     }
   }
 
@@ -351,10 +370,10 @@
     void maybeClaimCheckoutReturn();
     void maybeAutoActivateNativeHarness();
     injectGatewayStrips();
-    const modelsModal = document.getElementById("models-modal");
-    if (modelsModal && typeof MutationObserver !== "undefined") {
+    const list = document.getElementById("providers-list");
+    if (list && typeof MutationObserver !== "undefined") {
       const obs = new MutationObserver(() => injectGatewayStrips());
-      obs.observe(modelsModal, { childList: true });
+      obs.observe(list, { childList: true });
     }
   }
 

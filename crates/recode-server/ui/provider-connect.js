@@ -49,7 +49,9 @@
   }
 
   let panelDeps = null;
-  let barEl = null;
+  let leadHeadMounted = false;
+  let listObserver = null;
+  let lastReadiness = null;
   let pingBadgeEl = null;
   let ollamaSelEl = null;
   let ollamaStatusEl = null;
@@ -64,6 +66,7 @@
   async function runConnectionPing(btn) {
     if (!pingBadgeEl) return;
     if (btn) btn.disabled = true;
+    pingBadgeEl.hidden = false;
     pingBadgeEl.className = "rc-mcp-pill";
     pingBadgeEl.textContent = "Checking...";
     try {
@@ -121,84 +124,117 @@
     }
   }
 
+  function applyReadinessToDom(info) {
+    if (!info) return;
+    if (ollamaStatusEl) {
+      ollamaStatusEl.className = info.ollama_running ? "rc-mcp-pill ok" : "rc-mcp-pill";
+      ollamaStatusEl.textContent = info.ollama_running
+        ? `Ollama live (${(info.ollama_models || []).length})`
+        : "Ollama offline";
+    }
+    if (ollamaSelEl) {
+      const current = ollamaSelEl.value;
+      ollamaSelEl.replaceChildren();
+      const tags = [
+        ...(Array.isArray(info.ollama_models) ? info.ollama_models : []),
+        ...(Array.isArray(info.recommended_ollama_models) ? info.recommended_ollama_models : []),
+      ];
+      const seen = new Set();
+      for (const tag of tags) {
+        if (!tag || seen.has(tag)) continue;
+        seen.add(tag);
+        const installed = Array.isArray(info.ollama_models) && info.ollama_models.includes(tag);
+        const opt = make("option", null, installed ? `${tag} (installed)` : tag);
+        opt.value = tag;
+        ollamaSelEl.append(opt);
+      }
+      if (current && seen.has(current)) ollamaSelEl.value = current;
+    }
+  }
+
   async function refreshReadiness() {
     if (globalThis.RecodeBrowserOS?.isStandalone?.()) return;
-    mountConnectBar();
+    mountUnifiedControls();
     try {
-      const info = await api("GET", "/api/providers/readiness");
-      if (ollamaStatusEl) {
-        ollamaStatusEl.className = info.ollama_running ? "rc-mcp-pill ok" : "rc-mcp-pill";
-        ollamaStatusEl.textContent = info.ollama_running
-          ? `Ollama live (${(info.ollama_models || []).length})`
-          : "Ollama offline";
-      }
-      if (ollamaSelEl) {
-        const current = ollamaSelEl.value;
-        ollamaSelEl.replaceChildren();
-        const tags = [
-          ...(Array.isArray(info.ollama_models) ? info.ollama_models : []),
-          ...(Array.isArray(info.recommended_ollama_models) ? info.recommended_ollama_models : []),
-        ];
-        const seen = new Set();
-        for (const tag of tags) {
-          if (!tag || seen.has(tag)) continue;
-          seen.add(tag);
-          const installed = Array.isArray(info.ollama_models) && info.ollama_models.includes(tag);
-          const opt = make("option", null, installed ? `${tag} (installed)` : tag);
-          opt.value = tag;
-          ollamaSelEl.append(opt);
-        }
-        if (current && seen.has(current)) ollamaSelEl.value = current;
-      }
+      lastReadiness = await api("GET", "/api/providers/readiness");
+      applyReadinessToDom(lastReadiness);
     } catch {}
   }
 
-  function mountConnectBar() {
-    if (barEl) return;
-    const modal = document.getElementById("models-modal");
-    const accountsHeading = document.getElementById("mp-accounts-label");
-    const accountsSection = accountsHeading?.closest("section");
-    if (!modal || !accountsSection) return;
+  function enhanceAccountRows() {
+    const list = document.getElementById("providers-list");
+    if (!list) return;
 
-    barEl = make("section", "mp-section rc-provider-connect-bar");
-    barEl.id = "rc-provider-connect-bar";
-    barEl.dataset.mode = "server";
-
-    const headRow = make("div", "rc-conn-head-row");
-    const leftTitle = make("span", "mp-field-label", "Connection & 1-Click Setup");
-    pingBadgeEl = make("span", "rc-mcp-pill", "Untested");
-    pingBadgeEl.id = "rc-conn-ping-status";
-    const testBtn = icoBtn("bolt", "Test Connection", "mp-btn", (b) => {
-      void runConnectionPing(b);
-    }, "Verify live credentials and measure latency to the active Lead model provider");
-    testBtn.id = "rc-conn-ping-btn";
-    headRow.append(leftTitle, pingBadgeEl, testBtn);
-
-    const quickRow = make("div", "rc-conn-quick-row");
-    const claudeBtn = icoBtn("key", "Claude Sign-In", "mp-btn", (b) => {
-      void launchCliSignIn("claude-agent", b);
-    }, "Open Claude Code browser sign-in in one click");
-    const geminiBtn = icoBtn("key", "Gemini Sign-In", "mp-btn", (b) => {
-      void launchCliSignIn("gemini-agent", b);
-    }, "Open Gemini Google sign-in in one click");
-
-    ollamaStatusEl = make("span", "rc-mcp-pill", "Ollama");
-    ollamaSelEl = make("select", "mp-input rc-ollama-select");
-    ollamaSelEl.setAttribute("data-native", "true");
-    ollamaSelEl.setAttribute("aria-label", "Local Ollama model to pull or register");
-    for (const tag of ["qwen2.5-coder:7b", "qwen3:8b", "llama3.2:3b"]) {
-      const opt = make("option", null, tag);
-      opt.value = tag;
-      ollamaSelEl.append(opt);
+    for (const [providerId, label] of [
+      ["claude-agent", "Open Claude Browser Login"],
+      ["gemini-agent", "Open Gemini Google Login"],
+    ]) {
+      const row = list.querySelector(`details[data-provider="${providerId}"]`);
+      const body = row?.querySelector(".mp-row-body");
+      if (!row || !body || row.classList.contains("is-on") || body.querySelector("[data-rc-cli-launch]")) continue;
+      const wrap = make("div", "mp-actions");
+      wrap.dataset.rcCliLaunch = "1";
+      const btn = icoBtn("key", label, "mp-btn", (b) => {
+        void launchCliSignIn(providerId, b);
+      }, "Launch the CLI browser sign-in flow");
+      wrap.append(btn);
+      const firstHint = body.querySelector(".mp-hint");
+      if (firstHint) body.insertBefore(wrap, firstHint);
+      else body.append(wrap);
     }
-    const pullBtn = icoBtn("plug", "Pull Local", "mp-btn", (b) => {
-      void pullOllamaModel(b);
-    }, "Pull or register this Ollama model on 127.0.0.1:11434 and add it to Lead Model");
-    pullBtn.id = "rc-ollama-pull-btn";
 
-    quickRow.append(claudeBtn, geminiBtn, ollamaStatusEl, ollamaSelEl, pullBtn);
-    barEl.append(headRow, quickRow);
-    modal.insertBefore(barEl, accountsSection);
+    const localRow = list.querySelector('details[data-provider="local"]');
+    const localBody = localRow?.querySelector(".mp-row-body");
+    if (localBody && !localBody.querySelector("[data-rc-ollama-box]")) {
+      const quickRow = make("div", "rc-conn-quick-row rc-local-ollama-row");
+      quickRow.dataset.rcOllamaBox = "1";
+      ollamaStatusEl = make("span", "rc-mcp-pill", "Ollama");
+      ollamaSelEl = make("select", "mp-input rc-ollama-select");
+      ollamaSelEl.setAttribute("data-native", "true");
+      ollamaSelEl.setAttribute("aria-label", "Local Ollama model to pull or register");
+      for (const tag of ["qwen2.5-coder:7b", "qwen3:8b", "llama3.2:3b"]) {
+        const opt = make("option", null, tag);
+        opt.value = tag;
+        ollamaSelEl.append(opt);
+      }
+      const pullBtn = icoBtn("plug", "Pull Local", "mp-btn", (b) => {
+        void pullOllamaModel(b);
+      }, "Pull or register this Ollama model on 127.0.0.1:11434 and add it to Lead Model");
+      pullBtn.id = "rc-ollama-pull-btn";
+      quickRow.append(ollamaStatusEl, ollamaSelEl, pullBtn);
+      localBody.append(quickRow);
+      if (lastReadiness) applyReadinessToDom(lastReadiness);
+    }
+  }
+
+  function mountUnifiedControls() {
+    const leadLabel = document.getElementById("orch-lead-label");
+    const leadField = leadLabel?.parentElement;
+    if (leadLabel && leadField && !leadHeadMounted) {
+      leadHeadMounted = true;
+      const headRow = make("div", "rc-lead-head-row");
+      leadField.insertBefore(headRow, leadLabel);
+      pingBadgeEl = make("span", "rc-mcp-pill", "");
+      pingBadgeEl.id = "rc-conn-ping-status";
+      pingBadgeEl.hidden = true;
+      const testBtn = icoBtn("bolt", "Test", "mp-btn rc-lead-ping-btn", (b) => {
+        void runConnectionPing(b);
+      }, "Verify live credentials and measure latency to the active Lead model provider");
+      testBtn.id = "rc-conn-ping-btn";
+      headRow.append(leadLabel, pingBadgeEl, testBtn);
+      document.getElementById("orch-lead-select")?.addEventListener("change", () => {
+        if (pingBadgeEl) pingBadgeEl.hidden = true;
+      });
+    }
+
+    const list = document.getElementById("providers-list");
+    if (list) {
+      enhanceAccountRows();
+      if (!listObserver && typeof MutationObserver !== "undefined") {
+        listObserver = new MutationObserver(() => enhanceAccountRows());
+        listObserver.observe(list, { childList: true });
+      }
+    }
   }
 
   function hookModelsPanel() {
@@ -210,7 +246,7 @@
     mp.init = (options) => {
       panelDeps = options;
       origInit(options);
-      mountConnectBar();
+      mountUnifiedControls();
     };
     mp.opened = () => {
       origOpened();
@@ -222,10 +258,10 @@
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", () => {
       hookModelsPanel();
-      mountConnectBar();
+      mountUnifiedControls();
     }, { once: true });
   } else {
-    mountConnectBar();
+    mountUnifiedControls();
   }
 
   globalThis.RecodeProviderConnect = {

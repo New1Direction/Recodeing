@@ -19,6 +19,7 @@ const DEFAULT_PLACEHOLDER: &str = "Ask Recodeing to do something";
 const DEFAULT_PROMPT_PREFIX: &str = "❯ ";
 const HINTS: &[(&str, &str)] = &[
     ("Ctrl-P", "model"),
+    ("Ctrl-Y", "copy"),
     ("Shift+Tab", "mode"),
     ("/", "commands"),
     ("@", "file"),

@@ -18,6 +18,10 @@ pub(crate) const TUI_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/help", "List commands & keybindings"),
     ("/model", "Pick or switch active model & provider (Ctrl-P)"),
     ("/models", "Pick or switch active model & provider (Ctrl-P)"),
+    (
+        "/copy",
+        "Copy latest code block or reply (/copy [code|reply], Ctrl-Y)",
+    ),
     ("/resume", "Pick or resume a saved project conversation"),
     ("/effort", "Pick or set reasoning effort (auto|low..max)"),
     (

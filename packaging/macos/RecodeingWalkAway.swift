@@ -60,6 +60,12 @@ enum RecodeingWalkAwayBridge {
                 guard response == .OK, let dest = panel.url else { return }
                 try? data.write(to: dest, options: .atomic)
             }
+        case "localAttention":
+            let kind = (payload["kind"] as? String) ?? ""
+            let title = (payload["title"] as? String) ?? "Recodeing"
+            let body = (payload["body"] as? String) ?? ""
+            RecodeMenuBarController.shared.handleLocalAttention(
+                kind: kind, title: title, body: body)
         default:
             break
         }
