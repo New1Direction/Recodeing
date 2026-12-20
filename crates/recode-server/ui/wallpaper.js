@@ -132,11 +132,19 @@
       else current.element.pause();
     }
 
+    let sampleProbe = null;
+    let sampleCtx = null;
+    let cachedSample = null;
+    let cachedSampleAt = 0;
+
     function applyLook() {
+      const blurPx = state.selection.blur;
       layer.style.setProperty("--wp-dim", `${state.selection.dim}%`);
-      layer.style.setProperty("--wp-blur", `${state.selection.blur}px`);
+      layer.style.setProperty("--wp-blur", `${blurPx}px`);
       // Blurring pulls in transparent edges; scale up just enough to hide them.
-      layer.style.setProperty("--wp-zoom", String(1 + state.selection.blur / 260));
+      layer.style.setProperty("--wp-zoom", blurPx > 0 ? String(1 + blurPx / 260) : "1");
+      // Avoid allocating an offscreen full-viewport filter texture when blur is 0.
+      layer.dataset.wpBlurred = blurPx > 0 ? "true" : "false";
     }
 
     function retire(previous) {
@@ -223,6 +231,8 @@
       /** `resolved` is null (none), `{ scene }` or `{ kind, url }`. Returns false if it cannot run. */
       setSource(selection, resolved) {
         state.selection = { ...selection };
+        cachedSample = null;
+        cachedSampleAt = 0;
         applyLook();
         if (!resolved) {
           show(null);
@@ -249,6 +259,8 @@
       },
       refreshColors() {
         state.colors = themeColors();
+        cachedSample = null;
+        cachedSampleAt = 0;
         state.current?.player?.refresh();
         tellFrame({});
       },
@@ -259,14 +271,19 @@
       sampleColor() {
         const current = state.current;
         if (!current || current.kind === "html") return null;
+        const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+        if (cachedSample && now - cachedSampleAt < 1400) return cachedSample;
         try {
-          // A WebGL frame can only be copied in the same task that drew it.
+          // A WebGL frame with preserveDrawingBuffer:false can only be copied right after drawing.
           current.player?.drawNow();
-          const probe = document.createElement("canvas");
-          probe.width = probe.height = SAMPLE_SIZE;
-          const context = probe.getContext("2d", { willReadFrequently: true });
-          context.drawImage(current.element, 0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
-          const data = context.getImageData(0, 0, SAMPLE_SIZE, SAMPLE_SIZE).data;
+          if (!sampleProbe) {
+            sampleProbe = document.createElement("canvas");
+            sampleProbe.width = sampleProbe.height = SAMPLE_SIZE;
+            sampleCtx = sampleProbe.getContext("2d", { willReadFrequently: true });
+          }
+          if (!sampleCtx) return null;
+          sampleCtx.drawImage(current.element, 0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
+          const data = sampleCtx.getImageData(0, 0, SAMPLE_SIZE, SAMPLE_SIZE).data;
           const sum = [0, 0, 0];
           for (let index = 0; index < data.length; index += 4) {
             sum[0] += data[index];
@@ -274,7 +291,9 @@
             sum[2] += data[index + 2];
           }
           const count = data.length / 4;
-          return `#${sum.map((channel) => Math.round(channel / count).toString(16).padStart(2, "0")).join("")}`;
+          cachedSample = `#${sum.map((channel) => Math.round(channel / count).toString(16).padStart(2, "0")).join("")}`;
+          cachedSampleAt = now;
+          return cachedSample;
         } catch {
           return null; // a media file the browser will not let a canvas read
         }

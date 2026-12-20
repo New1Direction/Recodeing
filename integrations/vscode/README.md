@@ -1,4 +1,4 @@
-# Recodeing for VS Code, Cursor & Windsurf (`v1.16.1`)
+# Recodeing for VS Code, Cursor & Windsurf (`v1.17.0`)
 
 OS-sandboxed coding agent Studio inside your editor — with spend ceilings, active diagnostic repair, 5-Chapter Architectural File Tours, isolated Worktree Orbs, and SHA-256 PR Proof Receipts.
 
@@ -8,10 +8,10 @@ Package a clean `.vsix` locally (requires only Python 3, zero external npm downl
 
 ```sh
 python3 scripts/package_vscode.py
-code --install-extension integrations/vscode/dist/recodeing-1.16.1.vsix
+code --install-extension integrations/vscode/dist/recodeing-1.17.0.vsix
 # Or for Cursor / Windsurf:
-cursor --install-extension integrations/vscode/dist/recodeing-1.16.1.vsix
-windsurf --install-extension integrations/vscode/dist/recodeing-1.16.1.vsix
+cursor --install-extension integrations/vscode/dist/recodeing-1.17.0.vsix
+windsurf --install-extension integrations/vscode/dist/recodeing-1.17.0.vsix
 ```
 
 ## Capabilities

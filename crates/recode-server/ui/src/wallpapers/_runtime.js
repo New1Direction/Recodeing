@@ -1,36 +1,17 @@
 "use strict";
 
 // Scene runtime for Recodeing's generative wallpapers.
-//
-// A scene is a small real-time artwork: { id, name, note, family, create }. This file gives
-// scenes three ways to draw (a single fragment shader, a feedback simulation, or Canvas 2D)
-// and one player that runs any of them the same way: sized to its box, capped in frame rate,
-// lowered in resolution when the machine falls behind, paused when hidden, and still under
-// "reduce motion". The dashboard and the development gallery both use this player, so what
-// is tuned in the gallery is what ships.
-//
-// Limits: a scene that needs WebGL2 or float textures reports "unsupported" on a browser
-// without them instead of drawing something else. Frame cost is inferred from frame pacing,
-// not read from the GPU, so quality adapts a second or two after load changes.
+// Runs single-pass shaders, ping-pong feedback simulations, and Canvas 2D scenes with
+// non-spinning frame pacing, unfocused 8 FPS power-save, dirty-checked uniforms, and adaptive resolution.
 
 (() => {
   const registry = new Map();
-
-  const MAX_PIXEL_RATIO = 1.5;
-  const DEFAULT_SCALE = 0.6;
-  const MIN_QUALITY = 0.45;
-  const QUALITY_DOWN = 0.85;
-  const QUALITY_UP = 1.08;
-  const SLOW_FRAME_FACTOR = 1.45;
-  const FAST_FRAME_FACTOR = 1.12;
-  const QUALITY_REVIEW_MS = 1500;
-  const DEFAULT_FPS = 30;
-  const PULSE_DECAY_PER_SECOND = 1.6;
-  const POINTER_EASE = 6;
-
+  const MAX_PIXEL_RATIO = 1.5, DEFAULT_SCALE = 0.6, MIN_QUALITY = 0.45;
+  const QUALITY_DOWN = 0.85, QUALITY_UP = 1.08, SLOW_FRAME_FACTOR = 1.45, FAST_FRAME_FACTOR = 1.12;
+  const QUALITY_REVIEW_MS = 1500, DEFAULT_FPS = 30, IDLE_UNFOCUSED_FPS = 8;
+  const PULSE_DECAY_PER_SECOND = 1.6, POINTER_EASE = 6;
   const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
-
-  // ---- shared GLSL -------------------------------------------------------------------------
+  const sameVec3 = (a, b) => Boolean(a && b && a[0] === b[0] && a[1] === b[1] && a[2] === b[2]);
 
   const COMMON_UNIFORMS = `
     uniform vec2 u_res;
@@ -65,13 +46,18 @@
   const HEADER_1 = `precision highp float;${COMMON_UNIFORMS}${COMMON_NOISE}`;
   const HEADER_2 = `#version 300 es\nprecision highp float;${COMMON_UNIFORMS}${COMMON_NOISE}out vec4 outColor;`;
 
+  const problems = new Map();
+  function reportProblem(sceneId, message) {
+    problems.set(sceneId, String(message).slice(0, 600));
+  }
+
   function compile(gl, vertexSource, fragmentSource, sceneId) {
     const build = (type, source) => {
-      const shader = gl.createShader(type);
-      gl.shaderSource(shader, source);
-      gl.compileShader(shader);
-      if (gl.getShaderParameter(shader, gl.COMPILE_STATUS)) return shader;
-      reportProblem(sceneId, gl.getShaderInfoLog(shader) || "shader did not compile");
+      const s = gl.createShader(type);
+      gl.shaderSource(s, source);
+      gl.compileShader(s);
+      if (gl.getShaderParameter(s, gl.COMPILE_STATUS)) return s;
+      reportProblem(sceneId, gl.getShaderInfoLog(s) || "shader did not compile");
       return null;
     };
     const vertex = build(gl.VERTEX_SHADER, vertexSource);
@@ -85,12 +71,6 @@
     if (gl.getProgramParameter(program, gl.LINK_STATUS)) return program;
     reportProblem(sceneId, gl.getProgramInfoLog(program) || "program did not link");
     return null;
-  }
-
-  // Shader errors are kept for the gallery to show; nothing is written to the console.
-  const problems = new Map();
-  function reportProblem(sceneId, message) {
-    problems.set(sceneId, String(message).slice(0, 600));
   }
 
   function fullscreenQuad(gl) {
@@ -108,29 +88,29 @@
       if (!cache.has(name)) cache.set(name, gl.getUniformLocation(program, name));
       return cache.get(name);
     };
+    let lastW = -1, lastH = -1, lastSeed = NaN, lastBg = null, lastA = null, lastB = null;
     return {
       at,
-      /** Set every standard uniform a program declares from one frame. */
       frame(frame, width, height) {
-        gl.uniform2f(at("u_res"), width, height);
+        if (width !== lastW || height !== lastH) {
+          lastW = width; lastH = height;
+          gl.uniform2f(at("u_res"), width, height);
+        }
         gl.uniform1f(at("u_time"), frame.time);
         gl.uniform1f(at("u_act"), frame.activity);
         gl.uniform1f(at("u_pulse"), frame.pulse);
-        gl.uniform3fv(at("u_bg"), frame.colors.bg);
-        gl.uniform3fv(at("u_a"), frame.colors.a);
-        gl.uniform3fv(at("u_b"), frame.colors.b);
+        if (!sameVec3(lastBg, frame.colors.bg)) { lastBg = frame.colors.bg.slice(0, 3); gl.uniform3fv(at("u_bg"), lastBg); }
+        if (!sameVec3(lastA, frame.colors.a)) { lastA = frame.colors.a.slice(0, 3); gl.uniform3fv(at("u_a"), lastA); }
+        if (!sameVec3(lastB, frame.colors.b)) { lastB = frame.colors.b.slice(0, 3); gl.uniform3fv(at("u_b"), lastB); }
         gl.uniform2f(at("u_mouse"), frame.pointer.x, frame.pointer.y);
         gl.uniform2f(at("u_mvel"), frame.pointer.vx, frame.pointer.vy);
-        gl.uniform1f(at("u_seed"), frame.seed);
+        if (frame.seed !== lastSeed) { lastSeed = frame.seed; gl.uniform1f(at("u_seed"), frame.seed); }
       },
     };
   }
 
   const GL_OPTIONS = { antialias: false, alpha: false, powerPreference: "low-power", preserveDrawingBuffer: false };
 
-  // ---- kit: three ways for a scene to draw -------------------------------------------------
-
-  /** One fragment shader over the whole canvas. `fragment` must define `void main()`. */
   function shader(fragment) {
     return (canvas, scene) => {
       const gl = canvas.getContext("webgl", GL_OPTIONS);
@@ -139,10 +119,14 @@
       if (!program) return null;
       const buffer = fullscreenQuad(gl);
       const uniforms = uniformSetter(gl, program);
+      let vpW = 0, vpH = 0;
+      gl.useProgram(program);
       return {
         draw(frame) {
-          gl.viewport(0, 0, canvas.width, canvas.height);
-          gl.useProgram(program);
+          if (canvas.width !== vpW || canvas.height !== vpH) {
+            vpW = canvas.width; vpH = canvas.height;
+            gl.viewport(0, 0, vpW, vpH);
+          }
           uniforms.frame(frame, canvas.width, canvas.height);
           gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         },
@@ -155,20 +139,6 @@
     };
   }
 
-  /**
-   * A simulation that reads its own previous state, plus a shader that shows it.
-   *
-   * options:
-   *   sim      fragment body; reads `u_prev` (previous state), writes `outColor`
-   *   display  fragment body; reads `u_state`, writes `outColor`
-   *   init     optional fragment body that writes the first state (default: all zero)
-   *   size     state size in texels along the longer side (default 384)
-   *   steps    simulation steps per drawn frame (default 1)
-   *   linear   sample state with linear filtering (default true)
-   *
-   * Both `sim` and `display` also get `u_px` (one state texel in uv) and `u_sres` (state size).
-   * Needs WebGL2. State is 16-bit float where the browser allows it, 8-bit otherwise.
-   */
   function feedback(options) {
     return (canvas, scene) => {
       const gl = canvas.getContext("webgl2", GL_OPTIONS);
@@ -183,24 +153,20 @@
       const buffer = fullscreenQuad(gl);
       const simUniforms = uniformSetter(gl, simProgram);
       const displayUniforms = uniformSetter(gl, displayProgram);
+      const initUniforms = initProgram ? uniformSetter(gl, initProgram) : null;
       const filter = options.linear === false || (floatTargets && !linearFloat) ? gl.NEAREST : gl.LINEAR;
-      let targets = [];
-      let stateWidth = 0;
-      let stateHeight = 0;
-      let frameCount = 0;
+      let targets = [], stateWidth = 0, stateHeight = 0, frameCount = 0;
 
       function makeTarget(width, height) {
         const texture = gl.createTexture();
         gl.bindTexture(gl.TEXTURE_2D, texture);
-        if (floatTargets) {
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, width, height, 0, gl.RGBA, gl.HALF_FLOAT, null);
-        } else {
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-        }
+        if (floatTargets) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, width, height, 0, gl.RGBA, gl.HALF_FLOAT, null);
+        else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, options.wrap === "clamp" ? gl.CLAMP_TO_EDGE : gl.REPEAT);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, options.wrap === "clamp" ? gl.CLAMP_TO_EDGE : gl.REPEAT);
+        const wrap = options.wrap === "clamp" ? gl.CLAMP_TO_EDGE : gl.REPEAT;
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
         const framebuffer = gl.createFramebuffer();
         gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
@@ -215,7 +181,6 @@
         targets = [];
       }
 
-      // The state keeps the canvas aspect so a simulation never looks stretched.
       function ensureState(frame) {
         const longSide = options.size || 384;
         const aspect = canvas.width / Math.max(1, canvas.height);
@@ -223,19 +188,17 @@
         const height = Math.max(8, Math.round(aspect >= 1 ? longSide / aspect : longSide));
         if (targets.length && Math.abs(width - stateWidth) <= 2 && Math.abs(height - stateHeight) <= 2) return;
         freeTargets();
-        stateWidth = width;
-        stateHeight = height;
+        stateWidth = width; stateHeight = height;
         targets = [makeTarget(width, height), makeTarget(width, height)];
         frameCount = 0;
         for (const target of targets) {
           gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
           gl.viewport(0, 0, width, height);
-          if (initProgram) {
+          if (initProgram && initUniforms) {
             gl.useProgram(initProgram);
-            const init = uniformSetter(gl, initProgram);
-            init.frame(frame, width, height);
-            gl.uniform2f(init.at("u_sres"), width, height);
-            gl.uniform2f(init.at("u_px"), 1 / width, 1 / height);
+            initUniforms.frame(frame, width, height);
+            gl.uniform2f(initUniforms.at("u_sres"), width, height);
+            gl.uniform2f(initUniforms.at("u_px"), 1 / width, 1 / height);
             gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
           } else {
             gl.clearColor(0, 0, 0, 0);
@@ -255,7 +218,7 @@
       return {
         draw(frame) {
           ensureState(frame);
-          const steps = Math.max(1, Math.round((options.steps || 1) * (frame.still ? 1 : 1)));
+          const steps = Math.max(1, Math.round(options.steps || 1));
           gl.useProgram(simProgram);
           for (let step = 0; step < steps; step++) {
             const [read, write] = targets;
@@ -288,10 +251,6 @@
     };
   }
 
-  /**
-   * Canvas 2D. `setup(ctx)` returns `{ draw(frame), dispose?() }`. The canvas is resized by
-   * the player before each frame; read `ctx.canvas.width/height` every frame.
-   */
   function canvas2d(setup) {
     return (canvas) => {
       const context = canvas.getContext("2d", { alpha: false });
@@ -299,21 +258,13 @@
       const scene = setup(context);
       return {
         draw: (frame) => scene.draw(frame),
-        dispose() {
-          scene.dispose?.();
-        },
+        dispose() { scene.dispose?.(); },
       };
     };
   }
 
-  // ---- player ------------------------------------------------------------------------------
-
   const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  /**
-   * Run scene `id` on `canvas`. `env` supplies `colors()` and may set `reactive`.
-   * Returns null when the scene is unknown or cannot run in this browser.
-   */
   function play(canvas, id, env) {
     const scene = registry.get(id);
     if (!scene) return null;
@@ -322,36 +273,42 @@
     if (!surface) return null;
     if (scene.pixelated) canvas.style.imageRendering = "pixelated";
 
-    // `env.fps` lets the gallery run a scene uncapped to see how much headroom it has.
     const frameInterval = 1000 / (env.fps || scene.fps || DEFAULT_FPS);
+    const idleInterval = 1000 / IDLE_UNFOCUSED_FPS;
     const state = {
-      raf: 0,
-      last: 0,
-      clock: 0,
-      activity: 0.12,
-      activityTarget: 0.12,
-      pulse: 0,
-      quality: 1,
-      paceTotal: 0,
-      paceFrames: 0,
-      paceSince: 0,
+      raf: 0, timer: 0, last: 0, clock: 0, activity: 0.12, activityTarget: 0.12, pulse: 0,
+      quality: 1, paceTotal: 0, paceFrames: 0, paceSince: 0,
       pointer: { x: 0.5, y: 0.5, vx: 0, vy: 0, tx: 0.5, ty: 0.5, active: 0 },
-      seed: Math.random() * 1000,
-      disposed: false,
-      frames: 0,
-      warmed: false,
+      seed: Math.random() * 1000, disposed: false, frames: 0, warmed: false,
     };
 
-    let canvasBox = null, sizeDirty = true, lastQuality = state.quality;
-    function markSizeDirty() { sizeDirty = true; }
-    function fit() {
-      if (!sizeDirty && canvasBox && state.quality === lastQuality) return;
-      sizeDirty = false;
-      lastQuality = state.quality;
+    let boxLeft = 0, boxTop = 0, boxWidth = 0, boxHeight = 0;
+    let sizeDirty = true, rectDirty = true, lastQuality = state.quality, lastPointerMs = 0;
+    const markSizeDirty = () => { sizeDirty = true; rectDirty = true; };
+
+    const resizeObs = typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver((entries) => {
+          const cr = entries[0]?.contentRect;
+          if (cr && cr.width > 0 && cr.height > 0) { boxWidth = cr.width; boxHeight = cr.height; }
+          sizeDirty = true; rectDirty = true;
+        })
+      : null;
+    resizeObs?.observe(canvas);
+
+    function refreshRect() {
+      if (!rectDirty && boxWidth > 0 && boxHeight > 0) return;
+      rectDirty = false;
       const box = canvas.getBoundingClientRect();
-      canvasBox = box;
-      const cssWidth = Math.max(2, box.width || canvas.clientWidth || 2);
-      const cssHeight = Math.max(2, box.height || canvas.clientHeight || 2);
+      boxLeft = box.left; boxTop = box.top;
+      boxWidth = box.width || canvas.clientWidth || 2;
+      boxHeight = box.height || canvas.clientHeight || 2;
+    }
+
+    function fit() {
+      if (!sizeDirty && boxWidth > 0 && state.quality === lastQuality) return;
+      sizeDirty = false; lastQuality = state.quality;
+      refreshRect();
+      const cssWidth = Math.max(2, boxWidth), cssHeight = Math.max(2, boxHeight);
       let width, height;
       if (scene.fixedHeight) {
         height = scene.fixedHeight;
@@ -364,19 +321,21 @@
       if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
     }
 
+    function targetInterval() {
+      if (env.fps) return frameInterval;
+      const focused = typeof document.hasFocus === "function" ? document.hasFocus() : true;
+      if (!focused && state.activityTarget <= 0.2 && state.pulse <= 0.02 && state.pointer.active <= 0.05) {
+        return Math.max(frameInterval, idleInterval);
+      }
+      return frameInterval;
+    }
+
     function buildFrame(dt, still) {
-      const pointer = state.pointer;
+      const p = state.pointer;
       return {
-        time: state.clock,
-        dt,
-        activity: state.activity,
-        pulse: state.pulse,
-        colors: env.colors(),
-        pointer: { x: pointer.x, y: pointer.y, vx: pointer.vx, vy: pointer.vy, active: pointer.active },
-        seed: state.seed,
-        still: Boolean(still),
-        width: canvas.width,
-        height: canvas.height,
+        time: state.clock, dt, activity: state.activity, pulse: state.pulse, colors: env.colors(),
+        pointer: { x: p.x, y: p.y, vx: p.vx, vy: p.vy, active: p.active },
+        seed: state.seed, still: Boolean(still), width: canvas.width, height: canvas.height,
       };
     }
 
@@ -384,16 +343,12 @@
       const target = env.reactive === false ? 0.12 : state.activityTarget;
       state.activity += (target - state.activity) * Math.min(1, dt * 2.2);
       state.pulse = Math.max(0, state.pulse - dt * PULSE_DECAY_PER_SECOND);
-      const pointer = state.pointer;
-      const ease = Math.min(1, dt * POINTER_EASE);
-      const nextX = pointer.x + (pointer.tx - pointer.x) * ease;
-      const nextY = pointer.y + (pointer.ty - pointer.y) * ease;
-      pointer.vx = dt > 0 ? (nextX - pointer.x) / dt : 0;
-      pointer.vy = dt > 0 ? (nextY - pointer.y) / dt : 0;
-      pointer.x = nextX;
-      pointer.y = nextY;
-      pointer.active = Math.max(0, pointer.active - dt * 0.5);
-      // The clock itself speeds up with activity, so motion never jumps when activity changes.
+      const p = state.pointer, ease = Math.min(1, dt * POINTER_EASE);
+      const nextX = p.x + (p.tx - p.x) * ease, nextY = p.y + (p.ty - p.y) * ease;
+      p.vx = dt > 0 ? (nextX - p.x) / dt : 0;
+      p.vy = dt > 0 ? (nextY - p.y) / dt : 0;
+      p.x = nextX; p.y = nextY;
+      p.active = Math.max(0, p.active - dt * 0.5);
       state.clock += dt * (0.6 + state.activity * 1.6);
     }
 
@@ -403,7 +358,6 @@
       state.frames += 1;
     }
 
-    /** Simulations need some history before they look like anything (time-budgeted to <=16ms). */
     function warmUp() {
       if (state.warmed) return;
       state.warmed = true;
@@ -416,42 +370,59 @@
       }
     }
 
-    function reviewQuality(now, delta) {
-      if (scene.fixedHeight) return;
+    function reviewQuality(now, delta, interval) {
+      if (scene.fixedHeight || interval > frameInterval) return;
       state.paceTotal += delta;
       state.paceFrames += 1;
       if (now - state.paceSince < QUALITY_REVIEW_MS) return;
       const average = state.paceTotal / Math.max(1, state.paceFrames);
-      if (average > frameInterval * SLOW_FRAME_FACTOR) {
-        state.quality = Math.max(MIN_QUALITY, state.quality * QUALITY_DOWN);
-      } else if (average < frameInterval * FAST_FRAME_FACTOR) {
-        state.quality = Math.min(1, state.quality * QUALITY_UP);
-      }
-      state.paceTotal = 0;
-      state.paceFrames = 0;
-      state.paceSince = now;
+      if (average > frameInterval * SLOW_FRAME_FACTOR) state.quality = Math.max(MIN_QUALITY, state.quality * QUALITY_DOWN);
+      else if (average < frameInterval * FAST_FRAME_FACTOR) state.quality = Math.min(1, state.quality * QUALITY_UP);
+      state.paceTotal = 0; state.paceFrames = 0; state.paceSince = now;
     }
 
-    function tick(now) {
-      state.raf = 0;
-      if (state.disposed) return;
-      const delta = now - state.last;
-      if (delta >= frameInterval - 1) {
-        state.last = now;
-        const dt = Math.min(0.1, delta / 1000);
-        advance(dt);
-        drawOnce(dt, false);
-        reviewQuality(now, delta);
-      }
-      schedule();
+    function cancelPending() {
+      if (state.timer) { clearTimeout(state.timer); state.timer = 0; }
+      if (state.raf) { cancelAnimationFrame(state.raf); state.raf = 0; }
     }
 
     function canAnimate() {
       return !state.disposed && !document.hidden && !reducedMotion();
     }
 
+    function tick(now) {
+      state.raf = 0;
+      if (state.disposed) return;
+      const interval = targetInterval();
+      const delta = now - state.last;
+      if (delta >= interval - 1) {
+        state.last = now;
+        const dt = Math.min(0.1, delta / 1000);
+        advance(dt);
+        drawOnce(dt, false);
+        reviewQuality(now, delta, interval);
+      }
+      schedule();
+    }
+
     function schedule() {
-      if (!state.raf && canAnimate()) state.raf = requestAnimationFrame(tick);
+      if (state.raf || state.timer || !canAnimate()) return;
+      const wait = state.last > 0 ? targetInterval() - (performance.now() - state.last) : 0;
+      if (wait > 12) {
+        state.timer = window.setTimeout(() => {
+          state.timer = 0;
+          if (!state.raf && canAnimate()) state.raf = requestAnimationFrame(tick);
+        }, Math.max(4, Math.floor(wait - 5)));
+      } else {
+        state.raf = requestAnimationFrame(tick);
+      }
+    }
+
+    function wake() {
+      if (state.timer) { clearTimeout(state.timer); state.timer = 0; }
+      state.paceSince = performance.now();
+      state.paceTotal = 0; state.paceFrames = 0;
+      schedule();
     }
 
     function sync() {
@@ -462,50 +433,49 @@
         state.paceSince = state.last;
         schedule();
       } else {
-        if (state.raf) cancelAnimationFrame(state.raf);
-        state.raf = 0;
-        drawOnce(0, true); // one still frame while hidden or under reduced motion
+        cancelPending();
+        drawOnce(0, true);
       }
     }
 
     function onPointer(event) {
-      const box = canvasBox || (canvasBox = canvas.getBoundingClientRect());
-      if (!box.width || !box.height) return;
-      state.pointer.tx = clamp((event.clientX - box.left) / box.width, 0, 1);
-      state.pointer.ty = clamp(1 - (event.clientY - box.top) / box.height, 0, 1);
+      const now = performance.now();
+      if (now - lastPointerMs < 16) return;
+      lastPointerMs = now;
+      refreshRect();
+      if (!boxWidth || !boxHeight) return;
+      state.pointer.tx = clamp((event.clientX - boxLeft) / boxWidth, 0, 1);
+      state.pointer.ty = clamp(1 - (event.clientY - boxTop) / boxHeight, 0, 1);
       state.pointer.active = 1;
     }
 
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     window.addEventListener("pointermove", onPointer, { passive: true });
     window.addEventListener("resize", markSizeDirty, { passive: true });
+    window.addEventListener("focus", wake, { passive: true });
     document.addEventListener("visibilitychange", sync);
     motionQuery.addEventListener("change", sync);
     sync();
 
     return {
       setActivity(level) {
-        state.activityTarget = clamp(level, 0, 1);
+        const next = clamp(level, 0, 1);
+        const rose = next > state.activityTarget + 0.1;
+        state.activityTarget = next;
+        if (rose) wake();
       },
-      pulse(strength) {
-        state.pulse = clamp(strength, 0, 1);
-      },
-      /** Redraw now, for example after the theme colours changed while still. */
-      refresh() {
-        if (!state.raf) drawOnce(0, true);
-      },
+      pulse(strength) { state.pulse = clamp(strength, 0, 1); wake(); },
+      refresh() { if (!state.raf && !state.timer) drawOnce(0, true); else wake(); },
       sync,
-      /** Draw one frame immediately, whatever the animation state. For measurement. */
-      drawNow(dt) {
-        if (dt) advance(dt);
-        drawOnce(dt || 0, !dt);
-      },
+      drawNow(dt) { if (dt) advance(dt); drawOnce(dt || 0, !dt); },
       stats: () => ({ frames: state.frames, quality: state.quality, width: canvas.width, height: canvas.height }),
       dispose() {
         state.disposed = true;
-        if (state.raf) cancelAnimationFrame(state.raf);
+        cancelPending();
+        resizeObs?.disconnect();
         window.removeEventListener("pointermove", onPointer);
         window.removeEventListener("resize", markSizeDirty);
+        window.removeEventListener("focus", wake);
         document.removeEventListener("visibilitychange", sync);
         motionQuery.removeEventListener("change", sync);
         surface.dispose(true);
@@ -513,7 +483,6 @@
     };
   }
 
-  /** One still image of a scene as a data URL, or null. Used for picker thumbnails. */
   function thumbnail(id, colors, width, height) {
     const scene = registry.get(id);
     if (!scene) return null;
@@ -523,40 +492,25 @@
     const surface = scene.create(canvas, scene);
     if (!surface) return null;
     const frame = (time) => ({
-      time,
-      dt: 1 / 30,
-      activity: 0.5,
-      pulse: 0.15,
-      colors,
+      time, dt: 1 / 30, activity: 0.5, pulse: 0.15, colors,
       pointer: { x: 0.5, y: 0.5, vx: 0, vy: 0, active: 0 },
-      seed: 7.31,
-      still: true,
-      width: canvas.width,
-      height: canvas.height,
+      seed: 7.31, still: true, width: canvas.width, height: canvas.height,
     });
     const warm = scene.warmup || 0;
     for (let index = 0; index < warm; index++) surface.draw(frame(12 + index / 30));
     surface.draw(frame(12 + warm / 30));
     let url = null;
-    try {
-      url = canvas.toDataURL("image/jpeg", 0.82);
-    } catch {
-      url = null;
-    }
+    try { url = canvas.toDataURL("image/jpeg", 0.82); } catch { url = null; }
     surface.dispose(true);
     return url;
   }
 
   globalThis.RecodeScenes = {
-    /** Add a scene. Later registrations with the same id replace earlier ones. */
-    register(scene) {
-      registry.set(scene.id, scene);
-    },
+    register(scene) { registry.set(scene.id, scene); },
     list: () => [...registry.values()].map(({ id, name, note, family }) => ({ id, name, note, family })),
     has: (id) => registry.has(id),
     problem: (id) => problems.get(id) || null,
-    play,
-    thumbnail,
+    play, thumbnail,
     kit: { shader, feedback, canvas2d },
   };
 })();

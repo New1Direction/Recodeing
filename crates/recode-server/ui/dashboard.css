@@ -71,6 +71,12 @@
   --shadow: 0 14px 32px rgba(15, 23, 42, 0.12);
 }
 
+:root[data-theme-switching="true"] *:not(.wallpaper-item),
+:root[data-theme-switching="true"] *::before,
+:root[data-theme-switching="true"] *::after {
+  transition: none !important;
+}
+
 :root[data-font="geometric"] {
   --font-ui:
     "Avenir Next",
@@ -3540,6 +3546,7 @@ input[type="checkbox"] {
   pointer-events: none;
   overflow: hidden;
   opacity: 0.72;
+  contain: strict;
 }
 
 .backdrop-layer svg {
@@ -3567,6 +3574,7 @@ input[type="checkbox"] {
   pointer-events: none;
   overflow: hidden;
   background: var(--bg);
+  contain: strict;
 }
 
 .wallpaper-media,
@@ -3583,9 +3591,14 @@ input[type="checkbox"] {
   border: 0;
   object-fit: cover;
   opacity: 0;
+  filter: none;
+  transform: none;
+  transition: opacity 0.7s ease;
+}
+
+.wallpaper-layer[data-wp-blurred="true"] .wallpaper-item {
   filter: blur(var(--wp-blur));
   transform: scale(var(--wp-zoom));
-  transition: opacity 0.7s ease;
 }
 
 .wallpaper-item.is-shown {
@@ -3896,6 +3909,11 @@ input[type="checkbox"] {
   -webkit-backdrop-filter: blur(14px) saturate(1.16);
 }
 
+:root[data-backdrop-active="true"] .mat-host :is(.inspector-card, .swarm-card, .orch-config-card, .orch-subtabs, .orch-live-feed, .session-config, .cli-console-card, .field-stage-card, .field-drawer-card, .rl-stage-card, .rl-telemetry-card) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
 :root[data-backdrop-active="true"] .entry,
 :root[data-backdrop-active="true"] .orch-route-meta,
 :root[data-backdrop-active="true"] .provider-row {
@@ -3972,6 +3990,10 @@ input[type="checkbox"] {
   }
 }
 
+.backdrop-layer g[class^="bk-"] {
+  will-change: transform, opacity;
+}
+
 .bk-rain {
   animation: bk-rain-fall 1.45s linear infinite;
 }
@@ -3998,6 +4020,10 @@ input[type="checkbox"] {
 
 .bk-sway {
   animation: bk-sway 3.6s steps(2, end) infinite;
+}
+
+:root[data-window-idle="true"] .backdrop-layer [class*="bk-"] {
+  animation-play-state: paused !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

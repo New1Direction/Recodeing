@@ -296,3 +296,58 @@ test("experience-mode.js registers 3 business templates and trial-gateway-client
   assert.match(safeCsv, /"Northstar, LLC"/);
   assert.match(safeCsv, /'=SUM\(1,2\)/);
 });
+
+test("Home/Topbar stay decluttered and backgrounds/themes include turbo GPU & 0ms-switch optimizations", () => {
+  const homeQs = fs.readFileSync(path.join(UI_DIR, "home-quickstart.js"), "utf8");
+  const expMode = fs.readFileSync(path.join(UI_DIR, "experience-mode.js"), "utf8");
+  const trialGw = fs.readFileSync(path.join(UI_DIR, "trial-gateway-client.js"), "utf8");
+  const dashCss = fs.readFileSync(path.join(UI_DIR, "dashboard.css"), "utf8");
+  const dashJs = fs.readFileSync(path.join(UI_DIR, "dashboard.js"), "utf8");
+  const matCss = fs.readFileSync(path.join(UI_DIR, "material.css"), "utf8");
+
+  assert.equal(homeQs.includes("rc-home-quick-connect"), false, "Home must not inject multi-row quick-connect card");
+  assert.equal(trialGw.includes("home-view"), false, "Trial gateway strip must live in Models modal only, not Home");
+  assert.equal(expMode.includes("rc-builder-top-actions"), false, "Topbar must not add duplicate Preview/QR/Publish buttons");
+  assert.equal(expMode.includes("rc-biz-templates"), false, "Builder templates swap .rebot-starters in-place");
+
+  assert.match(dashCss, /data-wp-blurred="true"/);
+  assert.match(dashCss, /data-theme-switching="true"/);
+  assert.match(dashCss, /data-window-idle="true"/);
+  assert.match(dashCss, /contain:\s*strict/);
+  assert.match(matCss, /contain:\s*layout paint/);
+  assert.match(dashJs, /freezeThemeTransitions/);
+  assert.match(dashJs, /grid\.dataset\.gridKey/);
+
+  // Verify RecodeBackdrop groups animated layers into <g> and memoizes identical scene+moment renders.
+  const makeNode = (tag) => {
+    const attrs = {};
+    const children = [];
+    return {
+      tagName: tag,
+      dataset: {},
+      hidden: false,
+      children,
+      get firstElementChild() { return children[0] || null; },
+      setAttribute(k, v) { attrs[k] = v; },
+      getAttribute(k) { return attrs[k]; },
+      append(...nodes) { children.push(...nodes); },
+      replaceChildren(...nodes) { children.length = 0; children.push(...nodes); },
+    };
+  };
+  const bkSb = {
+    document: {
+      createElementNS: (_ns, tag) => makeNode(tag),
+      getElementById: () => null,
+    },
+  };
+  bkSb.globalThis = bkSb;
+  vm.runInNewContext(fs.readFileSync(path.join(UI_DIR, "backdrop.js"), "utf8"), bkSb, {
+    filename: "backdrop.js",
+  });
+  const container = makeNode("div");
+  assert.equal(bkSb.RecodeBackdrop.render(container, "rainy-studio", "night"), true);
+  const firstSvg = container.firstElementChild;
+  assert.ok(firstSvg && firstSvg.children.some((c) => c.tagName === "g"), "animated elements grouped into <g> layers");
+  assert.equal(bkSb.RecodeBackdrop.render(container, "rainy-studio", "night"), true);
+  assert.equal(container.firstElementChild, firstSvg, "identical (scene, moment) render reuses existing SVG DOM");
+});

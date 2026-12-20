@@ -5168,58 +5168,59 @@ function openThemePopover() {
     .catch(() => {});
 }
 
+let themeSwitchRaf1 = 0, themeSwitchRaf2 = 0;
+function freezeThemeTransitions(root) {
+  root.dataset.themeSwitching = "true";
+  if (themeSwitchRaf1) cancelAnimationFrame(themeSwitchRaf1);
+  if (themeSwitchRaf2) cancelAnimationFrame(themeSwitchRaf2);
+  themeSwitchRaf1 = requestAnimationFrame(() => {
+    themeSwitchRaf1 = 0;
+    themeSwitchRaf2 = requestAnimationFrame(() => {
+      themeSwitchRaf2 = 0;
+      delete root.dataset.themeSwitching;
+    });
+  });
+}
+
+const syncWindowIdle = () => {
+  const unfocused = typeof document.hasFocus === "function" ? !document.hasFocus() : false;
+  document.documentElement.dataset.windowIdle = document.hidden || unfocused ? "true" : "false";
+};
+window.addEventListener("focus", syncWindowIdle, { passive: true });
+window.addEventListener("blur", syncWindowIdle, { passive: true });
+document.addEventListener("visibilitychange", syncWindowIdle);
+
 function applyTheme(theme, fontOverride) {
   if (!theme || !theme.colors) return;
   const root = document.documentElement;
+  freezeThemeTransitions(root);
   const c = theme.colors;
   const resolvedFont = fontOverride || theme.font || "clean-sans";
   root.dataset.themeMode = theme.mode === "light" ? "light" : "dark";
   root.dataset.font = FONT_LABELS[resolvedFont] ? resolvedFont : "clean-sans";
 
-  const pairs = [
-    ["--bg", c.bg],
-    ["--rail", c.rail],
-    ["--panel", c.panel],
-    ["--card", c.card],
-    ["--border", c.border],
-    ["--border-soft", c.border_soft],
-    ["--text", c.text],
-    ["--muted", c.muted],
-    ["--dim", c.dim],
-    ["--mint", c.accent],
-    ["--mint-ink", c.accent_ink],
-    ["--violet", c.secondary],
-    ["--coral", c.danger],
-  ];
-  for (const [prop, val] of pairs) {
-    if (typeof val === "string" && HEX_COLOR_RE.test(val)) {
-      root.style.setProperty(prop, val);
-    }
+  for (const [prop, val] of [
+    ["--bg", c.bg], ["--rail", c.rail], ["--panel", c.panel], ["--card", c.card],
+    ["--border", c.border], ["--border-soft", c.border_soft], ["--text", c.text],
+    ["--muted", c.muted], ["--dim", c.dim], ["--mint", c.accent],
+    ["--mint-ink", c.accent_ink], ["--violet", c.secondary], ["--coral", c.danger],
+  ]) {
+    if (typeof val === "string" && HEX_COLOR_RE.test(val)) root.style.setProperty(prop, val);
   }
-  if (HEX_COLOR_RE.test(c.rail)) {
-    root.style.setProperty("--rail-glass", hexToRgba(c.rail, 0.78));
-  }
+  if (HEX_COLOR_RE.test(c.rail)) root.style.setProperty("--rail-glass", hexToRgba(c.rail, 0.78));
   if (HEX_COLOR_RE.test(c.panel)) {
     root.style.setProperty("--panel-glass", hexToRgba(c.panel, 0.76));
     root.style.setProperty("--modal-glass", hexToRgba(c.panel, 0.94));
   }
-  if (HEX_COLOR_RE.test(c.card)) {
-    root.style.setProperty("--card-glass", hexToRgba(c.card, 0.8));
-  }
+  if (HEX_COLOR_RE.test(c.card)) root.style.setProperty("--card-glass", hexToRgba(c.card, 0.8));
   if (HEX_COLOR_RE.test(c.accent)) {
     root.style.setProperty("--mint-soft", hexToRgba(c.accent, 0.12));
     root.style.setProperty("--mint-border", hexToRgba(c.accent, 0.36));
   }
-  if (HEX_COLOR_RE.test(c.secondary)) {
-    root.style.setProperty("--violet-soft", hexToRgba(c.secondary, 0.12));
-  }
-  if (HEX_COLOR_RE.test(c.danger)) {
-    root.style.setProperty("--coral-soft", hexToRgba(c.danger, 0.12));
-  }
+  if (HEX_COLOR_RE.test(c.secondary)) root.style.setProperty("--violet-soft", hexToRgba(c.secondary, 0.12));
+  if (HEX_COLOR_RE.test(c.danger)) root.style.setProperty("--coral-soft", hexToRgba(c.danger, 0.12));
   const rad = Number(theme.radius);
-  if (Number.isFinite(rad) && rad >= 0 && rad <= 20) {
-    root.style.setProperty("--radius", `${rad}px`);
-  }
+  if (Number.isFinite(rad) && rad >= 0 && rad <= 20) root.style.setProperty("--radius", `${rad}px`);
 
   // A live wallpaper replaces the theme's scene; the glass surfaces stay on for either.
   const wallpaperActive = Boolean(wallpaper?.isActive());
@@ -5227,32 +5228,22 @@ function applyTheme(theme, fontOverride) {
     !wallpaperActive &&
       theme.backdrop &&
       backdropEnabled &&
-      window.RecodeBackdrop?.render(
-        ui["backdrop-layer"],
-        theme.backdrop,
-        sceneTimeOverride,
-        latestMeterSnapshot,
-      ),
+      window.RecodeBackdrop?.render(ui["backdrop-layer"], theme.backdrop, sceneTimeOverride, latestMeterSnapshot),
   );
   root.dataset.backdropActive = rendered || wallpaperActive ? "true" : "false";
   wallpaper?.refreshColors();
   if (ui["backdrop-layer"]) {
     ui["backdrop-layer"].hidden = !rendered;
     if (!rendered) {
+      delete ui["backdrop-layer"].dataset.bkSceneKey;
       ui["backdrop-layer"].replaceChildren();
     }
   }
 
   const themeUi = theme.ui || {};
-  if (ui["brand-subtitle"]) {
-    ui["brand-subtitle"].textContent = safe(themeUi.brand_subtitle || DEFAULT_SUBTITLE);
-  }
-  if (ui["empty-title"]) {
-    ui["empty-title"].textContent = safe(themeUi.empty_title || DEFAULT_EMPTY_TITLE);
-  }
-  if (ui.prompt) {
-    ui.prompt.placeholder = safe(themeUi.composer_placeholder || DEFAULT_PLACEHOLDER);
-  }
+  if (ui["brand-subtitle"]) ui["brand-subtitle"].textContent = safe(themeUi.brand_subtitle || DEFAULT_SUBTITLE);
+  if (ui["empty-title"]) ui["empty-title"].textContent = safe(themeUi.empty_title || DEFAULT_EMPTY_TITLE);
+  if (ui.prompt) ui.prompt.placeholder = safe(themeUi.composer_placeholder || DEFAULT_PLACEHOLDER);
 
   const ascii = theme.ascii && typeof theme.ascii.art === "string" ? safe(theme.ascii.art) : "";
   const showArt = Boolean(showAsciiBanner && ascii);
@@ -5265,9 +5256,7 @@ function applyTheme(theme, fontOverride) {
     ui["ascii-caption"].hidden = !caption;
     ui["ascii-caption"].textContent = caption;
   }
-  if (ui["empty-logo"]) {
-    ui["empty-logo"].hidden = showArt;
-  }
+  if (ui["empty-logo"]) ui["empty-logo"].hidden = showArt;
 
   if (ui.suggestions) {
     ui.suggestions.querySelectorAll(".mod-prompt").forEach((el) => el.remove());
@@ -5294,71 +5283,73 @@ function applyTheme(theme, fontOverride) {
 function renderThemePopoverControls() {
   const grid = ui["theme-grid"];
   if (grid) {
-    grid.replaceChildren();
     const visibleThemes = loadedThemes.filter((theme) => {
       if (themeFilter === "animated") return Boolean(theme.backdrop);
       if (themeFilter === "classic") return !theme.backdrop;
       return true;
     });
-    for (const theme of visibleThemes) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = `theme-swatch${theme.id === activeThemeId ? " active" : ""}`;
-      btn.dataset.themeId = theme.id;
+    const gridKey = `${themeFilter}:${visibleThemes.map((t) => `${t.id}:${t.name}:${t.font || ""}:${t.backdrop || ""}:${t.colors?.bg || ""}:${t.colors?.accent || ""}`).join("|")}`;
+    if (grid.dataset.gridKey === gridKey && grid.children.length === visibleThemes.length) {
+      for (const node of grid.children) node.classList.toggle("active", node.dataset.themeId === activeThemeId);
+    } else {
+      grid.dataset.gridKey = gridKey;
+      grid.replaceChildren();
+      for (const theme of visibleThemes) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `theme-swatch${theme.id === activeThemeId ? " active" : ""}`;
+        btn.dataset.themeId = theme.id;
 
-      const top = document.createElement("div");
-      top.className = "theme-swatch-top";
-      const dots = document.createElement("span");
-      dots.className = "theme-dots";
-      for (const hex of [theme.colors?.bg, theme.colors?.accent, theme.colors?.secondary]) {
-        const dot = document.createElement("span");
-        dot.className = "theme-dot";
-        if (typeof hex === "string" && HEX_COLOR_RE.test(hex)) {
-          dot.style.background = hex;
+        const top = document.createElement("div");
+        top.className = "theme-swatch-top";
+        const dots = document.createElement("span");
+        dots.className = "theme-dots";
+        for (const hex of [theme.colors?.bg, theme.colors?.accent, theme.colors?.secondary]) {
+          const dot = document.createElement("span");
+          dot.className = "theme-dot";
+          if (typeof hex === "string" && HEX_COLOR_RE.test(hex)) dot.style.background = hex;
+          dots.append(dot);
         }
-        dots.append(dot);
+        const tag = document.createElement("span");
+        if (theme.backdrop) {
+          tag.className = "theme-swatch-badge scene";
+          tag.textContent = "Scene";
+        } else {
+          tag.className = "theme-tag";
+          tag.textContent = theme.ascii?.art ? "ASCII" : safe(theme.source || "builtin");
+        }
+        top.append(dots, tag);
+
+        const name = document.createElement("span");
+        name.className = "theme-swatch-name";
+        name.textContent = safe(theme.name);
+
+        const meta = document.createElement("span");
+        meta.className = "theme-swatch-meta";
+        meta.textContent = safe(
+          theme.source && theme.source !== "builtin"
+            ? `${theme.source} · ${FONT_LABELS[theme.font] || "Sans"}`
+            : FONT_LABELS[theme.font] || "Clean Sans",
+        );
+
+        btn.append(top, name, meta);
+        btn.addEventListener("click", () => {
+          const chosen = loadedThemes.find((t) => t.id === theme.id);
+          if (!chosen) return;
+          activeThemeId = chosen.id;
+          activeFontOverride = null;
+          applyTheme(chosen, null);
+          void persistThemeSelection(chosen.id, null);
+        });
+        grid.append(btn);
       }
-      const tag = document.createElement("span");
-      if (theme.backdrop) {
-        tag.className = "theme-swatch-badge scene";
-        tag.textContent = "Scene";
-      } else {
-        tag.className = "theme-tag";
-        tag.textContent = theme.ascii?.art ? "ASCII" : safe(theme.source || "builtin");
-      }
-      top.append(dots, tag);
-
-      const name = document.createElement("span");
-      name.className = "theme-swatch-name";
-      name.textContent = safe(theme.name);
-
-      const meta = document.createElement("span");
-      meta.className = "theme-swatch-meta";
-      meta.textContent = safe(
-        theme.source && theme.source !== "builtin"
-          ? `${theme.source} · ${FONT_LABELS[theme.font] || "Sans"}`
-          : FONT_LABELS[theme.font] || "Clean Sans",
-      );
-
-      btn.append(top, name, meta);
-      btn.addEventListener("click", () => {
-        const chosen = loadedThemes.find((t) => t.id === theme.id);
-        if (!chosen) return;
-        activeThemeId = chosen.id;
-        activeFontOverride = null;
-        applyTheme(chosen, null);
-        void persistThemeSelection(chosen.id, null);
-      });
-      grid.append(btn);
     }
   }
 
   ui["theme-filter-pills"]?.querySelectorAll("[data-theme-filter]").forEach((pill) => {
     pill.classList.toggle("active", pill.dataset.themeFilter === themeFilter);
   });
-  if (ui["backdrop-toggle"]) {
-    ui["backdrop-toggle"].checked = backdropEnabled;
-  }
+  if (ui["backdrop-toggle"]) ui["backdrop-toggle"].checked = backdropEnabled;
   ui["scene-time-pills"]?.querySelectorAll("[data-scene-time]").forEach((pill) => {
     pill.classList.toggle("active", pill.dataset.sceneTime === sceneTimeOverride);
   });
@@ -5366,9 +5357,7 @@ function renderThemePopoverControls() {
   if (ui["theme-count"]) {
     const customCount = loadedThemes.filter((t) => t.source && t.source !== "builtin").length;
     ui["theme-count"].textContent =
-      customCount > 0
-        ? `${loadedThemes.length} total (${customCount} custom)`
-        : `${loadedThemes.length} built-in`;
+      customCount > 0 ? `${loadedThemes.length} total (${customCount} custom)` : `${loadedThemes.length} built-in`;
   }
 
   const currentTheme = loadedThemes.find((t) => t.id === activeThemeId) || loadedThemes[0];
@@ -5379,50 +5368,51 @@ function renderThemePopoverControls() {
 
   if (ui["mods-list"]) {
     const list = ui["mods-list"];
-    list.replaceChildren();
     const presets = Array.isArray(loadedMods.presets) ? loadedMods.presets : [];
     const riffs = Array.isArray(loadedMods.riffs) ? loadedMods.riffs : [];
     const total = presets.length + riffs.length;
-    if (ui["mods-count"]) {
-      ui["mods-count"].textContent = `${total} active`;
-    }
-    if (total === 0) {
-      const p = document.createElement("p");
-      p.className = "mods-empty";
-      p.textContent = "Add .md files to .recode/presets/ or SKILL.md under .recode/riffs/.";
-      list.append(p);
-    } else {
-      for (const preset of presets) {
-        const chip = document.createElement("button");
-        chip.type = "button";
-        chip.className = "mod-chip";
-        chip.title = safe(preset.summary || preset.name);
-        const kind = document.createElement("span");
-        kind.textContent = "cmd";
-        chip.append(kind, document.createTextNode(`/${safe(preset.name)}`));
-        chip.addEventListener("click", () => {
-          ui.prompt.value = `/${safe(preset.name)} `;
-          closeThemePopover();
-          ui.prompt.focus();
-        });
-        list.append(chip);
+    if (ui["mods-count"]) ui["mods-count"].textContent = `${total} active`;
+    const modsKey = `${presets.map((p) => p.name).join(",")}|${riffs.map((r) => r.name).join(",")}|${loadedMods.notice || ""}`;
+    if (list.dataset.modsKey !== modsKey) {
+      list.dataset.modsKey = modsKey;
+      list.replaceChildren();
+      if (total === 0) {
+        const p = document.createElement("p");
+        p.className = "mods-empty";
+        p.textContent = "Add .md files to .recode/presets/ or SKILL.md under .recode/riffs/.";
+        list.append(p);
+      } else {
+        for (const preset of presets) {
+          const chip = document.createElement("button");
+          chip.type = "button";
+          chip.className = "mod-chip";
+          chip.title = safe(preset.summary || preset.name);
+          const kind = document.createElement("span");
+          kind.textContent = "cmd";
+          chip.append(kind, document.createTextNode(`/${safe(preset.name)}`));
+          chip.addEventListener("click", () => {
+            ui.prompt.value = `/${safe(preset.name)} `;
+            closeThemePopover();
+            ui.prompt.focus();
+          });
+          list.append(chip);
+        }
+        for (const riff of riffs) {
+          const chip = document.createElement("span");
+          chip.className = "mod-chip";
+          chip.title = safe(riff.description || riff.name);
+          const kind = document.createElement("span");
+          kind.textContent = "riff";
+          chip.append(kind, document.createTextNode(safe(riff.name)));
+          list.append(chip);
+        }
       }
-      for (const riff of riffs) {
-        const chip = document.createElement("span");
-        chip.className = "mod-chip";
-        chip.title = safe(riff.description || riff.name);
-        const kind = document.createElement("span");
-        kind.textContent = "riff";
-        chip.append(kind, document.createTextNode(safe(riff.name)));
-        list.append(chip);
+      if (typeof loadedMods.notice === "string" && loadedMods.notice) {
+        const p = document.createElement("p");
+        p.className = "mods-empty";
+        p.textContent = safe(loadedMods.notice);
+        list.append(p);
       }
-    }
-    // Your own skill is kept when a project skill has the same name; say so once.
-    if (typeof loadedMods.notice === "string" && loadedMods.notice) {
-      const p = document.createElement("p");
-      p.className = "mods-empty";
-      p.textContent = safe(loadedMods.notice);
-      list.append(p);
     }
   }
 }

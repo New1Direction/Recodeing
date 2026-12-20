@@ -508,8 +508,8 @@
   margin: 0 0 10px;
   padding: 10px 12px;
   border-radius: 12px;
-  border: 1px solid rgba(74, 222, 128, 0.28);
-  background: rgba(14, 18, 26, 0.88);
+  border: 1px solid var(--mint-border);
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
   backdrop-filter: blur(14px);
   display: flex;
   flex-direction: column;
@@ -553,8 +553,8 @@
   font-size: 11.5px;
   padding: 3px 9px;
   border-radius: 7px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
+  background: var(--card);
   color: var(--text);
   cursor: pointer;
 }
@@ -563,8 +563,8 @@
   overflow-y: auto;
   padding: 8px 10px;
   border-radius: 8px;
-  background: rgba(6, 8, 12, 0.92);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: color-mix(in srgb, var(--bg) 82%, #000);
+  border: 1px solid var(--border-soft);
   font-family: var(--font-mono);
   font-size: 11.5px;
   line-height: 1.45;
@@ -603,8 +603,8 @@
   min-width: 140px;
   padding: 5px 10px;
   border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  background: var(--card);
   color: var(--text);
   font-size: 12px;
 }
@@ -617,14 +617,14 @@
   font-size: 11px;
   padding: 3px 8px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-soft);
+  background: var(--card);
   color: var(--muted);
   cursor: pointer;
 }
 .rc-steer-chip:hover {
   color: var(--text);
-  border-color: rgba(74, 222, 128, 0.35);
+  border-color: var(--mint-border);
 }
 
 /* Closed-Loop Runtime Error Telemetry Drawer */
@@ -689,9 +689,9 @@
   margin-top: 10px;
 }
 .rc-bake-col {
-  border: 1px solid rgba(255, 255, 255, 0.11);
+  border: 1px solid var(--border);
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.025);
+  background: var(--card);
   display: flex;
   flex-direction: column;
   overflow: hidden;
