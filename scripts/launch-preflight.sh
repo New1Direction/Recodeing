@@ -67,10 +67,16 @@ fi
 echo ""
 echo "[4/4] Checking Cloudflare Trial & Stripe Pro Worker (cloud/trial-gateway/)..."
 if [[ -f cloud/trial-gateway/worker.js && -f cloud/trial-gateway/wrangler.toml ]]; then
-  echo "  OK: cloud/trial-gateway/worker.js & wrangler.toml ready ('cd cloud/trial-gateway && npx wrangler deploy')"
+  echo "  OK: cloud/trial-gateway/worker.js & wrangler.toml ready"
+  if command -v curl >/dev/null 2>&1; then
+    GW_JSON="$(curl -fsS --max-time 4 https://recodeing-trial-gateway.rebaserh-web.workers.dev/api/trial/status 2>/dev/null || true)"
+    if [[ -n "$GW_JSON" ]]; then
+      echo "  LIVE: $GW_JSON"
+    fi
+  fi
 else
   echo "  MISSING: cloud/trial-gateway/"
 fi
 
 echo ""
-echo "See docs/LAUNCH_CHECKLIST.md for copy-paste setup commands."
+echo "Run ./scripts/configure-live-launch.sh for interactive hidden-input secret & domain setup."

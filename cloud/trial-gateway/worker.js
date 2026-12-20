@@ -160,10 +160,35 @@ function dailyGlobalCap(env) {
   return Math.max(1, Number.parseInt(String(env?.DAILY_FREE_BUILD_CAP || "400"), 10) || 400);
 }
 
+function resolveUpstream(env) {
+  const key = String(env?.UPSTREAM_API_KEY || "").trim();
+  if (key.startsWith("AIza")) {
+    return {
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+      freeModel: "gemini-2.5-flash",
+      proModel: "gemini-2.5-pro",
+    };
+  }
+  if (key.startsWith("sk-proj-")) {
+    return {
+      baseUrl: "https://api.openai.com/v1",
+      freeModel: "gpt-4.1-mini",
+      proModel: "gpt-4.1",
+    };
+  }
+  return {
+    baseUrl: String(env?.UPSTREAM_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/+$/, ""),
+    freeModel: env?.FREE_MODEL || "google/gemini-2.5-flash",
+    proModel: env?.PRO_MODEL || "anthropic/claude-sonnet-4.5",
+  };
+}
+
 async function handleStatus(req, env, kv) {
   const tok = bearerToken(req);
   const lic = await verifyLicenseToken(tok, env?.LICENSE_SIGNING_SECRET, kv);
   const limit = freeLimit(env);
+  const upstream = resolveUpstream(env);
+  const aiReady = Boolean(env?.UPSTREAM_API_KEY);
   if (lic) {
     return jsonResp(env, req, 200, {
       ok: true,
@@ -173,6 +198,9 @@ async function handleStatus(req, env, kv) {
       free_limit: limit,
       free_used: 0,
       free_remaining: limit,
+      ai_ready: aiReady,
+      free_model: upstream.freeModel,
+      pro_model: upstream.proModel,
       upgrade_available: Boolean(env?.STRIPE_SECRET_KEY),
     });
   }
@@ -184,13 +212,15 @@ async function handleStatus(req, env, kv) {
     free_limit: limit,
     free_used: used,
     free_remaining: Math.max(0, limit - used),
+    ai_ready: aiReady,
+    free_model: upstream.freeModel,
+    pro_model: upstream.proModel,
     upgrade_available: Boolean(env?.STRIPE_SECRET_KEY),
   });
 }
 
 async function handleModels(req, env) {
-  const freeModel = env?.FREE_MODEL || "google/gemini-2.5-flash";
-  const proModel = env?.PRO_MODEL || "anthropic/claude-sonnet-4.5";
+  const { freeModel, proModel } = resolveUpstream(env);
   return jsonResp(env, req, 200, {
     object: "list",
     data: [
@@ -224,11 +254,15 @@ async function handleChatCompletions(req, env, kv, fetchImpl) {
   const tok = bearerToken(req);
   const lic = await verifyLicenseToken(tok, env?.LICENSE_SIGNING_SECRET, kv);
   const limit = freeLimit(env);
-  let targetModel = env?.FREE_MODEL || "google/gemini-2.5-flash";
+  const upstream = resolveUpstream(env);
+  let targetModel = upstream.freeModel;
   let maxTokensCap = 4096;
 
   if (lic) {
-    targetModel = body.model || env?.PRO_MODEL || "anthropic/claude-sonnet-4.5";
+    const requested = body.model && !upstream.baseUrl.includes("generativelanguage.googleapis.com") && !upstream.baseUrl.includes("api.openai.com")
+      ? body.model
+      : "";
+    targetModel = requested || upstream.proModel;
     maxTokensCap = 16384;
   } else {
     if (rawText.length > 64 * 1024 || (Array.isArray(body.messages) && body.messages.length > 28)) {
@@ -264,7 +298,7 @@ async function handleChatCompletions(req, env, kv, fetchImpl) {
     await kv.put(dayKey, String(dayUsed + 1));
   }
 
-  const upstreamBase = (env?.UPSTREAM_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/+$/, "");
+  const upstreamBase = upstream.baseUrl;
   const upstreamPayload = {
     ...body,
     model: targetModel,

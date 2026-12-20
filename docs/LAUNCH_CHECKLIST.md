@@ -1,9 +1,12 @@
 # Consumer & Business Launch Checklist
 
-Everything required to ship **Recodeing** to everyday consumers (notarized `.dmg` + zero-key Browser/Desktop trial) and business buyers (`$20/mo` Pro Builder + `$39/seat` Team Control) is wired into the repository. Run the preflight doctor anytime:
+Everything required to ship **Recodeing** to everyday consumers (notarized `.dmg` + zero-key Browser/Desktop trial) and business buyers (`$20/mo` Pro Builder + `$39/seat` Team Control) is wired into the repository.
+
+Run the **1-command interactive hidden-input configurator** (never echoes secret values or writes secrets to git) and preflight doctor anytime:
 
 ```sh
-./scripts/launch-preflight.sh
+./scripts/configure-live-launch.sh   # Interactive wizard: Cloudflare Gateway, Custom Domain, Apple Notarization & Marketplaces
+./scripts/launch-preflight.sh        # Audit configured GitHub secrets (names only), custom domain & live gateway status
 ```
 
 ---
