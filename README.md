@@ -6,7 +6,7 @@
 
 Give it a task and walk away. Its commands run in your operating system's sandbox with the network off, it can't push to your remote, and a spend ceiling you set holds back any request that would pass it. Use the Claude, ChatGPT or Gemini plan you already pay for, an API key, or a local model. Open source, written in Rust, for macOS and Linux.
 
-[![Release v1.23.1](https://img.shields.io/badge/Release-v1.23.1-10b981?style=flat-square)](https://github.com/New1Direction/Recodeing/releases/tag/v1.23.1)
+[![Release v1.24.0](https://img.shields.io/badge/Release-v1.24.0-10b981?style=flat-square)](https://github.com/New1Direction/Recodeing/releases/tag/v1.24.0)
 [![Rust 1.92+](https://img.shields.io/badge/Rust-1.92%2B-orange?style=flat-square&logo=rust)](Cargo.toml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue?style=flat-square)](LICENSE-MIT)
 
@@ -80,7 +80,7 @@ Pass environment variables before `sh` (for example `curl -fsSL … | RECODE_NO_
 
 | Setting | What it does |
 | --- | --- |
-| `RECODE_VERSION=v1.23.1` | Install an exact release tag instead of latest. |
+| `RECODE_VERSION=v1.24.0` | Install an exact release tag instead of latest. |
 | `RECODE_INSTALL_DIR=~/bin` | Install `recode` into a custom directory. |
 | `RECODE_NO_MODIFY_PATH=1` | Do not edit shell startup files. |
 | `RECODE_NO_APP=1` | On macOS, install only the `recode` CLI binary. |
@@ -90,7 +90,7 @@ Pass environment variables before `sh` (for example `curl -fsSL … | RECODE_NO_
 Build the extension from a checkout and install it:
 
 ```sh
-python3 scripts/package_vscode.py && code --install-extension integrations/vscode/dist/recodeing-1.23.1.vsix
+python3 scripts/package_vscode.py && code --install-extension integrations/vscode/dist/recodeing-1.24.0.vsix
 ```
 
 ### Local models (Ollama / LM Studio)
@@ -235,7 +235,7 @@ recode bench --provider anthropic --model claude-sonnet-5-5 --suite all --unplug
 
 ## Also in this repository
 
-Recodeing **`v1.23.1`** also carries newer features built on the same agent: an app builder with a live preview (App Studio), agents on remote machines (Cloud Orbs), Walk Away runs, phone pairing and shared rooms. The guide is [STUDIO_AND_CLOUD.md](docs/STUDIO_AND_CLOUD.md).
+Recodeing **`v1.24.0`** also carries newer features built on the same agent: an app builder with a live preview (App Studio), agents on remote machines (Cloud Orbs), Walk Away runs, phone pairing and shared rooms. The guide is [STUDIO_AND_CLOUD.md](docs/STUDIO_AND_CLOUD.md).
 
 **Limits:** these have had far less use and testing than the command line, and they keep fewer of the limits in the table at the top. Cloud agents, Walk Away, phone pairing, shared rooms and preview links are off until you turn them on, on the dashboard's Labs page or with `RECODE_LABS=1`:
 
@@ -259,7 +259,7 @@ Browse the [documentation site](https://new1direction.github.io/Recodeing/docs/)
 
 | Category | Guides |
 | --- | --- |
-| **Start here** | [Quickstart](docs/TRY_IT.md) · [Use a Claude plan](docs/CLAUDE_AGENT.md) · [Use a ChatGPT plan](docs/CHATGPT_PLAN.md) · [Use a Gemini plan](docs/GEMINI_AGENT.md) · [Recodeing, explained](docs/EXPLAINED.md) · [FAQ](docs/FAQ.md) · [Changelog (v1.23.1)](CHANGELOG.md) |
+| **Start here** | [Quickstart](docs/TRY_IT.md) · [Use a Claude plan](docs/CLAUDE_AGENT.md) · [Use a ChatGPT plan](docs/CHATGPT_PLAN.md) · [Use a Gemini plan](docs/GEMINI_AGENT.md) · [Recodeing, explained](docs/EXPLAINED.md) · [FAQ](docs/FAQ.md) · [Changelog (v1.24.0)](CHANGELOG.md) |
 | **Safety and reference** | [Safety and boundaries](docs/SAFETY.md) · [Decision kernel](docs/KERNEL.md) · [CLI reference](docs/REFERENCE.md) · [Architecture](docs/ARCHITECTURE.md) · [Tool contracts](docs/TOOLS.md) · [Unplugged mode](docs/UNPLUGGED.md) · [Memory and Trace Vault](docs/MEMORY_AND_VAULT.md) |
 | **Working with it** | [Swarm guide](docs/SWARM_GUIDE.md) · [Team limits and proof PRs](docs/TEAM_AND_PROOF.md) · [Background Bots](docs/BOTS.md) · [MCP guide](docs/MCP_GUIDE.md) · [ACP editors (Zed and T3 Code)](docs/ACP.md) · [Mac app and dashboard](docs/DASHBOARD.md) · [Themes and mods](docs/THEMES_AND_MODS.md) |
 | **Benchmarks** | [`recode bench` method and limits](docs/BENCHMARKS.md) · [20 December comparison with Claude Code](RESULTS_2026-12-20.md) |
