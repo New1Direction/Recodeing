@@ -12,9 +12,19 @@ const ORACLE_SYSTEM: &str = "You are Recodeing's read-only Oracle architect. Ans
 const LIBRARIAN_SYSTEM: &str =
     "You are Recodeing's read-only Librarian. Summarize the indexed code matches concisely.";
 
+/// When the stand-in model sends its answer.
+#[derive(Clone)]
+enum Answers {
+    /// After a fixed wait.
+    After(std::time::Duration),
+    /// Only while the gate has a permit. A test that holds the permit holds every answer, so
+    /// it can count what is in flight without racing a timer.
+    WhenOpen(Arc<tokio::sync::Semaphore>),
+}
+
 /// A chat-completions server on loopback. Every request gets [`ANSWER`], 11 tokens in and 4
-/// out, after `delay`; every request body is kept.
-async fn fake_model_after(delay: std::time::Duration) -> (String, Arc<Mutex<Vec<Value>>>) {
+/// out, when `answers` says; every request body is kept.
+async fn fake_model(answers: Answers) -> (String, Arc<Mutex<Vec<Value>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let bodies = Arc::new(Mutex::new(Vec::new()));
@@ -45,7 +55,10 @@ async fn fake_model_after(delay: std::time::Duration) -> (String, Arc<Mutex<Vec<
             kept.lock()
                 .unwrap()
                 .push(serde_json::from_slice(&body).unwrap());
-            tokio::time::sleep(delay).await;
+            match &answers {
+                Answers::After(delay) => tokio::time::sleep(*delay).await,
+                Answers::WhenOpen(gate) => drop(gate.acquire().await.unwrap()),
+            }
             let stream = format!(
                 "data: {{\"model\":\"m\",\"choices\":[{{\"index\":0,\"delta\":{{\"role\":\"assistant\",\"content\":\"{ANSWER}\"}},\"finish_reason\":\"stop\"}}]}}\n\n\
                  data: {{\"model\":\"m\",\"choices\":[],\"usage\":{{\"prompt_tokens\":11,\"completion_tokens\":4}}}}\n\n\
@@ -86,12 +99,22 @@ async fn dashboard_with(
     limits: Value,
     delay: std::time::Duration,
 ) -> Dashboard {
+    dashboard_answering(ceiling, open, limits, Answers::After(delay)).await
+}
+
+/// [`dashboard`] with more `limits` settings, and a model that answers when `answers` says.
+async fn dashboard_answering(
+    ceiling: Option<u64>,
+    open: bool,
+    limits: Value,
+    answers: Answers,
+) -> Dashboard {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     let project = root.join("project");
     std::fs::create_dir_all(project.join("src")).unwrap();
     std::fs::write(project.join("src/parse.rs"), "pub fn parse_line() {}\n").unwrap();
-    let (model_url, bodies) = fake_model_after(delay).await;
+    let (model_url, bodies) = fake_model(answers).await;
     let dirs = temp_dirs(&root.join("recode-home"));
     std::fs::create_dir_all(&dirs.config).unwrap();
     let mut settings = json!({ "routing": { "connections": { "local": {
@@ -301,8 +324,10 @@ async fn no_model_is_asked_when_its_worst_case_does_not_fit_under_the_spend_ceil
 
 #[tokio::test]
 async fn fifty_asks_at_once_send_only_the_requests_whose_worst_cases_fit() {
-    let dashboard =
-        dashboard_with(None, true, json!({}), std::time::Duration::from_millis(700)).await;
+    use futures_util::StreamExt;
+    let gate = Arc::new(tokio::sync::Semaphore::new(1));
+    let answers = Answers::WhenOpen(gate.clone());
+    let dashboard = dashboard_answering(None, true, json!({}), answers).await;
     let question = json!({ "question": "parser?" });
     assert_eq!(
         dashboard.post("/api/agents/oracle", question.clone()).await["engine"],
@@ -312,8 +337,28 @@ async fn fifty_asks_at_once_send_only_the_requests_whose_worst_cases_fit() {
     // 15 spent, and room for five worst cases but not six.
     dashboard.set_ceiling(15 + 6 * worst - 1);
 
-    let asks = (0..50).map(|_| dashboard.post("/api/agents/oracle", question.clone()));
-    let replies = futures_util::future::join_all(asks).await;
+    // The model holds every answer while the test holds the permit, so each request that was
+    // sent keeps its claim. A refusal needs no model and comes back at once: with room for
+    // five, 45 of the 50 come back while the model is held, however slow the machine is.
+    let held = gate.acquire().await.unwrap();
+    let mut asks: futures_util::stream::FuturesUnordered<_> = (0..50)
+        .map(|_| dashboard.post("/api/agents/oracle", question.clone()))
+        .collect();
+    let mut replies = Vec::new();
+    while replies.len() < 45 {
+        let reply = tokio::time::timeout(std::time::Duration::from_secs(60), asks.next())
+            .await
+            .unwrap_or_else(|_| panic!("only {} asks came back while held", replies.len()));
+        replies.push(reply.unwrap());
+    }
+    assert!(
+        replies.iter().all(|reply| reply["engine"] != "llm"),
+        "an answer arrived while the model was held: {replies:?}"
+    );
+    drop(held);
+    while let Some(reply) = asks.next().await {
+        replies.push(reply);
+    }
 
     let answered = replies
         .iter()
