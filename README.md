@@ -6,7 +6,7 @@
 
 Run autonomous repo tasks, Cloud Orbs, and full-stack app previews on any model or the AI plans you already pay for—OS-sandboxed, budget-capped, and open source across CLI, native Mac app, Browser Studio, and phone.
 
-[![Release v1.14.0](https://img.shields.io/badge/Release-v1.14.0-10b981?style=flat-square)](https://github.com/New1Direction/Recodeing/releases/tag/v1.14.0)
+[![Release v1.15.0](https://img.shields.io/badge/Release-v1.15.0-10b981?style=flat-square)](https://github.com/New1Direction/Recodeing/releases/tag/v1.15.0)
 [![Rust 1.92+](https://img.shields.io/badge/Rust-1.92%2B-orange?style=flat-square&logo=rust)](Cargo.toml)
 [![Unsafe Forbidden](https://img.shields.io/badge/unsafe-denied-brightgreen?style=flat-square)](Cargo.toml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue?style=flat-square)](LICENSE-MIT)
@@ -55,7 +55,7 @@ Pass environment variables before `sh` (for example `curl -fsSL … | RECODE_NO_
 
 | Setting | What it does |
 | --- | --- |
-| `RECODE_VERSION=v1.14.0` | Install an exact release tag instead of latest. |
+| `RECODE_VERSION=v1.15.0` | Install an exact release tag instead of latest. |
 | `RECODE_INSTALL_DIR=~/bin` | Install `recode` into a custom directory. |
 | `RECODE_NO_MODIFY_PATH=1` | Do not edit shell startup files. |
 | `RECODE_NO_APP=1` | On macOS, install only the `recode` CLI binary. |
@@ -65,7 +65,7 @@ Pass environment variables before `sh` (for example `curl -fsSL … | RECODE_NO_
 ```sh
 npx recodeing@latest
 brew install New1Direction/tap/recode
-python3 scripts/package_vscode.py && code --install-extension integrations/vscode/dist/recodeing-1.14.0.vsix
+python3 scripts/package_vscode.py && code --install-extension integrations/vscode/dist/recodeing-1.15.0.vsix
 ```
 
 ### Local models (Ollama / LM Studio)
@@ -119,7 +119,7 @@ Prefer minimal harness prompting for frontier models? Pass `recode --unplugged -
 
 ## App Studio, Cloud Orbs & Phone Remote
 
-Recodeing **`v1.14.0`** unifies terminal autonomy with a full-stack visual **App Studio**, zero-mutation **Cloud Orb Fleet**, **Live Multiplayer Rooms**, and **2-Second QR Phone Pairing** ([full guide](docs/STUDIO_AND_CLOUD.md)):
+Recodeing **`v1.15.0`** unifies terminal autonomy with a full-stack visual **App Studio**, zero-mutation **Cloud Orb Fleet**, **Live Multiplayer Rooms**, and **2-Second QR Phone Pairing** ([full guide](docs/STUDIO_AND_CLOUD.md)):
 
 ![Recodeing v1.9 architecture connecting App Studio and RecodeDB to the OS-sandboxed Rust core, Cloud Orb Fleet, Multiplayer Rooms, and 2-Second QR Phone Pairing.](docs/assets/studio-and-cloud.svg)
 
@@ -305,7 +305,7 @@ Browse the searchable [**Recodeing Documentation Site**](https://new1direction.g
 
 | Category | Guides |
 | --- | --- |
-| **Start Here** | [**2-Minute Quickstart**](docs/TRY_IT.md) · [**Use a Claude Plan**](docs/CLAUDE_AGENT.md) · [**Use a ChatGPT Plan**](docs/CHATGPT_PLAN.md) · [**Use a Gemini Plan**](docs/GEMINI_AGENT.md) · [**Recodeing, Explained**](docs/EXPLAINED.md) · [**FAQ**](docs/FAQ.md) · [**Changelog (v1.14.0)**](CHANGELOG.md) |
+| **Start Here** | [**2-Minute Quickstart**](docs/TRY_IT.md) · [**Use a Claude Plan**](docs/CLAUDE_AGENT.md) · [**Use a ChatGPT Plan**](docs/CHATGPT_PLAN.md) · [**Use a Gemini Plan**](docs/GEMINI_AGENT.md) · [**Recodeing, Explained**](docs/EXPLAINED.md) · [**FAQ**](docs/FAQ.md) · [**Changelog (v1.15.0)**](CHANGELOG.md) |
 | **Studio, Cloud & Team** | [**App Studio, Cloud Orbs & Phone**](docs/STUDIO_AND_CLOUD.md) · [**Mac App & Live Dashboard**](docs/DASHBOARD.md) · [**Swarm Guide (`/swarm` & `--swarm`)**](docs/SWARM_GUIDE.md) · [**Background Bots**](docs/BOTS.md) · [**Self-Hosted Cloud Server**](docs/CLOUD.md) · [**Team Governance & Proof PRs**](docs/TEAM_AND_PROOF.md) |
 | **CLI, Editors & Customization** | [**CLI Reference**](docs/REFERENCE.md) · [**ACP Editors (Zed & T3 Code)**](docs/ACP.md) · [**MCP Guide**](docs/MCP_GUIDE.md) · [**Unplugged Mode**](docs/UNPLUGGED.md) · [**Pressings**](docs/PRESSINGS.md) · [**Looks & Materials**](docs/MATERIALS.md) · [**Wallpapers**](docs/WALLPAPERS.md) · [**Themes & Mods**](docs/THEMES_AND_MODS.md) |
 | **Safety, Benchmarks & Reference** | [**Safety & Boundaries**](docs/SAFETY.md) · [**Instant Sandbox (Wasm Linux)**](docs/SANDBOX.md) · [**Cost Benchmarks (`recode bench`)**](docs/BENCHMARKS.md) · [**Benchmarks (V2)**](RESULTS_V2.md) · [**Memory & Trace Vault**](docs/MEMORY_AND_VAULT.md) · [**Offline Demo & Build from Source**](docs/GETTING_STARTED.md) · [**Architecture**](docs/ARCHITECTURE.md) · [**Tool Contracts**](docs/TOOLS.md) · [**Decision Kernel**](docs/KERNEL.md) · [**Docs Hub**](docs/README.md) |

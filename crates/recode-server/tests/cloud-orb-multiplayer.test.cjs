@@ -278,4 +278,21 @@ test("experience-mode.js registers 3 business templates and trial-gateway-client
     "https://cloud.recodeing.com",
   );
   assert.equal(gwSb.RecodeTrialGateway.normalizeGatewayUrl("http://evil.example.com"), "");
+  assert.equal(typeof gwSb.RecodeTrialGateway.openBillingPortal, "function");
+  assert.equal(typeof gwSb.RecodeTrialGateway.getAuthHeaders, "function");
+
+  const bsSb = mk("");
+  vm.runInNewContext(fs.readFileSync(path.join(UI_DIR, "business-starters.js"), "utf8"), bsSb, {
+    filename: "business-starters.js",
+  });
+  for (const id of ["quotes", "inventory", "booking"]) {
+    const bundle = bsSb.RecodeBusinessStarters.getStarterBundle(id);
+    assert.ok(bundle && bundle.files["index.html"].includes("recode-app-sdk.js"));
+    assert.ok(bundle.files["app.js"].includes("RecodeDB.collection"));
+  }
+  const safeCsv = bsSb.RecodeBusinessStarters.rowsToCsv([
+    { client: "Northstar, LLC", formula: "=SUM(1,2)" },
+  ]);
+  assert.match(safeCsv, /"Northstar, LLC"/);
+  assert.match(safeCsv, /'=SUM\(1,2\)/);
 });

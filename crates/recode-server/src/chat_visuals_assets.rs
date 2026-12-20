@@ -112,6 +112,10 @@ static HOME_QUICKSTART_JS: CachedAsset = CachedAsset::new(
     "home-quickstart.js",
     include_bytes!("../ui/home-quickstart.js"),
 );
+static BUSINESS_STARTERS_JS: CachedAsset = CachedAsset::new(
+    "business-starters.js",
+    include_bytes!("../ui/business-starters.js"),
+);
 static EXPERIENCE_MODE_JS: CachedAsset = CachedAsset::new(
     "experience-mode.js",
     include_bytes!("../ui/experience-mode.js"),
@@ -159,6 +163,7 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route("/composer-context.js", get(composer_context_js))
         .route("/plan-card.js", get(plan_card_js))
         .route("/home-quickstart.js", get(home_quickstart_js))
+        .route("/business-starters.js", get(business_starters_js))
         .route("/experience-mode.js", get(experience_mode_js))
         .route("/trial-gateway-client.js", get(trial_gateway_client_js))
         .route("/studio-hub.js", get(studio_hub_js))
@@ -224,6 +229,10 @@ async fn plan_card_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> R
 
 async fn home_quickstart_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(&headers, &state, JS, &HOME_QUICKSTART_JS)
+}
+
+async fn business_starters_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, JS, &BUSINESS_STARTERS_JS)
 }
 
 async fn experience_mode_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {

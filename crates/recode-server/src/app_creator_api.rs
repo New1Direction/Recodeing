@@ -24,6 +24,9 @@ use tokio::process::Command;
 const MAX_BODY_BYTES: usize = 16 * 1024;
 const MAX_PREVIEW_BYTES: u64 = 12 * 1024 * 1024;
 
+#[path = "business_templates.rs"]
+mod business_templates;
+
 pub(crate) fn routes() -> Router<Arc<Shared>> {
     Router::new()
         .route("/api/apps/create", post(create_new_app))
@@ -102,6 +105,10 @@ fn scaffold_files(dir: &Path, title: &str, idea: &str, template: &str) -> Result
         .filter(|c| !matches!(c, '<' | '>' | '"' | '&'))
         .take(240)
         .collect();
+
+    if business_templates::scaffold_business_template(dir, &safe_title, &safe_idea, template)? {
+        return Ok(());
+    }
 
     let html = format!(
         r#"<!DOCTYPE html>

@@ -81,6 +81,8 @@
       if (params.get("template")) return "builder";
       const saved = globalThis.localStorage?.getItem(MODE_KEY);
       if (saved === "builder" || saved === "developer") return saved;
+      const wsName = (document.getElementById("workspace-name")?.textContent || "").trim().toLowerCase();
+      if (wsName === "welcome") return "builder";
     } catch {}
     return "developer";
   }
@@ -105,6 +107,8 @@
     const tpl = BUSINESS_TEMPLATES[tplId];
     if (!tpl) return;
     setMode("builder");
+    const starter = globalThis.RecodeBusinessStarters?.getStarterBundle?.(tplId) || null;
+    const customPrompt = starter?.customizePrompt || tpl.idea;
     const standalone = Boolean(globalThis.RecodeBrowserOS?.isStandalone?.());
 
     if (!standalone) {
@@ -112,8 +116,9 @@
         const res = await api("POST", "/api/apps/create", {
           name: tpl.name,
           idea: tpl.idea,
-          template: "interactive_web",
+          template: tpl.id,
         });
+        if (starter) globalThis.RecodeBusinessStarters?.setCurrentBundle?.({ ...starter, slug: res.slug || starter.slug });
         const wsLabel = document.getElementById("workspace-name");
         if (wsLabel && res.project_name) wsLabel.textContent = res.project_name;
         globalThis.RecodeRebotHome?.close?.();
@@ -121,7 +126,7 @@
         globalThis.RecodeAppCreator?.openPreview?.(res.preview_url || "/app-preview/");
         const promptEl = document.getElementById("prompt");
         if (promptEl) {
-          promptEl.value = res.kickoff_prompt || tpl.idea;
+          promptEl.value = customPrompt;
           promptEl.dispatchEvent(new Event("input", { bubbles: true }));
           promptEl.focus();
         }
@@ -131,9 +136,10 @@
 
     globalThis.RecodeRebotHome?.close?.();
     document.getElementById("nav-session")?.click();
+    globalThis.RecodeBusinessStarters?.openInstantBrowserPreview?.(tpl.id);
     const promptEl = document.getElementById("prompt");
     if (promptEl) {
-      promptEl.value = tpl.idea;
+      promptEl.value = customPrompt;
       promptEl.dispatchEvent(new Event("input", { bubbles: true }));
       promptEl.focus();
     }

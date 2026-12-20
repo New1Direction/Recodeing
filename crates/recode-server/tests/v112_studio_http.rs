@@ -139,6 +139,7 @@ async fn dev_proxy_provider_ping_hunk_stage_and_context_suggest_work_end_to_end(
         "/composer-context.js",
         "/plan-card.js",
         "/home-quickstart.js",
+        "/business-starters.js",
         "/experience-mode.js",
         "/trial-gateway-client.js",
         "/builder-launch.css",
@@ -335,6 +336,55 @@ async fn dev_proxy_provider_ping_hunk_stage_and_context_suggest_work_end_to_end(
     let disk_after = fs::read_to_string(project.join("src/billing.rs")).expect("read billing");
     assert!(!disk_after.contains("let extra = true;"));
     assert!(disk_after.contains("cents + 100"));
+
+    // 6. v1.15.0 Business Starter scaffold + Zero-CLI JSON web bundle export + full App DB export.
+    let apps_parent = temp.path().join("recode-apps");
+    let created_biz: Value = client
+        .post(format!("{origin}/api/apps/create"))
+        .header("Authorization", &auth_hdr)
+        .header("Origin", &origin)
+        .json(&json!({
+            "name": "Apex Quotes",
+            "idea": "Itemized quotes and client invoices",
+            "template": "quotes",
+            "parent_dir": apps_parent.to_string_lossy(),
+        }))
+        .send()
+        .await
+        .expect("create business starter")
+        .json()
+        .await
+        .expect("create business starter json");
+    assert_eq!(created_biz["ok"], true);
+
+    let exported_bundle: Value = client
+        .get(format!("{origin}/api/ship/export-bundle?slug=apex-quotes"))
+        .header("Authorization", &auth_hdr)
+        .send()
+        .await
+        .expect("export bundle")
+        .json()
+        .await
+        .expect("export bundle json");
+    assert_eq!(exported_bundle["ok"], true);
+    assert!(
+        exported_bundle["files"]["index.html"]
+            .as_str()
+            .unwrap_or("")
+            .contains("New Quote / Invoice")
+    );
+    assert!(exported_bundle["files"]["recode-app-sdk.js"].is_string());
+
+    let db_export: Value = client
+        .get(format!("{origin}/api/app-db/export"))
+        .header("Authorization", &auth_hdr)
+        .send()
+        .await
+        .expect("app db export")
+        .json()
+        .await
+        .expect("app db export json");
+    assert!(db_export["collections"].is_object());
 
     vite_task.abort();
     server_task.abort();

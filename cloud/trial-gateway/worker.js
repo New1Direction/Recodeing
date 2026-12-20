@@ -2,6 +2,13 @@
 // Zero npm dependencies — runs on Cloudflare Workers (or any WinterCG runtime / Node 20+ tests)
 // using standard Fetch + WebCrypto (`crypto.subtle`) HMAC-SHA256.
 
+import {
+  handleExportSiteData,
+  handlePublishSite,
+  handleServePublishedSite,
+  handleSiteAppDb,
+} from "./sites.js";
+
 const enc = new TextEncoder();
 const memKv = new Map();
 
@@ -20,7 +27,7 @@ function corsHeaders(env, req) {
   const allowOrigin = allowed === "*" ? "*" : origin === allowed ? origin : allowed;
   return {
     "Access-Control-Allow-Origin": allowOrigin,
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Recode-Device",
     "Access-Control-Max-Age": "86400",
   };
@@ -347,6 +354,59 @@ async function handleClaimSession(req, env, kv, fetchImpl) {
   return jsonResp(env, req, 200, { ok: true, token: license, plan, email, exp });
 }
 
+async function resolveCallerIdentity(req, env, kv) {
+  const tok = bearerToken(req);
+  const lic = await verifyLicenseToken(tok, env?.LICENSE_SIGNING_SECRET, kv);
+  if (lic && lic.sub) {
+    return {
+      isPaid: true,
+      tier: lic.plan || "pro",
+      customerId: String(lic.sub),
+      ownerKey: `paid:${lic.sub}`,
+    };
+  }
+  const qKey = await clientQuotaKey(req);
+  return {
+    isPaid: false,
+    tier: "free",
+    customerId: "",
+    ownerKey: `free:${qKey}`,
+  };
+}
+
+async function handleBillingPortal(req, env, kv, fetchImpl) {
+  if (!env?.STRIPE_SECRET_KEY || !env?.LICENSE_SIGNING_SECRET) {
+    return jsonResp(env, req, 503, { error: "Stripe billing portal is not configured." });
+  }
+  const auth = await resolveCallerIdentity(req, env, kv);
+  if (!auth.isPaid || !auth.customerId.startsWith("cus_")) {
+    return jsonResp(env, req, 401, {
+      error: "Active paid Stripe subscription required to open the Customer Billing Portal.",
+    });
+  }
+  const body = await req.json().catch(() => ({}));
+  const returnUrl = String(body.return_url || "https://new1direction.github.io/Recodeing/app/");
+  const form = new URLSearchParams();
+  form.set("customer", auth.customerId);
+  form.set("return_url", returnUrl);
+
+  const stripeRes = await fetchImpl("https://api.stripe.com/v1/billing_portal/sessions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`,
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    body: form.toString(),
+  });
+  const data = await stripeRes.json().catch(() => ({}));
+  if (!stripeRes.ok || !data.url) {
+    return jsonResp(env, req, 502, {
+      error: data?.error?.message || "Could not create Stripe billing portal session.",
+    });
+  }
+  return jsonResp(env, req, 200, { ok: true, portal_url: data.url });
+}
+
 async function handleStripeWebhook(req, env, kv) {
   const raw = await req.text();
   const sig = req.headers.get("Stripe-Signature") || "";
@@ -393,8 +453,31 @@ export function createGatewayHandler(fetchImpl = globalThis.fetch) {
     if (req.method === "GET" && url.pathname === "/api/billing/claim") {
       return handleClaimSession(req, env, kv, fetchImpl);
     }
+    if (req.method === "POST" && url.pathname === "/api/billing/portal") {
+      return handleBillingPortal(req, env, kv, fetchImpl);
+    }
     if (req.method === "POST" && url.pathname === "/api/billing/webhook") {
       return handleStripeWebhook(req, env, kv);
+    }
+    if (req.method === "POST" && url.pathname === "/api/sites/publish") {
+      const auth = await resolveCallerIdentity(req, env, kv);
+      return handlePublishSite(req, env, kv, auth, jsonResp);
+    }
+    const exportMatch = /^\/api\/sites\/([A-Za-z0-9_-]+)\/export$/.exec(url.pathname);
+    if (req.method === "GET" && exportMatch) {
+      const auth = await resolveCallerIdentity(req, env, kv);
+      return handleExportSiteData(req, env, kv, exportMatch[1], auth, jsonResp);
+    }
+    const siteMatch = /^\/s\/([A-Za-z0-9_-]+)(\/.*)?$/.exec(url.pathname);
+    if (req.method === "GET" && siteMatch) {
+      if (!siteMatch[2]) {
+        return new Response(null, { status: 302, headers: { Location: `${url.pathname}/${url.search}` } });
+      }
+      return handleServePublishedSite(req, kv, siteMatch[1], siteMatch[2].slice(1));
+    }
+    const dbParts = url.pathname.split("/").filter(Boolean);
+    if (dbParts[0] === "app-db" && dbParts.length >= 3) {
+      return handleSiteAppDb(req, env, kv, dbParts[1], dbParts[2], dbParts[3] || "", jsonResp);
     }
     return jsonResp(env, req, 404, { error: "Not found" });
   };

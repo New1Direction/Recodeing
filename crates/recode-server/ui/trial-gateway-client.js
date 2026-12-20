@@ -90,6 +90,40 @@
     try { return localStorage.getItem(GW_LIC_KEY) || ""; } catch { return ""; }
   }
 
+  function getAuthHeaders() {
+    const headers = { "X-Recode-Device": deviceId() };
+    const lic = getSavedLicense();
+    if (lic) headers.Authorization = `Bearer ${lic}`;
+    return headers;
+  }
+
+  async function openBillingPortal(gwUrl, btn) {
+    const targetGw = normalizeGatewayUrl(gwUrl || getGatewayUrl());
+    if (!targetGw) return;
+    if (btn) btn.disabled = true;
+    try {
+      const res = await fetch(`${targetGw}/api/billing/portal`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(),
+        },
+        body: JSON.stringify({
+          return_url: globalThis.location?.href?.split("#")[0] || "",
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.portal_url) {
+        throw new Error(data.error || "Could not open Stripe Billing Portal");
+      }
+      globalThis.location.assign(data.portal_url);
+    } catch (e) {
+      globalThis.alert?.(e.message);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
   async function fetchGatewayStatus(gwUrl) {
     const headers = { "X-Recode-Device": deviceId() };
     const lic = getSavedLicense();
@@ -195,6 +229,9 @@
             icoBtn("check", "Use Hosted Pro", "button primary btn-xs", async () => {
               await activateGatewayInStudio(gwUrl, getSavedLicense());
             }),
+            icoBtn("list", "Billing & Invoices", "button secondary btn-xs", (b) => {
+              void openBillingPortal(gwUrl, b);
+            }, "Manage subscription, payment method, seats, and tax invoices in Stripe"),
           );
         } else {
           badge.className = st.free_remaining > 0 ? "rc-mcp-pill ok" : "rc-mcp-pill warn";
@@ -258,5 +295,7 @@
   globalThis.RecodeTrialGateway = {
     normalizeGatewayUrl,
     getGatewayUrl,
+    getAuthHeaders,
+    openBillingPortal,
   };
 })();

@@ -200,3 +200,179 @@ test("Trial Gateway enforces 3-free-build quota, daily circuit breaker, Stripe C
   );
   assert.equal(afterCancel.status, 402);
 });
+
+test("Trial Gateway hosts zero-CLI 1-click published business sites, shared multi-user RecodeDB, owner CSV export, and Stripe Customer Billing Portal", async () => {
+  const mod = await import(WORKER_URL);
+  const store = new Map();
+  const kv = {
+    async get(k) { return store.has(k) ? store.get(k) : null; },
+    async put(k, v) { store.set(k, String(v)); },
+    async delete(k) { store.delete(k); },
+  };
+
+  let lastPortalCustomer = "";
+  const mockFetch = async (url, init = {}) => {
+    if (String(url) === "https://api.stripe.com/v1/billing_portal/sessions") {
+      const params = new URLSearchParams(String(init.body || ""));
+      lastPortalCustomer = params.get("customer") || "";
+      return new Response(
+        JSON.stringify({ url: "https://billing.stripe.com/p/session/test_portal_1" }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  const handler = mod.createGatewayHandler(mockFetch);
+  const env = {
+    RECODE_TRIAL_KV: kv,
+    LICENSE_SIGNING_SECRET: "super-secret-signing-key-32-bytes-minimum!!",
+    STRIPE_SECRET_KEY: "sk_test_mock",
+  };
+  const ownerHeaders = {
+    "Content-Type": "application/json",
+    "X-Recode-Device": "device-owner-1",
+    "CF-Connecting-IP": "198.51.100.50",
+  };
+
+  // 1. Free user publishes 1 live business site (`apex-booking`) with zero CLIs.
+  const pub1 = await handler(
+    new Request("https://gw.recodeing.test/api/sites/publish", {
+      method: "POST",
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        slug: "apex-booking",
+        title: "Apex HVAC Booking",
+        files: {
+          "index.html": "<!doctype html><html><head></head><body><h1>Apex Booking</h1></body></html>",
+          "styles.css": "body { color: #fff; }",
+        },
+        seed: { collections: { bookings: [{ id: "b1", customer: "Maya", status: "Confirmed" }] } },
+      }),
+    }),
+    env,
+  );
+  assert.equal(pub1.status, 200);
+  const pub1Json = await pub1.json();
+  assert.equal(pub1Json.url, "https://gw.recodeing.test/s/apex-booking/");
+
+  // 2. Live site serves HTML with Cloud DB wiring + auto-generated recode-app-sdk.js.
+  const liveHtml = await (
+    await handler(new Request("https://gw.recodeing.test/s/apex-booking/"), env)
+  ).text();
+  assert.match(liveHtml, /__RECODE_CLOUD_DB__/);
+  assert.match(liveHtml, /Apex Booking/);
+  const sdkRes = await handler(
+    new Request("https://gw.recodeing.test/s/apex-booking/recode-app-sdk.js"),
+    env,
+  );
+  assert.equal(sdkRes.status, 200);
+
+  // 3. Free user hits 1-site cap on a 2nd distinct slug, and strangers cannot hijack `apex-booking`.
+  const secondFree = await handler(
+    new Request("https://gw.recodeing.test/api/sites/publish", {
+      method: "POST",
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        slug: "apex-second-site",
+        files: { "index.html": "<!doctype html><html></html>" },
+      }),
+    }),
+    env,
+  );
+  assert.equal(secondFree.status, 402);
+
+  const hijackAttempt = await handler(
+    new Request("https://gw.recodeing.test/api/sites/publish", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Recode-Device": "stranger-device",
+        "CF-Connecting-IP": "203.0.113.99",
+      },
+      body: JSON.stringify({
+        slug: "apex-booking",
+        files: { "index.html": "<!doctype html><html>hijack</html>" },
+      }),
+    }),
+    env,
+  );
+  assert.equal(hijackAttempt.status, 403);
+
+  // 4. Customer submits a real booking from their phone into `/app-db/apex-booking/bookings`.
+  const addBooking = await handler(
+    new Request("https://gw.recodeing.test/app-db/apex-booking/bookings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ customer: "Carlos Rivera", slot: "02:00 PM", status: "Requested" }),
+    }),
+    env,
+  );
+  assert.equal(addBooking.status, 200);
+
+  // Re-publishing UI changes preserves live customer bookings!
+  const repub = await handler(
+    new Request("https://gw.recodeing.test/api/sites/publish", {
+      method: "POST",
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        slug: "apex-booking",
+        title: "Apex HVAC Booking v2",
+        files: { "index.html": "<!doctype html><html><head></head><body><h1>Apex v2</h1></body></html>" },
+        seed: { collections: { bookings: [{ id: "b1", customer: "Maya", status: "Confirmed" }] } },
+      }),
+    }),
+    env,
+  );
+  assert.equal(repub.status, 200);
+
+  // 5. Owner exports all customer submissions; strangers get 403.
+  const strangerExport = await handler(
+    new Request("https://gw.recodeing.test/api/sites/apex-booking/export", {
+      headers: { "X-Recode-Device": "stranger-device", "CF-Connecting-IP": "203.0.113.99" },
+    }),
+    env,
+  );
+  assert.equal(strangerExport.status, 403);
+
+  const ownerExport = await (
+    await handler(
+      new Request("https://gw.recodeing.test/api/sites/apex-booking/export", {
+        headers: ownerHeaders,
+      }),
+      env,
+    )
+  ).json();
+  assert.equal(ownerExport.ok, true);
+  assert.equal(ownerExport.collections.bookings.length, 2);
+  assert.equal(ownerExport.collections.bookings[1].customer, "Carlos Rivera");
+
+  // 6. Stripe Customer Billing Portal requires active paid license (`cus_...`).
+  const freePortal = await handler(
+    new Request("https://gw.recodeing.test/api/billing/portal", {
+      method: "POST",
+      headers: ownerHeaders,
+      body: JSON.stringify({ return_url: "https://recodeing.com/app/" }),
+    }),
+    env,
+  );
+  assert.equal(freePortal.status, 401);
+
+  const proToken = await mod.signLicenseToken(
+    { sub: "cus_biz_777", plan: "pro", exp: Math.floor(Date.now() / 1000) + 3600 },
+    env.LICENSE_SIGNING_SECRET,
+  );
+  const paidPortal = await (
+    await handler(
+      new Request("https://gw.recodeing.test/api/billing/portal", {
+        method: "POST",
+        headers: { ...ownerHeaders, Authorization: `Bearer ${proToken}` },
+        body: JSON.stringify({ return_url: "https://recodeing.com/app/" }),
+      }),
+      env,
+    )
+  ).json();
+  assert.equal(paidPortal.ok, true);
+  assert.equal(lastPortalCustomer, "cus_biz_777");
+  assert.match(paidPortal.portal_url, /billing\.stripe\.com/);
+});
