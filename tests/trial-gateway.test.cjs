@@ -228,6 +228,8 @@ test("Trial Gateway hosts zero-CLI 1-click published business sites, shared mult
     RECODE_TRIAL_KV: kv,
     LICENSE_SIGNING_SECRET: "super-secret-signing-key-32-bytes-minimum!!",
     STRIPE_SECRET_KEY: "sk_test_mock",
+    // Site hosting is off by default; this test covers it switched on.
+    SITES_ENABLED: "1",
   };
   const ownerHeaders = {
     "Content-Type": "application/json",

@@ -465,13 +465,35 @@ async function handleStripeWebhook(req, env, kv) {
   return jsonResp(env, req, 200, { received: true });
 }
 
+// Site hosting (publish, export, /s/*, /app-db/*) is off unless the worker is
+// deployed with SITES_ENABLED = "1". /app-db/* has no caller check of its own,
+// so it must not be reachable by default.
+const SITE_HOSTING_ROOTS = ["/api/sites", "/s", "/app-db"];
+const SITES_ENABLED_VALUE = "1";
+const SITES_DISABLED_STATUS = 410;
+const SITES_DISABLED_BODY = Object.freeze({
+  error: "Publishing live sites is switched off on this gateway.",
+  code: "sites_disabled",
+});
+
+function isSiteHostingPath(pathname) {
+  return SITE_HOSTING_ROOTS.some((root) => pathname === root || pathname.startsWith(`${root}/`));
+}
+
+function isSiteHostingEnabled(env) {
+  return env.SITES_ENABLED === SITES_ENABLED_VALUE;
+}
+
 export function createGatewayHandler(fetchImpl = globalThis.fetch) {
   return async function fetch(req, env = {}) {
     if (req.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: corsHeaders(env, req) });
     }
-    const kv = kvAdapter(env);
     const url = new URL(req.url);
+    if (isSiteHostingPath(url.pathname) && !isSiteHostingEnabled(env)) {
+      return jsonResp(env, req, SITES_DISABLED_STATUS, SITES_DISABLED_BODY);
+    }
+    const kv = kvAdapter(env);
     if (req.method === "GET" && url.pathname === "/api/trial/status") {
       return handleStatus(req, env, kv);
     }
