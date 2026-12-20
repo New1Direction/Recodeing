@@ -4125,10 +4125,10 @@ ui["inspector-close-btn"]?.addEventListener("click", toggleInspector);
 ui["rail-cmdk-btn"]?.addEventListener("click", () => openCmdk());
 ui["split-trigger"]?.addEventListener("click", (event) => {
   event.stopPropagation();
-  closeOrchestratorMenu();
   const menu = ui["split-menu"];
   if (!menu) return;
   const open = menu.hidden;
+  if (open) closeTransientPopovers("split-menu");
   menu.hidden = !open;
   ui["split-trigger"].setAttribute("aria-expanded", open ? "true" : "false");
 });
@@ -4294,6 +4294,7 @@ ui["orchestrator-btn"]?.addEventListener("click", (event) => {
   const menu = ui["orchestrator-menu"];
   if (!menu) return;
   const open = menu.hidden;
+  if (open) closeTransientPopovers("orchestrator-menu");
   menu.hidden = !open;
   ui["orchestrator-btn"].setAttribute("aria-expanded", open ? "true" : "false");
 });
@@ -4309,6 +4310,7 @@ document.querySelectorAll(".orch-choice").forEach((btn) => {
 });
 
 document.addEventListener("click", (event) => {
+  if (event.composedPath().some((n) => n?.classList?.contains?.("dd-list"))) return;
   const menu = ui["orchestrator-menu"];
   const btn = ui["orchestrator-btn"];
   if (menu && !menu.hidden && !menu.contains(event.target) && !btn?.contains(event.target)) {
@@ -4384,7 +4386,7 @@ document.addEventListener("click", (event) => {
   ) {
     hideSlashPalette();
   }
-});
+}, true);
 
 document.addEventListener("keydown", (event) => {
   const hasMod = (event.metaKey || event.ctrlKey) && !event.altKey;
@@ -4434,19 +4436,7 @@ document.addEventListener("keydown", (event) => {
   }
   if (event.key === "Escape") {
     if (globalThis.RecodeAgentReady?.handleEscape?.(event)) return;
-    globalThis.RecodeClimb?.close?.();
-    closeShortcutsModal();
-    closeCmdk();
-    closeSplitMenu();
-    closeOrchestratorMenu();
-    closeThemePopover();
-    closeModelsModal();
-    closeWorkspacePopover();
-    closeChangesModal();
-    closeHandoffModal();
-    closePermPopover();
-    closeVaultPopover();
-    closeMemoryPopover();
+    closeTransientPopovers();
     hideSlashPalette();
   }
 });
@@ -4588,18 +4578,34 @@ function openPressings() {
 }
 
 function openClimb() {
-  closeModelsModal();
+  closeTransientPopovers("climb");
   loadClimb()
     .then(() => globalThis.RecodeClimb?.open())
     .catch((error) => showMagicToast("Climb did not open", error.message, "error"));
 }
 
+function closeTransientPopovers(except = "") {
+  globalThis.RecodeDropdown?.closeAll?.();
+  if (except !== "climb") globalThis.RecodeClimb?.close?.();
+  if (except !== "studio-hub") globalThis.RecodeStudioHub?.closePopover?.();
+  if (except !== "run-choices" && typeof closeRunChoiceMenus === "function") closeRunChoiceMenus();
+  if (except !== "orchestrator-menu") closeOrchestratorMenu();
+  if (except !== "split-menu") closeSplitMenu();
+  if (except !== "theme-popover") closeThemePopover();
+  if (except !== "models-modal") closeModelsModal();
+  if (except !== "workspace-popover") closeWorkspacePopover();
+  if (except !== "changes-modal") closeChangesModal();
+  if (except !== "perm-popover") closePermPopover();
+  if (except !== "vault-popover") closeVaultPopover();
+  if (except !== "memory-popover") closeMemoryPopover();
+  if (except !== "handoff-modal") closeHandoffModal();
+  if (except !== "shortcuts-modal") closeShortcutsModal();
+  if (except !== "cmdk-modal") closeCmdk();
+}
+globalThis.RecodeClosePopovers = closeTransientPopovers;
+
 function openModelsModal() {
-  globalThis.RecodeClimb?.close?.();
-  closeOrchestratorMenu();
-  closeThemePopover();
-  closeWorkspacePopover();
-  closeChangesModal();
+  closeTransientPopovers("models-modal");
   if (!ui["models-modal"]) return;
   ui["models-modal"].hidden = false;
   if (ui["models-trigger"]) {
@@ -5115,6 +5121,7 @@ function loadWallpaperStills() {
 }
 
 function openThemePopover() {
+  closeTransientPopovers("theme-popover");
   const pop = ui["theme-popover"];
   if (!pop) return;
   pop.hidden = false;
@@ -6229,10 +6236,7 @@ function closeWorkspacePopover() {
 }
 
 function openWorkspacePopover() {
-  closeOrchestratorMenu();
-  closeThemePopover();
-  closeModelsModal();
-  closeChangesModal();
+  closeTransientPopovers("workspace-popover");
   if (!ui["workspace-popover"]) return;
   if (ui["workspace-native-picker"]) {
     ui["workspace-native-picker"].hidden =
@@ -6250,10 +6254,7 @@ function closeChangesModal() {
 }
 
 function openChangesModal() {
-  closeOrchestratorMenu();
-  closeThemePopover();
-  closeModelsModal();
-  closeWorkspacePopover();
+  closeTransientPopovers("changes-modal");
   if (!ui["changes-modal"]) return;
   ui["changes-modal"].hidden = false;
   ui["changes-trigger"]?.setAttribute("aria-expanded", "true");
@@ -7099,12 +7100,7 @@ function closePermPopover() {
 }
 
 function openPermPopover() {
-  closeOrchestratorMenu();
-  closeThemePopover();
-  closeModelsModal();
-  closeWorkspacePopover();
-  closeChangesModal();
-  closeVaultPopover();
+  closeTransientPopovers("perm-popover");
   if (!ui["perm-popover"]) return;
   ui["perm-popover"].hidden = false;
   ui["perm-trigger"]?.setAttribute("aria-expanded", "true");
@@ -7122,13 +7118,7 @@ function closeMemoryPopover() {
 }
 
 function openMemoryPopover(initialQuery = "") {
-  closeOrchestratorMenu();
-  closeThemePopover();
-  closeModelsModal();
-  closeWorkspacePopover();
-  closeChangesModal();
-  closePermPopover();
-  closeVaultPopover();
+  closeTransientPopovers("memory-popover");
   if (!ui["memory-popover"]) return;
   ui["memory-popover"].hidden = false;
   setBanner(ui["memory-feedback"], "");
@@ -7225,12 +7215,7 @@ async function runMemorySearch() {
 }
 
 function openVaultPopover() {
-  closeOrchestratorMenu();
-  closeThemePopover();
-  closeModelsModal();
-  closeWorkspacePopover();
-  closeChangesModal();
-  closePermPopover();
+  closeTransientPopovers("vault-popover");
   if (!ui["vault-popover"]) return;
   ui["vault-popover"].hidden = false;
   ui["vault-trigger"]?.setAttribute("aria-expanded", "true");
@@ -9292,6 +9277,7 @@ function closeHandoffModal() {
 }
 
 function openHandoffPreview(goalText) {
+  closeTransientPopovers("handoff-modal");
   const goal = safe(goalText || "").trim();
   const brief = collectHandoffBrief(goal);
   if (!ui["handoff-modal"]) {
@@ -9725,9 +9711,7 @@ function renderCmdkList() {
 function openShortcutsModal() {
   const modal = ui["shortcuts-modal"];
   if (!modal) return;
-  closeCmdk();
-  closeSplitMenu();
-  closeOrchestratorMenu();
+  closeTransientPopovers("shortcuts-modal");
   modal.hidden = false;
   ui["shortcuts-trigger"]?.setAttribute("aria-expanded", "true");
   ui["shortcuts-close-btn"]?.focus();
@@ -9752,8 +9736,7 @@ ui["shortcuts-modal"]?.addEventListener("click", (event) => {
 function openCmdk() {
   const modal = ui["cmdk-modal"];
   if (!modal) return;
-  closeSplitMenu();
-  closeOrchestratorMenu();
+  closeTransientPopovers("cmdk-modal");
   cmdkActiveIndex = 0;
   if (ui["cmdk-input"]) ui["cmdk-input"].value = "";
   renderCmdkList();

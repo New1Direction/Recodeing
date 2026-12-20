@@ -295,6 +295,7 @@
 
   function closePopover() {
     if (menuPopoverEl) menuPopoverEl.hidden = true;
+    document.getElementById("rc-studio-trigger")?.setAttribute("aria-expanded", "false");
   }
 
   function buildMenuItem(iconName, title, subtitle, badgeText, onClick) {
@@ -472,6 +473,7 @@
     const trigger = make("button", "button quiet theme-trigger rc-studio-trigger");
     trigger.type = "button";
     trigger.id = "rc-studio-trigger";
+    trigger.setAttribute("aria-expanded", "false");
     trigger.title = "Open Studio Hub: Live Preview, Screen Annotate, 2x Bake-Off, Cloud Orbs, Multiplayer & Pins";
     activityDotEl = make("span", "rc-studio-dot");
     activityDotEl.hidden = true;
@@ -484,15 +486,20 @@
       ev.stopPropagation();
       consolidateSecondaryTriggers();
       const opening = menuPopoverEl.hidden;
-      if (opening) populateStudioPopover();
+      if (opening) {
+        globalThis.RecodeClosePopovers?.("studio-hub");
+        populateStudioPopover();
+      }
       menuPopoverEl.hidden = !opening;
+      trigger.setAttribute("aria-expanded", String(opening));
     });
 
     document.addEventListener("click", (ev) => {
-      if (menuWrapEl && !menuWrapEl.contains(ev.target)) {
+      if (ev.composedPath().some((n) => n?.classList?.contains?.("dd-list"))) return;
+      if (menuWrapEl && !ev.composedPath().includes(menuWrapEl)) {
         closePopover();
       }
-    });
+    }, true);
 
     menuWrapEl.append(trigger, menuPopoverEl);
     const anchor = document.getElementById("app-new-trigger")?.nextSibling || actions.firstChild;
@@ -720,11 +727,17 @@
       openInEditor,
       checkForUpdates,
       applyOneClickUpdate,
-      openMcpModal,
+      openMcpModal: async () => {
+        globalThis.RecodeClosePopovers?.("");
+        return openMcpModal();
+      },
+      closePopover,
       openPopover: () => {
+        globalThis.RecodeClosePopovers?.("studio-hub");
         mountStudioHub();
         populateStudioPopover();
         if (menuPopoverEl) menuPopoverEl.hidden = false;
+        document.getElementById("rc-studio-trigger")?.setAttribute("aria-expanded", "true");
       },
     };
   }

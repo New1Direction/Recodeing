@@ -169,3 +169,16 @@ test("keep rolling includes lock_tests and sandboxed when checked", async () => 
   assert.match(elements["keep-rolling-btn"].title, /tests locked/);
   assert.match(elements["keep-rolling-btn"].title, /sandboxed/);
 });
+
+test("opening effort or keep-rolling closes sibling topbar popovers", () => {
+  const { elements, context } = page();
+  const closed = [];
+  context.globalThis.RecodeClosePopovers = (except) => closed.push(except);
+  elements["effort-btn"].click();
+  assert.equal(elements["effort-menu"].hidden, false);
+  assert.deepEqual(closed, ["run-choices"]);
+  // Toggling closed does not redundantly broadcast another open-close sweep.
+  elements["effort-btn"].click();
+  assert.equal(elements["effort-menu"].hidden, true);
+  assert.equal(closed.length, 1);
+});

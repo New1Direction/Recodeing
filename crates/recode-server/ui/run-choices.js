@@ -76,10 +76,12 @@ function closeRunChoiceMenus(except) {
 function toggleRunChoiceMenu(menuId, buttonId) {
   const menu = document.getElementById(menuId);
   if (!menu) return false;
+  const opening = menu.hidden;
+  if (opening) globalThis.RecodeClosePopovers?.("run-choices");
   closeRunChoiceMenus(menuId);
-  menu.hidden = !menu.hidden;
-  document.getElementById(buttonId)?.setAttribute("aria-expanded", String(!menu.hidden));
-  return !menu.hidden;
+  menu.hidden = !opening;
+  document.getElementById(buttonId)?.setAttribute("aria-expanded", String(opening));
+  return opening;
 }
 
 /** Sends a keep-rolling change; `until` is `{ command, minutes }` or `null` to turn it off. */
@@ -179,9 +181,10 @@ function initRunChoices() {
   });
   document.addEventListener("click", (event) => {
     const path = event.composedPath();
-    for (const id of ["effort-menu", "keep-rolling-pop"]) {
+    for (const [id, btnId] of [["effort-menu", "effort-btn"], ["keep-rolling-pop", "keep-rolling-btn"]]) {
       const menu = document.getElementById(id);
-      if (menu && !menu.hidden && !path.includes(menu)) closeRunChoiceMenus();
+      const btn = document.getElementById(btnId);
+      if (menu && !menu.hidden && !path.includes(menu) && !(btn && path.includes(btn))) closeRunChoiceMenus();
     }
-  });
+  }, true);
 }

@@ -60,7 +60,7 @@
 2152 crates/recode-server/src/trace_vault_api.rs
 2646 crates/recode-server/src/worktree_api.rs
 857 crates/recode-server/ui/bots.js
-14274 crates/recode-server/ui/dashboard.js
+14257 crates/recode-server/ui/dashboard.js
 894 crates/recode-server/ui/models-panel.js
 1446 crates/recode-server/ui/src/browser_os.ts
 991 crates/recode-server/ui/src/webgpu.ts
