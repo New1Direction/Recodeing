@@ -1392,18 +1392,11 @@ fn terminal_shows_a_known_near_limit_context_warning() {
 
 #[test]
 fn an_explicit_larger_request_budget_allows_a_longer_agent_turn() {
-    // The default per-turn limit: MAX_REQUESTS_PER_TURN in recode-agent.
-    const DEFAULT_TURN_REQUESTS: usize = 100;
-    // The script makes one tool call per request up to the default limit, then answers,
-    // so the whole turn needs one request more than the default allows.
-    const REQUESTS_NEEDED: usize = DEFAULT_TURN_REQUESTS + 1;
-    const RAISED_LIMIT: usize = DEFAULT_TURN_REQUESTS + 5;
-
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
     fs::create_dir(&project).unwrap();
     let script = temp.path().join("script.json");
-    let mut steps = (0..DEFAULT_TURN_REQUESTS)
+    let mut steps = (0..100)
         .map(|_| serde_json::json!({"tool_calls":[{"name":"list_files","input":{}}]}))
         .collect::<Vec<_>>();
     steps.push(serde_json::json!({"text":"Finished the longer task."}));
@@ -1425,21 +1418,15 @@ fn an_explicit_larger_request_budget_allows_a_longer_agent_turn() {
         ],
     );
     assert!(!default.status.success());
-    assert!(
-        String::from_utf8_lossy(&default.stderr)
-            .contains(&format!("limit of {DEFAULT_TURN_REQUESTS} model requests")),
-        "{}",
-        String::from_utf8_lossy(&default.stderr)
-    );
+    assert!(String::from_utf8_lossy(&default.stderr).contains("limit of 100 model requests"));
 
-    let raised_limit = RAISED_LIMIT.to_string();
     let extended = run(
         temp.path(),
         &project,
         &[
             "--no-save",
             "--max-requests",
-            &raised_limit,
+            "105",
             "--mock",
             script.to_str().unwrap(),
             "-x",
@@ -1452,10 +1439,7 @@ fn an_explicit_larger_request_budget_allows_a_longer_agent_turn() {
         String::from_utf8_lossy(&extended.stderr)
     );
     assert!(String::from_utf8_lossy(&extended.stdout).contains("Finished the longer task."));
-    assert!(
-        String::from_utf8_lossy(&extended.stderr)
-            .contains(&format!("model requests admitted: {REQUESTS_NEEDED}"))
-    );
+    assert!(String::from_utf8_lossy(&extended.stderr).contains("model requests admitted: 101"));
 }
 
 #[test]
