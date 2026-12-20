@@ -262,6 +262,7 @@ test("Trial Gateway hosts zero-CLI 1-click published business sites, shared mult
   ).text();
   assert.match(liveHtml, /__RECODE_CLOUD_DB__/);
   assert.match(liveHtml, /Apex Booking/);
+  assert.match(liveHtml, /Built with Recodeing/);
   const sdkRes = await handler(
     new Request("https://gw.recodeing.test/s/apex-booking/recode-app-sdk.js"),
     env,
@@ -375,4 +376,24 @@ test("Trial Gateway hosts zero-CLI 1-click published business sites, shared mult
   assert.equal(paidPortal.ok, true);
   assert.equal(lastPortalCustomer, "cus_biz_777");
   assert.match(paidPortal.portal_url, /billing\.stripe\.com/);
+
+  // 7. Pro published sites are clean white-label (viral badge automatically removed).
+  const proSitePub = await handler(
+    new Request("https://gw.recodeing.test/api/sites/publish", {
+      method: "POST",
+      headers: { ...ownerHeaders, Authorization: `Bearer ${proToken}` },
+      body: JSON.stringify({
+        slug: "apex-pro-white-label",
+        title: "Apex Pro Portal",
+        files: { "index.html": "<!doctype html><html><head></head><body><h1>Apex Pro</h1></body></html>" },
+      }),
+    }),
+    env,
+  );
+  assert.equal(proSitePub.status, 200);
+  const proLiveHtml = await (
+    await handler(new Request("https://gw.recodeing.test/s/apex-pro-white-label/"), env)
+  ).text();
+  assert.match(proLiveHtml, /Apex Pro/);
+  assert.doesNotMatch(proLiveHtml, /Built with Recodeing/);
 });

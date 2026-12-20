@@ -7,6 +7,9 @@
   const GW_URL_KEY = "recode.trial_gateway_url";
   const GW_DEV_KEY = "recode.trial_device_id";
   const GW_LIC_KEY = "recode.trial_license_token";
+  // Set to your deployed Cloudflare Worker URL (e.g. "https://cloud.recodeing.com") so brand-new
+  // visitors get 3 free builds + 1-click site hosting automatically with zero setup prompt.
+  const DEFAULT_GATEWAY_URL = "";
 
   const sessionToken = () => {
     try { return sessionStorage.getItem("recode-session-token") || ""; } catch { return ""; }
@@ -80,7 +83,7 @@
       if (globalThis.__RECODE_TRIAL_GATEWAY__) {
         return normalizeGatewayUrl(globalThis.__RECODE_TRIAL_GATEWAY__);
       }
-      return normalizeGatewayUrl(localStorage.getItem(GW_URL_KEY));
+      return normalizeGatewayUrl(localStorage.getItem(GW_URL_KEY)) || normalizeGatewayUrl(DEFAULT_GATEWAY_URL);
     } catch {
       return "";
     }

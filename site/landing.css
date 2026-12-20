@@ -180,9 +180,81 @@ h1 {
   background: transparent;
 }
 
+.eyebrow {
+  margin: 0 0 0.7rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ok);
+}
+
 .biz-starters,
-.plans-wrap {
-  margin-top: 2.75rem;
+.how-steps,
+.plans-wrap,
+.dev-section {
+  margin-top: 2.85rem;
+}
+
+.step-num {
+  display: inline-block;
+  margin-bottom: 0.45rem;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--ok);
+  background: rgba(74, 222, 128, 0.12);
+}
+
+.plan-featured {
+  border-color: rgba(74, 222, 128, 0.42);
+}
+
+.dev-drawer {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.dev-summary {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1.1rem 1.35rem;
+  font-weight: 600;
+  font-size: 0.98rem;
+  cursor: pointer;
+}
+
+.dev-summary::-webkit-details-marker {
+  display: none;
+}
+
+.dev-summary-cta {
+  font-style: normal;
+  font-size: 0.86rem;
+  color: var(--link);
+}
+
+.dev-drawer[open] .dev-summary {
+  border-bottom: 1px solid var(--border);
+}
+
+.dev-drawer-body {
+  padding: 0.25rem 1.35rem 1.5rem;
+}
+
+.dev-drawer-body .install {
+  margin-top: 1.25rem;
+}
+
+.dev-pillars {
+  margin-top: 1.75rem;
 }
 
 .biz-grid {
