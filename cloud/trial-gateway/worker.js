@@ -473,7 +473,7 @@ export function createGatewayHandler(fetchImpl = globalThis.fetch) {
       if (!siteMatch[2]) {
         return new Response(null, { status: 302, headers: { Location: `${url.pathname}/${url.search}` } });
       }
-      return handleServePublishedSite(req, kv, siteMatch[1], siteMatch[2].slice(1));
+      return handleServePublishedSite(req, env, kv, siteMatch[1], siteMatch[2].slice(1));
     }
     const dbParts = url.pathname.split("/").filter(Boolean);
     if (dbParts[0] === "app-db" && dbParts.length >= 3) {

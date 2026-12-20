@@ -12,7 +12,7 @@ const { spawnSync } = require("node:child_process");
 const ROOT = path.join(__dirname, "..");
 const INSTALL_COMMAND =
   "curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh";
-const HEADLINE = "The frontier coding agent you actually own.";
+const HEADLINE = "Build and launch real apps you actually own.";
 
 let built;
 function site() {

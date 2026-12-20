@@ -2,6 +2,14 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [1.16.0] - 2026-12-20
+
+### Added
+- **Free-Tier "Built with Recodeing" Viral Badge & White-Label Pro Removal (`cloud/trial-gateway/sites.js`, `trial-gateway-client.js`).** Free published `/s/<slug>/` apps now render a subtle, print-hidden **Built with Recodeing · Make yours free →** corner badge linking new visitors back to Recodeing, while `$20/mo` Pro and `$39/seat` Team apps serve clean white-label pages automatically; also added a `DEFAULT_GATEWAY_URL` default slot in `trial-gateway-client.js`.
+
+### Changed
+- **Plain-English Consumer & Small-Business Landing Page with Expandable Developer Drawer (`site/index.html`, `site/landing.css`, `README.md`).** Rewrote the public landing page above the fold in clear, outcome-driven language for everyday builders and small businesses (**Open a working business app in one click**, **From idea to live customer link in three steps**, and transparent `$0 / $20 / $39` plans), while tucking CLI install tabs, Seatbelt/Landlock OS sandboxing, Cloud Orbs, and Rust architecture specs inside an accessible **For Developers & Security Teams** drawer.
+
 ## [1.15.0] - 2026-12-20
 
 ### Added

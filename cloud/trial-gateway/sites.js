@@ -107,6 +107,25 @@ function patchPublishedHtml(html, slug, origin) {
   return out;
 }
 
+function injectFreeViralBadge(html, env) {
+  const raw = String(html || "");
+  if (raw.includes('id="recode-viral-pill"')) return raw;
+  const href = String(
+    (env && env.LANDING_URL) || "https://new1direction.github.io/Recodeing/?ref=built_with_recodeing",
+  ).replace(/"/g, "&quot;");
+  const snippet =
+    `<style>@media print{#recode-viral-pill{display:none!important}}` +
+    `#recode-viral-pill{position:fixed;right:14px;bottom:14px;z-index:2147483000;` +
+    `display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:999px;` +
+    `background:rgba(13,17,24,.92);border:1px solid rgba(255,255,255,.16);color:#eceef2;` +
+    `font:600 11.5px/1.2 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;` +
+    `text-decoration:none;box-shadow:0 8px 24px rgba(0,0,0,.35)}` +
+    `#recode-viral-pill em{font-style:normal;color:#4ade80}</style>` +
+    `<a id="recode-viral-pill" href="${href}" target="_blank" rel="noopener">` +
+    `<span>Built with Recodeing</span><em>Make yours free →</em></a>`;
+  return raw.includes("</body>") ? raw.replace("</body>", `${snippet}</body>`) : `${raw}${snippet}`;
+}
+
 export async function handlePublishSite(req, env, kv, authInfo, jsonResp) {
   const raw = await req.text();
   if (raw.length > MAX_BUNDLE_BYTES) {
@@ -210,21 +229,29 @@ export async function handlePublishSite(req, env, kv, authInfo, jsonResp) {
   });
 }
 
-export async function handleServePublishedSite(req, kv, rawSlug, rawAssetPath) {
+export async function handleServePublishedSite(req, env, kv, rawSlug, rawAssetPath) {
   const slug = cleanSiteSlug(rawSlug);
   if (!slug) return new Response("Not found", { status: 404 });
-  const filesRaw = await kv.get(`site_files:${slug}`);
+  const [metaRaw, filesRaw] = await Promise.all([
+    kv.get(`site_meta:${slug}`),
+    kv.get(`site_files:${slug}`),
+  ]);
   if (!filesRaw) return new Response("Published site not found", { status: 404 });
+  const meta = metaRaw ? JSON.parse(metaRaw) : null;
   const files = JSON.parse(filesRaw);
   const rel = normalizeRelPath(rawAssetPath) || "index.html";
-  const content = files[rel];
+  let content = files[rel];
   if (typeof content !== "string") {
     return new Response("Asset not found", { status: 404 });
+  }
+  const ctype = contentTypeFor(rel);
+  if (ctype.startsWith("text/html") && (!meta || meta.tier === "free")) {
+    content = injectFreeViralBadge(content, env);
   }
   return new Response(content, {
     status: 200,
     headers: {
-      "Content-Type": contentTypeFor(rel),
+      "Content-Type": ctype,
       "X-Content-Type-Options": "nosniff",
       "Cache-Control": "no-cache",
     },
