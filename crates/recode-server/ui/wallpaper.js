@@ -271,11 +271,20 @@
       sampleColor() {
         const current = state.current;
         if (!current || current.kind === "html") return null;
+        if (state.selection.source.startsWith("builtin:")) {
+          if (cachedSample) return cachedSample;
+          const { bg, a, b } = state.colors;
+          const ch = (idx) =>
+            Math.round(clamp(bg[idx] * 0.64 + a[idx] * 0.26 + b[idx] * 0.1, 0, 1) * 255)
+              .toString(16)
+              .padStart(2, "0");
+          cachedSample = `#${ch(0)}${ch(1)}${ch(2)}`;
+          return cachedSample;
+        }
         const now = typeof performance !== "undefined" ? performance.now() : Date.now();
-        if (cachedSample && now - cachedSampleAt < 1400) return cachedSample;
+        const ttl = current.kind === "image" ? 60_000 : 4_000;
+        if (cachedSample && now - cachedSampleAt < ttl) return cachedSample;
         try {
-          // A WebGL frame with preserveDrawingBuffer:false can only be copied right after drawing.
-          current.player?.drawNow();
           if (!sampleProbe) {
             sampleProbe = document.createElement("canvas");
             sampleProbe.width = sampleProbe.height = SAMPLE_SIZE;

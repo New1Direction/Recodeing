@@ -64,3 +64,85 @@ test("the offline worker caches every script and stylesheet the page loads", () 
   const cached = new Set([...read("sw.js").matchAll(/"\.\/([\w./-]+)"/g)].map((m) => m[1]));
   assert.deepEqual(loaded.filter((file) => !cached.has(file)), []);
 });
+
+test("koi and fireflies run steady-state frames without per-frame clip masks, gradient allocations, or GPU readbacks", () => {
+  let clips = 0;
+  let gradients = 0;
+  let strokes = 0;
+  const makeCtx = (canvas) => ({
+    canvas,
+    fillStyle: "",
+    strokeStyle: "",
+    lineWidth: 1,
+    lineCap: "butt",
+    globalAlpha: 1,
+    globalCompositeOperation: "source-over",
+    beginPath() {},
+    closePath() {},
+    moveTo() {},
+    lineTo() {},
+    arc() {},
+    ellipse() {},
+    quadraticCurveTo() {},
+    fill() {},
+    stroke() { strokes += 1; },
+    clip() { clips += 1; },
+    save() {},
+    restore() {},
+    translate() {},
+    scale() {},
+    setTransform() {},
+    clearRect() {},
+    fillRect() {},
+    drawImage() {},
+    createPattern: () => ({}),
+    createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+    putImageData() {},
+    createLinearGradient: () => ({ addColorStop() {} }),
+    createRadialGradient: () => { gradients += 1; return { addColorStop() {} }; },
+  });
+  const makeCanvas = (w = 640, h = 400) => {
+    const c = { width: w, height: h, clientWidth: w, clientHeight: h, style: {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: w, height: h }) };
+    c.getContext = () => makeCtx(c);
+    return c;
+  };
+  const context = vm.createContext({
+    Path2D: class { moveTo() {} quadraticCurveTo() {} closePath() {} },
+    performance: { now: () => 16 },
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
+    document: { hidden: true, hasFocus: () => true, addEventListener() {}, removeEventListener() {}, createElement: () => makeCanvas(64, 64) },
+    window: {
+      devicePixelRatio: 2,
+      setTimeout: () => 1,
+      clearTimeout() {},
+      addEventListener() {},
+      removeEventListener() {},
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    },
+  });
+  vm.runInContext(read("wallpaper-scenes.js"), context);
+  const colors = () => ({ bg: [0.04, 0.06, 0.08], a: [0.25, 0.85, 0.65], b: [0.55, 0.45, 0.95] });
+
+  const koiCanvas = makeCanvas(800, 500);
+  const koiPlayer = context.RecodeScenes.play(koiCanvas, "koi", { colors, reactive: true });
+  assert.ok(koiCanvas.width <= 460, `Canvas2D DPR cap keeps koi buffer compact, got ${koiCanvas.width}`);
+  clips = 0; gradients = 0;
+  koiPlayer.drawNow(1 / 30);
+  assert.equal(clips, 0, "koi steady-state frame must not call ctx.clip()");
+  assert.equal(gradients, 0, "koi steady-state frame must reuse pre-baked lily pad sprites");
+  koiPlayer.dispose();
+
+  const flyCanvas = makeCanvas(800, 500);
+  const flyPlayer = context.RecodeScenes.play(flyCanvas, "fireflies", { colors, reactive: true });
+  gradients = 0; strokes = 0;
+  flyPlayer.drawNow(1 / 30);
+  assert.equal(gradients, 0, "fireflies steady-state frame must reuse pre-baked glow sprite");
+  assert.ok(strokes <= 64, `fireflies batches trail segments cleanly, got ${strokes} strokes`);
+  flyPlayer.dispose();
+
+  const wpSource = read("wallpaper.js");
+  assert.equal(wpSource.includes("current.player?.drawNow()"), false, "sampleColor must not force synchronous drawNow readback");
+  const matRender = read("material-render.js");
+  assert.ok(matRender.includes("shell-merge-fill-rail") && matRender.includes("shell-merge-fill-bar"), "shell-merge splits backdrop into tight rects");
+});

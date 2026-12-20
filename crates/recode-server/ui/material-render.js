@@ -131,14 +131,18 @@
   // ---- mapping a material to properties -------------------------------------------------------
 
   function backdropFilter(material, surface, effects) {
+    const liveWp = typeof document !== "undefined" && document.documentElement?.dataset?.wallpaperActive === "true";
     const parts = [];
-    if (effects && supports.refraction && material.refraction > 0) {
+    if (!liveWp && effects && supports.refraction && material.refraction > 0) {
       parts.push(`url(#${refractionFilter(surface, material.refraction / 100)})`);
     }
-    if (material.blur > 0) parts.push(`blur(${material.blur}px)`);
-    if (material.saturation !== 100) parts.push(`saturate(${material.saturation}%)`);
-    if (material.brightness !== 100) parts.push(`brightness(${material.brightness}%)`);
-    if (material.contrast !== 100) parts.push(`contrast(${material.contrast}%)`);
+    const blurPx = liveWp && material.blur > 0 ? Math.min(material.blur, 10) : material.blur;
+    if (blurPx > 0) parts.push(`blur(${blurPx}px)`);
+    if (!liveWp) {
+      if (material.saturation !== 100) parts.push(`saturate(${material.saturation}%)`);
+      if (material.brightness !== 100) parts.push(`brightness(${material.brightness}%)`);
+      if (material.contrast !== 100) parts.push(`contrast(${material.contrast}%)`);
+    }
     return parts.length ? parts.join(" ") : "none";
   }
 
@@ -413,6 +417,7 @@
   document.addEventListener("visibilitychange", () => syncAmbient(current));
   window.addEventListener("focus", () => syncAmbient(current));
   window.addEventListener("blur", () => syncAmbient(current));
+  window.addEventListener("recode:wallpaper-change", () => applyHosts(current));
   window.matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", () => render(current));
 
   globalThis.RecodeMaterial = { render, refresh, paint, flat, supports, needsProtection, resolve, sampleScene, HOSTS };
@@ -446,7 +451,8 @@
   ];
 
   let shell = null;
-  let fill = null;
+  let fillRail = null;
+  let fillBar = null;
   let front = null;
   let rimPath = null;
   let scheduled = false;
@@ -456,8 +462,10 @@
     shell = document.createElement("div");
     shell.className = "shell-merge";
     shell.setAttribute("aria-hidden", "true");
-    fill = document.createElement("div");
-    fill.className = "shell-merge-fill";
+    fillRail = document.createElement("div");
+    fillRail.className = "shell-merge-fill shell-merge-fill-rail";
+    fillBar = document.createElement("div");
+    fillBar.className = "shell-merge-fill shell-merge-fill-bar";
     const rim = document.createElementNS(SVG_NS, "svg");
     rim.setAttribute("class", "shell-merge-rim");
     rimPath = document.createElementNS(SVG_NS, "path");
@@ -465,7 +473,7 @@
     // The same highlight layer the panes use, once across the joined shape, so it has no seam.
     front = document.createElement("div");
     front.className = "mat-front shell-merge-front";
-    shell.append(fill, front, rim);
+    shell.append(fillRail, fillBar, front, rim);
     host.prepend(shell);
   };
 
@@ -546,9 +554,26 @@
     for (let i = 0; i < COPIED.length; i += 1) shell.style.setProperty(COPIED[i], vals[i]);
     const radius = Number.parseFloat(readProp("--m-radius")) || 0;
     const path = outline(rBox, bBox, radius);
-    const clip = `path("${path}")`;
-    fill.style.clipPath = clip;
-    front.style.clipPath = clip;
+    const rW = Math.max(0, rBox.right - rBox.left);
+    const rH = Math.max(0, rBox.bottom - rBox.top);
+    const barLeft = Math.max(bBox.left, rBox.right);
+    const bW = Math.max(0, bBox.right - barLeft);
+    const bH = Math.max(0, bBox.bottom - bBox.top);
+    Object.assign(fillRail.style, {
+      left: `${rBox.left}px`,
+      top: `${rBox.top}px`,
+      width: `${rW}px`,
+      height: `${rH}px`,
+      borderRadius: `${radius}px 0 ${radius}px ${radius}px`,
+    });
+    Object.assign(fillBar.style, {
+      left: `${barLeft}px`,
+      top: `${bBox.top}px`,
+      width: `${bW}px`,
+      height: `${bH}px`,
+      borderRadius: `0 ${radius}px ${radius}px 0`,
+    });
+    front.style.clipPath = `path("${path}")`;
     rimPath.setAttribute("d", path);
   };
 

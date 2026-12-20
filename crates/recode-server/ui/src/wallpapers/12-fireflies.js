@@ -136,29 +136,26 @@
     name: "Fireflies",
     note: "A paddy field falling into step",
     family: "living",
-    scale: 0.8,
-    warmup: 60,
+    scale: 0.55,
+    warmup: 24,
     create: kit.canvas2d((ctx) => {
-      const scenery = document.createElement("canvas");
-      const trails = document.createElement("canvas");
-      let sceneryKey = "";
-      let random = makeRandom(0.5);
-      let flies = [];
-      let reeds = [];
+      const scenery = document.createElement("canvas"), trails = document.createElement("canvas"), glowSprite = document.createElement("canvas");
+      let sceneryKey = "", random = makeRandom(0.5), flies = [], reeds = [];
 
       function prepare(frame) {
         const { width, height } = ctx.canvas;
-        if (!flies.length) {
-          random = makeRandom(frame.seed);
-          flies = makeFlies(random);
-          reeds = makeReeds(random);
-        }
-        const key = `${width}x${height}:${frame.colors.bg.join()}:${frame.colors.b.join()}`;
+        if (!flies.length) { random = makeRandom(frame.seed); flies = makeFlies(random); reeds = makeReeds(random); }
+        const key = `${width}x${height}:${frame.colors.bg.join()}:${frame.colors.b.join()}:${frame.colors.a.join()}`;
         if (key === sceneryKey) return;
         sceneryKey = key;
-        scenery.width = trails.width = width;
-        scenery.height = trails.height = height;
-        // The same seed every time, so resizing never reshuffles the landscape.
+        scenery.width = trails.width = width; scenery.height = trails.height = height;
+        glowSprite.width = glowSprite.height = 64;
+        const gc = glowSprite.getContext("2d"), warm = mix([0.82, 1.0, 0.36], frame.colors.a, 0.3);
+        const grad = gc.createRadialGradient(32, 32, 0, 32, 32, 32);
+        grad.addColorStop(0, css(mix(warm, [1, 1, 0.9], 0.5), 0.55));
+        grad.addColorStop(0.3, css(warm, 0.2));
+        grad.addColorStop(1, css(warm, 0));
+        gc.fillStyle = grad; gc.fillRect(0, 0, 64, 64);
         paintScenery(scenery, width, height, frame.colors, makeRandom(frame.seed + 0.37));
       }
 
@@ -214,50 +211,42 @@
       }
 
       function exposeTrails(width, height, colors, pulse) {
-        // Each firefly's recent path is redrawn every frame from its own short history, oldest
-        // and dimmest first. (A fading buffer would be cheaper, but 8-bit alpha never fades all
-        // the way out, and the residue builds into a grey tangle within a minute.)
         const layer = trails.getContext("2d");
         layer.globalCompositeOperation = "source-over";
         layer.clearRect(0, 0, width, height);
         layer.globalCompositeOperation = "lighter";
         layer.lineCap = "round";
-        const warm = mix([0.82, 1.0, 0.36], colors.a, 0.3);
+        const warm = mix([0.82, 1.0, 0.36], colors.a, 0.3), alphas = [0.045, 0.14, 0.38, 0.82], buckets = [[], [], [], []];
         for (const fly of flies) {
           const path = fly.path;
-          layer.lineWidth = Math.max(1.2, height * 0.0048 * fly.depth);
           for (let index = 1; index < path.length; index++) {
-            const from = path[index - 1];
-            const to = path[index];
-            if (Math.abs(to.x - from.x) > 0.5) continue; // wrapped round the edge
-            const age = index / path.length; // 0 oldest, 1 newest
-            const light = (RESTING_GLOW + to.glow * to.glow + 0.25 * pulse) * age * age;
+            const from = path[index - 1], to = path[index];
+            if (Math.abs(to.x - from.x) > 0.5) continue;
+            const age = index / path.length, light = (RESTING_GLOW + to.glow * to.glow + 0.25 * pulse) * age * age;
             if (light < 0.012) continue;
-            layer.strokeStyle = css(warm, Math.min(1, 0.9 * light));
-            layer.beginPath();
-            layer.moveTo(from.x * width, from.y * height);
-            layer.lineTo(to.x * width, to.y * height);
-            layer.stroke();
+            buckets[light < 0.08 ? 0 : light < 0.24 ? 1 : light < 0.55 ? 2 : 3].push(from.x * width, from.y * height, to.x * width, to.y * height);
           }
+        }
+        layer.lineWidth = Math.max(1.2, height * 0.0036);
+        for (let b = 0; b < 4; b++) {
+          const segs = buckets[b];
+          if (!segs.length) continue;
+          layer.strokeStyle = css(warm, alphas[b]); layer.beginPath();
+          for (let k = 0; k < segs.length; k += 4) { layer.moveTo(segs[k], segs[k + 1]); layer.lineTo(segs[k + 2], segs[k + 3]); }
+          layer.stroke();
         }
       }
 
-      function drawGlows(width, height, colors, pulse) {
-        const warm = mix([0.82, 1.0, 0.36], colors.a, 0.3);
+      function drawGlows(width, height, _colors, pulse) {
         ctx.globalCompositeOperation = "lighter";
         for (const fly of flies) {
           const light = fly.glow * fly.glow + 0.2 * pulse;
           if (light < 0.03) continue;
-          const x = fly.x * width;
-          const y = fly.y * height;
-          const radius = (0.02 + 0.045 * light) * height * fly.depth;
-          const glow = ctx.createRadialGradient(x, y, 0, x, y, radius);
-          glow.addColorStop(0, css(mix(warm, [1, 1, 0.9], 0.5), 0.55 * light));
-          glow.addColorStop(0.3, css(warm, 0.2 * light));
-          glow.addColorStop(1, css(warm, 0));
-          ctx.fillStyle = glow;
-          ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+          const x = fly.x * width, y = fly.y * height, radius = (0.02 + 0.045 * light) * height * fly.depth;
+          ctx.globalAlpha = Math.min(1, light);
+          ctx.drawImage(glowSprite, x - radius, y - radius, radius * 2, radius * 2);
         }
+        ctx.globalAlpha = 1;
         ctx.globalCompositeOperation = "source-over";
       }
 
@@ -275,16 +264,20 @@
 
       function drawReeds(width, height, colors, time, breeze) {
         ctx.lineCap = "round";
-        for (const reed of reeds) {
-          const tone = mix(mix(colors.bg, [0, 0, 0], 0.45), colors.a, 0.07 + 0.1 * reed.near);
-          const baseX = reed.x * width;
-          const sway = (Math.sin(time * 0.45 + reed.x * 21) * 0.006 + breeze * 0.02) * width * (0.4 + reed.near);
-          const top = height - reed.height * height;
-          ctx.strokeStyle = css(tone, 1);
-          ctx.lineWidth = Math.max(1, reed.width * height * 0.0022);
+        const groups = [[], [], []];
+        for (const reed of reeds) groups[reed.near < 0.34 ? 0 : reed.near < 0.67 ? 1 : 2].push(reed);
+        for (let g = 0; g < 3; g++) {
+          if (!groups[g].length) continue;
+          const midNear = g * 0.4 + 0.15;
+          ctx.strokeStyle = css(mix(mix(colors.bg, [0, 0, 0], 0.45), colors.a, 0.07 + 0.1 * midNear), 1);
+          ctx.lineWidth = Math.max(1, (1.1 + g * 0.4) * height * 0.0022);
           ctx.beginPath();
-          ctx.moveTo(baseX, height + 2);
-          ctx.quadraticCurveTo(baseX + reed.lean * 14, height - reed.height * height * 0.55, baseX + reed.lean * 46 + sway, top);
+          for (const reed of groups[g]) {
+            const baseX = reed.x * width, top = height - reed.height * height;
+            const sway = (Math.sin(time * 0.45 + reed.x * 21) * 0.006 + breeze * 0.02) * width * (0.4 + reed.near);
+            ctx.moveTo(baseX, height + 2);
+            ctx.quadraticCurveTo(baseX + reed.lean * 14, height - reed.height * height * 0.55, baseX + reed.lean * 46 + sway, top);
+          }
           ctx.stroke();
         }
       }

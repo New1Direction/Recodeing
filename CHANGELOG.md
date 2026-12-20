@@ -2,6 +2,11 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [1.23.1] - 2026-12-20
+
+### Fixed
+- **Eliminated Live Wallpaper & Glass Backdrop Lag on `Koi Pond`, `Fireflies`, `Lenia`, `Chladni` & `Physarum` (`src/wallpapers/_runtime.js`, `src/wallpapers/50-koi.js`, `src/wallpapers/12-fireflies.js`, `src/wallpapers/52-lenia.js`, `src/wallpapers/53-chladni.js`, `src/wallpapers/51-physarum.js`, `wallpaper-scenes.js`, `material-render.js`, `material.css`, `wallpaper.js`).** Fixed 5 interlocking macOS `WKWebView` frame-rate bottlenecks: split `.shell-merge-fill` from a full-window `inset: 0` vector-clipped backdrop blur into two tight axis-aligned rects and capped real-time `backdrop-filter` blur over animated wallpapers to single-pass `10px`; replaced every-3s synchronous `drawNow() + getImageData()` GPU readbacks with `0ms` analytical palette sampling on built-in scenes; switched `_runtime.js` to jitter-free VSync `requestAnimationFrame` pacing when focused, capped Canvas 2D DPR at `1.0`, and fixed adaptive quality scaling to measure actual CPU/GPU `drawMs`; pre-baked Koi Pond lily-pad/lotus sprites, removed per-fish `ctx.clip` + 23-curve stroke triangulation, and switched caustics to quarter-res; batched Fireflies trails and reeds from ~950 `stroke()` calls/frame down to `<= 7` with a pre-baked glow sprite; and tuned Lenia, Chladni, and Physarum shader/particle counts for `2x–4.5x` lower GPU load.
+
 ## [1.23.0] - 2026-12-20
 
 ### Changed
