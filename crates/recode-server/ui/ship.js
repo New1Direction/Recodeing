@@ -135,22 +135,15 @@
           if (!active) throw new Error("Open a Business Starter or create an app first.");
           bundle = { files: active.files, seed: active.seed };
         }
-        const headers = {
-          "Content-Type": "application/json",
-          ...(globalThis.RecodeTrialGateway?.getAuthHeaders?.() || {}),
-        };
-        const res = await fetch(`${gwUrl}/api/sites/publish`, {
+        const data = await globalThis.RecodeTrialGateway.gatewayFetch(gwUrl, "/api/sites/publish", {
           method: "POST",
-          headers,
-          body: JSON.stringify({
+          payload: {
             slug: slugIn.value.trim(),
             title: titleIn.value.trim(),
             files: bundle.files,
             seed: bundle.seed,
-          }),
+          },
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || `Gateway HTTP ${res.status}`);
 
         try {
           localStorage.setItem(

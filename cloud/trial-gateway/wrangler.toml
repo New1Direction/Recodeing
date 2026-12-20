@@ -11,6 +11,6 @@ PRO_MODEL = "anthropic/claude-sonnet-4.5"
 ALLOWED_ORIGIN = "*"
 
 # Run `npx wrangler kv namespace create RECODE_TRIAL_KV` and paste the id below:
-# [[kv_namespaces]]
-# binding = "RECODE_TRIAL_KV"
-# id = "YOUR_KV_NAMESPACE_ID"
+[[kv_namespaces]]
+binding = "RECODE_TRIAL_KV"
+id = "be9825cdc44244cc82e70a3c84775397"

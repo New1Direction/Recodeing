@@ -9,7 +9,7 @@
   const GW_LIC_KEY = "recode.trial_license_token";
   // Set to your deployed Cloudflare Worker URL (e.g. "https://cloud.recodeing.com") so brand-new
   // visitors get 3 free builds + 1-click site hosting automatically with zero setup prompt.
-  const DEFAULT_GATEWAY_URL = "";
+  const DEFAULT_GATEWAY_URL = "https://recodeing-trial-gateway.rebaserh-web.workers.dev";
 
   const sessionToken = () => {
     try { return sessionStorage.getItem("recode-session-token") || ""; } catch { return ""; }
@@ -100,23 +100,42 @@
     return headers;
   }
 
+  async function gatewayFetch(gwUrl, path, opts = {}) {
+    const cleanGw = normalizeGatewayUrl(gwUrl || getGatewayUrl());
+    if (!cleanGw) throw new Error("Missing Cloud Gateway URL");
+    const method = (opts.method || "GET").toUpperCase();
+    if (globalThis.RecodeBrowserOS?.isStandalone?.()) {
+      const headers = { ...getAuthHeaders() };
+      if (opts.payload !== undefined) headers["Content-Type"] = "application/json";
+      const res = await fetch(`${cleanGw}${path}`, {
+        method,
+        headers,
+        body: opts.payload !== undefined ? JSON.stringify(opts.payload) : undefined,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error?.message || data?.error || `Gateway HTTP ${res.status}`);
+      return data;
+    }
+    return localApi("POST", "/api/cloud-gateway/request", {
+      gateway_url: cleanGw,
+      path,
+      method,
+      device_id: deviceId(),
+      license_token: getSavedLicense(),
+      payload: opts.payload,
+    });
+  }
+
   async function openBillingPortal(gwUrl, btn) {
     const targetGw = normalizeGatewayUrl(gwUrl || getGatewayUrl());
     if (!targetGw) return;
     if (btn) btn.disabled = true;
     try {
-      const res = await fetch(`${targetGw}/api/billing/portal`, {
+      const data = await gatewayFetch(targetGw, "/api/billing/portal", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...getAuthHeaders(),
-        },
-        body: JSON.stringify({
-          return_url: globalThis.location?.href?.split("#")[0] || "",
-        }),
+        payload: { return_url: globalThis.location?.href?.split("#")[0] || "" },
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.portal_url) {
+      if (!data.portal_url) {
         throw new Error(data.error || "Could not open Stripe Billing Portal");
       }
       globalThis.location.assign(data.portal_url);
@@ -128,13 +147,7 @@
   }
 
   async function fetchGatewayStatus(gwUrl) {
-    const headers = { "X-Recode-Device": deviceId() };
-    const lic = getSavedLicense();
-    if (lic) headers.Authorization = `Bearer ${lic}`;
-    const res = await fetch(`${gwUrl}/api/trial/status`, { headers });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `Gateway HTTP ${res.status}`);
-    return data;
+    return gatewayFetch(gwUrl, "/api/trial/status");
   }
 
   async function activateGatewayInStudio(gwUrl, licenseTok = "") {
@@ -162,9 +175,11 @@
       const url = new URL(globalThis.location.href);
       const sessionId = url.searchParams.get("rc_session_id");
       if (!sessionId) return;
-      const res = await fetch(`${gwUrl}/api/billing/claim?session_id=${encodeURIComponent(sessionId)}`);
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.token) {
+      const data = await gatewayFetch(
+        gwUrl,
+        `/api/billing/claim?session_id=${encodeURIComponent(sessionId)}`,
+      ).catch(() => null);
+      if (data && data.token) {
         localStorage.setItem(GW_LIC_KEY, data.token);
         await activateGatewayInStudio(gwUrl, data.token);
       }
@@ -176,16 +191,14 @@
   async function startStripeUpgrade(gwUrl, plan = "pro", btn) {
     if (btn) btn.disabled = true;
     try {
-      const res = await fetch(`${gwUrl}/api/billing/checkout`, {
+      const data = await gatewayFetch(gwUrl, "/api/billing/checkout", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+        payload: {
           plan,
           return_url: globalThis.location?.href?.split("#")[0] || "",
-        }),
+        },
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.checkout_url) throw new Error(data.error || "Could not start checkout");
+      if (!data.checkout_url) throw new Error(data.error || "Could not start checkout");
       globalThis.location.assign(data.checkout_url);
     } catch (e) {
       globalThis.alert?.(e.message);
@@ -299,6 +312,7 @@
     normalizeGatewayUrl,
     getGatewayUrl,
     getAuthHeaders,
+    gatewayFetch,
     openBillingPortal,
   };
 })();

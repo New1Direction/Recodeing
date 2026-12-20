@@ -2,6 +2,11 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [1.16.1] - 2026-12-20
+
+### Added
+- **Live Default Cloudflare Gateway Wiring, Turnkey Deployer & CSP-Safe Same-Origin Proxy (`trial_gateway_proxy.rs`, `scripts/deploy-cloud-gateway.sh`, `trial-gateway-client.js`, `wrangler.toml`).** Wired the live Cloudflare gateway (`https://recodeing-trial-gateway.rebaserh-web.workers.dev`) as the out-of-the-box default across Browser Studio and `Recodeing.app`, added `POST /api/cloud-gateway/request` (SSRF-guarded same-origin proxy so `Recodeing.app` preserves its strict `connect-src 'self'` CSP), and added `./scripts/deploy-cloud-gateway.sh` for 1-command Cloudflare KV + Worker provisioning.
+
 ## [1.16.0] - 2026-12-20
 
 ### Added
