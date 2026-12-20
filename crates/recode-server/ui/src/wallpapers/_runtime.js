@@ -9,7 +9,7 @@
   const MAX_PIXEL_RATIO = 1.25, MAX_C2D_PIXEL_RATIO = 1.0, DEFAULT_SCALE = 0.6, MIN_QUALITY = 0.38;
   const QUALITY_DOWN = 0.82, QUALITY_UP = 1.06, SLOW_FRAME_FACTOR = 1.45, FAST_FRAME_FACTOR = 1.12;
   const MAX_DRAW_MS = 6.5, FAST_DRAW_MS = 3.0;
-  const QUALITY_REVIEW_MS = 900, DEFAULT_FPS = 30, IDLE_UNFOCUSED_FPS = 8;
+  const QUALITY_REVIEW_MS = 900, DEFAULT_FPS = 60, IDLE_UNFOCUSED_FPS = 8;
   const PULSE_DECAY_PER_SECOND = 1.6, POINTER_EASE = 6;
   const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
   const sameVec3 = (a, b) => Boolean(a && b && a[0] === b[0] && a[1] === b[1] && a[2] === b[2]);
@@ -266,8 +266,6 @@
     return fn;
   }
 
-  const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
   function play(canvas, id, env) {
     const scene = registry.get(id);
     if (!scene) return null;
@@ -327,8 +325,8 @@
 
     function targetInterval() {
       if (env.fps) return frameInterval;
-      const focused = typeof document.hasFocus === "function" ? document.hasFocus() : true;
-      if (!focused && state.activityTarget <= 0.2 && state.pulse <= 0.02 && state.pointer.active <= 0.05) {
+      const windowIdle = typeof document !== "undefined" && document.documentElement?.dataset?.windowIdle === "true";
+      if (windowIdle && state.activityTarget <= 0.2 && state.pulse <= 0.02 && state.pointer.active <= 0.05) {
         return Math.max(frameInterval, idleInterval);
       }
       return frameInterval;
@@ -393,7 +391,7 @@
     }
 
     function canAnimate() {
-      return !state.disposed && !document.hidden && !reducedMotion();
+      return !state.disposed && !document.hidden && !env.paused;
     }
 
     function tick(now) {
@@ -459,12 +457,10 @@
       state.pointer.active = 1;
     }
 
-    const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     window.addEventListener("pointermove", onPointer, { passive: true });
     window.addEventListener("resize", markSizeDirty, { passive: true });
     window.addEventListener("focus", wake, { passive: true });
     document.addEventListener("visibilitychange", sync);
-    motionQuery.addEventListener("change", sync);
     sync();
 
     return {
@@ -487,7 +483,6 @@
         window.removeEventListener("resize", markSizeDirty);
         window.removeEventListener("focus", wake);
         document.removeEventListener("visibilitychange", sync);
-        motionQuery.removeEventListener("change", sync);
         surface.dispose(true);
       },
     };

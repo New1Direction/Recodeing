@@ -97,7 +97,7 @@
   }
 
   function burst(fromHeight) {
-    if (reducedMotion.matches || !fromHeight) return;
+    if (!fromHeight) return;
     const count = Math.round((size.width / 12) * Math.min(1, fromHeight / 8));
     const born = performance.now();
     for (let index = 0; index < count; index++) {
@@ -158,40 +158,38 @@
     lastTime = now;
     const target = pileHeight(percent);
     if (target === null) shownPile = null;
-    else if (shownPile === null || reducedMotion.matches) shownPile = target;
+    else if (shownPile === null) shownPile = target;
     else if (shownPile < target) shownPile = Math.min(target, shownPile + RISE_PX_PER_SECOND * seconds);
     else shownPile = Math.max(target, shownPile - FALL_PX_PER_SECOND * seconds);
 
     ctx.clearRect(0, 0, size.width, size.height);
-    if (!reducedMotion.matches) {
-      ctx.fillStyle = "rgba(240, 245, 252, 0.82)";
-      ctx.beginPath();
-      const pileNow = shownPile || 0;
-      for (const flake of flakes) {
-        flake.y += flake.vy * seconds;
-        flake.sway += seconds * 1.3;
-        const x = flake.x + Math.sin(flake.sway) * 6;
-        if (flake.y >= size.height - surfaceAt(x, pileNow)) Object.assign(flake, newFlake(false));
-        ctx.moveTo(x + flake.r, flake.y);
-        ctx.arc(x, flake.y, flake.r, 0, TWO_PI);
-      }
-      ctx.fill();
+    ctx.fillStyle = "rgba(240, 245, 252, 0.82)";
+    ctx.beginPath();
+    const pileNow = shownPile || 0;
+    for (const flake of flakes) {
+      flake.y += flake.vy * seconds;
+      flake.sway += seconds * 1.3;
+      const x = flake.x + Math.sin(flake.sway) * 6;
+      if (flake.y >= size.height - surfaceAt(x, pileNow)) Object.assign(flake, newFlake(false));
+      ctx.moveTo(x + flake.r, flake.y);
+      ctx.arc(x, flake.y, flake.r, 0, TWO_PI);
+    }
+    ctx.fill();
 
-      if (bursts.length) {
-        bursts = bursts.filter((bit) => now - bit.born < BURST_MS);
-        for (const bit of bursts) {
-          bit.vy += 260 * seconds;
-          bit.x += bit.vx * seconds;
-          bit.y += bit.vy * seconds;
-          ctx.fillStyle = `rgba(240, 245, 252, ${0.9 * (1 - (now - bit.born) / BURST_MS)})`;
-          ctx.beginPath();
-          ctx.arc(bit.x, bit.y, bit.r, 0, TWO_PI);
-          ctx.fill();
-        }
+    if (bursts.length) {
+      bursts = bursts.filter((bit) => now - bit.born < BURST_MS);
+      for (const bit of bursts) {
+        bit.vy += 260 * seconds;
+        bit.x += bit.vx * seconds;
+        bit.y += bit.vy * seconds;
+        ctx.fillStyle = `rgba(240, 245, 252, ${0.9 * (1 - (now - bit.born) / BURST_MS)})`;
+        ctx.beginPath();
+        ctx.arc(bit.x, bit.y, bit.r, 0, TWO_PI);
+        ctx.fill();
       }
     }
     drawPile(ctx, shownPile);
-    if ((!reducedMotion.matches || bursts.length) && !isIdle()) schedule();
+    if (!isIdle()) schedule();
   }
 
   function schedule() {

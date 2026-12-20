@@ -65,7 +65,7 @@
 1446 crates/recode-server/ui/src/browser_os.ts
 991 crates/recode-server/ui/src/webgpu.ts
 2421 crates/recode-server/ui/swarms.js
-4533 crates/recode-server/ui/wallpaper-scenes.js
+4528 crates/recode-server/ui/wallpaper-scenes.js
 1258 crates/recode-store/src/journal.rs
 896 crates/recode-store/src/messages.rs
 823 crates/recode-store/src/query.rs

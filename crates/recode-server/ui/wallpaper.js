@@ -20,7 +20,7 @@
 (() => {
   const scenes = globalThis.RecodeScenes;
   const STORAGE_KEY = "recode-wallpaper";
-  const DEFAULT_SELECTION = { source: "none", dim: 35, blur: 0, reactive: true };
+  const DEFAULT_SELECTION = { source: "none", dim: 35, blur: 0, reactive: true, paused: false };
   const MAX_DIM = 90;
   const MAX_BLUR = 40;
   const SAVE_DEBOUNCE_MS = 350;
@@ -48,7 +48,6 @@
   ];
 
   const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
-  const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   function sanitizeSelection(raw) {
     const input = raw && typeof raw === "object" ? raw : {};
@@ -60,6 +59,7 @@
       dim: clamp(Math.round(Number(input.dim ?? DEFAULT_SELECTION.dim)) || 0, 0, MAX_DIM),
       blur: clamp(Math.round(Number(input.blur ?? DEFAULT_SELECTION.blur)) || 0, 0, MAX_BLUR),
       reactive: input.reactive !== false,
+      paused: Boolean(input.paused),
     };
   }
 
@@ -96,9 +96,12 @@
       get reactive() {
         return state.selection.reactive;
       },
+      get paused() {
+        return Boolean(state.selection.paused);
+      },
     };
 
-    const canPlay = () => !document.hidden && !reducedMotion();
+    const canPlay = () => !document.hidden && !state.selection.paused;
 
     function tellFrame(extra) {
       const current = state.current;
@@ -223,9 +226,17 @@
     return {
       isActive: () => Boolean(state.current),
       setLook(selection) {
-        state.selection = { ...state.selection, dim: selection.dim, blur: selection.blur, reactive: selection.reactive };
+        state.selection = {
+          ...state.selection,
+          dim: selection.dim,
+          blur: selection.blur,
+          reactive: selection.reactive,
+          paused: Boolean(selection.paused),
+        };
         applyLook();
         applyActivity();
+        state.current?.player?.sync?.();
+        syncPlayback();
         tellFrame({});
       },
       /** `resolved` is null (none), `{ scene }` or `{ kind, url }`. Returns false if it cannot run. */
@@ -405,8 +416,17 @@
       engine.setLook(model.selection);
       queueSave();
     });
+    const pausedRow = element("label", "ascii-toggle-row");
+    const pausedBox = element("input");
+    pausedBox.type = "checkbox";
+    pausedRow.append(pausedBox, element("span", "", "Pause wallpaper motion"));
+    pausedBox.addEventListener("change", () => {
+      model.selection = { ...model.selection, paused: pausedBox.checked };
+      engine.setLook(model.selection);
+      queueSave();
+    });
     const looks = element("div", "wp-looks");
-    looks.append(dim.row, blur.row, reactiveRow);
+    looks.append(dim.row, blur.row, reactiveRow, pausedRow);
     mount.replaceChildren(head, pills, grid, looks, status, picker);
 
     function say(message, tone) {
@@ -486,6 +506,7 @@
       dim.sync();
       blur.sync();
       reactiveBox.checked = model.selection.reactive;
+      pausedBox.checked = Boolean(model.selection.paused);
       looks.hidden = model.selection.source === "none";
       markActive();
       if (announce) queueSave();
@@ -703,7 +724,6 @@
 
     // --- environment changes
     document.addEventListener("visibilitychange", () => engine.syncPlayback());
-    window.matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", () => engine.syncPlayback());
 
     // --- start
     async function load() {

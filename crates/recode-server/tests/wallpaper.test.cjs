@@ -106,31 +106,38 @@ test("koi and fireflies run steady-state frames without per-frame clip masks, gr
     c.getContext = () => makeCtx(c);
     return c;
   };
+  let rafCalls = 0;
   const context = vm.createContext({
     Path2D: class { moveTo() {} quadraticCurveTo() {} closePath() {} },
     performance: { now: () => 16 },
-    requestAnimationFrame: () => 1,
+    requestAnimationFrame: () => { rafCalls += 1; return rafCalls; },
     cancelAnimationFrame() {},
-    document: { hidden: true, hasFocus: () => true, addEventListener() {}, removeEventListener() {}, createElement: () => makeCanvas(64, 64) },
+    document: { hidden: false, hasFocus: () => false, documentElement: { dataset: {} }, addEventListener() {}, removeEventListener() {}, createElement: () => makeCanvas(64, 64) },
     window: {
       devicePixelRatio: 2,
-      setTimeout: () => 1,
+      setTimeout: () => { throw new Error("visible window must use VSync rAF, not 8fps setTimeout, even when document.hasFocus() is false"); },
       clearTimeout() {},
       addEventListener() {},
       removeEventListener() {},
-      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+      matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
     },
   });
   vm.runInContext(read("wallpaper-scenes.js"), context);
   const colors = () => ({ bg: [0.04, 0.06, 0.08], a: [0.25, 0.85, 0.65], b: [0.55, 0.45, 0.95] });
 
   const koiCanvas = makeCanvas(800, 500);
-  const koiPlayer = context.RecodeScenes.play(koiCanvas, "koi", { colors, reactive: true });
+  const env = { colors, reactive: true, paused: false };
+  const koiPlayer = context.RecodeScenes.play(koiCanvas, "koi", env);
+  assert.ok(rafCalls >= 1, "explicitly chosen live wallpaper must animate smoothly even when macOS reduceMotion is on");
   assert.ok(koiCanvas.width <= 460, `Canvas2D DPR cap keeps koi buffer compact, got ${koiCanvas.width}`);
   clips = 0; gradients = 0;
-  koiPlayer.drawNow(1 / 30);
+  koiPlayer.drawNow(1 / 60);
   assert.equal(clips, 0, "koi steady-state frame must not call ctx.clip()");
   assert.equal(gradients, 0, "koi steady-state frame must reuse pre-baked lily pad sprites");
+  env.paused = true;
+  const beforePauseRaf = rafCalls;
+  koiPlayer.sync();
+  assert.equal(rafCalls, beforePauseRaf, "explicit Pause wallpaper motion toggle stops rAF loop");
   koiPlayer.dispose();
 
   const flyCanvas = makeCanvas(800, 500);
