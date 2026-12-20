@@ -82,6 +82,20 @@
     }
   }
 
+  function icoOnlyBtn(iconName, label, cls, onClick) {
+    const b = make("button", cls || "button quiet btn-xs rc-preview-icon-btn");
+    b.type = "button";
+    b.title = label;
+    b.setAttribute("aria-label", label);
+    if (typeof globalThis.rcIcon === "function") {
+      b.append(globalThis.rcIcon(iconName, 13));
+    } else {
+      b.textContent = label.slice(0, 1);
+    }
+    if (onClick) b.addEventListener("click", () => onClick(b));
+    return b;
+  }
+
   function icoBtn(iconName, label, cls, onClick, title) {
     const b = btn(label, cls, onClick, title);
     if (typeof globalThis.rcSetIconText === "function") {
@@ -296,7 +310,7 @@
       const info = await api("GET", "/api/dev-servers");
       const servers = Array.isArray(info.servers) ? info.servers : [];
       devSourceSel.replaceChildren();
-      const staticOpt = make("option", null, "Static (/app-preview/)");
+      const staticOpt = make("option", null, "App Preview");
       staticOpt.value = "/app-preview/";
       devSourceSel.append(staticOpt);
 
@@ -389,14 +403,18 @@
       splitDock.id = "app-live-dock";
 
       const bar = make("div", "app-live-bar");
-      const title = make("strong", "app-live-title");
-      setIco(title, "bolt", "Live App Preview", 14);
-      const controls = make("div", "ft-nav-btns");
+      const leftBar = make("div", "app-live-left");
+      const controls = make("div", "app-live-right");
+
+      const reloadBtn = icoOnlyBtn("refresh", "Reload preview", "button quiet btn-xs rc-preview-icon-btn", () => reloadPreview());
+
+      const builderAddrPill = make("span", "app-live-url-pill");
+      setIco(builderAddrPill, "globe", "Live Preview", 12);
 
       devSourceSel = make("select", "rebot-input rc-dev-source-sel");
       devSourceSel.id = "app-dev-source-sel";
-      devSourceSel.title = "Switch preview between static /app-preview/ and live localhost dev servers (/dev-proxy/{port}/)";
-      const initOpt = make("option", null, "Static (/app-preview/)");
+      devSourceSel.title = "Switch preview between /app-preview/ and live localhost dev servers (/dev-proxy/{port}/)";
+      const initOpt = make("option", null, "App Preview");
       initOpt.value = "/app-preview/";
       devSourceSel.append(initOpt);
       devSourceSel.addEventListener("change", () => {
@@ -435,42 +453,48 @@
       serverLogsBtn.id = "app-server-logs-btn";
       serverLogsBtn.hidden = true;
 
-      const tapBtn = icoBtn("target", "Tap to Edit", "button secondary btn-xs", (b) => {
+      const devSourceHost = make("span", "rc-dev-only-ctrl rc-dev-source-host");
+      devSourceHost.append(devSourceSel);
+
+      leftBar.append(reloadBtn, builderAddrPill, devSourceHost, devServerBtn, runtimeBadgeBtn, serverLogsBtn);
+
+      const tapBtn = icoBtn("target", "Edit", "button quiet btn-xs", (b) => {
         tapMode = !tapMode;
         b.classList.toggle("is-open", tapMode);
         previewFrame?.contentWindow?.postMessage({ type: "recode-tap-mode", enabled: tapMode }, "*");
       }, "Click any element in your live app to describe a change in Chat");
       tapBtn.id = "app-tap-edit-btn";
 
-      const sizeBtn = icoBtn("phone", "Mobile", "button quiet btn-xs", (b) => {
-        mobileViewport = !mobileViewport;
-        splitDock.classList.toggle("is-mobile-frame", mobileViewport);
-        setIco(b, mobileViewport ? "desktop" : "phone", mobileViewport ? "Desktop" : "Mobile", 13);
-      }, "Toggle mobile vs desktop preview width");
-
-      const dataBtn = icoBtn("database", "Records & CSV", "button quiet btn-xs", async () => {
+      const dataBtn = icoBtn("database", "Data", "button quiet btn-xs", async () => {
         if (!dataDrawerEl) return;
         dataDrawerEl.hidden = !dataDrawerEl.hidden;
         if (!dataDrawerEl.hidden) await refreshDataDrawer();
       }, "View live customer submissions, orders, or bookings and export CSV backups");
       dataBtn.id = "app-records-csv-btn";
 
-      const pinBtn = icoBtn("pin", "Pin", "button quiet btn-xs rc-dev-only-ctrl", async (b) => {
+      const sizeBtn = icoOnlyBtn("phone", "Toggle mobile vs desktop preview width", "button quiet btn-xs rc-preview-icon-btn", (b) => {
+        mobileViewport = !mobileViewport;
+        splitDock.classList.toggle("is-mobile-frame", mobileViewport);
+        b.replaceChildren();
+        if (typeof globalThis.rcIcon === "function") {
+          b.append(globalThis.rcIcon(mobileViewport ? "desktop" : "phone", 13));
+        }
+      });
+
+      const pinBtn = icoOnlyBtn("pin", "Pin current working UI landmarks & 0-error invariant", "button quiet btn-xs rc-preview-icon-btn rc-dev-only-ctrl", async (b) => {
         b.disabled = true;
         try {
           await globalThis.RecodePins?.pinCurrentState?.();
-          setIco(b, "check", "Pinned", 13);
-          setTimeout(() => { setIco(b, "pin", "Pin", 13); }, 1800);
         } catch {
           globalThis.RecodePins?.openModal?.();
         } finally { b.disabled = false; }
-      }, "Pin current working UI landmarks & 0-error invariant");
+      });
 
-      const annotBtn = icoBtn("camera", "Snap", "button quiet btn-xs rc-dev-only-ctrl", () => {
+      const annotBtn = icoOnlyBtn("camera", "Snap & draw arrows/boxes over the UI", "button quiet btn-xs rc-preview-icon-btn rc-dev-only-ctrl", () => {
         globalThis.RecodeVisualIntake?.openAnnotator?.("");
-      }, "Snap & draw arrows/boxes over the UI");
+      });
 
-      const criticBtn = icoBtn("eye", "Check", "button quiet btn-xs rc-dev-only-ctrl", async (b) => {
+      const criticBtn = icoOnlyBtn("eye", "Capture a headless screenshot + DOM & runtime error check", "button quiet btn-xs rc-preview-icon-btn rc-dev-only-ctrl", async (b) => {
         b.disabled = true;
         try {
           const audit = await api("POST", "/api/visual/audit", {
@@ -478,17 +502,16 @@
           });
           globalThis.RecodeWorkReceipt?.appendVisualAuditEntry?.(audit);
         } catch {} finally { b.disabled = false; }
-      }, "Capture a headless screenshot + DOM & runtime error check and drop it into Chat");
+      });
 
-      const shipBtn = icoBtn("ship", "Ship", "button primary btn-xs", () => {
+      const shipBtn = icoBtn("ship", "Publish", "button primary btn-xs", () => {
         globalThis.RecodeShip?.openModal?.("app");
       }, "Publish this live app to a shareable URL or ship a GitHub PR");
 
-      const reloadBtn = icoBtn("refresh", "Reload", "button quiet btn-xs", () => reloadPreview(), "Reload preview");
-      const closeBtn = btn("Close", "button quiet btn-xs", () => closeLivePreviewDock(), "Close live preview");
+      const closeBtn = icoOnlyBtn("close", "Close live preview", "button quiet btn-xs rc-preview-icon-btn", () => closeLivePreviewDock());
 
-      controls.append(devSourceSel, devServerBtn, runtimeBadgeBtn, serverLogsBtn, tapBtn, dataBtn, pinBtn, annotBtn, sizeBtn, criticBtn, shipBtn, reloadBtn, closeBtn);
-      bar.append(title, controls);
+      controls.append(tapBtn, dataBtn, sizeBtn, pinBtn, annotBtn, criticBtn, shipBtn, closeBtn);
+      bar.append(leftBar, controls);
 
       runtimeDrawerEl = make("div", "rc-rt-drawer");
       runtimeDrawerEl.hidden = true;

@@ -1,9 +1,8 @@
 "use strict";
-// Zero-Ops Last Mile 1-Click Ship & Publish UI (`ship.js`).
-// Supports:
-//   1) Zero-CLI 1-Click Cloud Publish (`POST <gateway>/api/sites/publish` -> `/s/<slug>/` + shared DB).
-//   2) Local Shareable Snapshot (`/published/<slug>/?key=...`) + `.tar.gz` bundle.
-//   3) Developer Git / PR Mode: Pre-flight secret scanner + 5-Chapter File-Tour PR Markdown.
+// Calm 1-Card Publish & Git PR Modal (`ship.js`).
+// Presents a single focused Publish card (Title + URL slug + 1-click Publish Live Link) with
+// local `.tar.gz` bundle export, custom gateway override, and CLI deploy tucked inside a quiet
+// `<details>` disclosure — plus the Developer Git / 5-Chapter PR tab in Pro Dev mode.
 (() => {
   const token = () => {
     try { return sessionStorage.getItem("recode-session-token") || ""; } catch { return ""; }
@@ -59,53 +58,74 @@
     if (modalEl) { modalEl.remove(); modalEl = null; }
   }
 
+  function isBuilderMode() {
+    return Boolean(document.body?.classList?.contains("rc-mode-builder"));
+  }
+
   function buildSecretBadge(preflight) {
     const clean = preflight.secret_scan_clean !== false;
-    const pill = make(
+    if (clean && isBuilderMode()) return null;
+    return make(
       "div",
       `rc-ship-preflight ${clean ? "is-clean" : "is-warn"}`,
       clean
-        ? `✓ Pre-flight secret scan clean · ${preflight.changed_files?.length || 0} uncommitted file(s) (+${preflight.insertions || 0} / -${preflight.deletions || 0})`
-        : `⚠ Credential pattern flagged: ${(preflight.secret_findings || []).join("; ")}`,
+        ? `Pre-flight secret scan clean · ${preflight.changed_files?.length || 0} uncommitted file(s) (+${preflight.insertions || 0} / -${preflight.deletions || 0})`
+        : `Credential pattern flagged: ${(preflight.secret_findings || []).join("; ")}`,
     );
-    return pill;
   }
 
-  function renderZeroCliCloudCard(host, preflight) {
-    const card = make("div", "rebot-card");
-    card.style.marginBottom = "12px";
-    const heading = make("strong", null);
-    setIco(heading, "globe", "1-Click Cloud Publish (Zero CLI · Public Link + Shared Customer DB)", 14);
-    card.append(
-      heading,
+  function humanizeTitle(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return "My Business App";
+    if (/[A-Z\s]/.test(s)) return s;
+    return s
+      .split(/[-_]+/)
+      .filter(Boolean)
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(" ");
+  }
+
+  function labeledField(labelText, inputEl) {
+    const col = make("label", "rc-ship-field");
+    col.append(make("span", "rc-ship-field-label", labelText), inputEl);
+    return col;
+  }
+
+  function renderPublishTab(host, preflight) {
+    host.replaceChildren();
+
+    const mainCard = make("div", "rebot-card rc-ship-main-card");
+    mainCard.append(
       make(
         "p",
         "rebot-card-meta",
-        "Publish directly to your Recodeing Cloud Gateway with a real shared customer database — no Terminal, GitHub, or Vercel login needed.",
+        "Publish a live HTTPS customer link with a shared database in one click — no hosting account, GitHub, or terminal setup needed.",
       ),
     );
 
     const row = make("div", "orb-form-row");
+    const titleIn = make("input", "rebot-input");
+    titleIn.id = "rc-cloud-pub-title";
+    titleIn.value = humanizeTitle(preflight.project_name);
+    titleIn.placeholder = "App title";
+    titleIn.setAttribute("aria-label", "App title");
+
     const slugIn = make("input", "rebot-input");
     slugIn.id = "rc-cloud-pub-slug";
     slugIn.value = preflight.suggested_slug || "my-business-app";
-    slugIn.placeholder = "business-slug";
-    const titleIn = make("input", "rebot-input");
-    titleIn.id = "rc-cloud-pub-title";
-    titleIn.value = preflight.project_name || "My Business App";
-    titleIn.placeholder = "Business App Title";
-    row.append(slugIn, titleIn);
+    slugIn.placeholder = "url-slug";
+    slugIn.setAttribute("aria-label", "URL slug");
+    row.append(labeledField("App Title", titleIn), labeledField("Public URL Slug", slugIn));
 
-    const gwRow = make("div", "orb-form-row");
-    gwRow.style.marginTop = "8px";
     const gwIn = make("input", "rebot-input");
     gwIn.id = "rc-cloud-pub-gw";
     gwIn.value = globalThis.RecodeTrialGateway?.getGatewayUrl?.() || "";
     gwIn.placeholder = "Cloud Gateway URL (https://your-gateway.workers.dev)";
-    const pubBtn = icoBtn("ship", "Publish Public Customer Link", "button primary", null);
+    gwIn.setAttribute("aria-label", "Cloud Gateway URL");
+
+    const pubBtn = icoBtn("globe", "Publish Live Link", "button primary", null);
     pubBtn.id = "rc-cloud-pub-submit";
     pubBtn.disabled = !preflight.is_web_app;
-    gwRow.append(gwIn, pubBtn);
 
     const out = make("div", "rc-ship-result");
     out.hidden = true;
@@ -113,7 +133,8 @@
     pubBtn.addEventListener("click", async () => {
       const gwUrl = globalThis.RecodeTrialGateway?.normalizeGatewayUrl?.(gwIn.value) || "";
       if (!gwUrl) {
-        out.replaceChildren(make("span", null, "Enter your https:// Cloud Gateway URL above first."));
+        advDetails.open = true;
+        out.replaceChildren(make("span", null, "Enter a valid https:// Cloud Gateway URL in Advanced options."));
         out.hidden = false;
         gwIn.focus();
         return;
@@ -158,7 +179,7 @@
         );
         const actions = make("div", "ft-nav-btns");
         const openA = make("a", "button primary btn-xs");
-        setIco(openA, "globe", "Open Live Customer Link", 13);
+        setIco(openA, "globe", "Open Live Link", 13);
         openA.href = data.url;
         openA.target = "_blank";
         openA.rel = "noopener";
@@ -170,118 +191,82 @@
         out.append(actions);
         out.hidden = false;
       } catch (err) {
-        out.replaceChildren(make("span", null, `Cloud publish note: ${err.message}`));
+        out.replaceChildren(make("span", null, `Publish note: ${err.message}`));
         out.hidden = false;
       } finally {
         pubBtn.disabled = false;
       }
     });
 
-    card.append(row, gwRow, out);
-    host.append(card);
-  }
+    mainCard.append(row, pubBtn, out);
+    host.append(mainCard);
 
-  function renderPublishTab(host, preflight) {
-    host.replaceChildren();
-    renderZeroCliCloudCard(host, preflight);
-    if (preflight.standalone_browser) return;
-    const form = make("form", "rebot-form");
-    form.append(
-      make(
-        "p",
-        "rebot-card-meta",
-        preflight.is_web_app
-          ? "Publish a clean snapshot of your live web app to an instant capability-protected share link and export a portable release .tar.gz bundle (ready for Cloudflare Pages, Netlify, Vercel, or GitHub Pages)."
-          : "Add an index.html (or create a New App) to publish an interactive web app, or switch to the Commit & Ship PR tab for code repositories.",
-      ),
+    // Quiet Advanced disclosure: custom gateway URL, local .tar.gz bundle, and CLI deploy targets.
+    const advDetails = make("details", "rc-ship-advanced");
+    const advSummary = make(
+      "summary",
+      "rc-ship-advanced-summary",
+      preflight.standalone_browser
+        ? "Advanced (custom gateway URL)"
+        : "Advanced (.tar.gz export, custom gateway, GitHub Pages / Cloudflare / Vercel)",
+    );
+    const advBody = make("div", "rc-ship-advanced-body");
+    advBody.append(
+      make("div", "rebot-card-meta", "Cloud Gateway endpoint:"),
+      gwIn,
     );
 
-    const row = make("div", "orb-form-row");
-    const slugIn = make("input", "rebot-input");
-    slugIn.value = preflight.suggested_slug || "live-app";
-    slugIn.placeholder = "app-slug";
-    const titleIn = make("input", "rebot-input");
-    titleIn.value = preflight.project_name || "My App";
-    titleIn.placeholder = "Display title";
-    row.append(slugIn, titleIn);
+    if (!preflight.standalone_browser && preflight.is_web_app) {
+      const snapRow = make("div", "ft-nav-btns");
+      const snapOut = make("div", "rc-ship-result");
+      snapOut.hidden = true;
 
-    const pubBtn = icoBtn("ship", "Publish Live Shareable App →", "button primary", null);
-    pubBtn.type = "submit";
-    pubBtn.disabled = !preflight.is_web_app;
+      const snapBtn = icoBtn("ship", "Export Local Snapshot & .tar.gz", "button secondary btn-xs", async (b) => {
+        b.disabled = true;
+        snapOut.hidden = true;
+        try {
+          const res = await api("POST", "/api/ship/publish-app", {
+            slug: slugIn.value.trim(),
+            title: titleIn.value.trim(),
+          });
+          snapOut.replaceChildren(
+            make("strong", null, `Snapshot ready (${res.files_copied} files)`),
+            make("code", "rc-ship-url", res.share_url),
+          );
+          const acts = make("div", "ft-nav-btns");
+          const dlBtn = btn("Download .tar.gz", "button primary btn-xs", async () => {
+            const headers = {};
+            const tok = token();
+            if (tok) headers.Authorization = `Bearer ${tok}`;
+            const r = await fetch(res.bundle_url, { headers, credentials: "same-origin" });
+            if (!r.ok) return;
+            const blob = await r.blob();
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(blob);
+            a.download = `${res.slug}-release.tar.gz`;
+            a.click();
+          });
+          const copyBtn = icoBtn("copy", "Copy Local Link", "button quiet btn-xs", async (cb) => {
+            await navigator.clipboard?.writeText(res.share_url).catch(() => {});
+            setIco(cb, "check", "Copied", 13);
+          });
+          acts.append(dlBtn, copyBtn);
+          snapOut.append(acts);
+          snapOut.hidden = false;
+        } catch (err) {
+          snapOut.replaceChildren(make("span", null, err.message));
+          snapOut.hidden = false;
+        } finally {
+          b.disabled = false;
+        }
+      });
+      snapRow.append(snapBtn);
+      advBody.append(snapRow, snapOut);
 
-    const resultBox = make("div", "rc-ship-result");
-    resultBox.hidden = true;
-
-    form.append(row, pubBtn, resultBox);
-    form.addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      pubBtn.disabled = true;
-      resultBox.hidden = true;
-      try {
-        const res = await api("POST", "/api/ship/publish-app", {
-          slug: slugIn.value.trim(),
-          title: titleIn.value.trim(),
-        });
-        resultBox.replaceChildren();
-        resultBox.hidden = false;
-        resultBox.append(
-          make("strong", null, `✓ Live App Published (${res.files_copied} asset(s))`),
-          make("code", "rc-ship-url", res.share_url),
-        );
-        const actions = make("div", "ft-nav-btns");
-        const openLink = make("a", "button primary btn-xs");
-        setIco(openLink, "globe", "Open Live App ↗", 13);
-        openLink.href = res.live_path;
-        openLink.target = "_blank";
-        openLink.rel = "noopener";
-
-        const copyBtn = icoBtn("copy", "Copy Share Link", "button secondary btn-xs", async (b) => {
-          await navigator.clipboard?.writeText(res.share_url).catch(() => {});
-          setIco(b, "check", "Copied", 13);
-        });
-
-        const dlBtn = btn("Download .tar.gz Bundle", "button quiet btn-xs", async () => {
-          const headers = {};
-          const tok = token();
-          if (tok) headers.Authorization = `Bearer ${tok}`;
-          const r = await fetch(res.bundle_url, { headers, credentials: "same-origin" });
-          if (!r.ok) return;
-          const blob = await r.blob();
-          const a = document.createElement("a");
-          a.href = URL.createObjectURL(blob);
-          a.download = `${res.slug}-release.tar.gz`;
-          a.click();
-        });
-
-        actions.append(openLink, copyBtn, dlBtn);
-        resultBox.append(actions);
-      } catch (err) {
-        resultBox.replaceChildren(make("span", null, `Publish error: ${err.message}`));
-        resultBox.hidden = false;
-      } finally {
-        pubBtn.disabled = false;
-      }
-    });
-
-    host.append(form);
-
-    if (preflight.is_web_app) {
-      const pubCard = make("div", "rebot-card");
-      pubCard.style.marginTop = "12px";
-      const pubHeading = make("strong", null);
-      setIco(pubHeading, "cloud", "1-Click Public Internet Deploy (Portable RecodeDB Included)", 14);
-      pubCard.append(
-        pubHeading,
-        make(
-          "p",
-          "rebot-card-meta",
-          "Bundles a self-contained ./recode-app-sdk.js (with automatic localStorage + BroadcastChannel sync) and deploys to a live public HTTPS URL.",
-        ),
-      );
       const deployRow = make("div", "orb-form-row");
       const provSel = make("select", "rebot-input");
       for (const [id, label] of [
-        ["github_pages", "GitHub Pages (gh CLI · Free)"],
+        ["github_pages", "GitHub Pages (gh CLI)"],
         ["cloudflare_pages", "Cloudflare Pages (wrangler)"],
         ["vercel", "Vercel Production (vercel --prod)"],
       ]) {
@@ -289,44 +274,39 @@
         o.value = id;
         provSel.append(o);
       }
-      const deployBtn = icoBtn("globe", "Deploy Public HTTPS URL →", "button primary", null);
+      const deployBtn = icoBtn("globe", "Deploy via CLI", "button secondary btn-xs", null);
       deployRow.append(provSel, deployBtn);
 
       const dbModeRow = make("div", "orb-form-row");
-      dbModeRow.style.marginTop = "8px";
       const dbModeSel = make("select", "rebot-input");
       for (const [id, label] of [
-        ["portable", "RecodeDB: Per-Browser Offline Store (Default · Zero Setup)"],
-        ["recode_rest", "RecodeDB: Shared Multi-User Cloud Worker / REST URL"],
-        ["supabase", "RecodeDB: Shared BYO Supabase URL + Public Anon Key"],
+        ["portable", "RecodeDB: Portable Browser Store"],
+        ["recode_rest", "RecodeDB: Custom Worker REST URL"],
+        ["supabase", "RecodeDB: Supabase URL + Anon Key"],
       ]) {
         const opt = make("option", null, label);
         opt.value = id;
         dbModeSel.append(opt);
       }
-      const provisionBtn = icoBtn("bolt", "1-Click Provision Worker KV", "button secondary btn-xs", null);
+      const provisionBtn = icoBtn("bolt", "Provision Worker KV", "button quiet btn-xs", null);
       provisionBtn.hidden = true;
       dbModeRow.append(dbModeSel, provisionBtn);
 
       const cloudFields = make("div", "orb-form-row");
-      cloudFields.style.marginTop = "6px";
       cloudFields.hidden = true;
       const cloudUrlIn = make("input", "rebot-input");
-      cloudUrlIn.placeholder = "https://recode-db-app.workers.dev (or https://xyz.supabase.co)";
+      cloudUrlIn.placeholder = "https://your-db.workers.dev (or Supabase URL)";
       const cloudTokenIn = make("input", "rebot-input");
-      cloudTokenIn.placeholder = "Optional public anon key / bearer token";
+      cloudTokenIn.placeholder = "Optional anon key / token";
       cloudFields.append(cloudUrlIn, cloudTokenIn);
 
       dbModeSel.addEventListener("change", () => {
-        const isCloud = dbModeSel.value !== "portable";
-        cloudFields.hidden = !isCloud;
+        cloudFields.hidden = dbModeSel.value === "portable";
         provisionBtn.hidden = dbModeSel.value !== "recode_rest";
       });
 
-      const provHint = make("div", "rebot-card-meta", "Checking local deploy CLIs…");
       const pubOut = make("div", "rc-ship-result");
       pubOut.hidden = true;
-      pubCard.append(deployRow, dbModeRow, cloudFields, provHint, pubOut);
 
       provisionBtn.addEventListener("click", async () => {
         provisionBtn.disabled = true;
@@ -335,26 +315,11 @@
             slug: slugIn.value.trim(),
             dry_run: false,
           });
-          if (res?.cloud_db?.url) {
-            cloudUrlIn.value = res.cloud_db.url;
-            provHint.textContent = `✓ Provisioned Cloudflare Worker KV: ${res.cloud_db.url}`;
-          }
-        } catch (err) {
-          provHint.textContent = `Worker KV provision note: ${err.message}`;
-        } finally {
+          if (res?.cloud_db?.url) cloudUrlIn.value = res.cloud_db.url;
+        } catch {} finally {
           provisionBtn.disabled = false;
         }
       });
-
-      void api("GET", "/api/ship/providers")
-        .then((d) => {
-          const list = Array.isArray(d.providers) ? d.providers : [];
-          const ready = list.filter((p) => p.ready).map((p) => p.id);
-          provHint.textContent = ready.length > 0
-            ? `Ready locally: ${ready.join(", ")}`
-            : "Sign in with `gh auth login`, `wrangler login`, or `vercel login` to push live.";
-        })
-        .catch(() => { provHint.textContent = ""; });
 
       deployBtn.addEventListener("click", async () => {
         deployBtn.disabled = true;
@@ -374,50 +339,24 @@
             };
           }
           const res = await api("POST", "/api/ship/deploy-public", body);
-          pubOut.replaceChildren();
-          pubOut.hidden = false;
-          pubOut.append(
-            make("strong", null, `✓ Deployed Publicly via ${res.provider} (${res.files_copied} files + portable RecodeDB)`),
+          pubOut.replaceChildren(
+            make("strong", null, `Deployed via ${res.provider}`),
             make("code", "rc-ship-url", res.public_url),
           );
-          const acts = make("div", "ft-nav-btns");
-          const openA = make("a", "button primary btn-xs");
-          setIco(openA, "globe", "Open Public URL ↗", 13);
-          openA.href = res.public_url;
-          openA.target = "_blank";
-          openA.rel = "noopener";
-          const copyB = icoBtn("copy", "Copy Public URL", "button secondary btn-xs", async (b) => {
-            await navigator.clipboard?.writeText(res.public_url).catch(() => {});
-            setIco(b, "check", "Copied", 13);
-          });
-          acts.append(openA, copyB);
-          pubOut.append(acts);
+          pubOut.hidden = false;
         } catch (err) {
-          pubOut.replaceChildren(make("span", null, `Public deploy error: ${err.message}`));
+          pubOut.replaceChildren(make("span", null, `Deploy error: ${err.message}`));
           pubOut.hidden = false;
         } finally {
           deployBtn.disabled = false;
         }
       });
 
-      host.append(pubCard);
+      advBody.append(deployRow, dbModeRow, cloudFields, pubOut);
     }
 
-    if (Array.isArray(preflight.published_apps) && preflight.published_apps.length > 0) {
-      const listWrap = make("div", "rebot-list");
-      for (const app of preflight.published_apps.slice(0, 4)) {
-        const c = make("div", "rebot-card");
-        const top = make("div", "rebot-card-top");
-        const link = make("a", "button quiet btn-xs", "Open ↗");
-        link.href = `/published/${encodeURIComponent(app.slug)}/?key=${encodeURIComponent(app.share_key)}`;
-        link.target = "_blank";
-        link.rel = "noopener";
-        top.append(make("strong", null, `${app.title} (/published/${app.slug}/)`), link);
-        c.append(top);
-        listWrap.append(c);
-      }
-      host.append(listWrap);
-    }
+    advDetails.append(advSummary, advBody);
+    host.append(advDetails);
   }
 
   function renderGitPrTab(host, preflight) {
@@ -446,7 +385,7 @@
     resultBox.hidden = true;
 
     const btnRow = make("div", "ft-nav-btns");
-    const commitOnlyBtn = btn("✓ Commit Locally", "button secondary", async (b) => {
+    const commitOnlyBtn = btn("Commit Locally", "button secondary", async (b) => {
       b.disabled = true;
       try {
         const res = await api("POST", "/api/ship/git-pr", {
@@ -458,11 +397,7 @@
           push_remote: false,
         });
         resultBox.replaceChildren(
-          make(
-            "strong",
-            null,
-            `✓ Committed on branch \`${res.branch}\` (${res.commit_sha || "HEAD"})`,
-          ),
+          make("strong", null, `Committed on branch ${res.branch} (${res.commit_sha || "HEAD"})`),
         );
         resultBox.hidden = false;
       } catch (err) {
@@ -481,7 +416,7 @@
     const prBtn = icoBtn("ship", "Commit, Push & Open GitHub PR", "button primary", null);
     prBtn.type = "submit";
     if (!preflight.has_remote) {
-      prBtn.title = "Add a git `origin` remote to push & create a GitHub PR, or use Commit Locally";
+      prBtn.title = "Add a git origin remote to push & create a GitHub PR, or use Commit Locally";
     }
 
     btnRow.append(commitOnlyBtn, copyMdBtn, prBtn);
@@ -502,18 +437,14 @@
         resultBox.replaceChildren();
         resultBox.hidden = false;
         if (res.pr_url) {
-          const a = make("a", "button primary btn-xs", `↗ Open PR: ${res.pr_url}`);
+          const a = make("a", "button primary btn-xs", `Open PR: ${res.pr_url}`);
           a.href = res.pr_url;
           a.target = "_blank";
           a.rel = "noopener";
-          resultBox.append(make("strong", null, "✓ GitHub Pull Request Created! "), a);
+          resultBox.append(make("strong", null, "GitHub Pull Request Created "), a);
         } else {
           resultBox.append(
-            make(
-              "span",
-              null,
-              res.note || `Committed on ${res.branch} (${res.commit_sha}).`,
-            ),
+            make("span", null, res.note || `Committed on ${res.branch} (${res.commit_sha}).`),
           );
         }
       } catch (err) {
@@ -529,18 +460,16 @@
 
   async function openModal(preferredTab = "") {
     closeModal();
+    const builder = isBuilderMode();
     const wrap = make("div", "rebot-sheet");
     const card = make("div", "rebot-sheet-card orb-modal-card");
     const head = make("div", "rebot-sheet-head");
     const hTitle = make("h3", null);
-    setIco(hTitle, "ship", "Ship & Publish (Live App URL or GitHub PR)", 16);
-    head.append(
-      hTitle,
-      btn("Close", "button quiet btn-xs", closeModal, "Close"),
-    );
+    setIco(hTitle, "globe", builder ? "Publish Live App" : "Publish & Ship", 16);
+    head.append(hTitle, btn("Close", "button quiet btn-xs", closeModal, "Close"));
 
     const body = make("div", "orb-modal-body");
-    body.append(make("div", "rebot-empty", "Running pre-flight secret scan & workspace check…"));
+    body.append(make("div", "rebot-empty", "Checking workspace…"));
     card.append(head, body);
     wrap.append(card);
     wrap.addEventListener("click", (ev) => { if (ev.target === wrap) closeModal(); });
@@ -567,26 +496,29 @@
         preflight = await api("GET", "/api/ship/preflight");
       }
       body.replaceChildren();
-      body.append(buildSecretBadge(preflight));
+      const badge = buildSecretBadge(preflight);
+      if (badge) body.append(badge);
 
-      const tabs = make("div", "ft-nav-btns");
       const tabContent = make("div", "rc-ship-tab-body");
-      const defaultApp = preferredTab === "app" || (preferredTab !== "pr" && preflight.is_web_app);
+      const defaultApp = builder || preferredTab === "app" || (preferredTab !== "pr" && preflight.is_web_app);
 
-      const appTabBtn = icoBtn("globe", "Publish Live App", defaultApp ? "button primary btn-xs" : "button quiet btn-xs", () => {
-        appTabBtn.className = "button primary btn-xs rc-ico-inline";
-        prTabBtn.className = "button quiet btn-xs rc-ico-inline";
-        renderPublishTab(tabContent, preflight);
-      });
-      const prTabBtn = icoBtn("code", "Commit & Ship PR", !defaultApp ? "button primary btn-xs" : "button quiet btn-xs", () => {
-        prTabBtn.className = "button primary btn-xs rc-ico-inline";
-        appTabBtn.className = "button quiet btn-xs rc-ico-inline";
-        renderGitPrTab(tabContent, preflight);
-      });
-      if (preflight.standalone_browser) prTabBtn.hidden = true;
+      if (!builder && !preflight.standalone_browser) {
+        const tabs = make("div", "ft-nav-btns");
+        const appTabBtn = icoBtn("globe", "Publish Live App", defaultApp ? "button primary btn-xs" : "button quiet btn-xs", () => {
+          appTabBtn.className = "button primary btn-xs rc-ico-inline";
+          prTabBtn.className = "button quiet btn-xs rc-ico-inline";
+          renderPublishTab(tabContent, preflight);
+        });
+        const prTabBtn = icoBtn("code", "Commit & Ship PR", !defaultApp ? "button primary btn-xs" : "button quiet btn-xs", () => {
+          prTabBtn.className = "button primary btn-xs rc-ico-inline";
+          appTabBtn.className = "button quiet btn-xs rc-ico-inline";
+          renderGitPrTab(tabContent, preflight);
+        });
+        tabs.append(appTabBtn, prTabBtn);
+        body.append(tabs);
+      }
 
-      tabs.append(appTabBtn, prTabBtn);
-      body.append(tabs, tabContent);
+      body.append(tabContent);
       if (defaultApp) renderPublishTab(tabContent, preflight);
       else renderGitPrTab(tabContent, preflight);
     } catch (err) {

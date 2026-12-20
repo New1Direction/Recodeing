@@ -2,6 +2,11 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [1.19.0] - 2026-12-20
+
+### Changed
+- **Deep UI Craft & Subtraction Pass Across Live Preview, Publish Modal, Composer, Sidebar & Topbar (`app-creator.js`, `ship.js`, `dashboard.js`, `dashboard.css`, `appearance.css`, `builder-launch.css`, `cloud-multiplayer.css`).** Collapsed the 3-row Live App Preview toolbar into a single-row 42px browser bar (`[↻] [Live Preview] ··· [Edit] [Data] [Mobile] [Publish] [✕]`), collapsed the triple-stacked **Ship & Publish** dialog into one focused publish card (`App title` + `URL slug` + `Publish Live Link`) with `.tar.gz` export and CLI deploy tucked inside a quiet `Advanced` disclosure, fixed `#prompt` clipping on wrapped multi-line prompts via `scrollHeight` + `ResizeObserver` auto-grow with a single-row `.compose-bottom` bar, hid idle `Ready` / `Connected` chrome badges and Builder-mode `Bots` / `Saved sessions` / `Workspace Auto` rows, and removed inactive `.rail-item` pill borders & per-row `backdrop-filter` passes across Appearance presets.
+
 ## [1.18.0] - 2026-12-20
 
 ### Added
