@@ -513,7 +513,6 @@
 
 .shell-merge-fill {
   position: absolute;
-  inset: 0;
   background: color-mix(
     in srgb,
     color-mix(in srgb, var(--m-tint) var(--m-tint-pct), var(--panel, #12141b)) var(--m-opacity-pct),

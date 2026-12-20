@@ -11,10 +11,10 @@
 (() => {
   const { register } = globalThis.RecodeScenes;
 
-  const AGENT_SIDE = 224; // agents = side squared, about fifty thousand
-  const TRAIL_LONG_SIDE = 576; // trail texels along the longer canvas side
+  const AGENT_SIDE = 152; // agents = side squared, ~23k
+  const TRAIL_LONG_SIDE = 416; // trail texels along the longer canvas side
   const SENSOR_REACH = 9; // trail texels ahead that an agent can smell
-  const DEPOSIT = 0.55;
+  const DEPOSIT = 0.85;
   const DECAY = 0.9;
   const CROWDED = 18; // trail strength at which a vein is full
   const RESPAWN_CHANCE = 0.0007; // per agent per step
@@ -264,8 +264,8 @@
     name: "Physarum",
     note: "Slime mould growing its veins",
     family: "living",
-    scale: 0.7,
-    warmup: 240,
+    scale: 0.6,
+    warmup: 80,
     create,
   });
 })();

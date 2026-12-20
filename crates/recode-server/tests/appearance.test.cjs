@@ -459,6 +459,200 @@ test("the appearance menu's outside-click check uses the click's path, not where
   assert.doesNotMatch(check, /tPop\.contains\(event\.target\)/);
 });
 
+test("opening Models, Themes, or Studio mutually closes every other transient popover", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const vm = require("node:vm");
+  const dashboard = fs.readFileSync(path.join(__dirname, "../ui/dashboard.js"), "utf8");
+  const studioSrc = fs.readFileSync(path.join(__dirname, "../ui/studio-hub.js"), "utf8");
+
+  // Extract closeTransientPopovers and ensure every popover opener calls it.
+  const fnStart = dashboard.indexOf("function closeTransientPopovers(");
+  const fnEnd = dashboard.indexOf("globalThis.RecodeClosePopovers = closeTransientPopovers;") +
+    "globalThis.RecodeClosePopovers = closeTransientPopovers;".length;
+  assert.ok(fnStart > 0 && fnEnd > fnStart, "closeTransientPopovers defined in dashboard.js");
+  const fnCode = dashboard.slice(fnStart, fnEnd);
+
+  for (const opener of [
+    "function openModelsModal()",
+    "function openThemePopover()",
+    "function openWorkspacePopover()",
+    "function openChangesModal()",
+    "function openPermPopover()",
+    "function openMemoryPopover(",
+    "function openVaultPopover()",
+    "function openShortcutsModal()",
+    "function openCmdk()",
+  ]) {
+    const idx = dashboard.indexOf(opener);
+    assert.ok(idx > 0, opener);
+    assert.match(dashboard.slice(idx, idx + 220), /closeTransientPopovers\("/, `${opener} closes sibling popovers`);
+  }
+
+  // Simulate Models <-> Themes <-> Studio mutual exclusion in a VM harness.
+  const state = {
+    modelsHidden: true,
+    modelsExpanded: "false",
+    themeHidden: true,
+    themeExpanded: "false",
+    dropdownClosed: 0,
+    runChoicesClosed: 0,
+  };
+
+  const mkEl = (tag) => {
+    const attrs = {};
+    const handlers = {};
+    const children = [];
+    return {
+      tagName: tag.toUpperCase(),
+      id: "",
+      className: "",
+      hidden: false,
+      dataset: {},
+      style: {},
+      children,
+      get firstChild() { return children[0] || null; },
+      get lastChild() { return children[children.length - 1] || null; },
+      classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+      setAttribute: (k, v) => { attrs[k] = String(v); },
+      getAttribute: (k) => attrs[k] ?? null,
+      addEventListener: (t, fn) => { handlers[t] = fn; },
+      append: (...ns) => { children.push(...ns); },
+      replaceChildren: (...ns) => { children.length = 0; children.push(...ns); },
+      insertBefore: (n) => { children.push(n); },
+      setAttributeNS() {},
+      click() {
+        handlers.click?.({ stopPropagation() {}, composedPath: () => [this] });
+      },
+    };
+  };
+
+  const byId = new Map();
+  const topActions = mkEl("div");
+  const ctx = {
+    sessionStorage: { getItem: () => "" },
+    localStorage: { getItem: () => "", setItem() {} },
+    location: { search: "", href: "http://127.0.0.1:4190/" },
+    setTimeout: () => 0,
+    clearTimeout() {},
+    setInterval: () => 0,
+    clearInterval() {},
+    fetch: async () => ({ ok: true, json: async () => ({}) }),
+    document: {
+      readyState: "complete",
+      createElement: mkEl,
+      createElementNS: (_ns, tag) => mkEl(tag),
+      getElementById: (id) => byId.get(id) || null,
+      querySelector: (sel) => (sel === ".topbar .top-actions" ? topActions : null),
+      addEventListener() {},
+    },
+    RecodeDropdown: { closeAll: () => { state.dropdownClosed += 1; } },
+    closeRunChoiceMenus: () => { state.runChoicesClosed += 1; },
+    closeOrchestratorMenu() {},
+    closeSplitMenu() {},
+    closeEditorMoreMenu() {},
+    closeThemePopover: () => { state.themeHidden = true; state.themeExpanded = "false"; },
+    closeModelsModal: () => { state.modelsHidden = true; state.modelsExpanded = "false"; },
+    closeWorkspacePopover() {},
+    closeChangesModal() {},
+    closePermPopover() {},
+    closeVaultPopover() {},
+    closeMemoryPopover() {},
+    closeHandoffModal() {},
+    closeShortcutsModal() {},
+    closeCmdk() {},
+  };
+  ctx.window = ctx;
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(fnCode, ctx);
+  vm.runInContext(studioSrc, ctx);
+
+  const openModels = () => {
+    ctx.RecodeClosePopovers("models-modal");
+    state.modelsHidden = false;
+    state.modelsExpanded = "true";
+  };
+  const openThemes = () => {
+    ctx.RecodeClosePopovers("theme-popover");
+    state.themeHidden = false;
+    state.themeExpanded = "true";
+  };
+
+  // Mount Studio Hub and track #rc-studio-trigger + .rc-studio-popover.
+  ctx.RecodeStudioHub.openPopover();
+  const studioWrap = topActions.children.find((n) => n.id === "rc-studio-hub-wrap");
+  assert.ok(studioWrap, "Studio Hub mounted");
+  const [studioTrigger, studioPopover] = studioWrap.children;
+  byId.set("rc-studio-trigger", studioTrigger);
+  byId.set("rc-studio-hub-wrap", studioWrap);
+  assert.equal(studioPopover.hidden, false);
+
+  // Studio -> Models closes Studio and opens Models.
+  openModels();
+  assert.equal(studioPopover.hidden, true);
+  assert.equal(studioTrigger.getAttribute("aria-expanded"), "false");
+  assert.equal(state.modelsHidden, false);
+
+  // Models -> Themes closes Models (and any open custom dropdown) and opens Themes.
+  const prevDropdownCloses = state.dropdownClosed;
+  openThemes();
+  assert.equal(state.modelsHidden, true);
+  assert.equal(state.modelsExpanded, "false");
+  assert.equal(state.themeHidden, false);
+  assert.equal(state.themeExpanded, "true");
+  assert.ok(state.dropdownClosed > prevDropdownCloses, "floating RecodeDropdown list closed");
+
+  // Themes -> Models closes Themes and opens Models.
+  openModels();
+  assert.equal(state.themeHidden, true);
+  assert.equal(state.themeExpanded, "false");
+  assert.equal(state.modelsHidden, false);
+
+  // Models -> Studio click closes Models and opens Studio.
+  studioTrigger.click();
+  assert.equal(state.modelsHidden, true);
+  assert.equal(studioPopover.hidden, false);
+  assert.equal(studioTrigger.getAttribute("aria-expanded"), "true");
+});
+
+test("Files & Editor view uses a flush single-surface IDE layout with contextual dirty-only Save and a consolidated file menu", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const html = fs.readFileSync(path.join(__dirname, "../ui/index.html"), "utf8");
+  const dashboard = fs.readFileSync(path.join(__dirname, "../ui/dashboard.js"), "utf8");
+  const filesSection = html.slice(html.indexOf('id="files-view"'), html.indexOf('id="splitter-pane"'));
+
+  // Redundant outer title banner is gone; unified tab strip + overflow menu are present.
+  assert.doesNotMatch(filesSection, /class="panel-header files-header"/);
+  assert.match(filesSection, /class="editor-topstrip"/);
+  assert.match(filesSection, /id="editor-more-btn"/);
+  assert.match(filesSection, /id="editor-more-menu"/);
+
+  // Secondary file operations live inside #editor-more-menu rather than crowding the primary toolbar.
+  const menuSlice = filesSection.slice(filesSection.indexOf('id="editor-more-menu"'), filesSection.indexOf('class="files-editor-head"'));
+  for (const id of [
+    "editor-find-btn",
+    "editor-run-btn",
+    "editor-rename-btn",
+    "editor-duplicate-btn",
+    "editor-copy-path-btn",
+    "editor-delete-btn",
+  ]) {
+    assert.ok(menuSlice.includes(`id="${id}"`), `${id} consolidated into #editor-more-menu`);
+  }
+
+  // Explorer mode tabs lay out all 3 tabs (Files, Search, Graph) in a single 3-column row.
+  const [modeRule] = rulesWith("dashboard.css", ".files-mode-tabs");
+  assert.ok(modeRule, ".files-mode-tabs rule exists");
+  assert.match(modeRule.body, /repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
+
+  // Save button hides when clean (editorDirty is false) and editor-more-menu participates in closeTransientPopovers.
+  const dirtyFn = dashboard.slice(dashboard.indexOf("function updateEditorDirtyState("), dashboard.indexOf("function updateEditorGutter("));
+  assert.match(dirtyFn, /ui\["editor-save-btn"\]\.hidden\s*=\s*!editorDirty/);
+  assert.match(dashboard, /if \(except !== "editor-more-menu"\) closeEditorMoreMenu\(\);/);
+});
+
 // ---- controls on glass -----------------------------------------------------------------------
 
 /** The declarations of every rule in a stylesheet whose selector contains all of `parts`. */

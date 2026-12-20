@@ -2,6 +2,15 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [1.23.1] - 2026-12-20
+
+### Fixed
+- **Fixed Live Wallpaper Motion Under macOS `Reduce Motion` & Eliminated `WKWebView` Wallpaper/Glass Lag (`src/wallpapers/_runtime.js`, `src/wallpapers/50-koi.js`, `src/wallpapers/12-fireflies.js`, `src/wallpapers/52-lenia.js`, `src/wallpapers/53-chladni.js`, `src/wallpapers/51-physarum.js`, `wallpaper-scenes.js`, `wallpaper.js`, `snow.js`, `material-render.js`, `material.css`).** Fixed explicitly selected Live Wallpapers (and opt-in Snow) freezing at `0 FPS` whenever macOS System Settings `Reduce motion` (`prefers-reduced-motion: reduce`) is enabled—adding an explicit **Pause wallpaper motion** checkbox instead—and replaced flaky `WKWebView` `document.hasFocus()` (`8 FPS` throttle) with `60 FPS` VSync `requestAnimationFrame` pacing while visible (`8 FPS` only when `windowIdle` is true); also eliminated 5 `WKWebView` rendering bottlenecks (split `.shell-merge-fill` into tight axis-aligned rects + single-pass `10px` live backdrop blur, replaced every-3s `drawNow() + getImageData()` GPU readbacks with `0ms` analytical palette sampling, capped Canvas 2D DPR at `1.0` with real `drawMs` adaptive scaling, pre-baked Koi Pond lily-pad/lotus sprites and removed per-fish `ctx.clip`, batched Fireflies from ~950 `stroke()` calls/frame to `<= 7`, and cut Lenia/Chladni/Physarum shader & particle load `2x–4.5x`).
+- **Universal Mutual-Exclusion Across Topbar, Sidebar & Composer Popovers (`dashboard.js`, `studio-hub.js`, `run-choices.js`).** Unified all transient popovers and menus (`Models`, `Themes`, `Studio`, `Split`, `Orchestrator`, `Workspace`, `Changes`, `Permissions`, `Vault`, `Memory`, `Run Choices`, `Editor File Menu`, `Climb`, `Handoff`, `Shortcuts`, and `Command Palette`) behind `closeTransientPopovers` (`RecodeClosePopovers`) and capture-phase outside-click listeners (preserving floating `.dd-list` `<select>` choices) so clicking from `Models` to `Themes` or `Studio` never leaves two popovers open at once.
+
+### Changed
+- **Modernized Flush `Files & Editor` IDE View (`index.html`, `dashboard.css`, `dashboard.js`).** Removed the duplicate 85px `.files-header` banner and triple-nested card borders in favor of a flush single-surface split IDE; fixed `.files-mode-tabs` so `Files | Search | Graph` sit on one 38px row alongside compact `+` / `↻` icon actions; decluttered the file tree (borderless colored extension micro-tags, hover-only folder `+`, byte sizes moved to tooltips); and replaced 10 competing editor toolbar buttons with a unified tab strip showing contextual dirty-only `Discard`/`Save`, `Ask Chat`, and a single `⋯` file actions menu (`Find & Replace`, `Run in Sandbox`, `Rename/Move`, `Duplicate`, `Copy Path`, `Delete`), plus full light-theme syntax highlighting.
+
 ## [1.23.0] - 2026-12-20
 
 ### Changed

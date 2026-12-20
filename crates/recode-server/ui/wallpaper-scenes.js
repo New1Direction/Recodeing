@@ -7,9 +7,10 @@
 
 (() => {
   const registry = new Map();
-  const MAX_PIXEL_RATIO = 1.5, DEFAULT_SCALE = 0.6, MIN_QUALITY = 0.45;
-  const QUALITY_DOWN = 0.85, QUALITY_UP = 1.08, SLOW_FRAME_FACTOR = 1.45, FAST_FRAME_FACTOR = 1.12;
-  const QUALITY_REVIEW_MS = 1500, DEFAULT_FPS = 30, IDLE_UNFOCUSED_FPS = 8;
+  const MAX_PIXEL_RATIO = 1.25, MAX_C2D_PIXEL_RATIO = 1.0, DEFAULT_SCALE = 0.6, MIN_QUALITY = 0.38;
+  const QUALITY_DOWN = 0.82, QUALITY_UP = 1.06, SLOW_FRAME_FACTOR = 1.45, FAST_FRAME_FACTOR = 1.12;
+  const MAX_DRAW_MS = 6.5, FAST_DRAW_MS = 3.0;
+  const QUALITY_REVIEW_MS = 900, DEFAULT_FPS = 60, IDLE_UNFOCUSED_FPS = 8;
   const PULSE_DECAY_PER_SECOND = 1.6, POINTER_EASE = 6;
   const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
   const sameVec3 = (a, b) => Boolean(a && b && a[0] === b[0] && a[1] === b[1] && a[2] === b[2]);
@@ -253,7 +254,7 @@
   }
 
   function canvas2d(setup) {
-    return (canvas) => {
+    const fn = (canvas) => {
       const context = canvas.getContext("2d", { alpha: false });
       if (!context) return null;
       const scene = setup(context);
@@ -262,9 +263,9 @@
         dispose() { scene.dispose?.(); },
       };
     };
+    fn.isCanvas2d = true;
+    return fn;
   }
-
-  const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   function play(canvas, id, env) {
     const scene = registry.get(id);
@@ -278,7 +279,7 @@
     const idleInterval = 1000 / IDLE_UNFOCUSED_FPS;
     const state = {
       raf: 0, timer: 0, last: 0, clock: 0, activity: 0.12, activityTarget: 0.12, pulse: 0,
-      quality: 1, paceTotal: 0, paceFrames: 0, paceSince: 0,
+      quality: 1, paceTotal: 0, drawTotal: 0, paceFrames: 0, paceSince: 0,
       pointer: { x: 0.5, y: 0.5, vx: 0, vy: 0, tx: 0.5, ty: 0.5, active: 0 },
       seed: Math.random() * 1000, disposed: false, frames: 0, warmed: false,
     };
@@ -315,7 +316,8 @@
         height = scene.fixedHeight;
         width = Math.max(2, Math.round((height * cssWidth) / cssHeight));
       } else {
-        const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO) * (scene.scale || DEFAULT_SCALE) * state.quality;
+        const maxDpr = scene.create?.isCanvas2d ? MAX_C2D_PIXEL_RATIO : MAX_PIXEL_RATIO;
+        const ratio = Math.min(window.devicePixelRatio || 1, maxDpr) * (scene.scale || DEFAULT_SCALE) * state.quality;
         width = Math.max(2, Math.round(cssWidth * ratio));
         height = Math.max(2, Math.round(cssHeight * ratio));
       }
@@ -324,8 +326,8 @@
 
     function targetInterval() {
       if (env.fps) return frameInterval;
-      const focused = typeof document.hasFocus === "function" ? document.hasFocus() : true;
-      if (!focused && state.activityTarget <= 0.2 && state.pulse <= 0.02 && state.pointer.active <= 0.05) {
+      const windowIdle = typeof document !== "undefined" && document.documentElement?.dataset?.windowIdle === "true";
+      if (windowIdle && state.activityTarget <= 0.2 && state.pulse <= 0.02 && state.pointer.active <= 0.05) {
         return Math.max(frameInterval, idleInterval);
       }
       return frameInterval;
@@ -371,15 +373,17 @@
       }
     }
 
-    function reviewQuality(now, delta, interval) {
+    function reviewQuality(now, delta, drawMs, interval) {
       if (scene.fixedHeight || interval > frameInterval) return;
       state.paceTotal += delta;
+      state.drawTotal += drawMs;
       state.paceFrames += 1;
       if (now - state.paceSince < QUALITY_REVIEW_MS) return;
-      const average = state.paceTotal / Math.max(1, state.paceFrames);
-      if (average > frameInterval * SLOW_FRAME_FACTOR) state.quality = Math.max(MIN_QUALITY, state.quality * QUALITY_DOWN);
-      else if (average < frameInterval * FAST_FRAME_FACTOR) state.quality = Math.min(1, state.quality * QUALITY_UP);
-      state.paceTotal = 0; state.paceFrames = 0; state.paceSince = now;
+      const frames = Math.max(1, state.paceFrames);
+      const average = state.paceTotal / frames, avgDraw = state.drawTotal / frames;
+      if (avgDraw > MAX_DRAW_MS || average > frameInterval * SLOW_FRAME_FACTOR) state.quality = Math.max(MIN_QUALITY, state.quality * QUALITY_DOWN);
+      else if (avgDraw < FAST_DRAW_MS && average < frameInterval * FAST_FRAME_FACTOR) state.quality = Math.min(1, state.quality * QUALITY_UP);
+      state.paceTotal = 0; state.drawTotal = 0; state.paceFrames = 0; state.paceSince = now;
     }
 
     function cancelPending() {
@@ -388,7 +392,7 @@
     }
 
     function canAnimate() {
-      return !state.disposed && !document.hidden && !reducedMotion();
+      return !state.disposed && !document.hidden && !env.paused;
     }
 
     function tick(now) {
@@ -396,33 +400,37 @@
       if (state.disposed) return;
       const interval = targetInterval();
       const delta = now - state.last;
-      if (delta >= interval - 1) {
+      if (delta >= interval - 4) {
         state.last = now;
         const dt = Math.min(0.1, delta / 1000);
         advance(dt);
+        const t0 = performance.now();
         drawOnce(dt, false);
-        reviewQuality(now, delta, interval);
+        reviewQuality(now, delta, performance.now() - t0, interval);
       }
       schedule();
     }
 
     function schedule() {
       if (state.raf || state.timer || !canAnimate()) return;
-      const wait = state.last > 0 ? targetInterval() - (performance.now() - state.last) : 0;
-      if (wait > 12) {
-        state.timer = window.setTimeout(() => {
-          state.timer = 0;
-          if (!state.raf && canAnimate()) state.raf = requestAnimationFrame(tick);
-        }, Math.max(4, Math.floor(wait - 5)));
-      } else {
-        state.raf = requestAnimationFrame(tick);
+      const interval = targetInterval();
+      if (interval > frameInterval + 1) {
+        const wait = state.last > 0 ? interval - (performance.now() - state.last) : 0;
+        if (wait > 12) {
+          state.timer = window.setTimeout(() => {
+            state.timer = 0;
+            if (!state.raf && canAnimate()) state.raf = requestAnimationFrame(tick);
+          }, Math.max(8, Math.floor(wait - 4)));
+          return;
+        }
       }
+      state.raf = requestAnimationFrame(tick);
     }
 
     function wake() {
       if (state.timer) { clearTimeout(state.timer); state.timer = 0; }
       state.paceSince = performance.now();
-      state.paceTotal = 0; state.paceFrames = 0;
+      state.paceTotal = 0; state.drawTotal = 0; state.paceFrames = 0;
       schedule();
     }
 
@@ -450,12 +458,10 @@
       state.pointer.active = 1;
     }
 
-    const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     window.addEventListener("pointermove", onPointer, { passive: true });
     window.addEventListener("resize", markSizeDirty, { passive: true });
     window.addEventListener("focus", wake, { passive: true });
     document.addEventListener("visibilitychange", sync);
-    motionQuery.addEventListener("change", sync);
     sync();
 
     return {
@@ -478,7 +484,6 @@
         window.removeEventListener("resize", markSizeDirty);
         window.removeEventListener("focus", wake);
         document.removeEventListener("visibilitychange", sync);
-        motionQuery.removeEventListener("change", sync);
         surface.dispose(true);
       },
     };
@@ -946,29 +951,26 @@
     name: "Fireflies",
     note: "A paddy field falling into step",
     family: "living",
-    scale: 0.8,
-    warmup: 60,
+    scale: 0.55,
+    warmup: 24,
     create: kit.canvas2d((ctx) => {
-      const scenery = document.createElement("canvas");
-      const trails = document.createElement("canvas");
-      let sceneryKey = "";
-      let random = makeRandom(0.5);
-      let flies = [];
-      let reeds = [];
+      const scenery = document.createElement("canvas"), trails = document.createElement("canvas"), glowSprite = document.createElement("canvas");
+      let sceneryKey = "", random = makeRandom(0.5), flies = [], reeds = [];
 
       function prepare(frame) {
         const { width, height } = ctx.canvas;
-        if (!flies.length) {
-          random = makeRandom(frame.seed);
-          flies = makeFlies(random);
-          reeds = makeReeds(random);
-        }
-        const key = `${width}x${height}:${frame.colors.bg.join()}:${frame.colors.b.join()}`;
+        if (!flies.length) { random = makeRandom(frame.seed); flies = makeFlies(random); reeds = makeReeds(random); }
+        const key = `${width}x${height}:${frame.colors.bg.join()}:${frame.colors.b.join()}:${frame.colors.a.join()}`;
         if (key === sceneryKey) return;
         sceneryKey = key;
-        scenery.width = trails.width = width;
-        scenery.height = trails.height = height;
-        // The same seed every time, so resizing never reshuffles the landscape.
+        scenery.width = trails.width = width; scenery.height = trails.height = height;
+        glowSprite.width = glowSprite.height = 64;
+        const gc = glowSprite.getContext("2d"), warm = mix([0.82, 1.0, 0.36], frame.colors.a, 0.3);
+        const grad = gc.createRadialGradient(32, 32, 0, 32, 32, 32);
+        grad.addColorStop(0, css(mix(warm, [1, 1, 0.9], 0.5), 0.55));
+        grad.addColorStop(0.3, css(warm, 0.2));
+        grad.addColorStop(1, css(warm, 0));
+        gc.fillStyle = grad; gc.fillRect(0, 0, 64, 64);
         paintScenery(scenery, width, height, frame.colors, makeRandom(frame.seed + 0.37));
       }
 
@@ -1024,50 +1026,42 @@
       }
 
       function exposeTrails(width, height, colors, pulse) {
-        // Each firefly's recent path is redrawn every frame from its own short history, oldest
-        // and dimmest first. (A fading buffer would be cheaper, but 8-bit alpha never fades all
-        // the way out, and the residue builds into a grey tangle within a minute.)
         const layer = trails.getContext("2d");
         layer.globalCompositeOperation = "source-over";
         layer.clearRect(0, 0, width, height);
         layer.globalCompositeOperation = "lighter";
         layer.lineCap = "round";
-        const warm = mix([0.82, 1.0, 0.36], colors.a, 0.3);
+        const warm = mix([0.82, 1.0, 0.36], colors.a, 0.3), alphas = [0.045, 0.14, 0.38, 0.82], buckets = [[], [], [], []];
         for (const fly of flies) {
           const path = fly.path;
-          layer.lineWidth = Math.max(1.2, height * 0.0048 * fly.depth);
           for (let index = 1; index < path.length; index++) {
-            const from = path[index - 1];
-            const to = path[index];
-            if (Math.abs(to.x - from.x) > 0.5) continue; // wrapped round the edge
-            const age = index / path.length; // 0 oldest, 1 newest
-            const light = (RESTING_GLOW + to.glow * to.glow + 0.25 * pulse) * age * age;
+            const from = path[index - 1], to = path[index];
+            if (Math.abs(to.x - from.x) > 0.5) continue;
+            const age = index / path.length, light = (RESTING_GLOW + to.glow * to.glow + 0.25 * pulse) * age * age;
             if (light < 0.012) continue;
-            layer.strokeStyle = css(warm, Math.min(1, 0.9 * light));
-            layer.beginPath();
-            layer.moveTo(from.x * width, from.y * height);
-            layer.lineTo(to.x * width, to.y * height);
-            layer.stroke();
+            buckets[light < 0.08 ? 0 : light < 0.24 ? 1 : light < 0.55 ? 2 : 3].push(from.x * width, from.y * height, to.x * width, to.y * height);
           }
+        }
+        layer.lineWidth = Math.max(1.2, height * 0.0036);
+        for (let b = 0; b < 4; b++) {
+          const segs = buckets[b];
+          if (!segs.length) continue;
+          layer.strokeStyle = css(warm, alphas[b]); layer.beginPath();
+          for (let k = 0; k < segs.length; k += 4) { layer.moveTo(segs[k], segs[k + 1]); layer.lineTo(segs[k + 2], segs[k + 3]); }
+          layer.stroke();
         }
       }
 
-      function drawGlows(width, height, colors, pulse) {
-        const warm = mix([0.82, 1.0, 0.36], colors.a, 0.3);
+      function drawGlows(width, height, _colors, pulse) {
         ctx.globalCompositeOperation = "lighter";
         for (const fly of flies) {
           const light = fly.glow * fly.glow + 0.2 * pulse;
           if (light < 0.03) continue;
-          const x = fly.x * width;
-          const y = fly.y * height;
-          const radius = (0.02 + 0.045 * light) * height * fly.depth;
-          const glow = ctx.createRadialGradient(x, y, 0, x, y, radius);
-          glow.addColorStop(0, css(mix(warm, [1, 1, 0.9], 0.5), 0.55 * light));
-          glow.addColorStop(0.3, css(warm, 0.2 * light));
-          glow.addColorStop(1, css(warm, 0));
-          ctx.fillStyle = glow;
-          ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+          const x = fly.x * width, y = fly.y * height, radius = (0.02 + 0.045 * light) * height * fly.depth;
+          ctx.globalAlpha = Math.min(1, light);
+          ctx.drawImage(glowSprite, x - radius, y - radius, radius * 2, radius * 2);
         }
+        ctx.globalAlpha = 1;
         ctx.globalCompositeOperation = "source-over";
       }
 
@@ -1085,16 +1079,20 @@
 
       function drawReeds(width, height, colors, time, breeze) {
         ctx.lineCap = "round";
-        for (const reed of reeds) {
-          const tone = mix(mix(colors.bg, [0, 0, 0], 0.45), colors.a, 0.07 + 0.1 * reed.near);
-          const baseX = reed.x * width;
-          const sway = (Math.sin(time * 0.45 + reed.x * 21) * 0.006 + breeze * 0.02) * width * (0.4 + reed.near);
-          const top = height - reed.height * height;
-          ctx.strokeStyle = css(tone, 1);
-          ctx.lineWidth = Math.max(1, reed.width * height * 0.0022);
+        const groups = [[], [], []];
+        for (const reed of reeds) groups[reed.near < 0.34 ? 0 : reed.near < 0.67 ? 1 : 2].push(reed);
+        for (let g = 0; g < 3; g++) {
+          if (!groups[g].length) continue;
+          const midNear = g * 0.4 + 0.15;
+          ctx.strokeStyle = css(mix(mix(colors.bg, [0, 0, 0], 0.45), colors.a, 0.07 + 0.1 * midNear), 1);
+          ctx.lineWidth = Math.max(1, (1.1 + g * 0.4) * height * 0.0022);
           ctx.beginPath();
-          ctx.moveTo(baseX, height + 2);
-          ctx.quadraticCurveTo(baseX + reed.lean * 14, height - reed.height * height * 0.55, baseX + reed.lean * 46 + sway, top);
+          for (const reed of groups[g]) {
+            const baseX = reed.x * width, top = height - reed.height * height;
+            const sway = (Math.sin(time * 0.45 + reed.x * 21) * 0.006 + breeze * 0.02) * width * (0.4 + reed.near);
+            ctx.moveTo(baseX, height + 2);
+            ctx.quadraticCurveTo(baseX + reed.lean * 14, height - reed.height * height * 0.55, baseX + reed.lean * 46 + sway, top);
+          }
           ctx.stroke();
         }
       }
@@ -3556,8 +3554,8 @@
     name: "Koi pond",
     note: "Koi gliding under lily pads",
     family: "living",
-    scale: 0.7,
-    warmup: 60,
+    scale: 0.55,
+    warmup: 24,
     create: kit.canvas2d((ctx) => {
       const random = makeRandom(90210);
       const fish = Array.from({ length: FISH_COUNT }, (_, index) => makeFish(random, index)).sort((a, b) => a.depth - b.depth);
@@ -3567,7 +3565,7 @@
       }));
       const petals = Array.from({ length: 8 }, () => ({ u: random(), v: random(), spin: random() * 6, size: 0.008 + random() * 0.006, drift: 0.5 + random() }));
       const ripples = [];
-      let floor = null, floorKey = "", caustics = null, veil = null, lastPulse = 0, rippleClock = 2;
+      let floor = null, floorKey = "", caustics = null, veil = null, padSprites = [], lastPulse = 0, rippleClock = 2;
 
       function palette(colors) {
         const isLight = 0.2126 * colors.bg[0] + 0.7152 * colors.bg[1] + 0.0722 * colors.bg[2] > 0.5;
@@ -3714,67 +3712,63 @@
       function drawFish(f, H, tones) {
         const sink = (1 - f.depth) * 0.4; // deeper fish take on the colour of the water
         const tint = (color) => mix(color, tones.water, sink);
+        const L = f.length * f.size * H;
         fins(f, H, tones, css(tint(mix(f.base, WHITE, 0.5)), 0.6));
         ctx.fillStyle = css(tint(f.base));
         ctx.fill(f.path);
-        ctx.save();
-        ctx.clip(f.path);
         for (const mark of f.marks) {
           const i = Math.floor(mark.joint), t = mark.joint - i;
-          const x = f.px[i] + (f.px[i + 1] - f.px[i]) * t + f.nx[i] * mark.side * f.half * WIDTHS[i];
-          const y = f.py[i] + (f.py[i + 1] - f.py[i]) * t + f.ny[i] * mark.side * f.half * WIDTHS[i];
-          ctx.fillStyle = css(tint(mark.color));
-          ctx.beginPath();
-          ctx.ellipse(x, y, mark.radius * f.length * f.size * H * 1.5, mark.radius * f.length * f.size * H, Math.atan2(f.ny[i], f.nx[i]) + 1.57, 0, 7);
-          ctx.fill();
+          const bodyW = f.half * (WIDTHS[i] + (WIDTHS[i + 1] - WIDTHS[i]) * t);
+          const lat = Math.max(-0.5, Math.min(0.5, mark.side * 0.52)) * bodyW;
+          const x = f.px[i] + (f.px[i + 1] - f.px[i]) * t + f.nx[i] * lat;
+          const y = f.py[i] + (f.py[i + 1] - f.py[i]) * t + f.ny[i] * lat;
+          const ry = Math.min(mark.radius * L, bodyW * 0.74), rx = Math.min(mark.radius * L * 1.45, bodyW * 1.15);
+          if (ry < 0.6) continue;
+          ctx.fillStyle = css(tint(mark.color)); ctx.beginPath(); ctx.ellipse(x, y, rx, ry, Math.atan2(f.ny[i], f.nx[i]) + 1.57, 0, 7); ctx.fill();
         }
-        ctx.lineWidth = f.half * 0.9; // the flanks fall away into shade, the back catches the light
-        ctx.strokeStyle = "rgba(0,0,0,0.24)";
-        ctx.stroke(f.path);
-        ctx.lineCap = "round";
-        ctx.lineWidth = f.half * 0.5;
-        ctx.strokeStyle = "rgba(255,255,255,0.13)";
-        ctx.beginPath();
-        ctx.moveTo(f.px[0], f.py[0]);
+        ctx.lineCap = "round"; ctx.lineWidth = f.half * 0.46; ctx.strokeStyle = "rgba(255,255,255,0.13)";
+        ctx.beginPath(); ctx.moveTo(f.px[0], f.py[0]);
         for (let i = 1; i < SPINE - 2; i++) ctx.lineTo(f.px[i], f.py[i]);
         ctx.stroke();
-        ctx.restore();
         ctx.fillStyle = "rgba(0,0,0,0.75)"; // eyes
-        for (const side of [1, -1]) {
-          ctx.beginPath();
-          ctx.arc(f.px[0] + f.nx[0] * side * f.half * 0.5, f.py[0] + f.ny[0] * side * f.half * 0.5, Math.max(0.8, f.half * 0.13), 0, 7);
-          ctx.fill();
-        }
+        for (const side of [1, -1]) { ctx.beginPath(); ctx.arc(f.px[0] + f.nx[0] * side * f.half * 0.5, f.py[0] + f.ny[0] * side * f.half * 0.5, Math.max(0.8, f.half * 0.13), 0, 7); ctx.fill(); }
       }
 
-      function drawPad(pad, W, H, tones, time, shadow) {
-        const x = pad.u * W + Math.sin(time * 0.11 + pad.bob) * H * 0.006, y = pad.v * H + Math.cos(time * 0.09 + pad.bob) * H * 0.005;
-        const r = pad.radius * H, spin = pad.spin + Math.sin(time * 0.05 + pad.bob) * 0.15;
-        ctx.beginPath();
-        ctx.moveTo(x + (shadow ? r * 0.3 : 0), y + (shadow ? r * 0.38 : 0));
-        ctx.arc(x + (shadow ? r * 0.3 : 0), y + (shadow ? r * 0.38 : 0), r, spin + 0.16, spin + Math.PI * 2 - 0.16);
-        ctx.closePath();
-        if (shadow) { ctx.fillStyle = `rgba(0,0,0,${tones.isLight ? 0.16 : 0.34})`; ctx.fill(); return; }
-        const sheen = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r);
-        sheen.addColorStop(0, css(mix(tones.leaf, [1, 1, 1], 0.14)));
-        sheen.addColorStop(1, css(mix(tones.leaf, [0, 0, 0], 0.3)));
-        ctx.fillStyle = sheen;
-        ctx.fill();
-        ctx.strokeStyle = css(mix(tones.leaf, [1, 1, 1], 0.3), 0.3);
-        ctx.lineWidth = Math.max(0.6, r * 0.018);
-        ctx.beginPath();
-        for (let k = 1; k < 12; k++) { const a = spin + 0.16 + (k / 12) * (Math.PI * 2 - 0.32); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a) * r * 0.93, y + Math.sin(a) * r * 0.93); }
-        ctx.stroke();
-        if (!pad.flower) return;
-        for (let ring = 0; ring < 3; ring++) { // a lotus: three whorls of petals
-          ctx.fillStyle = css(mix(tones.bloom, [1, 1, 1], ring * 0.22), 0.9);
-          for (let k = 0; k < 9 - ring * 2; k++) {
-            const a = spin + ring * 0.4 + (k / (9 - ring * 2)) * Math.PI * 2, reach = r * (0.36 - ring * 0.1);
-            ctx.beginPath();
-            ctx.ellipse(x + r * 0.25 + Math.cos(a) * reach * 0.6, y - r * 0.2 + Math.sin(a) * reach * 0.6, reach * 0.62, reach * 0.26, a, 0, 7);
-            ctx.fill();
+      function bakePadSprites(H, tones) {
+        return pads.map((pad) => {
+          const r = Math.max(4, pad.radius * H), side = Math.ceil(r * 2.5), cx = side * 0.5, cy = side * 0.5;
+          const shadow = document.createElement("canvas"), lit = document.createElement("canvas");
+          shadow.width = shadow.height = lit.width = lit.height = side;
+          const sc = shadow.getContext("2d"), lc = lit.getContext("2d");
+          sc.fillStyle = `rgba(0,0,0,${tones.isLight ? 0.16 : 0.34})`;
+          sc.beginPath(); sc.moveTo(cx, cy); sc.arc(cx, cy, r, 0.16, Math.PI * 2 - 0.16); sc.closePath(); sc.fill();
+          lc.beginPath(); lc.moveTo(cx, cy); lc.arc(cx, cy, r, 0.16, Math.PI * 2 - 0.16); lc.closePath();
+          const sheen = lc.createRadialGradient(cx - r * 0.35, cy - r * 0.4, r * 0.1, cx, cy, r);
+          sheen.addColorStop(0, css(mix(tones.leaf, [1, 1, 1], 0.14))); sheen.addColorStop(1, css(mix(tones.leaf, [0, 0, 0], 0.3)));
+          lc.fillStyle = sheen; lc.fill();
+          lc.strokeStyle = css(mix(tones.leaf, [1, 1, 1], 0.3), 0.3); lc.lineWidth = Math.max(0.6, r * 0.018); lc.beginPath();
+          for (let k = 1; k < 12; k++) { const a = 0.16 + (k / 12) * (Math.PI * 2 - 0.32); lc.moveTo(cx, cy); lc.lineTo(cx + Math.cos(a) * r * 0.93, cy + Math.sin(a) * r * 0.93); }
+          lc.stroke();
+          if (pad.flower) {
+            for (let ring = 0; ring < 3; ring++) {
+              lc.fillStyle = css(mix(tones.bloom, [1, 1, 1], ring * 0.22), 0.9);
+              for (let k = 0; k < 9 - ring * 2; k++) {
+                const a = ring * 0.4 + (k / (9 - ring * 2)) * Math.PI * 2, reach = r * (0.36 - ring * 0.1);
+                lc.beginPath(); lc.ellipse(cx + r * 0.25 + Math.cos(a) * reach * 0.6, cy - r * 0.2 + Math.sin(a) * reach * 0.6, reach * 0.62, reach * 0.26, a, 0, 7); lc.fill();
+              }
+            }
           }
-        }
+          return { r, half: side * 0.5, shadow, lit };
+        });
+      }
+
+      function drawPad(pad, sprite, W, H, time, isShadow) {
+        const x = pad.u * W + Math.sin(time * 0.11 + pad.bob) * H * 0.006 + (isShadow ? sprite.r * 0.3 : 0);
+        const y = pad.v * H + Math.cos(time * 0.09 + pad.bob) * H * 0.005 + (isShadow ? sprite.r * 0.38 : 0);
+        const spin = pad.spin + Math.sin(time * 0.05 + pad.bob) * 0.15;
+        const c = Math.cos(spin), s = Math.sin(spin);
+        ctx.setTransform(c, s, -s, c, x, y);
+        ctx.drawImage(isShadow ? sprite.shadow : sprite.lit, -sprite.half, -sprite.half);
       }
 
       return {
@@ -3782,36 +3776,34 @@
           const W = ctx.canvas.width, H = ctx.canvas.height, aspect = W / H;
           const tones = palette(frame.colors);
           const key = `${W}x${H}:${frame.colors.bg}:${frame.colors.a}`;
-          if (key !== floorKey) { floorKey = key; floor = buildFloor(W, H, tones); caustics = ctx.createPattern(makeCaustics(tones.glint), "repeat"); veil = document.createElement("canvas"); veil.width = floor.width; veil.height = floor.height; }
-          steer(frame, aspect);
-          ctx.globalCompositeOperation = "source-over";
-          ctx.globalAlpha = 1;
-          ctx.drawImage(floor, 0, 0, W, H);
-          // Caustics: two layers of the tile slide past each other at half resolution, then go on as light.
-          const light = veil.getContext("2d");
-          const zoom = veil.height / 520;
-          light.setTransform(1, 0, 0, 1, 0, 0);
-          light.clearRect(0, 0, veil.width, veil.height);
-          light.fillStyle = caustics;
-          for (const [scale, vx, vy, alpha] of [[3.1, 3.1, 1.7, 0.06], [2.2, -2.3, 2.6, 0.05]]) {
-            light.globalAlpha = alpha * (tones.isLight ? 3 : 1);
-            light.setTransform(scale * zoom, 0.12 * zoom, -0.1 * zoom, scale * zoom, frame.time * vx * zoom, frame.time * vy * zoom);
-            light.fillRect(-veil.width, -veil.height, veil.width * 3, veil.height * 3);
+          if (key !== floorKey) {
+            floorKey = key; floor = buildFloor(W, H, tones); caustics = ctx.createPattern(makeCaustics(tones.glint), "repeat");
+            veil = document.createElement("canvas"); veil.width = Math.max(2, W >> 2); veil.height = Math.max(2, H >> 2); padSprites = bakePadSprites(H, tones);
           }
-          ctx.globalCompositeOperation = tones.isLight ? "soft-light" : "lighter";
-          ctx.drawImage(veil, 0, 0, W, H);
-          ctx.globalCompositeOperation = "source-over";
+          steer(frame, aspect);
+          ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = "source-over"; ctx.globalAlpha = 1;
+          ctx.drawImage(floor, 0, 0, W, H);
+          const light = veil.getContext("2d"), zoom = veil.height / 260;
+          light.setTransform(1, 0, 0, 1, 0, 0); light.clearRect(0, 0, veil.width, veil.height); light.fillStyle = caustics;
+          for (const [scale, vx, vy, alpha] of [[3.1, 3.1, 1.7, 0.06], [2.2, -2.3, 2.6, 0.05]]) {
+            const step = 192 * scale * zoom, inv = 1 / (scale * zoom);
+            const ox = ((frame.time * vx * zoom) % step + step) % step, oy = ((frame.time * vy * zoom) % step + step) % step;
+            light.globalAlpha = alpha * (tones.isLight ? 1.5 : 1);
+            light.setTransform(scale * zoom, 0, 0, scale * zoom, ox - step, oy - step);
+            light.fillRect(0, 0, (veil.width + step * 2) * inv, (veil.height + step * 2) * inv);
+          }
+          ctx.globalCompositeOperation = "lighter"; ctx.drawImage(veil, 0, 0, W, H); ctx.globalCompositeOperation = "source-over";
           ctx.fillStyle = `rgba(0,0,0,${tones.isLight ? 0.16 : 0.3})`;
-          for (const f of fish) { // shadows lie on the floor, further from fish that swim near the surface
+          for (const f of fish) {
             pose(f, H);
             const drop = (0.02 + 0.035 * f.depth) * H;
-            ctx.translate(drop * 0.8, drop);
+            ctx.setTransform(1, 0, 0, 1, drop * 0.8, drop);
             ctx.fill(f.path);
-            ctx.translate(-drop * 0.8, -drop);
           }
-          for (const pad of pads) drawPad(pad, W, H, tones, frame.time, true);
+          for (let idx = 0; idx < pads.length; idx++) drawPad(pads[idx], padSprites[idx], W, H, frame.time, true);
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
           for (const f of fish) drawFish(f, H, tones);
-          for (const petal of petals) { // petals drift with a faint breeze and wrap around
+          for (const petal of petals) {
             petal.u = (petal.u + (frame.dt || 0) * 0.0035 * petal.drift + 1) % 1;
             const x = petal.u * (W + 40) - 20, y = ((petal.v + 0.03 * Math.sin(frame.time * 0.07 * petal.drift + petal.spin)) % 1) * H;
             ctx.fillStyle = css(tones.bloom, 0.8);
@@ -3819,7 +3811,8 @@
             ctx.ellipse(x, y, petal.size * H, petal.size * H * 0.55, petal.spin + frame.time * 0.04 * petal.drift, 0, 7);
             ctx.fill();
           }
-          for (const pad of pads) drawPad(pad, W, H, tones, frame.time, false);
+          for (let idx = 0; idx < pads.length; idx++) drawPad(pads[idx], padSprites[idx], W, H, frame.time, false);
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
           ctx.lineWidth = Math.max(1, H * 0.0016);
           for (const ripple of ripples) { // rings on the surface
             const life = ripple.age / ripple.life;
@@ -3850,10 +3843,10 @@
 (() => {
   const { register } = globalThis.RecodeScenes;
 
-  const AGENT_SIDE = 224; // agents = side squared, about fifty thousand
-  const TRAIL_LONG_SIDE = 576; // trail texels along the longer canvas side
+  const AGENT_SIDE = 152; // agents = side squared, ~23k
+  const TRAIL_LONG_SIDE = 416; // trail texels along the longer canvas side
   const SENSOR_REACH = 9; // trail texels ahead that an agent can smell
-  const DEPOSIT = 0.55;
+  const DEPOSIT = 0.85;
   const DECAY = 0.9;
   const CROWDED = 18; // trail strength at which a vein is full
   const RESPAWN_CHANCE = 0.0007; // per agent per step
@@ -4103,8 +4096,8 @@
     name: "Physarum",
     note: "Slime mould growing its veins",
     family: "living",
-    scale: 0.7,
-    warmup: 240,
+    scale: 0.6,
+    warmup: 80,
     create,
   });
 })();
@@ -4125,12 +4118,12 @@
 (() => {
   const { register, kit } = globalThis.RecodeScenes;
 
-  const KERNEL_RADIUS = 10; // cells
+  const KERNEL_RADIUS = 7; // cells
   const GROWTH_CENTRE = 0.15; // the neighbourhood average at which a cell grows fastest
   const GROWTH_WIDTH = 0.015;
-  const TIME_STEP = 0.1;
+  const TIME_STEP = 0.19;
   const BIRTH_CELL = 32; // births are decided per block of this many cells
-  const BIRTH_EVERY = 120; // simulation steps between rounds of births
+  const BIRTH_EVERY = 60; // simulation steps between rounds of births
   const SEED_SIDE = 20;
   // One glider, 20 x 20 cells, each digit a ninth of full strength.
   const SEED_ROWS = [
@@ -4173,10 +4166,10 @@
     note: "Soft creatures gliding in dark water",
     family: "living",
     scale: 0.5,
-    warmup: 45,
+    warmup: 24,
     create: kit.feedback({
-      size: 176,
-      steps: 2,
+      size: 152,
+      steps: 1,
       init: `${SEED_GLSL}
         void main() { outColor = vec4(birth(0.0, 0.22).x, 0.0, 0.0, 0.0); }`,
       sim: `${SEED_GLSL}
@@ -4282,9 +4275,9 @@
 (() => {
   const { register } = globalThis.RecodeScenes;
 
-  const GRAIN_COUNT = 52000;
-  const GRID_WIDTH = 240; // amplitude lookup grid, read with interpolation
-  const GRID_HEIGHT = 135;
+  const GRAIN_COUNT = 20000;
+  const GRID_WIDTH = 160; // amplitude lookup grid, read with interpolation
+  const GRID_HEIGHT = 90;
   const STEP = 0.022;
   const REST_JITTER = 0.012; // grains never lie perfectly still, so a line of sand has some width // a grain's throw at full amplitude, in plate heights per frame
   const RETUNE_SECONDS = [24, 40]; // scene seconds between changes of frequency
@@ -4499,15 +4492,15 @@
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, grains);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-        const size = Math.max(1.2, canvas.height / 300);
+        const size = Math.max(1.35, canvas.height / 270);
         const sandColor = isLight ? [0.2, 0.17, 0.13] : [0.84 + 0.04 * frame.colors.a[0], 0.78 + 0.04 * frame.colors.a[1], 0.66 + 0.04 * frame.colors.a[2]];
         gl.uniform1f(gl.getUniformLocation(grainProgram, "u_size"), size * 1.25);
         gl.uniform2f(gl.getUniformLocation(grainProgram, "u_shift"), (size * 1.1) / canvas.width, (-size * 1.4) / canvas.height);
-        gl.uniform4f(gl.getUniformLocation(grainProgram, "u_color"), 0, 0, 0, isLight ? 0.12 : 0.3);
+        gl.uniform4f(gl.getUniformLocation(grainProgram, "u_color"), 0, 0, 0, isLight ? 0.15 : 0.34);
         gl.drawArrays(gl.POINTS, 0, GRAIN_COUNT);
         gl.uniform1f(gl.getUniformLocation(grainProgram, "u_size"), size);
         gl.uniform2f(gl.getUniformLocation(grainProgram, "u_shift"), 0, 0);
-        gl.uniform4f(gl.getUniformLocation(grainProgram, "u_color"), sandColor[0], sandColor[1], sandColor[2], 0.62);
+        gl.uniform4f(gl.getUniformLocation(grainProgram, "u_color"), sandColor[0], sandColor[1], sandColor[2], 0.72);
         gl.drawArrays(gl.POINTS, 0, GRAIN_COUNT);
         gl.disable(gl.BLEND);
       },
@@ -4528,8 +4521,8 @@
     name: "Chladni",
     note: "Sand finding a plate's still lines",
     family: "living",
-    scale: 0.6,
-    warmup: 200,
+    scale: 0.55,
+    warmup: 80,
     create,
   });
 })();

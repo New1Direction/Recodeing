@@ -12,9 +12,9 @@
 (() => {
   const { register } = globalThis.RecodeScenes;
 
-  const GRAIN_COUNT = 52000;
-  const GRID_WIDTH = 240; // amplitude lookup grid, read with interpolation
-  const GRID_HEIGHT = 135;
+  const GRAIN_COUNT = 20000;
+  const GRID_WIDTH = 160; // amplitude lookup grid, read with interpolation
+  const GRID_HEIGHT = 90;
   const STEP = 0.022;
   const REST_JITTER = 0.012; // grains never lie perfectly still, so a line of sand has some width // a grain's throw at full amplitude, in plate heights per frame
   const RETUNE_SECONDS = [24, 40]; // scene seconds between changes of frequency
@@ -229,15 +229,15 @@
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, grains);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-        const size = Math.max(1.2, canvas.height / 300);
+        const size = Math.max(1.35, canvas.height / 270);
         const sandColor = isLight ? [0.2, 0.17, 0.13] : [0.84 + 0.04 * frame.colors.a[0], 0.78 + 0.04 * frame.colors.a[1], 0.66 + 0.04 * frame.colors.a[2]];
         gl.uniform1f(gl.getUniformLocation(grainProgram, "u_size"), size * 1.25);
         gl.uniform2f(gl.getUniformLocation(grainProgram, "u_shift"), (size * 1.1) / canvas.width, (-size * 1.4) / canvas.height);
-        gl.uniform4f(gl.getUniformLocation(grainProgram, "u_color"), 0, 0, 0, isLight ? 0.12 : 0.3);
+        gl.uniform4f(gl.getUniformLocation(grainProgram, "u_color"), 0, 0, 0, isLight ? 0.15 : 0.34);
         gl.drawArrays(gl.POINTS, 0, GRAIN_COUNT);
         gl.uniform1f(gl.getUniformLocation(grainProgram, "u_size"), size);
         gl.uniform2f(gl.getUniformLocation(grainProgram, "u_shift"), 0, 0);
-        gl.uniform4f(gl.getUniformLocation(grainProgram, "u_color"), sandColor[0], sandColor[1], sandColor[2], 0.62);
+        gl.uniform4f(gl.getUniformLocation(grainProgram, "u_color"), sandColor[0], sandColor[1], sandColor[2], 0.72);
         gl.drawArrays(gl.POINTS, 0, GRAIN_COUNT);
         gl.disable(gl.BLEND);
       },
@@ -258,8 +258,8 @@
     name: "Chladni",
     note: "Sand finding a plate's still lines",
     family: "living",
-    scale: 0.6,
-    warmup: 200,
+    scale: 0.55,
+    warmup: 80,
     create,
   });
 })();

@@ -6,9 +6,10 @@
 
 (() => {
   const registry = new Map();
-  const MAX_PIXEL_RATIO = 1.5, DEFAULT_SCALE = 0.6, MIN_QUALITY = 0.45;
-  const QUALITY_DOWN = 0.85, QUALITY_UP = 1.08, SLOW_FRAME_FACTOR = 1.45, FAST_FRAME_FACTOR = 1.12;
-  const QUALITY_REVIEW_MS = 1500, DEFAULT_FPS = 30, IDLE_UNFOCUSED_FPS = 8;
+  const MAX_PIXEL_RATIO = 1.25, MAX_C2D_PIXEL_RATIO = 1.0, DEFAULT_SCALE = 0.6, MIN_QUALITY = 0.38;
+  const QUALITY_DOWN = 0.82, QUALITY_UP = 1.06, SLOW_FRAME_FACTOR = 1.45, FAST_FRAME_FACTOR = 1.12;
+  const MAX_DRAW_MS = 6.5, FAST_DRAW_MS = 3.0;
+  const QUALITY_REVIEW_MS = 900, DEFAULT_FPS = 60, IDLE_UNFOCUSED_FPS = 8;
   const PULSE_DECAY_PER_SECOND = 1.6, POINTER_EASE = 6;
   const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
   const sameVec3 = (a, b) => Boolean(a && b && a[0] === b[0] && a[1] === b[1] && a[2] === b[2]);
@@ -252,7 +253,7 @@
   }
 
   function canvas2d(setup) {
-    return (canvas) => {
+    const fn = (canvas) => {
       const context = canvas.getContext("2d", { alpha: false });
       if (!context) return null;
       const scene = setup(context);
@@ -261,9 +262,9 @@
         dispose() { scene.dispose?.(); },
       };
     };
+    fn.isCanvas2d = true;
+    return fn;
   }
-
-  const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   function play(canvas, id, env) {
     const scene = registry.get(id);
@@ -277,7 +278,7 @@
     const idleInterval = 1000 / IDLE_UNFOCUSED_FPS;
     const state = {
       raf: 0, timer: 0, last: 0, clock: 0, activity: 0.12, activityTarget: 0.12, pulse: 0,
-      quality: 1, paceTotal: 0, paceFrames: 0, paceSince: 0,
+      quality: 1, paceTotal: 0, drawTotal: 0, paceFrames: 0, paceSince: 0,
       pointer: { x: 0.5, y: 0.5, vx: 0, vy: 0, tx: 0.5, ty: 0.5, active: 0 },
       seed: Math.random() * 1000, disposed: false, frames: 0, warmed: false,
     };
@@ -314,7 +315,8 @@
         height = scene.fixedHeight;
         width = Math.max(2, Math.round((height * cssWidth) / cssHeight));
       } else {
-        const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO) * (scene.scale || DEFAULT_SCALE) * state.quality;
+        const maxDpr = scene.create?.isCanvas2d ? MAX_C2D_PIXEL_RATIO : MAX_PIXEL_RATIO;
+        const ratio = Math.min(window.devicePixelRatio || 1, maxDpr) * (scene.scale || DEFAULT_SCALE) * state.quality;
         width = Math.max(2, Math.round(cssWidth * ratio));
         height = Math.max(2, Math.round(cssHeight * ratio));
       }
@@ -323,8 +325,8 @@
 
     function targetInterval() {
       if (env.fps) return frameInterval;
-      const focused = typeof document.hasFocus === "function" ? document.hasFocus() : true;
-      if (!focused && state.activityTarget <= 0.2 && state.pulse <= 0.02 && state.pointer.active <= 0.05) {
+      const windowIdle = typeof document !== "undefined" && document.documentElement?.dataset?.windowIdle === "true";
+      if (windowIdle && state.activityTarget <= 0.2 && state.pulse <= 0.02 && state.pointer.active <= 0.05) {
         return Math.max(frameInterval, idleInterval);
       }
       return frameInterval;
@@ -370,15 +372,17 @@
       }
     }
 
-    function reviewQuality(now, delta, interval) {
+    function reviewQuality(now, delta, drawMs, interval) {
       if (scene.fixedHeight || interval > frameInterval) return;
       state.paceTotal += delta;
+      state.drawTotal += drawMs;
       state.paceFrames += 1;
       if (now - state.paceSince < QUALITY_REVIEW_MS) return;
-      const average = state.paceTotal / Math.max(1, state.paceFrames);
-      if (average > frameInterval * SLOW_FRAME_FACTOR) state.quality = Math.max(MIN_QUALITY, state.quality * QUALITY_DOWN);
-      else if (average < frameInterval * FAST_FRAME_FACTOR) state.quality = Math.min(1, state.quality * QUALITY_UP);
-      state.paceTotal = 0; state.paceFrames = 0; state.paceSince = now;
+      const frames = Math.max(1, state.paceFrames);
+      const average = state.paceTotal / frames, avgDraw = state.drawTotal / frames;
+      if (avgDraw > MAX_DRAW_MS || average > frameInterval * SLOW_FRAME_FACTOR) state.quality = Math.max(MIN_QUALITY, state.quality * QUALITY_DOWN);
+      else if (avgDraw < FAST_DRAW_MS && average < frameInterval * FAST_FRAME_FACTOR) state.quality = Math.min(1, state.quality * QUALITY_UP);
+      state.paceTotal = 0; state.drawTotal = 0; state.paceFrames = 0; state.paceSince = now;
     }
 
     function cancelPending() {
@@ -387,7 +391,7 @@
     }
 
     function canAnimate() {
-      return !state.disposed && !document.hidden && !reducedMotion();
+      return !state.disposed && !document.hidden && !env.paused;
     }
 
     function tick(now) {
@@ -395,33 +399,37 @@
       if (state.disposed) return;
       const interval = targetInterval();
       const delta = now - state.last;
-      if (delta >= interval - 1) {
+      if (delta >= interval - 4) {
         state.last = now;
         const dt = Math.min(0.1, delta / 1000);
         advance(dt);
+        const t0 = performance.now();
         drawOnce(dt, false);
-        reviewQuality(now, delta, interval);
+        reviewQuality(now, delta, performance.now() - t0, interval);
       }
       schedule();
     }
 
     function schedule() {
       if (state.raf || state.timer || !canAnimate()) return;
-      const wait = state.last > 0 ? targetInterval() - (performance.now() - state.last) : 0;
-      if (wait > 12) {
-        state.timer = window.setTimeout(() => {
-          state.timer = 0;
-          if (!state.raf && canAnimate()) state.raf = requestAnimationFrame(tick);
-        }, Math.max(4, Math.floor(wait - 5)));
-      } else {
-        state.raf = requestAnimationFrame(tick);
+      const interval = targetInterval();
+      if (interval > frameInterval + 1) {
+        const wait = state.last > 0 ? interval - (performance.now() - state.last) : 0;
+        if (wait > 12) {
+          state.timer = window.setTimeout(() => {
+            state.timer = 0;
+            if (!state.raf && canAnimate()) state.raf = requestAnimationFrame(tick);
+          }, Math.max(8, Math.floor(wait - 4)));
+          return;
+        }
       }
+      state.raf = requestAnimationFrame(tick);
     }
 
     function wake() {
       if (state.timer) { clearTimeout(state.timer); state.timer = 0; }
       state.paceSince = performance.now();
-      state.paceTotal = 0; state.paceFrames = 0;
+      state.paceTotal = 0; state.drawTotal = 0; state.paceFrames = 0;
       schedule();
     }
 
@@ -449,12 +457,10 @@
       state.pointer.active = 1;
     }
 
-    const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     window.addEventListener("pointermove", onPointer, { passive: true });
     window.addEventListener("resize", markSizeDirty, { passive: true });
     window.addEventListener("focus", wake, { passive: true });
     document.addEventListener("visibilitychange", sync);
-    motionQuery.addEventListener("change", sync);
     sync();
 
     return {
@@ -477,7 +483,6 @@
         window.removeEventListener("resize", markSizeDirty);
         window.removeEventListener("focus", wake);
         document.removeEventListener("visibilitychange", sync);
-        motionQuery.removeEventListener("change", sync);
         surface.dispose(true);
       },
     };

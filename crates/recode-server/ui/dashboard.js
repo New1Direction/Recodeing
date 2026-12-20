@@ -510,6 +510,9 @@ const ui = Object.fromEntries(
     "editor-ask-btn",
     "editor-run-btn",
     "editor-duplicate-btn",
+    "editor-more-btn",
+    "editor-more-menu",
+    "editor-browser-sep",
     "rail-new-chat-btn",
     "rail-convs-list",
     "chat-changes-bar",
@@ -4125,10 +4128,10 @@ ui["inspector-close-btn"]?.addEventListener("click", toggleInspector);
 ui["rail-cmdk-btn"]?.addEventListener("click", () => openCmdk());
 ui["split-trigger"]?.addEventListener("click", (event) => {
   event.stopPropagation();
-  closeOrchestratorMenu();
   const menu = ui["split-menu"];
   if (!menu) return;
   const open = menu.hidden;
+  if (open) closeTransientPopovers("split-menu");
   menu.hidden = !open;
   ui["split-trigger"].setAttribute("aria-expanded", open ? "true" : "false");
 });
@@ -4294,6 +4297,7 @@ ui["orchestrator-btn"]?.addEventListener("click", (event) => {
   const menu = ui["orchestrator-menu"];
   if (!menu) return;
   const open = menu.hidden;
+  if (open) closeTransientPopovers("orchestrator-menu");
   menu.hidden = !open;
   ui["orchestrator-btn"].setAttribute("aria-expanded", open ? "true" : "false");
 });
@@ -4309,6 +4313,7 @@ document.querySelectorAll(".orch-choice").forEach((btn) => {
 });
 
 document.addEventListener("click", (event) => {
+  if (event.composedPath().some((n) => n?.classList?.contains?.("dd-list"))) return;
   const menu = ui["orchestrator-menu"];
   const btn = ui["orchestrator-btn"];
   if (menu && !menu.hidden && !menu.contains(event.target) && !btn?.contains(event.target)) {
@@ -4374,6 +4379,11 @@ document.addEventListener("click", (event) => {
   if (sMenu && !sMenu.hidden && !sMenu.contains(event.target) && !sBtn?.contains(event.target)) {
     closeSplitMenu();
   }
+  const eMenu = ui["editor-more-menu"];
+  const eBtn = ui["editor-more-btn"];
+  if (eMenu && !eMenu.hidden && !eMenu.contains(event.target) && !eBtn?.contains(event.target)) {
+    closeEditorMoreMenu();
+  }
   const sPal = ui["slash-palette"];
   if (
     sPal &&
@@ -4384,7 +4394,7 @@ document.addEventListener("click", (event) => {
   ) {
     hideSlashPalette();
   }
-});
+}, true);
 
 document.addEventListener("keydown", (event) => {
   const hasMod = (event.metaKey || event.ctrlKey) && !event.altKey;
@@ -4434,19 +4444,7 @@ document.addEventListener("keydown", (event) => {
   }
   if (event.key === "Escape") {
     if (globalThis.RecodeAgentReady?.handleEscape?.(event)) return;
-    globalThis.RecodeClimb?.close?.();
-    closeShortcutsModal();
-    closeCmdk();
-    closeSplitMenu();
-    closeOrchestratorMenu();
-    closeThemePopover();
-    closeModelsModal();
-    closeWorkspacePopover();
-    closeChangesModal();
-    closeHandoffModal();
-    closePermPopover();
-    closeVaultPopover();
-    closeMemoryPopover();
+    closeTransientPopovers();
     hideSlashPalette();
   }
 });
@@ -4588,18 +4586,40 @@ function openPressings() {
 }
 
 function openClimb() {
-  closeModelsModal();
+  closeTransientPopovers("climb");
   loadClimb()
     .then(() => globalThis.RecodeClimb?.open())
     .catch((error) => showMagicToast("Climb did not open", error.message, "error"));
 }
 
+function closeEditorMoreMenu() {
+  if (ui["editor-more-menu"]) ui["editor-more-menu"].hidden = true;
+  ui["editor-more-btn"]?.setAttribute("aria-expanded", "false");
+}
+
+function closeTransientPopovers(except = "") {
+  globalThis.RecodeDropdown?.closeAll?.();
+  if (except !== "climb") globalThis.RecodeClimb?.close?.();
+  if (except !== "studio-hub") globalThis.RecodeStudioHub?.closePopover?.();
+  if (except !== "run-choices" && typeof closeRunChoiceMenus === "function") closeRunChoiceMenus();
+  if (except !== "orchestrator-menu") closeOrchestratorMenu();
+  if (except !== "split-menu") closeSplitMenu();
+  if (except !== "editor-more-menu") closeEditorMoreMenu();
+  if (except !== "theme-popover") closeThemePopover();
+  if (except !== "models-modal") closeModelsModal();
+  if (except !== "workspace-popover") closeWorkspacePopover();
+  if (except !== "changes-modal") closeChangesModal();
+  if (except !== "perm-popover") closePermPopover();
+  if (except !== "vault-popover") closeVaultPopover();
+  if (except !== "memory-popover") closeMemoryPopover();
+  if (except !== "handoff-modal") closeHandoffModal();
+  if (except !== "shortcuts-modal") closeShortcutsModal();
+  if (except !== "cmdk-modal") closeCmdk();
+}
+globalThis.RecodeClosePopovers = closeTransientPopovers;
+
 function openModelsModal() {
-  globalThis.RecodeClimb?.close?.();
-  closeOrchestratorMenu();
-  closeThemePopover();
-  closeWorkspacePopover();
-  closeChangesModal();
+  closeTransientPopovers("models-modal");
   if (!ui["models-modal"]) return;
   ui["models-modal"].hidden = false;
   if (ui["models-trigger"]) {
@@ -5115,6 +5135,7 @@ function loadWallpaperStills() {
 }
 
 function openThemePopover() {
+  closeTransientPopovers("theme-popover");
   const pop = ui["theme-popover"];
   if (!pop) return;
   pop.hidden = false;
@@ -6229,10 +6250,7 @@ function closeWorkspacePopover() {
 }
 
 function openWorkspacePopover() {
-  closeOrchestratorMenu();
-  closeThemePopover();
-  closeModelsModal();
-  closeChangesModal();
+  closeTransientPopovers("workspace-popover");
   if (!ui["workspace-popover"]) return;
   if (ui["workspace-native-picker"]) {
     ui["workspace-native-picker"].hidden =
@@ -6250,10 +6268,7 @@ function closeChangesModal() {
 }
 
 function openChangesModal() {
-  closeOrchestratorMenu();
-  closeThemePopover();
-  closeModelsModal();
-  closeWorkspacePopover();
+  closeTransientPopovers("changes-modal");
   if (!ui["changes-modal"]) return;
   ui["changes-modal"].hidden = false;
   ui["changes-trigger"]?.setAttribute("aria-expanded", "true");
@@ -7099,12 +7114,7 @@ function closePermPopover() {
 }
 
 function openPermPopover() {
-  closeOrchestratorMenu();
-  closeThemePopover();
-  closeModelsModal();
-  closeWorkspacePopover();
-  closeChangesModal();
-  closeVaultPopover();
+  closeTransientPopovers("perm-popover");
   if (!ui["perm-popover"]) return;
   ui["perm-popover"].hidden = false;
   ui["perm-trigger"]?.setAttribute("aria-expanded", "true");
@@ -7122,13 +7132,7 @@ function closeMemoryPopover() {
 }
 
 function openMemoryPopover(initialQuery = "") {
-  closeOrchestratorMenu();
-  closeThemePopover();
-  closeModelsModal();
-  closeWorkspacePopover();
-  closeChangesModal();
-  closePermPopover();
-  closeVaultPopover();
+  closeTransientPopovers("memory-popover");
   if (!ui["memory-popover"]) return;
   ui["memory-popover"].hidden = false;
   setBanner(ui["memory-feedback"], "");
@@ -7225,12 +7229,7 @@ async function runMemorySearch() {
 }
 
 function openVaultPopover() {
-  closeOrchestratorMenu();
-  closeThemePopover();
-  closeModelsModal();
-  closeWorkspacePopover();
-  closeChangesModal();
-  closePermPopover();
+  closeTransientPopovers("vault-popover");
   if (!ui["vault-popover"]) return;
   ui["vault-popover"].hidden = false;
   ui["vault-trigger"]?.setAttribute("aria-expanded", "true");
@@ -9292,6 +9291,7 @@ function closeHandoffModal() {
 }
 
 function openHandoffPreview(goalText) {
+  closeTransientPopovers("handoff-modal");
   const goal = safe(goalText || "").trim();
   const brief = collectHandoffBrief(goal);
   if (!ui["handoff-modal"]) {
@@ -9725,9 +9725,7 @@ function renderCmdkList() {
 function openShortcutsModal() {
   const modal = ui["shortcuts-modal"];
   if (!modal) return;
-  closeCmdk();
-  closeSplitMenu();
-  closeOrchestratorMenu();
+  closeTransientPopovers("shortcuts-modal");
   modal.hidden = false;
   ui["shortcuts-trigger"]?.setAttribute("aria-expanded", "true");
   ui["shortcuts-close-btn"]?.focus();
@@ -9752,8 +9750,7 @@ ui["shortcuts-modal"]?.addEventListener("click", (event) => {
 function openCmdk() {
   const modal = ui["cmdk-modal"];
   if (!modal) return;
-  closeSplitMenu();
-  closeOrchestratorMenu();
+  closeTransientPopovers("cmdk-modal");
   cmdkActiveIndex = 0;
   if (ui["cmdk-input"]) ui["cmdk-input"].value = "";
   renderCmdkList();
@@ -10531,29 +10528,36 @@ let findMatches = [];
 let findActiveIdx = -1;
 
 const LANG_META = {
-  py: { badge: "PY", name: "Python", tone: "py", comment: "# " },
-  rs: { badge: "RS", name: "Rust", tone: "rs", comment: "// " },
-  ts: { badge: "TS", name: "TypeScript", tone: "js", comment: "// " },
-  tsx: { badge: "TSX", name: "TSX", tone: "js", comment: "// " },
-  js: { badge: "JS", name: "JavaScript", tone: "js", comment: "// " },
-  mjs: { badge: "JS", name: "JavaScript", tone: "js", comment: "// " },
-  jsx: { badge: "JSX", name: "JSX", tone: "js", comment: "// " },
-  md: { badge: "MD", name: "Markdown", tone: "md", comment: "<!-- " },
-  markdown: { badge: "MD", name: "Markdown", tone: "md", comment: "<!-- " },
-  json: { badge: "JSON", name: "JSON", tone: "cfg", comment: "// " },
-  toml: { badge: "TOML", name: "TOML", tone: "cfg", comment: "# " },
-  yaml: { badge: "YML", name: "YAML", tone: "cfg", comment: "# " },
-  yml: { badge: "YML", name: "YAML", tone: "cfg", comment: "# " },
-  html: { badge: "HTML", name: "HTML", tone: "web", comment: "<!-- " },
-  css: { badge: "CSS", name: "CSS", tone: "web", comment: "/* " },
-  sh: { badge: "SH", name: "Shell", tone: "py", comment: "# " },
-  sql: { badge: "SQL", name: "SQL", tone: "cfg", comment: "-- " },
+  py: { badge: "py", name: "Python", tone: "py", comment: "# " },
+  rs: { badge: "rs", name: "Rust", tone: "rs", comment: "// " },
+  swift: { badge: "sw", name: "Swift", tone: "rs", comment: "// " },
+  go: { badge: "go", name: "Go", tone: "py", comment: "// " },
+  ts: { badge: "ts", name: "TypeScript", tone: "js", comment: "// " },
+  tsx: { badge: "tsx", name: "TSX", tone: "js", comment: "// " },
+  js: { badge: "js", name: "JavaScript", tone: "js", comment: "// " },
+  mjs: { badge: "js", name: "JavaScript", tone: "js", comment: "// " },
+  cjs: { badge: "js", name: "JavaScript", tone: "js", comment: "// " },
+  jsx: { badge: "jsx", name: "JSX", tone: "js", comment: "// " },
+  md: { badge: "md", name: "Markdown", tone: "md", comment: "<!-- " },
+  markdown: { badge: "md", name: "Markdown", tone: "md", comment: "<!-- " },
+  json: { badge: "json", name: "JSON", tone: "cfg", comment: "// " },
+  toml: { badge: "toml", name: "TOML", tone: "cfg", comment: "# " },
+  yaml: { badge: "yml", name: "YAML", tone: "cfg", comment: "# " },
+  yml: { badge: "yml", name: "YAML", tone: "cfg", comment: "# " },
+  html: { badge: "html", name: "HTML", tone: "web", comment: "<!-- " },
+  css: { badge: "css", name: "CSS", tone: "web", comment: "/* " },
+  scss: { badge: "css", name: "SCSS", tone: "web", comment: "// " },
+  sh: { badge: "sh", name: "Shell", tone: "py", comment: "# " },
+  sql: { badge: "sql", name: "SQL", tone: "cfg", comment: "-- " },
+  c: { badge: "c", name: "C", tone: "py", comment: "// " },
+  h: { badge: "h", name: "Header", tone: "py", comment: "// " },
+  cpp: { badge: "cpp", name: "C++", tone: "py", comment: "// " },
 };
 
 function getFileLang(path) {
   const ext = String(path || "").split(".").pop()?.toLowerCase() || "";
   return LANG_META[ext] || {
-    badge: (ext || "TXT").slice(0, 4).toUpperCase(),
+    badge: (ext || "txt").slice(0, 4).toLowerCase(),
     name: ext ? ext.toUpperCase() : "Plain Text",
     tone: "txt",
     comment: "// ",
@@ -10692,32 +10696,31 @@ function syncMarkdownPreview() {
 function renderEditorTabs() {
   const bar = ui["editor-tabs"];
   if (!bar) return;
-  const entries = Array.from(openEditorTabs.entries());
-  bar.hidden = entries.length === 0;
   bar.replaceChildren();
-  for (const [path, info] of entries) {
+  for (const [path, info] of openEditorTabs.entries()) {
     const tab = document.createElement("div");
     tab.className = `editor-tab${path === currentEditorPath ? " active" : ""}`;
     tab.setAttribute("role", "tab");
     tab.setAttribute("aria-selected", path === currentEditorPath ? "true" : "false");
     tab.title = safe(path);
 
-    if (info.draft !== info.saved) {
-      const dot = document.createElement("span");
-      dot.className = "editor-tab-dirty";
-      dot.setAttribute("aria-label", "Modified");
-      tab.append(dot);
-    }
-
     const lang = getFileLang(path);
     const badge = document.createElement("span");
-    badge.className = `files-lang-badge tone-${lang.tone}`;
+    badge.className = `files-ext-tag tone-${lang.tone}`;
     badge.textContent = lang.badge;
     tab.append(badge);
 
     const label = document.createElement("span");
+    label.className = "editor-tab-name";
     label.textContent = safe(path.split("/").pop() || path);
     tab.append(label);
+
+    if (info.draft !== info.saved) {
+      const dot = document.createElement("span");
+      dot.className = "editor-tab-dirty";
+      dot.setAttribute("aria-label", "Unsaved");
+      tab.append(dot);
+    }
 
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
@@ -10729,7 +10732,6 @@ function renderEditorTabs() {
       closeEditorTab(path);
     });
     tab.append(closeBtn);
-
     tab.addEventListener("click", () => activateEditorTab(path));
     bar.append(tab);
   }
@@ -10746,11 +10748,7 @@ function activateEditorTab(path) {
   currentEditorPath = path;
   currentEditorSavedContent = info.saved;
   const parts = path.split("/");
-  if (parts.length > 1) {
-    lastClickedFolderPrefix = `${parts.slice(0, -1).join("/")}/`;
-  } else {
-    lastClickedFolderPrefix = "";
-  }
+  lastClickedFolderPrefix = parts.length > 1 ? `${parts.slice(0, -1).join("/")}/` : "";
   hideInlineEditorBars();
   if (ui["ide-editor-path"]) ui["ide-editor-path"].textContent = safe(path);
   if (ui["editor-textarea"]) {
@@ -10762,32 +10760,30 @@ function activateEditorTab(path) {
   updateEditorDirtyState();
   syncMarkdownPreview();
   updateEditorCursorStatus();
-  if (ui["editor-find-bar"] && !ui["editor-find-bar"].hidden) {
-    updateFindMatches(false);
-  }
+  if (ui["editor-find-bar"] && !ui["editor-find-bar"].hidden) updateFindMatches(false);
 }
 
 function closeEditorTab(path) {
   openEditorTabs.delete(path);
-  if (currentEditorPath === path) {
-    const next = Array.from(openEditorTabs.keys()).pop() || null;
-    if (next) {
-      activateEditorTab(next);
-    } else {
-      currentEditorPath = null;
-      currentEditorSavedContent = "";
-      editorPreviewOpen = false;
-      hideInlineEditorBars();
-      if (ui["ide-editor-path"]) ui["ide-editor-path"].textContent = "Select a file…";
-      if (ui["editor-textarea"]) ui["editor-textarea"].value = "";
-      renderFilesTree();
-      updateEditorDirtyState();
-      syncMarkdownPreview();
-      updateEditorCursorStatus();
-    }
-  } else {
+  if (currentEditorPath !== path) {
     renderEditorTabs();
+    return;
   }
+  const next = Array.from(openEditorTabs.keys()).pop() || null;
+  if (next) {
+    activateEditorTab(next);
+    return;
+  }
+  currentEditorPath = null;
+  currentEditorSavedContent = "";
+  editorPreviewOpen = false;
+  hideInlineEditorBars();
+  if (ui["ide-editor-path"]) ui["ide-editor-path"].textContent = "Select a file…";
+  if (ui["editor-textarea"]) ui["editor-textarea"].value = "";
+  renderFilesTree();
+  updateEditorDirtyState();
+  syncMarkdownPreview();
+  updateEditorCursorStatus();
 }
 
 function updateEditorDirtyState(fromInput = false) {
@@ -10802,28 +10798,26 @@ function updateEditorDirtyState(fromInput = false) {
   const hasFile = Boolean(currentEditorPath);
   editorDirty = Boolean(currentEditorPath && ta.value !== currentEditorSavedContent);
   if (ui["editor-dirty-pill"]) ui["editor-dirty-pill"].hidden = !editorDirty;
-  if (ui["editor-save-btn"]) ui["editor-save-btn"].disabled = !hasFile || !editorDirty;
+  if (ui["editor-save-btn"]) {
+    ui["editor-save-btn"].hidden = !editorDirty;
+    ui["editor-save-btn"].disabled = !hasFile || !editorDirty;
+  }
   if (ui["editor-discard-btn"]) ui["editor-discard-btn"].hidden = !editorDirty;
-  if (ui["editor-copy-path-btn"]) ui["editor-copy-path-btn"].hidden = !hasFile;
-  if (ui["editor-rename-btn"]) ui["editor-rename-btn"].hidden = !hasFile;
-  if (ui["editor-find-btn"]) ui["editor-find-btn"].disabled = !hasFile;
-  if (ui["editor-ask-btn"]) ui["editor-ask-btn"].disabled = !hasFile;
-  if (ui["editor-run-btn"]) ui["editor-run-btn"].disabled = !hasFile;
-  if (ui["editor-duplicate-btn"]) ui["editor-duplicate-btn"].disabled = !hasFile;
-  if (ui["editor-delete-btn"]) ui["editor-delete-btn"].disabled = !hasFile;
+  if (ui["editor-ask-btn"]) {
+    ui["editor-ask-btn"].hidden = !hasFile;
+    ui["editor-ask-btn"].disabled = !hasFile;
+  }
+  const menuIds = ["editor-copy-path-btn", "editor-rename-btn", "editor-find-btn", "editor-run-btn", "editor-duplicate-btn", "editor-delete-btn"];
+  for (const id of menuIds) if (ui[id]) ui[id].disabled = !hasFile;
+  for (const id of ["editor-browser-sep", "files-import-toggle", "files-export-btn"]) {
+    if (ui[id]) ui[id].hidden = !standaloneBrowserOs;
+  }
   updateEditorGutter();
   updateEditorCursorStatus();
-  if (editorPreviewOpen) {
-    syncMarkdownPreview();
-  }
-  if (fromInput) {
-    scheduleEditorHighlight();
-  } else {
-    renderSyntaxHighlight(ta.value, currentEditorPath);
-  }
-  if (!fromInput || editorDirty !== prevDirty) {
-    renderEditorTabs();
-  }
+  if (editorPreviewOpen) syncMarkdownPreview();
+  if (fromInput) scheduleEditorHighlight();
+  else renderSyntaxHighlight(ta.value, currentEditorPath);
+  if (!fromInput || editorDirty !== prevDirty) renderEditorTabs();
 }
 
 function updateEditorGutter() {
@@ -10839,7 +10833,7 @@ function updateEditorGutter() {
     gutter.textContent = nums.join("\n");
   }
   if (ui["editor-meta"]) {
-    ui["editor-meta"].textContent = `${lines} lines · ${formatBytes(val.length)}`;
+    ui["editor-meta"].textContent = currentEditorPath ? `${lines} lines · ${formatBytes(val.length)}` : "";
   }
 }
 
@@ -10870,7 +10864,7 @@ function renderFilesTree() {
   if (ui["files-changed-only-btn"]) {
     ui["files-changed-only-btn"].classList.toggle("active", filesChangedOnly);
     const chCount = changedMap.size;
-    ui["files-changed-only-btn"].textContent = chCount > 0 ? `Changed (${chCount})` : "Changed";
+    ui["files-changed-only-btn"].textContent = chCount > 0 ? `Git ${chCount}` : "Git";
   }
 
   list.replaceChildren();
@@ -10921,42 +10915,28 @@ function renderFilesTree() {
       const sub = dirNode.dirs.get(name);
       const isCollapsed = !expandAll && collapsedFolders.has(sub.fullPath);
       const depthClass = `files-depth-${Math.min(depth, 5)}`;
-
       const li = document.createElement("li");
       li.className = "files-dir-li";
-
       const row = document.createElement("div");
       row.className = `files-folder-row ${depthClass}`;
-
       const toggleBtn = document.createElement("button");
       toggleBtn.type = "button";
       toggleBtn.className = "files-folder-btn";
       toggleBtn.setAttribute("aria-expanded", isCollapsed ? "false" : "true");
-      toggleBtn.title = safe(sub.fullPath);
-
+      toggleBtn.title = `${safe(sub.fullPath)} (${countFilesInDir(sub)} files)`;
       const chev = document.createElement("span");
       chev.className = "files-folder-chevron mono";
       chev.textContent = isCollapsed ? "▸" : "▾";
-
       const fname = document.createElement("span");
       fname.className = "files-tree-name";
       fname.textContent = safe(sub.name);
-
-      const fcount = document.createElement("span");
-      fcount.className = "files-tree-size";
-      fcount.textContent = String(countFilesInDir(sub));
-
-      toggleBtn.append(chev, fname, fcount);
+      toggleBtn.append(chev, fname);
       toggleBtn.addEventListener("click", () => {
-        if (collapsedFolders.has(sub.fullPath)) {
-          collapsedFolders.delete(sub.fullPath);
-        } else {
-          collapsedFolders.add(sub.fullPath);
-        }
+        if (collapsedFolders.has(sub.fullPath)) collapsedFolders.delete(sub.fullPath);
+        else collapsedFolders.add(sub.fullPath);
         lastClickedFolderPrefix = `${sub.fullPath}/`;
         renderFilesTree();
       });
-
       const quickAdd = document.createElement("button");
       quickAdd.type = "button";
       quickAdd.className = "files-folder-add";
@@ -10967,42 +10947,29 @@ function renderFilesTree() {
         ev.stopPropagation();
         openInlineCreateFile(`${sub.fullPath}/`);
       });
-
       row.append(toggleBtn, quickAdd);
       li.append(row);
       list.append(li);
-
-      if (!isCollapsed) {
-        renderDir(sub, depth + 1);
-      }
+      if (!isCollapsed) renderDir(sub, depth + 1);
     }
 
-    const sortedFiles = dirNode.files.slice().sort((a, b) =>
-      String(a.path || "").localeCompare(String(b.path || "")),
-    );
+    const sortedFiles = dirNode.files.slice().sort((a, b) => String(a.path || "").localeCompare(String(b.path || "")));
     for (const f of sortedFiles) {
       const li = document.createElement("li");
       const btn = document.createElement("button");
       btn.type = "button";
-      const depthClass = `files-depth-${Math.min(depth, 5)}`;
-      btn.className = `files-tree-item ${depthClass}${f.path === currentEditorPath ? " active" : ""}`;
-      btn.title = safe(f.path);
-
+      btn.className = `files-tree-item files-depth-${Math.min(depth, 5)}${f.path === currentEditorPath ? " active" : ""}`;
+      btn.title = `${safe(f.path)} · ${formatBytes(f.size)}`;
       const left = document.createElement("span");
       left.className = "files-tree-left";
-
       const lang = getFileLang(f.path);
       const langBadge = document.createElement("span");
-      langBadge.className = `files-lang-badge tone-${lang.tone}`;
+      langBadge.className = `files-ext-tag tone-${lang.tone}`;
       langBadge.textContent = lang.badge;
-
-      const base = String(f.path || "").split("/").pop() || f.path;
       const nameSpan = document.createElement("span");
       nameSpan.className = "files-tree-name";
-      nameSpan.textContent = safe(base);
-
+      nameSpan.textContent = safe(String(f.path || "").split("/").pop() || f.path);
       left.append(langBadge, nameSpan);
-
       const right = document.createElement("span");
       right.className = "files-tree-right";
       const gitStatus = changedMap.get(f.path);
@@ -11012,11 +10979,6 @@ function renderFilesTree() {
         gp.textContent = gitStatus;
         right.append(gp);
       }
-      const sizeSpan = document.createElement("span");
-      sizeSpan.className = "files-tree-size";
-      sizeSpan.textContent = formatBytes(f.size);
-      right.append(sizeSpan);
-
       btn.append(left, right);
       btn.addEventListener("click", () => void openEditorFile(f.path));
       li.append(btn);
@@ -11800,7 +11762,8 @@ ui["files-tree-toggle"]?.addEventListener("click", () => {
   ui["files-ide-grid"]?.classList.toggle("tree-collapsed", filesTreeHidden);
   if (ui["files-tree-pane"]) ui["files-tree-pane"].hidden = filesTreeHidden;
   if (ui["files-tree-toggle"]) {
-    ui["files-tree-toggle"].textContent = filesTreeHidden ? "Show tree" : "Hide tree";
+    ui["files-tree-toggle"].setAttribute("aria-pressed", filesTreeHidden ? "true" : "false");
+    ui["files-tree-toggle"].title = filesTreeHidden ? "Show file explorer" : "Hide file explorer";
   }
 });
 ui["files-mode-tree"]?.addEventListener("click", () => switchFilesMode("tree"));
@@ -11824,7 +11787,7 @@ ui["files-collapse-all-btn"]?.addEventListener("click", () => {
     for (const d of dirs) collapsedFolders.add(d);
   }
   if (ui["files-collapse-all-btn"]) {
-    ui["files-collapse-all-btn"].textContent = anyExpanded ? "Expand" : "Collapse";
+    ui["files-collapse-all-btn"].title = anyExpanded ? "Expand all folders" : "Collapse all folders";
   }
   renderFilesTree();
 });
@@ -11866,12 +11829,26 @@ ui["editor-discard-btn"]?.addEventListener("click", () => {
   updateEditorDirtyState();
   showMagicToast("Reverted edits", safe(currentEditorPath), "ok");
 });
-ui["editor-copy-path-btn"]?.addEventListener("click", async () => {
+const copyActiveEditorPath = async () => {
   if (!currentEditorPath) return;
   try {
     await navigator.clipboard?.writeText(currentEditorPath);
   } catch {}
   showMagicToast("Copied path", safe(currentEditorPath), "ok");
+};
+ui["editor-copy-path-btn"]?.addEventListener("click", () => void copyActiveEditorPath());
+ui["ide-editor-path"]?.addEventListener("click", () => void copyActiveEditorPath());
+ui["editor-more-btn"]?.addEventListener("click", (ev) => {
+  ev.stopPropagation();
+  const menu = ui["editor-more-menu"];
+  if (!menu) return;
+  const open = menu.hidden;
+  if (open) closeTransientPopovers("editor-more-menu");
+  menu.hidden = !open;
+  ui["editor-more-btn"].setAttribute("aria-expanded", String(open));
+});
+ui["editor-more-menu"]?.addEventListener("click", (ev) => {
+  if (ev.target.closest?.(".editor-menu-item:not(:disabled)")) closeEditorMoreMenu();
 });
 ui["editor-rename-btn"]?.addEventListener("click", () => {
   if (!currentEditorPath || !ui["editor-rename-bar"] || !ui["editor-rename-input"]) return;
@@ -11917,7 +11894,7 @@ ui["editor-wrap-btn"]?.addEventListener("click", () => {
   editorWordWrap = !editorWordWrap;
   ui["editor-wrap"]?.classList.toggle("is-wrapped", editorWordWrap);
   if (ui["editor-wrap-btn"]) {
-    ui["editor-wrap-btn"].textContent = editorWordWrap ? "Wrap: On" : "Wrap: Off";
+    ui["editor-wrap-btn"].classList.toggle("active", editorWordWrap);
     ui["editor-wrap-btn"].setAttribute("aria-pressed", editorWordWrap ? "true" : "false");
   }
 });
