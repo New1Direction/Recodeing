@@ -596,11 +596,10 @@
       const gwUrl = saved?.gateway_url || globalThis.RecodeTrialGateway?.getGatewayUrl?.() || "";
       const slug = saved?.slug || "";
       if (!gwUrl || !slug) return null;
-      const res = await fetch(`${gwUrl}/api/sites/${encodeURIComponent(slug)}/export`, {
-        headers: globalThis.RecodeTrialGateway?.getAuthHeaders?.() || {},
-      });
-      if (!res.ok) return null;
-      const data = await res.json().catch(() => null);
+      const data = await globalThis.RecodeTrialGateway?.gatewayFetch?.(
+        gwUrl,
+        `/api/sites/${encodeURIComponent(slug)}/export`,
+      );
       return data && data.collections ? data : null;
     } catch {
       return null;

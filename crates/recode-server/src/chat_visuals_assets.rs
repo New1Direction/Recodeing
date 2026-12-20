@@ -46,6 +46,8 @@ pub(crate) mod runtime_telemetry_api;
 pub(crate) mod ship_api;
 #[path = "tool_stream_api.rs"]
 pub(crate) mod tool_stream_api;
+#[path = "trial_gateway_proxy.rs"]
+pub(crate) mod trial_gateway_proxy;
 #[path = "undo_api.rs"]
 pub(crate) mod undo_api;
 #[path = "update_api.rs"]
@@ -177,6 +179,7 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .merge(lessons_api::routes())
         .merge(visual_audit_api::routes())
         .merge(tool_stream_api::routes())
+        .merge(trial_gateway_proxy::routes())
         .merge(runtime_telemetry_api::routes())
         .merge(bakeoff_api::routes())
         .merge(dev_proxy_api::routes())
