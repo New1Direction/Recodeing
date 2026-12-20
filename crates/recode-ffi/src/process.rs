@@ -8,11 +8,13 @@ use std::ptr::{self, NonNull};
 use recode_core::config::BoothNetwork;
 
 mod files;
+mod staging;
 
 pub use files::{
     DirectoryEntry, DirectoryEntryKind, file_has_acls, file_has_visible_xattrs, list_directory,
     list_directory_prefix, open_child_directory, open_directory, open_regular_beneath,
 };
+pub use staging::{register_staged_mount, unregister_staged_mount};
 
 const OK: i32 = 0;
 const SYSTEM_ERROR: i32 = -3;
@@ -306,21 +308,32 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
 
 /// Run one process with no stdin and return when it exits or times out.
 pub fn run(options: &ProcessOptions) -> Result<ProcessResult, NativeError> {
-    run_inner(options, None)
+    run_inner(options, None, None)
 }
 
-/// Run one process while checking for cancellation. After dispatch, cancellation terminates the
-/// process group and waits for native cleanup. It does not undo any effects the process made.
+/// Run one process while checking for cancellation (terminates process group and cleans up).
 pub fn run_cancellable(
     options: &ProcessOptions,
     is_cancelled: &impl Fn() -> bool,
 ) -> Result<ProcessResult, NativeError> {
-    run_inner(options, Some(is_cancelled))
+    run_inner(options, Some(is_cancelled), None)
+}
+
+type ChunkCallback<'a> = &'a mut dyn FnMut(bool, &[u8]);
+
+/// Run one process while streaming raw stdout/stderr pump chunks (`is_stderr`, `bytes`) live.
+pub fn run_streaming(
+    options: &ProcessOptions,
+    is_cancelled: Option<&dyn Fn() -> bool>,
+    on_chunk: ChunkCallback<'_>,
+) -> Result<ProcessResult, NativeError> {
+    run_inner(options, is_cancelled, Some(on_chunk))
 }
 
 fn run_inner(
     options: &ProcessOptions,
     is_cancelled: Option<&dyn Fn() -> bool>,
+    mut on_chunk: Option<ChunkCallback<'_>>,
 ) -> Result<ProcessResult, NativeError> {
     if is_cancelled.is_some_and(|check| check()) {
         return Err(NativeError::CancelledBeforeStart);
@@ -361,10 +374,7 @@ fn run_inner(
     if is_cancelled.is_some_and(|check| check()) {
         return Err(NativeError::CancelledBeforeStart);
     }
-    // SAFETY: opts matches the public C header, strings and pointer arrays outlive the call,
-    // and raw is a valid out-parameter. The native library copies the spawn options.
-    // The C contract does not promise that a failed spawn had no effects: launching the child
-    // can precede a failure while adopting it. Treat every native spawn failure conservatively.
+    // SAFETY: opts matches the C header, strings/arrays outlive the call, raw is a valid out-param.
     checked(unsafe { rcn_proc_spawn(&opts, &mut raw) }, "spawn").map_err(unknown)?;
     let proc =
         Process(NonNull::new(raw).ok_or_else(|| unknown(NativeError::Invalid("process handle")))?);
@@ -377,13 +387,18 @@ fn run_inner(
                 .map_err(unknown)?;
             termination_requested = true;
         }
+        let wait_ms = if is_cancelled.is_some() || on_chunk.is_some() {
+            80
+        } else {
+            1000
+        };
         let mut event = PumpEvent::default();
         checked(
             // SAFETY: proc is live, chunk is writable, and only this thread pumps the handle.
             unsafe {
                 rcn_proc_pump(
                     proc.0.as_ptr(),
-                    if is_cancelled.is_some() { 100 } else { 1000 },
+                    wait_ms,
                     chunk.as_mut_ptr(),
                     chunk.len(),
                     &mut event,
@@ -394,6 +409,15 @@ fn run_inner(
         .map_err(unknown)?;
         if event.kind == EV_EXIT {
             break;
+        }
+        if (event.kind == EV_STDOUT || event.kind == EV_STDERR)
+            && event.len > 0
+            && let Some(cb) = on_chunk.as_deref_mut()
+        {
+            cb(
+                event.kind == EV_STDERR,
+                &chunk[..event.len.min(chunk.len())],
+            );
         }
     }
     let mut info = ExitInfo::default();
@@ -728,115 +752,4 @@ pub fn unmount_overlayfs(_merged: &Path) -> std::io::Result<()> {
         std::io::ErrorKind::Unsupported,
         "overlayfs is only supported on Linux",
     ))
-}
-
-const MAX_MOUNT_SLOTS: usize = 16;
-const MAX_MOUNT_PATH_BYTES: usize = 512;
-
-struct MountSlot {
-    state: std::sync::atomic::AtomicU8,
-    bytes: [std::sync::atomic::AtomicU8; MAX_MOUNT_PATH_BYTES],
-}
-
-impl MountSlot {
-    const fn new() -> Self {
-        Self {
-            state: std::sync::atomic::AtomicU8::new(0),
-            bytes: [const { std::sync::atomic::AtomicU8::new(0) }; MAX_MOUNT_PATH_BYTES],
-        }
-    }
-}
-
-static MOUNT_SLOTS: [MountSlot; MAX_MOUNT_SLOTS] = [const { MountSlot::new() }; MAX_MOUNT_SLOTS];
-
-#[cfg(target_os = "linux")]
-static SIGNAL_HANDLERS_INSTALLED: std::sync::Once = std::sync::Once::new();
-
-#[cfg(target_os = "linux")]
-extern "C" fn staging_signal_handler(sig: c_int) {
-    use std::sync::atomic::Ordering;
-    for slot in &MOUNT_SLOTS {
-        if slot.state.load(Ordering::Acquire) == 2 {
-            let mut buf = [0u8; MAX_MOUNT_PATH_BYTES];
-            let mut non_empty = false;
-            for (i, dst) in buf.iter_mut().enumerate() {
-                let b = slot.bytes[i].load(Ordering::Relaxed);
-                *dst = b;
-                if b == 0 {
-                    break;
-                }
-                non_empty = true;
-            }
-            if non_empty {
-                buf[MAX_MOUNT_PATH_BYTES - 1] = 0;
-                // SAFETY: `buf` is stack-allocated and NUL-terminated; `umount2` is async-signal-safe (syscall wrapper).
-                unsafe {
-                    libc::umount2(buf.as_ptr().cast(), libc::MNT_DETACH);
-                }
-            }
-            slot.state.store(0, Ordering::Release);
-        }
-    }
-    // SAFETY: restoring default disposition and unblocking `sig` before re-raising preserves crash semantics.
-    unsafe {
-        libc::signal(sig, libc::SIG_DFL);
-        let mut set: libc::sigset_t = std::mem::zeroed();
-        libc::sigemptyset(&mut set);
-        libc::sigaddset(&mut set, sig);
-        libc::sigprocmask(libc::SIG_UNBLOCK, &set, ptr::null_mut());
-        libc::raise(sig);
-    }
-}
-
-fn ensure_staging_signal_handlers() {
-    #[cfg(target_os = "linux")]
-    SIGNAL_HANDLERS_INSTALLED.call_once(|| {
-        // SAFETY: each sigaction is zeroed, then given an empty mask and a handler of the type
-        // sigaction expects. The handler touches only atomics and async-signal-safe calls (umount2,
-        // signal, sigprocmask, raise), and call_once installs it once.
-        unsafe {
-            for sig in [libc::SIGINT, libc::SIGTERM] {
-                let mut act: libc::sigaction = std::mem::zeroed();
-                act.sa_sigaction = staging_signal_handler as *const () as libc::sighandler_t;
-                libc::sigemptyset(&mut act.sa_mask);
-                act.sa_flags = libc::SA_RESETHAND;
-                let _ = libc::sigaction(sig, &act, ptr::null_mut());
-            }
-        }
-    });
-}
-
-/// Register an active staged mount path for async-signal-safe cleanup on `SIGINT`/`SIGTERM`.
-pub fn register_staged_mount(path: &Path) -> Option<usize> {
-    use std::sync::atomic::Ordering;
-
-    let raw = path.as_os_str().as_bytes();
-    if raw.is_empty() || raw.len() >= MAX_MOUNT_PATH_BYTES || raw.contains(&0) {
-        return None;
-    }
-    ensure_staging_signal_handlers();
-    for (idx, slot) in MOUNT_SLOTS.iter().enumerate() {
-        if slot
-            .state
-            .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
-        {
-            for (i, b) in raw.iter().copied().enumerate() {
-                slot.bytes[i].store(b, Ordering::Relaxed);
-            }
-            slot.bytes[raw.len()].store(0, Ordering::Relaxed);
-            slot.state.store(2, Ordering::Release);
-            return Some(idx);
-        }
-    }
-    None
-}
-
-/// Unregister a previously registered mount cleanup slot.
-pub fn unregister_staged_mount(slot: usize) {
-    use std::sync::atomic::Ordering;
-
-    if let Some(entry) = MOUNT_SLOTS.get(slot) {
-        entry.state.store(0, Ordering::Release);
-    }
 }

@@ -27,10 +27,12 @@ pub mod eval;
 mod helper_output;
 mod history;
 pub mod imorb;
+pub mod lessons;
 mod mcp;
 mod mcp_switch;
 mod mentions;
 mod needle;
+pub use agent::OnRefusal;
 pub use needle::Needle;
 mod agent;
 mod notes;
@@ -39,22 +41,30 @@ mod read_dedup;
 mod recall;
 mod riff_command;
 pub use riff_command::RunnableRiff;
+mod librarian_subagent;
 mod scratch;
 mod search_subagent;
 mod second_ear;
 mod session;
+pub use session::SavedTakeSummary;
 mod skills;
 pub mod solver;
 mod stream_filter;
 pub mod swarm;
 mod swarm_tool;
+mod test_lock;
 #[cfg(test)]
 mod tests;
 mod tool_support;
+pub use recode_ext::turn_undo;
 mod unplugged;
 mod unplugged_comp;
+mod verify_ui;
+use verify_ui::verify_ui_spec;
 pub mod worktree;
 
+use lessons::*;
+use librarian_subagent::*;
 use notes::*;
 use scratch::*;
 use search_subagent::*;
@@ -122,6 +132,8 @@ pub enum AgentError {
     Stop(String),
     #[error("the turn exceeded its limit of {0} model requests")]
     Limit(usize),
+    #[error("keep rolling stopped: {0}")]
+    Rolling(String),
     #[error(transparent)]
     Budget(#[from] budget::BudgetError),
 }
@@ -141,6 +153,7 @@ impl Coded for AgentError {
             Self::Mcp(_) => "mcp_error",
             Self::Stop(_) => "turn_incomplete",
             Self::Limit(_) => "turn_limit",
+            Self::Rolling(_) => "keep_rolling_stopped",
             Self::Budget(error) => error.code(),
         }
     }
@@ -229,6 +242,9 @@ pub enum Update<'a> {
     ToolCall(&'a ToolCall),
     ToolResult(&'a ToolOutput),
     Notice(&'a str),
+    /// The text streamed since the last finished message is not part of the reply: the provider
+    /// declined it and another model answers (`agent::refusal`). Collected text drops it.
+    Withdrawn,
     /// Unplugged mode's meter line after a step, exactly as the model reads it: step, context,
     /// tokens, cost against the spend ceiling and elapsed time.
     Meter(&'a str),
@@ -338,6 +354,20 @@ impl ChoiceRequest {
     }
 }
 
+/// Keep rolling: a turn goes on until `command` exits 0 in the project folder, or `limit` passes.
+/// See `agent::finish` for how a turn ends and the limits.
+#[derive(Clone, Debug)]
+pub struct KeepRolling {
+    /// The check, run with `sh -c` after each finished reply.
+    pub command: String,
+    /// How long the turn may go on, from its start.
+    pub limit: std::time::Duration,
+    /// Snapshot SHA-256 digests of existing test/verifier files and restore tampered tests.
+    pub lock_tests: bool,
+    /// Run the check command inside the OS sandbox booth instead of unsandboxed on the host.
+    pub sandboxed: bool,
+}
+
 /// A conversation with one provider and a fixed project root.
 /// Verification post-condition & bounded model escalation config for editable sub-agents.
 #[derive(Clone)]
@@ -365,7 +395,7 @@ const ULTRASPEED_DIRECTIVE: &str = "UltraSpeed mode is active: minimize round-tr
 pub const CHAT_VISUALS_ENV: &str = "RECODE_CHAT_VISUALS";
 
 /// Tells the model which fenced blocks the dashboard's chat draws as pictures.
-pub const CHAT_VISUALS_GUIDANCE: &str = "This chat draws three fenced blocks as pictures: ```chart holding JSON {\"type\": \"bar\"|\"line\"|\"pie\"|\"donut\", \"title\", \"units\", \"labels\": [...], \"series\": [{\"name\", \"values\": [numbers]}]}; ```mermaid holding a flowchart (graph TD or LR; A[Box] --> B(Round); A -->|label| C{Choice}); and ```timeline holding a JSON list of {\"when\", \"what\"}. Use one when a picture is clearer than prose, and keep it small: at most 60 labels, 8 series, 40 nodes or 40 events.";
+pub const CHAT_VISUALS_GUIDANCE: &str = "This chat draws three fenced blocks as pictures: ```chart holding JSON {\"type\": \"bar\"|\"line\"|\"pie\"|\"donut\", \"title\", \"units\", \"labels\": [...], \"series\": [{\"name\", \"values\": [numbers]}]}; ```mermaid holding a flowchart (graph TD or LR; A[Box] --> B(Round); A -->|label| C{Choice}); and ```timeline holding a JSON list of {\"when\", \"what\"}. Use one when a picture is clearer than prose, and keep it small: at most 60 labels, 8 series, 40 nodes or 40 events. Project images and videos (`![caption](path.png)` or `![caption](path.webm)`) render and play inline in the chat.";
 
 pub struct Agent {
     provider: Arc<dyn Provider>,
@@ -447,6 +477,9 @@ pub struct Agent {
     notes: std::sync::Mutex<String>,
     checkpoints: std::sync::Mutex<checkpoint::CheckpointStore>,
     verify_before_done: bool,
+    lock_tests: bool,
+    keep_rolling: Option<KeepRolling>,
+    on_refusal: Option<OnRefusal>,
     last_dedicated_tool_failure: std::sync::Mutex<Option<(String, String)>>,
     memory_dir: Option<PathBuf>,
     /// Pressings, when this session offers the Pressings tools.

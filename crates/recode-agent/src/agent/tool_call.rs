@@ -264,14 +264,32 @@ impl Agent {
                 .call_notes(call, spec, (can_ask, approvals), ask, cancel)
                 .await;
         }
+        if call.name == "read_lessons" {
+            return Ok(self.call_read_lessons(call));
+        }
+        if call.name == "record_lesson" {
+            return self
+                .call_record_lesson(call, spec, (can_ask, approvals), ask, cancel)
+                .await;
+        }
         if call.name == "checkpoint" {
             return self
                 .call_checkpoint(call, spec, (can_ask, approvals), ask, cancel)
                 .await;
         }
+        if call.name == "verify_ui" {
+            return self
+                .call_verify_ui(call, spec, (can_ask, approvals), ask, cancel)
+                .await;
+        }
         if call.name == "search_subagent" {
             return self
                 .call_search_subagent(call, spec, (can_ask, approvals), ask, cancel)
+                .await;
+        }
+        if call.name == "librarian_subagent" {
+            return self
+                .call_librarian_subagent(call, spec, (can_ask, approvals), ask, cancel)
                 .await;
         }
         if call.name == "swarm" {

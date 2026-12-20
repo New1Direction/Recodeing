@@ -25,6 +25,9 @@
     <link rel="stylesheet" href="/rebot-home.css" />
     <link rel="stylesheet" href="/agent-ready.css" />
     <link rel="stylesheet" href="/chat-visuals.css" />
+    <link rel="stylesheet" href="/cloud-multiplayer.css" />
+    <link rel="stylesheet" href="/studio-fullstack.css" />
+    <link rel="stylesheet" href="/builder-launch.css" />
     <link rel="stylesheet" href="/mobile.css" />
     <script src="/receipt.js" defer></script>
     <script src="/change-review.js" defer></script>
@@ -43,7 +46,9 @@
     <script src="/appearance-sections.js" defer></script>
     <script src="/appearance-hover-panel.js" defer></script>
     <script src="/appearance-presets.js" defer></script>
+    <script src="/rc-icons.js" defer></script>
     <script src="/models-panel.js" defer></script>
+    <script src="/provider-connect.js" defer></script>
     <script src="/commands.js" defer></script>
     <script src="/webmcp.js" defer></script>
     <script src="/field.js" defer></script>
@@ -57,15 +62,35 @@
     <script src="/bots.js" defer></script>
     <script src="/chat-activity.js" defer></script>
     <script src="/chat-images.js" defer></script>
+    <script src="/chat-media.js" defer></script>
     <script src="/chat-visuals.js" defer></script>
     <script src="/chat-diagrams.js" defer></script>
     <script src="/mobile.js" defer></script>
     <script src="/changes-panel.js" defer></script>
+    <script src="/run-choices.js" defer></script>
     <script src="/dashboard.js" defer></script>
     <script src="/walkaway.js" defer></script>
     <script src="/cloud-onboard.js" defer></script>
     <script src="/rebot-home.js" defer></script>
     <script src="/agent-ready.js" defer></script>
+    <script src="/file-tour.js" defer></script>
+    <script src="/orb-fleet.js" defer></script>
+    <script src="/multiplayer.js" defer></script>
+    <script src="/app-creator.js" defer></script>
+    <script src="/work-receipt.js" defer></script>
+    <script src="/live-steer.js" defer></script>
+    <script src="/bakeoff.js" defer></script>
+    <script src="/ship.js" defer></script>
+    <script src="/pins.js" defer></script>
+    <script src="/visual-intake.js" defer></script>
+    <script src="/phone-pair.js" defer></script>
+    <script src="/composer-context.js" defer></script>
+    <script src="/plan-card.js" defer></script>
+    <script src="/home-quickstart.js" defer></script>
+    <script src="/business-starters.js" defer></script>
+    <script src="/experience-mode.js" defer></script>
+    <script src="/trial-gateway-client.js" defer></script>
+    <script src="/studio-hub.js" defer></script>
   </head>
   <body>
     <div class="backdrop-layer" id="backdrop-layer" aria-hidden="true" hidden></div>
@@ -105,7 +130,6 @@
         </button>
 
         <nav class="rail-nav" role="tablist" aria-label="Dashboard views">
-          <div class="rail-group-label">Workspace</div>
           <button
             type="button"
             class="rail-item"
@@ -138,16 +162,17 @@
           <button
             type="button"
             class="rail-item"
-            id="nav-walkaway"
+            id="nav-bots"
             role="tab"
             aria-selected="false"
-            aria-controls="walkaway-view"
-            aria-label="Walk Away"
-            title="Walk Away: bounded parallel worktrees with hard spend fuse, orbd egress &amp; Proof Cards"
+            aria-controls="bots-view"
+            aria-label="Bots"
+            title="Projects and settings"
+            hidden
           >
-            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 7.8-7 9.5-4-1.7-7-5-7-9.5V6l7-3z"/><path d="M13 8l-3 4h4l-3 4"/></svg>
-            <span>Walk Away</span>
-            <span class="rail-count-badge" id="rail-walkaway-badge" hidden>0</span>
+            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V5"/><circle cx="12" cy="4" r="1"/><path d="M9.5 12.5v1.5M14.5 12.5v1.5M3 12.5v2.5M21 12.5v2.5"/></svg>
+            <span>Bots</span>
+            <span class="rail-count-badge" id="rail-bots-badge" hidden>0</span>
           </button>
 
           <button
@@ -166,50 +191,31 @@
 
           <button
             type="button"
-            class="rail-item"
-            id="nav-sessions"
-            role="tab"
-            aria-selected="false"
-            aria-controls="saved-sessions-view"
-            aria-label="Saved sessions"
-            title="History"
-          >
-            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
-            <span>History</span>
-            <span class="rail-count-badge" id="rail-threads-badge" hidden>0</span>
-          </button>
-          <div class="rail-threads-mini" id="rail-threads-list" hidden></div>
-          <div class="rail-convs-list" id="rail-convs-list" hidden></div>
-
-          <button
-            type="button"
-            class="rail-item"
-            id="nav-bots"
-            role="tab"
-            aria-selected="false"
-            aria-controls="bots-view"
-            aria-label="Bots"
-            title="Projects and settings"
-            hidden
-          >
-            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V5"/><circle cx="12" cy="4" r="1"/><path d="M9.5 12.5v1.5M14.5 12.5v1.5M3 12.5v2.5M21 12.5v2.5"/></svg>
-            <span>Bots</span>
-            <span class="rail-count-badge" id="rail-bots-badge" hidden>0</span>
-          </button>
-
-          <button
-            type="button"
             class="rail-tools-toggle"
             id="rail-tools-toggle"
             aria-expanded="false"
             aria-controls="rail-tools-list"
           >
-            <span class="rail-tools-chevron" aria-hidden="true">&#9656;</span>
             <svg class="rail-glyph rail-tools-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0 3 6.7l-7.9 7.9a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9a4 4 0 0 0-.4-4.1z"/></svg>
             <span>Tools</span>
+            <span class="rail-tools-chevron" aria-hidden="true">&#9656;</span>
           </button>
 
           <div class="rail-tools-list" id="rail-tools-list" hidden>
+            <button
+              type="button"
+              class="rail-item"
+              id="nav-walkaway"
+              role="tab"
+              aria-selected="false"
+              aria-controls="walkaway-view"
+              aria-label="Background Runs"
+              title="Background Runs: parallel isolated git worktrees with hard spend caps &amp; Proof Cards"
+            >
+              <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.5 14.2A8 8 0 1 1 9.8 4.5a6.3 6.3 0 0 0 9.7 9.7z"/></svg>
+              <span>Background Runs</span>
+              <span class="rail-count-badge" id="rail-walkaway-badge" hidden>0</span>
+            </button>
             <button
               type="button"
               class="rail-item"
@@ -302,10 +308,10 @@
               aria-expanded="false"
               aria-controls="rail-labs-list"
             >
-              <span class="rail-labs-chevron" aria-hidden="true">&#9656;</span>
               <svg class="rail-glyph rail-labs-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3.5h6M10 3.5v5.800l-4.700 8.3A2 2 0 0 0 7 20.5h10a2 2 0 0 0 1.700-2.900L14 9.3V3.5"/><path d="M7.600 15h8.800"/></svg>
               <span>Labs</span>
               <span class="rail-unread-dot" id="rail-labs-unread" hidden></span>
+              <span class="rail-labs-chevron" aria-hidden="true">&#9656;</span>
             </button>
 
             <div class="rail-labs-list" id="rail-labs-list" hidden>
@@ -319,7 +325,7 @@
                 aria-label="Arena &amp; Auto-Tune"
                 title="Arena &amp; Auto-Tune"
               >
-                <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3.5h6M10 3.5v5.800l-4.700 8.3A2 2 0 0 0 7 20.5h10a2 2 0 0 0 1.700-2.900L14 9.3V3.5"/><path d="M7.600 15h8.800"/></svg>
+                <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4.5h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5v1.5a3 3 0 0 0 3 3M16 6h3v1.5a3 3 0 0 1-3 3"/><path d="M12 13.5V19M8.500 19.5h7"/></svg>
                 <span>Arena &amp; Auto-Tune</span>
               </button>
 
@@ -338,6 +344,23 @@
               </button>
             </div>
           </div>
+
+          <button
+            type="button"
+            class="rail-item"
+            id="nav-sessions"
+            role="tab"
+            aria-selected="false"
+            aria-controls="saved-sessions-view"
+            aria-label="Saved sessions"
+            title="History"
+          >
+            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
+            <span>History</span>
+            <span class="rail-count-badge" id="rail-threads-badge" hidden>0</span>
+          </button>
+          <div class="rail-threads-mini" id="rail-threads-list" hidden></div>
+          <div class="rail-convs-list" id="rail-convs-list" hidden></div>
         </nav>
 
         <button
@@ -437,8 +460,8 @@
               <span id="workspace-name">Project</span>
             </button>
             <span class="orch-pill" id="top-orch-pill" hidden>Fast</span>
-            <span class="session-state" id="state">Starting</span>
-            <button type="button" class="wa-topbar-hud" id="wa-topbar-hud" hidden title="Open Walk Away bounded worktree runs">⚡ Walk Away</button>
+            <span class="session-state is-idle" id="state">Starting</span>
+            <button type="button" class="wa-topbar-hud" id="wa-topbar-hud" hidden title="Open parallel background worktree runs">Background Runs</button>
                 <span
                   class="session-state live-ui-pill"
                   id="live-ui-pill"
@@ -485,26 +508,8 @@
                   role="menuitem"
                   data-split-target="field"
                 >
-                  <strong>Browser</strong>
+                  <strong>Live Browser</strong>
                   <span>Open a live preview alongside chat</span>
-                </button>
-                <button
-                  type="button"
-                  class="split-choice"
-                  role="menuitem"
-                  data-split-target="rl"
-                >
-                  <strong>RL Studio</strong>
-                  <span>Train policies next to chat</span>
-                </button>
-                <button
-                  type="button"
-                  class="split-choice"
-                  role="menuitem"
-                  data-split-target="cli"
-                >
-                  <strong>CLI</strong>
-                  <span>Run Claude or Codex next to chat</span>
                 </button>
                 <button
                   type="button"
@@ -512,17 +517,8 @@
                   role="menuitem"
                   data-split-target="sandbox"
                 >
-                  <strong>Sandbox</strong>
-                  <span>Run Linux commands side-by-side</span>
-                </button>
-                <button
-                  type="button"
-                  class="split-choice"
-                  role="menuitem"
-                  data-split-target="swarm"
-                >
-                  <strong>Rules &amp; Tools</strong>
-                  <span>Inspect rules, skills, and routing</span>
+                  <strong>Sandbox Terminal</strong>
+                  <span>Run isolated Linux commands side-by-side</span>
                 </button>
                 <button
                   type="button"
@@ -532,33 +528,6 @@
                 >
                   <strong>Swarms</strong>
                   <span>Multi-agent board, roster &amp; live graph beside chat</span>
-                </button>
-                <button
-                  type="button"
-                  class="split-choice"
-                  role="menuitem"
-                  data-split-target="labs"
-                >
-                  <strong>Arena &amp; Auto-Tune</strong>
-                  <span>Compare models and auto-tune settings</span>
-                </button>
-                <button
-                  type="button"
-                  class="split-choice"
-                  role="menuitem"
-                  data-split-target="sessions"
-                >
-                  <strong>History</strong>
-                  <span>Browse past conversations</span>
-                </button>
-                <button
-                  type="button"
-                  class="split-choice"
-                  role="menuitem"
-                  data-split-target="session"
-                >
-                  <strong>Chat</strong>
-                  <span>Pin chat to the right pane</span>
                 </button>
                 <button
                   type="button"
@@ -847,7 +816,7 @@
                     </p>
                     <div class="main-chat-card" id="main-chat-card" hidden>
                       <div class="main-chat-info">
-                        <strong>Continue Project Main Chat</strong>
+                        <strong>Previous session</strong>
                         <small id="main-chat-meta">Latest continuous conversation in this workspace</small>
                       </div>
                       <div class="main-chat-controls">
@@ -855,8 +824,8 @@
                           <input type="checkbox" id="main-chat-auto-toggle" />
                           <span>Auto-resume</span>
                         </label>
-                        <button type="button" class="button btn-xs" id="main-chat-resume-btn">
-                          Continue Main Chat
+                        <button type="button" class="button secondary btn-xs" id="main-chat-resume-btn">
+                          Resume →
                         </button>
                       </div>
                     </div>
@@ -1102,6 +1071,130 @@
                   </button>
                 </div>
 
+                <div
+                  class="orch-menu effort-menu"
+                  id="effort-menu"
+                  role="menu"
+                  aria-label="Select effort"
+                  hidden
+                >
+                  <div class="orch-menu-title">Effort: how hard the model thinks on each step</div>
+                  <button
+                    type="button"
+                    class="orch-choice"
+                    data-effort="default"
+                    role="menuitemradio"
+                    aria-checked="false"
+                  >
+                    <div class="orch-choice-head">
+                      <strong>Auto</strong>
+                      <span>The connection's default</span>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    class="orch-choice"
+                    data-effort="low"
+                    role="menuitemradio"
+                    aria-checked="false"
+                  >
+                    <div class="orch-choice-head">
+                      <strong>Low</strong>
+                      <span>Quickest, least thinking</span>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    class="orch-choice"
+                    data-effort="medium"
+                    role="menuitemradio"
+                    aria-checked="false"
+                  >
+                    <div class="orch-choice-head">
+                      <strong>Medium</strong>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    class="orch-choice"
+                    data-effort="high"
+                    role="menuitemradio"
+                    aria-checked="false"
+                  >
+                    <div class="orch-choice-head">
+                      <strong>High</strong>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    class="orch-choice"
+                    data-effort="xhigh"
+                    role="menuitemradio"
+                    aria-checked="false"
+                  >
+                    <div class="orch-choice-head">
+                      <strong>Extra high</strong>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    class="orch-choice"
+                    data-effort="max"
+                    role="menuitemradio"
+                    aria-checked="false"
+                  >
+                    <div class="orch-choice-head">
+                      <strong>Max</strong>
+                      <span>Slowest, most thinking</span>
+                    </div>
+                  </button>
+                </div>
+
+                <div
+                  class="orch-menu keep-rolling-pop"
+                  id="keep-rolling-pop"
+                  role="dialog"
+                  aria-label="Keep rolling"
+                  hidden
+                >
+                  <div class="orch-menu-title">Keep rolling</div>
+                  <p class="keep-rolling-hint">
+                    After each reply, Recodeing runs this check in the project folder. While it
+                    fails, the agent keeps working. It stops when the check passes, the time runs
+                    out, the agent needs you, or two rounds in a row change nothing.
+                  </p>
+                  <label class="keep-rolling-field">
+                    Check command
+                    <input
+                      type="text"
+                      id="keep-rolling-cmd"
+                      placeholder="cargo test"
+                      maxlength="2000"
+                      spellcheck="false"
+                      autocomplete="off"
+                    />
+                  </label>
+                  <label class="keep-rolling-field">
+                    Time limit, minutes
+                    <input type="number" id="keep-rolling-min" min="1" max="1440" value="120" />
+                  </label>
+                  <label class="keep-rolling-field" style="flex-direction:row;align-items:center;gap:8px;">
+                    <input type="checkbox" id="keep-rolling-lock-tests" />
+                    <span>Lock existing tests (SHA-256 anti-tamper)</span>
+                  </label>
+                  <label class="keep-rolling-field" style="flex-direction:row;align-items:center;gap:8px;">
+                    <input type="checkbox" id="keep-rolling-sandboxed" />
+                    <span>Run check inside OS sandbox booth</span>
+                  </label>
+                  <p class="keep-rolling-hint">Unchecked checks run as you outside the sandbox.</p>
+                  <div class="keep-rolling-actions">
+                    <button type="button" class="button quiet tiny" id="keep-rolling-off" hidden>
+                      Turn off
+                    </button>
+                    <button type="button" class="button tiny" id="keep-rolling-on">Start</button>
+                  </div>
+                </div>
+
                 <div class="compose-bottom">
                   <div class="compose-controls">
                     <button
@@ -1134,9 +1227,21 @@
                       type="button"
                       class="pill-btn effort-pill"
                       id="effort-btn"
-                      title="Reasoning effort (Low / Med / High)"
+                      aria-expanded="false"
+                      title="Effort: the connection's default. Click to choose."
                     >
-                      <span id="effort-label">Med</span>
+                      <span id="effort-label">Auto</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="pill-btn keep-rolling-pill"
+                      id="keep-rolling-btn"
+                      aria-haspopup="dialog"
+                      aria-expanded="false"
+                      data-on="false"
+                      title="Keep rolling: keep working until a check command passes."
+                    >
+                      Keep rolling
                     </button>
                     <button
                       type="button"
@@ -2814,33 +2919,7 @@
               hidden
             >
               <div class="panel-card files-panel-card">
-                <div class="panel-header files-header">
-                  <div>
-                    <h2 id="files-root-label">Files</h2>
-                    <p class="files-subtitle">
-                      Edit files, import a folder or GitHub repo, and run in Sandbox.
-                    </p>
-                  </div>
-                  <div class="files-header-actions">
-                    <span class="session-state" id="files-count-pill">0 files</span>
-                    <button type="button" class="button quiet btn-xs" id="files-tree-toggle">
-                      Hide tree
-                    </button>
-                    <button type="button" class="button secondary btn-xs" id="files-new-btn">
-                      + New
-                    </button>
-                    <button type="button" class="button quiet btn-xs" id="files-import-toggle">
-                      Import
-                    </button>
-                    <button type="button" class="button quiet btn-xs" id="files-export-btn">
-                      Export .zip
-                    </button>
-                    <button type="button" class="button quiet btn-xs" id="files-refresh-btn">
-                      Refresh
-                    </button>
-                  </div>
-                </div>
-
+                <span id="files-root-label" hidden>Files</span>
                 <div class="files-import-bar" id="files-import-bar" hidden>
                   <div class="files-import-actions">
                     <button type="button" class="button secondary btn-xs" id="import-folder-btn">
@@ -2881,12 +2960,31 @@
                           Graph
                         </button>
                       </div>
-                      <button type="button" class="button quiet tiny" id="files-changed-only-btn" title="Show only modified or untracked Git files">
-                        Changed
-                      </button>
-                      <button type="button" class="button quiet tiny" id="files-collapse-all-btn" title="Collapse or expand all folders">
-                        Collapse
-                      </button>
+                      <div class="files-explorer-icons">
+                        <button
+                          type="button"
+                          class="files-icon-btn"
+                          id="files-new-btn"
+                          title="New file"
+                          aria-label="New file"
+                        >
+                          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                            <path d="M8 3.2v9.6M3.2 8h9.6" />
+                          </svg>
+                        </button>
+                        <button
+                          type="button"
+                          class="files-icon-btn"
+                          id="files-refresh-btn"
+                          title="Refresh workspace files"
+                          aria-label="Refresh workspace files"
+                        >
+                          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M13.2 8a5.2 5.2 0 1 1-1.4-3.6" />
+                            <path d="M13.2 2.8v2.6h-2.6" />
+                          </svg>
+                        </button>
+                      </div>
                     </div>
 
                     <form class="files-inline-create" id="files-inline-create" hidden>
@@ -2895,20 +2993,41 @@
                         id="files-new-path-input"
                         maxlength="240"
                         autocomplete="off"
-                        placeholder="src/utils.py"
+                        placeholder="path/to/file.rs (Enter)"
                         aria-label="New file relative path"
                       />
                       <button type="submit" class="button primary tiny" id="files-new-confirm-btn">Create</button>
-                      <button type="button" class="button quiet tiny" id="files-new-cancel-btn">Cancel</button>
+                      <button type="button" class="files-icon-btn" id="files-new-cancel-btn" title="Cancel" aria-label="Cancel">×</button>
                     </form>
 
                     <div id="files-tree-panel" class="files-subpanel">
-                      <input
-                        type="search"
-                        id="files-filter"
-                        placeholder="Filter by filename…"
-                        aria-label="Filter files"
-                      />
+                      <div class="files-filter-row">
+                        <input
+                          type="search"
+                          id="files-filter"
+                          placeholder="Filter files…"
+                          aria-label="Filter files"
+                        />
+                        <button
+                          type="button"
+                          class="files-chip-btn"
+                          id="files-changed-only-btn"
+                          title="Show only modified or untracked Git files"
+                        >
+                          Git
+                        </button>
+                        <button
+                          type="button"
+                          class="files-icon-btn"
+                          id="files-collapse-all-btn"
+                          title="Collapse or expand all folders"
+                          aria-label="Collapse or expand all folders"
+                        >
+                          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M5 3.2L8 6l3-2.8M5 12.8L8 10l3 2.8" />
+                          </svg>
+                        </button>
+                      </div>
                       <ul id="files-tree" class="files-tree-list"></ul>
                     </div>
 
@@ -2921,7 +3040,7 @@
                           placeholder="Search in workspace…"
                           aria-label="Search text across workspace files"
                         />
-                        <button type="button" class="button quiet tiny mono" id="files-search-case-btn" aria-pressed="false" title="Match case">
+                        <button type="button" class="files-chip-btn mono" id="files-search-case-btn" aria-pressed="false" title="Match case">
                           Aa
                         </button>
                       </div>
@@ -2945,51 +3064,98 @@
                   </aside>
 
                   <div class="files-editor-pane">
-                    <div class="editor-tabs" id="editor-tabs" role="tablist" aria-label="Open files" hidden></div>
-                    <div class="files-editor-head">
-                      <div class="files-editor-title">
-                        <code id="ide-editor-path">Select a file…</code>
-                        <button type="button" class="button quiet tiny" id="editor-copy-path-btn" hidden title="Copy file path">
-                          Copy
-                        </button>
-                        <button type="button" class="button quiet tiny" id="editor-rename-btn" hidden title="Rename or move file">
-                          Rename
-                        </button>
-                        <span class="editor-dirty-pill" id="editor-dirty-pill" hidden>Modified</span>
-                        <span class="editor-meta" id="editor-meta">0 lines · 0 B</span>
-                      </div>
+                    <div class="editor-topstrip">
+                      <button
+                        type="button"
+                        class="files-icon-btn editor-sidebar-btn"
+                        id="files-tree-toggle"
+                        aria-pressed="false"
+                        title="Toggle file explorer"
+                        aria-label="Toggle file explorer"
+                      >
+                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <rect x="2" y="2.5" width="12" height="11" rx="2" />
+                          <path d="M6 2.5v11" />
+                        </svg>
+                      </button>
+                      <div class="editor-tabs" id="editor-tabs" role="tablist" aria-label="Open files"></div>
                       <div class="files-editor-actions">
-                        <button type="button" class="button primary btn-xs" id="editor-save-btn" disabled title="Save file (⌘S)">
-                          Save
+                        <button type="button" class="editor-ghost-btn" id="editor-preview-btn" hidden title="Toggle rendered Markdown preview">
+                          Preview
                         </button>
-                        <button type="button" class="button quiet btn-xs" id="editor-discard-btn" hidden title="Revert unsaved edits">
+                        <button type="button" class="editor-ghost-btn" id="editor-discard-btn" hidden title="Revert unsaved edits">
                           Discard
                         </button>
-                        <button type="button" class="button quiet btn-xs" id="editor-find-btn" disabled title="Find & replace in file (⌘F)">
-                          Find
-                        </button>
-                        <button type="button" class="button secondary btn-xs" id="editor-preview-btn" hidden title="Toggle rendered Markdown preview">
-                          Preview
+                        <button type="button" class="button primary btn-xs editor-save-pill" id="editor-save-btn" hidden disabled title="Save file (⌘S)">
+                          Save
                         </button>
                         <button
                           type="button"
-                          class="button secondary btn-xs"
+                          class="editor-ghost-btn editor-ask-pill"
                           id="editor-ask-btn"
                           disabled
                           title="Send selection or file to Chat (⌘L)"
                         >
-                          Ask Chat
+                          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M3 3.5h10a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5H6.5L3 14v-2.5A1.5 1.5 0 0 1 1.5 10V5A1.5 1.5 0 0 1 3 3.5z" />
+                          </svg>
+                          <span>Ask Chat</span>
                         </button>
-                        <button type="button" class="button secondary btn-xs" id="editor-run-btn" disabled>
-                          Run
-                        </button>
-                        <button type="button" class="button quiet btn-xs" id="editor-duplicate-btn" disabled title="Duplicate file">
-                          Duplicate
-                        </button>
-                        <button type="button" class="button quiet btn-xs" id="editor-delete-btn" disabled>
-                          Delete
-                        </button>
+                        <div class="editor-more-wrap" id="editor-more-wrap">
+                          <button
+                            type="button"
+                            class="files-icon-btn"
+                            id="editor-more-btn"
+                            aria-haspopup="menu"
+                            aria-expanded="false"
+                            title="File actions"
+                            aria-label="File actions"
+                          >
+                            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                              <circle cx="3.5" cy="8" r="1.25" />
+                              <circle cx="8" cy="8" r="1.25" />
+                              <circle cx="12.5" cy="8" r="1.25" />
+                            </svg>
+                          </button>
+                          <div class="editor-more-menu" id="editor-more-menu" role="menu" hidden>
+                            <button type="button" class="editor-menu-item" id="editor-find-btn" role="menuitem" disabled>
+                              <span>Find &amp; Replace</span>
+                              <kbd>⌘F</kbd>
+                            </button>
+                            <button type="button" class="editor-menu-item" id="editor-run-btn" role="menuitem" disabled>
+                              <span>Run in Sandbox</span>
+                            </button>
+                            <button type="button" class="editor-menu-item" id="editor-rename-btn" role="menuitem" disabled>
+                              <span>Rename or Move…</span>
+                            </button>
+                            <button type="button" class="editor-menu-item" id="editor-duplicate-btn" role="menuitem" disabled>
+                              <span>Duplicate File</span>
+                            </button>
+                            <button type="button" class="editor-menu-item" id="editor-copy-path-btn" role="menuitem" disabled>
+                              <span>Copy Relative Path</span>
+                            </button>
+                            <div class="editor-menu-sep" id="editor-browser-sep" hidden></div>
+                            <button type="button" class="editor-menu-item" id="files-import-toggle" role="menuitem" hidden>
+                              <span>Import Folder or Repo…</span>
+                            </button>
+                            <button type="button" class="editor-menu-item" id="files-export-btn" role="menuitem" hidden>
+                              <span>Export Workspace .zip</span>
+                            </button>
+                            <div class="editor-menu-sep"></div>
+                            <button type="button" class="editor-menu-item is-danger" id="editor-delete-btn" role="menuitem" disabled>
+                              <span>Delete File…</span>
+                            </button>
+                          </div>
+                        </div>
                       </div>
+                    </div>
+
+                    <div class="files-editor-head">
+                      <div class="files-editor-title">
+                        <code id="ide-editor-path" title="Click to copy file path">Select a file…</code>
+                        <span class="editor-dirty-pill" id="editor-dirty-pill" hidden>Unsaved</span>
+                      </div>
+                      <span class="editor-meta" id="editor-meta"></span>
                     </div>
 
                     <form class="editor-inline-bar" id="editor-rename-bar" hidden>
@@ -3020,8 +3186,8 @@
                           aria-label="Find in current file"
                         />
                         <span class="editor-find-count mono" id="editor-find-count">0/0</span>
-                        <button type="button" class="button quiet tiny" id="editor-find-prev-btn" title="Previous match">↑</button>
-                        <button type="button" class="button quiet tiny" id="editor-find-next-btn" title="Next match">↓</button>
+                        <button type="button" class="files-icon-btn" id="editor-find-prev-btn" title="Previous match">↑</button>
+                        <button type="button" class="files-icon-btn" id="editor-find-next-btn" title="Next match">↓</button>
                       </div>
                       <div class="editor-find-group">
                         <input
@@ -3030,9 +3196,9 @@
                           placeholder="Replace with…"
                           aria-label="Replace text"
                         />
-                        <button type="button" class="button secondary tiny" id="editor-replace-btn">Replace</button>
-                        <button type="button" class="button secondary tiny" id="editor-replace-all-btn">All</button>
-                        <button type="button" class="button quiet tiny" id="editor-find-close-btn" aria-label="Close find">×</button>
+                        <button type="button" class="editor-ghost-btn" id="editor-replace-btn">Replace</button>
+                        <button type="button" class="editor-ghost-btn" id="editor-replace-all-btn">All</button>
+                        <button type="button" class="files-icon-btn" id="editor-find-close-btn" aria-label="Close find">×</button>
                       </div>
                     </div>
 
@@ -3046,7 +3212,7 @@
                           spellcheck="false"
                           autocomplete="off"
                           autocapitalize="off"
-                          placeholder="Select a file from the explorer, drop a file here, or click + New…"
+                          placeholder="Select a file from the explorer, drop a file here, or press + to create one…"
                           aria-label="Code editor"
                         ></textarea>
                       </div>
@@ -3057,13 +3223,14 @@
                       <div class="editor-status-left">
                         <span class="mono" id="editor-cursor-pos">Ln 1, Col 1</span>
                         <span class="editor-status-sep" id="editor-selection-info"></span>
+                        <span class="editor-status-count" id="files-count-pill">0 files</span>
                       </div>
                       <div class="editor-status-right">
                         <span class="editor-lang-pill" id="editor-lang-pill">Plain Text</span>
-                        <button type="button" class="button quiet tiny" id="editor-wrap-btn" aria-pressed="false">
-                          Wrap: Off
+                        <button type="button" class="editor-status-btn" id="editor-wrap-btn" aria-pressed="false" title="Toggle word wrap">
+                          Wrap
                         </button>
-                        <span class="editor-shortcuts-hint">⌘S Save · ⌘F Find · ⌘/ Comment · ⌘L Ask Chat</span>
+                        <span class="editor-shortcuts-hint">⌘S · ⌘F · ⌘/ · ⌘L</span>
                       </div>
                     </div>
                   </div>
@@ -3280,7 +3447,7 @@
                 All
               </button>
               <button type="button" class="font-pill" data-theme-filter="animated">
-                ✦ Scenes
+                Scenes
               </button>
               <button type="button" class="font-pill" data-theme-filter="classic">
                 Classic

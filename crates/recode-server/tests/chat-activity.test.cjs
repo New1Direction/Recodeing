@@ -146,7 +146,13 @@ function inlineMarkdown() {
     setAttribute(k, v) {
       this.attrs[k] = String(v);
     },
-    addEventListener() {},
+    addEventListener(type, fn) {
+      this._listeners = this._listeners || {};
+      (this._listeners[type] = this._listeners[type] || []).push(fn);
+    },
+    click() {
+      for (const fn of this._listeners?.click || []) fn();
+    },
     set textContent(value) {
       this.children = [{ text: String(value), textContent: String(value) }];
     },
@@ -167,8 +173,15 @@ function inlineMarkdown() {
     "displayText",
     `${source.slice(start, blockEnd)}; return { appendInlineMarkdown, renderMarkdown };`,
   );
-  const exports = build(document, () => {}, () => {}, () => {}, (s) => s);
-  return { append: exports.appendInlineMarkdown, render: exports.renderMarkdown, element };
+  const opened = [];
+  const exports = build(
+    document,
+    (filePath, force, line) => opened.push({ path: filePath, force, line }),
+    () => {},
+    () => {},
+    (s) => s,
+  );
+  return { append: exports.appendInlineMarkdown, render: exports.renderMarkdown, element, opened };
 }
 
 test("a link's text keeps its bold instead of showing the asterisks", () => {
@@ -184,15 +197,22 @@ test("a link's text keeps its bold instead of showing the asterisks", () => {
   assert.equal(rest.textContent, " builds tools");
 });
 
-test("a file path inside a link is code, not a second button inside the link", () => {
-  const { append, element } = inlineMarkdown();
+test("a file path inside a link is code, not a second button inside the link, and line refs jump to line", () => {
+  const { append, element, opened } = inlineMarkdown();
   const line = element("p");
   append(line, "[`crates/app/src/main.rs`](https://example.com/main.rs)");
   assert.equal(line.children[0].children[0].tagName, "CODE");
   const outside = element("p");
-  append(outside, "`crates/app/src/main.rs`");
+  append(outside, "`crates/app/src/main.rs:42` and `cargo test`");
   assert.equal(outside.children[0].tagName, "BUTTON");
-  assert.equal(outside.children[1].tagName, "INPUT");
+  assert.equal(outside.children.filter((c) => c.tagName === "INPUT").length, 0);
+  outside.children[0].click();
+  assert.deepEqual(opened, [{ path: "crates/app/src/main.rs", force: true, line: 42 }]);
+  const anchorRef = element("p");
+  append(anchorRef, "`README.md#L18-L24`");
+  assert.equal(anchorRef.children[0].tagName, "BUTTON");
+  anchorRef.children[0].click();
+  assert.deepEqual(opened[1], { path: "README.md", force: true, line: 18 });
 });
 
 test("inline hex/base58 addresses get copy buttons without splitting paths or leaking text", () => {

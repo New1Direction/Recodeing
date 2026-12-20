@@ -268,6 +268,7 @@ impl Provider for ClaudeAgentProvider {
             stop_reason: None,
             assistant_error: None,
             rejected_rate_limit: None,
+            refusal: None,
         };
 
         Ok(Box::pin(stream::unfold(pump, |mut pump| async move {
@@ -399,6 +400,8 @@ struct TurnPump {
     stop_reason: Option<String>,
     assistant_error: Option<String>,
     rejected_rate_limit: Option<Value>,
+    /// The provider declined this request (see `super::refusal`).
+    refusal: Option<StopReason>,
 }
 
 impl TurnPump {
@@ -675,6 +678,9 @@ impl TurnPump {
                 {
                     self.stop_reason = Some(sr.to_string());
                 }
+                if let Some(refusal) = super::refusal::from_delta(event.get("delta")) {
+                    self.refusal = Some(refusal);
+                }
             }
             "message_stop" if !self.offered_tool_calls.is_empty() => {
                 let completion = self.build_completion(StopReason::ToolUse);
@@ -692,6 +698,9 @@ impl TurnPump {
     }
 
     fn handle_assistant_message(&mut self, msg: &Value) {
+        if let Some(refusal) = super::refusal::from_message(msg.get("message")) {
+            self.refusal = Some(refusal);
+        }
         if let Some(err) = msg.get("error").and_then(Value::as_str) {
             self.assistant_error = Some(err.to_string());
             return;
@@ -817,6 +826,23 @@ impl TurnPump {
     }
 
     async fn handle_result(&mut self, msg: &Value) {
+        // A declined request ends with the refusal, not an error, whatever `result` says, and its
+        // process is not kept for the next request.
+        if let Some(stop) = self.refusal.take() {
+            if !self.started {
+                let model = self.requested_model.clone();
+                self.queue.push_back(Ok(StreamEvent::Start { model }));
+            }
+            let completion = self.build_completion(stop);
+            let usage = completion.usage;
+            self.queue.push_back(Ok(StreamEvent::Usage { usage }));
+            self.queue.push_back(Ok(StreamEvent::Done {
+                completion: Box::new(completion),
+            }));
+            self.process = None;
+            self.done = true;
+            return;
+        }
         let subtype = msg
             .get("subtype")
             .and_then(Value::as_str)
@@ -832,7 +858,12 @@ impl TurnPump {
         let http_error = api_status.is_some_and(|s| s >= 400);
 
         if subtype != "success" || is_error || http_error {
-            let err = self.map_result_error(msg, api_status);
+            let err = super::result_error::map_result_error(
+                msg,
+                api_status,
+                self.assistant_error.as_deref(),
+                self.rejected_rate_limit.as_ref(),
+            );
             // Claude Code reports a failed request after whatever it streamed. Once the reply had
             // begun the provider may have done work it bills for, so the failure is a broken
             // stream of unknown cost, whatever caused it.
@@ -878,95 +909,6 @@ impl TurnPump {
             completion: Box::new(completion),
         }));
         self.done = true;
-    }
-
-    fn map_result_error(&self, msg: &Value, api_status: Option<u16>) -> LlmError {
-        let raw_text = msg
-            .get("result")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .or_else(|| {
-                msg.get("errors").and_then(Value::as_array).map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                })
-            })
-            .unwrap_or_default()
-            .replace("Please run /login", "Run `claude auth login` in a terminal");
-
-        let is_rate_limit = self.assistant_error.as_deref() == Some("rate_limit")
-            || (self.rejected_rate_limit.is_some() && api_status == Some(429));
-        if is_rate_limit {
-            let window = self
-                .rejected_rate_limit
-                .as_ref()
-                .and_then(|r| r.get("rateLimitType"))
-                .and_then(Value::as_str)
-                .map(|s| s.replace('_', " "));
-            let base = if raw_text.trim().is_empty() {
-                match window {
-                    Some(w) => format!("Claude plan usage limit reached ({w})."),
-                    None => "Claude plan usage limit reached.".to_string(),
-                }
-            } else {
-                raw_text
-            };
-            return LlmError::Plan {
-                connection: CONNECTION.to_string(),
-                code: "plan_refused".to_string(),
-                message: base,
-            };
-        }
-
-        let is_auth = self.assistant_error.as_deref() == Some("authentication_failed")
-            || api_status == Some(401)
-            || raw_text.contains("claude auth login")
-            || raw_text.to_ascii_lowercase().contains("not logged in");
-        if is_auth {
-            return LlmError::Auth {
-                connection: CONNECTION.to_string(),
-                status: api_status.unwrap_or(401),
-            };
-        }
-
-        if let Some(status) = api_status {
-            if status == 529 {
-                return LlmError::Overloaded {
-                    connection: CONNECTION.to_string(),
-                    status,
-                };
-            }
-            if status >= 500 {
-                return LlmError::Server {
-                    status,
-                    message: if raw_text.trim().is_empty() {
-                        format!("Anthropic returned HTTP {status} via Claude Code")
-                    } else {
-                        raw_text
-                    },
-                };
-            }
-            if status >= 400 {
-                return LlmError::InvalidRequest {
-                    status,
-                    message: if raw_text.trim().is_empty() {
-                        format!("Claude Code request failed (HTTP {status})")
-                    } else {
-                        raw_text
-                    },
-                };
-            }
-        }
-
-        LlmError::Stream {
-            message: if raw_text.trim().is_empty() {
-                "Claude Code could not finish its reply".to_string()
-            } else {
-                raw_text
-            },
-        }
     }
 
     fn build_completion(&self, stop: StopReason) -> Completion {

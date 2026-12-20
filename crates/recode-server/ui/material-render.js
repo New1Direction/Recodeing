@@ -52,25 +52,38 @@
   // ---- generated textures --------------------------------------------------------------------
 
   const svgUrl = (markup) => `url("data:image/svg+xml,${encodeURIComponent(markup)}")`;
+  const grainCache = new Map();
+  const ditherCache = new Map();
 
-  /** Fine film grain: fractal noise at the given strength (0..1). */
+  /** Fine film grain: fractal noise at the given strength (0..1), cached by quantized alpha. */
   function grainImage(strength) {
     if (strength <= 0) return "none";
     const alpha = (strength * 0.5).toFixed(3);
-    return svgUrl(
-      `<svg xmlns="${SVG_NS}" width="180" height="180"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" stitchTiles="stitch"/><feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 ${alpha} 0"/></filter><rect width="180" height="180" filter="url(#n)"/></svg>`,
-    );
+    let cached = grainCache.get(alpha);
+    if (!cached) {
+      cached = svgUrl(
+        `<svg xmlns="${SVG_NS}" width="180" height="180"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" stitchTiles="stitch"/><feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 ${alpha} 0"/></filter><rect width="180" height="180" filter="url(#n)"/></svg>`,
+      );
+      grainCache.set(alpha, cached);
+    }
+    return cached;
   }
 
-  /** Ordered dither: a 4x4 Bayer matrix drawn as pixels, darker cells where the threshold is low. */
+  /** Ordered dither: a 4x4 Bayer matrix drawn as pixels, cached by quantized strength. */
   function ditherImage(strength) {
     if (strength <= 0) return "none";
-    const cells = BAYER_4.map((threshold, index) => {
-      const alpha = ((1 - threshold / 15) * strength * 0.5).toFixed(3);
-      const light = threshold > 7;
-      return `<rect x="${index % 4}" y="${Math.floor(index / 4)}" width="1" height="1" fill="${light ? "#fff" : "#000"}" fill-opacity="${alpha}"/>`;
-    }).join("");
-    return svgUrl(`<svg xmlns="${SVG_NS}" width="8" height="8" viewBox="0 0 4 4" shape-rendering="crispEdges">${cells}</svg>`);
+    const key = strength.toFixed(3);
+    let cached = ditherCache.get(key);
+    if (!cached) {
+      const cells = BAYER_4.map((threshold, index) => {
+        const alpha = ((1 - threshold / 15) * strength * 0.5).toFixed(3);
+        const light = threshold > 7;
+        return `<rect x="${index % 4}" y="${Math.floor(index / 4)}" width="1" height="1" fill="${light ? "#fff" : "#000"}" fill-opacity="${alpha}"/>`;
+      }).join("");
+      cached = svgUrl(`<svg xmlns="${SVG_NS}" width="8" height="8" viewBox="0 0 4 4" shape-rendering="crispEdges">${cells}</svg>`);
+      ditherCache.set(key, cached);
+    }
+    return cached;
   }
 
   // ---- refraction filters ---------------------------------------------------------------------
@@ -118,14 +131,18 @@
   // ---- mapping a material to properties -------------------------------------------------------
 
   function backdropFilter(material, surface, effects) {
+    const liveWp = typeof document !== "undefined" && document.documentElement?.dataset?.wallpaperActive === "true";
     const parts = [];
-    if (effects && supports.refraction && material.refraction > 0) {
+    if (!liveWp && effects && supports.refraction && material.refraction > 0) {
       parts.push(`url(#${refractionFilter(surface, material.refraction / 100)})`);
     }
-    if (material.blur > 0) parts.push(`blur(${material.blur}px)`);
-    if (material.saturation !== 100) parts.push(`saturate(${material.saturation}%)`);
-    if (material.brightness !== 100) parts.push(`brightness(${material.brightness}%)`);
-    if (material.contrast !== 100) parts.push(`contrast(${material.contrast}%)`);
+    const blurPx = liveWp && material.blur > 0 ? Math.min(material.blur, 10) : material.blur;
+    if (blurPx > 0) parts.push(`blur(${blurPx}px)`);
+    if (!liveWp) {
+      if (material.saturation !== 100) parts.push(`saturate(${material.saturation}%)`);
+      if (material.brightness !== 100) parts.push(`brightness(${material.brightness}%)`);
+      if (material.contrast !== 100) parts.push(`contrast(${material.contrast}%)`);
+    }
     return parts.length ? parts.join(" ") : "none";
   }
 
@@ -290,6 +307,9 @@
     return /^#[0-9a-f]{6}$/i.test(value) ? value : "#4ade80";
   }
 
+  let sceneProbe = null;
+  let sceneProbeCtx = null;
+
   /** Average colour of whatever the wallpaper layer shows, or null when it cannot be read. */
   function sampleScene() {
     // A wallpaper engine may offer its own sampler (it can read its WebGL frame reliably).
@@ -298,11 +318,14 @@
     const source = document.querySelector(".wallpaper-media > .is-shown");
     if (!source || source.tagName === "IFRAME") return null;
     try {
-      const probe = document.createElement("canvas");
-      probe.width = probe.height = 8;
-      const context = probe.getContext("2d", { willReadFrequently: true });
-      context.drawImage(source, 0, 0, 8, 8);
-      const data = context.getImageData(0, 0, 8, 8).data;
+      if (!sceneProbe) {
+        sceneProbe = document.createElement("canvas");
+        sceneProbe.width = sceneProbe.height = 8;
+        sceneProbeCtx = sceneProbe.getContext("2d", { willReadFrequently: true });
+      }
+      if (!sceneProbeCtx) return null;
+      sceneProbeCtx.drawImage(source, 0, 0, 8, 8);
+      const data = sceneProbeCtx.getImageData(0, 0, 8, 8).data;
       let red = 0;
       let green = 0;
       let blue = 0;
@@ -340,7 +363,8 @@
   }
 
   function syncAmbient(state) {
-    const wanted = usesAmbient(state) && !document.hidden;
+    const idle = document.documentElement?.dataset?.windowIdle === "true";
+    const wanted = usesAmbient(state) && !document.hidden && !idle;
     if (wanted && !ambientTimer) {
       ambientTimer = window.setInterval(ambientTick, AMBIENT_INTERVAL_MS);
       ambientTick();
@@ -391,6 +415,9 @@
   }
 
   document.addEventListener("visibilitychange", () => syncAmbient(current));
+  window.addEventListener("focus", () => syncAmbient(current));
+  window.addEventListener("blur", () => syncAmbient(current));
+  window.addEventListener("recode:wallpaper-change", () => applyHosts(current));
   window.matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", () => render(current));
 
   globalThis.RecodeMaterial = { render, refresh, paint, flat, supports, needsProtection, resolve, sampleScene, HOSTS };
@@ -424,17 +451,21 @@
   ];
 
   let shell = null;
-  let fill = null;
+  let fillRail = null;
+  let fillBar = null;
   let front = null;
   let rimPath = null;
   let scheduled = false;
+  let lastMergeSig = "";
 
   const build = (host) => {
     shell = document.createElement("div");
     shell.className = "shell-merge";
     shell.setAttribute("aria-hidden", "true");
-    fill = document.createElement("div");
-    fill.className = "shell-merge-fill";
+    fillRail = document.createElement("div");
+    fillRail.className = "shell-merge-fill shell-merge-fill-rail";
+    fillBar = document.createElement("div");
+    fillBar.className = "shell-merge-fill shell-merge-fill-bar";
     const rim = document.createElementNS(SVG_NS, "svg");
     rim.setAttribute("class", "shell-merge-rim");
     rimPath = document.createElementNS(SVG_NS, "path");
@@ -442,7 +473,7 @@
     // The same highlight layer the panes use, once across the joined shape, so it has no seam.
     front = document.createElement("div");
     front.className = "mat-front shell-merge-front";
-    shell.append(fill, front, rim);
+    shell.append(fillRail, fillBar, front, rim);
     host.prepend(shell);
   };
 
@@ -495,6 +526,7 @@
     bar.classList.toggle("shell-merged", isJoinable);
     if (!isJoinable) {
       if (shell) shell.hidden = true;
+      lastMergeSig = "";
       return;
     }
     if (!shell) build(host);
@@ -506,12 +538,42 @@
       right: box.right - hostBox.left,
       bottom: box.bottom - hostBox.top,
     });
-    const styles = getComputedStyle(rail);
-    for (const name of COPIED) shell.style.setProperty(name, styles.getPropertyValue(name));
-    const radius = Number.parseFloat(styles.getPropertyValue("--m-radius")) || 0;
-    const path = outline(shift(railBox), shift(barBox), radius);
-    fill.style.clipPath = `path("${path}")`;
-    front.style.clipPath = fill.style.clipPath;
+    const rBox = shift(railBox);
+    const bBox = shift(barBox);
+    let computed = null;
+    const readProp = (name) => {
+      const inline = rail.style.getPropertyValue(name);
+      if (inline) return inline;
+      if (!computed) computed = getComputedStyle(rail);
+      return computed.getPropertyValue(name);
+    };
+    const vals = COPIED.map(readProp);
+    const sig = `${Math.round(rBox.left * 2)},${Math.round(rBox.top * 2)},${Math.round(rBox.right * 2)},${Math.round(rBox.bottom * 2)},${Math.round(bBox.left * 2)},${Math.round(bBox.top * 2)},${Math.round(bBox.right * 2)},${Math.round(bBox.bottom * 2)}|${vals.join("|")}`;
+    if (sig === lastMergeSig) return;
+    lastMergeSig = sig;
+    for (let i = 0; i < COPIED.length; i += 1) shell.style.setProperty(COPIED[i], vals[i]);
+    const radius = Number.parseFloat(readProp("--m-radius")) || 0;
+    const path = outline(rBox, bBox, radius);
+    const rW = Math.max(0, rBox.right - rBox.left);
+    const rH = Math.max(0, rBox.bottom - rBox.top);
+    const barLeft = Math.max(bBox.left, rBox.right);
+    const bW = Math.max(0, bBox.right - barLeft);
+    const bH = Math.max(0, bBox.bottom - bBox.top);
+    Object.assign(fillRail.style, {
+      left: `${rBox.left}px`,
+      top: `${rBox.top}px`,
+      width: `${rW}px`,
+      height: `${rH}px`,
+      borderRadius: `${radius}px 0 ${radius}px ${radius}px`,
+    });
+    Object.assign(fillBar.style, {
+      left: `${barLeft}px`,
+      top: `${bBox.top}px`,
+      width: `${bW}px`,
+      height: `${bH}px`,
+      borderRadius: `0 ${radius}px ${radius}px 0`,
+    });
+    front.style.clipPath = `path("${path}")`;
     rimPath.setAttribute("d", path);
   };
 

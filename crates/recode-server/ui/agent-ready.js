@@ -158,13 +158,13 @@
         },
       },
       {
-        title: view === "Walk Away" ? "Walk Away (Current)" : "Open Walk Away — Parallel Worktrees",
+        title: view === "Background Runs" ? "Background Runs (Current)" : "Open Background Runs — Parallel Worktrees",
         desc: "Launch 1–10 isolated Git worktrees with hard spend cap, orbd firewall & Proof Cards",
-        cat: "Walk Away",
-        keywords: "walk away parallel worktree spend fuse cap race proof card launch",
+        cat: "Background Runs",
+        keywords: "background runs walk away parallel worktree spend fuse cap race proof card launch",
         run: () => {
           document.getElementById("nav-walkaway")?.click();
-          showOutcome("Opened Walk Away", "Ready to launch bounded parallel worktree runs.");
+          showOutcome("Opened Background Runs", "Ready to launch bounded parallel worktree runs.");
         },
       },
       {
@@ -448,33 +448,19 @@
         description: "Open Home, showing what needs you, running work, preview links and always-on apps.",
         readOnlyHint: true,
         inputSchema: { type: "object", properties: {} },
-        execute: async () => {
-          globalThis.RecodeRebotHome?.open?.();
-          showOutcome("Opened Home");
-          return { ok: true, view: "Home" };
-        },
+        execute: async () => { globalThis.RecodeRebotHome?.open?.(); showOutcome("Opened Home"); return { ok: true, view: "Home" }; },
       },
       {
         name: "recode.rebot_ask",
         description: "Send a question or coding task to the assistant (sets up the project assistant if needed).",
         readOnlyHint: false,
-        inputSchema: {
-          type: "object",
-          properties: { text: { type: "string", description: "Prompt or status query such as 'What needs me?'" } },
-          required: ["text"],
-        },
+        inputSchema: { type: "object", properties: { text: { type: "string", description: "Prompt or status query such as 'What needs me?'" } }, required: ["text"] },
         execute: async (args) => {
           const text = String(args?.text || "").trim();
           if (!text) throw new Error("text is required");
           const tok = sessionStorage.getItem("recode-session-token") || "";
-          const headers = { "Content-Type": "application/json" };
-          if (tok) headers.Authorization = `Bearer ${tok}`;
-          const res = await fetch("/api/bots/cloud/rebot", {
-            method: "POST",
-            credentials: "same-origin",
-            headers,
-            body: JSON.stringify({ text }),
-          });
+          const headers = { "Content-Type": "application/json", ...(tok ? { Authorization: `Bearer ${tok}` } : {}) };
+          const res = await fetch("/api/bots/cloud/rebot", { method: "POST", credentials: "same-origin", headers, body: JSON.stringify({ text }) });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
           showOutcome("Rebot", data.reply || "On it.");
@@ -486,21 +472,13 @@
         description: "Open Walk Away to launch or inspect parallel isolated Git worktrees with hard spend caps and orbd egress firewall.",
         readOnlyHint: true,
         inputSchema: { type: "object", properties: {} },
-        execute: async () => {
-          document.getElementById("nav-walkaway")?.click();
-          showOutcome("Opened Walk Away");
-          return { ok: true, view: "Walk Away" };
-        },
+        execute: async () => { document.getElementById("nav-walkaway")?.click(); showOutcome("Opened Walk Away"); return { ok: true, view: "Walk Away" }; },
       },
       {
         name: "recode.set_clear_labels",
         description: "Enable or disable Clear Labels Mode (adds text labels to icon buttons and keeps hover controls visible).",
         readOnlyHint: false,
-        inputSchema: {
-          type: "object",
-          properties: { enabled: { type: "boolean" } },
-          required: ["enabled"],
-        },
+        inputSchema: { type: "object", properties: { enabled: { type: "boolean" } }, required: ["enabled"] },
         execute: async (args) => ({ ok: true, clear_labels: setClearLabels(Boolean(args?.enabled), true) }),
       },
       {
@@ -508,22 +486,14 @@
         description: "Open the 1-click Add Project sheet to clone a GitHub repo or attach a folder.",
         readOnlyHint: false,
         inputSchema: { type: "object", properties: {} },
-        execute: async () => {
-          globalThis.RecodeRebotHome?.open?.();
-          await globalThis.RecodeCloudOnboard?.openAddProject?.();
-          return { ok: true, sheet: "Add Project" };
-        },
+        execute: async () => { globalThis.RecodeRebotHome?.open?.(); await globalThis.RecodeCloudOnboard?.openAddProject?.(); return { ok: true, sheet: "Add Project" }; },
       },
       {
         name: "recode.open_phone_alerts",
         description: "Open the Phone Push Alerts configuration sheet (ntfy, Discord, Slack, Test Ping).",
         readOnlyHint: false,
         inputSchema: { type: "object", properties: {} },
-        execute: async () => {
-          globalThis.RecodeRebotHome?.open?.();
-          await globalThis.RecodeCloudOnboard?.openPhoneAlerts?.();
-          return { ok: true, sheet: "Phone Push Alerts" };
-        },
+        execute: async () => { globalThis.RecodeRebotHome?.open?.(); await globalThis.RecodeCloudOnboard?.openPhoneAlerts?.(); return { ok: true, sheet: "Phone Push Alerts" }; },
       },
       {
         name: "recode.get_ui_state",
@@ -637,11 +607,145 @@
     obs.observe(timeline, { childList: true });
   }
 
+  async function pickNativeWorkspace() {
+    const tok = (() => {
+      try { return sessionStorage.getItem("recode-session-token") || ""; } catch { return ""; }
+    })();
+    const headers = { "Content-Type": "application/json" };
+    if (tok) headers.Authorization = `Bearer ${tok}`;
+    const btnEl = document.getElementById("workspace-choose-folder-btn");
+    if (btnEl) btnEl.disabled = true;
+    try {
+      const res = await fetch("/api/workspaces/pick", {
+        method: "POST",
+        credentials: "same-origin",
+        headers,
+        body: "{}",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && !data.cancelled && data.path) {
+        document.getElementById("workspace-close")?.click();
+        globalThis.recodeSwitchWorkspace?.(data.path);
+      }
+    } catch {} finally {
+      if (btnEl) btnEl.disabled = false;
+    }
+  }
+
+  function decorateQuestionButtons(container) {
+    if (!container) return;
+    const buttons = Array.from(container.querySelectorAll?.("button") || []);
+    let choiceIdx = 0;
+    for (const b of buttons) {
+      if (b.dataset?.rcKeycap === "1") continue;
+      const label = (b.textContent || "").trim();
+      let hint = "";
+      if (label === "Allow once") hint = "⌘↵";
+      else if (label === "Deny") hint = "N";
+      else if (label === "Dismiss") hint = "Esc";
+      else if (choiceIdx < 5) {
+        choiceIdx += 1;
+        hint = String(choiceIdx);
+      }
+      if (!hint) continue;
+      b.dataset.rcKeycap = "1";
+      b.dataset.rcOptionLabel = label;
+      b.append(make("kbd", "rc-q-kbd", hint));
+    }
+  }
+
+  function isEditableFocused(activeEl) {
+    if (!activeEl) return false;
+    const tag = String(activeEl.tagName || "").toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+    return Boolean(activeEl.isContentEditable);
+  }
+
+  function handleQuestionShortcut(ev) {
+    const qCard = document.getElementById("question");
+    if (!qCard || qCard.hidden) return false;
+    const opts = document.getElementById("question-options");
+    if (!opts) return false;
+    const buttons = Array.from(opts.querySelectorAll("button")).filter((b) => !b.disabled);
+    if (buttons.length === 0) return false;
+
+    const findByLabel = (lbl) =>
+      buttons.find((b) => (b.dataset?.rcOptionLabel || (b.textContent || "").trim()) === lbl);
+
+    // ⌘Enter / Ctrl+Enter approves "Allow once" (or option 1) even if #prompt is focused, provided #prompt is empty.
+    if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key === "Enter") {
+      const active = document.activeElement;
+      const promptEl = document.getElementById("prompt");
+      const otherEl = document.getElementById("other-value");
+      if (active === otherEl) return false;
+      if (active === promptEl && String(promptEl?.value || "").trim() !== "") return false;
+      const target = findByLabel("Allow once") || buttons[0];
+      if (target && (target.dataset?.rcOptionLabel || "") !== "Dismiss") {
+        ev.preventDefault();
+        target.click();
+        return true;
+      }
+    }
+
+    if (isEditableFocused(document.activeElement)) return false;
+
+    if (!ev.metaKey && !ev.ctrlKey && !ev.altKey) {
+      const key = String(ev.key || "");
+      if (key === "Escape") {
+        for (const id of ["cmdk-modal", "models-modal", "theme-popover", "workspace-popover", "changes-modal"]) {
+          const m = document.getElementById(id);
+          if (m && !m.hidden) return false;
+        }
+        const dismissBtn = findByLabel("Dismiss");
+        if (dismissBtn) {
+          ev.preventDefault();
+          dismissBtn.click();
+          return true;
+        }
+      } else if (key.toLowerCase() === "y") {
+        const allowBtn = findByLabel("Allow once");
+        if (allowBtn) {
+          ev.preventDefault();
+          allowBtn.click();
+          return true;
+        }
+      } else if (key.toLowerCase() === "n") {
+        const denyBtn = findByLabel("Deny");
+        if (denyBtn) {
+          ev.preventDefault();
+          denyBtn.click();
+          return true;
+        }
+      } else if (/^[1-5]$/.test(key)) {
+        const choiceButtons = buttons.filter(
+          (b) => (b.dataset?.rcOptionLabel || (b.textContent || "").trim()) !== "Dismiss",
+        );
+        const pick = choiceButtons[Number(key) - 1];
+        if (pick) {
+          ev.preventDefault();
+          pick.click();
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function setupQuestionShortcuts() {
+    const opts = document.getElementById("question-options");
+    if (opts && typeof MutationObserver !== "undefined") {
+      decorateQuestionButtons(opts);
+      const obs = new MutationObserver(() => decorateQuestionButtons(opts));
+      obs.observe(opts, { childList: true });
+    }
+  }
+
   function boot() {
     restoreClearLabels();
     hardenAccessibility(document);
     registerAgentTools();
     setupFriendlyErrors();
+    setupQuestionShortcuts();
 
     // Debounced AX pass when dynamic views (Walk Away, Rebot Home, Bots, Modals) render
     let axTimer = null;
@@ -656,12 +760,14 @@
       obs.observe(document.body, { childList: true, subtree: true });
     }
 
-    // Native shortcut ⌘⇧L to toggle Clear Labels Mode from Mac app or browser
+    // Native shortcut ⌘⇧L to toggle Clear Labels Mode, plus keyboard-first approval & question decisions
     document.addEventListener("keydown", (ev) => {
       if ((ev.metaKey || ev.ctrlKey) && ev.shiftKey && ev.key.toLowerCase() === "l") {
         ev.preventDefault();
         setClearLabels(!isClearLabelsOn(), true);
+        return;
       }
+      handleQuestionShortcut(ev);
     });
   }
 
@@ -675,6 +781,9 @@
     handleEscape,
     hardenAccessibility,
     auditAccessibility,
+    pickNativeWorkspace,
+    decorateQuestionButtons,
+    handleQuestionShortcut,
   };
 
   if (typeof document !== "undefined") {

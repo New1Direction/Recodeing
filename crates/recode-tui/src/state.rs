@@ -121,6 +121,14 @@ pub enum PaneFocus {
 pub enum UiAction {
     None,
     SubmitPrompt(String),
+    SwitchModel(String),
+    OpenResumePicker,
+    ResumeTake(String),
+    SetEffort(Option<recode_core::Effort>),
+    SetUntil(Option<crate::TuiUntilSpec>),
+    TeleportWeb,
+    UndoTurn(Option<String>),
+    RedoTurn,
     Handoff(Option<String>),
     /// `/mcp` and what followed it.
     Mcp(String),
@@ -128,36 +136,17 @@ pub enum UiAction {
     InlineShell(String),
     LoadChecklist(PathBuf),
     SaveChecklist,
+    CopyClipboard {
+        text: String,
+        summary: String,
+    },
     Rewind,
     CancelTurn,
     AnswerModal(Answer),
     Quit,
 }
 
-const TUI_SLASH_COMMANDS: &[(&str, &str)] = &[
-    ("/help", "List commands & keybindings"),
-    ("/clear", "Clear transcript (or Ctrl-L)"),
-    ("/status", "Show session mode, model & tokens"),
-    ("/cost", "Show session token usage"),
-    ("/mode", "Switch quick, standard, thorough, or plan"),
-    ("/pair", "Show SOTA pairing (opus+neon | neon+opus)"),
-    ("/brief", "Run PR brief review of current diff"),
-    ("/thinking", "Toggle thinking display"),
-    ("/steps", "Show or fold the agent's steps (Ctrl-O)"),
-    ("/diff", "Show git status & diff summary"),
-    ("/shortcuts", "Show keyboard shortcuts"),
-    ("/theme", "List or switch terminal theme"),
-    ("/checklist", "Toggle, load, or update QA checklist"),
-    ("/sandbox", "Control instant Linux sandbox"),
-    ("/handoff", "Carry context into a new take"),
-    ("/mcp", "List MCP servers; /mcp off|on <server>"),
-    ("/ralph", "Autonomous loop until checks pass"),
-    ("/critique", "Audit code/UI against DESIGN.md"),
-    ("/graph", "Inspect local codebase dependency graph"),
-    ("/update", "Check current version and update commands"),
-    ("/rewind", "Rewind to last saved checkpoint"),
-    ("/quit", "Exit Recode TUI"),
-];
+use crate::model_picker::TUI_SLASH_COMMANDS;
 
 #[derive(Debug)]
 pub struct AppState {
@@ -170,6 +159,7 @@ pub struct AppState {
     pub should_quit: bool,
     pub theme: ThemePack,
     pub available_themes: Vec<ThemePack>,
+    pub available_models: Vec<crate::TuiModelOption>,
     pub workspace_files: Vec<String>,
     pub checklist: Option<Checklist>,
     pub checklist_selected: usize,
@@ -178,9 +168,13 @@ pub struct AppState {
     /// Every step the agent took, with its output. Off by default: finished steps fold into one
     /// line, and Ctrl-O or `/steps` shows them.
     pub show_steps: bool,
-    active_thinking_idx: Option<usize>,
-    active_text_idx: Option<usize>,
-    active_tools: HashMap<String, usize>,
+    pub(crate) local_picker: Option<crate::model_picker::LocalPicker>,
+    pub(crate) at_selected: usize,
+    pub(crate) current_effort: Option<recode_core::Effort>,
+    pub(crate) current_until: Option<crate::TuiUntilSpec>,
+    pub(crate) active_thinking_idx: Option<usize>,
+    pub(crate) active_text_idx: Option<usize>,
+    pub(crate) active_tools: HashMap<String, usize>,
     pending_submit: Option<String>,
     /// Messages typed while the agent works, waiting to be handed to the running turn.
     steer_outbox: Vec<String>,
@@ -217,12 +211,17 @@ impl AppState {
             should_quit: false,
             theme,
             available_themes,
+            available_models: Vec::new(),
             workspace_files: Vec::new(),
             checklist: None,
             checklist_selected: 0,
             focus: PaneFocus::Agent,
             show_checklist: false,
             show_steps: false,
+            local_picker: None,
+            at_selected: 0,
+            current_effort: None,
+            current_until: None,
             active_thinking_idx: None,
             active_text_idx: None,
             active_tools: HashMap::new(),
@@ -308,65 +307,6 @@ impl AppState {
         self.push_notice(&format!("Mode switched to {label}."), false);
     }
 
-    fn complete_at_mention(&mut self) -> bool {
-        if self.cursor > self.input.len() || !self.input.is_char_boundary(self.cursor) {
-            return false;
-        }
-        let before = &self.input[..self.cursor];
-        let Some(at_offset) = before.rfind('@') else {
-            return false;
-        };
-        if at_offset > 0
-            && let Some(ch) = before[..at_offset].chars().next_back()
-            && !ch.is_whitespace()
-        {
-            return false;
-        }
-        let prefix = &before[at_offset + 1..];
-        if prefix.contains(char::is_whitespace) {
-            return false;
-        }
-        let matches: Vec<&str> = self
-            .workspace_files
-            .iter()
-            .map(String::as_str)
-            .filter(|p| p.starts_with(prefix))
-            .collect();
-        let Some(first) = matches.first().copied() else {
-            return false;
-        };
-        let replacement = if matches.len() == 1 {
-            first.to_owned()
-        } else {
-            let mut lcp = first.to_owned();
-            for candidate in &matches[1..] {
-                while !candidate.starts_with(&lcp) {
-                    lcp.pop();
-                }
-            }
-            if lcp.len() > prefix.len() {
-                lcp
-            } else {
-                let preview: Vec<&str> = matches.iter().copied().take(6).collect();
-                self.push_notice(&format!("Files: {}", preview.join(", ")), false);
-                return false;
-            }
-        };
-        let after = self.input[self.cursor..].to_owned();
-        let mut next = String::with_capacity(at_offset + 1 + replacement.len() + after.len() + 1);
-        next.push_str(&self.input[..at_offset + 1]);
-        next.push_str(&replacement);
-        let mut new_cursor = next.len();
-        if matches.len() == 1 && !after.starts_with(' ') {
-            next.push(' ');
-            new_cursor += 1;
-        }
-        next.push_str(&after);
-        self.input = next;
-        self.cursor = new_cursor;
-        true
-    }
-
     /// The riffs the agent can run by name: `(name, description, came with the project)`.
     pub fn set_riffs(&mut self, riffs: Vec<(String, String, bool)>) {
         self.riffs = crate::riff_menu::RiffMenu::new(riffs);
@@ -404,6 +344,7 @@ impl AppState {
             || matches!(
                 cmd.as_str(),
                 "/mode"
+                    | "/until"
                     | "/theme"
                     | "/checklist"
                     | "/sandbox"
@@ -501,8 +442,8 @@ impl AppState {
         }
 
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let shift_or_alt = key.modifiers.contains(KeyModifiers::SHIFT)
-            || key.modifiers.contains(KeyModifiers::ALT);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        let shift_or_alt = key.modifiers.contains(KeyModifiers::SHIFT) || alt;
 
         if ctrl {
             match key.code {
@@ -530,9 +471,21 @@ impl AppState {
                     self.cursor = 0;
                     return UiAction::None;
                 }
+                KeyCode::Char('w') | KeyCode::Char('W') => {
+                    self.delete_word_backward();
+                    return UiAction::None;
+                }
+                KeyCode::Char('k') | KeyCode::Char('K') => {
+                    self.delete_to_end();
+                    return UiAction::None;
+                }
                 KeyCode::Char('o') | KeyCode::Char('O') => {
                     self.show_steps = !self.show_steps;
                     return UiAction::None;
+                }
+                KeyCode::Char('p') | KeyCode::Char('P') => return self.open_model_picker(),
+                KeyCode::Char('y') | KeyCode::Char('Y') => {
+                    return self.copy_latest_to_clipboard("auto");
                 }
                 KeyCode::Char('a') | KeyCode::Char('A') => {
                     self.cursor = 0;
@@ -542,33 +495,8 @@ impl AppState {
                     self.cursor = self.input.len();
                     return UiAction::None;
                 }
-                KeyCode::Char('l') | KeyCode::Char('L') => {
-                    self.entries.clear();
-                    self.scroll_from_bottom = 0;
-                    self.active_thinking_idx = None;
-                    self.active_text_idx = None;
-                    self.active_tools.clear();
-                    return UiAction::None;
-                }
-                KeyCode::Char('b') | KeyCode::Char('B') => {
-                    if self.checklist.is_some() {
-                        if !self.show_checklist {
-                            self.show_checklist = true;
-                            self.focus = PaneFocus::Checklist;
-                        } else {
-                            self.focus = match self.focus {
-                                PaneFocus::Agent => PaneFocus::Checklist,
-                                PaneFocus::Checklist => PaneFocus::Agent,
-                            };
-                        }
-                    } else {
-                        self.push_notice(
-                            "No QA checklist loaded. Run `/checklist load <FILE>` or pass `--checklist <FILE>`.",
-                            false,
-                        );
-                    }
-                    return UiAction::None;
-                }
+                KeyCode::Char('l') | KeyCode::Char('L') => return self.clear_transcript_key(),
+                KeyCode::Char('b') | KeyCode::Char('B') => return self.toggle_checklist_key(),
                 _ => {}
             }
         }
@@ -587,13 +515,13 @@ impl AppState {
                 UiAction::None
             }
             KeyCode::Up => {
-                if !self.status.running {
+                if !self.status.running && !self.move_at_selection(-1) {
                     self.history_up();
                 }
                 UiAction::None
             }
             KeyCode::Down => {
-                if !self.status.running {
+                if !self.status.running && !self.move_at_selection(1) {
                     self.history_down();
                 }
                 UiAction::None
@@ -633,7 +561,11 @@ impl AppState {
                 }
             }
             KeyCode::Backspace => {
-                self.backspace();
+                if alt {
+                    self.delete_word_backward();
+                } else {
+                    self.backspace();
+                }
                 UiAction::None
             }
             KeyCode::Delete => {
@@ -641,11 +573,19 @@ impl AppState {
                 UiAction::None
             }
             KeyCode::Left => {
-                self.move_left();
+                if alt || ctrl {
+                    self.move_word_left();
+                } else {
+                    self.move_left();
+                }
                 UiAction::None
             }
             KeyCode::Right => {
-                self.move_right();
+                if alt || ctrl {
+                    self.move_word_right();
+                } else {
+                    self.move_right();
+                }
                 UiAction::None
             }
             KeyCode::Home => {
@@ -675,7 +615,11 @@ impl AppState {
                 UiAction::None
             }
             KeyCode::Char(c) => {
-                if !ctrl && !c.is_control() {
+                if alt && matches!(c, 'b' | 'B') {
+                    self.move_word_left();
+                } else if alt && matches!(c, 'f' | 'F') {
+                    self.move_word_right();
+                } else if !ctrl && !c.is_control() {
                     self.insert_char(c);
                 }
                 UiAction::None
@@ -774,6 +718,9 @@ impl AppState {
     }
 
     fn handle_modal_key(&mut self, key: KeyEvent) -> UiAction {
+        if self.local_picker.is_some() {
+            return self.handle_local_picker_modal_key(key);
+        }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C')) {
             self.modal = None;
@@ -870,7 +817,7 @@ impl AppState {
         }
         if trimmed == "/help" {
             let mut help = String::from(
-                "Commands: /help, /clear, /status, /cost, /mode [name], /pair, /brief, /thinking, /diff, /shortcuts, /theme [name], /checklist, /sandbox [start|run|stop], /sb <cmd>, /handoff [goal], /mcp [off|on <server>], /update, /rewind, !<cmd>, /quit | Keys: Enter send, Shift+Tab mode, Up/Down history, Tab complete, Ctrl-L clear, Ctrl-C cancel",
+                "Commands: /help, /model [provider/model], /copy [code|reply], /resume [id], /effort [level], /until <cmd>|off, /web, /undo, /redo, /clear, /status, /cost, /mode [name], /pair, /brief, /thinking, /diff, /shortcuts, /theme [name], /checklist, /sandbox, /handoff [goal], /mcp, /update, /rewind, !<cmd>, /quit",
             );
             if let Some(riffs) = self.riffs.help_line() {
                 help.push_str(" | ");
@@ -879,44 +826,20 @@ impl AppState {
             self.push_notice(&help, false);
             return UiAction::None;
         }
+        if let Some(act) = self.try_handle_model_or_template_slash(trimmed) {
+            return act;
+        }
+        if trimmed == "/copy" {
+            return self.copy_latest_to_clipboard("auto");
+        }
+        if let Some(arg) = trimmed.strip_prefix("/copy ") {
+            return self.copy_latest_to_clipboard(arg);
+        }
         if trimmed == "/mcp" {
             return UiAction::Mcp(String::new());
         }
         if let Some(args) = trimmed.strip_prefix("/mcp ") {
             return UiAction::Mcp(args.trim().to_owned());
-        }
-        if trimmed == "/pair" || trimmed.starts_with("/pair ") {
-            let arg = trimmed.strip_prefix("/pair").unwrap_or("").trim();
-            let note = if arg.is_empty() {
-                format!(
-                    "Active model: {} (mode={}). Launch cross-provider SOTA pairing with `recode --pair opus+neon` (Opus 5.5 + Gemini 4 Neon) or `recode --pair neon+opus`.",
-                    self.status.model, self.status.mode
-                )
-            } else {
-                format!(
-                    "SOTA pairing preset `{}` applies at launch: restart with `recode --pair {}` (or run `/pair` inside the Dashboard).",
-                    sanitize_terminal_text(arg),
-                    sanitize_terminal_text(arg)
-                )
-            };
-            self.push_notice(&note, false);
-            return UiAction::None;
-        }
-        if trimmed == "/brief" || trimmed.starts_with("/brief ") {
-            let focus = trimmed.strip_prefix("/brief").unwrap_or("").trim();
-            let scope_note = if focus.is_empty() {
-                "the current working-tree diff".to_string()
-            } else {
-                focus.to_owned()
-            };
-            let prompt = format!(
-                "Return a concise one-screen PR brief (`pr-brief` contract) for {scope_note}:\n1. `Verdict: READY | CHANGES REQUIRED | INSUFFICIENT EVIDENCE`\n2. `Scope`, `Confidence`, and `Risk` (with concrete reasons)\n3. `Findings:` prioritizing blocking bugs, security risks, or broken contracts with `file:line` references\n4. `Merge recommendation`"
-            );
-            self.entries.push(TranscriptEntry {
-                kind: EntryKind::User,
-                text: redact_and_sanitize(trimmed),
-            });
-            return UiAction::SubmitPrompt(prompt);
         }
         if trimmed == "/update" {
             self.push_notice(
@@ -1018,7 +941,7 @@ impl AppState {
         }
         if trimmed == "/shortcuts" {
             self.push_notice(
-                "Shortcuts: Enter send · Shift+Enter newline · Up/Down history · Tab complete /cmd or @file · Shift+Tab cycle mode · !<cmd> shell · Ctrl-O show or fold steps · Ctrl-L clear · Ctrl-C cancel · Ctrl-D or /quit exit",
+                "Shortcuts: Enter send · Shift+Enter newline · Ctrl-P switch model · Ctrl-Y copy code/reply · Up/Down history or @file · Tab complete /cmd or @file · Shift+Tab cycle mode · !<cmd> shell · Ctrl-O show or fold steps · Ctrl-L clear · Ctrl-C cancel · Ctrl-D or /quit exit",
                 false,
             );
             return UiAction::None;
@@ -1207,59 +1130,6 @@ impl AppState {
         if let Some(rest) = trimmed.strip_prefix("/handoff ") {
             let goal = rest.trim();
             return UiAction::Handoff((!goal.is_empty()).then(|| goal.to_owned()));
-        }
-        if trimmed == "/ralph" {
-            self.push_notice(
-                "Usage: /ralph <goal> — drives iterative verification until checks pass.",
-                true,
-            );
-            return UiAction::None;
-        }
-        if let Some(rest) = trimmed.strip_prefix("/ralph ") {
-            let goal = rest.trim();
-            if goal.is_empty() {
-                self.push_notice("Usage: /ralph <goal>", true);
-                return UiAction::None;
-            }
-            let prompt = format!(
-                "Run an autonomous Ralph verification loop for this goal until all relevant builds, lints, and tests pass:\n{goal}\n\nIterate systematically: inspect, implement cleanly, run checks, fix every failure, and summarize verified results."
-            );
-            self.entries.push(TranscriptEntry {
-                kind: EntryKind::User,
-                text: redact_and_sanitize(trimmed),
-            });
-            return UiAction::SubmitPrompt(prompt);
-        }
-        if trimmed == "/critique" || trimmed.starts_with("/critique ") {
-            let focus = trimmed.strip_prefix("/critique").unwrap_or("").trim();
-            let focus_note = if focus.is_empty() {
-                "the current UI and workspace".to_string()
-            } else {
-                focus.to_owned()
-            };
-            let prompt = format!(
-                "Read DESIGN.md if present and critique {focus_note} for visual slop, hierarchy flaws, weak contrast, clutter, or fragile UX. Fix real defects cleanly and verify with checks."
-            );
-            self.entries.push(TranscriptEntry {
-                kind: EntryKind::User,
-                text: redact_and_sanitize(trimmed),
-            });
-            return UiAction::SubmitPrompt(prompt);
-        }
-        if trimmed == "/graph" || trimmed.starts_with("/graph ") {
-            let q = trimmed.strip_prefix("/graph").unwrap_or("").trim();
-            let prompt = if q.is_empty() {
-                "Run the `code_graph` tool on the workspace and summarize key architectural hubs and dependencies concisely.".to_owned()
-            } else {
-                format!(
-                    "Run `code_graph` with query `{q}` and summarize relevant modules and dependencies cleanly."
-                )
-            };
-            self.entries.push(TranscriptEntry {
-                kind: EntryKind::User,
-                text: redact_and_sanitize(trimmed),
-            });
-            return UiAction::SubmitPrompt(prompt);
         }
         if let Some(word) = trimmed.strip_prefix('/')
             && !word.is_empty()
@@ -1521,59 +1391,6 @@ impl AppState {
             .take()
             .map(|pending| self.submit_text(pending))
             .filter(|action| !matches!(action, UiAction::None))
-    }
-
-    fn insert_char(&mut self, ch: char) {
-        if self.cursor > self.input.len() || !self.input.is_char_boundary(self.cursor) {
-            self.cursor = self.input.len();
-        }
-        self.input.insert(self.cursor, ch);
-        self.cursor += ch.len_utf8();
-    }
-
-    fn backspace(&mut self) {
-        if self.cursor == 0 || self.input.is_empty() {
-            return;
-        }
-        let mut prev = self.cursor.saturating_sub(1);
-        while prev > 0 && !self.input.is_char_boundary(prev) {
-            prev -= 1;
-        }
-        self.input.drain(prev..self.cursor);
-        self.cursor = prev;
-    }
-
-    fn delete_at_cursor(&mut self) {
-        if self.cursor >= self.input.len() {
-            return;
-        }
-        let mut next = self.cursor + 1;
-        while next < self.input.len() && !self.input.is_char_boundary(next) {
-            next += 1;
-        }
-        self.input.drain(self.cursor..next);
-    }
-
-    fn move_left(&mut self) {
-        if self.cursor == 0 {
-            return;
-        }
-        let mut prev = self.cursor.saturating_sub(1);
-        while prev > 0 && !self.input.is_char_boundary(prev) {
-            prev -= 1;
-        }
-        self.cursor = prev;
-    }
-
-    fn move_right(&mut self) {
-        if self.cursor >= self.input.len() {
-            return;
-        }
-        let mut next = self.cursor + 1;
-        while next < self.input.len() && !self.input.is_char_boundary(next) {
-            next += 1;
-        }
-        self.cursor = next;
     }
 }
 

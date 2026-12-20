@@ -168,6 +168,13 @@ pub fn validate_allowed_origin(raw: &str) -> Result<(String, String), String> {
 pub fn load_or_create_token(path: &Path) -> Result<String, DashboardError> {
     if path.is_file() {
         let existing = std::fs::read_to_string(path).map_err(DashboardError::Listener)?;
+        if path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.ends_with(".recode-relaunch-token"))
+        {
+            let _ = std::fs::remove_file(path);
+        }
         let token = existing.trim();
         if token.len() >= 32 && token.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Ok(token.to_owned());

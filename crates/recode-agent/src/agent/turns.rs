@@ -468,8 +468,12 @@ impl Agent {
                 tools.push(ask_choice::spec());
             }
             tools.push(notes_spec());
+            tools.push(read_lessons_spec());
+            tools.push(record_lesson_spec());
             tools.push(checkpoint::spec());
+            tools.push(verify_ui_spec());
             tools.push(search_subagent_spec());
+            tools.push(librarian_subagent_spec());
             if swarm_tool::is_available() {
                 tools.push(swarm_tool::spec());
             }

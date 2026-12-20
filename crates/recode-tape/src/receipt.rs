@@ -187,6 +187,19 @@ pub fn extract_receipt_iter<'a>(
                                 is_error: false,
                             });
                             cmd_calls.insert(id.clone(), (idx, is_ver));
+                        } else if name == "verify_ui" {
+                            let target = input
+                                .get("target")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("index.html");
+                            let idx = commands.len();
+                            commands.push(CommandOutcome {
+                                command: truncate_command(&format!("verify_ui {target}")),
+                                exit_code: None,
+                                is_verification: true,
+                                is_error: false,
+                            });
+                            cmd_calls.insert(id.clone(), (idx, true));
                         }
                     }
                 }

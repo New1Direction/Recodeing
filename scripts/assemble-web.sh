@@ -49,8 +49,33 @@ PY
 # The landing page, with the few files it shares with the app and the README.
 cp "$ROOT_DIR/site/index.html" "$ROOT_DIR/site/landing.css" "$ROOT_DIR/site/landing.js" \
   "$ROOT_DIR/site/sw.js" "$OUT/"
+if [[ -f "$ROOT_DIR/site/CNAME" ]]; then
+  cp "$ROOT_DIR/site/CNAME" "$OUT/CNAME"
+fi
 cp "$UI/orb.png" "$UI/space-grotesk.woff2" "$OUT/"
 cp "$ROOT_DIR/docs/assets/looks.jpg" "$OUT/"
+for media in hero-demo.mp4 hero-poster.jpg; do
+  if [[ -f "$ROOT_DIR/docs/assets/$media" ]]; then
+    cp "$ROOT_DIR/docs/assets/$media" "$OUT/"
+  fi
+done
+
+# Placeholder docs directory for standalone assemble-web builds; pages.yml replaces dist-web/docs
+# with the full Next.js + Fumadocs static export from docs-site/out.
+mkdir -p "$OUT/docs"
+cat >"$OUT/docs/index.html" <<'EOF'
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Recodeing Documentation</title>
+  </head>
+  <body>
+    <p><a href="https://github.com/New1Direction/Recodeing/tree/main/docs">Recodeing Documentation</a></p>
+  </body>
+</html>
+EOF
 
 : >"$OUT/.nojekyll"
 cat >"$OUT/_headers" <<'EOF'

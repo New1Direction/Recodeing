@@ -19,6 +19,8 @@ use tokio::{
 };
 use tokio_util::codec::{FramedRead, LinesCodec};
 
+pub(crate) mod choices;
+
 const MAX_EVENTS: usize = 50_000;
 const MAX_HISTORY_EVENTS: usize = 1_000;
 
@@ -220,6 +222,14 @@ pub(crate) fn build_live_args_with_flags(
     out
 }
 
+/// Sets `key` in the agent's environment, or removes it so the dashboard's own value is not passed.
+fn env_or_remove(cmd: &mut Command, key: &str, value: Option<&str>) {
+    match value {
+        Some(value) => cmd.env(key, value),
+        None => cmd.env_remove(key),
+    };
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RuntimeOrchEnv {
     pub(crate) verify_command: Option<String>,
@@ -238,6 +248,7 @@ struct LiveChildState {
     subagent_model: Option<String>,
     orch_env: Option<RuntimeOrchEnv>,
     orchestrator: String,
+    choices: choices::RunChoices,
     gate_mode: Option<String>,
     ultraspeed: bool,
     no_push: bool,
@@ -276,6 +287,7 @@ impl LiveSessionManager {
                 subagent_model,
                 orch_env: None,
                 orchestrator: "smart".into(),
+                choices: choices::RunChoices::default(),
                 gate_mode: None,
                 ultraspeed: false,
                 no_push: false,
@@ -301,7 +313,7 @@ impl LiveSessionManager {
         shared: &Arc<Shared>,
         resume_take_id: Option<&str>,
     ) -> Result<(), &'static str> {
-        let args = build_live_args_with_flags(
+        let mut args = build_live_args_with_flags(
             &shared.config.child_args,
             guard.provider.as_deref(),
             guard.model.as_deref(),
@@ -312,6 +324,7 @@ impl LiveSessionManager {
             guard.no_push,
             guard.unplugged,
         );
+        guard.choices.add_to(&mut args);
         let mut cmd = Command::new(&shared.config.executable);
         cmd.args(&args)
             .current_dir(shared.current_project())
@@ -340,22 +353,13 @@ impl LiveSessionManager {
                 .env_remove("RECODE_SECOND_EAR");
         }
         if let Some(orch_env) = &guard.orch_env {
-            match &orch_env.verify_command {
-                Some(v) => {
-                    cmd.env("RECODE_VERIFY_CMD", v);
-                }
-                None => {
-                    cmd.env_remove("RECODE_VERIFY_CMD");
-                }
-            }
-            match orch_env.verify_max_retries {
-                Some(r) => {
-                    cmd.env("RECODE_VERIFY_MAX_RETRIES", r.to_string());
-                }
-                None => {
-                    cmd.env_remove("RECODE_VERIFY_MAX_RETRIES");
-                }
-            }
+            let retries = orch_env.verify_max_retries.map(|r| r.to_string());
+            env_or_remove(
+                &mut cmd,
+                "RECODE_VERIFY_CMD",
+                orch_env.verify_command.as_deref(),
+            );
+            env_or_remove(&mut cmd, "RECODE_VERIFY_MAX_RETRIES", retries.as_deref());
             if orch_env.verify_in_sandbox {
                 cmd.env("RECODE_VERIFY_SANDBOX", "1");
             } else {
@@ -371,14 +375,8 @@ impl LiveSessionManager {
                         .env_remove("RECODE_ESCALATION_MODEL");
                 }
             }
-            match &orch_env.external_cli_worker {
-                Some(cli) => {
-                    cmd.env("RECODE_EXTERNAL_CLI_WORKER", cli);
-                }
-                None => {
-                    cmd.env_remove("RECODE_EXTERNAL_CLI_WORKER");
-                }
-            }
+            let cli = orch_env.external_cli_worker.as_deref();
+            env_or_remove(&mut cmd, "RECODE_EXTERNAL_CLI_WORKER", cli);
         }
         let mut child = cmd
             .spawn()
@@ -480,20 +478,6 @@ impl LiveSessionManager {
         let mut guard = self.inner.lock().await;
         guard.provider = Some(provider);
         guard.model = Some(model);
-        guard.active_turn = false;
-        let resume_id = guard.active_take_id.clone();
-        Self::spawn_child_locked(&mut guard, shared, resume_id.as_deref())?;
-        Ok(resume_id)
-    }
-
-    pub(crate) async fn switch_orchestrator(
-        &self,
-        shared: &Arc<Shared>,
-        orchestrator: String,
-    ) -> Result<Option<String>, &'static str> {
-        self.stop_current_child().await;
-        let mut guard = self.inner.lock().await;
-        guard.orchestrator = orchestrator;
         guard.active_turn = false;
         let resume_id = guard.active_take_id.clone();
         Self::spawn_child_locked(&mut guard, shared, resume_id.as_deref())?;

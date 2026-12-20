@@ -1,0 +1,16 @@
+name = "recodeing-trial-gateway"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+FREE_BUILDS_LIMIT = "3"
+DAILY_FREE_BUILD_CAP = "400"
+UPSTREAM_BASE_URL = "https://openrouter.ai/api/v1"
+FREE_MODEL = "google/gemini-2.5-flash"
+PRO_MODEL = "anthropic/claude-sonnet-4.5"
+ALLOWED_ORIGIN = "*"
+
+# Run `npx wrangler kv namespace create RECODE_TRIAL_KV` and paste the id below:
+[[kv_namespaces]]
+binding = "RECODE_TRIAL_KV"
+id = "be9825cdc44244cc82e70a3c84775397"

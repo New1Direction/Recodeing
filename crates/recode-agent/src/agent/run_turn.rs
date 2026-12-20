@@ -70,6 +70,7 @@ impl Agent {
         let mut turn_start_idx = self.messages.len();
         let mut verify_nudged = false;
         let mut second_ear_reviewed = false;
+        let mut rolling = self.start_rolling(on_update).await?;
         for index in 0..max_requests {
             if cancel.is_cancelled() {
                 return Err(AgentError::Stop(
@@ -321,6 +322,8 @@ impl Agent {
                 warned_about_context = true;
             }
             let different_model = completion.served_by.is_some();
+            // A declined reply that another model answers is not kept (`agent::refusal`).
+            let switching = self.switches_on(&completion.stop);
             let reply_clean = require_clean(&serde_json::to_value(&completion.message)?).is_ok()
                 && require_clean(&serde_json::to_value(&completion.stop)?).is_ok();
             if let (Some(session), Some(call_id)) = (&self.session, call_id) {
@@ -339,7 +342,8 @@ impl Agent {
                         name: "details_withheld".into(),
                     };
                 }
-                let message = (reply_clean && !different_model).then(|| completion.message.clone());
+                let message = (reply_clean && !different_model && !switching)
+                    .then(|| completion.message.clone());
                 blocking(session.store.clone(), move |db| {
                     let journaled = db.model_call_completed(call_id, &done, message.as_ref());
                     let ended = budget::end_journaled_claim(claim, journaled.is_ok());
@@ -351,7 +355,7 @@ impl Agent {
             } else {
                 budget::end_claim(claim, journaled, cost).await?;
             }
-            if reply_clean && !different_model && !cancel.is_cancelled() {
+            if reply_clean && !different_model && !switching && !cancel.is_cancelled() {
                 on_observation(TurnObservation::AssistantMessage(&completion.message));
             }
             on_observation(TurnObservation::ModelCompleted {
@@ -372,6 +376,10 @@ impl Agent {
                     "the turn was interrupted; review any changes before continuing".into(),
                 ));
             }
+            if switching {
+                self.switch_after_refusal(&completion.stop, on_update);
+                continue;
+            }
             for block in &completion.message.blocks {
                 if let Block::Text { text } = block {
                     on_update(Update::Text(text));
@@ -389,6 +397,8 @@ impl Agent {
                             on_observation,
                         )
                         .await?;
+                        self.keep_rolling(&mut rolling, false, on_update, cancel)
+                            .await?;
                         return Ok(last_context);
                     }
                     let mut delivered = self
@@ -407,34 +417,10 @@ impl Agent {
                         continue;
                     }
                     if delivered == 0 {
-                        if self.verify_before_done
-                            && !verify_nudged
-                            && matches!(self.profile, AgentProfile::Normal)
+                        if !verify_nudged && self.nudge_to_verify(turn_start_idx, on_update).await?
                         {
-                            let receipt = recode_tape::receipt::extract_receipt(
-                                &self.messages[turn_start_idx..],
-                            );
-                            if !receipt.files_modified.is_empty() && !receipt.verified_pass {
-                                verify_nudged = true;
-                                let nudge = format!(
-                                    "[Recodeing verify-before-done] You modified {} file(s) ({}), {}. Run a targeted test/build/syntax check (or restore your checkpoint if broken) and verify it passes before finishing.",
-                                    receipt.files_modified.len(),
-                                    receipt.files_modified.join(", "),
-                                    if receipt.checks_failed > 0 {
-                                        "and the latest verification check FAILED"
-                                    } else {
-                                        "but no passing verification check has run yet"
-                                    }
-                                );
-                                let msg = Message::user(nudge)
-                                    .with_kind(recode_core::MessageKind::Harness);
-                                self.append_message(&msg).await?;
-                                self.messages.push(msg);
-                                on_update(Update::Notice(
-                                    "Verify-before-done: requesting targeted verification before finishing.",
-                                ));
-                                continue;
-                            }
+                            verify_nudged = true;
+                            continue;
                         }
                         if !second_ear_reviewed
                             && self.second_ear_backend.is_some()
@@ -475,6 +461,12 @@ impl Agent {
                                     }
                                 }
                             }
+                        }
+                        if self
+                            .keep_rolling(&mut rolling, true, on_update, cancel)
+                            .await?
+                        {
+                            continue;
                         }
                         return Ok(last_context);
                     }
@@ -787,7 +779,7 @@ impl Agent {
                     }
                 }
                 other => {
-                    let message = clean_text(&format!("{other:?}"))?;
+                    let message = self.stop_message(&other)?;
                     self.model_stop = Some(other);
                     return Err(AgentError::Stop(message));
                 }

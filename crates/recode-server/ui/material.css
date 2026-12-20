@@ -42,6 +42,7 @@
   z-index: -1;
   border-radius: inherit;
   pointer-events: none;
+  contain: layout paint;
 }
 
 .mat-host > .mat-layer {
@@ -109,6 +110,10 @@
     inset 0 1.5px 0 rgba(120, 255, 210, calc(var(--m-aberration) * 0.3));
   animation: mat-shimmer var(--m-anim-duration, 40s) linear infinite;
   animation-play-state: var(--m-anim-state, paused);
+}
+
+:root[data-window-idle="true"] .mat-front {
+  animation-play-state: paused !important;
 }
 
 @keyframes mat-shimmer {
@@ -220,7 +225,7 @@
 
 /* Menus and dialogs scroll, so they take the simple material too: a layer placed behind
    scrolling content would scroll away with it. */
-:root[data-mat-popover="on"] :is(.theme-popover, .models-modal, .cmdk-dialog, .slash-palette, .orch-menu, .split-menu) {
+:root[data-mat-popover="on"] :is(.theme-popover, .models-modal, .cmdk-dialog, .slash-palette, .orch-menu, .split-menu, .rc-studio-popover) {
   background: color-mix(
     in srgb,
     color-mix(in srgb, var(--mp-tint) var(--mp-tint-pct), var(--panel, #12141b)) var(--mp-opacity-pct),
@@ -499,6 +504,7 @@
   inset: 0;
   z-index: 0;
   pointer-events: none;
+  contain: layout paint;
 }
 
 .shell-merge[hidden] {
@@ -507,7 +513,6 @@
 
 .shell-merge-fill {
   position: absolute;
-  inset: 0;
   background: color-mix(
     in srgb,
     color-mix(in srgb, var(--m-tint) var(--m-tint-pct), var(--panel, #12141b)) var(--m-opacity-pct),

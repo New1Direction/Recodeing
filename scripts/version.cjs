@@ -32,12 +32,18 @@ const PLACES = [
   { file: "README.md", before: "releases/tag/v", after: String.raw`\)` },
   { file: "README.md", before: "Recodeing \\*\\*`v", after: "`\\*\\*" },
   { file: "README.md", before: "`RECODE_VERSION=v", after: "`" },
+  { file: "README.md", before: "recodeing-", after: String.raw`\.vsix` },
   { file: "README.md", before: String.raw`Changelog \(v`, after: String.raw`\)` },
+  { file: "site/index.html", before: String.raw`Changelog \(v`, after: String.raw`\)` },
   { file: "docs/README.md", before: "Changelog \\(`v", after: "`\\)" },
   { file: "install.sh", before: "#   RECODE_VERSION=v", after: " " },
   { file: "packages/recodeing/README.md", before: "`RECODE_VERSION=v", after: "`" },
   { file: "packages/recodeing/bin/recode.mjs", before: String.raw`RECODE_VERSION \|\| "v`, after: `"` },
   { file: "packages/recodeing/package.json", before: '^  "version": "', after: `"` },
+  { file: "integrations/vscode/package.json", before: '^  "version": "', after: `"` },
+  { file: "integrations/vscode/README.md", before: String.raw`Windsurf \(\`v`, after: String.raw`\`` },
+  { file: "integrations/vscode/README.md", before: "recodeing-", after: String.raw`\.vsix` },
+  { file: "docs/STUDIO_AND_CLOUD.md", before: "recodeing-", after: String.raw`\.vsix` },
   { file: "packaging/homebrew/recode.rb", before: '^  version "', after: `"` },
 ];
 

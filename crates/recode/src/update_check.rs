@@ -15,6 +15,7 @@ const CACHE_FILE_NAME: &str = "update-check.json";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InstallMethod {
     Homebrew,
+    Npm,
     Installer,
     CargoOrDev,
 }
@@ -46,6 +47,11 @@ pub(crate) fn detect_install_method(exe: Option<&Path>) -> InstallMethod {
     let s = path.to_string_lossy();
     if s.contains("/Cellar/") || s.contains("/homebrew/") || s.contains("/linuxbrew/") {
         InstallMethod::Homebrew
+    } else if s.contains("/Caches/recodeing/")
+        || s.contains("/.cache/recodeing/")
+        || s.contains("/node_modules/")
+    {
+        InstallMethod::Npm
     } else if s.contains("/target/debug/") || s.contains("/target/release/") {
         InstallMethod::CargoOrDev
     } else {
@@ -56,6 +62,7 @@ pub(crate) fn detect_install_method(exe: Option<&Path>) -> InstallMethod {
 pub(crate) fn upgrade_command(method: InstallMethod) -> &'static str {
     match method {
         InstallMethod::Homebrew => "brew upgrade recode",
+        InstallMethod::Npm => "npx recodeing@latest",
         InstallMethod::Installer | InstallMethod::CargoOrDev => "recode update",
     }
 }
@@ -276,6 +283,165 @@ pub(crate) fn dismiss_latest(dirs: &Dirs, current: &str) -> Result<Option<String
     cache.dismissed_version = Some(latest.clone());
     save_cache(&path, &cache)?;
     Ok(Some(latest))
+}
+
+pub(crate) const INSTALLER_URL: &str =
+    "https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh";
+
+pub(crate) fn validate_release_tag(tag: &str) -> Result<&str> {
+    let trimmed = tag.trim();
+    if trimmed.is_empty() || trimmed.len() > 64 {
+        bail!("release version tag must be 1-64 characters");
+    }
+    let valid_start =
+        trimmed.starts_with('v') || trimmed.bytes().next().is_some_and(|b| b.is_ascii_digit());
+    let valid_chars = trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
+    if !valid_start || !valid_chars {
+        bail!(
+            "release version tag must start with `v` or a digit and contain only letters, digits, `.`, `-`, or `_`"
+        );
+    }
+    Ok(trimmed)
+}
+
+fn is_dir_writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".recode-write-probe-{}", std::process::id()));
+    if std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&probe)
+        .is_ok()
+    {
+        let _ = std::fs::remove_file(&probe);
+        true
+    } else {
+        false
+    }
+}
+
+pub(crate) fn run_update(version: Option<String>, check: bool, dismiss: bool) -> Result<()> {
+    let current = env!("CARGO_PKG_VERSION");
+    if dismiss {
+        let dirs = Dirs::from_env().context("cannot resolve Recodeing directories")?;
+        match dismiss_latest(&dirs, current)? {
+            Some(tag) => println!("Dismissed update notifications for {tag}."),
+            None => println!("No newer release found to dismiss (installed: v{current})."),
+        }
+        return Ok(());
+    }
+
+    let exe = std::env::current_exe().ok();
+    let method = detect_install_method(exe.as_deref());
+    crate::install_info::print_local_install_summary(current, exe.as_deref());
+    let validated = match version.as_deref() {
+        Some(tag) => Some(validate_release_tag(tag)?.to_string()),
+        None => None,
+    };
+    let target = validated.as_deref().unwrap_or("latest");
+    if check {
+        println!("Target release: {target}");
+        if version.is_none() {
+            match fetch_latest_release_tag(5) {
+                Ok(latest) => {
+                    if let Ok(dirs) = Dirs::from_env() {
+                        record_latest(&dirs, &latest);
+                    }
+                    if is_newer(&latest, current) {
+                        println!("{}", format_update_notice(current, &latest, method));
+                    } else {
+                        println!("Up to date (v{current}).");
+                    }
+                }
+                Err(err) => {
+                    println!("Could not check latest GitHub release: {err}");
+                }
+            }
+        }
+        println!("Installer: {INSTALLER_URL}");
+        println!("Update command: `{}`.", upgrade_command(method));
+        return Ok(());
+    }
+
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let existing_mac_app = if cfg!(target_os = "macos") {
+        crate::install_info::find_installed_macos_app(home.as_deref())
+    } else {
+        None
+    };
+    let app_dir_override = existing_mac_app
+        .as_ref()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .filter(|dir| dir.is_dir() && is_dir_writable(dir));
+
+    if version.is_none() && method == InstallMethod::Homebrew {
+        println!("Updating Recodeing via Homebrew (`brew upgrade recode`)...");
+        let brew_status = std::process::Command::new("brew")
+            .args(["upgrade", "recode"])
+            .status()
+            .context("cannot run `brew upgrade recode`")?;
+        if !brew_status.success() {
+            bail!("`brew upgrade recode` failed (exit status {brew_status})");
+        }
+        if let Some(ref app_dir) = app_dir_override {
+            let temp = recode_tools::private_tempdir("recode-app-update-", None)
+                .context("cannot create temporary directory for Mac app update")?;
+            let script = temp.path().join("install.sh");
+            let scratch_bin = temp.path().join("scratch-bin");
+            let _ = std::fs::create_dir_all(&scratch_bin);
+            if std::process::Command::new("curl")
+                .args(["-fsSL", "--proto", "=https", "--tlsv1.2", "-o"])
+                .arg(&script)
+                .arg(INSTALLER_URL)
+                .status()
+                .is_ok_and(|s| s.success())
+            {
+                let _ = std::process::Command::new("sh")
+                    .arg(&script)
+                    .env("RECODE_INSTALL_DIR", &scratch_bin)
+                    .env("RECODE_APP_DIR", app_dir)
+                    .env("RECODE_NO_MODIFY_PATH", "1")
+                    .status();
+            }
+        }
+        return Ok(());
+    }
+
+    let temp = recode_tools::private_tempdir("recode-update-", None)
+        .context("cannot create temporary directory for update")?;
+    let script = temp.path().join("install.sh");
+    let dl_status = std::process::Command::new("curl")
+        .args(["-fsSL", "--proto", "=https", "--tlsv1.2", "-o"])
+        .arg(&script)
+        .arg(INSTALLER_URL)
+        .status()
+        .context("cannot run `curl` to download the Recodeing installer")?;
+    if !dl_status.success() {
+        bail!("could not download {INSTALLER_URL} (exit status {dl_status})");
+    }
+
+    let mut run_cmd = std::process::Command::new("sh");
+    run_cmd.arg(&script);
+    if let Some(tag) = &validated {
+        run_cmd.env("RECODE_VERSION", tag);
+    }
+    if let Some(ref app_dir) = app_dir_override {
+        run_cmd.env("RECODE_APP_DIR", app_dir);
+    }
+    let install_status = run_cmd
+        .status()
+        .context("cannot run the Recodeing installer script")?;
+    if !install_status.success() {
+        bail!("Recodeing installer failed (exit status {install_status})");
+    }
+    if let Ok(dirs) = Dirs::from_env() {
+        let cf = cache_path(&dirs);
+        let mut cache = load_cache(&cf).unwrap_or_default();
+        cache.dismissed_version = None;
+        let _ = save_cache(&cf, &cache);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

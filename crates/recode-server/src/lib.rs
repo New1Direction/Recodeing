@@ -1,6 +1,4 @@
-//! A loopback-only browser client for local `recode-line@v1` sessions.
-//!
-//! This is not a remote control service or a sandbox. See `docs/DASHBOARD.md` for its limits.
+//! A loopback-only browser client for local `recode-line@v1` sessions. See `docs/DASHBOARD.md` for its limits.
 
 mod appearance_assets;
 mod arena_api;
@@ -433,7 +431,7 @@ impl Dashboard {
                 font_override: initial_font,
             }),
             routing_state: std::sync::Mutex::new(routing_state),
-            effort: std::sync::Mutex::new("medium".to_string()),
+            effort: std::sync::Mutex::new("default".to_string()),
             last_route: std::sync::Mutex::new(None),
             checkpoints: std::sync::Mutex::new(Vec::new()),
             permission_state: std::sync::Mutex::new(initial_perm),
@@ -638,7 +636,7 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/api/takes/{id}/resume", post(store_api::resume_take))
         .route("/api/takes/fork", post(store_api::fork_take))
         .route("/api/model", post(store_api::switch_model))
-        .route("/api/orchestrator", post(store_api::switch_orchestrator))
+        .merge(session::choices::routes())
         .route("/api/agents/oracle", post(toolbox_api::run_oracle))
         .route("/api/agents/librarian", post(toolbox_api::run_librarian))
         .route("/api/toolbox", get(toolbox_api::get_toolbox))
@@ -759,6 +757,7 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/api/files/search", post(files_api::search_files))
         .route("/api/graph", get(files_api::get_graph))
         .route("/api/workspaces", get(workspace_api::get_workspaces))
+        .route("/api/workspaces/pick", post(workspace_api::pick_workspace))
         .route(
             "/api/workspaces/switch",
             post(workspace_api::switch_workspace),
@@ -1503,7 +1502,7 @@ mod tests {
                 theme_id: "prism".into(),
                 font_override: None,
             }),
-            effort: std::sync::Mutex::new("medium".into()),
+            effort: std::sync::Mutex::new("default".into()),
             routing_state: std::sync::Mutex::new(RoutingSelectionState {
                 provider: Some("anthropic".into()),
                 model: Some("claude-sonnet-5-5".into()),

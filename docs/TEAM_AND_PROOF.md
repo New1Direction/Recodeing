@@ -58,7 +58,28 @@ recode proof --verify auto --json
 
 ---
 
-## 4. Optional Self-Hosted Cloud & Phone Control
+## 4. Turnkey `@recode` GitHub Action (`uses: New1Direction/Recodeing@main`)
+
+Scaffold `.github/workflows/recode.yml` in one command so every pull request gets an automatic SHA-256 Proof Receipt (zero LLM API key needed) and maintainers can comment `@recode <task>` on Issues or PRs to trigger a spend-capped fix:
+
+```sh
+recode github init --max-usd 5.0 --verify auto --provider anthropic
+recode github init --max-usd 5.0 --verify auto --provider anthropic --autofix-ci --force
+recode github status
+
+# Pull failing GitHub Actions logs locally, repair inside the OS sandbox with --lock-tests,
+# and verify via `recode proof`:
+recode ci status
+recode ci fix --verify auto --lock-tests true
+```
+
+- **PR Proof Receipts (`mode: proof`):** Verifies the release binary's SHA-256 checksum, runs `recode proof --verify <cmd>`, fails closed on leaked secrets or failing tests, and updates an idempotent PR comment (`<!-- recode-proof-receipt -->`).
+- **Spend-Capped `@recode` Agent (`mode: respond`):** Reads event payloads strictly from `GITHUB_EVENT_PATH` JSON (never YAML shell interpolation), restricts execution to `OWNER,MEMBER,COLLABORATOR` (`allowed_associations`), enforces `limits.max_cost_micro_usd`, verifies edits with `recode proof`, and pushes a commit or opens a PR.
+- **Self-Healing CI (`recode ci fix` & `mode: autofix-ci`):** Extracts high-signal compiler/test failure blocks (`<= 10 KiB`), repairs with `--lock-tests`, and enforces a 3-layer loop-breaker in CI (same-repo check, protected-branch block, and 1-attempt-per-SHA `[recode-autofix` circuit breaker).
+
+---
+
+## 5. Optional Self-Hosted Cloud & Phone Control
 
 Need 24/7 unattended runs while your laptop is closed? Recodeing stays local-first and Git-native by default, and lets you bring your own Linux box + Tailscale whenever you want:
 
@@ -76,4 +97,5 @@ Every feature—**Home**, **+ Add Project**, **Phone Push Alerts** (`ntfy` / Dis
 - **Verification commands run in your current shell:** `recode proof --verify` executes the verification command in the repository directory and records its real exit code and elapsed time; it does not isolate arbitrary test commands inside a container unless you run it inside `orbd` or CI.
 - **Secret scanning is pattern-based:** `recode proof` runs `recode-tape` redaction rules over the patch before stamping a PR; novel credential formats not matched by the rule set can still slip through, so always inspect diffs before pushing.
 - **Metered spend reflects local `recode.db` records:** If changes were written outside Recodeing (or with a flat-rate subscription plan without per-token pricing), the Proof Receipt explicitly prints `not recorded` or `plan / unpriced` rather than estimating costs.
+- **GitHub Action permissions & untrusted PRs:** `pull_request` events from external forks receive read-only `GITHUB_TOKEN` permissions on GitHub, so PR comment posting gracefully skips when `pull-requests: write` is unavailable; `@recode` comment execution requires `author_association` in `allowed_associations` (`OWNER,MEMBER,COLLABORATOR` by default) plus a configured provider API secret.
 

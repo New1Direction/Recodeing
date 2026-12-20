@@ -16,6 +16,10 @@ const VERIFY_CMD_MARKERS = [
   "bun test",
   "vitest",
   "jest",
+  "playwright",
+  "cypress",
+  "maestro",
+  "rattle",
   "go test",
   "make test",
   "node --check",
@@ -237,13 +241,24 @@ class WorkReceipt {
   summarizeVerification(receipt) {
     const r = receipt || this.last || this.current;
     if (!r || !r.tools) {
-      return { filesModified: [], checksPassed: 0, checksFailed: 0, rlGrade: "unverified" };
+      return {
+        filesModified: [],
+        checksPassed: 0,
+        checksFailed: 0,
+        blockedCount: 0,
+        verifyCommands: [],
+        incomplete: false,
+        rlGrade: "unverified",
+      };
     }
     const filesSet = new Set();
+    const verifyCommands = [];
     let checksPassed = 0;
     let checksFailed = 0;
+    let blockedCount = 0;
     let lastCheckPassed = null;
     for (const item of r.tools.values()) {
+      if (item.status === "blocked") blockedCount += 1;
       if (
         ["write_file", "edit_file", "patch", "patch_files", "delete_file", "move_file"].includes(
           item.name,
@@ -258,9 +273,11 @@ class WorkReceipt {
         if (item.status === "reported_success") {
           checksPassed += 1;
           lastCheckPassed = true;
+          if (item.command) verifyCommands.push({ command: item.command, ok: true });
         } else if (item.status === "reported_error") {
           checksFailed += 1;
           lastCheckPassed = false;
+          if (item.command) verifyCommands.push({ command: item.command, ok: false });
         }
       }
     }
@@ -274,6 +291,9 @@ class WorkReceipt {
       filesModified: Array.from(filesSet),
       checksPassed,
       checksFailed,
+      blockedCount,
+      verifyCommands,
+      incomplete: Boolean(r.incomplete),
       rlGrade,
     };
   }

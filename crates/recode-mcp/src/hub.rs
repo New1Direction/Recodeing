@@ -43,7 +43,7 @@ use crate::client::{
 use crate::config::{self, Origin, Target, Transport};
 use crate::convert::{self, OutputLimits};
 use crate::error::McpError;
-use crate::expand::{EnvReader, process_env};
+use crate::expand::{EnvReader, process_env_with_lockbox};
 use crate::naming;
 use crate::oauth::{self, LoginOptions};
 use crate::rmcp_client::RmcpConnector;
@@ -148,7 +148,7 @@ impl HubOptions {
             project_root: project_root.into(),
             approvals: Approvals::new(dirs.mcp_approvals_file()),
             tokens_dir: Some(tokens_dir.clone()),
-            env: process_env(),
+            env: process_env_with_lockbox(dirs.data.clone()),
             startup_timeout,
             call_timeout: DEFAULT_CALL_TIMEOUT,
             limits: OutputLimits::default(),

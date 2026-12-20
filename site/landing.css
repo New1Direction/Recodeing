@@ -91,6 +91,13 @@ code {
   text-decoration: none;
 }
 
+.top-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 1.25rem;
+  font-size: 0.95rem;
+}
+
 .quiet {
   color: var(--muted);
   text-decoration: none;
@@ -150,9 +157,152 @@ h1 {
 .pitch {
   margin: 1.1rem 0 0;
   color: var(--muted);
-  font-size: clamp(1.1rem, 1rem + 0.5vw, 1.3rem);
+  font-size: clamp(1.08rem, 0.98rem + 0.45vw, 1.25rem);
+  line-height: 1.5;
+  max-width: 42rem;
+}
+
+.hero-cta-row {
+  margin-top: 1.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.hero-sub {
+  margin: 0.75rem 0 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.quiet-btn {
+  background: transparent;
+}
+
+.eyebrow {
+  margin: 0 0 0.7rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ok);
+}
+
+.biz-starters,
+.how-steps,
+.plans-wrap,
+.dev-section {
+  margin-top: 2.85rem;
+}
+
+.step-num {
+  display: inline-block;
+  margin-bottom: 0.45rem;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--ok);
+  background: rgba(74, 222, 128, 0.12);
+}
+
+.plan-featured {
+  border-color: rgba(74, 222, 128, 0.42);
+}
+
+.dev-drawer {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.dev-summary {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1.1rem 1.35rem;
+  font-weight: 600;
+  font-size: 0.98rem;
+  cursor: pointer;
+}
+
+.dev-summary::-webkit-details-marker {
+  display: none;
+}
+
+.dev-summary-cta {
+  font-style: normal;
+  font-size: 0.86rem;
+  color: var(--link);
+}
+
+.dev-drawer[open] .dev-summary {
+  border-bottom: 1px solid var(--border);
+}
+
+.dev-drawer-body {
+  padding: 0.25rem 1.35rem 1.5rem;
+}
+
+.dev-drawer-body .install {
+  margin-top: 1.25rem;
+}
+
+.dev-pillars {
+  margin-top: 1.75rem;
+}
+
+.biz-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16.5rem, 1fr));
+  gap: 0.95rem;
+}
+
+.biz-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 1.15rem 1.25rem;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  text-decoration: none;
+  color: var(--text);
+  transition: border-color 140ms ease, transform 140ms ease;
+}
+
+.biz-card:hover {
+  border-color: rgba(165, 180, 252, 0.45);
+  transform: translateY(-1px);
+}
+
+.biz-card span {
+  font-size: 0.93rem;
+  color: var(--muted);
   line-height: 1.45;
-  max-width: 34rem;
+}
+
+.biz-card em {
+  margin-top: auto;
+  padding-top: 0.35rem;
+  font-style: normal;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--ok);
+}
+
+.dev-cli-label {
+  margin: 0 0 0.65rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
 }
 
 /* The install command: the page's one job. It gets the page's full width, so it fits on one
@@ -160,6 +310,37 @@ h1 {
 .install {
   margin-top: 2.75rem;
   max-width: 57rem;
+}
+
+.install-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.65rem;
+}
+
+.install-tab {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 0.84rem;
+  font-weight: 500;
+  padding: 0.32rem 0.82rem;
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease, background 140ms ease;
+}
+
+.install-tab:hover {
+  color: var(--text);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.install-tab.active {
+  color: var(--text);
+  background: rgba(165, 180, 252, 0.14);
+  border-color: rgba(165, 180, 252, 0.42);
 }
 
 .command {
@@ -270,8 +451,109 @@ h1 {
   text-decoration: none;
 }
 
+.button.primary-btn {
+  background: rgba(165, 180, 252, 0.14);
+  border-color: rgba(165, 180, 252, 0.38);
+}
+
 .button:hover {
-  border-color: rgba(165, 180, 252, 0.45);
+  border-color: rgba(165, 180, 252, 0.55);
+  color: var(--text);
+}
+
+.section-heading {
+  margin: 0 0 1.25rem;
+  font-size: clamp(1.25rem, 1.05rem + 0.9vw, 1.6rem);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.pillars {
+  margin-top: clamp(3.25rem, 7vw, 4.75rem);
+}
+
+.pillar-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(17.5rem, 1fr));
+  gap: 1rem;
+}
+
+.pillar-card {
+  padding: 1.35rem 1.4rem;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+.pillar-card h3 {
+  margin: 0 0 0.55rem;
+  font-size: 1.05rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.pillar-card p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.96rem;
+  line-height: 1.52;
+}
+
+.pillar-card strong,
+.pillar-card code {
+  color: var(--text);
+}
+
+.matrix-wrap {
+  margin-top: clamp(3rem, 6vw, 4.25rem);
+}
+
+.table-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--panel);
+}
+
+.matrix {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.94rem;
+}
+
+.matrix th,
+.matrix td {
+  text-align: left;
+  padding: 0.85rem 1.1rem;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.matrix tr:last-child td {
+  border-bottom: 0;
+}
+
+.matrix th {
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 0.84rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.matrix td:first-child {
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.matrix td:last-child {
+  color: var(--muted);
+}
+
+.matrix code {
   color: var(--text);
 }
 
@@ -279,12 +561,22 @@ h1 {
   margin: clamp(3rem, 7vw, 5rem) 0 0;
 }
 
-.shot img {
+.shot.hero-showcase {
+  margin-top: clamp(2rem, 4.5vw, 3rem);
+}
+
+.shot img,
+.hero-video {
   display: block;
   width: 100%;
   height: auto;
   border: 1px solid var(--border);
   border-radius: 14px;
+  background: var(--panel);
+}
+
+.hero-video {
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
 }
 
 .shot figcaption {

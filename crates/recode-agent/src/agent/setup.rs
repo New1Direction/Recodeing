@@ -67,6 +67,9 @@ impl Agent {
             notes: std::sync::Mutex::new(String::new()),
             checkpoints: std::sync::Mutex::new(checkpoint::CheckpointStore::default()),
             verify_before_done: false,
+            lock_tests: false,
+            keep_rolling: None,
+            on_refusal: None,
             last_dedicated_tool_failure: std::sync::Mutex::new(None),
             guidance_checked: false,
             pending_guidance: None,
@@ -325,6 +328,18 @@ impl Agent {
         self.verify_before_done = enabled;
     }
 
+    /// Snapshot SHA-256 digests of existing test/verifier files at turn start; automatically
+    /// restore tampered test files and reject newly added skip markers before ending a turn.
+    pub fn set_lock_tests(&mut self, enabled: bool) {
+        self.lock_tests = enabled;
+    }
+
+    /// Keep each of this agent's own turns going until a check passes. `None` turns it off.
+    /// Helpers never keep rolling.
+    pub fn set_keep_rolling(&mut self, keep_rolling: Option<KeepRolling>) {
+        self.keep_rolling = keep_rolling;
+    }
+
     /// Route delegated helpers / sub-agents to a separate provider and model while keeping the
     /// orchestrator on its own model.
     pub fn set_delegate_backend(&mut self, provider: Arc<dyn Provider>, model: impl Into<String>) {
@@ -449,7 +464,11 @@ impl Agent {
     /// Raise the normal agent's per-turn request ceiling. This does not change a shared budget
     /// or the fixed swarm-role limits. Callers should set a budget for their intended total.
     pub(crate) fn turn_request_limit(&self) -> usize {
-        let limit = self.profile.request_limit(self.normal_turn_request_limit);
+        let mut limit = self.profile.request_limit(self.normal_turn_request_limit);
+        // A keep-rolling turn ends on its time limit; this keeps it finite all the same.
+        if self.keep_rolling.is_some() && matches!(self.profile, AgentProfile::Normal) {
+            limit = limit.max(super::finish::KEEP_ROLLING_REQUEST_LIMIT);
+        }
         self.request_cap.map_or(limit, |cap| cap.min(limit))
     }
 
@@ -527,6 +546,53 @@ impl Agent {
     /// connection's default; the person chooses it with `--effort`.
     pub fn set_effort(&mut self, effort: Option<recode_core::Effort>) {
         self.request_effort = effort;
+    }
+
+    /// Currently configured request effort override, if any.
+    pub fn current_effort(&self) -> Option<recode_core::Effort> {
+        self.request_effort
+    }
+
+    /// Currently configured Keep Rolling check rule, if any.
+    pub fn current_keep_rolling(&self) -> Option<&KeepRolling> {
+        self.keep_rolling.as_ref()
+    }
+
+    /// List recent saved conversations (`Takes`) belonging to this project root.
+    pub async fn list_project_takes(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<crate::SavedTakeSummary>, AgentError> {
+        let Some(sess) = &self.session else {
+            return Ok(Vec::new());
+        };
+        session::list_project_takes(Arc::clone(&sess.store), &self.root, limit).await
+    }
+
+    /// Switch the live agent session onto another saved conversation (`Take`) in the same project.
+    pub async fn resume_saved_take(
+        &mut self,
+        take_id: &str,
+    ) -> Result<(TakeId, Vec<Message>), AgentError> {
+        let Some(existing) = &self.session else {
+            return Err(AgentError::Session(
+                "conversation store is not attached in this session".into(),
+            ));
+        };
+        let store = Arc::clone(&existing.store);
+        let model = ModelRef::new(self.provider.connection(), &self.model);
+        let (new_session, messages) =
+            session::attach(store, &self.root, model, Some(take_id.to_owned())).await?;
+        let id = new_session.take.clone();
+        let seen = extract_successful_read_paths(&messages, &self.root);
+        self.record_read_paths(seen);
+        self.messages = messages.clone();
+        self.session = Some(new_session);
+        self.overdubs_counted = None;
+        self.failed = false;
+        self.cancelled_cleanly = false;
+        self.load_mcp_off().await?;
+        Ok((id, messages))
     }
 
     /// Control per-step mechanical follow-up `effort` shifts (default off to keep prompt caches warm).

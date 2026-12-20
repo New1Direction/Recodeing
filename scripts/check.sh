@@ -25,11 +25,14 @@ node --test crates/recode-server/tests/wallpaper.test.cjs
 node --test crates/recode-server/tests/presets.test.cjs
 node --test crates/recode-server/tests/chat-activity.test.cjs
 node --test crates/recode-server/tests/chat-images.test.cjs
+node --test crates/recode-server/tests/chat-media.test.cjs
+node --test crates/recode-server/tests/cloud-orb-multiplayer.test.cjs
 node --test crates/recode-server/tests/chat-visuals.test.cjs
 node --test crates/recode-server/tests/chat-look.test.cjs
 node --test crates/recode-server/tests/pick-and-snow.test.cjs
 node --test crates/recode-server/tests/climb.test.cjs
 node --test crates/recode-server/tests/connection.test.cjs
+node --test crates/recode-server/tests/run-choices.test.cjs
 node --test crates/recode-server/tests/field.test.cjs
 node --test crates/recode-press/tests/gallery.test.cjs
 node --test crates/recode-server/tests/pressings-view.test.cjs

@@ -510,6 +510,9 @@ const ui = Object.fromEntries(
     "editor-ask-btn",
     "editor-run-btn",
     "editor-duplicate-btn",
+    "editor-more-btn",
+    "editor-more-menu",
+    "editor-browser-sep",
     "rail-new-chat-btn",
     "rail-convs-list",
     "chat-changes-bar",
@@ -733,7 +736,7 @@ let authChecked = false;
 let sessionMode = "unknown";
 let activeOrchestrator = "smart";
 let activeFrontierPair = null;
-let activeEffort = "medium";
+let activeEffort = "default";
 globalThis.__recodeSessionPrefs = { mode: activeOrchestrator, effort: activeEffort };
 let pendingEditor = null;
 let loadedThemes = [];
@@ -922,6 +925,33 @@ function openImageViewer(src, name) {
   });
 }
 
+function insertTimelineCard(card) {
+  if (!card) return;
+  settleActivity();
+  ui.timeline.insertBefore(card, typingIndicatorEl());
+  if (++entries > MAX_TIMELINE_ENTRIES) trimOldestEntry();
+  scrollIfFollowing(timelineFollowing);
+}
+
+const chatMediaTracker = (globalThis.recodeChatMediaTracker = globalThis.RecodeChatMedia?.createSessionTracker({
+  resolveTicket: (path) =>
+    fetch("/api/media/ticket", { method: "POST", credentials: "same-origin", headers: { ...apiHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ path }) })
+      .then((r) => r.json())
+      .then((d) => { if (!d?.ok) throw new Error(d?.error || "unavailable"); return d; }),
+  fetchRecent: (sinceMs) =>
+    fetch("/api/media/recent", { method: "POST", credentials: "same-origin", headers: { ...apiHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ since_ms: sinceMs }) })
+      .then((r) => (r.ok ? r.json() : { items: [] }))
+      .then((d) => d.items || []),
+  onOpenImage: (src, name) => openImageViewer(src, name),
+  onPathClick: (path) => { navigator.clipboard?.writeText(path).then(() => showMagicToast("Copied path", safe(path), "ok")).catch(() => {}); },
+  onAttachFrame: (file, info) => {
+    attachImageFile(file);
+    if (info?.formattedTime && ui.prompt && !ui.prompt.value.trim()) { ui.prompt.value = `Inspect frame ${info.formattedTime} of ${info.path}: `; controls(); }
+    ui.prompt?.focus();
+  },
+  onNotify: (title, detail) => showMagicToast(safe(title), safe(detail), ""),
+}));
+
 /** Unplugged mode's meter line after a step, as the model reads it: `[meter] step 3 · …`. */
 const METER_PREFIX = /^\[meter\]\s*/;
 
@@ -972,15 +1002,11 @@ function renderRailConversations(takes) {
   const host = ui["rail-convs-list"];
   if (!host) return;
   host.replaceChildren();
-  const list = Array.isArray(takes) ? takes.slice(0, 6) : [];
+  const list = Array.isArray(takes) ? takes.slice(0, 5) : [];
   if (list.length === 0) {
     host.hidden = true;
     return;
   }
-  const label = document.createElement("div");
-  label.className = "rail-group-label";
-  label.textContent = "Conversations";
-  host.append(label);
   for (const take of list) {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -1366,23 +1392,16 @@ function resetStreaming() {
   }
   if (streaming.textEl) streaming.textEl.classList.remove("streaming");
   streaming = {
-    thinkingEl: null,
-    thinkingBody: null,
-    thinkingText: "",
-    dirtyThinking: false,
-    textEl: null,
-    textBody: null,
-    textContent: "",
-    dirtyText: false,
-    rafId: 0,
+    thinkingEl: null, thinkingBody: null, thinkingText: "", dirtyThinking: false,
+    textEl: null, textBody: null, textContent: "", dirtyText: false, rafId: 0,
   };
 }
 
 function setStatus(label, description = "One local agent session") {
-  // The wallpaper doubles as ambient status: it follows every status change.
   wallpaper?.setStatus(label);
   if (label === "Ready" && ui.state.textContent === "Working") wallpaper?.turnFinished();
   ui.state.textContent = label;
+  ui.state.classList.toggle("is-idle", /^(ready|starting|preparing)$/i.test(String(label || "").trim()));
   ui["summary-state"].textContent = label;
   ui["summary-detail"].textContent = description;
 }
@@ -1838,74 +1857,83 @@ function appendAddressText(parent, text, enabled) {
   parent.append(document.createTextNode(text.slice(offset)));
 }
 
+function parseInlineFileRef(token) {
+  const m = String(token || "").match(
+    /^((?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,8}|README\.md|Cargo\.toml|package\.json|install\.sh|Makefile)(?:(?::(\d+)(?::\d+|-\d+)?)|(?:#L(\d+)(?:-L?\d+)?))?$/,
+  );
+  return m ? { path: m[1], line: Number(m[2] || m[3] || 0) } : null;
+}
+
 function appendInlineMarkdown(parent, rawText, allowPills = true) {
-  const tokenRe = /`([^`\n]+)`|\[([^\]\n]+)\]\(([^)\s]+)\)|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*/g;
+  const tokenRe = /`([^`\n]+)`|(!?)\[([^\]\n]*)\]\(([^)\s]+)\)|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*/g;
   let last = 0;
   let match;
   while ((match = tokenRe.exec(rawText)) !== null) {
-    if (match.index > last) {
-      appendAddressText(parent, rawText.slice(last, match.index), allowPills);
-    }
+    if (match.index > last) appendAddressText(parent, rawText.slice(last, match.index), allowPills);
     if (match[1] !== undefined) {
       const token = match[1];
-      const looksLikePath =
-        /^(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,8}$/.test(token) ||
-        /^(?:README\.md|Cargo\.toml|package\.json|install\.sh)$/.test(token);
-      if (looksLikePath && allowPills && typeof openEditorFile === "function") {
+      const fileRef = parseInlineFileRef(token);
+      if (fileRef && allowPills && typeof openEditorFile === "function") {
         const pill = document.createElement("button");
         pill.type = "button";
         pill.className = "md-file-pill";
         pill.textContent = token;
-        pill.title = `Open ${token} in Files`;
-        pill.addEventListener("click", () => {
-          switchView("files");
-          void openEditorFile(token, true);
-        });
+        pill.title = fileRef.line > 0 ? `Open ${fileRef.path} at line ${fileRef.line}` : `Open ${fileRef.path} in Files`;
+        pill.addEventListener("click", () => { switchView("files"); void openEditorFile(fileRef.path, true, fileRef.line); });
         parent.append(pill);
       } else {
         const code = document.createElement("code");
         code.textContent = token;
+        if (allowPills) {
+          code.className = "md-inline-code";
+          code.title = "Click to copy";
+          code.addEventListener("click", () => {
+            void navigator.clipboard?.writeText(token).then(() => showMagicToast("Copied", token.slice(0, 48)));
+          });
+        }
         parent.append(code);
       }
-      if (allowPills) parent.append(inlineCopy(token, "inline value"));
-    } else if (match[2] !== undefined && match[3] !== undefined) {
+    } else if (match[3] !== undefined && match[4] !== undefined) {
+      const isBang = match[2] === "!";
+      const localMedia = isBang ? globalThis.RecodeChatMedia?.normalizeMediaPath(match[4]) : null;
+      if (localMedia) {
+        const code = document.createElement("code");
+        code.textContent = match[3] ? `${match[3]} (${localMedia.path})` : localMedia.path;
+        parent.append(code);
+        last = tokenRe.lastIndex;
+        continue;
+      }
       let safeHref = null;
       try {
-        const rawUrl = match[3];
-        if (/^https?:\/\//i.test(rawUrl)) {
+        const rawUrl = match[4];
+        if (!isBang && /^https?:\/\//i.test(rawUrl)) {
           const parsed = new URL(rawUrl);
-          if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-            safeHref = rawUrl;
-          }
+          if (parsed.protocol === "http:" || parsed.protocol === "https:") safeHref = rawUrl;
         }
-      } catch {
-        safeHref = null;
-      }
+      } catch { safeHref = null; }
       if (safeHref) {
         const a = document.createElement("a");
         a.href = safeHref;
         a.target = "_blank";
         a.rel = "noopener noreferrer";
-        appendInlineMarkdown(a, match[2], false);
+        appendInlineMarkdown(a, match[3], false);
         parent.append(a);
         if (allowPills) parent.append(inlineCopy(safeHref, "link address"));
       } else {
         parent.append(document.createTextNode(match[0]));
       }
-    } else if (match[4] !== undefined) {
-      const strong = document.createElement("strong");
-      appendInlineMarkdown(strong, match[4], allowPills);
-      parent.append(strong);
     } else if (match[5] !== undefined) {
+      const strong = document.createElement("strong");
+      appendInlineMarkdown(strong, match[5], allowPills);
+      parent.append(strong);
+    } else if (match[6] !== undefined) {
       const em = document.createElement("em");
-      appendInlineMarkdown(em, match[5], allowPills);
+      appendInlineMarkdown(em, match[6], allowPills);
       parent.append(em);
     }
     last = tokenRe.lastIndex;
   }
-  if (last < rawText.length) {
-    appendAddressText(parent, rawText.slice(last), allowPills);
-  }
+  if (last < rawText.length) appendAddressText(parent, rawText.slice(last), allowPills);
 }
 
 function renderMarkdown(rawText) {
@@ -1934,6 +1962,8 @@ function renderMarkdown(rawText) {
       code.textContent = codeLines.join("\n");
       pre.append(code);
       const block = document.createElement("div");
+      block.className = "md-code-block";
+      block.dataset.lang = (lang || "code").slice(0, 24);
       // A button input's label does not leak into Copy response's textContent.
       const copy = document.createElement("input");
       copy.type = "button";
@@ -1943,6 +1973,8 @@ function renderMarkdown(rawText) {
       copy.addEventListener("click", async () => {
         try {
           await navigator.clipboard.writeText(code.textContent);
+          copy.value = "Copied";
+          setTimeout(() => { copy.value = "Copy"; }, 1400);
           showMagicToast("Code copied", "");
         } catch {
           const selection = window.getSelection();
@@ -1963,15 +1995,14 @@ function renderMarkdown(rawText) {
       continue;
     }
 
-    if (!line.trim()) {
-      i++;
-      continue;
-    }
+    if (!line.trim()) { i++; continue; }
+
+    const mediaFig = globalThis.recodeChatMediaTracker?.renderMarkdownLine(document, line);
+    if (mediaFig) { frag.append(mediaFig); i++; continue; }
 
     const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
     if (headingMatch) {
-      const level = headingMatch[1].length;
-      const h = document.createElement(`h${level}`);
+      const h = document.createElement(`h${headingMatch[1].length}`);
       appendInlineMarkdown(h, headingMatch[2]);
       frag.append(h);
       i++;
@@ -2006,6 +2037,7 @@ function renderMarkdown(rawText) {
     while (
       i < lines.length &&
       lines[i].trim() &&
+      !globalThis.RecodeChatMedia?.parseStandaloneMediaLine(lines[i]) &&
       !/^\s*```/.test(lines[i]) &&
       !/^#{1,3}\s+/.test(lines[i]) &&
       !/^\s*[-*+]\s+/.test(lines[i]) &&
@@ -2020,6 +2052,7 @@ function renderMarkdown(rawText) {
       appendInlineMarkdown(p, pLine);
     });
     frag.append(p);
+    for (const fig of globalThis.recodeChatMediaTracker?.renderParagraphMedia(document, paraLines) || []) frag.append(fig);
   }
 
   return frag;
@@ -2032,9 +2065,19 @@ function renderDiff(diff) {
 
   const header = document.createElement("div");
   header.className = "diff-header";
-  const pathEl = document.createElement("span");
-  pathEl.className = "diff-path mono";
-  pathEl.textContent = safe(diff.path || "File diff");
+  const rawPath = typeof diff.path === "string" ? diff.path.trim() : "";
+  const hunkMatch = String(diff.unified || "").match(/^@@ -\d+(?:,\d+)? \+(\d+)/m);
+  const hunkLine = hunkMatch ? Number(hunkMatch[1]) : 0;
+  const pathEl = document.createElement(rawPath ? "button" : "span");
+  if (rawPath) {
+    pathEl.type = "button";
+    pathEl.className = "diff-path diff-path-btn mono";
+    pathEl.title = hunkLine > 0 ? `Open ${rawPath} at line ${hunkLine}` : `Open ${rawPath} in Files`;
+    pathEl.addEventListener("click", () => { switchView("files"); void openEditorFile(rawPath, true, hunkLine); });
+  } else {
+    pathEl.className = "diff-path mono";
+  }
+  pathEl.textContent = safe(rawPath || "File diff");
   const counts = document.createElement("span");
   counts.className = "diff-counts mono";
   const added = Number.isSafeInteger(diff.added) ? diff.added : 0;
@@ -2184,7 +2227,34 @@ function createEntryElement(kind, title, tag, text, detail, options = {}) {
     if (strip.childElementCount > 0) body.append(strip);
   }
 
-  if (options.forkable !== false && kind === "assistant") {
+  if (kind === "user" && text && tag !== "!shell") {
+    row.dataset.userPrompt = String(text);
+    const footer = document.createElement("div");
+    footer.className = "entry-footer";
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "entry-action-btn";
+    copyBtn.textContent = "Copy";
+    copyBtn.title = "Copy prompt";
+    copyBtn.addEventListener("click", () => {
+      void navigator.clipboard?.writeText(String(text)).then(() => showMagicToast("Copied prompt", ""));
+    });
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "entry-action-btn";
+    editBtn.textContent = "Edit";
+    editBtn.title = "Load prompt into composer to edit and resend";
+    editBtn.addEventListener("click", () => {
+      if (!ui.prompt) return;
+      ui.prompt.value = String(text);
+      syncBangShellState();
+      syncPromptRows();
+      ui.prompt.focus();
+      ui.prompt.setSelectionRange(ui.prompt.value.length, ui.prompt.value.length);
+    });
+    footer.append(copyBtn, editBtn);
+    body.append(footer);
+  } else if (options.forkable !== false && kind === "assistant") {
     const footer = document.createElement("div");
     footer.className = "entry-footer";
     const copyBtn = document.createElement("button");
@@ -2198,6 +2268,19 @@ function createEntryElement(kind, title, tag, text, detail, options = {}) {
         void navigator.clipboard.writeText(txt).then(() => showMagicToast("Copied reply", ""));
       }
     });
+    const retryBtn = document.createElement("button");
+    retryBtn.type = "button";
+    retryBtn.className = "entry-action-btn";
+    retryBtn.textContent = "Retry";
+    retryBtn.title = "Re-run the preceding prompt";
+    retryBtn.addEventListener("click", () => {
+      let prev = row.previousElementSibling;
+      while (prev && !prev.dataset?.userPrompt) prev = prev.previousElementSibling;
+      const promptText = prev?.dataset?.userPrompt || "";
+      if (!promptText) return;
+      if (!active) void submitPromptText(promptText);
+      else if (ui.prompt) { ui.prompt.value = promptText; syncPromptRows(); ui.prompt.focus(); }
+    });
     const forkBtn = document.createElement("button");
     forkBtn.type = "button";
     forkBtn.className = "entry-action-btn entry-fork-btn";
@@ -2207,7 +2290,7 @@ function createEntryElement(kind, title, tag, text, detail, options = {}) {
     const timeSpan = document.createElement("span");
     timeSpan.className = "entry-time";
     timeSpan.textContent = "just now";
-    footer.append(copyBtn, forkBtn, timeSpan);
+    footer.append(copyBtn, retryBtn, forkBtn, timeSpan);
     body.append(footer);
   }
 
@@ -2604,9 +2687,8 @@ function updateMainChatCard(takes) {
     : latest.rl_grade === "verified_fail"
       ? " · ✗ Check failed"
       : "";
-  if (meta) {
-    meta.textContent = `${label} (${Number(latest.message_count || 0)} msgs${statusTag})`;
-  }
+  const msgCount = Number(latest.message_count || 0);
+  if (meta) meta.textContent = `${label} · ${msgCount} ${msgCount === 1 ? "message" : "messages"}${statusTag}`;
   card.hidden = false;
   if (!autoMainChatCheckedOnce) {
     autoMainChatCheckedOnce = true;
@@ -2766,9 +2848,7 @@ async function resumeTake(takeId) {
     for (const msg of msgs) {
       renderStoredOrLiveMessage(msg);
     }
-    if (ui["session-config"] && msgs.length > 0) {
-      ui["session-config"].open = false;
-    }
+    if (ui["session-config"] && msgs.length > 0) ui["session-config"].open = false;
     ended = false;
     finishing = false;
     active = false;
@@ -2780,6 +2860,7 @@ async function resumeTake(takeId) {
     pendingAction = null;
   }
 }
+globalThis.recodeResumeTake = (id) => { if (id) pendingAction = resumeTake(id); };
 
 async function switchModel(provider, model) {
   if (sessionMode !== "live") return;
@@ -2857,17 +2938,6 @@ async function switchOrchestrator(mode, effortOverride) {
   } finally {
     pendingAction = null;
   }
-}
-
-function renderEffortUi() {
-  const labels = { low: "Low", medium: "Med", high: "High" };
-  if (ui["effort-label"]) {
-    ui["effort-label"].textContent = labels[activeEffort] || "Med";
-  }
-  if (ui["effort-btn"]) {
-    ui["effort-btn"].dataset.effort = activeEffort;
-  }
-  globalThis.__recodeSessionPrefs = { mode: activeOrchestrator, effort: activeEffort };
 }
 
 function showReady(event) {
@@ -2950,7 +3020,7 @@ function showReady(event) {
   renderOrchestratorUi(
     typeof event.orchestrator === "string" ? event.orchestrator : "smart",
   );
-  renderEffortUi();
+  void loadRunChoices();
   syncModelSwitcher(provider, model, event.available_models);
   loadSavedTakes();
   loadThemes();
@@ -3050,28 +3120,28 @@ function send(value) {
   return true;
 }
 
+function postNativeAttention(kind, title = "", body = "") {
+  try { window.webkit?.messageHandlers?.recodeWindow?.postMessage({ action: "localAttention", kind, title, body }); } catch {}
+}
+
 function answer(value, dismiss = false) {
   if (!question || answerLine !== null) return;
   const payload = { type: "answer", id: question.id };
   if (dismiss) payload.dismissed = true;
   else payload.value = value;
   if (send(payload)) {
+    postNativeAttention("clear");
     answerLine = linesSent;
-    for (const button of ui["question-options"].querySelectorAll("button"))
-      button.disabled = true;
-    for (const input of ui["other-answer"].querySelectorAll("input, button"))
-      input.disabled = true;
-    ui["question-hint"].textContent =
-      "Answer sent. Waiting for the agent to confirm it closed the request.";
+    for (const button of ui["question-options"].querySelectorAll("button")) button.disabled = true;
+    for (const input of ui["other-answer"].querySelectorAll("input, button")) input.disabled = true;
+    ui["question-hint"].textContent = "Answer sent. Waiting for the agent to confirm it closed the request.";
   }
 }
 
 function validOption(value) {
   return (
-    typeof value === "string" &&
-    value.length > 0 &&
-    new TextEncoder().encode(value).length <= 2048 &&
-    !/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(value)
+    typeof value === "string" && value.length > 0 &&
+    new TextEncoder().encode(value).length <= 2048 && !/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(value)
   );
 }
 
@@ -3079,42 +3149,19 @@ function showQuestion(event) {
   const q = event.question;
   const kind = q && (q.kind || "permission");
   if (
-    question ||
-    typeof event.id !== "string" ||
-    !event.id ||
-    new TextEncoder().encode(event.id).length > 256 ||
-    !q ||
-    !["choice", "permission"].includes(kind) ||
-    typeof q.title !== "string" ||
-    (q.detail !== undefined &&
-      q.detail !== null &&
-      typeof q.detail !== "string") ||
-    !Array.isArray(q.options) ||
-    q.options.length < 2 ||
-    q.options.length > 5 ||
-    !q.options.every(validOption) ||
+    question || typeof event.id !== "string" || !event.id || new TextEncoder().encode(event.id).length > 256 ||
+    !q || !["choice", "permission"].includes(kind) || typeof q.title !== "string" ||
+    (q.detail !== undefined && q.detail !== null && typeof q.detail !== "string") ||
+    !Array.isArray(q.options) || q.options.length < 2 || q.options.length > 5 || !q.options.every(validOption) ||
     typeof q.allow_other !== "boolean" ||
-    (kind === "permission" &&
-      (q.allow_other ||
-        q.options.length !== 2 ||
-        q.options[0] !== "Allow once" ||
-        q.options[1] !== "Deny"))
+    (kind === "permission" && (q.allow_other || q.options.length !== 2 || q.options[0] !== "Allow once" || q.options[1] !== "Deny"))
   ) {
-    entry(
-      "warning",
-      "Unsupported decision",
-      "no approval sent",
-      "The agent requested a decision this dashboard cannot safely display. Stop the turn and inspect the session.",
-    );
+    entry("warning", "Unsupported decision", "no approval sent", "The agent requested a decision this dashboard cannot safely display. Stop the turn and inspect the session.");
     setStatus("Needs attention");
     return;
   }
-  question = {
-    id: event.id,
-    kind,
-    options: q.options,
-    allowOther: q.allow_other,
-  };
+  question = { id: event.id, kind, options: q.options, allowOther: q.allow_other };
+  postNativeAttention("approval", kind === "permission" ? "Approval needed" : "Question waiting", safe(q.title));
   answerLine = null;
   ui.question.hidden = false;
   ui["question-kind"].textContent =
@@ -3189,137 +3236,69 @@ function showQuestionDetail(kind, detail) {
 function textBlocks(content) {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
-  return content
-    .filter(
-      (block) =>
-        block && block.type === "text" && typeof block.text === "string",
-    )
-    .map((block) => block.text)
-    .join("\n");
+  return content.filter((b) => b && b.type === "text" && typeof b.text === "string").map((b) => b.text).join("\n");
 }
 
 function numberOrUnknown(value) {
-  return Number.isSafeInteger(value) && value >= 0
-    ? value.toLocaleString()
-    : "—";
+  return Number.isSafeInteger(value) && value >= 0 ? value.toLocaleString() : "—";
 }
 
 function showMeter(event) {
   const total = event.total_usage || {};
   ui["input-tokens"].textContent = numberOrUnknown(total.input_tokens);
   ui["cache-read"].textContent = numberOrUnknown(total.cache_read_input_tokens);
-  ui["cache-write"].textContent = numberOrUnknown(
-    total.cache_creation_input_tokens,
-  );
+  ui["cache-write"].textContent = numberOrUnknown(total.cache_creation_input_tokens);
   ui["output-tokens"].textContent = numberOrUnknown(total.output_tokens);
-  ui.cost.textContent =
-    typeof event.total_cost_usd === "number" &&
-    Number.isFinite(event.total_cost_usd) &&
-    event.total_cost_usd >= 0
-      ? `$${event.total_cost_usd.toFixed(4)}`
-      : "—";
-  const used = event.context_used,
-    windowSize = event.context_window;
-  const pct =
-    Number.isSafeInteger(used) &&
-    used >= 0 &&
-    Number.isSafeInteger(windowSize) &&
-    windowSize > 0
-      ? Math.min(100, (used / windowSize) * 100)
-      : null;
+  const validCost = typeof event.total_cost_usd === "number" && Number.isFinite(event.total_cost_usd) && event.total_cost_usd >= 0;
+  ui.cost.textContent = validCost ? `$${event.total_cost_usd.toFixed(4)}` : "—";
+  const used = event.context_used;
+  const windowSize = event.context_window;
+  const hasWin = Number.isSafeInteger(windowSize) && windowSize > 0;
   const hasContext = Number.isSafeInteger(used) && used >= 0;
-  ui.context.textContent = hasContext
-    ? `${numberOrUnknown(used)}${Number.isSafeInteger(windowSize) && windowSize > 0 ? ` / ${numberOrUnknown(windowSize)}` : ""}`
-    : "—";
-  if (ui["context-label"]) {
-    ui["context-label"].hidden = !hasContext;
-  }
+  const pct = hasContext && hasWin ? Math.min(100, (used / windowSize) * 100) : null;
+  ui.context.textContent = hasContext ? `${numberOrUnknown(used)}${hasWin ? ` / ${numberOrUnknown(windowSize)}` : ""}` : "—";
+  if (ui["context-label"]) ui["context-label"].hidden = !hasContext;
   ui["context-bar"].style.width = pct !== null ? `${pct}%` : "0%";
   globalThis.RecodeSnow?.setContext(pct);
-  const tokTotal =
-    Number(total.input_tokens || 0) +
-    Number(total.output_tokens || 0);
+  const tokTotal = Number(total.input_tokens || 0) + Number(total.output_tokens || 0);
   latestMeterSnapshot = {
     pct: pct !== null ? `${Math.round(pct)}%` : "--",
-    tokens:
-      tokTotal >= 1000
-        ? `${(tokTotal / 1000).toFixed(1)}k`
-        : String(Math.max(0, tokTotal)),
-    cost:
-      typeof event.total_cost_usd === "number" &&
-      Number.isFinite(event.total_cost_usd) &&
-      event.total_cost_usd >= 0
-        ? `$${event.total_cost_usd.toFixed(2)}`
-        : "$0.00",
+    tokens: tokTotal >= 1000 ? `${(tokTotal / 1000).toFixed(1)}k` : String(Math.max(0, tokTotal)),
+    cost: validCost ? `$${event.total_cost_usd.toFixed(2)}` : "$0.00",
   };
   window.RecodeBackdrop?.updateGasStationBoard(latestMeterSnapshot);
 }
 
 function renderStoredOrLiveMessage(event) {
-  if (
-    event.type === "user" &&
-    event.message &&
-    Array.isArray(event.message.content)
-  ) {
+  if (event.type === "user" && event.message && Array.isArray(event.message.content)) {
     for (const block of event.message.content) {
       if (block.type === "text" && typeof block.text === "string") {
         if (ui["session-config"]) ui["session-config"].open = false;
+        chatMediaTracker?.resetTurn();
         const shown = chatImages.splitImageRefs(block.text);
         setActiveThreadTitle(shown.text || block.text);
-        entry(
-          "user",
-          "You",
-          event.delivery === "punch_in" ? "steering" : "task",
-          shown.text,
-          "",
-          { attachments: shown.images },
-        );
+        entry("user", "You", event.delivery === "punch_in" ? "steering" : "task", shown.text, "", { attachments: shown.images });
         firstSent = true;
         active = true;
         controls();
       } else if (block.type === "tool_result") {
         const content = textBlocks(block.content);
-        const diff =
-          event.tool?.display?.kind === "diff" &&
-          typeof event.tool.display.unified === "string"
-            ? event.tool.display
-            : null;
+        const diff = event.tool?.display?.kind === "diff" && typeof event.tool.display.unified === "string" ? event.tool.display : null;
         const callKey = block.tool_use_id || event.tool?.id || event.tool?.name || null;
-        if (event.tool?.name === "swarm") {
-          void ensureSwarmsLoaded().then((api) => api?.refreshNow()).catch(() => {});
-        }
-        upsertToolEntry(
-          callKey,
-          event.tool?.name || "",
-          block.is_error ? "error" : "done",
-          content || "No text result reported.",
-          diff,
-        );
-        // A page the agent published shows in the chat as a card (chat-visuals.js).
+        if (event.tool?.name === "swarm") void ensureSwarmsLoaded().then((api) => api?.refreshNow()).catch(() => {});
+        upsertToolEntry(callKey, event.tool?.name || "", block.is_error ? "error" : "done", content || "No text result reported.", diff);
+        // A page the agent published, or media from a tool/E2E run, shows as a card in the chat.
         const openGallery = () => switchView("pressings");
-        const card = !block.is_error && globalThis.RecodeChatVisuals?.pressingCard(event.tool, content, { openGallery });
-        if (card) {
-          settleActivity();
-          ui.timeline.insertBefore(card, typingIndicatorEl());
-          if (++entries > MAX_TIMELINE_ENTRIES) trimOldestEntry();
-          scrollIfFollowing(timelineFollowing);
-        }
+        insertTimelineCard(!block.is_error && globalThis.RecodeChatVisuals?.pressingCard(event.tool, content, { openGallery }));
+        void chatMediaTracker?.handleToolResult(document, callKey, event.tool?.name, Boolean(block.is_error), content, insertTimelineCard);
       }
     }
-  } else if (
-    event.type === "assistant" &&
-    event.message &&
-    Array.isArray(event.message.content)
-  ) {
+  } else if (event.type === "assistant" && event.message && Array.isArray(event.message.content)) {
     flushStreamingNow();
     let usedThinkingEl = false;
     let usedTextEl = false;
     for (const block of event.message.content) {
-      if (
-        block.type === "thinking" &&
-        typeof block.thinking === "string" &&
-        block.thinking
-      ) {
+      if (block.type === "thinking" && typeof block.thinking === "string" && block.thinking) {
         if (!usedThinkingEl && streaming.thinkingEl) {
           const content = streaming.thinkingEl.querySelector(".entry-body");
           if (content) content.textContent = displayText(block.thinking);
@@ -3342,26 +3321,16 @@ function renderStoredOrLiveMessage(event) {
           streaming.textContent = "";
           usedTextEl = true;
         } else {
-          entry("assistant", "Recode", "agent", block.text, "", {
-            markdown: true,
-          });
+          entry("assistant", "Recode", "agent", block.text, "", { markdown: true });
         }
       } else if (block.type === "tool_use") {
-        upsertToolEntry(
-          block.id || block.name || null,
-          block.name || "Tool",
-          "queued",
-          block.input || null,
-          null,
-        );
+        const useKey = block.id || block.name || null;
+        chatMediaTracker?.recordCall(useKey, block.name, block.input, false);
+        upsertToolEntry(useKey, block.name || "Tool", "queued", block.input || null, null);
       }
     }
     resetStreaming();
-  } else if (
-    event.type === "system" &&
-    event.subtype === "notice" &&
-    typeof event.text === "string"
-  ) {
+  } else if (event.type === "system" && event.subtype === "notice" && typeof event.text === "string") {
     showNotice(event.level, event.text);
   }
 }
@@ -3377,26 +3346,16 @@ function onEvent(event) {
       entry("warning", "Input not accepted", "not sent", event.message);
       if (sessionMode !== "live") {
         finishing = true;
-        for (const input of ui.question.querySelectorAll("button, input"))
-          input.disabled = true;
-        setStatus(
-          "Needs attention",
-          "Stop the turn or close this session",
-        );
+        for (const input of ui.question.querySelectorAll("button, input")) input.disabled = true;
+        setStatus("Needs attention", "Stop the turn or close this session");
       }
       controls();
     } else if (event.subtype === "error") {
       resetStreaming();
-      entry(
-        "warning",
-        "Session interrupted",
-        "inspect before retrying",
-        event.message,
-      );
+      entry("warning", "Session interrupted", "inspect before retrying", event.message);
       finishing = true;
       active = false;
-      for (const input of ui.question.querySelectorAll("button, input"))
-        input.disabled = true;
+      for (const input of ui.question.querySelectorAll("button, input")) input.disabled = true;
       setStatus("Interrupted");
       controls();
     } else if (event.subtype === "closed") {
@@ -3414,17 +3373,9 @@ function onEvent(event) {
     if (event.parent_tool_use_id) return;
     const inner = event.event;
     if (inner && inner.type === "content_block_delta" && inner.delta) {
-      if (
-        inner.delta.type === "thinking_delta" &&
-        typeof inner.delta.thinking === "string" &&
-        inner.delta.thinking
-      ) {
+      if (inner.delta.type === "thinking_delta" && typeof inner.delta.thinking === "string" && inner.delta.thinking) {
         updateLiveStreamingEntry("thinking", inner.delta.thinking);
-      } else if (
-        inner.delta.type === "text_delta" &&
-        typeof inner.delta.text === "string" &&
-        inner.delta.text
-      ) {
+      } else if (inner.delta.type === "text_delta" && typeof inner.delta.text === "string" && inner.delta.text) {
         updateLiveStreamingEntry("text", inner.delta.text);
       }
     }
@@ -3443,6 +3394,7 @@ function onEvent(event) {
           question = null;
           answerLine = null;
           ui.question.hidden = true;
+          postNativeAttention("clear");
           setStatus("Working", "The agent is processing your task");
         }
         break;
@@ -3470,13 +3422,9 @@ function onEvent(event) {
       case "tool_started": {
         // The call's id ties this row to its call and result. Keying by name let a second
         // run of the same tool take over the first one's row, hiding that the first failed.
-        upsertToolEntry(
-          chatActivity.stepKey(event) || event.name || null,
-          event.name || "Tool",
-          "running",
-          event.input || null,
-          null,
-        );
+        const startKey = chatActivity.stepKey(event) || event.name || null;
+        chatMediaTracker?.recordCall(startKey, event.name, event.input, true);
+        upsertToolEntry(startKey, event.name || "Tool", "running", event.input || null, null);
         break;
       }
       case "gate":
@@ -3501,13 +3449,9 @@ function onEvent(event) {
       case "turn_failed":
         resetStreaming();
         finalizeActiveToolRows();
-        entry(
-          "warning",
-          "Turn failed",
-          event.error_code || "error",
-          event.error || "The turn ended with an error.",
-        );
+        entry("warning", "Turn failed", event.error_code || "error", event.error || "The turn ended with an error.");
         setStatus("Turn failed");
+        postNativeAttention("failed", "Turn failed", safe(event.error || "The turn ended with an error."));
         break;
       case "turn_finished":
         resetStreaming();
@@ -3516,14 +3460,11 @@ function onEvent(event) {
         void loadChanges(false);
         if (event.stop_reason === "cancelled") {
           active = false;
-          entry(
-            "warning",
-            "Turn stopped",
-            "cancellation requested",
-            "Earlier actions may still have had effects. Inspect the project before retrying.",
-          );
+          entry("warning", "Turn stopped", "cancellation requested", "Earlier actions may still have had effects. Inspect the project before retrying.");
           setStatus("Stopped", "Turn cancelled");
           controls();
+        } else {
+          postNativeAttention("completed", "Turn finished", safe(activeThreadTitle || "Ready for your review."));
         }
         break;
       case "input_error":
@@ -4187,10 +4128,10 @@ ui["inspector-close-btn"]?.addEventListener("click", toggleInspector);
 ui["rail-cmdk-btn"]?.addEventListener("click", () => openCmdk());
 ui["split-trigger"]?.addEventListener("click", (event) => {
   event.stopPropagation();
-  closeOrchestratorMenu();
   const menu = ui["split-menu"];
   if (!menu) return;
   const open = menu.hidden;
+  if (open) closeTransientPopovers("split-menu");
   menu.hidden = !open;
   ui["split-trigger"].setAttribute("aria-expanded", open ? "true" : "false");
 });
@@ -4356,6 +4297,7 @@ ui["orchestrator-btn"]?.addEventListener("click", (event) => {
   const menu = ui["orchestrator-menu"];
   if (!menu) return;
   const open = menu.hidden;
+  if (open) closeTransientPopovers("orchestrator-menu");
   menu.hidden = !open;
   ui["orchestrator-btn"].setAttribute("aria-expanded", open ? "true" : "false");
 });
@@ -4371,6 +4313,7 @@ document.querySelectorAll(".orch-choice").forEach((btn) => {
 });
 
 document.addEventListener("click", (event) => {
+  if (event.composedPath().some((n) => n?.classList?.contains?.("dd-list"))) return;
   const menu = ui["orchestrator-menu"];
   const btn = ui["orchestrator-btn"];
   if (menu && !menu.hidden && !menu.contains(event.target) && !btn?.contains(event.target)) {
@@ -4436,6 +4379,11 @@ document.addEventListener("click", (event) => {
   if (sMenu && !sMenu.hidden && !sMenu.contains(event.target) && !sBtn?.contains(event.target)) {
     closeSplitMenu();
   }
+  const eMenu = ui["editor-more-menu"];
+  const eBtn = ui["editor-more-btn"];
+  if (eMenu && !eMenu.hidden && !eMenu.contains(event.target) && !eBtn?.contains(event.target)) {
+    closeEditorMoreMenu();
+  }
   const sPal = ui["slash-palette"];
   if (
     sPal &&
@@ -4446,7 +4394,7 @@ document.addEventListener("click", (event) => {
   ) {
     hideSlashPalette();
   }
-});
+}, true);
 
 document.addEventListener("keydown", (event) => {
   const hasMod = (event.metaKey || event.ctrlKey) && !event.altKey;
@@ -4496,19 +4444,7 @@ document.addEventListener("keydown", (event) => {
   }
   if (event.key === "Escape") {
     if (globalThis.RecodeAgentReady?.handleEscape?.(event)) return;
-    globalThis.RecodeClimb?.close?.();
-    closeShortcutsModal();
-    closeCmdk();
-    closeSplitMenu();
-    closeOrchestratorMenu();
-    closeThemePopover();
-    closeModelsModal();
-    closeWorkspacePopover();
-    closeChangesModal();
-    closeHandoffModal();
-    closePermPopover();
-    closeVaultPopover();
-    closeMemoryPopover();
+    closeTransientPopovers();
     hideSlashPalette();
   }
 });
@@ -4650,18 +4586,40 @@ function openPressings() {
 }
 
 function openClimb() {
-  closeModelsModal();
+  closeTransientPopovers("climb");
   loadClimb()
     .then(() => globalThis.RecodeClimb?.open())
     .catch((error) => showMagicToast("Climb did not open", error.message, "error"));
 }
 
+function closeEditorMoreMenu() {
+  if (ui["editor-more-menu"]) ui["editor-more-menu"].hidden = true;
+  ui["editor-more-btn"]?.setAttribute("aria-expanded", "false");
+}
+
+function closeTransientPopovers(except = "") {
+  globalThis.RecodeDropdown?.closeAll?.();
+  if (except !== "climb") globalThis.RecodeClimb?.close?.();
+  if (except !== "studio-hub") globalThis.RecodeStudioHub?.closePopover?.();
+  if (except !== "run-choices" && typeof closeRunChoiceMenus === "function") closeRunChoiceMenus();
+  if (except !== "orchestrator-menu") closeOrchestratorMenu();
+  if (except !== "split-menu") closeSplitMenu();
+  if (except !== "editor-more-menu") closeEditorMoreMenu();
+  if (except !== "theme-popover") closeThemePopover();
+  if (except !== "models-modal") closeModelsModal();
+  if (except !== "workspace-popover") closeWorkspacePopover();
+  if (except !== "changes-modal") closeChangesModal();
+  if (except !== "perm-popover") closePermPopover();
+  if (except !== "vault-popover") closeVaultPopover();
+  if (except !== "memory-popover") closeMemoryPopover();
+  if (except !== "handoff-modal") closeHandoffModal();
+  if (except !== "shortcuts-modal") closeShortcutsModal();
+  if (except !== "cmdk-modal") closeCmdk();
+}
+globalThis.RecodeClosePopovers = closeTransientPopovers;
+
 function openModelsModal() {
-  globalThis.RecodeClimb?.close?.();
-  closeOrchestratorMenu();
-  closeThemePopover();
-  closeWorkspacePopover();
-  closeChangesModal();
+  closeTransientPopovers("models-modal");
   if (!ui["models-modal"]) return;
   ui["models-modal"].hidden = false;
   if (ui["models-trigger"]) {
@@ -5177,6 +5135,7 @@ function loadWallpaperStills() {
 }
 
 function openThemePopover() {
+  closeTransientPopovers("theme-popover");
   const pop = ui["theme-popover"];
   if (!pop) return;
   pop.hidden = false;
@@ -5190,58 +5149,59 @@ function openThemePopover() {
     .catch(() => {});
 }
 
+let themeSwitchRaf1 = 0, themeSwitchRaf2 = 0;
+function freezeThemeTransitions(root) {
+  root.dataset.themeSwitching = "true";
+  if (themeSwitchRaf1) cancelAnimationFrame(themeSwitchRaf1);
+  if (themeSwitchRaf2) cancelAnimationFrame(themeSwitchRaf2);
+  themeSwitchRaf1 = requestAnimationFrame(() => {
+    themeSwitchRaf1 = 0;
+    themeSwitchRaf2 = requestAnimationFrame(() => {
+      themeSwitchRaf2 = 0;
+      delete root.dataset.themeSwitching;
+    });
+  });
+}
+
+const syncWindowIdle = () => {
+  const unfocused = typeof document.hasFocus === "function" ? !document.hasFocus() : false;
+  document.documentElement.dataset.windowIdle = document.hidden || unfocused ? "true" : "false";
+};
+window.addEventListener("focus", syncWindowIdle, { passive: true });
+window.addEventListener("blur", syncWindowIdle, { passive: true });
+document.addEventListener("visibilitychange", syncWindowIdle);
+
 function applyTheme(theme, fontOverride) {
   if (!theme || !theme.colors) return;
   const root = document.documentElement;
+  freezeThemeTransitions(root);
   const c = theme.colors;
   const resolvedFont = fontOverride || theme.font || "clean-sans";
   root.dataset.themeMode = theme.mode === "light" ? "light" : "dark";
   root.dataset.font = FONT_LABELS[resolvedFont] ? resolvedFont : "clean-sans";
 
-  const pairs = [
-    ["--bg", c.bg],
-    ["--rail", c.rail],
-    ["--panel", c.panel],
-    ["--card", c.card],
-    ["--border", c.border],
-    ["--border-soft", c.border_soft],
-    ["--text", c.text],
-    ["--muted", c.muted],
-    ["--dim", c.dim],
-    ["--mint", c.accent],
-    ["--mint-ink", c.accent_ink],
-    ["--violet", c.secondary],
-    ["--coral", c.danger],
-  ];
-  for (const [prop, val] of pairs) {
-    if (typeof val === "string" && HEX_COLOR_RE.test(val)) {
-      root.style.setProperty(prop, val);
-    }
+  for (const [prop, val] of [
+    ["--bg", c.bg], ["--rail", c.rail], ["--panel", c.panel], ["--card", c.card],
+    ["--border", c.border], ["--border-soft", c.border_soft], ["--text", c.text],
+    ["--muted", c.muted], ["--dim", c.dim], ["--mint", c.accent],
+    ["--mint-ink", c.accent_ink], ["--violet", c.secondary], ["--coral", c.danger],
+  ]) {
+    if (typeof val === "string" && HEX_COLOR_RE.test(val)) root.style.setProperty(prop, val);
   }
-  if (HEX_COLOR_RE.test(c.rail)) {
-    root.style.setProperty("--rail-glass", hexToRgba(c.rail, 0.78));
-  }
+  if (HEX_COLOR_RE.test(c.rail)) root.style.setProperty("--rail-glass", hexToRgba(c.rail, 0.78));
   if (HEX_COLOR_RE.test(c.panel)) {
     root.style.setProperty("--panel-glass", hexToRgba(c.panel, 0.76));
     root.style.setProperty("--modal-glass", hexToRgba(c.panel, 0.94));
   }
-  if (HEX_COLOR_RE.test(c.card)) {
-    root.style.setProperty("--card-glass", hexToRgba(c.card, 0.8));
-  }
+  if (HEX_COLOR_RE.test(c.card)) root.style.setProperty("--card-glass", hexToRgba(c.card, 0.8));
   if (HEX_COLOR_RE.test(c.accent)) {
     root.style.setProperty("--mint-soft", hexToRgba(c.accent, 0.12));
     root.style.setProperty("--mint-border", hexToRgba(c.accent, 0.36));
   }
-  if (HEX_COLOR_RE.test(c.secondary)) {
-    root.style.setProperty("--violet-soft", hexToRgba(c.secondary, 0.12));
-  }
-  if (HEX_COLOR_RE.test(c.danger)) {
-    root.style.setProperty("--coral-soft", hexToRgba(c.danger, 0.12));
-  }
+  if (HEX_COLOR_RE.test(c.secondary)) root.style.setProperty("--violet-soft", hexToRgba(c.secondary, 0.12));
+  if (HEX_COLOR_RE.test(c.danger)) root.style.setProperty("--coral-soft", hexToRgba(c.danger, 0.12));
   const rad = Number(theme.radius);
-  if (Number.isFinite(rad) && rad >= 0 && rad <= 20) {
-    root.style.setProperty("--radius", `${rad}px`);
-  }
+  if (Number.isFinite(rad) && rad >= 0 && rad <= 20) root.style.setProperty("--radius", `${rad}px`);
 
   // A live wallpaper replaces the theme's scene; the glass surfaces stay on for either.
   const wallpaperActive = Boolean(wallpaper?.isActive());
@@ -5249,32 +5209,22 @@ function applyTheme(theme, fontOverride) {
     !wallpaperActive &&
       theme.backdrop &&
       backdropEnabled &&
-      window.RecodeBackdrop?.render(
-        ui["backdrop-layer"],
-        theme.backdrop,
-        sceneTimeOverride,
-        latestMeterSnapshot,
-      ),
+      window.RecodeBackdrop?.render(ui["backdrop-layer"], theme.backdrop, sceneTimeOverride, latestMeterSnapshot),
   );
   root.dataset.backdropActive = rendered || wallpaperActive ? "true" : "false";
   wallpaper?.refreshColors();
   if (ui["backdrop-layer"]) {
     ui["backdrop-layer"].hidden = !rendered;
     if (!rendered) {
+      delete ui["backdrop-layer"].dataset.bkSceneKey;
       ui["backdrop-layer"].replaceChildren();
     }
   }
 
   const themeUi = theme.ui || {};
-  if (ui["brand-subtitle"]) {
-    ui["brand-subtitle"].textContent = safe(themeUi.brand_subtitle || DEFAULT_SUBTITLE);
-  }
-  if (ui["empty-title"]) {
-    ui["empty-title"].textContent = safe(themeUi.empty_title || DEFAULT_EMPTY_TITLE);
-  }
-  if (ui.prompt) {
-    ui.prompt.placeholder = safe(themeUi.composer_placeholder || DEFAULT_PLACEHOLDER);
-  }
+  if (ui["brand-subtitle"]) ui["brand-subtitle"].textContent = safe(themeUi.brand_subtitle || DEFAULT_SUBTITLE);
+  if (ui["empty-title"]) ui["empty-title"].textContent = safe(themeUi.empty_title || DEFAULT_EMPTY_TITLE);
+  if (ui.prompt) ui.prompt.placeholder = safe(themeUi.composer_placeholder || DEFAULT_PLACEHOLDER);
 
   const ascii = theme.ascii && typeof theme.ascii.art === "string" ? safe(theme.ascii.art) : "";
   const showArt = Boolean(showAsciiBanner && ascii);
@@ -5287,9 +5237,7 @@ function applyTheme(theme, fontOverride) {
     ui["ascii-caption"].hidden = !caption;
     ui["ascii-caption"].textContent = caption;
   }
-  if (ui["empty-logo"]) {
-    ui["empty-logo"].hidden = showArt;
-  }
+  if (ui["empty-logo"]) ui["empty-logo"].hidden = showArt;
 
   if (ui.suggestions) {
     ui.suggestions.querySelectorAll(".mod-prompt").forEach((el) => el.remove());
@@ -5316,71 +5264,73 @@ function applyTheme(theme, fontOverride) {
 function renderThemePopoverControls() {
   const grid = ui["theme-grid"];
   if (grid) {
-    grid.replaceChildren();
     const visibleThemes = loadedThemes.filter((theme) => {
       if (themeFilter === "animated") return Boolean(theme.backdrop);
       if (themeFilter === "classic") return !theme.backdrop;
       return true;
     });
-    for (const theme of visibleThemes) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = `theme-swatch${theme.id === activeThemeId ? " active" : ""}`;
-      btn.dataset.themeId = theme.id;
+    const gridKey = `${themeFilter}:${visibleThemes.map((t) => `${t.id}:${t.name}:${t.font || ""}:${t.backdrop || ""}:${t.colors?.bg || ""}:${t.colors?.accent || ""}`).join("|")}`;
+    if (grid.dataset.gridKey === gridKey && grid.children.length === visibleThemes.length) {
+      for (const node of grid.children) node.classList.toggle("active", node.dataset.themeId === activeThemeId);
+    } else {
+      grid.dataset.gridKey = gridKey;
+      grid.replaceChildren();
+      for (const theme of visibleThemes) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `theme-swatch${theme.id === activeThemeId ? " active" : ""}`;
+        btn.dataset.themeId = theme.id;
 
-      const top = document.createElement("div");
-      top.className = "theme-swatch-top";
-      const dots = document.createElement("span");
-      dots.className = "theme-dots";
-      for (const hex of [theme.colors?.bg, theme.colors?.accent, theme.colors?.secondary]) {
-        const dot = document.createElement("span");
-        dot.className = "theme-dot";
-        if (typeof hex === "string" && HEX_COLOR_RE.test(hex)) {
-          dot.style.background = hex;
+        const top = document.createElement("div");
+        top.className = "theme-swatch-top";
+        const dots = document.createElement("span");
+        dots.className = "theme-dots";
+        for (const hex of [theme.colors?.bg, theme.colors?.accent, theme.colors?.secondary]) {
+          const dot = document.createElement("span");
+          dot.className = "theme-dot";
+          if (typeof hex === "string" && HEX_COLOR_RE.test(hex)) dot.style.background = hex;
+          dots.append(dot);
         }
-        dots.append(dot);
+        const tag = document.createElement("span");
+        if (theme.backdrop) {
+          tag.className = "theme-swatch-badge scene";
+          tag.textContent = "Scene";
+        } else {
+          tag.className = "theme-tag";
+          tag.textContent = theme.ascii?.art ? "ASCII" : safe(theme.source || "builtin");
+        }
+        top.append(dots, tag);
+
+        const name = document.createElement("span");
+        name.className = "theme-swatch-name";
+        name.textContent = safe(theme.name);
+
+        const meta = document.createElement("span");
+        meta.className = "theme-swatch-meta";
+        meta.textContent = safe(
+          theme.source && theme.source !== "builtin"
+            ? `${theme.source} · ${FONT_LABELS[theme.font] || "Sans"}`
+            : FONT_LABELS[theme.font] || "Clean Sans",
+        );
+
+        btn.append(top, name, meta);
+        btn.addEventListener("click", () => {
+          const chosen = loadedThemes.find((t) => t.id === theme.id);
+          if (!chosen) return;
+          activeThemeId = chosen.id;
+          activeFontOverride = null;
+          applyTheme(chosen, null);
+          void persistThemeSelection(chosen.id, null);
+        });
+        grid.append(btn);
       }
-      const tag = document.createElement("span");
-      if (theme.backdrop) {
-        tag.className = "theme-swatch-badge scene";
-        tag.textContent = "✦ Scene";
-      } else {
-        tag.className = "theme-tag";
-        tag.textContent = theme.ascii?.art ? "ASCII" : safe(theme.source || "builtin");
-      }
-      top.append(dots, tag);
-
-      const name = document.createElement("span");
-      name.className = "theme-swatch-name";
-      name.textContent = safe(theme.name);
-
-      const meta = document.createElement("span");
-      meta.className = "theme-swatch-meta";
-      meta.textContent = safe(
-        theme.source && theme.source !== "builtin"
-          ? `${theme.source} · ${FONT_LABELS[theme.font] || "Sans"}`
-          : FONT_LABELS[theme.font] || "Clean Sans",
-      );
-
-      btn.append(top, name, meta);
-      btn.addEventListener("click", () => {
-        const chosen = loadedThemes.find((t) => t.id === theme.id);
-        if (!chosen) return;
-        activeThemeId = chosen.id;
-        activeFontOverride = null;
-        applyTheme(chosen, null);
-        void persistThemeSelection(chosen.id, null);
-      });
-      grid.append(btn);
     }
   }
 
   ui["theme-filter-pills"]?.querySelectorAll("[data-theme-filter]").forEach((pill) => {
     pill.classList.toggle("active", pill.dataset.themeFilter === themeFilter);
   });
-  if (ui["backdrop-toggle"]) {
-    ui["backdrop-toggle"].checked = backdropEnabled;
-  }
+  if (ui["backdrop-toggle"]) ui["backdrop-toggle"].checked = backdropEnabled;
   ui["scene-time-pills"]?.querySelectorAll("[data-scene-time]").forEach((pill) => {
     pill.classList.toggle("active", pill.dataset.sceneTime === sceneTimeOverride);
   });
@@ -5388,9 +5338,7 @@ function renderThemePopoverControls() {
   if (ui["theme-count"]) {
     const customCount = loadedThemes.filter((t) => t.source && t.source !== "builtin").length;
     ui["theme-count"].textContent =
-      customCount > 0
-        ? `${loadedThemes.length} total (${customCount} custom)`
-        : `${loadedThemes.length} built-in`;
+      customCount > 0 ? `${loadedThemes.length} total (${customCount} custom)` : `${loadedThemes.length} built-in`;
   }
 
   const currentTheme = loadedThemes.find((t) => t.id === activeThemeId) || loadedThemes[0];
@@ -5401,50 +5349,51 @@ function renderThemePopoverControls() {
 
   if (ui["mods-list"]) {
     const list = ui["mods-list"];
-    list.replaceChildren();
     const presets = Array.isArray(loadedMods.presets) ? loadedMods.presets : [];
     const riffs = Array.isArray(loadedMods.riffs) ? loadedMods.riffs : [];
     const total = presets.length + riffs.length;
-    if (ui["mods-count"]) {
-      ui["mods-count"].textContent = `${total} active`;
-    }
-    if (total === 0) {
-      const p = document.createElement("p");
-      p.className = "mods-empty";
-      p.textContent = "Add .md files to .recode/presets/ or SKILL.md under .recode/riffs/.";
-      list.append(p);
-    } else {
-      for (const preset of presets) {
-        const chip = document.createElement("button");
-        chip.type = "button";
-        chip.className = "mod-chip";
-        chip.title = safe(preset.summary || preset.name);
-        const kind = document.createElement("span");
-        kind.textContent = "cmd";
-        chip.append(kind, document.createTextNode(`/${safe(preset.name)}`));
-        chip.addEventListener("click", () => {
-          ui.prompt.value = `/${safe(preset.name)} `;
-          closeThemePopover();
-          ui.prompt.focus();
-        });
-        list.append(chip);
+    if (ui["mods-count"]) ui["mods-count"].textContent = `${total} active`;
+    const modsKey = `${presets.map((p) => p.name).join(",")}|${riffs.map((r) => r.name).join(",")}|${loadedMods.notice || ""}`;
+    if (list.dataset.modsKey !== modsKey) {
+      list.dataset.modsKey = modsKey;
+      list.replaceChildren();
+      if (total === 0) {
+        const p = document.createElement("p");
+        p.className = "mods-empty";
+        p.textContent = "Add .md files to .recode/presets/ or SKILL.md under .recode/riffs/.";
+        list.append(p);
+      } else {
+        for (const preset of presets) {
+          const chip = document.createElement("button");
+          chip.type = "button";
+          chip.className = "mod-chip";
+          chip.title = safe(preset.summary || preset.name);
+          const kind = document.createElement("span");
+          kind.textContent = "cmd";
+          chip.append(kind, document.createTextNode(`/${safe(preset.name)}`));
+          chip.addEventListener("click", () => {
+            ui.prompt.value = `/${safe(preset.name)} `;
+            closeThemePopover();
+            ui.prompt.focus();
+          });
+          list.append(chip);
+        }
+        for (const riff of riffs) {
+          const chip = document.createElement("span");
+          chip.className = "mod-chip";
+          chip.title = safe(riff.description || riff.name);
+          const kind = document.createElement("span");
+          kind.textContent = "riff";
+          chip.append(kind, document.createTextNode(safe(riff.name)));
+          list.append(chip);
+        }
       }
-      for (const riff of riffs) {
-        const chip = document.createElement("span");
-        chip.className = "mod-chip";
-        chip.title = safe(riff.description || riff.name);
-        const kind = document.createElement("span");
-        kind.textContent = "riff";
-        chip.append(kind, document.createTextNode(safe(riff.name)));
-        list.append(chip);
+      if (typeof loadedMods.notice === "string" && loadedMods.notice) {
+        const p = document.createElement("p");
+        p.className = "mods-empty";
+        p.textContent = safe(loadedMods.notice);
+        list.append(p);
       }
-    }
-    // Your own skill is kept when a project skill has the same name; say so once.
-    if (typeof loadedMods.notice === "string" && loadedMods.notice) {
-      const p = document.createElement("p");
-      p.className = "mods-empty";
-      p.textContent = safe(loadedMods.notice);
-      list.append(p);
     }
   }
 }
@@ -6005,7 +5954,7 @@ function initWallpaper() {
 async function init() {
   initWallpaper();
   renderOrchestratorUi("smart");
-  renderEffortUi();
+  initRunChoices();
   const params = new URLSearchParams(window.location.search);
   if (params.get("mode") === "web") {
     await bootStandaloneBrowserOs();
@@ -6301,13 +6250,11 @@ function closeWorkspacePopover() {
 }
 
 function openWorkspacePopover() {
-  closeOrchestratorMenu();
-  closeThemePopover();
-  closeModelsModal();
-  closeChangesModal();
+  closeTransientPopovers("workspace-popover");
   if (!ui["workspace-popover"]) return;
   if (ui["workspace-native-picker"]) {
-    ui["workspace-native-picker"].hidden = document.documentElement.dataset.shell !== "mac-app";
+    ui["workspace-native-picker"].hidden =
+      standaloneBrowserOs || !(document.documentElement.dataset.shell === "mac-app" || workspacesState?.native_picker);
   }
   ui["workspace-popover"].hidden = false;
   ui["workspace-trigger"]?.setAttribute("aria-expanded", "true");
@@ -6321,10 +6268,7 @@ function closeChangesModal() {
 }
 
 function openChangesModal() {
-  closeOrchestratorMenu();
-  closeThemePopover();
-  closeModelsModal();
-  closeWorkspacePopover();
+  closeTransientPopovers("changes-modal");
   if (!ui["changes-modal"]) return;
   ui["changes-modal"].hidden = false;
   ui["changes-trigger"]?.setAttribute("aria-expanded", "true");
@@ -6381,11 +6325,11 @@ function renderOnboarding(data) {
 function renderWorkspacesUi(data) {
   if (!data) return;
   workspacesState = data;
-  if (ui["workspace-name"]) {
-    ui["workspace-name"].textContent = safe(data.current_name || "Project");
-  }
-  if (data.current_name) {
-    document.title = `Recodeing — ${safe(data.current_name)}`;
+  if (ui["workspace-name"]) ui["workspace-name"].textContent = safe(data.current_name || "Project");
+  if (data.current_name) document.title = `Recodeing — ${safe(data.current_name)}`;
+  if (ui["workspace-native-picker"]) {
+    ui["workspace-native-picker"].hidden =
+      standaloneBrowserOs || !(document.documentElement.dataset.shell === "mac-app" || data.native_picker);
   }
   const currentPath = data.current_path || data.current;
   if (ui.project && currentPath) {
@@ -6420,18 +6364,10 @@ function renderWorkspacesUi(data) {
 
   const dogu = data.dogu || {};
   if (ui["dogu-status-badge"]) {
-    ui["dogu-status-badge"].textContent = dogu.enabled
-      ? "Enabled"
-      : dogu.installed
-        ? "Installed"
-        : "Not installed";
-    ui["dogu-status-badge"].className = dogu.enabled
-      ? "provider-badge connected"
-      : "provider-badge";
+    ui["dogu-status-badge"].textContent = dogu.enabled ? "Enabled" : dogu.installed ? "Installed" : "Not installed";
+    ui["dogu-status-badge"].className = dogu.enabled ? "provider-badge connected" : "provider-badge";
   }
-  if (ui["dogu-toggle-btn"]) {
-    ui["dogu-toggle-btn"].textContent = dogu.enabled ? "Disable dogu MCP" : "Enable dogu MCP";
-  }
+  if (ui["dogu-toggle-btn"]) ui["dogu-toggle-btn"].textContent = dogu.enabled ? "Disable dogu MCP" : "Enable dogu MCP";
   if (ui["dogu-hint"]) {
     ui["dogu-hint"].textContent = dogu.installed
       ? "Run MCP servers as TypeScript code-mode tools via dogu serve (74% cheaper)."
@@ -6442,16 +6378,9 @@ function renderWorkspacesUi(data) {
 
 async function loadWorkspaces() {
   try {
-    const res = await fetch("/api/workspaces", {
-      credentials: "same-origin",
-      headers: apiHeaders(false),
-    });
-    if (!res.ok) return;
-    const data = await res.json();
-    renderWorkspacesUi(data);
-  } catch {
-    // Non-fatal UI refresh failure.
-  }
+    const res = await fetch("/api/workspaces", { credentials: "same-origin", headers: apiHeaders(false) });
+    if (res.ok) renderWorkspacesUi(await res.json());
+  } catch {}
 }
 
 async function switchWorkspacePath(path) {
@@ -6482,6 +6411,7 @@ async function switchWorkspacePath(path) {
     pendingAction = null;
   }
 }
+globalThis.recodeSwitchWorkspace = (p) => (p ? (pendingAction = switchWorkspacePath(p)) : undefined);
 
 async function toggleDoguMcp() {
   const currentlyEnabled = Boolean(workspacesState?.dogu?.enabled);
@@ -7032,8 +6962,12 @@ ui["workspace-trigger"]?.addEventListener("click", (event) => {
 });
 ui["workspace-close"]?.addEventListener("click", closeWorkspacePopover);
 ui["workspace-choose-folder-btn"]?.addEventListener("click", () => {
-  closeWorkspacePopover();
-  postMacShellMessage({ action: "chooseProject" });
+  if (document.documentElement.dataset.shell === "mac-app") {
+    closeWorkspacePopover();
+    postMacShellMessage({ action: "chooseProject" });
+  } else {
+    void globalThis.RecodeAgentReady?.pickNativeWorkspace?.();
+  }
 });
 ui["workspace-path-form"]?.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -7180,12 +7114,7 @@ function closePermPopover() {
 }
 
 function openPermPopover() {
-  closeOrchestratorMenu();
-  closeThemePopover();
-  closeModelsModal();
-  closeWorkspacePopover();
-  closeChangesModal();
-  closeVaultPopover();
+  closeTransientPopovers("perm-popover");
   if (!ui["perm-popover"]) return;
   ui["perm-popover"].hidden = false;
   ui["perm-trigger"]?.setAttribute("aria-expanded", "true");
@@ -7203,13 +7132,7 @@ function closeMemoryPopover() {
 }
 
 function openMemoryPopover(initialQuery = "") {
-  closeOrchestratorMenu();
-  closeThemePopover();
-  closeModelsModal();
-  closeWorkspacePopover();
-  closeChangesModal();
-  closePermPopover();
-  closeVaultPopover();
+  closeTransientPopovers("memory-popover");
   if (!ui["memory-popover"]) return;
   ui["memory-popover"].hidden = false;
   setBanner(ui["memory-feedback"], "");
@@ -7306,12 +7229,7 @@ async function runMemorySearch() {
 }
 
 function openVaultPopover() {
-  closeOrchestratorMenu();
-  closeThemePopover();
-  closeModelsModal();
-  closeWorkspacePopover();
-  closeChangesModal();
-  closePermPopover();
+  closeTransientPopovers("vault-popover");
   if (!ui["vault-popover"]) return;
   ui["vault-popover"].hidden = false;
   ui["vault-trigger"]?.setAttribute("aria-expanded", "true");
@@ -7832,16 +7750,10 @@ async function executeSlashCommand(parsed) {
       return;
     }
     case "mode": {
-      // Plain names map onto the stored mode ids, which stay as they were.
       const MODE_WORDS = { quick: "rush", standard: "smart", thorough: "deep" };
       const target = MODE_WORDS[args.toLowerCase()] || args.toLowerCase();
       if (!ORCHESTRATORS[target]) {
-        entry(
-          "warning",
-          "Unknown mode",
-          args || "(missing)",
-          "Use /mode quick, /mode standard, /mode thorough, /mode plan, or /mode auto.",
-        );
+        entry("warning", "Unknown mode", args || "(missing)", "Use /mode quick, /mode standard, /mode thorough, /mode plan, or /mode auto.");
         return;
       }
       await switchOrchestrator(target);
@@ -7849,6 +7761,11 @@ async function executeSlashCommand(parsed) {
       return;
     }
     case "model": {
+      if (args) {
+        const q = args.trim().toLowerCase();
+        const hit = availableModels.find((m) => `${m.provider}/${m.model}`.toLowerCase() === q || m.model.toLowerCase() === q || m.model.toLowerCase().includes(q) || String(m.label || "").toLowerCase().includes(q));
+        if (hit) { await switchModel(hit.provider, hit.model); return; }
+      }
       openModelsModal();
       return;
     }
@@ -9374,6 +9291,7 @@ function closeHandoffModal() {
 }
 
 function openHandoffPreview(goalText) {
+  closeTransientPopovers("handoff-modal");
   const goal = safe(goalText || "").trim();
   const brief = collectHandoffBrief(goal);
   if (!ui["handoff-modal"]) {
@@ -9807,9 +9725,7 @@ function renderCmdkList() {
 function openShortcutsModal() {
   const modal = ui["shortcuts-modal"];
   if (!modal) return;
-  closeCmdk();
-  closeSplitMenu();
-  closeOrchestratorMenu();
+  closeTransientPopovers("shortcuts-modal");
   modal.hidden = false;
   ui["shortcuts-trigger"]?.setAttribute("aria-expanded", "true");
   ui["shortcuts-close-btn"]?.focus();
@@ -9834,8 +9750,7 @@ ui["shortcuts-modal"]?.addEventListener("click", (event) => {
 function openCmdk() {
   const modal = ui["cmdk-modal"];
   if (!modal) return;
-  closeSplitMenu();
-  closeOrchestratorMenu();
+  closeTransientPopovers("cmdk-modal");
   cmdkActiveIndex = 0;
   if (ui["cmdk-input"]) ui["cmdk-input"].value = "";
   renderCmdkList();
@@ -10613,29 +10528,36 @@ let findMatches = [];
 let findActiveIdx = -1;
 
 const LANG_META = {
-  py: { badge: "PY", name: "Python", tone: "py", comment: "# " },
-  rs: { badge: "RS", name: "Rust", tone: "rs", comment: "// " },
-  ts: { badge: "TS", name: "TypeScript", tone: "js", comment: "// " },
-  tsx: { badge: "TSX", name: "TSX", tone: "js", comment: "// " },
-  js: { badge: "JS", name: "JavaScript", tone: "js", comment: "// " },
-  mjs: { badge: "JS", name: "JavaScript", tone: "js", comment: "// " },
-  jsx: { badge: "JSX", name: "JSX", tone: "js", comment: "// " },
-  md: { badge: "MD", name: "Markdown", tone: "md", comment: "<!-- " },
-  markdown: { badge: "MD", name: "Markdown", tone: "md", comment: "<!-- " },
-  json: { badge: "JSON", name: "JSON", tone: "cfg", comment: "// " },
-  toml: { badge: "TOML", name: "TOML", tone: "cfg", comment: "# " },
-  yaml: { badge: "YML", name: "YAML", tone: "cfg", comment: "# " },
-  yml: { badge: "YML", name: "YAML", tone: "cfg", comment: "# " },
-  html: { badge: "HTML", name: "HTML", tone: "web", comment: "<!-- " },
-  css: { badge: "CSS", name: "CSS", tone: "web", comment: "/* " },
-  sh: { badge: "SH", name: "Shell", tone: "py", comment: "# " },
-  sql: { badge: "SQL", name: "SQL", tone: "cfg", comment: "-- " },
+  py: { badge: "py", name: "Python", tone: "py", comment: "# " },
+  rs: { badge: "rs", name: "Rust", tone: "rs", comment: "// " },
+  swift: { badge: "sw", name: "Swift", tone: "rs", comment: "// " },
+  go: { badge: "go", name: "Go", tone: "py", comment: "// " },
+  ts: { badge: "ts", name: "TypeScript", tone: "js", comment: "// " },
+  tsx: { badge: "tsx", name: "TSX", tone: "js", comment: "// " },
+  js: { badge: "js", name: "JavaScript", tone: "js", comment: "// " },
+  mjs: { badge: "js", name: "JavaScript", tone: "js", comment: "// " },
+  cjs: { badge: "js", name: "JavaScript", tone: "js", comment: "// " },
+  jsx: { badge: "jsx", name: "JSX", tone: "js", comment: "// " },
+  md: { badge: "md", name: "Markdown", tone: "md", comment: "<!-- " },
+  markdown: { badge: "md", name: "Markdown", tone: "md", comment: "<!-- " },
+  json: { badge: "json", name: "JSON", tone: "cfg", comment: "// " },
+  toml: { badge: "toml", name: "TOML", tone: "cfg", comment: "# " },
+  yaml: { badge: "yml", name: "YAML", tone: "cfg", comment: "# " },
+  yml: { badge: "yml", name: "YAML", tone: "cfg", comment: "# " },
+  html: { badge: "html", name: "HTML", tone: "web", comment: "<!-- " },
+  css: { badge: "css", name: "CSS", tone: "web", comment: "/* " },
+  scss: { badge: "css", name: "SCSS", tone: "web", comment: "// " },
+  sh: { badge: "sh", name: "Shell", tone: "py", comment: "# " },
+  sql: { badge: "sql", name: "SQL", tone: "cfg", comment: "-- " },
+  c: { badge: "c", name: "C", tone: "py", comment: "// " },
+  h: { badge: "h", name: "Header", tone: "py", comment: "// " },
+  cpp: { badge: "cpp", name: "C++", tone: "py", comment: "// " },
 };
 
 function getFileLang(path) {
   const ext = String(path || "").split(".").pop()?.toLowerCase() || "";
   return LANG_META[ext] || {
-    badge: (ext || "TXT").slice(0, 4).toUpperCase(),
+    badge: (ext || "txt").slice(0, 4).toLowerCase(),
     name: ext ? ext.toUpperCase() : "Plain Text",
     tone: "txt",
     comment: "// ",
@@ -10774,32 +10696,31 @@ function syncMarkdownPreview() {
 function renderEditorTabs() {
   const bar = ui["editor-tabs"];
   if (!bar) return;
-  const entries = Array.from(openEditorTabs.entries());
-  bar.hidden = entries.length === 0;
   bar.replaceChildren();
-  for (const [path, info] of entries) {
+  for (const [path, info] of openEditorTabs.entries()) {
     const tab = document.createElement("div");
     tab.className = `editor-tab${path === currentEditorPath ? " active" : ""}`;
     tab.setAttribute("role", "tab");
     tab.setAttribute("aria-selected", path === currentEditorPath ? "true" : "false");
     tab.title = safe(path);
 
-    if (info.draft !== info.saved) {
-      const dot = document.createElement("span");
-      dot.className = "editor-tab-dirty";
-      dot.setAttribute("aria-label", "Modified");
-      tab.append(dot);
-    }
-
     const lang = getFileLang(path);
     const badge = document.createElement("span");
-    badge.className = `files-lang-badge tone-${lang.tone}`;
+    badge.className = `files-ext-tag tone-${lang.tone}`;
     badge.textContent = lang.badge;
     tab.append(badge);
 
     const label = document.createElement("span");
+    label.className = "editor-tab-name";
     label.textContent = safe(path.split("/").pop() || path);
     tab.append(label);
+
+    if (info.draft !== info.saved) {
+      const dot = document.createElement("span");
+      dot.className = "editor-tab-dirty";
+      dot.setAttribute("aria-label", "Unsaved");
+      tab.append(dot);
+    }
 
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
@@ -10811,7 +10732,6 @@ function renderEditorTabs() {
       closeEditorTab(path);
     });
     tab.append(closeBtn);
-
     tab.addEventListener("click", () => activateEditorTab(path));
     bar.append(tab);
   }
@@ -10828,11 +10748,7 @@ function activateEditorTab(path) {
   currentEditorPath = path;
   currentEditorSavedContent = info.saved;
   const parts = path.split("/");
-  if (parts.length > 1) {
-    lastClickedFolderPrefix = `${parts.slice(0, -1).join("/")}/`;
-  } else {
-    lastClickedFolderPrefix = "";
-  }
+  lastClickedFolderPrefix = parts.length > 1 ? `${parts.slice(0, -1).join("/")}/` : "";
   hideInlineEditorBars();
   if (ui["ide-editor-path"]) ui["ide-editor-path"].textContent = safe(path);
   if (ui["editor-textarea"]) {
@@ -10844,32 +10760,30 @@ function activateEditorTab(path) {
   updateEditorDirtyState();
   syncMarkdownPreview();
   updateEditorCursorStatus();
-  if (ui["editor-find-bar"] && !ui["editor-find-bar"].hidden) {
-    updateFindMatches(false);
-  }
+  if (ui["editor-find-bar"] && !ui["editor-find-bar"].hidden) updateFindMatches(false);
 }
 
 function closeEditorTab(path) {
   openEditorTabs.delete(path);
-  if (currentEditorPath === path) {
-    const next = Array.from(openEditorTabs.keys()).pop() || null;
-    if (next) {
-      activateEditorTab(next);
-    } else {
-      currentEditorPath = null;
-      currentEditorSavedContent = "";
-      editorPreviewOpen = false;
-      hideInlineEditorBars();
-      if (ui["ide-editor-path"]) ui["ide-editor-path"].textContent = "Select a file…";
-      if (ui["editor-textarea"]) ui["editor-textarea"].value = "";
-      renderFilesTree();
-      updateEditorDirtyState();
-      syncMarkdownPreview();
-      updateEditorCursorStatus();
-    }
-  } else {
+  if (currentEditorPath !== path) {
     renderEditorTabs();
+    return;
   }
+  const next = Array.from(openEditorTabs.keys()).pop() || null;
+  if (next) {
+    activateEditorTab(next);
+    return;
+  }
+  currentEditorPath = null;
+  currentEditorSavedContent = "";
+  editorPreviewOpen = false;
+  hideInlineEditorBars();
+  if (ui["ide-editor-path"]) ui["ide-editor-path"].textContent = "Select a file…";
+  if (ui["editor-textarea"]) ui["editor-textarea"].value = "";
+  renderFilesTree();
+  updateEditorDirtyState();
+  syncMarkdownPreview();
+  updateEditorCursorStatus();
 }
 
 function updateEditorDirtyState(fromInput = false) {
@@ -10884,28 +10798,26 @@ function updateEditorDirtyState(fromInput = false) {
   const hasFile = Boolean(currentEditorPath);
   editorDirty = Boolean(currentEditorPath && ta.value !== currentEditorSavedContent);
   if (ui["editor-dirty-pill"]) ui["editor-dirty-pill"].hidden = !editorDirty;
-  if (ui["editor-save-btn"]) ui["editor-save-btn"].disabled = !hasFile || !editorDirty;
+  if (ui["editor-save-btn"]) {
+    ui["editor-save-btn"].hidden = !editorDirty;
+    ui["editor-save-btn"].disabled = !hasFile || !editorDirty;
+  }
   if (ui["editor-discard-btn"]) ui["editor-discard-btn"].hidden = !editorDirty;
-  if (ui["editor-copy-path-btn"]) ui["editor-copy-path-btn"].hidden = !hasFile;
-  if (ui["editor-rename-btn"]) ui["editor-rename-btn"].hidden = !hasFile;
-  if (ui["editor-find-btn"]) ui["editor-find-btn"].disabled = !hasFile;
-  if (ui["editor-ask-btn"]) ui["editor-ask-btn"].disabled = !hasFile;
-  if (ui["editor-run-btn"]) ui["editor-run-btn"].disabled = !hasFile;
-  if (ui["editor-duplicate-btn"]) ui["editor-duplicate-btn"].disabled = !hasFile;
-  if (ui["editor-delete-btn"]) ui["editor-delete-btn"].disabled = !hasFile;
+  if (ui["editor-ask-btn"]) {
+    ui["editor-ask-btn"].hidden = !hasFile;
+    ui["editor-ask-btn"].disabled = !hasFile;
+  }
+  const menuIds = ["editor-copy-path-btn", "editor-rename-btn", "editor-find-btn", "editor-run-btn", "editor-duplicate-btn", "editor-delete-btn"];
+  for (const id of menuIds) if (ui[id]) ui[id].disabled = !hasFile;
+  for (const id of ["editor-browser-sep", "files-import-toggle", "files-export-btn"]) {
+    if (ui[id]) ui[id].hidden = !standaloneBrowserOs;
+  }
   updateEditorGutter();
   updateEditorCursorStatus();
-  if (editorPreviewOpen) {
-    syncMarkdownPreview();
-  }
-  if (fromInput) {
-    scheduleEditorHighlight();
-  } else {
-    renderSyntaxHighlight(ta.value, currentEditorPath);
-  }
-  if (!fromInput || editorDirty !== prevDirty) {
-    renderEditorTabs();
-  }
+  if (editorPreviewOpen) syncMarkdownPreview();
+  if (fromInput) scheduleEditorHighlight();
+  else renderSyntaxHighlight(ta.value, currentEditorPath);
+  if (!fromInput || editorDirty !== prevDirty) renderEditorTabs();
 }
 
 function updateEditorGutter() {
@@ -10921,7 +10833,7 @@ function updateEditorGutter() {
     gutter.textContent = nums.join("\n");
   }
   if (ui["editor-meta"]) {
-    ui["editor-meta"].textContent = `${lines} lines · ${formatBytes(val.length)}`;
+    ui["editor-meta"].textContent = currentEditorPath ? `${lines} lines · ${formatBytes(val.length)}` : "";
   }
 }
 
@@ -10952,7 +10864,7 @@ function renderFilesTree() {
   if (ui["files-changed-only-btn"]) {
     ui["files-changed-only-btn"].classList.toggle("active", filesChangedOnly);
     const chCount = changedMap.size;
-    ui["files-changed-only-btn"].textContent = chCount > 0 ? `Changed (${chCount})` : "Changed";
+    ui["files-changed-only-btn"].textContent = chCount > 0 ? `Git ${chCount}` : "Git";
   }
 
   list.replaceChildren();
@@ -11003,42 +10915,28 @@ function renderFilesTree() {
       const sub = dirNode.dirs.get(name);
       const isCollapsed = !expandAll && collapsedFolders.has(sub.fullPath);
       const depthClass = `files-depth-${Math.min(depth, 5)}`;
-
       const li = document.createElement("li");
       li.className = "files-dir-li";
-
       const row = document.createElement("div");
       row.className = `files-folder-row ${depthClass}`;
-
       const toggleBtn = document.createElement("button");
       toggleBtn.type = "button";
       toggleBtn.className = "files-folder-btn";
       toggleBtn.setAttribute("aria-expanded", isCollapsed ? "false" : "true");
-      toggleBtn.title = safe(sub.fullPath);
-
+      toggleBtn.title = `${safe(sub.fullPath)} (${countFilesInDir(sub)} files)`;
       const chev = document.createElement("span");
       chev.className = "files-folder-chevron mono";
       chev.textContent = isCollapsed ? "▸" : "▾";
-
       const fname = document.createElement("span");
       fname.className = "files-tree-name";
       fname.textContent = safe(sub.name);
-
-      const fcount = document.createElement("span");
-      fcount.className = "files-tree-size";
-      fcount.textContent = String(countFilesInDir(sub));
-
-      toggleBtn.append(chev, fname, fcount);
+      toggleBtn.append(chev, fname);
       toggleBtn.addEventListener("click", () => {
-        if (collapsedFolders.has(sub.fullPath)) {
-          collapsedFolders.delete(sub.fullPath);
-        } else {
-          collapsedFolders.add(sub.fullPath);
-        }
+        if (collapsedFolders.has(sub.fullPath)) collapsedFolders.delete(sub.fullPath);
+        else collapsedFolders.add(sub.fullPath);
         lastClickedFolderPrefix = `${sub.fullPath}/`;
         renderFilesTree();
       });
-
       const quickAdd = document.createElement("button");
       quickAdd.type = "button";
       quickAdd.className = "files-folder-add";
@@ -11049,42 +10947,29 @@ function renderFilesTree() {
         ev.stopPropagation();
         openInlineCreateFile(`${sub.fullPath}/`);
       });
-
       row.append(toggleBtn, quickAdd);
       li.append(row);
       list.append(li);
-
-      if (!isCollapsed) {
-        renderDir(sub, depth + 1);
-      }
+      if (!isCollapsed) renderDir(sub, depth + 1);
     }
 
-    const sortedFiles = dirNode.files.slice().sort((a, b) =>
-      String(a.path || "").localeCompare(String(b.path || "")),
-    );
+    const sortedFiles = dirNode.files.slice().sort((a, b) => String(a.path || "").localeCompare(String(b.path || "")));
     for (const f of sortedFiles) {
       const li = document.createElement("li");
       const btn = document.createElement("button");
       btn.type = "button";
-      const depthClass = `files-depth-${Math.min(depth, 5)}`;
-      btn.className = `files-tree-item ${depthClass}${f.path === currentEditorPath ? " active" : ""}`;
-      btn.title = safe(f.path);
-
+      btn.className = `files-tree-item files-depth-${Math.min(depth, 5)}${f.path === currentEditorPath ? " active" : ""}`;
+      btn.title = `${safe(f.path)} · ${formatBytes(f.size)}`;
       const left = document.createElement("span");
       left.className = "files-tree-left";
-
       const lang = getFileLang(f.path);
       const langBadge = document.createElement("span");
-      langBadge.className = `files-lang-badge tone-${lang.tone}`;
+      langBadge.className = `files-ext-tag tone-${lang.tone}`;
       langBadge.textContent = lang.badge;
-
-      const base = String(f.path || "").split("/").pop() || f.path;
       const nameSpan = document.createElement("span");
       nameSpan.className = "files-tree-name";
-      nameSpan.textContent = safe(base);
-
+      nameSpan.textContent = safe(String(f.path || "").split("/").pop() || f.path);
       left.append(langBadge, nameSpan);
-
       const right = document.createElement("span");
       right.className = "files-tree-right";
       const gitStatus = changedMap.get(f.path);
@@ -11094,11 +10979,6 @@ function renderFilesTree() {
         gp.textContent = gitStatus;
         right.append(gp);
       }
-      const sizeSpan = document.createElement("span");
-      sizeSpan.className = "files-tree-size";
-      sizeSpan.textContent = formatBytes(f.size);
-      right.append(sizeSpan);
-
       btn.append(left, right);
       btn.addEventListener("click", () => void openEditorFile(f.path));
       li.append(btn);
@@ -11567,10 +11447,27 @@ async function loadFilesList() {
   }
 }
 
-async function openEditorFile(path, force = false) {
+function scrollEditorToLine(targetLine) {
+  const ta = ui["editor-textarea"];
+  if (!ta || !(targetLine > 0)) return;
+  const lines = (ta.value || "").split("\n");
+  const clamped = Math.min(lines.length, Math.max(1, Math.floor(targetLine)));
+  let start = 0;
+  for (let idx = 0; idx < clamped - 1; idx++) start += lines[idx].length + 1;
+  const end = start + (lines[clamped - 1] || "").length;
+  ta.focus();
+  ta.setSelectionRange(start, end);
+  ta.scrollTop = Math.max(0, Math.round((ta.scrollHeight * (clamped - 1)) / Math.max(1, lines.length) - ta.clientHeight * 0.32));
+  if (ui["editor-gutter"]) ui["editor-gutter"].scrollTop = ta.scrollTop;
+  if (ui["editor-highlight"]) ui["editor-highlight"].scrollTop = ta.scrollTop;
+  updateEditorCursorStatus();
+}
+
+async function openEditorFile(path, force = false, line = 0) {
   if (!path) return;
   if (!force && openEditorTabs.has(path)) {
     activateEditorTab(path);
+    if (line > 0) scrollEditorToLine(line);
     return;
   }
   try {
@@ -11582,15 +11479,14 @@ async function openEditorFile(path, force = false) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      if (ui["files-import-status"]) {
-        ui["files-import-status"].textContent = safe(data.message || "Could not open file.");
-      }
+      if (ui["files-import-status"]) ui["files-import-status"].textContent = safe(data.message || "Could not open file.");
       return;
     }
     const canonicalPath = String(data.path || path);
     const body = String(data.content || "");
     openEditorTabs.set(canonicalPath, { saved: body, draft: body });
     activateEditorTab(canonicalPath);
+    if (line > 0) scrollEditorToLine(line);
   } catch {
     // Ignore read errors.
   }
@@ -11866,7 +11762,8 @@ ui["files-tree-toggle"]?.addEventListener("click", () => {
   ui["files-ide-grid"]?.classList.toggle("tree-collapsed", filesTreeHidden);
   if (ui["files-tree-pane"]) ui["files-tree-pane"].hidden = filesTreeHidden;
   if (ui["files-tree-toggle"]) {
-    ui["files-tree-toggle"].textContent = filesTreeHidden ? "Show tree" : "Hide tree";
+    ui["files-tree-toggle"].setAttribute("aria-pressed", filesTreeHidden ? "true" : "false");
+    ui["files-tree-toggle"].title = filesTreeHidden ? "Show file explorer" : "Hide file explorer";
   }
 });
 ui["files-mode-tree"]?.addEventListener("click", () => switchFilesMode("tree"));
@@ -11890,7 +11787,7 @@ ui["files-collapse-all-btn"]?.addEventListener("click", () => {
     for (const d of dirs) collapsedFolders.add(d);
   }
   if (ui["files-collapse-all-btn"]) {
-    ui["files-collapse-all-btn"].textContent = anyExpanded ? "Expand" : "Collapse";
+    ui["files-collapse-all-btn"].title = anyExpanded ? "Expand all folders" : "Collapse all folders";
   }
   renderFilesTree();
 });
@@ -11932,12 +11829,26 @@ ui["editor-discard-btn"]?.addEventListener("click", () => {
   updateEditorDirtyState();
   showMagicToast("Reverted edits", safe(currentEditorPath), "ok");
 });
-ui["editor-copy-path-btn"]?.addEventListener("click", async () => {
+const copyActiveEditorPath = async () => {
   if (!currentEditorPath) return;
   try {
     await navigator.clipboard?.writeText(currentEditorPath);
   } catch {}
   showMagicToast("Copied path", safe(currentEditorPath), "ok");
+};
+ui["editor-copy-path-btn"]?.addEventListener("click", () => void copyActiveEditorPath());
+ui["ide-editor-path"]?.addEventListener("click", () => void copyActiveEditorPath());
+ui["editor-more-btn"]?.addEventListener("click", (ev) => {
+  ev.stopPropagation();
+  const menu = ui["editor-more-menu"];
+  if (!menu) return;
+  const open = menu.hidden;
+  if (open) closeTransientPopovers("editor-more-menu");
+  menu.hidden = !open;
+  ui["editor-more-btn"].setAttribute("aria-expanded", String(open));
+});
+ui["editor-more-menu"]?.addEventListener("click", (ev) => {
+  if (ev.target.closest?.(".editor-menu-item:not(:disabled)")) closeEditorMoreMenu();
 });
 ui["editor-rename-btn"]?.addEventListener("click", () => {
   if (!currentEditorPath || !ui["editor-rename-bar"] || !ui["editor-rename-input"]) return;
@@ -11983,7 +11894,7 @@ ui["editor-wrap-btn"]?.addEventListener("click", () => {
   editorWordWrap = !editorWordWrap;
   ui["editor-wrap"]?.classList.toggle("is-wrapped", editorWordWrap);
   if (ui["editor-wrap-btn"]) {
-    ui["editor-wrap-btn"].textContent = editorWordWrap ? "Wrap: On" : "Wrap: Off";
+    ui["editor-wrap-btn"].classList.toggle("active", editorWordWrap);
     ui["editor-wrap-btn"].setAttribute("aria-pressed", editorWordWrap ? "true" : "false");
   }
 });
@@ -12668,12 +12579,6 @@ async function runChangesReview(pathFilter = "") {
   }
 }
 
-ui["effort-btn"]?.addEventListener("click", () => {
-  const order = ["low", "medium", "high"];
-  const next = order[(order.indexOf(activeEffort) + 1) % order.length];
-  pendingAction = switchOrchestrator(activeOrchestrator, next);
-});
-
 ui["sidebar-export-thread"]?.addEventListener("click", () => exportThread("md"));
 ui["handoff-close"]?.addEventListener("click", closeHandoffModal);
 ui["handoff-cancel-btn"]?.addEventListener("click", closeHandoffModal);
@@ -12742,11 +12647,7 @@ function notifyUser(title, body = "") {
 
 ui["notify-toggle-btn"]?.addEventListener("click", async () => {
   if (!desktopNotifyEnabled && typeof window.Notification === "function" && Notification.permission === "default") {
-    try {
-      await Notification.requestPermission();
-    } catch {
-      // Ignore permission errors.
-    }
+    try { await Notification.requestPermission(); } catch {}
   }
   desktopNotifyEnabled = !desktopNotifyEnabled;
   ui["notify-toggle-btn"]?.setAttribute("aria-pressed", desktopNotifyEnabled ? "true" : "false");
@@ -12758,13 +12659,19 @@ ui["notify-toggle-btn"]?.addEventListener("click", async () => {
 });
 
 function syncPromptRows() {
-  if (!ui.prompt) return;
-  const lineCount = String(ui.prompt.value || "").split("\n").length;
-  ui.prompt.rows = Math.min(6, Math.max(1, lineCount));
+  const ta = ui.prompt;
+  if (!ta) return;
+  ta.style.height = "auto";
+  if (!ta.value) { ta.rows = 1; ta.style.height = ""; return; }
+  const sh = Number(ta.scrollHeight || 0);
+  if (sh > 0) ta.style.height = `${Math.min(180, Math.max(32, sh))}px`;
+  else ta.rows = Math.min(6, Math.max(1, ta.value.split("\n").length));
 }
+if (ui.composer && typeof ResizeObserver !== "undefined") new ResizeObserver(syncPromptRows).observe(ui.composer);
 
 function syncBangShellState() {
   if (!ui.prompt) return;
+  if (!ui.prompt.value) syncPromptRows();
   const isBang = ui.prompt.value.trimStart().startsWith("!");
   ui.composer?.classList.toggle("is-shell-mode", isBang);
   if (ui["composer-bang-pill"]) ui["composer-bang-pill"].hidden = !isBang;

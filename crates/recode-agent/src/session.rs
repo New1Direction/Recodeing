@@ -2,10 +2,20 @@
 
 use crate::AgentError;
 use crate::budget::BudgetError;
-use recode_core::{Gain, Message, ModelRef, TakeId};
-use recode_store::{NewTake, RunRecord, RunState, Store};
+use recode_core::{Block, Gain, Message, ModelRef, Role, TakeId};
+use recode_store::{NewTake, ReelPage, ReelQuery, RunRecord, RunState, Store};
+use recode_tape::redact::redact_string;
 use std::path::Path;
 use std::sync::Arc;
+
+/// Lightweight metadata for one saved project conversation (`Take`), used by `/resume`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedTakeSummary {
+    pub id: String,
+    pub title: String,
+    pub model: String,
+    pub message_count: u64,
+}
 
 #[derive(Clone)]
 pub(crate) struct Session {
@@ -70,4 +80,67 @@ fn may_continue_after(run: &RunRecord) -> bool {
         }),
         RunState::Running | RunState::Interrupted => false,
     }
+}
+
+pub(crate) async fn list_project_takes(
+    store: Arc<Store>,
+    root: &Path,
+    limit: usize,
+) -> Result<Vec<SavedTakeSummary>, AgentError> {
+    let root_str = root.to_string_lossy().into_owned();
+    let max_items = limit.clamp(1, 50);
+    blocking(store, move |db| {
+        let entries = db.reel(&ReelQuery::default(), &ReelPage::first(50))?;
+        let mut out = Vec::new();
+        for entry in entries {
+            if entry.take.project_root != root_str {
+                continue;
+            }
+            let recent = db
+                .recent_messages_bounded(&entry.take.id, 16, 32 * 1024)
+                .map(|(msgs, _)| msgs)
+                .unwrap_or_default();
+            let preview = recent.iter().find_map(|stored| {
+                if stored.message.role == Role::User
+                    && stored.message.meta.kind.is_written_by_person()
+                {
+                    stored.message.blocks.iter().find_map(|b| match b {
+                        Block::Text { text } => {
+                            let clean = redact_string(text).0;
+                            let compact = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+                            (!compact.is_empty()).then(|| {
+                                let mut s: String = compact.chars().take(72).collect();
+                                if compact.chars().count() > 72 {
+                                    s.push('…');
+                                }
+                                s
+                            })
+                        }
+                        _ => None,
+                    })
+                } else {
+                    None
+                }
+            });
+            let title = entry
+                .take
+                .title
+                .as_deref()
+                .map(|t| redact_string(t).0.trim().to_owned())
+                .filter(|t| !t.is_empty())
+                .or(preview)
+                .unwrap_or_else(|| "Empty conversation".to_owned());
+            out.push(SavedTakeSummary {
+                id: entry.take.id.as_str().to_owned(),
+                title,
+                model: redact_string(&entry.take.model.to_string()).0,
+                message_count: entry.take.message_count,
+            });
+            if out.len() >= max_items {
+                break;
+            }
+        }
+        Ok(out)
+    })
+    .await
 }

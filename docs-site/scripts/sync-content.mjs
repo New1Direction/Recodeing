@@ -1,3 +1,4 @@
+import { existsSync, statSync } from 'node:fs';
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,75 +7,89 @@ import { fileURLToPath } from 'node:url';
 // ignored by Git and recreated before the site is built or started.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const guides = path.resolve(root, '../docs');
+const uiAssets = path.resolve(root, '../crates/recode-server/ui');
 const content = path.join(root, 'content/docs');
 const publicDir = path.join(root, 'public');
+const basePath = process.env.NEXT_PUBLIC_DOCS_BASE_PATH || '';
 
 const pages = [
-  ['README.md', 'index', 'Documentation', 'A map of the guides, visuals, and reference.'],
-  ['V1_RELEASE.md', 'v1-release', 'Recodeing v1.0 Release Notes', 'What shipped in Recodeing v1.0.0, how to upgrade, and known limits.'],
-  ['TRY_IT.md', 'try-it', 'Try it in five minutes', 'Install Recodeing, look around offline, and connect your first model.'],
-  ['EXPLAINED.md', 'explained', 'Recodeing, explained', 'A plain-English guide to the coding team and its workspaces.'],
-  ['PRODUCT_DIRECTION.md', 'product-direction', 'Product direction', 'The everyday experience for beginners and developers, and how to measure it.'],
-  ['OVERVIEW.md', 'overview', 'Recodeing and its swarm', 'The idea, the workflow, and what is built today.'],
-  ['GETTING_STARTED.md', 'getting-started', 'Getting started', 'Build Recodeing and try a scripted dashboard or swarm without an AI account.'],
-  ['SWARM_GUIDE.md', 'swarm-guide', 'Swarms & orchestration', 'Interactive Multi-Agent Swarms (/swarm) and CLI proposal pipelines (--swarm).'],
-  ['DASHBOARD.md', 'dashboard', 'Live dashboard and editors', 'Run a local live session, Mac app, or start it from VS Code or Neovim.'],
-  ['BOTS.md', 'bots', 'Bots', 'Persistent coding agents that watch a project and queue verified PRs.'],
-  ['PRESSINGS.md', 'pressings', 'Pressings', 'Pages agents publish locally, with every version kept in an embedded gallery.'],
-  ['IMORB.md', 'workspaces', 'Durable workspaces and goals', 'Use Recodeing workspaces for a budgeted swarm goal.'],
-  ['MCP_GUIDE.md', 'mcp-guide', 'Connect tools with MCP', 'Review, start, and use a selected MCP server.'],
-  ['ACP.md', 'acp', 'ACP agent (Zed & T3 Code)', 'Run Recodeing as an ACP coding agent inside compatible editors.'],
+  ['README.md', 'index', 'Documentation Hub', 'Guides, 2-minute quickstart, App Studio, Cloud Orbs, CLI reference, and safety boundaries.'],
+  ['TRY_IT.md', 'try-it', '2-Minute Quickstart', 'Install Recodeing, connect your existing AI plan or API key, and run your first task.'],
+  ['STUDIO_AND_CLOUD.md', 'studio-and-cloud', 'App Studio, Cloud Orbs & Phone', 'Build full-stack web apps with live preview, teleport tasks to Cloud Orbs, collaborate in multiplayer rooms, and pair your phone via QR.'],
   ['CLAUDE_AGENT.md', 'claude-agent', 'Use a Claude plan', 'Connect Recodeing through an existing Claude Code subscription.'],
-  ['GEMINI_AGENT.md', 'gemini-agent', 'Use a Gemini plan', 'Connect Recodeing through your local Gemini CLI Google sign-in.'],
   ['CHATGPT_PLAN.md', 'chatgpt-plan', 'Use a ChatGPT plan', 'Sign in with a ChatGPT account instead of pasting an OpenAI API key.'],
+  ['GEMINI_AGENT.md', 'gemini-agent', 'Use a Gemini plan', 'Connect Recodeing through your local Gemini CLI Google sign-in.'],
+  ['EXPLAINED.md', 'explained', 'Recodeing, explained', 'A plain-English guide to how Recodeing works and keeps your files safe.'],
+  ['FAQ.md', 'faq', 'Frequently asked questions', 'Plain answers to common questions about plans, models, sandboxing, and Studio.'],
+  ['DASHBOARD.md', 'dashboard', 'Mac App & Live Dashboard', 'Use Recodeing.app, Browser Studio, live split preview, and editor integrations.'],
+  ['SWARM_GUIDE.md', 'swarm-guide', 'Swarms & orchestration', 'Interactive Multi-Agent Swarms (/swarm) and CLI proposal pipelines (--swarm).'],
+  ['BOTS.md', 'bots', 'Background Bots', 'Persistent coding agents that watch a project and queue verified PRs.'],
+  ['CLOUD.md', 'cloud', 'Self-Hosted Cloud Server', 'Run Recodeing Bots and ImOrb continuously on a Linux VM behind Tailscale HTTPS.'],
+  ['TEAM_AND_PROOF.md', 'team-and-proof', 'Team Governance & PR Proofs', 'Commit Git-native team guardrails and stamp verifiable execution receipts onto PRs.'],
+  ['REFERENCE.md', 'reference', 'CLI reference', 'Commands, flags, configuration files, workflows, and limits.'],
+  ['ACP.md', 'acp', 'ACP agent (Zed & T3 Code)', 'Run Recodeing as an ACP coding agent inside Zed and compatible editors.'],
+  ['MCP_GUIDE.md', 'mcp-guide', 'Connect tools with MCP', 'Inspect, trust, start, and use Model Context Protocol servers.'],
+  ['UNPLUGGED.md', 'unplugged', 'Unplugged mode', 'Minimal shell-and-meter mode (--unplugged) with full OS sandbox and spend guarantees.'],
+  ['PRESSINGS.md', 'pressings', 'Pressings', 'Pages agents publish locally, with every version kept in an embedded gallery.'],
   ['MATERIALS.md', 'materials', 'Looks and materials', 'Customize presets, glass surfaces, button styles, and hover effects.'],
   ['WALLPAPERS.md', 'wallpapers', 'Live wallpapers', 'Configure or author any of the 24 live dashboard wallpapers.'],
   ['THEMES_AND_MODS.md', 'themes-and-mods', 'Themes and mods', 'Create custom color themes and page style modifications.'],
-  ['MONITOR.md', 'monitor', 'Monitor, Worktrees & Omarchy', 'Track live spend, cache hit rate, Waybar output, and worktree pruning.'],
-  ['AGENT_TUI.md', 'agent-tui', 'QA TUI & mcp serve', 'Split-screen Markdown QA checklist TUI and headless browser/app MCP engine.'],
-  ['HARNESS.md', 'harness', 'Harness hygiene & config sync', 'Output truncation caps, log pruning, and Git config synchronization.'],
+  ['SAFETY.md', 'safety', 'Safety and boundaries', 'Understand OS sandboxing, permission gates, secret redaction, spend caps, and limits.'],
+  ['SANDBOX.md', 'sandbox', 'Instant Sandbox (Wasm Linux)', 'Run isolated Alpine or Debian Linux commands in WebAssembly without Docker or root.'],
+  ['BENCHMARKS.md', 'benchmarks', 'Benchmarks & token efficiency', 'Reproducible recode bench harness results, prompt-cache stability, and spend receipts.'],
   ['MEMORY_AND_VAULT.md', 'memory-and-vault', 'Memory, receipts & Trace Vault', 'Local Markdown memory, RL receipts, compaction, and redacted dataset archives.'],
+  ['GETTING_STARTED.md', 'getting-started', 'Offline demo & build from source', 'Try a scripted offline session without an AI account or compile Recodeing from source.'],
+  ['ARCHITECTURE.md', 'architecture', 'Architecture', 'How the Rust, C, and C++ workspace crates fit together.'],
+  ['TOOLS.md', 'tools', 'Tool contracts', 'Built-in tools and their exact runtime contracts.'],
+  ['KERNEL.md', 'kernel', 'The decision kernel', 'Kani-verified no_std rules behind Recodeing gates, budgets, and handoffs.'],
+  ['OVERVIEW.md', 'overview', 'Recodeing and its swarm', 'How read-only scouts, isolated builders, and reviewers coordinate on a task.'],
+  ['MONITOR.md', 'monitor', 'Monitor, Worktrees & Omarchy', 'Track live spend, cache hit rate, Waybar output, and worktree pruning.'],
+  ['HARNESS.md', 'harness', 'Harness hygiene & config sync', 'Output truncation caps, log pruning, and Git config synchronization.'],
   ['UPHILL.md', 'uphill', 'Uphill and Climb', 'Benchmark footprint, speed, and correctness targets directly inside Recodeing.'],
-  ['SAFETY.md', 'safety', 'Safety and boundaries', 'Understand permissions, copies, model providers, and checks.'],
-  ['FAQ.md', 'faq', 'Frequently asked questions', 'Plain answers to common questions.'],
-  ['REFERENCE.md', 'reference', 'CLI reference', 'Commands, configuration, workflows, and limits.'],
-  ['ARCHITECTURE.md', 'architecture', 'Architecture', 'How the Rust, C, and C++ layers fit together.'],
-  ['TOOLS.md', 'tools', 'Tool contracts', 'The tools and their current contracts.'],
-  ['KERNEL.md', 'kernel', 'The decision kernel', 'Verified rules and proofs behind Recodeing gates and handoffs.'],
-  ['NAMES.md', 'names', 'Names and status', 'A map of implemented, partial, and planned features.'],
-  ['COMPETITIVE_GAPS.md', 'competitive-gaps', 'Competitive roadmap', 'Evidence-backed gaps and milestones for Recodeing.'],
-  ['REMOTE_EXECUTION.md', 'remote-execution', 'Remote execution', 'Research and open questions for future remote workers.'],
-  ['MERGE_NOTES.md', 'merge-notes', 'Combined project notes', 'The runtime import, shared workspace, and legacy boundaries.'],
+  ['AGENT_TUI.md', 'agent-tui', 'QA TUI & mcp serve', 'Split-screen Markdown QA checklist TUI and headless browser/app MCP engine.'],
+  ['IMORB.md', 'workspaces', 'Durable workspaces and goals', 'Use Recodeing workspaces for budgeted multi-step swarm goals.'],
+  ['CONTRIBUTING.md', 'contributing', 'Contributing', 'Work on the codebase, tests, and documentation.'],
   ['RELEASING.md', 'releasing', 'Releasing Recodeing', 'Tagging releases, building macOS/Linux archives, signing, and Homebrew updates.'],
-  ['CONTRIBUTING.md', 'contributing', 'Contributing', 'Work on the code and documentation.'],
-  ['LAUNCH_CHECKLIST.md', 'launch-checklist', 'Public launch checklist', 'Review distribution, testing, and communication before a public launch.'],
+  // Preserved legacy/internal notes so existing links and bookmarks never 404.
+  ['V1_RELEASE.md', 'v1-release', 'Recodeing v1.0 Release Notes', 'Historical release notes for Recodeing v1.0.0.'],
+  ['PRODUCT_DIRECTION.md', 'product-direction', 'Product direction', 'Everyday experience goals and usability benchmarks.'],
+  ['NAMES.md', 'names', 'Names and status', 'A map of implemented, partial, and planned internal names.'],
+  ['COMPETITIVE_GAPS.md', 'competitive-gaps', 'Competitive roadmap', 'Historical competitive gap notes and milestones.'],
+  ['REMOTE_EXECUTION.md', 'remote-execution', 'Remote execution notes', 'Early design notes on remote worker execution.'],
+  ['MERGE_NOTES.md', 'merge-notes', 'Combined project notes', 'Historical notes on the runtime import and workspace boundaries.'],
+  ['LAUNCH_CHECKLIST.md', 'launch-checklist', 'Public launch checklist', 'Distribution, security, and verification checklist for public releases.'],
 ];
-const routes = new Map(pages.map(([file, slug]) => [file, slug === 'index' ? '/docs' : `/docs/${slug}`]));
-const repository = 'https://github.com/New1Direction/Recodeing/blob/main';
 
-function targetFor(target) {
+const routes = new Map(pages.map(([file, slug]) => [file, slug === 'index' ? '/docs' : `/docs/${slug}`]));
+const repoBase = 'https://github.com/New1Direction/Recodeing';
+
+function targetFor(target, { prefixStaticBasePath = false } = {}) {
   const [filename, fragment] = target.split('#', 2);
   let result;
-  if (filename === '../README.md') result = fragment ? '/docs/reference' : '/';
-  else if (
-    filename === '../AGENTS.md' ||
-    filename === '../SECURITY.md' ||
-    filename === '../CHANGELOG.md' ||
-    filename === '../RESULTS.md' ||
-    filename === '../RESULTS_V2.md' ||
-    filename === '../install.sh' ||
-    filename === '../LICENSE-APACHE' ||
-    filename === '../LICENSE-MIT'
-  ) {
-    result = `${repository}/${filename.slice(3)}`;
-  } else if (filename.startsWith('../integrations/') || filename.startsWith('../packaging/')) {
-    result = `https://github.com/New1Direction/Recodeing/tree/main/${filename.slice(3)}`;
-  } else if (filename.startsWith('../orbd/') || filename.startsWith('../examples/')) result = `${repository}/${filename.slice(3)}`;
-  else if (filename === 'explorer.html') result = '/field-guide.html';
-  else if (filename === 'assets/README.md') result = `${repository}/docs/assets/README.md`;
-  else if (filename.startsWith('assets/')) result = `/${filename}`;
-  else if (routes.has(filename)) result = routes.get(filename);
-  else return target;
+  if (filename === '../site/index.html') {
+    result = 'https://new1direction.github.io/Recodeing/';
+  } else if (filename === '../README.md') {
+    result = fragment ? '/docs/reference' : '/';
+  } else if (filename.startsWith('../')) {
+    const rel = filename.slice(3);
+    const localTarget = path.resolve(guides, filename);
+    const kind = existsSync(localTarget) && statSync(localTarget).isDirectory() ? 'tree' : 'blob';
+    result = `${repoBase}/${kind}/main/${rel}`;
+  } else if (filename === 'explorer.html') {
+    result = '/field-guide.html';
+  } else if (filename === 'assets/README.md') {
+    result = `${repoBase}/blob/main/docs/assets/README.md`;
+  } else if (filename.startsWith('assets/')) {
+    result = `/${filename}`;
+  } else if (routes.has(filename)) {
+    result = routes.get(filename);
+  } else {
+    return target;
+  }
+
+  if (prefixStaticBasePath && basePath && result.startsWith('/')) {
+    result = `${basePath}${result === '/' ? '' : result}` || '/';
+  }
   return result + (fragment ? `#${fragment}` : '');
 }
 
@@ -115,7 +130,13 @@ for (const [file, slug, title, description] of pages) {
 }
 
 await cp(path.join(guides, 'assets'), path.join(publicDir, 'assets'), { recursive: true });
+await cp(path.join(uiAssets, 'orb.png'), path.join(publicDir, 'orb.png'));
+await cp(path.join(uiAssets, 'space-grotesk.woff2'), path.join(publicDir, 'space-grotesk.woff2'));
+
 let fieldGuide = await readFile(path.join(guides, 'explorer.html'), 'utf8');
-fieldGuide = fieldGuide.replace(/href="([^"]+)"/g, (_, target) => `href="${targetFor(target)}"`);
+fieldGuide = fieldGuide.replace(
+  /href="([^"]+)"/g,
+  (_, target) => `href="${targetFor(target, { prefixStaticBasePath: true })}"`,
+);
 await writeFile(path.join(publicDir, 'field-guide.html'), fieldGuide);
 console.log(`Synced ${pages.length} guides, the interactive field guide, and their artwork.`);

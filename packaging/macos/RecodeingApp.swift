@@ -1,25 +1,17 @@
-// Recodeing's Mac window.
+// Recodeing's native macOS window & menu bar studio.
+// Starts `recode dashboard`, renders it in a native WebKit window, mounts the Menu Bar Orb, and
+// stops the server on quit. Project/model settings come from
+// ~/Library/Application Support/Recodeing/launch.conf (or offline demo when unset).
 //
-// A small native app: it starts `recode dashboard` (the same local server the terminal command
-// starts), shows the dashboard in its own window, and stops the server when the app quits. No
-// browser has to be installed or running.
-//
-// The project and model come from ~/Library/Application Support/Recodeing/launch.conf, because
-// an app opened from the Dock has no working directory. With none set, the app asks for a project
-// folder when a model is already set up, and opens the offline demo otherwise or on Cancel.
-//
-// The session link holds a private token. It is read from the server's output in memory and is
-// never written to the log or passed on a command line.
+// The session link holds a private token read in memory and never logged or passed via argv.
 
 import Cocoa
 import WebKit
 
-private let logURL = FileManager.default.homeDirectoryForCurrentUser
-    .appendingPathComponent("Library/Logs/Recodeing.log")
-private let supportURL = FileManager.default.homeDirectoryForCurrentUser
-    .appendingPathComponent("Library/Application Support/Recodeing")
+private var logURL: URL { recodeHomeDirectory().appendingPathComponent("Library/Logs/Recodeing.log") }
+private var supportURL: URL { recodeHomeDirectory().appendingPathComponent("Library/Application Support/Recodeing") }
 private let allowedProviders: Set<String> = [
-    "anthropic", "claude-agent", "chatgpt", "openai", "deepseek", "gemini", "openrouter", "local",
+    "anthropic", "claude-agent", "chatgpt", "openai", "deepseek", "gemini", "gemini-agent", "openrouter", "local",
 ]
 private let confTemplate = """
     # Recodeing desktop app settings. Lines are name=value; lines starting with # are ignored.
@@ -28,7 +20,7 @@ private let confTemplate = """
     # otherwise opens the offline demo.
     #
     # project   the folder to work in
-    # provider  anthropic, claude-agent, chatgpt, openai, gemini, openrouter or local
+    # provider  anthropic, claude-agent, chatgpt, openai, gemini, gemini-agent, openrouter or local
     # model     a model id your account can use
     # bots      on or off. On by default. Set bots=off to disable Bots.
     # ui_dir    live UI: a checkout's crates/recode-server/ui folder. The page is read from it on
@@ -113,7 +105,7 @@ struct Launch {
     }
 
     static func read() -> Launch {
-        let home = FileManager.default.homeDirectoryForCurrentUser
+        let home = recodeHomeDirectory()
         let (_, text) = ensureConfText()
         let values = readConfValues(text)
         let project = values["project"] ?? ""
@@ -176,7 +168,7 @@ struct Launch {
             return true
         }
         let env = ProcessInfo.processInfo.environment
-        let home = FileManager.default.homeDirectoryForCurrentUser
+        let home = recodeHomeDirectory()
         // The same folders as recode-core's `Dirs::resolve`.
         func folder(_ xdg: String, _ fallback: String, _ underHome: String) -> URL {
             if let root = env["RECODE_HOME"], !root.isEmpty {
@@ -245,6 +237,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     var window: NSWindow!
     var webView: WKWebView!
     var status: NSTextField!
+    var restartButton: NSButton!
+    var cloudWindow: CloudWindow?
     private var recentMenu: NSMenu!
     var server: Process?
     var serverGeneration = 0
@@ -253,7 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     private var isQuitting = false
     var isRestarting = false
     private var pendingLaunchProject: URL?
-    private var minimizeAfterFullScreen = false
+    var minimizeAfterFullScreen = false
     private var log: FileHandle?
 
     // MARK: Start
@@ -266,19 +260,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         }
         buildMenu()
         buildWindow()
+        RecodeMenuBarController.shared.install(delegate: self)
         openLog()
-        NSApp.activate(ignoringOtherApps: true)
-        guard RecodeingCloud.loadURL() == nil, Launch.read().arguments.contains("--demo") else {
+        recodeActivateApp()
+        guard Launch.read().arguments.contains("--demo") else {
             startServer()
             return
         }
+        _ = RecodeingFirstOpen.ensureDefaultWorkspace()
         if Launch.hasConnectedModel() {
-            askForFirstProject()
+            startServer()
             return
         }
-        connectSignedInPlans { [weak self] connected in
-            guard let self else { return }
-            if connected { self.askForFirstProject() } else { self.startServer() }
+        connectSignedInPlans { [weak self] _ in
+            self?.startServer()
         }
     }
 
@@ -295,7 +290,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         process.executableURL = binary
         process.arguments = ["setup", "--auto"]
         process.environment = recodeEnvironment(Launch.read())
-        process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+        process.currentDirectoryURL = recodeHomeDirectory()
         process.standardInput = FileHandle.nullDevice
         let output = Pipe()
         process.standardOutput = output
@@ -324,30 +319,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         }
     }
 
-    /// A model is set up but no project is chosen yet: ask for a folder rather than opening the
-    /// demo, which has no model and no Bots. Cancel opens the demo, as before.
-    private func askForFirstProject() {
-        status.stringValue = "Choose a project folder to start."
-        status.isHidden = false
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Open"
-        panel.message = "Choose a project folder to work in. Cancel opens the demo instead."
-        panel.beginSheetModal(for: window) { [weak self] response in
-            guard let self else { return }
-            if response == .OK, let url = panel.url {
-                Launch.writeProject(url)
-                recordRecentProject(url)
-                self.status.stringValue = "Opening \(url.lastPathComponent)…"
-            } else {
-                self.status.stringValue = "Starting Recodeing…"
-            }
-            self.startServer()
-        }
-    }
-
     func application(_ sender: NSApplication, open urls: [URL]) {
         let fm = FileManager.default
         guard let dir = urls.first(where: {
@@ -359,11 +330,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             pendingLaunchProject = dir
         } else {
             switchProject(to: dir)
-            NSApp.activate(ignoringOtherApps: true)
+            recodeActivateApp()
         }
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {
         isQuitting = true
@@ -378,9 +349,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             backing: .buffered, defer: false)
         window.title = "Recodeing"
         window.minSize = NSSize(width: 820, height: 560)
-        // The page fills the whole window and the window buttons sit over its top-left corner.
-        // An empty unified toolbar makes the button row tall enough to line up with the page's
-        // own top bar.
+        // Full-height web page with traffic lights inset over the top bar.
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.toolbar = NSToolbar()
@@ -390,13 +359,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         window.appearance = NSAppearance(named: .darkAqua)
         window.isReleasedWhenClosed = false
         window.center()
-        window.setFrameAutosaveName("RecodeingMainWindow")
+        recodeConfigureWindowAutosave(window, name: "RecodeingMainWindow")
 
         let configuration = WKWebViewConfiguration()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
         configuration.userContentController.addUserScript(
             WKUserScript(source: shellScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         configuration.userContentController.add(self, name: "recodeWindow")
+        addCloudButton(to: configuration.userContentController)
         webView = WKWebView(frame: frame, configuration: configuration)
         webView.autoresizingMask = [.width, .height]
         webView.uiDelegate = self
@@ -417,13 +387,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         content.layer?.backgroundColor = backgroundColor.cgColor
         content.addSubview(webView)
         content.addSubview(status)
+
+        restartButton = NSButton(
+            title: "Restart Session", target: self, action: #selector(restartLocalSession(_:)))
+        restartButton.bezelStyle = .rounded
+        restartButton.keyEquivalent = "\r"
+        restartButton.translatesAutoresizingMaskIntoConstraints = false
+        restartButton.isHidden = true
+        content.addSubview(restartButton)
+
         NSLayoutConstraint.activate([
             status.centerXAnchor.constraint(equalTo: content.centerXAnchor),
-            status.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            status.centerYAnchor.constraint(equalTo: content.centerYAnchor, constant: -14),
             status.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor, constant: -80),
+            restartButton.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            restartButton.topAnchor.constraint(equalTo: status.bottomAnchor, constant: 14),
         ])
         window.contentView = content
-        window.makeKeyAndOrderFront(nil)
+        recodeOrderFront(window)
     }
 
     private func buildMenu() {
@@ -434,6 +415,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         appMenu.addItem(
             withTitle: "About Recodeing",
             action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(
+            withTitle: "Check for Updates…",
+            action: #selector(checkForUpdatesFromMenu(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(
+            withTitle: "Settings & Models…",
+            action: #selector(openModelsSettingsFromMenu(_:)), keyEquivalent: ",")
         appMenu.addItem(.separator())
         appMenu.addItem(
             withTitle: "Stop Serving Pressings", action: #selector(stopServingPressings(_:)),
@@ -451,6 +439,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         let fileItem = NSMenuItem()
         let fileMenu = NSMenu(title: "File")
         fileMenu.addItem(
+            withTitle: "New Conversation",
+            action: #selector(newConversationFromMenu(_:)), keyEquivalent: "n")
+        fileMenu.addItem(.separator())
+        fileMenu.addItem(
             withTitle: "Open Project…", action: #selector(openProjectPanel(_:)),
             keyEquivalent: "o")
         let recentItem = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
@@ -459,13 +451,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         fileMenu.addItem(recentItem)
         rebuildRecentMenu()
         fileMenu.addItem(.separator())
-        let cloudItem = fileMenu.addItem(
-            withTitle: "Connect to Cloud Box…", action: #selector(connectCloudBox(_:)),
-            keyEquivalent: "K")
-        cloudItem.keyEquivalentModifierMask = [.command, .shift]
-        fileMenu.addItem(
-            withTitle: "Switch to Local Mac", action: #selector(switchToLocalMac(_:)),
-            keyEquivalent: "")
+        addWorkspaceItems(to: fileMenu)
         fileItem.submenu = fileMenu
         main.addItem(fileItem)
 
@@ -501,6 +487,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     }
 
     @objc private func openProjectPanel(_ sender: Any?) {
+        showLocalMac(nil)
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -547,12 +534,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             keyEquivalent: "")
     }
 
-    private func switchProject(to directory: URL) {
+    func switchProject(to directory: URL) {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDir),
             isDir.boolValue
         else { return }
-        RecodeingCloud.clearURL()
+        showLocalMac(nil)
         Launch.writeProject(directory)
         recordRecentProject(directory)
         rebuildRecentMenu()
@@ -568,6 +555,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         let name = directory.lastPathComponent
         window.title = "Recodeing — \(name)"
         webView.isHidden = true
+        restartButton?.isHidden = true
         status.stringValue = "Opening \(name)…"
         status.isHidden = false
         isRestarting = false
@@ -594,7 +582,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     }
 
     /// The `recode` program inside this app.
-    private func bundledRecode() -> URL? {
+    func bundledRecode() -> URL? {
         guard let binary = Bundle.main.executableURL?.deletingLastPathComponent()
             .appendingPathComponent("recode"),
             FileManager.default.isExecutableFile(atPath: binary.path)
@@ -604,9 +592,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
 
     /// The environment `recode` runs with: this app's, with the usual tool folders on PATH and
     /// launch.conf's changes applied.
-    private func recodeEnvironment(_ launch: Launch) -> [String: String] {
+    func recodeEnvironment(_ launch: Launch) -> [String: String] {
         var env = ProcessInfo.processInfo.environment
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let home = recodeHomeDirectory().path
         let extraPaths = RecodeingWalkAwayBridge.expandedSearchPath(home: home)
         if let existing = env["PATH"], !existing.isEmpty {
             env["PATH"] = "\(extraPaths):\(existing)"
@@ -619,38 +607,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         return env
     }
 
-    /// `recode press stop`. Pressings keeps serving pages after Recodeing quits, so this is how
-    /// to stop it from the app. Opening Recodeing again starts it again.
-    @objc private func stopServingPressings(_ sender: Any?) {
-        guard let binary = bundledRecode() else {
-            tell("Pressings did not stop", "The recode program is missing from this app.")
-            return
-        }
-        let process = Process()
-        process.executableURL = binary
-        process.arguments = ["press", "stop"]
-        process.environment = recodeEnvironment(Launch.read())
-        process.standardInput = FileHandle.nullDevice
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = output
-        process.terminationHandler = { [weak self] finished in
-            let data = output.fileHandleForReading.readDataToEndOfFile()
-            let text = String(decoding: data, as: UTF8.self)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let stopped = finished.terminationStatus == 0
-            DispatchQueue.main.async {
-                self?.tell(stopped ? "Pressings" : "Pressings did not stop", text)
-            }
-        }
-        do {
-            try process.run()
-        } catch {
-            tell("Pressings did not stop", error.localizedDescription)
-        }
-    }
-
-    private func tell(_ title: String, _ detail: String) {
+    func tell(_ title: String, _ detail: String) {
         let stamp = ISO8601DateFormatter().string(from: Date())
         writeLog("\(stamp) \(title): \(detail)\n")
         let alert = NSAlert()
@@ -660,10 +617,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     }
 
     func startServer() {
-        if let cloudURL = RecodeingCloud.loadURL() {
-            openCloud(url: cloudURL)
-            return
-        }
         guard let binary = bundledRecode() else {
             show(problem: "The recode program is missing from this app. Build the app again.")
             return
@@ -723,7 +676,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         }
     }
 
-    /// Server output, a line at a time. The line with the private link is used and not logged.
+    // Server output, a line at a time. The private session link is used and never logged.
     private func received(_ data: Data) {
         pending.append(data)
         while let newline = pending.firstIndex(of: 0x0A) {
@@ -743,7 +696,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
 
     private func open(link: String) {
         guard let url = URL(string: link), let port = url.port else { return }
-        origin = "http://127.0.0.1:\(port)"
+        let base = "http://127.0.0.1:\(port)"
+        origin = base
+        RecodeMenuBarController.shared.connect(origin: base, token: url.fragment ?? "")
         webView.load(URLRequest(url: url))
     }
 
@@ -752,7 +707,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         guard !isQuitting && !isRestarting else { return }
         show(
             problem:
-                "Recodeing stopped (code \(code)). The reason is at the end of ~/Library/Logs/Recodeing.log. Quit and open the app again to start a new session."
+                "Recodeing stopped (code \(code)). Press Restart Session below to resume, or check ~/Library/Logs/Recodeing.log."
         )
     }
 
@@ -765,6 +720,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         webView.isHidden = true
         status.stringValue = problem
         status.isHidden = false
+        restartButton?.isHidden = false
     }
 
     // MARK: Window
@@ -773,7 +729,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     func userContentController(
         _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
     ) {
-        guard message.frameInfo.isMainFrame, isOwnPage(message.frameInfo.request.url) else {
+        guard message.webView === webView, message.frameInfo.isMainFrame,
+            isOwnPage(message.frameInfo.request.url) else {
+            return
+        }
+        if message.name == "openCloud" {
+            openCloudBox(nil)
             return
         }
         if let payload = message.body as? [String: Any],
@@ -822,41 +783,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
                 let model = payload["model"] as? String
             else { return }
             Launch.writeModel(provider: provider, model: model)
+        case "relaunchApp":
+            relaunchUpdatedApp(requestedPath: payload["appPath"] as? String)
         default:
             RecodeingWalkAwayBridge.handleAction(action, payload: payload, window: window)
         }
-    }
-
-    /// Full screen has no window buttons, so the page takes its room back.
-    /// In full screen the empty toolbar would turn into a solid bar across the top of the page,
-    /// so it is taken away there and put back on the way out.
-    func windowWillEnterFullScreen(_ notification: Notification) {
-        window.toolbar?.isVisible = false
-        webView.evaluateJavaScript("document.documentElement.dataset.shellFullscreen = 'true'")
-    }
-
-    func windowWillExitFullScreen(_ notification: Notification) {
-        window.toolbar?.isVisible = true
-        webView.evaluateJavaScript("delete document.documentElement.dataset.shellFullscreen")
-    }
-
-    /// The toolbar set during the animation does not always stick, so it is set again after it.
-    func windowDidExitFullScreen(_ notification: Notification) {
-        window.toolbar?.isVisible = true
-        if minimizeAfterFullScreen {
-            minimizeAfterFullScreen = false
-            window.miniaturize(nil)
-        }
-    }
-
-    func windowDidEnterFullScreen(_ notification: Notification) {
-        window.toolbar?.isVisible = false
-    }
-
-    func window(
-        _ window: NSWindow,
-        willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions = []
-    ) -> NSApplication.PresentationOptions {
-        [.fullScreen, .autoHideMenuBar, .autoHideDock, .autoHideToolbar]
     }
 }

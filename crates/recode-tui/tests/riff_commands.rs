@@ -105,3 +105,112 @@ fn mcp_is_a_command_with_what_follows_it_and_is_offered_by_tab() {
     assert_eq!(off, UiAction::Mcp("off github".into()));
     assert!(matches.iter().any(|(cmd, _)| cmd == "/mcp"), "{matches:?}");
 }
+
+#[test]
+fn model_slash_command_beats_domain_modeling_skill_and_opens_picker() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use recode_tui::TuiModelOption;
+
+    let mut state = with_riffs();
+    state.set_riffs(vec![
+        (
+            "domain-modeling".into(),
+            "Domain-driven design skill".into(),
+            false,
+        ),
+        ("greet".into(), "Greet someone".into(), true),
+    ]);
+    state.set_available_models(vec![
+        TuiModelOption {
+            provider: "anthropic".into(),
+            model: "claude-sonnet-5-5".into(),
+            label: "Claude Sonnet 5.5".into(),
+        },
+        TuiModelOption {
+            provider: "gemini-agent".into(),
+            model: "gemini-2.5-pro".into(),
+            label: "Gemini 2.5 Pro".into(),
+        },
+    ]);
+
+    state.input = "/model".into();
+    let matches = state.matching_slash_commands();
+    assert_eq!(
+        matches.first().map(|(cmd, _)| cmd.as_str()),
+        Some("/model"),
+        "built-in /model must rank first ahead of /domain-modeling: {matches:?}"
+    );
+
+    assert_eq!(state.submit_text("/model".into()), UiAction::None);
+    assert!(state.is_model_picker_open());
+
+    assert_eq!(
+        state.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)),
+        UiAction::None
+    );
+    assert_eq!(
+        state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+        UiAction::SwitchModel("gemini-agent/gemini-2.5-pro".into())
+    );
+    assert!(!state.is_model_picker_open());
+
+    assert_eq!(
+        state.submit_text("/model claude-agent/opus".into()),
+        UiAction::SwitchModel("claude-agent/opus".into())
+    );
+}
+
+#[test]
+fn resume_effort_until_and_web_slash_commands_work_in_tui() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use recode_core::Effort;
+    use recode_tui::{TuiTakeOption, TuiUntilSpec};
+
+    let mut state = with_riffs();
+
+    assert_eq!(
+        state.submit_text("/resume".into()),
+        UiAction::OpenResumePicker
+    );
+    state.open_resume_picker(vec![
+        TuiTakeOption {
+            id: "tk_01".into(),
+            title: "First chat".into(),
+            model: "anthropic/claude-sonnet-5-5".into(),
+            message_count: 4,
+        },
+        TuiTakeOption {
+            id: "tk_02".into(),
+            title: "Refactor auth".into(),
+            model: "gemini-agent/gemini-2.5-pro".into(),
+            message_count: 8,
+        },
+    ]);
+    assert_eq!(
+        state.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)),
+        UiAction::None
+    );
+    assert_eq!(
+        state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+        UiAction::ResumeTake("tk_02".into())
+    );
+
+    assert_eq!(
+        state.submit_text("/effort high".into()),
+        UiAction::SetEffort(Some(Effort::High))
+    );
+    assert_eq!(
+        state.submit_text("/until cargo test --lock-tests --sandboxed --minutes 45".into()),
+        UiAction::SetUntil(Some(TuiUntilSpec {
+            command: "cargo test".into(),
+            minutes: 45,
+            lock_tests: true,
+            sandboxed: true,
+        }))
+    );
+    assert_eq!(
+        state.submit_text("/until off".into()),
+        UiAction::SetUntil(None)
+    );
+    assert_eq!(state.submit_text("/web".into()), UiAction::TeleportWeb);
+}

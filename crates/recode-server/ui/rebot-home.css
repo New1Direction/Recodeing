@@ -1,20 +1,23 @@
-/* Recodeing Flagship Rebot Home, Calm 5-Tab Sidebar & Friendly Action Cards */
+/* Recodeing Flagship Open-Canvas Home, Calm Sidebar & Friendly Action Cards */
 
 /* ---- Calm Collapsible Tools Folder in Sidebar ---- */
-.rail-tools-toggle {
+.rail-tools-toggle,
+.rail-labs-toggle {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
-  margin-top: 8px;
-  padding: 7px 10px;
+  min-height: 36px;
+  margin-top: 0;
+  padding: 8px 10px;
   border: 1px solid transparent;
   border-radius: 9px;
   background: transparent;
-  color: var(--dim);
-  font: 600 11.5px/1.2 var(--font-ui);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  color: var(--muted);
+  font: 500 13px/1.2 var(--font-ui);
+  letter-spacing: inherit;
+  text-align: left;
+  text-transform: none;
   cursor: pointer;
   transition: color 140ms ease, background-color 140ms ease;
 }
@@ -24,8 +27,10 @@
   background: var(--surface-hover);
 }
 
-.rail-tools-chevron {
+.rail-tools-chevron,
+.rail-labs-chevron {
   display: inline-block;
+  margin-left: auto;
   font-size: 10px;
   transition: transform 160ms ease;
 }
@@ -38,15 +43,14 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding-top: 4px;
-  padding-left: 6px;
+  padding-left: 12px;
 }
 
 .rail-tools-list[hidden] {
   display: none !important;
 }
 
-/* Calm Desktop Topbar: hide redundant ? shortcut button (⌘K is already in sidebar) and idle Changes button */
+/* Calm Desktop Topbar */
 @media (min-width: 781px) {
   #shortcuts-trigger {
     display: none;
@@ -54,13 +58,28 @@
   #changes-trigger:not(:has(.changes-badge:not([hidden]))) {
     opacity: 0.72;
   }
-  .rail-tools-glyph {
-    display: none;
+  .rail-labs-glyph {
+    display: block;
+  }
+  .rail-convs-list {
+    margin-top: 0;
+    padding-left: 28px;
+  }
+  #vault-trigger {
+    margin-top: auto;
+  }
+  .rail-footer {
+    margin-top: 0;
+  }
+  .rail button.rail-guard-pill:not(:hover, .active, .is-full, .is-unplugged) {
+    border-color: transparent;
+    background: transparent;
   }
 }
 
 @media (min-width: 781px) and (max-width: 1100px) {
-  .rail-tools-toggle {
+  .rail-tools-toggle,
+  .rail-labs-toggle {
     justify-content: center;
     padding: 8px;
   }
@@ -75,7 +94,7 @@
   }
 }
 
-/* ---- Flagship Rebot Home View (#home-view) ---- */
+/* ---- Flagship Open-Canvas Home View (#home-view) ---- */
 .workspace-views.rebot-home-active > :not(#home-view) {
   display: none !important;
 }
@@ -97,10 +116,12 @@ body.rebot-home-open .rail-nav .rail-item:not(#nav-home).active .rail-icon.rail-
   min-height: 0;
   width: 100%;
   height: 100%;
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
-  padding: 28px 28px 48px;
+  padding: 32px clamp(20px, 4vw, 48px) 52px;
   color: var(--text);
   font-family: var(--font-ui);
 }
@@ -110,83 +131,96 @@ body.rebot-home-open .rail-nav .rail-item:not(#nav-home).active .rail-icon.rail-
 }
 
 .rebot-shell {
-  max-width: 920px;
-  margin: 0 auto;
+  width: 100%;
+  max-width: 680px;
+  margin: auto;
   display: flex;
   flex-direction: column;
   gap: 20px;
 }
 
-/* Hero Command Deck */
-.rebot-hero {
-  position: relative;
+.rebot-shell.is-cloud {
+  max-width: 860px;
+  margin: 0 auto;
+}
+
+/* 1. Open-Canvas Header (zero outer box) */
+.rebot-canvas-head {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 24px 24px 22px;
-  border-radius: 20px;
-  border: 1px solid color-mix(in srgb, var(--mint) 26%, var(--border));
-  background:
-    radial-gradient(640px 220px at 14% -20%, rgba(74, 222, 128, 0.11), transparent 70%),
-    color-mix(in srgb, var(--panel) 92%, transparent);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
-}
-
-.rebot-hero-top {
-  display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  text-align: center;
+  gap: 10px;
+  padding-bottom: 2px;
 }
 
-.rebot-brand-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-}
-
-.rebot-orb {
-  width: 42px;
-  height: 42px;
+.rebot-canvas-orb {
+  width: 58px;
+  height: 58px;
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: radial-gradient(circle, rgba(74, 222, 128, 0.22), transparent 70%);
-  flex-shrink: 0;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.06), transparent 70%);
 }
 
-.rebot-orb img {
-  width: 34px;
-  height: 34px;
+.rebot-canvas-orb img {
+  width: 48px;
+  height: 48px;
   display: block;
 }
 
-.rebot-title-wrap h1 {
+.rebot-canvas-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 24px;
-  font-weight: 700;
-  letter-spacing: var(--display-tracking);
-  line-height: 1.1;
+  font-size: 28px;
+  font-weight: 500;
+  letter-spacing: -0.032em;
+  line-height: 1.15;
+  color: var(--text);
 }
 
-.rebot-title-wrap p {
-  margin: 4px 0 0;
-  font-size: 13.5px;
+:root[data-mat-protect="on"] .rebot-canvas-title,
+:root[data-mat-protect="on"] .rebot-flat-label {
+  text-shadow:
+    0 1px 3px color-mix(in srgb, var(--bg) 88%, transparent),
+    0 0 16px color-mix(in srgb, var(--bg) 70%, transparent);
+}
+
+.rebot-head-pills {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rebot-project-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
   color: var(--muted);
-  line-height: 1.4;
+  font: 500 12.5px/1 var(--font-ui);
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.rebot-project-pill:hover {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--text) 22%, var(--border));
+  background: var(--card);
 }
 
 .rebot-status-pill {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   height: 28px;
-  padding: 0 12px;
+  padding: 0 11px;
   border-radius: 999px;
   border: 1px solid var(--mint-border);
   background: var(--mint-soft);
@@ -198,47 +232,58 @@ body.rebot-home-open .rail-nav .rail-item:not(#nav-home).active .rail-icon.rail-
 
 .rebot-status-pill::before {
   content: "";
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: currentColor;
   box-shadow: 0 0 8px currentColor;
 }
 
 .rebot-status-pill.is-alert {
-  border-color: rgba(251, 191, 36, 0.48);
+  border-color: rgba(251, 191, 36, 0.45);
   background: rgba(251, 191, 36, 0.14);
   color: #fbbf24;
 }
 
-/* Rebot Prompt + Voice Bar */
-.rebot-prompt-form {
+/* 2. Single Elevated Centerpiece Composer */
+.rebot-composer-card {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 12px 14px 10px;
+  padding: 14px 15px 11px;
   border-radius: 16px;
-  border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--bg) 78%, transparent);
-  transition: border-color 150ms ease, box-shadow 150ms ease;
+  border: 1px solid color-mix(in srgb, var(--text) 10%, var(--border));
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent),
+    0 14px 36px rgba(0, 0, 0, 0.16);
+  transition: border-color 160ms ease, box-shadow 160ms ease;
 }
 
-.rebot-prompt-form:focus-within {
-  border-color: var(--mint-border);
-  box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.1);
+.rebot-composer-card:focus-within {
+  border-color: color-mix(in srgb, var(--mint) 46%, var(--border));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--text) 8%, transparent),
+    0 0 0 3px var(--mint-soft),
+    0 16px 40px rgba(0, 0, 0, 0.22);
 }
 
-.rebot-prompt-input {
+.rebot-prompt-area {
   width: 100%;
+  min-height: 52px;
+  max-height: 168px;
+  resize: none;
   border: 0;
   outline: none;
   background: transparent;
   color: var(--text);
-  font: 15px/1.45 var(--font-ui);
-  padding: 2px 2px;
+  font: 15px/1.5 var(--font-ui);
+  padding: 2px 2px 4px;
 }
 
-.rebot-prompt-input::placeholder {
+.rebot-prompt-area::placeholder {
   color: var(--dim);
 }
 
@@ -254,64 +299,326 @@ body.rebot-home-open .rail-nav .rail-item:not(#nav-home).active .rail-icon.rail-
 .rebot-prompt-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   flex-wrap: wrap;
+}
+
+.rebot-icon-btn {
+  width: 30px;
+  height: 30px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 8px;
+  border: 1px solid var(--border-soft);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease;
+}
+
+.rebot-icon-btn:hover {
+  color: var(--text);
+  border-color: var(--border);
+  background: var(--surface-hover);
+}
+
+.rebot-icon-btn.is-listening {
+  background: #dc2626;
+  border-color: #ef4444;
+  color: #fff;
+}
+
+.rebot-mode-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  border: 1px solid var(--border-soft);
+  background: color-mix(in srgb, var(--bg) 52%, transparent);
+}
+
+.rebot-mode-opt {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font: 500 12px/1 var(--font-ui);
+  cursor: pointer;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+.rebot-mode-opt:hover {
+  color: var(--text);
+}
+
+.rebot-mode-opt.is-active {
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
 }
 
 .rebot-chip-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 34px;
-  padding: 0 12px;
-  border-radius: 999px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--panel);
-  color: var(--text);
-  font: 600 12.5px/1 var(--font-ui);
+  color: var(--muted);
+  font: 500 12px/1 var(--font-ui);
   cursor: pointer;
-  transition: background-color 140ms ease, border-color 140ms ease, transform 100ms ease;
+  transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease;
 }
 
 .rebot-chip-btn:hover {
+  color: var(--text);
   background: var(--surface-hover);
-  border-color: rgba(255, 255, 255, 0.2);
-}
-
-.rebot-chip-btn:active {
-  transform: scale(0.96);
-}
-
-.rebot-chip-btn.is-voice {
-  border-color: var(--mint-border);
-  background: var(--mint-soft);
-  color: var(--mint);
-}
-
-.rebot-chip-btn.is-listening {
-  background: #dc2626;
-  border-color: #ef4444;
-  color: #fff;
 }
 
 .rebot-send-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 34px;
-  padding: 0 16px;
-  border-radius: 999px;
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 8px;
   border: 0;
-  background: var(--mint);
+  background: color-mix(in srgb, var(--mint) 82%, var(--panel));
   color: var(--mint-ink);
-  font: 700 13px/1 var(--font-ui);
+  font: 600 12.5px/1 var(--font-ui);
   cursor: pointer;
-  transition: opacity 140ms ease, transform 100ms ease;
+  transition: background-color 140ms ease, filter 140ms ease, opacity 140ms ease, transform 100ms ease;
+}
+
+.rebot-send-btn.is-ready,
+.rebot-send-btn:hover:not(:disabled) {
+  background: var(--mint);
+  filter: brightness(1.05);
+}
+
+.rebot-send-btn:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .rebot-send-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+/* 3. Three Tactile Starter Tiles */
+.rebot-starters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.rebot-starter-tile {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--border-soft);
+  background: color-mix(in srgb, var(--panel) 78%, transparent);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease, transform 120ms ease;
+}
+
+.rebot-starter-tile:hover {
+  border-color: color-mix(in srgb, var(--text) 16%, var(--border));
+  background: color-mix(in srgb, var(--card) 92%, transparent);
+  transform: translateY(-1px);
+}
+
+.rebot-starter-ico {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: var(--mint);
+  background: color-mix(in srgb, var(--mint) 11%, transparent);
+  border: 1px solid color-mix(in srgb, var(--mint) 20%, transparent);
+}
+
+.rebot-starter-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rebot-starter-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.28;
+}
+
+.rebot-starter-sub {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+/* 4. Borderless Flat Sections (Projects Strip & Activity Feed) */
+.rebot-flat-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.rebot-flat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 2px;
+}
+
+.rebot-flat-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.rebot-flat-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: 500 12px/1.2 var(--font-ui);
+  cursor: pointer;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+.rebot-flat-action:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.rebot-proj-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.rebot-proj-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border-soft);
+  background: color-mix(in srgb, var(--panel) 72%, transparent);
+  color: var(--muted);
+  font: 500 12.5px/1 var(--font-ui);
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.rebot-proj-chip:hover {
+  color: var(--text);
+  border-color: var(--border);
+  background: var(--card);
+}
+
+.rebot-proj-chip.is-current {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--mint) 36%, var(--border));
+  background: color-mix(in srgb, var(--mint) 8%, var(--panel));
+}
+
+.rebot-activity-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border-soft);
+}
+
+.rebot-activity-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--border-soft);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 130ms ease, border-radius 130ms ease;
+}
+
+.rebot-activity-row:hover {
+  background: color-mix(in srgb, var(--panel) 84%, var(--surface-hover));
+  border-radius: 9px;
+}
+
+.rebot-activity-ico {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.rebot-activity-ico.is-mint {
+  color: var(--mint);
+}
+
+.rebot-activity-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rebot-activity-meta {
+  font-size: 12px;
+  color: var(--dim);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.rebot-activity-cta {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  opacity: 0;
+  transform: translateX(-3px);
+  white-space: nowrap;
+  transition: opacity 140ms ease, transform 140ms ease, color 140ms ease;
+}
+
+.rebot-activity-row:hover .rebot-activity-cta,
+.rebot-activity-row:focus-visible .rebot-activity-cta {
+  opacity: 1;
+  transform: none;
+  color: var(--text);
 }
 
 .rebot-reply {
@@ -328,105 +635,45 @@ body.rebot-home-open .rail-nav .rail-item:not(#nav-home).active .rail-icon.rail-
   display: none;
 }
 
-/* 4-Tile Live Pulse Strip */
-.rebot-stats {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.rebot-stat {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 12px 14px;
-  border-radius: 14px;
-  border: 1px solid var(--border-soft);
-  background: color-mix(in srgb, var(--bg) 56%, var(--panel));
-  text-align: left;
-  cursor: pointer;
-  color: var(--text);
-  transition: border-color 140ms ease, background-color 140ms ease, transform 100ms ease;
-}
-
-.rebot-stat:hover {
-  border-color: var(--border);
-  background: var(--card);
-}
-
-.rebot-stat:active {
-  transform: scale(0.98);
-}
-
-.rebot-stat strong {
-  font-family: var(--font-display);
-  font-size: 22px;
-  line-height: 1.05;
-  font-variant-numeric: tabular-nums;
-}
-
-.rebot-stat span {
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.rebot-stat.is-alert {
-  border-color: rgba(251, 191, 36, 0.44);
-  background: rgba(251, 191, 36, 0.1);
-}
-
-.rebot-stat.is-alert strong {
-  color: #fbbf24;
-}
-
-.rebot-stat.is-live {
-  border-color: var(--mint-border);
-  background: var(--mint-soft);
-}
-
-.rebot-stat.is-live strong {
-  color: var(--mint);
-}
-
-/* Model Connect Banner (only shown if 0 providers connected) */
+/* Model Connect Banner */
 .rebot-connect-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
   flex-wrap: wrap;
-  padding: 15px 18px;
-  border-radius: 16px;
-  border: 1px solid rgba(59, 130, 246, 0.36);
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.12), color-mix(in srgb, var(--panel) 92%, transparent));
+  padding: 12px 15px;
+  border-radius: 13px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--panel) 86%, transparent);
 }
 
 .rebot-connect-banner strong {
   display: block;
-  font-size: 14.5px;
+  font-size: 13.5px;
   margin-bottom: 2px;
 }
 
 .rebot-connect-banner span {
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--muted);
 }
 
-/* 2-Column Bento Workspace Grid */
+/* Cloud Bento Grid (remote Cloud Box mode) */
 .rebot-bento {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: 14px;
 }
 
 .rebot-panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 18px;
-  border-radius: 18px;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 14px;
   border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--panel) 90%, transparent);
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
   min-width: 0;
 }
 
@@ -444,23 +691,23 @@ body.rebot-home-open .rail-nav .rail-item:not(#nav-home).active .rail-icon.rail-
 .rebot-panel-head h2 {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 15.5px;
-  font-weight: 700;
-  letter-spacing: -0.015em;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.012em;
 }
 
 .rebot-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .rebot-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 13px 14px;
-  border-radius: 14px;
+  gap: 7px;
+  padding: 12px 13px;
+  border-radius: 12px;
   border: 1px solid var(--border-soft);
   background: color-mix(in srgb, var(--card) 86%, transparent);
 }
@@ -473,7 +720,7 @@ body.rebot-home-open .rail-nav .rail-item:not(#nav-home).active .rail-icon.rail-
 }
 
 .rebot-card-title {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--text);
   overflow: hidden;
@@ -482,7 +729,7 @@ body.rebot-home-open .rail-nav .rail-item:not(#nav-home).active .rail-icon.rail-
 }
 
 .rebot-card-meta {
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--muted);
   line-height: 1.45;
 }
@@ -499,13 +746,13 @@ body.rebot-home-open .rail-nav .rail-item:not(#nav-home).active .rail-icon.rail-
 }
 
 .rebot-empty {
-  padding: 12px 2px 4px;
-  font-size: 13px;
+  padding: 8px 2px 2px;
+  font-size: 12.5px;
   color: var(--muted);
   line-height: 1.5;
 }
 
-/* Modal Sheet for + New Portal / + New Box / Enroll Mac */
+/* Modal Sheet */
 .rebot-sheet {
   position: fixed;
   inset: 0;
@@ -580,7 +827,7 @@ body.rebot-home-open .rail-nav .rail-item:not(#nav-home).active .rail-icon.rail-
   word-break: break-all;
 }
 
-/* ---- Friendly Action Cards Replacing Raw CLI Errors in Chat ---- */
+/* Friendly Action Cards Replacing Raw CLI Errors in Chat */
 .rebot-friendly-card {
   display: flex;
   flex-direction: column;
@@ -645,10 +892,10 @@ body.rebot-home-open .rail-nav .rail-item:not(#nav-home).active .rail-icon.rail-
   word-break: break-word;
 }
 
-/* ---- Responsive Mobile Refinements for Rebot Home ---- */
+/* Responsive Mobile Refinements */
 @media (max-width: 780px) {
   #home-view {
-    padding: 10px 12px calc(var(--mobile-tabbar-h, 64px) + 16px) !important;
+    padding: 16px 14px calc(var(--mobile-tabbar-h, 64px) + 20px) !important;
     scrollbar-width: none;
   }
 
@@ -656,46 +903,28 @@ body.rebot-home-open .rail-nav .rail-item:not(#nav-home).active .rail-icon.rail-
     display: none;
   }
 
-  .rebot-hero {
-    padding: 16px;
-    border-radius: 18px;
-    gap: 12px;
+  .rebot-shell {
+    margin: 0 auto;
+    gap: 16px;
   }
 
-  .rebot-title-wrap h1 {
-    font-size: 21px;
+  .rebot-canvas-title {
+    font-size: 23px;
   }
 
-  /* The row may wrap so where-to-run choices stay reachable on a phone; Start stays on the right. */
-  .rebot-prompt-bar {
-    flex-wrap: wrap;
-  }
-
-  .rebot-prompt-right {
-    margin-left: auto;
-  }
-
-  .rebot-prompt-shortcut {
-    display: none !important;
-  }
-
-  .rebot-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-  }
-
+  .rebot-starters,
   .rebot-bento {
     grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
+    gap: 8px;
   }
 
   .rebot-panel.is-full {
     grid-column: span 1;
   }
 
-  .rebot-panel {
-    padding: 15px;
-    border-radius: 16px;
+  .rebot-activity-cta {
+    opacity: 1;
+    transform: none;
   }
 
   .rebot-sheet {

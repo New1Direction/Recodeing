@@ -5,27 +5,31 @@
 | `terminal-ui.png` | Screenshot of the terminal UI (`recode`) in the Studio Black theme, recorded with VHS from the real binary (main after `v1.5.0`). The model is scripted (`--mock`) on a small Rust project; the file read, the patch and `cargo test` inside the booth ran for real. |
 | `orb-swarm-hero.png` | AI-generated conceptual artwork of a team around a shared workspace. |
 | `orb-workspace.png` | AI-generated conceptual artwork for the plain-English explainer. |
-| `live-dashboard.png` | Screenshot of the workspace dashboard with `Space Grotesk` typography, crystal orb controls, and a completed agent turn. |
-| `swarms-graph.png` | Screenshot of the `v1.4` Interactive Swarms Flow & Mentions Graph over the offline demo swarm (`recode dashboard --demo`), showing cluster rings and the timeline scrubber. |
-| `sota-composer.png` | Screenshot of the `v1.4` composer Orchestrator popover over the offline demo (`recode dashboard --demo`), showing Agent modes and 1-click `Opus 5.5 + Gemini 4 Neon` presets. |
+| `hero-studio-v19.png` | Framed 2x Retina (`2000×1280`) hero screenshot of `v1.9` running a multi-file coding turn beside **Live Split App Preview** + `RecodeDB`. |
+| `cloud-orbs-and-phone.png` | Framed 2x Retina (`2000×1140`) side-by-side showcase of **Cloud Orb Fleet** and **2-Second QR Phone Pairing** (local ISO 18004 SVG QR). |
+| `live-dashboard.png` | Framed 2x Retina screenshot of the `v1.9` workspace dashboard with `Space Grotesk` typography, Studio top bar, and a completed multi-file turn. |
+| `studio-showcase.jpg` | Four `v1.9` Studio screenshots: Home with the `✦ Studio` menu open, standalone Browser Studio running Live Split App Preview + `RecodeDB`, Cloud Orb Fleet, and 2-Second QR Phone Pairing. |
+| `swarms-graph.png` | Screenshot of the `v1.9` Interactive Swarms Flow & Mentions Graph over the offline demo swarm (`recode dashboard --demo`), showing member lanes and the timeline scrubber. |
+| `sota-composer.png` | Screenshot of the `v1.9` composer Orchestrator popover over the offline demo (`recode dashboard --demo`), showing Agent modes and 1-click `Opus 5.5 + Gemini 4 Neon` presets. |
 | `files-ide.png` | Screenshot of the multi-tab Files & Editor IDE with folder tree, syntax highlighting, `⌘F` Find & Replace, and `⌘L` Ask Chat. |
 | `history-threads.png` | Screenshot of the frameless History & Parallel Worktree Threads view. |
 | `rules-tools.png` | Screenshot of the frameless Rules & Tools view (`AGENTS.md`, skills, `.recode/toolbox`, routing, and hooks). |
-| `browser-os.png` | Screenshot of the zero-install Browser OS (`?mode=web`) running with in-browser OPFS edits. |
+| `browser-os.png` | Screenshot of standalone Browser Studio (`?mode=web`) running Live Split App Preview and built-in `RecodeDB` in-browser with zero server. |
 | `looks.jpg` | Four screenshots of the offline demo (`recode dashboard --demo`), one per look: Event Horizon, Koi Pond, Northern Lights and Night Surf. |
 | `appearance.jpg` | Screenshot of the Appearance menu over the offline demo, with the Night Surf look in use. |
 | `pressings.jpg` | Screenshot of the Pressings gallery in a scripted dashboard (`--mock`) with the built-in Midnight Rain look, showing three sample pages as cards with their previews. |
-| `everyday-journey.svg` | Diagram of the everyday `v1.4` flow from connecting a plan or key to SOTA pairing, chat or `/swarm`, gate/Second Ear checks, and merge or rewind. |
-| `interactive-swarms.svg` | Diagram of `v1.4` Interactive Multi-Agent Swarms (`/swarm`): cross-provider Coordinator, `@mention` board, reactive wakeups, isolated git worktrees, and Inspector **Verify & Merge**. |
+| `studio-and-cloud.svg` | Diagram of `v1.9` App Studio (`/recode-app-sdk.js`), OS-sandboxed Work Receipts + inline E2E video, Cloud Orb Fleet dirty-tree teleport, Multiplayer Rooms, and 2-Second QR Phone Pairing. |
+| `everyday-journey.svg` | Diagram of the everyday `v1.9` flow from connecting a plan or key to App Studio or `/swarm`, OS sandbox + spend fuse execution, Work Receipts, and Cloud Orb / QR Phone delivery. |
+| `interactive-swarms.svg` | Diagram of `v1.9` Interactive Multi-Agent Swarms (`/swarm`): cross-provider Coordinator, `@mention` board, reactive wakeups, isolated git worktrees, and Inspector **Verify & Merge**. |
 | `orb-workflow.svg` | Editable diagram of the CLI `--swarm` proposal flow (parallel scouts, builder, optional check, reviewer, and handoff). |
 | `recodeing-hero.png` | Original AI-generated editorial artwork made for the documentation. It is conceptual, not an architecture diagram. |
 | `swarm-flow.svg` | Editable diagram of the CLI `--swarm` pipeline stages (investigation, build, optional check, review, and handoff). |
 | `copy-boundaries.svg` | Editable diagram of the original project, frozen base, builder work copy, and optional check copy. |
 | `durable-swarm.svg` | Editable diagram of durable workspace goals (`recode imorb`), budget confirmation, parallel scouts, builder, and reviewer. |
 | `mcp-flow.svg` | Editable diagram of external stdio/HTTP MCP servers and `127.0.0.1` loopback subscription bridges passing through Recodeing's permission gate. |
-| `sota-orchestration.svg` | Diagram of Recodeing v1.4 1-click Opus 5.5 + Gemini 4 Neon orchestration, sandbox gate, and automatic `Second Ear` diff review. |
+| `sota-orchestration.svg` | Diagram of Recodeing `v1.9` 1-click Opus 5.5 + Gemini 4 Neon orchestration, sandbox gate, and automatic `Second Ear` diff review. |
 | `auth-and-providers.svg` | Diagram of all supported subscription plans (`claude-agent`, `gemini-agent`, `chatgpt`), API keys, and local servers converging into one runtime. |
-| `release-and-benchmarks.svg` | Visual chart of 62-task V2 suite efficiency (`1,521` Sonnet trials), APFS CoW staging speed, and `v1.0 → v1.4` binary/JS footprint. |
+| `release-and-benchmarks.svg` | Visual chart of 62-task V2 suite efficiency (`1,521` Sonnet trials), APFS CoW staging speed, reproducible `recode bench` `-67.5%` spend / `83.0%` prompt-cache hit rate, and `37 MB` binary footprint. |
 
 ## SVG Design System (Linear × OpenCode)
 

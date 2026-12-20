@@ -1,16 +1,11 @@
 //! Interactive event loop tying crossterm terminal I/O to `Agent`.
 
 use crate::TuiConfig;
-use crate::bridge::{BridgeEnvelope, BridgeRequest, BridgeResponse, BridgeServer};
-use crate::headless::{
-    SnapshotChecklist, SnapshotChecklistItem, apply_tui_action, build_snapshot, cell_in_snapshot,
-    find_in_snapshot,
-};
+use crate::bridge::{BridgeEnvelope, BridgeServer};
 use crate::render::draw;
-use crate::sanitize::redact_and_sanitize;
 use crate::state::{AppState, SandboxCommand, StatusInfo, UiAction, display_path};
 use crossterm::cursor::{Hide, Show};
-use crossterm::event::{Event, EventStream};
+use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste, Event, EventStream};
 use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
@@ -29,7 +24,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
+mod helpers;
 mod sandbox;
+use helpers::{
+    apply_model_switch, apply_redo_action, apply_undo_action, apply_until_spec, apply_web_teleport,
+    collect_workspace_files, handle_bridge_envelope, open_resume_picker, resume_saved_take,
+    run_inline_shell, show_rewind_commits,
+};
 use sandbox::handle_sandbox_action;
 
 pub use crate::error::TuiError;
@@ -81,7 +82,7 @@ impl TerminalGuard {
     pub(crate) fn enter() -> io::Result<Self> {
         enable_raw_mode()?;
         let mut stdout = io::stdout();
-        if let Err(err) = execute!(stdout, EnterAlternateScreen, Hide) {
+        if let Err(err) = execute!(stdout, EnterAlternateScreen, EnableBracketedPaste, Hide) {
             let _ = disable_raw_mode();
             return Err(err);
         }
@@ -90,7 +91,7 @@ impl TerminalGuard {
             Ok(terminal) => Ok(Self { terminal }),
             Err(err) => {
                 let mut out = io::stdout();
-                let _ = execute!(out, Show, LeaveAlternateScreen);
+                let _ = execute!(out, Show, DisableBracketedPaste, LeaveAlternateScreen);
                 let _ = disable_raw_mode();
                 Err(err)
             }
@@ -100,7 +101,12 @@ impl TerminalGuard {
 
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
-        let _ = execute!(self.terminal.backend_mut(), Show, LeaveAlternateScreen);
+        let _ = execute!(
+            self.terminal.backend_mut(),
+            Show,
+            DisableBracketedPaste,
+            LeaveAlternateScreen
+        );
         let _ = disable_raw_mode();
     }
 }
@@ -154,132 +160,6 @@ fn resolve_checklist_path(workspace_root: &std::path::Path, path: &std::path::Pa
         path.to_path_buf()
     } else {
         workspace_root.join(path)
-    }
-}
-
-fn handle_bridge_envelope(
-    env: BridgeEnvelope,
-    state: &mut AppState,
-    guard: &TerminalGuard,
-) -> UiAction {
-    let (w, h) = current_size(guard);
-    match env.request {
-        BridgeRequest::Snapshot => {
-            let snap = build_snapshot(state, w, h);
-            let _ = env.reply.send(BridgeResponse::ok(&snap));
-            UiAction::None
-        }
-        BridgeRequest::Find { text } => {
-            let hits = find_in_snapshot(state, w, h, &text);
-            let _ = env.reply.send(BridgeResponse::ok(&hits));
-            UiAction::None
-        }
-        BridgeRequest::Cell { x, y } => {
-            let cell = cell_in_snapshot(state, w, h, x, y);
-            let _ = env.reply.send(BridgeResponse::ok(&cell));
-            UiAction::None
-        }
-        BridgeRequest::ChecklistRead => {
-            let Some(cl) = &state.checklist else {
-                let _ = env.reply.send(BridgeResponse::err(
-                    "no checklist is loaded in this TUI session",
-                ));
-                return UiAction::None;
-            };
-            let snap_cl = SnapshotChecklist {
-                title: cl.title.clone(),
-                path: cl.source_path.as_ref().map(|p| p.display().to_string()),
-                summary: cl.summary(),
-                items: cl
-                    .items
-                    .iter()
-                    .enumerate()
-                    .map(|(i, item)| SnapshotChecklistItem {
-                        id: item.id.clone(),
-                        section: item.section.clone(),
-                        title: item.title.clone(),
-                        status: item.status,
-                        evidence: item.evidence.clone(),
-                        selected: i == state.checklist_selected,
-                    })
-                    .collect(),
-            };
-            let _ = env.reply.send(BridgeResponse::ok(&snap_cl));
-            UiAction::None
-        }
-        BridgeRequest::ChecklistUpdate {
-            id,
-            status,
-            evidence,
-        } => {
-            let clean_ev = evidence
-                .as_deref()
-                .map(redact_and_sanitize)
-                .filter(|s| !s.is_empty());
-            let Some(cl) = &mut state.checklist else {
-                let _ = env.reply.send(BridgeResponse::err(
-                    "no checklist is loaded in this TUI session",
-                ));
-                return UiAction::None;
-            };
-            match cl.set_status(&id, status, clean_ev) {
-                Ok(item) => {
-                    if let Some(pos) = cl.items.iter().position(|it| it.id == item.id) {
-                        state.checklist_selected = pos;
-                    }
-                    state.show_checklist = true;
-                    if let Err(err) = cl.save() {
-                        let _ = env.reply.send(BridgeResponse::err(format!(
-                            "failed to save checklist: {err}"
-                        )));
-                        return UiAction::None;
-                    }
-                    let payload = serde_json::json!({
-                        "item": item,
-                        "summary": cl.summary(),
-                    });
-                    let _ = env.reply.send(BridgeResponse::ok(&payload));
-                }
-                Err(err) => {
-                    let _ = env.reply.send(BridgeResponse::err(err));
-                }
-            }
-            UiAction::None
-        }
-        BridgeRequest::Act { steps } => {
-            let mut actions = Vec::new();
-            let mut last_ui_action = UiAction::None;
-            for step in steps {
-                match apply_tui_action(state, w, h, step) {
-                    Ok((mut notes, ui_act)) => {
-                        actions.append(&mut notes);
-                        if matches!(ui_act, UiAction::SaveChecklist)
-                            && let Some(cl) = &state.checklist
-                            && cl.source_path.is_some()
-                            && let Err(err) = cl.save()
-                        {
-                            let _ = env.reply.send(BridgeResponse::err(format!(
-                                "failed to save checklist: {err}"
-                            )));
-                            return UiAction::None;
-                        }
-                        if !matches!(ui_act, UiAction::None | UiAction::SaveChecklist) {
-                            last_ui_action = ui_act;
-                        }
-                    }
-                    Err(err) => {
-                        let _ = env.reply.send(BridgeResponse::err(err));
-                        return UiAction::None;
-                    }
-                }
-            }
-            let result = crate::headless::TuiActResult {
-                actions,
-                snapshot: build_snapshot(state, w, h),
-            };
-            let _ = env.reply.send(BridgeResponse::ok(&result));
-            last_ui_action
-        }
     }
 }
 
@@ -345,6 +225,8 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
         config.available_themes.clone(),
     );
 
+    state.set_available_models(config.available_models.clone());
+    state.current_effort = agent.current_effort();
     state.set_workspace_files(collect_workspace_files(&workspace_root, 200));
     refresh_riffs(agent, &mut state).await;
 
@@ -407,13 +289,17 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
         } else {
             tokio::select! {
                 Some(env) = recv_bridge(&mut bridge_rx) => {
-                    let act = handle_bridge_envelope(env, &mut state, &guard);
+                    let act = handle_bridge_envelope(env, &mut state, current_size(&guard));
                     guard.terminal.draw(|frame| draw(frame, &state))?;
                     act
                 }
                 maybe_ev = term_events.next() => {
                     match maybe_ev {
                         Some(Ok(Event::Key(key))) => state.handle_key(key),
+                        Some(Ok(Event::Paste(text))) => {
+                            state.handle_paste(&text);
+                            UiAction::None
+                        }
                         Some(Ok(Event::Resize(_, _))) => {
                             guard.terminal.autoresize()?;
                             UiAction::None
@@ -428,6 +314,40 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
         match action {
             UiAction::Quit => break,
             UiAction::None | UiAction::CancelTurn | UiAction::AnswerModal(_) => {
+                guard.terminal.draw(|frame| draw(frame, &state))?;
+            }
+            UiAction::SwitchModel(target) => {
+                apply_model_switch(agent, &mut state, &config.model_switcher, &target);
+                guard.terminal.draw(|frame| draw(frame, &state))?;
+            }
+            UiAction::OpenResumePicker => {
+                open_resume_picker(agent, &mut state).await;
+                guard.terminal.draw(|frame| draw(frame, &state))?;
+            }
+            UiAction::ResumeTake(take_id) => {
+                resume_saved_take(agent, &mut state, &take_id).await;
+                refresh_riffs(agent, &mut state).await;
+                guard.terminal.draw(|frame| draw(frame, &state))?;
+            }
+            UiAction::SetEffort(effort) => {
+                agent.set_effort(effort);
+                state.apply_effort(effort);
+                guard.terminal.draw(|frame| draw(frame, &state))?;
+            }
+            UiAction::SetUntil(spec) => {
+                apply_until_spec(agent, &mut state, spec);
+                guard.terminal.draw(|frame| draw(frame, &state))?;
+            }
+            UiAction::TeleportWeb => {
+                apply_web_teleport(&mut state, &config.web_teleporter);
+                guard.terminal.draw(|frame| draw(frame, &state))?;
+            }
+            UiAction::UndoTurn(arg) => {
+                apply_undo_action(&workspace_root, &mut state, arg.as_deref());
+                guard.terminal.draw(|frame| draw(frame, &state))?;
+            }
+            UiAction::RedoTurn => {
+                apply_redo_action(&workspace_root, &mut state);
                 guard.terminal.draw(|frame| draw(frame, &state))?;
             }
             UiAction::LoadChecklist(path) => {
@@ -460,6 +380,13 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
                     && let Err(err) = cl.save()
                 {
                     state.push_notice(&format!("Failed saving checklist: {err}"), true);
+                }
+                guard.terminal.draw(|frame| draw(frame, &state))?;
+            }
+            UiAction::CopyClipboard { text, summary } => {
+                match crate::file_copy::write_system_clipboard(&text) {
+                    Ok(()) => state.push_notice(&summary, false),
+                    Err(err) => state.push_notice(&err, true),
                 }
                 guard.terminal.draw(|frame| draw(frame, &state))?;
             }
@@ -511,6 +438,10 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
                                             }
                                             _ => {}
                                         }
+                                        guard.terminal.draw(|frame| draw(frame, &state))?;
+                                    }
+                                    Some(Ok(Event::Paste(text))) => {
+                                        state.handle_paste(&text);
                                         guard.terminal.draw(|frame| draw(frame, &state))?;
                                     }
                                     Some(Ok(Event::Resize(_, _))) => {
@@ -688,7 +619,7 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
                                 }
                             }
                             Some(env) = recv_bridge(&mut bridge_rx) => {
-                                let act = handle_bridge_envelope(env, &mut state, &guard);
+                                let act = handle_bridge_envelope(env, &mut state, current_size(&guard));
                                 match act {
                                     UiAction::CancelTurn => {
                                         cancel.cancel();
@@ -743,6 +674,10 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
                                         {
                                             queue.extend(typed);
                                         }
+                                        guard.terminal.draw(|frame| draw(frame, &state))?;
+                                    }
+                                    Some(Ok(Event::Paste(text))) => {
+                                        state.handle_paste(&text);
                                         guard.terminal.draw(|frame| draw(frame, &state))?;
                                     }
                                     Some(Ok(Event::Resize(_, _))) => {
@@ -807,89 +742,5 @@ async fn refresh_riffs(agent: &Agent, state: &mut AppState) {
                 .collect(),
         ),
         Err(err) => state.push_notice(&format!("Cannot list riffs: {err}"), true),
-    }
-}
-
-fn collect_workspace_files(root: &std::path::Path, limit: usize) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        let mut children: Vec<_> = entries.flatten().collect();
-        children.sort_by_key(|e| e.file_name());
-        for entry in children {
-            let name = entry.file_name();
-            let name_str = name.to_string_lossy();
-            if matches!(
-                name_str.as_ref(),
-                ".git" | "target" | "node_modules" | ".next" | "dist"
-            ) {
-                continue;
-            }
-            let path = entry.path();
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.is_file()
-                && let Ok(rel) = path.strip_prefix(root)
-            {
-                out.push(rel.to_string_lossy().replace('\\', "/"));
-                if out.len() >= limit {
-                    out.sort();
-                    return out;
-                }
-            }
-        }
-    }
-    out.sort();
-    out
-}
-
-async fn run_inline_shell(root: &std::path::Path, cmd: &str) -> (String, bool) {
-    let fut = tokio::process::Command::new("sh")
-        .arg("-c")
-        .arg(cmd)
-        .current_dir(root)
-        .output();
-    match tokio::time::timeout(std::time::Duration::from_secs(15), fut).await {
-        Ok(Ok(output)) => {
-            let mut combined = String::from_utf8_lossy(&output.stdout).into_owned();
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            if !stderr.trim().is_empty() {
-                if !combined.is_empty() && !combined.ends_with('\n') {
-                    combined.push('\n');
-                }
-                combined.push_str(&stderr);
-            }
-            if combined.len() > 6000 {
-                combined.truncate(6000);
-                combined.push_str("\n...[truncated]");
-            }
-            (combined, output.status.success())
-        }
-        Ok(Err(err)) => (format!("failed to run `{cmd}`: {err}"), false),
-        Err(_) => (format!("command timed out after 15s: `{cmd}`"), false),
-    }
-}
-
-async fn show_rewind_commits(root: &std::path::Path) -> String {
-    match tokio::process::Command::new("git")
-        .args(["log", "-n", "5", "--oneline"])
-        .current_dir(root)
-        .output()
-        .await
-    {
-        Ok(out) if out.status.success() => {
-            let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-            if text.is_empty() {
-                "No git commits found yet to rewind to.".to_owned()
-            } else {
-                format!(
-                    "Recent commits (create a safe rewind branch with `!git checkout -b rewind-<sha> <sha>`):\n{text}"
-                )
-            }
-        }
-        _ => "Git history unavailable in this directory.".to_owned(),
     }
 }

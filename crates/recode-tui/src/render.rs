@@ -84,7 +84,8 @@ pub(crate) fn compute_layout(area: Rect, state: &AppState) -> LayoutGeometry {
         (None, body)
     };
 
-    let show_slash_hint = area.height >= 8 && !state.matching_slash_commands().is_empty();
+    let show_slash_hint = area.height >= 8
+        && (!state.matching_slash_commands().is_empty() || !state.matching_at_files().is_empty());
     let show_activity = state.status.running && area.height >= ACTIVITY_MIN_HEIGHT;
     let show_hints = area.height >= HINTS_MIN_HEIGHT && area.width >= HINTS_MIN_WIDTH;
     let mut constraints = vec![Constraint::Min(1)];
@@ -214,7 +215,12 @@ pub fn draw(frame: &mut Frame<'_>, state: &AppState) {
     draw_transcript(frame, geom.transcript, state, &p);
     if let Some(hint_area) = geom.slash_hint {
         let slash_matches = state.matching_slash_commands();
-        draw_slash_hint_bar(frame, hint_area, &slash_matches, state);
+        if !slash_matches.is_empty() {
+            draw_slash_hint_bar(frame, hint_area, &slash_matches, state);
+        } else {
+            let at_matches = state.matching_at_files();
+            draw_at_file_hint_bar(frame, hint_area, &at_matches, state);
+        }
     }
     if let Some(activity) = geom.activity {
         draw_activity(frame, activity, state, &p);
@@ -476,11 +482,34 @@ fn modal_lines(
             wrap_lines(rows, text_width)
         })
         .unwrap_or_default();
+    let keys = wrap_lines(
+        vec![Line::from(Span::styled(
+            MODAL_KEYS,
+            Style::default().fg(p.muted),
+        ))],
+        text_width,
+    );
+
+    let total_opts = question.options.len();
+    let max_opt_rows = max_rows.saturating_sub(title.len() + keys.len() + 2).max(1);
+    let (win_start, win_end) = if total_opts > max_opt_rows {
+        let half = max_opt_rows / 2;
+        let start = modal
+            .selected
+            .saturating_sub(half)
+            .min(total_opts.saturating_sub(max_opt_rows));
+        (start, (start + max_opt_rows).min(total_opts))
+    } else {
+        (0, total_opts)
+    };
+
     let options = wrap_lines(
         question
             .options
             .iter()
             .enumerate()
+            .skip(win_start)
+            .take(win_end.saturating_sub(win_start))
             .map(|(idx, option)| {
                 let selected = idx == modal.selected;
                 let marker = if selected { "> " } else { "  " };
@@ -498,13 +527,6 @@ fn modal_lines(
                 ))
             })
             .collect(),
-        text_width,
-    );
-    let keys = wrap_lines(
-        vec![Line::from(Span::styled(
-            MODAL_KEYS,
-            Style::default().fg(p.muted),
-        ))],
         text_width,
     );
 
@@ -567,13 +589,14 @@ fn draw_modal(frame: &mut Frame<'_>, area: Rect, modal: &ModalPrompt, state: &Ap
     };
 
     frame.render_widget(Clear, popup);
+    let modal_title = state.local_picker_title().unwrap_or(" Action required ");
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(p.dim))
         .padding(Padding::horizontal(1))
         .title(Span::styled(
-            " Action required ",
+            modal_title,
             Style::default()
                 .fg(p.secondary)
                 .add_modifier(Modifier::BOLD),
@@ -607,6 +630,39 @@ fn draw_slash_hint_bar(
         spans.push(Span::styled(
             cmd.clone(),
             if idx == 0 {
+                Style::default().fg(accent).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(muted)
+            },
+        ));
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+fn draw_at_file_hint_bar(frame: &mut Frame<'_>, area: Rect, matches: &[String], state: &AppState) {
+    if area.width == 0 || area.height == 0 || matches.is_empty() {
+        return;
+    }
+    let c = &state.theme.colors;
+    let accent = theme_color(&c.accent, Color::Cyan);
+    let muted = theme_color(&c.muted, Color::DarkGray);
+    let selected = state.at_selected_index(matches.len());
+    let win_size = 4usize.min(matches.len());
+    let start = selected
+        .saturating_sub(win_size / 2)
+        .min(matches.len().saturating_sub(win_size));
+    let mut spans = vec![Span::styled(
+        " @file (↑↓ Tab): ",
+        Style::default().fg(muted),
+    )];
+    for (offset, path) in matches.iter().skip(start).take(win_size).enumerate() {
+        if offset > 0 {
+            spans.push(Span::styled(" · ", Style::default().fg(muted)));
+        }
+        let is_sel = start + offset == selected;
+        spans.push(Span::styled(
+            format!("@{path}"),
+            if is_sel {
                 Style::default().fg(accent).add_modifier(Modifier::BOLD)
             } else {
                 Style::default().fg(muted)

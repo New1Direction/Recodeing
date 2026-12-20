@@ -87,3 +87,115 @@ test("rebot-home.js parses cleanly, uses zero innerHTML and never says Puck", ()
     assert.equal(/\bPuck\b/.test(content), false, `${file} must use Rebot instead of Puck`);
   }
 });
+
+test("the sidebar keeps Bots with the views and only conversations under History", () => {
+  const html = fs.readFileSync(path.join(UI_DIR, "index.html"), "utf8");
+  const nav = html.slice(html.indexOf('<nav class="rail-nav"'), html.indexOf("</nav>", html.indexOf('<nav class="rail-nav"')));
+  const order = [
+    "nav-home", "nav-session", "nav-bots", "nav-files",
+    "rail-tools-toggle", "rail-tools-list", "nav-walkaway", "nav-sessions", "rail-threads-list", "rail-convs-list",
+  ].map((id) => nav.indexOf(`id="${id}"`));
+  assert.ok(order.every((at) => at >= 0), "every sidebar entry must exist");
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+  assert.equal(/<button/.test(nav.slice(order.at(-1))), false, "no view may follow the conversation list");
+});
+
+test("every sidebar button has its own icon", () => {
+  const html = fs.readFileSync(path.join(UI_DIR, "index.html"), "utf8");
+  const rail = html.slice(html.indexOf('<aside class="rail"'), html.indexOf("</aside>"));
+  const icons = [...rail.matchAll(/<svg[^>]*rail-glyph[^>]*>(.*?)<\/svg>/g)].map((m) => m[1]);
+  assert.ok(icons.length > 10);
+  assert.equal(new Set(icons).size, icons.length);
+});
+
+test("rebot-home hides cloud-server cards and zero-stat walls on local loopback", async () => {
+  const src = fs.readFileSync(path.join(UI_DIR, "rebot-home.js"), "utf8");
+  function makeEl(tag, id = "") {
+    return {
+      id,
+      tagName: String(tag).toUpperCase(),
+      className: "",
+      textContent: "",
+      hidden: false,
+      style: {},
+      dataset: {},
+      children: [],
+      get childNodes() { return this.children; },
+      append(...nodes) { this.children.push(...nodes); },
+      replaceChildren(...nodes) { this.children = [...nodes]; },
+      setAttribute() {},
+      removeAttribute() {},
+      getAttribute: () => "false",
+      addEventListener(type, fn) { this[`on_${type}`] = fn; },
+      click() { this.on_click?.(); },
+      classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+      querySelector: () => null,
+    };
+  }
+  function flattenText(node) {
+    if (!node) return "";
+    return [node.textContent || "", ...(node.children || []).map(flattenText)].join(" ");
+  }
+
+  async function runHome(protocol, hostname) {
+    const homeView = makeEl("section", "home-view");
+    const navHome = makeEl("button", "nav-home");
+    const views = makeEl("div", "workspace-views");
+    const byId = { "home-view": homeView, "nav-home": navHome, "workspace-views": views };
+    const sandbox = {
+      location: { protocol, hostname, origin: `${protocol}//${hostname}` },
+      sessionStorage: makeStorage({ "recode-session-token": TOKEN_A }),
+      localStorage: makeStorage(),
+      navigator: { language: "en-US" },
+      window: {},
+      Event: class { constructor(type) { this.type = type; } },
+      MutationObserver: class { observe() {} },
+      setInterval: () => 1,
+      clearInterval: () => {},
+      setTimeout: () => 1,
+      fetch: async (url) => ({
+        ok: true,
+        status: 200,
+        json: async () => {
+          if (url.includes("/api/takes")) return { takes: [{ id: "tk_1", title: "Fix media player", message_count: 4, verified_pass: true }] };
+          if (url.includes("/api/workspaces")) return { current_name: "Recodeing", current: "/tmp/Recodeing", recent: [{ name: "Recodeing", path: "/tmp/Recodeing", current: true }] };
+          if (url.includes("/api/bots/cloud/home")) return { summary: "All quiet", counts: { needs_you: 0, working: 0, portals: 0, boxes_running: 0 } };
+          return { providers: [{ connected: true }], ports: [], runs: [] };
+        },
+      }),
+      document: {
+        readyState: "complete",
+        hidden: false,
+        body: makeEl("body"),
+        createElement: (tag) => makeEl(tag),
+        createElementNS: (_ns, tag) => makeEl(tag),
+        getElementById: (id) => byId[id] || null,
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener: () => {},
+      },
+    };
+    sandbox.globalThis = sandbox;
+    vm.runInNewContext(src, sandbox, { filename: "rebot-home.js" });
+    await sandbox.RecodeRebotHome.refresh();
+    sandbox.RecodeRebotHome.open();
+    await new Promise((r) => setImmediate(r));
+    return flattenText(homeView);
+  }
+
+  const localText = await runHome("http:", "127.0.0.1");
+  assert.match(localText, /What should we build\?/);
+  assert.match(localText, /Background branch/);
+  assert.match(localText, /Projects/);
+  assert.match(localText, /Recent sessions/);
+  assert.match(localText, /Fix media player/);
+  assert.doesNotMatch(localText, /Preview links/);
+  assert.doesNotMatch(localText, /Always-on apps/);
+  assert.doesNotMatch(localText, /Macs for builds/);
+  assert.doesNotMatch(localText, /All quiet/);
+
+  const cloudText = await runHome("https:", "box.tail.ts.net");
+  assert.match(cloudText, /Preview links/);
+  assert.match(cloudText, /Always-on apps/);
+  assert.match(cloudText, /Macs for builds/);
+});

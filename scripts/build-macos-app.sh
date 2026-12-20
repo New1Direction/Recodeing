@@ -41,9 +41,11 @@ case "$BIN_ARCH" in
 esac
 if command -v swiftc >/dev/null 2>&1 &&
   swiftc -O ${SWIFT_TARGET:+-target "$SWIFT_TARGET"} -o "$BUNDLE_DIR/Contents/MacOS/Recodeing" \
-    "$ROOT_DIR/packaging/macos/RecodeingApp.swift" "$ROOT_DIR/packaging/macos/RecodeingWalkAway.swift" \
+    "$ROOT_DIR/packaging/macos/RecodeingApp.swift" "$ROOT_DIR/packaging/macos/RecodeingFirstOpen.swift" \
+    "$ROOT_DIR/packaging/macos/RecodeingWalkAway.swift" \
     "$ROOT_DIR/packaging/macos/RecodeingCloud.swift" "$ROOT_DIR/packaging/macos/RecodeingPage.swift" \
-    -framework Cocoa -framework WebKit; then
+    "$ROOT_DIR/packaging/macos/RecodeingCloudWindow.swift" "$ROOT_DIR/packaging/macos/RecodeingMenuBar.swift" \
+    -framework Cocoa -framework WebKit -framework UserNotifications; then
   NATIVE_WINDOW=1
 else
   echo "Swift compiler not available; building the browser launcher instead." >&2
@@ -189,8 +191,9 @@ if [[ -n "$project" && -d "$project" && -n "$model" ]]; then
   esac
   cd "$project"
 else
-  args=(desktop --exit-after-session --demo)
-  cd "$HOME"
+  mkdir -p "$HOME/RecodeingApps/welcome"
+  args=(desktop --exit-after-session --project "$HOME/RecodeingApps/welcome")
+  cd "$HOME/RecodeingApps/welcome"
 fi
 printf '%s starting: recode %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "${args[*]}" >> "$LOG"
 nohup "$SELF_DIR/recode" "${args[@]}" < /dev/null >> "$LOG" 2>&1 &

@@ -1,8 +1,8 @@
-# Getting started
+# Offline Demo & Build from Source
 
-This guide takes you from installing Recodeing to a local demo, then to an optional real
-conversation. The demos are a useful first step: they use fixed responses and do not contact an
-AI model.
+> **Want the fastest path with a real model?** Start with the [2-Minute Quickstart](TRY_IT.md) — `recode` automatically connects an existing Claude, ChatGPT, or Gemini sign-in (or run `recode setup`). Use this page when you want to test Recodeing completely offline with scripted mock replies or compile from source.
+
+This guide takes you from installing Recodeing to an offline scripted demo, then to connecting a model. The offline demos use fixed responses and never contact an AI provider.
 
 ## 1. Install
 
@@ -76,8 +76,9 @@ longer need them.
 
 ## 3. Use a model
 
-Choose a supported provider and, when it needs a key, set it in your environment using your usual
-secure method. From the project you want to work on:
+Run `recode setup` (or simply `recode`) inside any project folder to auto-detect a signed-in **Claude plan**, **ChatGPT plan**, or **Gemini plan**, or to paste an API key securely.
+
+You can also pass a provider and key directly from your environment. From the project you want to work on:
 
 ```sh
 cd /path/to/your/project

@@ -1,0 +1,124 @@
+# App Studio, Cloud Orbs, Multiplayer & Phone Remote
+
+Recodeing pairs its local CLI and OS sandbox with a calm visual **Studio** inside both the native macOS app (`Recodeing.app`) and the browser dashboard (`recode desktop`). Everything secondary lives inside the top-bar **✦ Studio** menu (or **`⌘K`**), so your workspace stays uncluttered until you open a tool.
+
+![Recodeing v1.9 App Studio, Cloud Orb Fleet, Multiplayer Rooms, and 2-Second QR Phone Pairing architecture.](assets/studio-and-cloud.svg)
+
+![Recodeing v1.9 App Studio running a multi-file coding turn alongside Live Split App Preview and RecodeDB.](assets/hero-studio-v19.png)
+
+![Cloud Orb Fleet dirty-tree teleportation beside 2-Second QR Phone Pairing.](assets/cloud-orbs-and-phone.png)
+
+---
+
+## 1. Zero-Repo App Studio & Built-In Full-Stack Database
+
+You do not need an existing Git repository, Postgres server, or API keys to build a working full-stack application:
+
+1. Click **✨ New App** in the top bar (or press **`⌘K`** → *New App*).
+2. Describe what you want to build. Recodeing scaffolds a clean project in `~/RecodeingApps/<slug>`, initializes Git automatically, and opens **Live Split App Preview** beside the chat.
+3. **🎯 Tap to Edit:** Click **Tap to Edit** above the preview and click any button, card, or heading to attach its exact DOM selector and text to your next prompt.
+4. **Closed-Loop Runtime Auto-Fix:** Uncaught JavaScript exceptions, `console.error` calls, and failed `fetch` requests inside the preview surface an **Auto-Fix Runtime Errors** banner and feed directly into headless Chrome visual audits.
+
+### Persist data with `/recode-app-sdk.js`
+
+Every app served in `/app-preview/` or `/published/{slug}/` automatically loads `window.RecodeDB` — a zero-setup JSON document + key-value database with real-time Server-Sent Events (`EventSource`) sync across tabs and devices:
+
+```js
+// Store and query documents in a named collection
+const task = await RecodeDB.collection("tasks").insert({
+  title: "Ship v1.9 docs",
+  done: false,
+});
+await RecodeDB.collection("tasks").update(task.id, { done: true });
+const allTasks = await RecodeDB.collection("tasks").list();
+
+// Store simple key-value state
+await RecodeDB.kv.set("theme", "midnight");
+
+// Subscribe to live changes across browser tabs and paired phones
+RecodeDB.subscribe((event) => {
+  console.log("Database updated:", event);
+});
+```
+
+Open the **Data** tab in the preview toolbar at any time to inspect collections and keys stored in your app database.
+
+### Zero-Install Browser Studio: Real Local Folders & Live BYOK
+
+Inside standalone [**Browser Studio**](https://new1direction.github.io/Recodeing/app/), click the **`📂 Open Local Folder · 🔑 Connect AI`** pill in the bottom-right corner to:
+
+- **Mount a real folder on your laptop (`readwrite`):** Uses the browser File System Access API (`window.showDirectoryPicker({ mode: "readwrite" })`) in Chrome, Edge, or Arc so file edits and **✨ New App** creations write directly back to disk with zero CLI installed.
+- **Connect your own live model (`sessionStorage` only):** Connect **Google Gemini**, **OpenRouter**, **Anthropic**, **OpenAI**, or **Local Ollama (`http://127.0.0.1:11434`)** directly from your browser tab—keys stay in `sessionStorage` and never transit a Recodeing proxy.
+
+---
+
+## 2. Visual Intake: Screen Snap, URL Blueprint & 2x Bake-Off
+
+- **📸 Snap Screen & Draw-Over (`⌘⇧S` or macOS `◉` Menu Bar Orb):** Capture an interactive macOS screen region (`screencapture -i`) or snapshot the current preview into an HTML5 annotation canvas. Draw arrows, boxes, and callout labels before sending the image straight into chat.
+- **🌐 URL Blueprint Cloner:** Paste any public `https://` URL in Visual Intake to extract its structural palette, typography, headings, and layout landmarks as a clean design brief.
+- **⚡ 2x Parallel Bake-Off (`✦ Studio` → *2x Parallel Bake-Off*):** Spawn two isolated Git worktrees side by side to compare two models (for example Claude Opus vs. Gemini) or two UI directions with live side-by-side preview iframes, then promote the winner in one click.
+
+---
+
+## 3. Cloud Orb Fleet, Dirty-Tree Teleport & Webhooks
+
+When you want tasks to keep running after you close your laptop:
+
+- **☁️ Launch Cloud Orbs (`✦ Studio` → *Cloud Orb Fleet*, or Home → *Cloud Orb*):** Spin up isolated Linux/worktree Orbs across **Fly.io Machines**, **remote SSH Docker hosts**, or **local Docker / worktrees** (`packaging/orb/Dockerfile`).
+- **Zero-Mutation Dirty-Tree Teleportation:** Sync uncommitted tracked *and* untracked files into an Orb (and pull its branch back) via a temporary-index Git bundle (`POST /api/orbs/{id}/sync`). Your working tree, staging index, and `HEAD` are never mutated during export.
+- **GitHub, Linear & Webhook Triggers:** Configure HMAC-verified webhook secrets in the **Triggers** tab of Cloud Orb Fleet so labeled GitHub issues, Linear assignments, or CI webhooks spin up dedicated per-thread Orbs automatically.
+
+For a dedicated 24/7 self-hosted Linux server behind Tailscale HTTPS with persistent background Bots, see [Self-Hosted Cloud Server](CLOUD.md).
+
+---
+
+## 4. Live Multiplayer, Librarian & 5-Chapter File Tour
+
+- **👥 Live Multiplayer Rooms (`✦ Studio` → *Live Multiplayer Room*):** Generate a capability link (`/shared/{token}`) with read-only or comment permissions. Teammates see live SSE turn progress, presence avatars, and can leave `file:line` review notes that route straight back to your session — revocable in one click.
+- **📚 External-Repo Librarian (`/librarian owner/repo question`):** Type `/librarian tokio-rs/axum how does Router::merge work?` in chat. Recodeing shallow-clones the upstream repository (`--filter=blob:none --no-checkout`) into an isolated read-only cache and answers with exact `file:line` citations.
+- **🧭 5-Chapter Commit-Range File Tour (`✦ Studio` → *5-Chapter File Tour*):** Instead of reading diffs alphabetically, review any working tree or commit range in architectural order:
+  1. *Entrypoints & Contracts*
+  2. *Core Logic*
+  3. *UI & Wiring*
+  4. *Tests & Proofs*
+  5. *Config & Build*
+
+  Clicking any `file:line` badge jumps directly to that line in Cursor, VS Code, Zed, or Xcode in under 100 ms, while external editor saves hot-reload the live preview automatically.
+
+---
+
+## 5. Proofs, Behavioral Pins & 1-Click Ship
+
+- **🧾 Proof-Carrying Work Receipts, 1-Click Per-Turn Undo/Redo & Inline E2E Videos:** Completed turns summarize verified file edits, test/E2E exit codes, and metered spend, with a 1-click **`↩ Undo Turn` / `↪ Redo Turn`** button backed by content-addressed per-turn file + `.recode/app-db.json` checkpoints (`/api/undo*`, stored outside your project directory so `git status` stays untouched and non-Git `~/RecodeingApps/` folders undo cleanly). The agent also includes a built-in loopback-only `verify_ui` tool for headless Chromium desktop/mobile visual & console self-verification into `.recode/captures/`. Playwright, Cypress, Maestro, Vitest, Pytest, and `.recode/captures/` videos play inline in chat with HTTP `206` byte-range scrubbing, single-frame stepping, and **Grab frame to chat**.
+- **🔌 1-Click Integrations Catalog (`✦ Studio` → *1-Click Integrations (MCP)*):** Install, pause, or remove verified MCP servers (`github`, `playwright`, `postgres`, `sqlite`, `linear`, `sentry`, `stripe`, `recode-tui`) in one click while keeping API tokens inside the owner-only (`0600`) `mcp-secrets.json` lockbox—never in `settings.json`.
+- **📌 1-Click Behavioral Pins (`✦ Studio` → *Behavioral Pins*):** Pin critical DOM landmarks or shell assertions on any Work Receipt so future edits continuously verify zero regressions.
+- **🧠 Verified Project Lessons (`✦ Studio` → *Project Lessons & Bounce*):** Save verified repository facts (`.recode/lessons.json`) that survive automatic context compaction.
+- **🚀 1-Click Ship, Public URL Hosting & Shared Cloud `RecodeDB` (`🚀 Ship` button in the top bar):** Runs a preflight secret scan across changed files, publishes a capability-shared web app (`/published/{slug}/` + `.tar.gz`), deploys a live public `https://` URL via **GitHub Pages** (`gh`), **Cloudflare Pages** (`wrangler`), or **Vercel** (`vercel`), and optionally wires **Shared Multi-User Cloud `RecodeDB`** (either 1-click auto-provisioned **Cloudflare Worker KV** via `wrangler` or **BYO Supabase / REST URL**—zero app code changes and zero platform markup).
+- **⬆️ 1-Click Self-Update & Hot-Relaunch (`⬆ Update to vX.Y.Z` top-bar pill & `✦ Studio` → *Check for Updates*):** Whenever a newer GitHub Release is available, an emerald **⬆ Update to vX.Y.Z** pill appears in the Studio top bar (and in macOS **Recodeing → Check for Updates…** and the `◉` Menu Bar Orb). One click downloads and SHA-256-verifies the official CLI and `Recodeing.app` bundles (`/api/update/apply`) and automatically relaunches `Recodeing.app` or hot-restarts `recode dashboard` on the same port and session token (`/api/update/relaunch`). `recode update` also runs `brew upgrade recode` directly for Homebrew installs while keeping `Recodeing.app` in sync.
+- **🧩 VS Code, Cursor & Windsurf Studio Extension (`integrations/vscode`):** Install `recodeing-1.23.1.vsix` (`python3 scripts/package_vscode.py`) for an in-editor Activity Bar Studio panel, **Fix Active Problems** (compiler/linter diagnostics repair), **5-Chapter File Tour**, **Teleport Task to Worktree Orb**, **Generate PR Proof Receipt**, and **⬆ 1-Click Update Recodeing**.
+- **⚡ Live Dev-Server Proxy, Server Logs & Auto-Attach (`/api/dev-servers`, `/api/dev-servers/logs`, `/dev-proxy/{port}/*`):** Live App Preview automatically detects running Vite (`:5173`), Next.js (`:3000`), Astro (`:4321`), FastAPI (`:8000`), or custom localhost servers (and offers 1-click **Start Dev** with redacted live `stdout`/`stderr` **Logs** + **Fix Server Error in Chat**), proxying them same-origin with **Tap to Edit**, **Runtime Error Telemetry**, and **Phone Bridge** support.
+- **🎬 Interactive Multi-Step `verify_ui` & Executable Plan Cards:** `verify_ui` executes real multi-step browser journeys (`click`, `fill`, `press`, `wait_for`, `assert_text`, `screenshot`) over local Chrome DevTools Protocol into `.recode/captures/` (PNG + `.mp4` inline proof), while **Plan** mode replies render interactive **Executable Plan** cards with checkboxes, inline step edits, and 1-click **Approve & Build**.
+- **🔌 1-Click Model Readiness, Home Quick Connect, `Builder | Dev` Mode, Zero-CLI Cloud Publish & Billing Portal (`Home`, `Publish`, & `Models`):** Toggle between everyday **Builder** mode (Chat, Preview App, Phone QR, Publish, **Records & CSV** customer submission export, and 3 `<1s` pre-built working business apps) and **Dev** mode anytime; publish live HTTPS apps with a shared customer database in 1 click via the Cloudflare **"First 3 Builds Free" + Stripe Pro/Team Gateway** (`cloud/trial-gateway/`, including self-serve Stripe **Billing & Invoices** portal — see `docs/LAUNCH_CHECKLIST.md`) without requiring `gh`, `wrangler`, or `vercel` CLIs.
+- **✂️ Surgical Hunk Stage, Single-Line Undo & Zero-Turn `@file:line` / `@diff` / `@git` Mentions:** Stage or revert individual diff hunks, undo a single `+`/`-` line with content verification, click **Ask @line** to quote `@file:line` into Chat (expanded zero-turn alongside `@path:start-end`, `@diff`, and `@git`), and paste multi-line stack traces as clean removable chips.
+
+---
+
+## 6. 2-Second QR Phone Pairing (`📱 Pair Phone`)
+
+Test your live app on physical iPhone or Android hardware — or steer your Mac from the couch — without setting up a cloud server first:
+
+1. Open **✦ Studio** → **2-Second QR Phone Pairing**.
+2. Recodeing generates a crisp local ISO 18004 SVG QR code (no external QR service is contacted) for **Tailscale MagicDNS** (if running) or **Same Wi-Fi (LAN)**.
+3. Point your phone camera at the QR code. The **single-use 5-minute pairing ticket** is consumed immediately and exchanged for a per-device `HttpOnly` cookie (`recode_phone_session`), opening **Pocket Remote** (`/mobile`).
+4. From your phone you can tap **⚡ Open Live App on Phone** (testing real touch viewports and live `/recode-app-sdk.js` sync), run **📌 Behavioral Pins**, send prompts straight into your Mac chat, or launch a background **☁️ Cloud Orb**.
+5. Click **Revoke** beside any device — or **Stop Bridge & Revoke All** — to close the ephemeral bridge listener immediately (`0` open LAN ports by default).
+
+---
+
+## Limits
+
+- **Loopback-first Phone Bridge:** `recode dashboard` listens only on `127.0.0.1` until you explicitly open **Pair Phone**. The Phone Bridge expires automatically after 60 minutes (or when stopped) and requires Tailscale or same-LAN client isolation off (guest Wi-Fi networks that block peer-to-peer traffic should use Tailscale).
+- **Single-node local, portable static & BYO Cloud App DB:** `/recode-app-sdk.js` stores up to 32 collections (500 documents each, 32 KiB per document) and 200 KV keys in local JSON storage (`0600`) when served by Recodeing, falls back to per-browser `localStorage` + `BroadcastChannel` on static hosts by default, and supports shared multi-user persistence when configured with a Cloudflare Worker KV or Supabase PostgREST endpoint (`globalThis.__RECODE_CLOUD_DB__`). Never embed a privileged Supabase `service_role` secret in client bundles—use only a public `anon` key with Row-Level Security (RLS) policies.
+- **Browser Studio File System Access & CORS boundaries:** Direct local-disk read/write mounting requires a browser supporting `window.showDirectoryPicker` (Chromium-based browsers; Safari/Firefox use OPFS + `.zip` export), and Local Ollama browser calls require `OLLAMA_ORIGINS=*` when invoked from an HTTPS origin.
+- **Host CLI prerequisites for remote targets:** Fly.io Orbs, SSH Docker Orbs, 1-click public URL deploys, and automated GitHub PR creation use your local `flyctl`, `ssh`, `docker`, `gh`, `wrangler`, or `vercel` binaries and logged-in credentials when selected.
+- **SSRF & read-only boundaries:** URL Blueprint intake refuses loopback, RFC1918 private-network, and link-local addresses and parses HTML/CSS tokens without executing third-party scripts. External-Repo Librarian clones public HTTPS repositories read-only (up to 50 sparse-checkout files) and runs no shell commands.

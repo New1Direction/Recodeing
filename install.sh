@@ -9,15 +9,16 @@
 # Every download is checked against its SHA-256 checksum before anything is installed.
 #
 # Settings, all optional:
-#   RECODE_VERSION=v1.8.0      a release tag. Default: the latest release
+#   RECODE_VERSION=v1.23.1      a release tag. Default: the latest release
 #   RECODE_INSTALL_DIR=~/bin   where to put `recode`. Default: ~/.local/bin
+#   RECODE_APP_DIR=~/Apps      on a Mac, folder for Recodeing.app. Default: ~/Applications
 #   RECODE_NO_MODIFY_PATH=1    leave shell startup files alone
 #   RECODE_NO_APP=1            on a Mac, install only the command
 set -eu
 
 REPO="New1Direction/Recodeing"
 INSTALL_DIR="${RECODE_INSTALL_DIR:-$HOME/.local/bin}"
-APP_DIR="$HOME/Applications"
+APP_DIR="${RECODE_APP_DIR:-$HOME/Applications}"
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'recode install: %s\n' "$*" >&2; exit 1; }
@@ -45,14 +46,15 @@ target() {
 }
 
 fetch() { # url file; fails without stopping the install
+  rm -f "$2"
   if command -v curl >/dev/null 2>&1; then
     if [ -n "${RECODE_DOWNLOAD_URL:-}" ]; then
-      curl -fsSL --retry 3 -o "$2" "$1"
+      curl -fsSL --retry 3 -o "$2" "$1" && [ -f "$2" ]
     else
-      curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$2" "$1"
+      curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$2" "$1" && [ -f "$2" ]
     fi
   elif command -v wget >/dev/null 2>&1; then
-    wget -q -O "$2" "$1"
+    wget -q -O "$2" "$1" && [ -f "$2" ]
   else
     fail "needs curl or wget"
   fi
@@ -175,6 +177,13 @@ check_install_dir() {
   esac
   case "$INSTALL_DIR" in
     *:*) fail "RECODE_INSTALL_DIR can't contain ':', which separates PATH entries. Nothing was installed." ;;
+  esac
+  case "$APP_DIR" in
+    ?*/) APP_DIR=${APP_DIR%/} ;;
+  esac
+  case "$APP_DIR" in
+    /*) ;;
+    *) fail "RECODE_APP_DIR must be an absolute path, not '$APP_DIR'. Nothing was installed." ;;
   esac
 }
 

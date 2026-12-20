@@ -4,6 +4,80 @@
 // sets (ui, changesState, selectedDiffPath and the diff comment helpers). This file loads just
 // before dashboard.js, so the function exists by the time dashboard.js first runs.
 
+async function stageChangedHunk(path, hunkIndex) {
+  try {
+    if (typeof setBanner === "function") {
+      setBanner(ui["changes-feedback"], `Staging hunk #${hunkIndex + 1} in ${path}...`);
+    }
+    const res = await fetch("/api/changes/stage-hunk", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ path, hunk_index: hunkIndex }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (typeof setBanner === "function") {
+        setBanner(ui["changes-feedback"], data.message || "Could not stage hunk.", "error");
+      }
+      return;
+    }
+    renderChangesUi(data);
+    if (typeof setBanner === "function") {
+      setBanner(ui["changes-feedback"], `Staged hunk #${hunkIndex + 1} in ${path}.`, "ok");
+    }
+  } catch {
+    if (typeof setBanner === "function") {
+      setBanner(ui["changes-feedback"], "Network error while staging hunk.", "error");
+    }
+  }
+}
+
+async function revertSingleDiffLine(path, lineNumber, kind, rawLine) {
+  try {
+    const res = await fetch("/api/changes/revert-line", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({
+        path,
+        line_number: lineNumber,
+        kind,
+        content: rawLine,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (typeof setBanner === "function") {
+        setBanner(ui["changes-feedback"], data.message || "Could not revert line.", "error");
+      }
+      return;
+    }
+    renderChangesUi(data);
+    if (typeof setBanner === "function") {
+      setBanner(ui["changes-feedback"], `Reverted L${lineNumber} in ${path}.`, "ok");
+    }
+  } catch {
+    if (typeof setBanner === "function") {
+      setBanner(ui["changes-feedback"], "Network error while reverting line.", "error");
+    }
+  }
+}
+
+function askAboutDiffLineInChat(path, lineNumber, rawLine) {
+  const promptEl = document.getElementById("prompt");
+  if (!promptEl) return;
+  const snippet = String(rawLine || "").replace(/^[+-]/, "").trim().slice(0, 96);
+  const mention = snippet ? `@${path}:${lineNumber} (\`${snippet}\`) ` : `@${path}:${lineNumber} `;
+  const existing = promptEl.value;
+  promptEl.value = existing && !/\s$/.test(existing) ? `${existing} ${mention}` : `${existing}${mention}`;
+  promptEl.dispatchEvent(new Event("input", { bubbles: true }));
+  document.getElementById("changes-close")?.click();
+  promptEl.focus();
+  const end = promptEl.value.length;
+  promptEl.setSelectionRange(end, end);
+}
+
 function renderChangesUi(data) {
   if (!data) return;
   changesState = data;
@@ -158,14 +232,35 @@ function renderChangesUi(data) {
         hdrSpan.className = "diff-hunk-hdr-text";
         hdrSpan.textContent = safe(`${h.header || "@@"} (+${Number(h.added || 0)}/-${Number(h.removed || 0)})`);
 
+        const hunkActs = document.createElement("div");
+        hunkActs.className = "rc-diff-hunk-actions";
+
+        const hStageBtn = document.createElement("button");
+        hStageBtn.type = "button";
+        hStageBtn.className = "button quiet btn-xs";
+        if (typeof globalThis.rcSetIconText === "function") {
+          globalThis.rcSetIconText(hStageBtn, "check", "Stage hunk", 12);
+        } else {
+          hStageBtn.textContent = "Stage hunk";
+        }
+        hStageBtn.title = "Stage only this hunk into the Git index";
+        hStageBtn.addEventListener("click", () => {
+          pendingAction = stageChangedHunk(activeFile.path, Number(h.index ?? 0));
+        });
+
         const hRevBtn = document.createElement("button");
         hRevBtn.type = "button";
         hRevBtn.className = "button quiet btn-xs";
-        hRevBtn.textContent = "Revert hunk";
+        if (typeof globalThis.rcSetIconText === "function") {
+          globalThis.rcSetIconText(hRevBtn, "undo", "Revert hunk", 12);
+        } else {
+          hRevBtn.textContent = "Revert hunk";
+        }
         hRevBtn.addEventListener("click", () => {
           pendingAction = revertChangedHunk(activeFile.path, Number(h.index ?? 0));
         });
-        head.append(hdrSpan, hRevBtn);
+        hunkActs.append(hStageBtn, hRevBtn);
+        head.append(hdrSpan, hunkActs);
 
         const body = document.createElement("div");
         body.className = "diff-hunk-body";
@@ -189,15 +284,51 @@ function renderChangesUi(data) {
           gutterBtn.textContent = "+";
           gutterBtn.title = `Comment on ${activeFile.path}:${curLine}`;
 
+          const isAdd = s.startsWith("+");
+          const isDel = s.startsWith("-");
           const lineEl = document.createElement("span");
-          lineEl.className = s.startsWith("+")
+          lineEl.className = isAdd
             ? "diff-line diff-line-add"
-            : s.startsWith("-")
+            : isDel
               ? "diff-line diff-line-del"
               : "diff-line diff-line-ctx";
           lineEl.textContent = s;
+          lineEl.title = "Double-click to quote @file:line into Chat";
+          lineEl.addEventListener("dblclick", () => {
+            askAboutDiffLineInChat(activeFile.path, curLine, s);
+          });
 
-          rowEl.append(gutterBtn, lineEl);
+          const lineActs = document.createElement("span");
+          lineActs.className = "rc-diff-line-actions";
+
+          const askBtn = document.createElement("button");
+          askBtn.type = "button";
+          askBtn.className = "button quiet tiny rc-diff-ask-btn";
+          askBtn.textContent = "Ask @line";
+          askBtn.title = `Insert @${activeFile.path}:${curLine} directly into Chat`;
+          askBtn.addEventListener("click", () => {
+            askAboutDiffLineInChat(activeFile.path, curLine, s);
+          });
+          lineActs.append(askBtn);
+
+          if (isAdd || isDel) {
+            const undoLineBtn = document.createElement("button");
+            undoLineBtn.type = "button";
+            undoLineBtn.className = "button quiet tiny rc-diff-undo-line-btn";
+            undoLineBtn.textContent = "Undo";
+            undoLineBtn.title = `Revert only line ${curLine}`;
+            undoLineBtn.addEventListener("click", () => {
+              pendingAction = revertSingleDiffLine(
+                activeFile.path,
+                curLine,
+                isAdd ? "add" : "del",
+                s,
+              );
+            });
+            lineActs.append(undoLineBtn);
+          }
+
+          rowEl.append(gutterBtn, lineEl, lineActs);
           body.append(rowEl);
 
           for (const c of lineComments) {

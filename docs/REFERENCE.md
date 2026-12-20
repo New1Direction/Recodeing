@@ -1209,7 +1209,7 @@ What an untrusted project file can do, key by key (`recode capabilities` lists t
 | Keys | Untrusted project file |
 | --- | --- |
 | `routing.connections`, `ui.verify_command`, `ui.external_cli_worker`, `ui.escalation_provider`, `ui.escalation_model`, `gate.mode`, `booth.mode`, `pedals` | Never applied, trusted or not. Pedals see and can change every tool call, so they load only from your own settings, never from a folder the model can write. |
-| `gate.hooks`, `gate.unguarded_files`, `booth.writable`, `booth.env_allow`, `tools.enable`, `web.search_key_env`, `web.search_url`, `tape.hmac_key_env`, `ui.subagent_provider`, `ui.subagent_model`, `ui.verify_max_retries`, `ui.decider_url`, `ui.custom_models`, `ui.keymap`, `gain`, `routing.channels`, `routing.needle`, `anthropic.thinking`, `players`, `riff_dirs`, `rack_dirs` | Wait for trust; your value is used. |
+| `gate.hooks`, `gate.unguarded_files`, `booth.writable`, `booth.env_allow`, `tools.enable`, `web.search_key_env`, `web.search_url`, `tape.hmac_key_env`, `ui.subagent_provider`, `ui.subagent_model`, `ui.verify_max_retries`, `ui.decider_url`, `ui.custom_models`, `ui.keymap`, `gain`, `routing.channels`, `routing.needle`, `routing.on_refusal`, `anthropic.thinking`, `players`, `riff_dirs`, `rack_dirs` | Wait for trust; your value is used. |
 | `gate.rules` | `reject` rules apply ahead of yours (the project's message is dropped) and `ask` rules after yours. `allow` and `delegate` rules wait for trust. |
 | `gate.deny_secret_reads`, `gate.block_git_push`, `booth.report_shell_changes`, `booth.protect_git_dir`, `web.allow_private_addresses`, `tape.enabled`, `tape.redact`, `ui.verify_in_sandbox`, `gate.dev_allowlist`, `web.search` (`none`) | Applied only when it is the safer value, or the same as yours. |
 | `booth.network` (`deny`, `loopback`, `allow`) | Applied only when it comes no later in that order than yours. |
@@ -1854,6 +1854,84 @@ process: each switch between them starts a new one and sends that agent's whole 
 again, so background helpers there cost more time and tokens. The app does not pass the flag. Not
 measured yet: the flag stays off by default until a
 paired eval run shows whether it helps.
+
+## Keep rolling until a check passes
+
+`--until COMMAND` keeps each turn going until a check passes:
+
+```bash
+recode -x "Make the date parser accept ISO weeks" --until "cargo test -p dates" --until-minutes 60
+recode -x "Fix the auth edge case" --until "pytest" --lock-tests --until-sandboxed
+```
+
+After each reply, Recodeing runs the check in the project folder with `sh -c`, its errors merged
+into its output. Exit 0 ends the turn. Anything else goes back to the model as the next step, with
+the last 6 KiB of the output marked as data, and the turn goes on. When the turn starts, the model
+is told the check and the time limit, not to weaken the check or its tests, and to put everything
+only you can do (a password, a login, a permission) in one reply whose first line is `NEEDS YOU`.
+
+The turn stops with the error code `keep_rolling_stopped` and a message that says why:
+
+| Stop | When |
+| --- | --- |
+| Time | `--until-minutes` (default 120, at most 1440) have passed since the turn started, and the check still fails. |
+| Needs you | The model's reply starts with `NEEDS YOU`, and the check still fails. |
+| Stalled | Two rounds in a row change no files, and the check fails with the same exit code and output. |
+| Requests | The turn used its model requests: 1,000 with keep rolling, or fewer under `--max-requests`. |
+
+One run of the check may take the time left, at least 1 minute and at most 30. A check that takes
+longer is stopped with its whole process group and counts as a failure. Ctrl-C stops the check and
+the turn. In the dashboard and the Mac app, **Keep rolling** beside the message box sets the check
+and the time limit for the chat's agent, and **Turn off** clears them.
+
+Limits: by default the check runs on your machine as you, outside the sandbox, with the environment
+commands get; pass `--until-sandboxed` to run the check inside the OS sandbox booth instead. Pass
+`--lock-tests` (also usable without `--until`) to snapshot SHA-256 digests of existing test and
+verifier files (`tests/`, `*.test.*`, `*.spec.*`, `test_*.py`, `*_test.rs`, `verify.sh`) before the
+turn starts, automatically restore tampered test files, and reject newly added skip markers
+(`#[ignore]`, `.skip(`, `pytest.mark.skip`). `--lock-tests` guards existing test files up to
+512 KiB (at most 512 files) and pattern-checks common skip annotations; newly created files outside
+test paths should still be reviewed in the diff. Files changed by shell commands, rather than the edit
+tools, do not count as a change for the stall rule. The time limit is checked between replies, so
+a turn can run past it by one reply and one check. Output from a check that was stopped is not
+kept. Helpers, swarms, evaluations and `--worktree-task` runs do not keep rolling, and `--until`
+with them is refused.
+
+## On refusal: another model answers
+
+When the model's safeguards decline a request, Recodeing stops the turn and says so. With
+`--on-refusal`, or `routing.on_refusal` in your settings, another model answers instead:
+
+```sh
+recode --on-refusal deepseek                    # DeepSeek's default model, deepseek-flash
+recode --on-refusal deepseek/deepseek-reasoner  # a model of your choosing
+```
+
+```json
+{ "routing": { "on_refusal": "deepseek" } }
+```
+
+The value is a connection, or `connection/model`. The flag wins over the setting. When a reply
+ends with a refusal, Recodeing:
+
+1. says which model declined, the category the provider gave (`cyber`, for example), and which
+   model takes over;
+2. drops the declined reply and sends the same request to the other model;
+3. keeps the other model for the rest of the session. A new session starts on your own model.
+
+Refusals from the Claude plan (`claude-agent`) count too: Claude Code's `stop_reason: "refusal"`
+ends the request as a refusal, not as a broken reply. The Mac app and the dashboard read the
+setting from your settings file.
+
+Limits: the whole conversation so far goes to the other model's provider, under that provider's
+terms and prices. DeepSeek needs `DEEPSEEK_API_KEY` (`recode setup`, or the dashboard's Models
+panel, saves it). A choice that cannot be used (an unknown connection, a missing key) ends the
+turn with the reason when a refusal comes; the full-screen terminal also says so when it starts,
+and `-x` runs and the dashboard do not. The switch is made once: a refusal from the other model ends
+the turn. Text the declining model streamed before it declined stays on screen; the
+`--output-format json` summary leaves it out. Helpers, swarms, evaluations, bots and editors over
+ACP keep their own models. A project's settings file sets `routing.on_refusal` only once you
+trust it.
 
 ## Spend ceiling
 

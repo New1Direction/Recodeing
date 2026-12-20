@@ -2,9 +2,14 @@
 
 use anyhow::{Context, Result, bail};
 use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
+use install_info::{
+    find_installed_macos_app, print_channel_and_deploy_readiness, print_local_install_summary,
+};
 #[cfg(test)]
-use install_info::find_installed_macos_app_in;
-use install_info::{find_installed_macos_app, format_install_lines, macos_app_version};
+use install_info::{find_installed_macos_app_in, format_install_lines};
+#[cfg(test)]
+use pair::resolve_pair_preset;
+use pair::{PairPresetArg, resolve_pair_from_env};
 use recode_agent::budget::{CostReservation, RunBudget, RunLimits, RunUsage};
 use recode_agent::eval::{self, EvalOptions, EvalOutcome};
 use recode_agent::swarm::{self, SwarmCheck, SwarmOptions, SwarmProviders, SwarmUpdate};
@@ -12,12 +17,11 @@ use recode_agent::{Agent, Update};
 use recode_core::config::{GateMode, Settings, WebSearchBackend};
 use recode_core::paths::{Dirs, find_project_root};
 use recode_core::{
-    Answer, Block, CancellationToken, Coded, Delivery, MessageKind, Provider, Question,
-    QuestionKind, Role, ServerTool,
+    Answer, Block, CancellationToken, Coded, Delivery, MessageKind, Question, QuestionKind, Role,
+    ServerTool,
 };
 use recode_ext::settings::{self, LoadedSettings};
-use recode_llm::MockProvider;
-use recode_llm::connect::{Choice, Lookups, connect};
+use recode_llm::connect::Choice;
 use recode_store::{ReelEntry, ReelPage, ReelQuery, Store};
 use recode_tools::{Booth, ExecutionOptions};
 use std::ffi::OsStr;
@@ -29,6 +33,7 @@ use std::sync::{Arc, Mutex};
 mod acp;
 mod bench_cli;
 mod booth_git;
+mod ci_cli;
 mod cloud;
 mod compact_batch;
 mod compact_draft;
@@ -38,6 +43,7 @@ mod config_sync;
 mod context_take;
 mod dashboard;
 mod evaluation;
+mod github_cli;
 mod helper_print;
 mod hidden_input;
 mod imorb;
@@ -46,8 +52,13 @@ mod line;
 mod live_input;
 mod mcp;
 mod mcp_serve;
+mod model_switch;
 mod monitor;
 mod needle;
+mod on_refusal;
+mod pair;
+mod providers;
+use providers::{make_provider, make_provider_with_settings, resolve_model};
 mod patch_review;
 mod permissions;
 mod press;
@@ -75,47 +86,6 @@ enum CompactModeArg {
     Llm,
 }
 
-#[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum)]
-enum PairPresetArg {
-    #[value(name = "opus+neon")]
-    OpusNeon,
-    #[value(name = "neon+opus")]
-    NeonOpus,
-}
-
-impl PairPresetArg {
-    fn slug(self) -> &'static str {
-        match self {
-            Self::OpusNeon => "opus+neon",
-            Self::NeonOpus => "neon+opus",
-        }
-    }
-}
-
-fn resolve_pair_preset(
-    pair: PairPresetArg,
-    has_anthropic_key: bool,
-    claude_plan_enabled: bool,
-    has_gemini_key: bool,
-    gemini_plan_enabled: bool,
-) -> ((ProviderArg, String), (ProviderArg, String)) {
-    let claude = if !has_anthropic_key && claude_plan_enabled {
-        (ProviderArg::ClaudeAgent, "opus".to_string())
-    } else {
-        (ProviderArg::Anthropic, "claude-opus-5-5".to_string())
-    };
-    let gemini_prov = if !has_gemini_key && gemini_plan_enabled {
-        ProviderArg::GeminiAgent
-    } else {
-        ProviderArg::Gemini
-    };
-    let neon = (gemini_prov, "gemini-4-neon".to_string());
-    match pair {
-        PairPresetArg::OpusNeon => (claude, neon),
-        PairPresetArg::NeonOpus => (neon, claude),
-    }
-}
-
 fn provider_arg_name(provider: ProviderArg) -> &'static str {
     match provider {
         ProviderArg::Anthropic => "anthropic",
@@ -128,30 +98,6 @@ fn provider_arg_name(provider: ProviderArg) -> &'static str {
         ProviderArg::Openrouter => "openrouter",
         ProviderArg::Local => "local",
     }
-}
-
-fn resolve_pair_from_env(pair: PairPresetArg) -> ((ProviderArg, String), (ProviderArg, String)) {
-    let has_anthropic_key = resolve_credential("ANTHROPIC_API_KEY").is_some()
-        || resolve_credential("ANTHROPIC_AUTH_TOKEN").is_some();
-    let claude_plan_enabled = Dirs::from_env().ok().is_some_and(|dirs| {
-        recode_llm::claude_agent::StateStore::new(dirs.claude_agent_state_file())
-            .load()
-            .is_ok_and(|s| s.enabled)
-    });
-    let has_gemini_key = resolve_credential("GEMINI_API_KEY").is_some()
-        || resolve_credential("GOOGLE_API_KEY").is_some();
-    let gemini_plan_enabled = Dirs::from_env().ok().is_some_and(|dirs| {
-        recode_llm::gemini_agent::StateStore::new(dirs.gemini_agent_state_file())
-            .load()
-            .is_ok_and(|s| s.enabled)
-    });
-    resolve_pair_preset(
-        pair,
-        has_anthropic_key,
-        claude_plan_enabled,
-        has_gemini_key,
-        gemini_plan_enabled,
-    )
 }
 
 #[derive(Parser)]
@@ -246,6 +192,23 @@ struct Args {
     /// Require a passing targeted verification check after file edits before ending a turn.
     #[arg(long)]
     verify_before_done: bool,
+    /// Snapshot SHA-256 digests of existing test/verifier files before a turn; restore tampered tests and block newly added skip markers.
+    #[arg(long)]
+    lock_tests: bool,
+    /// Keep rolling: after each reply, run this check in the project folder with `sh -c`. While it
+    /// fails, the end of its output goes back to the model and the turn goes on. See docs/REFERENCE.md.
+    #[arg(long, value_name = "COMMAND", value_parser = |s: &str| (!s.trim().is_empty()).then(|| s.to_string()).ok_or("the check command is empty"), conflicts_with_all = ["swarm", "eval", "worktree_task", "worker_batch", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
+    until: Option<String>,
+    /// How long a keep-rolling turn may go on, in minutes. Default 120.
+    #[arg(long, value_name = "MINUTES", requires = "until", value_parser = clap::value_parser!(u32).range(1..=1440))]
+    until_minutes: Option<u32>,
+    /// Run the `--until` check command inside the OS sandbox booth instead of unsandboxed on the host.
+    #[arg(long, requires = "until")]
+    until_sandboxed: bool,
+    /// When the model declines a request, hand it to this model for the rest of the session: a
+    /// connection (`deepseek`) or `connection/model`. Overrides `routing.on_refusal`.
+    #[arg(long, value_name = "MODEL", value_parser = on_refusal::parse_flag)]
+    on_refusal: Option<String>,
     /// Low-latency fast model for sub-agents and automatic context compaction.
     #[arg(long, value_name = "MODEL", env = "RECODE_FAST_MODEL")]
     fast_model: Option<String>,
@@ -591,6 +554,10 @@ enum Command {
     },
     /// Git-native team governance (`.recode/settings.json`, SHA-256 trust, checked-in skills).
     Team(team_cli::TeamArgs),
+    /// Scaffold or inspect `.github/workflows/recode.yml` (PR Proof Receipts + `@recode` comments).
+    Github(github_cli::GithubArgs),
+    /// Inspect GitHub Actions runs (`status`) or self-heal failing branch checks in the OS sandbox (`fix`).
+    Ci(ci_cli::CiArgs),
     /// Build a verified PR Proof Receipt (diff SHA-256, test pass/fail, spend, secret scan, `--pr`).
     Proof(proof_cli::ProofArgs),
     /// Run the reproducible Cost & Token-Efficiency Benchmark (`--offline` or live `--provider`).
@@ -737,38 +704,6 @@ fn non_empty_env(name: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// The model to use: the one named, or the provider's default. Some providers have no default
-/// and need one named, except for a scripted (`--mock`) run.
-fn resolve_model(model: Option<String>, provider: ProviderArg, mock: bool) -> Result<String> {
-    Ok(match model {
-        Some(model) if !model.trim().is_empty() => model,
-        Some(_) => bail!("model must not be empty"),
-        None => match provider {
-            ProviderArg::Anthropic => "claude-sonnet-5-5".into(),
-            ProviderArg::Openai => "gpt-6-sol".into(),
-            ProviderArg::Gemini => "gemini-4-hydrogen".into(),
-            ProviderArg::Deepseek => "deepseek-flash".into(),
-            ProviderArg::Local
-            | ProviderArg::Openrouter
-            | ProviderArg::Chatgpt
-            | ProviderArg::ClaudeAgent
-            | ProviderArg::GeminiAgent
-                if mock =>
-            {
-                "mock".into()
-            }
-            ProviderArg::GeminiAgent => "gemini-4-neon".into(),
-            ProviderArg::ClaudeAgent => "opus".into(),
-            ProviderArg::Chatgpt => bail!(
-                "pass --model with a model from your ChatGPT plan; the dashboard's Models panel lists them"
-            ),
-            ProviderArg::Local | ProviderArg::Openrouter => {
-                bail!("pass --model for the selected provider")
-            }
-        },
-    })
-}
-
 /// Resolves the dashboard provider and model with strict precedence:
 /// CLI flags -> `RECODE_MODEL` env var -> user settings (`ui.default_provider`/`ui.default_model`)
 /// -> provider default. Saved settings only supply a model when the provider wasn't overridden
@@ -866,35 +801,6 @@ async fn resolve_run_provider_and_model(
     let (provider, model) =
         sign_in::first_run(&dirs, cwd, &sign_in::Tools::default(), can_prompt).await?;
     Ok((provider, Some(cli_model.unwrap_or(model))))
-}
-
-fn make_provider(provider: ProviderArg, mock: Option<&Path>) -> Result<Arc<dyn Provider>> {
-    make_provider_with_settings(provider, mock, &Settings::default())
-}
-
-fn make_provider_with_settings(
-    provider: ProviderArg,
-    mock: Option<&Path>,
-    settings: &Settings,
-) -> Result<Arc<dyn Provider>> {
-    if let Some(path) = mock {
-        return Ok(Arc::new(
-            MockProvider::from_file("mock", path).context("cannot load mock script")?,
-        ));
-    }
-    let dirs = Dirs::from_env().ok();
-    let credential = |name: &str| recode_ext::secrets::resolve(dirs.as_ref(), name);
-    let expand_headers = |headers: &std::collections::BTreeMap<String, String>| {
-        settings::expand_env_map(headers, &|name| std::env::var(name).ok())
-            .map_err(|error| error.to_string())
-    };
-    let lookups = Lookups {
-        credential: &credential,
-        expand_headers: &expand_headers,
-        dirs: dirs.as_ref(),
-        cwd: std::env::current_dir().ok(),
-    };
-    Ok(connect(provider.choice(), settings, &lookups)?)
 }
 
 fn main() -> Result<()> {
@@ -1020,17 +926,12 @@ async fn run_cli() -> Result<()> {
                             browser_window,
                             has_session_overrides,
                         ) {
-                            let target_project = if let Some(proj) = &project {
-                                let canonical = proj
-                                    .canonicalize()
-                                    .context("cannot open dashboard project")?;
-                                if !canonical.is_dir() {
-                                    bail!("the dashboard project must be a directory");
-                                }
-                                Some(canonical)
-                            } else {
-                                None
-                            };
+                            let cwd = std::env::current_dir().ok();
+                            let target_project = dashboard::resolve_mac_handoff_project(
+                                project.as_deref(),
+                                cwd.as_deref(),
+                                home.as_deref(),
+                            )?;
                             let mut open_cmd = std::process::Command::new("open");
                             open_cmd.arg("-a").arg(&app_path);
                             if let Some(proj) = &target_project {
@@ -1213,82 +1114,15 @@ async fn run_cli() -> Result<()> {
                     },
                 )?;
                 let loaded_dash_settings = dash_settings.map(|(_, applied)| applied);
-                let mut available_models = Vec::new();
-                if mode == "live" {
-                    let mut push_model = |prov: &str, m: &str| {
-                        if !available_models
-                            .iter()
-                            .any(|item: &recode_server::ModelOption| {
-                                item.provider == prov && item.model == m
-                            })
-                        {
-                            available_models.push(recode_server::ModelOption {
-                                provider: prov.to_string(),
-                                model: m.to_string(),
-                                label: format!("{prov} / {m}"),
-                            });
-                        }
-                    };
-                    if let Some(m) = model.as_deref() {
-                        push_model(provider_name, m);
-                    }
-                    if resolve_credential("ANTHROPIC_API_KEY").is_some()
-                        || resolve_credential("ANTHROPIC_AUTH_TOKEN").is_some()
-                    {
-                        push_model("anthropic", "claude-opus-5-5");
-                        push_model("anthropic", "claude-sonnet-5-5");
-                    }
-                    if resolve_credential("OPENAI_API_KEY").is_some() {
-                        push_model("openai", "gpt-6-sol");
-                        push_model("openai", "gpt-5");
-                        push_model("openai", "gpt-5-mini");
-                    }
-                    if resolve_credential("GEMINI_API_KEY").is_some()
-                        || resolve_credential("GOOGLE_API_KEY").is_some()
-                    {
-                        push_model("gemini", "gemini-4-neon");
-                        push_model("gemini", "gemini-4-hydrogen");
-                        push_model("gemini", "gemini-3.5-flash-lite");
-                    }
-                    if resolve_credential("DEEPSEEK_API_KEY").is_some() {
-                        push_model("deepseek", "deepseek-flash");
-                        push_model("deepseek", "deepseek-chat");
-                        push_model("deepseek", "deepseek-reasoner");
-                    }
-                    if resolve_credential("OPENROUTER_API_KEY").is_some() {
-                        push_model("openrouter", "anthropic/claude-sonnet-4");
-                        push_model("openrouter", "deepseek/deepseek-v4.1-flash-1214");
-                    }
-                    if let Some(loaded) = &loaded_dash_settings {
-                        for entry in &loaded.ui.custom_models {
-                            push_model(&entry.provider, &entry.model);
-                        }
-                    }
-                    if let Ok(dirs) = Dirs::from_env() {
-                        if let Ok(state) = recode_llm::claude_agent::StateStore::new(
-                            dirs.claude_agent_state_file(),
-                        )
-                        .load()
-                            && state.enabled
-                        {
-                            for m in &state.models {
-                                if m.value != "default" {
-                                    push_model("claude-agent", &m.value);
-                                }
-                            }
-                        }
-                        if let Ok(state) = recode_llm::gemini_agent::StateStore::new(
-                            dirs.gemini_agent_state_file(),
-                        )
-                        .load()
-                            && state.enabled
-                        {
-                            for m in &state.models {
-                                push_model("gemini-agent", &m.value);
-                            }
-                        }
-                    }
-                }
+                let available_models = if mode == "live" {
+                    model_switch::discover_server_models(
+                        provider_name,
+                        model.as_deref(),
+                        loaded_dash_settings.as_ref(),
+                    )
+                } else {
+                    Vec::new()
+                };
                 let (
                     db_path,
                     initial_theme,
@@ -1418,7 +1252,7 @@ async fn run_cli() -> Result<()> {
                 }
                 // Held until the dashboard stops so the launch page outlives the browser start.
                 let launch_dir = if desktop_window {
-                    Some(open_desktop_window(&dashboard.url())?)
+                    Some(dashboard::open_desktop_window(&dashboard.url())?)
                 } else {
                     None
                 };
@@ -1441,7 +1275,7 @@ async fn run_cli() -> Result<()> {
                 version,
                 check,
                 dismiss,
-            } => run_update(version, check, dismiss),
+            } => update_check::run_update(version, check, dismiss),
             Command::Imorb { action } => imorb::run(action),
             Command::Cloud { action } => cloud::run(action).await,
             Command::Top(a) => monitor::run_top(a.project, a.interval_ms, a.once),
@@ -1449,6 +1283,8 @@ async fn run_cli() -> Result<()> {
             Command::Worktrees { action } => worktrees::run(action),
             Command::Config { action } => config_sync::run(action),
             Command::Team(a) => team_cli::run(a),
+            Command::Github(a) => github_cli::run(a),
+            Command::Ci(a) => ci_cli::run(a),
             Command::Proof(a) => proof_cli::run(a),
             Command::Bench(a) => bench_cli::run(a).await,
             Command::Acp(acp_args) => acp::run(acp_args).await,
@@ -2692,6 +2528,12 @@ async fn run_cli() -> Result<()> {
         });
     let main_provider = Arc::clone(&provider);
     let mut agent = Agent::new(provider, model.clone(), &cwd, &home)?;
+    agent.set_on_refusal(on_refusal::choose(
+        args.on_refusal.as_deref(),
+        settings,
+        args.mock.as_ref().map(|_| Arc::clone(&main_provider)),
+        &mut startup_notices,
+    ));
     let mut helper_chosen = false;
     if let Some(fast_model) = args
         .fast_model
@@ -2907,6 +2749,15 @@ async fn run_cli() -> Result<()> {
         agent.set_ultraspeed(true);
     }
     agent.set_effort(args.effort);
+    if args.lock_tests {
+        agent.set_lock_tests(true);
+    }
+    agent.set_keep_rolling(args.until.clone().map(|command| recode_agent::KeepRolling {
+        command,
+        limit: std::time::Duration::from_secs(u64::from(args.until_minutes.unwrap_or(120)) * 60),
+        lock_tests: args.lock_tests,
+        sandboxed: args.until_sandboxed,
+    }));
     if args.verify_before_done {
         agent.set_verify_before_done(true);
     }
@@ -3297,6 +3148,11 @@ async fn run_cli() -> Result<()> {
             recode_tui::run(
                 &mut agent,
                 recode_tui::TuiConfig {
+                    available_models: model_switch::discover_tui_models(
+                        Some(&tui_provider),
+                        Some(&tui_model),
+                        Some(settings),
+                    ),
                     model: tui_model,
                     provider: tui_provider,
                     gate_mode: gate_label.into(),
@@ -3310,6 +3166,11 @@ async fn run_cli() -> Result<()> {
                     checklist_path: effective_checklist.clone(),
                     mcp_socket: effective_mcp_socket.clone(),
                     unplugged: args.unplugged,
+                    model_switcher: model_switch::build_tui_hook(
+                        settings.clone(),
+                        args.mock.as_ref().map(|_| Arc::clone(&main_provider)),
+                    ),
+                    web_teleporter: model_switch::build_web_teleport_hook(cwd.clone()),
                 },
             )
             .await
@@ -3328,6 +3189,8 @@ async fn run_cli() -> Result<()> {
             {
                 eprintln!("[{}]", terminal_safe(&notice));
             }
+            let mut repl_provider = tui_provider.clone();
+            let mut repl_model = tui_model.clone();
             eprintln!("Enter a prompt, /help for commands, or /quit to exit.");
             loop {
                 eprint!("recode> ");
@@ -3346,6 +3209,17 @@ async fn run_cli() -> Result<()> {
                             Ok(riffs) => eprintln!("{}", riff_help(&riffs)),
                             Err(err) => eprintln!("[cannot list riffs: {}]", terminal_safe(&err.to_string())),
                         }
+                        continue;
+                    }
+                    PromptCommand::Model(target) => {
+                        model_switch::handle_repl_model_command(
+                            &target,
+                            &mut agent,
+                            &mut repl_provider,
+                            &mut repl_model,
+                            settings,
+                            args.mock.as_ref().map(|_| &main_provider),
+                        );
                         continue;
                     }
                     PromptCommand::Handoff(goal) => {
@@ -3544,6 +3418,7 @@ enum Paste {
 const PROMPT_HELP: &str = "\
 Commands, each on its own line:
   /help   Show this list. Nothing is sent to the model.
+  /model [provider/model]  List connected models or switch active model for this conversation.
   /paste  Enter several lines as one prompt; finish with /end, or discard with /cancel.
   /handoff [goal]  Summarize the conversation into a fresh thread.
   /mcp [off|on <server>]  List MCP servers, or turn one off or on for this conversation.
@@ -3577,6 +3452,7 @@ enum PromptCommand {
     Quit,
     Help,
     Paste,
+    Model(String),
     Handoff(Option<String>),
     /// `/mcp` and what followed it.
     Mcp(String),
@@ -3588,6 +3464,15 @@ enum PromptCommand {
 /// Classify a trimmed interactive line. Only a slash followed by ASCII letters is a command, so
 /// paths such as `/src/main.rs` and ordinary sentences remain prompts.
 fn prompt_command(line: &str) -> PromptCommand {
+    if line == "/model" || line == "/models" {
+        return PromptCommand::Model(String::new());
+    }
+    if let Some(rest) = line
+        .strip_prefix("/models ")
+        .or_else(|| line.strip_prefix("/model "))
+    {
+        return PromptCommand::Model(rest.trim().to_owned());
+    }
     if line == "/handoff" {
         return PromptCommand::Handoff(None);
     }
@@ -3751,24 +3636,8 @@ fn print_local_readiness(args: &Args) {
         None
     });
     let exe = std::env::current_exe().ok();
-    let mac_app = if cfg!(target_os = "macos") {
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        find_installed_macos_app(home.as_deref()).map(|path| {
-            let version = macos_app_version(&path);
-            (path, version)
-        })
-    } else {
-        None
-    };
-    for line in format_install_lines(
-        env!("CARGO_PKG_VERSION"),
-        exe.as_deref(),
-        mac_app
-            .as_ref()
-            .map(|(path, version)| (path.as_path(), version.as_deref())),
-    ) {
-        println!("{line}");
-    }
+    print_local_install_summary(env!("CARGO_PKG_VERSION"), exe.as_deref());
+    print_channel_and_deploy_readiness(exe.as_deref());
     if let Some(path) = &args.mock {
         println!("Provider: scripted mock; no API key is needed.");
         if std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
@@ -4165,135 +4034,6 @@ async fn run_setup(check: bool, auto: bool) -> Result<()> {
     Ok(())
 }
 
-const INSTALLER_URL: &str =
-    "https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh";
-
-fn validate_release_tag(tag: &str) -> Result<&str> {
-    let trimmed = tag.trim();
-    if trimmed.is_empty() || trimmed.len() > 64 {
-        bail!("release version tag must be 1-64 characters");
-    }
-    let valid_start =
-        trimmed.starts_with('v') || trimmed.bytes().next().is_some_and(|b| b.is_ascii_digit());
-    let valid_chars = trimmed
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
-    if !valid_start || !valid_chars {
-        bail!(
-            "release version tag must start with `v` or a digit and contain only letters, digits, `.`, `-`, or `_`"
-        );
-    }
-    Ok(trimmed)
-}
-
-fn run_update(version: Option<String>, check: bool, dismiss: bool) -> Result<()> {
-    let current = env!("CARGO_PKG_VERSION");
-    if dismiss {
-        let dirs = Dirs::from_env().context("cannot resolve Recodeing directories")?;
-        match update_check::dismiss_latest(&dirs, current)? {
-            Some(tag) => println!("Dismissed update notifications for {tag}."),
-            None => println!("No newer release found to dismiss (installed: v{current})."),
-        }
-        return Ok(());
-    }
-
-    let exe = std::env::current_exe().ok();
-    let method = update_check::detect_install_method(exe.as_deref());
-    let mac_app = if cfg!(target_os = "macos") {
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        find_installed_macos_app(home.as_deref()).map(|path| {
-            let app_ver = macos_app_version(&path);
-            (path, app_ver)
-        })
-    } else {
-        None
-    };
-    for line in format_install_lines(
-        current,
-        exe.as_deref(),
-        mac_app
-            .as_ref()
-            .map(|(path, app_ver)| (path.as_path(), app_ver.as_deref())),
-    ) {
-        println!("{line}");
-    }
-    let validated = match version.as_deref() {
-        Some(tag) => Some(validate_release_tag(tag)?.to_string()),
-        None => None,
-    };
-    let target = validated.as_deref().unwrap_or("latest");
-    if check {
-        println!("Target release: {target}");
-        if version.is_none() {
-            match update_check::fetch_latest_release_tag(5) {
-                Ok(latest) => {
-                    if let Ok(dirs) = Dirs::from_env() {
-                        update_check::record_latest(&dirs, &latest);
-                    }
-                    if update_check::is_newer(&latest, current) {
-                        println!(
-                            "{}",
-                            update_check::format_update_notice(current, &latest, method)
-                        );
-                    } else {
-                        println!("Up to date (v{current}).");
-                    }
-                }
-                Err(err) => {
-                    println!("Could not check latest GitHub release: {err}");
-                }
-            }
-        }
-        println!("Installer: {INSTALLER_URL}");
-        println!(
-            "Update command: `{}`.",
-            update_check::upgrade_command(method)
-        );
-        return Ok(());
-    }
-
-    if version.is_none() && method == update_check::InstallMethod::Homebrew {
-        if let Some(path) = &exe {
-            println!(
-                "Recodeing appears to be installed via Homebrew ({}).",
-                path.display()
-            );
-        } else {
-            println!("Recodeing appears to be installed via Homebrew.");
-        }
-        println!(
-            "Run `brew upgrade recode` to update without shadowing your Homebrew install (or pass `--version <tag>` to install into ~/.local/bin)."
-        );
-        return Ok(());
-    }
-
-    let temp = recode_tools::private_tempdir("recode-update-", None)
-        .context("cannot create temporary directory for update")?;
-    let script = temp.path().join("install.sh");
-    let dl_status = std::process::Command::new("curl")
-        .args(["-fsSL", "--proto", "=https", "--tlsv1.2", "-o"])
-        .arg(&script)
-        .arg(INSTALLER_URL)
-        .status()
-        .context("cannot run `curl` to download the Recodeing installer")?;
-    if !dl_status.success() {
-        bail!("could not download {INSTALLER_URL} (exit status {dl_status})");
-    }
-
-    let mut run_cmd = std::process::Command::new("sh");
-    run_cmd.arg(&script);
-    if let Some(tag) = &validated {
-        run_cmd.env("RECODE_VERSION", tag);
-    }
-    let install_status = run_cmd
-        .status()
-        .context("cannot run the Recodeing installer script")?;
-    if !install_status.success() {
-        bail!("Recodeing installer failed (exit status {install_status})");
-    }
-    Ok(())
-}
-
 fn env_has_value(name: &str) -> bool {
     std::env::var(name).is_ok_and(|value| !value.trim().is_empty())
 }
@@ -4416,6 +4156,8 @@ async fn run_json_summary(
         .map_err(|_| anyhow::anyhow!("interrupt controller unavailable"))? = Some(cancel);
 
     let mut text_out = String::new();
+    // How much of `text_out` belongs to finished messages.
+    let mut kept = 0;
     let mut streamed_any = false;
     let mut tools_used: Vec<String> = Vec::new();
     let result = agent
@@ -4426,12 +4168,21 @@ async fn run_json_summary(
                     streamed_any = true;
                     text_out.push_str(t);
                 }
-                Update::Text(t) if !streamed_any => {
-                    text_out.push_str(t);
+                Update::Text(t) => {
+                    if !streamed_any {
+                        text_out.push_str(t);
+                    }
+                    kept = text_out.len();
                 }
                 Update::ToolCall(call) => {
                     streamed_any = false;
+                    kept = text_out.len();
                     tools_used.push(call.name.clone());
+                }
+                // A declined reply's streamed text is not part of the answer.
+                Update::Withdrawn => {
+                    streamed_any = false;
+                    text_out.truncate(kept);
                 }
                 Update::ToolResult(output) => {
                     if let Some(unasked) = unasked {
@@ -4512,6 +4263,7 @@ async fn run(
 ) -> Result<()> {
     let mut active_tool = None;
     let mut streamed_text = false;
+    let mut mid_line = false;
     let cancel = CancellationToken::new();
     let prompt_cancel = cancel.clone();
     *interrupts
@@ -4524,11 +4276,13 @@ async fn run(
             |update| match update {
                 Update::TextDelta(text) => {
                     streamed_text = true;
+                    mid_line = !text.ends_with('\n');
                     print!("{}", terminal_safe(text));
                     let _ = io::stdout().flush();
                 }
                 Update::Text(text) => {
                     if !streamed_text {
+                        mid_line = !text.ends_with('\n');
                         print!("{}", terminal_safe(text));
                         let _ = io::stdout().flush();
                     }
@@ -4638,7 +4392,15 @@ async fn run(
                     }
                     active_tool = None;
                 }
-                Update::Notice(text) => eprintln!("[{}]", terminal_safe(text)),
+                // Text already shown stays; the notice that follows says it was declined.
+                Update::Withdrawn => streamed_text = false,
+                Update::Notice(text) => {
+                    // A notice starts on its own line, even after text that did not end one.
+                    if std::mem::take(&mut mid_line) {
+                        println!();
+                    }
+                    eprintln!("[{}]", terminal_safe(text));
+                }
                 Update::Meter(line) => eprintln!("{}", terminal_safe(line)),
                 Update::HelperReport { id, tool, output } => {
                     let ended = if output.is_error {
@@ -5201,117 +4963,6 @@ fn print_role_worker_status(role: &str, report: &swarm::RoleReport) {
             "  [{} additional statuses omitted]",
             report.worker_statuses_omitted
         );
-    }
-}
-
-/// Write a page, readable only by this user, that sends the browser on to the private link.
-///
-/// Process arguments are visible to other local users and processes, so the link's secret is
-/// never passed to a browser on its command line. The browser is given this file instead.
-fn write_launch_page(dir: &Path, url: &str) -> Result<PathBuf> {
-    // The link is `http://127.0.0.1:PORT/#HEX`; anything else is refused rather than escaped.
-    let is_plain = url
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'/' | b'.' | b'#'));
-    if !is_plain {
-        bail!("dashboard link contains unexpected characters");
-    }
-    let page = dir.join("open.html");
-    let html = format!(
-        "<!doctype html>\n<meta charset=\"utf-8\">\n<title>Recodeing</title>\n\
-         <meta http-equiv=\"refresh\" content=\"0;url={url}\">\n\
-         <p><a href=\"{url}\">Open Recodeing</a></p>\n"
-    );
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options
-        .open(&page)
-        .context("cannot create the dashboard launch page")?;
-    std::io::Write::write_all(&mut file, html.as_bytes())
-        .context("cannot write the dashboard launch page")?;
-    Ok(page)
-}
-
-/// Open the dashboard in an app-style browser window, or the default browser as a fallback.
-/// The returned directory holds the launch page and must be kept until the dashboard stops.
-fn open_desktop_window(url: &str) -> Result<tempfile::TempDir> {
-    let launch_dir = recode_tools::private_tempdir("recode-open-", None)
-        .context("cannot create a private directory for the dashboard launch page")?;
-    let page = write_launch_page(launch_dir.path(), url)?;
-    let page_url = url::Url::from_file_path(&page)
-        .map_err(|()| anyhow::anyhow!("cannot form a file URL for the dashboard launch page"))?;
-    let app_flag = format!("--app={page_url}");
-    let app_candidates: &[&str] = if cfg!(target_os = "macos") {
-        &[
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-            "/Applications/Arc.app/Contents/MacOS/Arc",
-        ]
-    } else if cfg!(target_os = "linux") {
-        &[
-            "google-chrome",
-            "chromium",
-            "chromium-browser",
-            "microsoft-edge",
-        ]
-    } else {
-        &[]
-    };
-    for bin in app_candidates {
-        if let Ok(child) = std::process::Command::new(bin)
-            .arg(&app_flag)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-        {
-            drop(child);
-            return Ok(launch_dir);
-        }
-    }
-    let opener = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    // Best effort: the link is also printed above for the person to open by hand.
-    let _ = std::process::Command::new(opener)
-        .arg(&page)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
-    Ok(launch_dir)
-}
-
-#[cfg(test)]
-mod launch_page_tests {
-    use super::write_launch_page;
-
-    #[test]
-    fn launch_page_carries_the_link_and_is_private_to_the_owner() {
-        let dir = tempfile::tempdir().unwrap();
-        let url = "http://127.0.0.1:4321/#0123abcd";
-        let page = write_launch_page(dir.path(), url).unwrap();
-        let html = std::fs::read_to_string(&page).unwrap();
-        assert!(html.contains("content=\"0;url=http://127.0.0.1:4321/#0123abcd\""));
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&page).unwrap().permissions().mode();
-            assert_eq!(mode & 0o777, 0o600);
-        }
-    }
-
-    #[test]
-    fn launch_page_refuses_a_link_that_could_break_out_of_the_markup() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(write_launch_page(dir.path(), "http://127.0.0.1:1/#\"><script>").is_err());
     }
 }
 

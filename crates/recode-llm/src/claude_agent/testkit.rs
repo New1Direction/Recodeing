@@ -59,7 +59,8 @@ pub struct FakeScenario {
     pub unoffered_tool: Option<(String, String, Value)>,
     /// Optional error simulation: `"rate_limit"`, `"auth"`, `"server_500"`, and, after a partial
     /// reply has streamed, `"invalid_after_text"` (HTTP 400), `"overloaded_after_text"` (529) and
-    /// `"plan_limit_after_text"` (a plan limit, 429).
+    /// `"plan_limit_after_text"` (a plan limit, 429), and `"refusal_after_text"` (the model's
+    /// safeguards declined, reported as Claude Code reports it).
     pub error_mode: Option<String>,
 }
 
@@ -246,12 +247,15 @@ def main():
                 emit({{"type": "assistant", "parent_tool_use_id": None, "error": "authentication_failed", "message": {{"id": "msg_err", "model": cfg["reported_model"], "content": []}}}})
                 emit({{"type": "result", "subtype": "success", "is_error": True, "api_error_status": 401, "result": "Please run /login"}})
                 continue
-            if err_mode in ("invalid_after_text", "overloaded_after_text", "plan_limit_after_text"):
+            if err_mode in ("invalid_after_text", "overloaded_after_text", "plan_limit_after_text", "refusal_after_text"):
                 emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "message_start", "message": {{"id": "msg_p", "model": cfg["reported_model"], "usage": {{"input_tokens": 12, "output_tokens": 1}}}}}}}})
                 emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "content_block_start", "index": 0, "content_block": {{"type": "text", "text": ""}}}}}})
                 emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "content_block_delta", "index": 0, "delta": {{"type": "text_delta", "text": "PARTIAL-REPLY"}}}}}})
                 if err_mode == "invalid_after_text":
                     emit({{"type": "result", "subtype": "success", "is_error": True, "api_error_status": 400, "result": "prompt is too long"}})
+                elif err_mode == "refusal_after_text":
+                    emit({{"type": "assistant", "parent_tool_use_id": None, "error": "invalid_request", "message": {{"id": "msg_refused", "model": "<synthetic>", "role": "assistant", "stop_reason": "refusal", "stop_details": {{"type": "refusal", "category": "cyber", "explanation": "This request triggered restrictions on violative cyber content."}}, "content": [{{"type": "text", "text": "API Error: the safeguards flagged this session"}}]}}}})
+                    emit({{"type": "result", "subtype": "success", "is_error": True, "result": "API Error: the safeguards flagged this session"}})
                 elif err_mode == "overloaded_after_text":
                     emit({{"type": "result", "subtype": "success", "is_error": True, "api_error_status": 529, "result": "Overloaded"}})
                 else:

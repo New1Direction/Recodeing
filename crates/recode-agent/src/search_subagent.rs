@@ -23,7 +23,7 @@ pub(crate) fn search_subagent_spec() -> ToolSpec {
     )
 }
 
-fn validate_subagent_scope(
+pub(crate) fn validate_subagent_scope(
     root: &Path,
     guarded: &GuardedSet,
     raw_path: Option<&str>,
@@ -63,7 +63,7 @@ fn validate_subagent_scope(
     Ok((cur, Some(trimmed.to_owned())))
 }
 
-fn run_subagent_turn<'a>(
+pub(crate) fn run_subagent_turn<'a>(
     sub: &'a mut Agent,
     prompt: &'a str,
     cancel: CancellationToken,

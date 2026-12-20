@@ -103,7 +103,7 @@
     }
 
     const crumb = document.getElementById("breadcrumb-view");
-    if (crumb) crumb.textContent = "Walk Away";
+    if (crumb) crumb.textContent = "Background Runs";
 
     ensureLoaded().then(() => {
       if (window.RecodeWalkAwayApp) window.RecodeWalkAwayApp.onShow();
@@ -170,9 +170,14 @@
             hud.hidden = false;
             const blown = active.filter((r) => r.state === "FUSE_BLOWN").length;
             hud.classList.toggle("tripped", blown > 0);
-            hud.textContent = blown > 0
-              ? `⚡ ${blown} FUSE TRIPPED · ${active.length} active`
-              : `⚡ Walk Away: ${active.length} running`;
+            const label = blown > 0
+              ? `${blown} Fuse Tripped · ${active.length} active`
+              : `Background: ${active.length} running`;
+            if (typeof globalThis.rcSetIconText === "function") {
+              globalThis.rcSetIconText(hud, blown > 0 ? "alert" : "layers", label, 13);
+            } else {
+              hud.textContent = label;
+            }
           }
         })
         .catch(() => {});

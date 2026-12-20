@@ -103,8 +103,8 @@
     name: "Koi pond",
     note: "Koi gliding under lily pads",
     family: "living",
-    scale: 0.7,
-    warmup: 60,
+    scale: 0.55,
+    warmup: 24,
     create: kit.canvas2d((ctx) => {
       const random = makeRandom(90210);
       const fish = Array.from({ length: FISH_COUNT }, (_, index) => makeFish(random, index)).sort((a, b) => a.depth - b.depth);
@@ -114,7 +114,7 @@
       }));
       const petals = Array.from({ length: 8 }, () => ({ u: random(), v: random(), spin: random() * 6, size: 0.008 + random() * 0.006, drift: 0.5 + random() }));
       const ripples = [];
-      let floor = null, floorKey = "", caustics = null, veil = null, lastPulse = 0, rippleClock = 2;
+      let floor = null, floorKey = "", caustics = null, veil = null, padSprites = [], lastPulse = 0, rippleClock = 2;
 
       function palette(colors) {
         const isLight = 0.2126 * colors.bg[0] + 0.7152 * colors.bg[1] + 0.0722 * colors.bg[2] > 0.5;
@@ -261,67 +261,63 @@
       function drawFish(f, H, tones) {
         const sink = (1 - f.depth) * 0.4; // deeper fish take on the colour of the water
         const tint = (color) => mix(color, tones.water, sink);
+        const L = f.length * f.size * H;
         fins(f, H, tones, css(tint(mix(f.base, WHITE, 0.5)), 0.6));
         ctx.fillStyle = css(tint(f.base));
         ctx.fill(f.path);
-        ctx.save();
-        ctx.clip(f.path);
         for (const mark of f.marks) {
           const i = Math.floor(mark.joint), t = mark.joint - i;
-          const x = f.px[i] + (f.px[i + 1] - f.px[i]) * t + f.nx[i] * mark.side * f.half * WIDTHS[i];
-          const y = f.py[i] + (f.py[i + 1] - f.py[i]) * t + f.ny[i] * mark.side * f.half * WIDTHS[i];
-          ctx.fillStyle = css(tint(mark.color));
-          ctx.beginPath();
-          ctx.ellipse(x, y, mark.radius * f.length * f.size * H * 1.5, mark.radius * f.length * f.size * H, Math.atan2(f.ny[i], f.nx[i]) + 1.57, 0, 7);
-          ctx.fill();
+          const bodyW = f.half * (WIDTHS[i] + (WIDTHS[i + 1] - WIDTHS[i]) * t);
+          const lat = Math.max(-0.5, Math.min(0.5, mark.side * 0.52)) * bodyW;
+          const x = f.px[i] + (f.px[i + 1] - f.px[i]) * t + f.nx[i] * lat;
+          const y = f.py[i] + (f.py[i + 1] - f.py[i]) * t + f.ny[i] * lat;
+          const ry = Math.min(mark.radius * L, bodyW * 0.74), rx = Math.min(mark.radius * L * 1.45, bodyW * 1.15);
+          if (ry < 0.6) continue;
+          ctx.fillStyle = css(tint(mark.color)); ctx.beginPath(); ctx.ellipse(x, y, rx, ry, Math.atan2(f.ny[i], f.nx[i]) + 1.57, 0, 7); ctx.fill();
         }
-        ctx.lineWidth = f.half * 0.9; // the flanks fall away into shade, the back catches the light
-        ctx.strokeStyle = "rgba(0,0,0,0.24)";
-        ctx.stroke(f.path);
-        ctx.lineCap = "round";
-        ctx.lineWidth = f.half * 0.5;
-        ctx.strokeStyle = "rgba(255,255,255,0.13)";
-        ctx.beginPath();
-        ctx.moveTo(f.px[0], f.py[0]);
+        ctx.lineCap = "round"; ctx.lineWidth = f.half * 0.46; ctx.strokeStyle = "rgba(255,255,255,0.13)";
+        ctx.beginPath(); ctx.moveTo(f.px[0], f.py[0]);
         for (let i = 1; i < SPINE - 2; i++) ctx.lineTo(f.px[i], f.py[i]);
         ctx.stroke();
-        ctx.restore();
         ctx.fillStyle = "rgba(0,0,0,0.75)"; // eyes
-        for (const side of [1, -1]) {
-          ctx.beginPath();
-          ctx.arc(f.px[0] + f.nx[0] * side * f.half * 0.5, f.py[0] + f.ny[0] * side * f.half * 0.5, Math.max(0.8, f.half * 0.13), 0, 7);
-          ctx.fill();
-        }
+        for (const side of [1, -1]) { ctx.beginPath(); ctx.arc(f.px[0] + f.nx[0] * side * f.half * 0.5, f.py[0] + f.ny[0] * side * f.half * 0.5, Math.max(0.8, f.half * 0.13), 0, 7); ctx.fill(); }
       }
 
-      function drawPad(pad, W, H, tones, time, shadow) {
-        const x = pad.u * W + Math.sin(time * 0.11 + pad.bob) * H * 0.006, y = pad.v * H + Math.cos(time * 0.09 + pad.bob) * H * 0.005;
-        const r = pad.radius * H, spin = pad.spin + Math.sin(time * 0.05 + pad.bob) * 0.15;
-        ctx.beginPath();
-        ctx.moveTo(x + (shadow ? r * 0.3 : 0), y + (shadow ? r * 0.38 : 0));
-        ctx.arc(x + (shadow ? r * 0.3 : 0), y + (shadow ? r * 0.38 : 0), r, spin + 0.16, spin + Math.PI * 2 - 0.16);
-        ctx.closePath();
-        if (shadow) { ctx.fillStyle = `rgba(0,0,0,${tones.isLight ? 0.16 : 0.34})`; ctx.fill(); return; }
-        const sheen = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r);
-        sheen.addColorStop(0, css(mix(tones.leaf, [1, 1, 1], 0.14)));
-        sheen.addColorStop(1, css(mix(tones.leaf, [0, 0, 0], 0.3)));
-        ctx.fillStyle = sheen;
-        ctx.fill();
-        ctx.strokeStyle = css(mix(tones.leaf, [1, 1, 1], 0.3), 0.3);
-        ctx.lineWidth = Math.max(0.6, r * 0.018);
-        ctx.beginPath();
-        for (let k = 1; k < 12; k++) { const a = spin + 0.16 + (k / 12) * (Math.PI * 2 - 0.32); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a) * r * 0.93, y + Math.sin(a) * r * 0.93); }
-        ctx.stroke();
-        if (!pad.flower) return;
-        for (let ring = 0; ring < 3; ring++) { // a lotus: three whorls of petals
-          ctx.fillStyle = css(mix(tones.bloom, [1, 1, 1], ring * 0.22), 0.9);
-          for (let k = 0; k < 9 - ring * 2; k++) {
-            const a = spin + ring * 0.4 + (k / (9 - ring * 2)) * Math.PI * 2, reach = r * (0.36 - ring * 0.1);
-            ctx.beginPath();
-            ctx.ellipse(x + r * 0.25 + Math.cos(a) * reach * 0.6, y - r * 0.2 + Math.sin(a) * reach * 0.6, reach * 0.62, reach * 0.26, a, 0, 7);
-            ctx.fill();
+      function bakePadSprites(H, tones) {
+        return pads.map((pad) => {
+          const r = Math.max(4, pad.radius * H), side = Math.ceil(r * 2.5), cx = side * 0.5, cy = side * 0.5;
+          const shadow = document.createElement("canvas"), lit = document.createElement("canvas");
+          shadow.width = shadow.height = lit.width = lit.height = side;
+          const sc = shadow.getContext("2d"), lc = lit.getContext("2d");
+          sc.fillStyle = `rgba(0,0,0,${tones.isLight ? 0.16 : 0.34})`;
+          sc.beginPath(); sc.moveTo(cx, cy); sc.arc(cx, cy, r, 0.16, Math.PI * 2 - 0.16); sc.closePath(); sc.fill();
+          lc.beginPath(); lc.moveTo(cx, cy); lc.arc(cx, cy, r, 0.16, Math.PI * 2 - 0.16); lc.closePath();
+          const sheen = lc.createRadialGradient(cx - r * 0.35, cy - r * 0.4, r * 0.1, cx, cy, r);
+          sheen.addColorStop(0, css(mix(tones.leaf, [1, 1, 1], 0.14))); sheen.addColorStop(1, css(mix(tones.leaf, [0, 0, 0], 0.3)));
+          lc.fillStyle = sheen; lc.fill();
+          lc.strokeStyle = css(mix(tones.leaf, [1, 1, 1], 0.3), 0.3); lc.lineWidth = Math.max(0.6, r * 0.018); lc.beginPath();
+          for (let k = 1; k < 12; k++) { const a = 0.16 + (k / 12) * (Math.PI * 2 - 0.32); lc.moveTo(cx, cy); lc.lineTo(cx + Math.cos(a) * r * 0.93, cy + Math.sin(a) * r * 0.93); }
+          lc.stroke();
+          if (pad.flower) {
+            for (let ring = 0; ring < 3; ring++) {
+              lc.fillStyle = css(mix(tones.bloom, [1, 1, 1], ring * 0.22), 0.9);
+              for (let k = 0; k < 9 - ring * 2; k++) {
+                const a = ring * 0.4 + (k / (9 - ring * 2)) * Math.PI * 2, reach = r * (0.36 - ring * 0.1);
+                lc.beginPath(); lc.ellipse(cx + r * 0.25 + Math.cos(a) * reach * 0.6, cy - r * 0.2 + Math.sin(a) * reach * 0.6, reach * 0.62, reach * 0.26, a, 0, 7); lc.fill();
+              }
+            }
           }
-        }
+          return { r, half: side * 0.5, shadow, lit };
+        });
+      }
+
+      function drawPad(pad, sprite, W, H, time, isShadow) {
+        const x = pad.u * W + Math.sin(time * 0.11 + pad.bob) * H * 0.006 + (isShadow ? sprite.r * 0.3 : 0);
+        const y = pad.v * H + Math.cos(time * 0.09 + pad.bob) * H * 0.005 + (isShadow ? sprite.r * 0.38 : 0);
+        const spin = pad.spin + Math.sin(time * 0.05 + pad.bob) * 0.15;
+        const c = Math.cos(spin), s = Math.sin(spin);
+        ctx.setTransform(c, s, -s, c, x, y);
+        ctx.drawImage(isShadow ? sprite.shadow : sprite.lit, -sprite.half, -sprite.half);
       }
 
       return {
@@ -329,36 +325,34 @@
           const W = ctx.canvas.width, H = ctx.canvas.height, aspect = W / H;
           const tones = palette(frame.colors);
           const key = `${W}x${H}:${frame.colors.bg}:${frame.colors.a}`;
-          if (key !== floorKey) { floorKey = key; floor = buildFloor(W, H, tones); caustics = ctx.createPattern(makeCaustics(tones.glint), "repeat"); veil = document.createElement("canvas"); veil.width = floor.width; veil.height = floor.height; }
-          steer(frame, aspect);
-          ctx.globalCompositeOperation = "source-over";
-          ctx.globalAlpha = 1;
-          ctx.drawImage(floor, 0, 0, W, H);
-          // Caustics: two layers of the tile slide past each other at half resolution, then go on as light.
-          const light = veil.getContext("2d");
-          const zoom = veil.height / 520;
-          light.setTransform(1, 0, 0, 1, 0, 0);
-          light.clearRect(0, 0, veil.width, veil.height);
-          light.fillStyle = caustics;
-          for (const [scale, vx, vy, alpha] of [[3.1, 3.1, 1.7, 0.06], [2.2, -2.3, 2.6, 0.05]]) {
-            light.globalAlpha = alpha * (tones.isLight ? 3 : 1);
-            light.setTransform(scale * zoom, 0.12 * zoom, -0.1 * zoom, scale * zoom, frame.time * vx * zoom, frame.time * vy * zoom);
-            light.fillRect(-veil.width, -veil.height, veil.width * 3, veil.height * 3);
+          if (key !== floorKey) {
+            floorKey = key; floor = buildFloor(W, H, tones); caustics = ctx.createPattern(makeCaustics(tones.glint), "repeat");
+            veil = document.createElement("canvas"); veil.width = Math.max(2, W >> 2); veil.height = Math.max(2, H >> 2); padSprites = bakePadSprites(H, tones);
           }
-          ctx.globalCompositeOperation = tones.isLight ? "soft-light" : "lighter";
-          ctx.drawImage(veil, 0, 0, W, H);
-          ctx.globalCompositeOperation = "source-over";
+          steer(frame, aspect);
+          ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = "source-over"; ctx.globalAlpha = 1;
+          ctx.drawImage(floor, 0, 0, W, H);
+          const light = veil.getContext("2d"), zoom = veil.height / 260;
+          light.setTransform(1, 0, 0, 1, 0, 0); light.clearRect(0, 0, veil.width, veil.height); light.fillStyle = caustics;
+          for (const [scale, vx, vy, alpha] of [[3.1, 3.1, 1.7, 0.06], [2.2, -2.3, 2.6, 0.05]]) {
+            const step = 192 * scale * zoom, inv = 1 / (scale * zoom);
+            const ox = ((frame.time * vx * zoom) % step + step) % step, oy = ((frame.time * vy * zoom) % step + step) % step;
+            light.globalAlpha = alpha * (tones.isLight ? 1.5 : 1);
+            light.setTransform(scale * zoom, 0, 0, scale * zoom, ox - step, oy - step);
+            light.fillRect(0, 0, (veil.width + step * 2) * inv, (veil.height + step * 2) * inv);
+          }
+          ctx.globalCompositeOperation = "lighter"; ctx.drawImage(veil, 0, 0, W, H); ctx.globalCompositeOperation = "source-over";
           ctx.fillStyle = `rgba(0,0,0,${tones.isLight ? 0.16 : 0.3})`;
-          for (const f of fish) { // shadows lie on the floor, further from fish that swim near the surface
+          for (const f of fish) {
             pose(f, H);
             const drop = (0.02 + 0.035 * f.depth) * H;
-            ctx.translate(drop * 0.8, drop);
+            ctx.setTransform(1, 0, 0, 1, drop * 0.8, drop);
             ctx.fill(f.path);
-            ctx.translate(-drop * 0.8, -drop);
           }
-          for (const pad of pads) drawPad(pad, W, H, tones, frame.time, true);
+          for (let idx = 0; idx < pads.length; idx++) drawPad(pads[idx], padSprites[idx], W, H, frame.time, true);
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
           for (const f of fish) drawFish(f, H, tones);
-          for (const petal of petals) { // petals drift with a faint breeze and wrap around
+          for (const petal of petals) {
             petal.u = (petal.u + (frame.dt || 0) * 0.0035 * petal.drift + 1) % 1;
             const x = petal.u * (W + 40) - 20, y = ((petal.v + 0.03 * Math.sin(frame.time * 0.07 * petal.drift + petal.spin)) % 1) * H;
             ctx.fillStyle = css(tones.bloom, 0.8);
@@ -366,7 +360,8 @@
             ctx.ellipse(x, y, petal.size * H, petal.size * H * 0.55, petal.spin + frame.time * 0.04 * petal.drift, 0, 7);
             ctx.fill();
           }
-          for (const pad of pads) drawPad(pad, W, H, tones, frame.time, false);
+          for (let idx = 0; idx < pads.length; idx++) drawPad(pads[idx], padSprites[idx], W, H, frame.time, false);
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
           ctx.lineWidth = Math.max(1, H * 0.0016);
           for (const ripple of ripples) { // rings on the surface
             const life = ripple.age / ripple.life;

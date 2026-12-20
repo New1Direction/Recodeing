@@ -14,6 +14,11 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
 
+#[path = "mcp_catalog_cli.rs"]
+mod catalog_cli;
+#[path = "mcp_project_trust.rs"]
+mod project_trust_cmd;
+
 pub(super) const MAX_SERVERS: usize = 256;
 pub(super) const MAX_NAME_BYTES: usize = 256;
 pub(super) const MAX_INSPECTION_BYTES: usize = 256 * 1024;
@@ -21,6 +26,29 @@ pub(super) const MAX_SELECTED_SERVERS: usize = 8;
 
 #[derive(Subcommand)]
 pub(super) enum Action {
+    /// List curated 1-Click MCP integration presets and their install/secret status.
+    Presets {
+        /// Output machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Install a curated MCP integration preset into personal settings (with optional 0600 lockbox secret).
+    Add {
+        preset: String,
+        /// Optional API token/connection URL stored in the owner-only `mcp-secrets.json` lockbox.
+        #[arg(long)]
+        secret: Option<String>,
+        /// Output machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove a personal MCP server from `settings.json`.
+    Remove {
+        name: String,
+        /// Output machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// List server preflight states as JSON without starting a server.
     List {
         /// List only personal settings, as used by --mcp-server.
@@ -43,14 +71,12 @@ pub(super) enum Action {
     },
     /// Remove a project-server approval without contacting a server.
     Revoke { name: String },
-    /// Review or change trust for the project's MCP settings, its settings file, its toolbox
-    /// scripts and its sandbox presets, without starting servers or running anything.
+    /// Review or change trust for the project's MCP settings, settings file, toolbox scripts, and sandbox presets.
     ProjectTrust {
         #[command(subcommand)]
         action: ProjectTrustAction,
     },
-    /// Expose Recodeing's TUI (`tui_snapshot`, `tui_act`, `tui_find`, `tui_cell`) and QA
-    /// checklist tools (`checklist_read`, `checklist_update`) as a stdio MCP server.
+    /// Expose Recodeing's TUI and QA checklist tools as a stdio MCP server.
     Serve {
         /// Attach to an active `recode --mcp` / `--mcp-socket` Unix socket instead of headless mode.
         #[arg(long, value_name = "SOCKET", conflicts_with = "checklist")]
@@ -69,13 +95,9 @@ pub(super) enum Action {
 
 #[derive(Subcommand)]
 pub(super) enum ProjectTrustAction {
-    /// Show the project trust scope, the review IDs, the project files that need trust, and the
-    /// current state.
+    /// Show project trust scope, review IDs, project files needing trust, and current state.
     Inspect,
-    /// Record project MCP trust with the inspection's `review_id`, settings trust for the
-    /// settings file's current contents with its `settings_review_id`, trust in project files
-    /// with their `review_id`s from `project_files`, or any of these. Each is separate: one does
-    /// not need or give another.
+    /// Record project MCP trust, settings trust, or project-file trust by review ID.
     #[command(group(
         clap::ArgGroup::new("grant_ids")
             .required(true)
@@ -83,21 +105,17 @@ pub(super) enum ProjectTrustAction {
             .args(["review_id", "settings_review_id", "file_review_id"])
     ))]
     Grant {
-        /// The inspection's `review_id`: trusts the project's MCP settings.
+        /// Review ID trusting the project's MCP settings.
         #[arg(long)]
         review_id: Option<String>,
-        /// The inspection's `settings_review_id`: trusts `.recode/settings.json` exactly as it is
-        /// now, so its hooks and gate rules apply. A later change needs trust again.
+        /// Settings review ID trusting `.recode/settings.json` as it currently stands.
         #[arg(long)]
         settings_review_id: Option<String>,
-        /// A `review_id` from the inspection's `project_files`: trusts that toolbox script or
-        /// sandbox preset exactly as it is now. Repeat it for more files. A later change needs
-        /// trust again.
+        /// File review ID from `project_files` trusting a toolbox script or sandbox preset.
         #[arg(long)]
         file_review_id: Vec<String>,
     },
-    /// Remove project MCP trust, settings trust and trust in every project file, without
-    /// stopping running servers.
+    /// Remove project MCP trust, settings trust, and trust in every project file.
     Revoke,
 }
 
@@ -112,6 +130,16 @@ pub(super) async fn run(action: Action) -> Result<()> {
         return crate::mcp_serve::run_serve(attach, checklist, width, height).await;
     }
     let dirs = Dirs::from_env().context("could not locate Recode settings")?;
+    match action {
+        Action::Presets { json } => return catalog_cli::run_presets(&dirs, json),
+        Action::Add {
+            preset,
+            secret,
+            json,
+        } => return catalog_cli::run_add(&dirs, &preset, secret.as_deref(), json),
+        Action::Remove { name, json } => return catalog_cli::run_remove(&dirs, &name, json),
+        _ => {}
+    }
     let cwd = std::env::current_dir().context("could not locate the project")?;
     let root = match &action {
         Action::Inspect { personal: true, .. } | Action::List { personal: true } => cwd
@@ -127,8 +155,11 @@ pub(super) async fn run(action: Action) -> Result<()> {
         Action::Inspect { name, personal } => inspect(&dirs, &root, &name, personal),
         Action::Approve { name, review_id } => approve(&dirs, &root, &name, &review_id),
         Action::Revoke { name } => revoke(&dirs, &root, &name),
-        Action::ProjectTrust { action } => project_trust(&dirs, &root, action),
-        Action::Serve { .. } => unreachable!("handled before inspection"),
+        Action::ProjectTrust { action } => project_trust_cmd::project_trust(&dirs, &root, action),
+        Action::Serve { .. }
+        | Action::Presets { .. }
+        | Action::Add { .. }
+        | Action::Remove { .. } => unreachable!("handled before inspection"),
     })
     .await
     .context("MCP inspection task failed")??;
@@ -137,207 +168,6 @@ pub(super) async fn run(action: Action) -> Result<()> {
         .context("could not write MCP report")?;
     stdout.flush().context("could not write MCP report")?;
     Ok(())
-}
-
-fn project_trust(dirs: &Dirs, root: &Path, action: ProjectTrustAction) -> Result<String> {
-    let id = ProjectTrust::review_id(root)
-        .map_err(|error| anyhow::anyhow!("cannot review project MCP trust ({})", error.code()))?;
-    let root_text = root.to_str().context("project path is not valid UTF-8")?;
-    let trust = ProjectTrust::new(dirs.mcp_project_trust_file());
-    let check = || {
-        trust
-            .is_trusted(root)
-            .map_err(|error| anyhow::anyhow!("cannot check project MCP trust ({})", error.code()))
-    };
-    // The settings file is hashed as bytes, never parsed or shown: reviewing it is the person's
-    // part, with the file open in front of them.
-    // A file that cannot be read (too large, not text) is never loaded either; it only blocks
-    // granting settings trust, not reviewing MCP trust.
-    let (settings_text, settings_unreadable) = match settings::read_project_text(root) {
-        Ok(text) => (text, None),
-        Err(error) => (None, Some(error.code())),
-    };
-    let settings_id = settings_text
-        .as_deref()
-        .map(|text| ProjectTrust::settings_review_id(root, text.as_bytes()))
-        .transpose()
-        .map_err(|error| anyhow::anyhow!("cannot review project settings ({})", error.code()))?;
-    let check_settings = || -> Result<bool> {
-        match &settings_text {
-            Some(text) => trust
-                .is_settings_trusted(root, text.as_bytes())
-                .map_err(|error| {
-                    anyhow::anyhow!("cannot check project settings trust ({})", error.code())
-                }),
-            None => Ok(false),
-        }
-    };
-    let (files, file_warnings) = super::project_files::list(dirs, root);
-    let mut files_changed = 0;
-    let (format, status, settings_status) = match action {
-        ProjectTrustAction::Inspect => (
-            "recode-mcp-project-trust-inspection@v1",
-            if check()? { "trusted" } else { "untrusted" },
-            settings_state(
-                settings_text.as_deref(),
-                settings_unreadable.is_some(),
-                check_settings()?,
-            ),
-        ),
-        ProjectTrustAction::Grant {
-            review_id,
-            settings_review_id,
-            file_review_id,
-        } => {
-            if review_id.is_none() && settings_review_id.is_none() && file_review_id.is_empty() {
-                bail!("give --review-id, --settings-review-id, --file-review-id, or more than one");
-            }
-            let file_grants = super::project_files::matching(&files, &file_review_id)?;
-            if review_id.as_ref().is_some_and(|given| *given != id) {
-                bail!("project MCP trust review ID no longer matches; inspect it again");
-            }
-            // Every review given is checked before anything is written.
-            let settings_grant = match (&settings_review_id, &settings_text, &settings_id) {
-                (None, _, _) => None,
-                (Some(_), _, _) if settings_unreadable.is_some() => bail!(
-                    "cannot read project settings ({})",
-                    settings_unreadable.unwrap_or_default()
-                ),
-                (Some(_), None, _) | (Some(_), _, None) => {
-                    bail!("this project has no .recode/settings.json to trust")
-                }
-                (Some(given), Some(text), Some(current)) => {
-                    if given != current {
-                        bail!(
-                            "project settings review ID no longer matches; the file changed, so read it and inspect again"
-                        );
-                    }
-                    Some((given, text))
-                }
-            };
-            let mcp_status = match &review_id {
-                None if check()? => "trusted",
-                None => "untrusted",
-                Some(_) if check()? => "already_trusted",
-                Some(given) => {
-                    trust.grant_reviewed(root, given).map_err(|error| {
-                        anyhow::anyhow!("cannot record project MCP trust ({})", error.code())
-                    })?;
-                    if !check()? {
-                        bail!(
-                            "project MCP trust was not found after writing; inspect it before trying again"
-                        );
-                    }
-                    "trusted"
-                }
-            };
-            let settings_status = match settings_grant {
-                None => settings_state(
-                    settings_text.as_deref(),
-                    settings_unreadable.is_some(),
-                    check_settings()?,
-                ),
-                Some(_) if check_settings()? => "already_trusted",
-                Some((given, text)) => {
-                    trust
-                        .grant_settings_reviewed(root, text.as_bytes(), given)
-                        .map_err(|error| {
-                            anyhow::anyhow!(
-                                "cannot record project settings trust ({})",
-                                error.code()
-                            )
-                        })?;
-                    if !check_settings()? {
-                        bail!(
-                            "project settings trust was not found after writing; inspect it before trying again"
-                        );
-                    }
-                    "trusted"
-                }
-            };
-            files_changed = super::project_files::grant(&trust, root, &file_grants)?;
-            (
-                "recode-mcp-project-trust-result@v1",
-                mcp_status,
-                settings_status,
-            )
-        }
-        ProjectTrustAction::Revoke => {
-            let removed = trust.revoke(root).map_err(|error| {
-                anyhow::anyhow!("cannot remove project MCP trust ({})", error.code())
-            })?;
-            if removed && check()? {
-                bail!("project MCP trust still exists; inspect it before trying again");
-            }
-            let settings_removed = trust.revoke_settings(root).map_err(|error| {
-                anyhow::anyhow!("cannot remove project settings trust ({})", error.code())
-            })?;
-            if settings_removed && check_settings()? {
-                bail!("project settings trust still exists; inspect it before trying again");
-            }
-            files_changed = trust.revoke_files(root).map_err(|error| {
-                anyhow::anyhow!("cannot remove project file trust ({})", error.code())
-            })?;
-            (
-                "recode-mcp-project-trust-result@v1",
-                if removed || settings_removed || files_changed > 0 {
-                    "revoked"
-                } else {
-                    "not_found"
-                },
-                if settings_removed {
-                    "revoked"
-                } else {
-                    settings_state(
-                        settings_text.as_deref(),
-                        settings_unreadable.is_some(),
-                        false,
-                    )
-                },
-            )
-        }
-    };
-    let current_id = ProjectTrust::review_id(root)
-        .map_err(|error| anyhow::anyhow!("cannot verify project MCP trust ({})", error.code()))?;
-    if current_id != id {
-        bail!("project directory changed during the trust operation; inspect the recorded state");
-    }
-    let project_files = super::project_files::report(&trust, root, &files)?;
-    Ok(serde_json::to_string_pretty(&json!({
-        "format": format,
-        "project_root": root_text,
-        "scope": "project_mcp_settings",
-        "review_id": id,
-        "status": status,
-        "project_settings_loaded": false,
-        "server_approval_required": true,
-        "other_project_settings_trusted": matches!(settings_status, "trusted" | "already_trusted"),
-        "settings_file": ".recode/settings.json",
-        "settings_scope": "project_settings_file_contents",
-        "settings_review_id": settings_id,
-        "settings_status": settings_status,
-        "settings_change_needs_trust_again": true,
-        "files_scope": "project_file_contents",
-        "project_files": project_files,
-        "project_file_warnings": file_warnings,
-        "files_changed": files_changed,
-        "file_change_needs_trust_again": true,
-        "trusted_toolbox_scripts_run_outside_sandbox": true,
-        "running_servers_stopped": false,
-        "servers_started": false,
-        "agent_integration": false,
-    }))?)
-}
-
-/// The settings file's trust as it is now: `trusted`, `untrusted`, `no_file`, or `unreadable`
-/// (too large or not text; such a file is never loaded either).
-fn settings_state(text: Option<&str>, unreadable: bool, trusted: bool) -> &'static str {
-    match (text, unreadable, trusted) {
-        (_, true, _) => "unreadable",
-        (None, false, _) => "no_file",
-        (Some(_), false, true) => "trusted",
-        (Some(_), false, false) => "untrusted",
-    }
 }
 
 /// The merged MCP settings, project servers included: these commands inspect and approve them,

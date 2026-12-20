@@ -19,6 +19,17 @@ pub fn process_env() -> EnvReader {
     Arc::new(|name| std::env::var(name).ok())
 }
 
+/// An [`EnvReader`] checking the real process environment first and falling back to the user's
+/// `0600` `mcp-secrets.json` lockbox under `data_dir`.
+pub fn process_env_with_lockbox(data_dir: std::path::PathBuf) -> EnvReader {
+    Arc::new(move |name| {
+        std::env::var(name)
+            .ok()
+            .filter(|v| !v.is_empty())
+            .or_else(|| recode_ext::mcp_catalog::read_mcp_secret(&data_dir, name))
+    })
+}
+
 /// Why a value could not be expanded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExpandError {

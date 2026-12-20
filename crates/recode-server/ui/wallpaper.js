@@ -20,7 +20,7 @@
 (() => {
   const scenes = globalThis.RecodeScenes;
   const STORAGE_KEY = "recode-wallpaper";
-  const DEFAULT_SELECTION = { source: "none", dim: 35, blur: 0, reactive: true };
+  const DEFAULT_SELECTION = { source: "none", dim: 35, blur: 0, reactive: true, paused: false };
   const MAX_DIM = 90;
   const MAX_BLUR = 40;
   const SAVE_DEBOUNCE_MS = 350;
@@ -48,7 +48,6 @@
   ];
 
   const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
-  const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   function sanitizeSelection(raw) {
     const input = raw && typeof raw === "object" ? raw : {};
@@ -60,6 +59,7 @@
       dim: clamp(Math.round(Number(input.dim ?? DEFAULT_SELECTION.dim)) || 0, 0, MAX_DIM),
       blur: clamp(Math.round(Number(input.blur ?? DEFAULT_SELECTION.blur)) || 0, 0, MAX_BLUR),
       reactive: input.reactive !== false,
+      paused: Boolean(input.paused),
     };
   }
 
@@ -96,9 +96,12 @@
       get reactive() {
         return state.selection.reactive;
       },
+      get paused() {
+        return Boolean(state.selection.paused);
+      },
     };
 
-    const canPlay = () => !document.hidden && !reducedMotion();
+    const canPlay = () => !document.hidden && !state.selection.paused;
 
     function tellFrame(extra) {
       const current = state.current;
@@ -132,11 +135,19 @@
       else current.element.pause();
     }
 
+    let sampleProbe = null;
+    let sampleCtx = null;
+    let cachedSample = null;
+    let cachedSampleAt = 0;
+
     function applyLook() {
+      const blurPx = state.selection.blur;
       layer.style.setProperty("--wp-dim", `${state.selection.dim}%`);
-      layer.style.setProperty("--wp-blur", `${state.selection.blur}px`);
+      layer.style.setProperty("--wp-blur", `${blurPx}px`);
       // Blurring pulls in transparent edges; scale up just enough to hide them.
-      layer.style.setProperty("--wp-zoom", String(1 + state.selection.blur / 260));
+      layer.style.setProperty("--wp-zoom", blurPx > 0 ? String(1 + blurPx / 260) : "1");
+      // Avoid allocating an offscreen full-viewport filter texture when blur is 0.
+      layer.dataset.wpBlurred = blurPx > 0 ? "true" : "false";
     }
 
     function retire(previous) {
@@ -215,14 +226,24 @@
     return {
       isActive: () => Boolean(state.current),
       setLook(selection) {
-        state.selection = { ...state.selection, dim: selection.dim, blur: selection.blur, reactive: selection.reactive };
+        state.selection = {
+          ...state.selection,
+          dim: selection.dim,
+          blur: selection.blur,
+          reactive: selection.reactive,
+          paused: Boolean(selection.paused),
+        };
         applyLook();
         applyActivity();
+        state.current?.player?.sync?.();
+        syncPlayback();
         tellFrame({});
       },
       /** `resolved` is null (none), `{ scene }` or `{ kind, url }`. Returns false if it cannot run. */
       setSource(selection, resolved) {
         state.selection = { ...selection };
+        cachedSample = null;
+        cachedSampleAt = 0;
         applyLook();
         if (!resolved) {
           show(null);
@@ -249,6 +270,8 @@
       },
       refreshColors() {
         state.colors = themeColors();
+        cachedSample = null;
+        cachedSampleAt = 0;
         state.current?.player?.refresh();
         tellFrame({});
       },
@@ -259,14 +282,28 @@
       sampleColor() {
         const current = state.current;
         if (!current || current.kind === "html") return null;
+        if (state.selection.source.startsWith("builtin:")) {
+          if (cachedSample) return cachedSample;
+          const { bg, a, b } = state.colors;
+          const ch = (idx) =>
+            Math.round(clamp(bg[idx] * 0.64 + a[idx] * 0.26 + b[idx] * 0.1, 0, 1) * 255)
+              .toString(16)
+              .padStart(2, "0");
+          cachedSample = `#${ch(0)}${ch(1)}${ch(2)}`;
+          return cachedSample;
+        }
+        const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+        const ttl = current.kind === "image" ? 60_000 : 4_000;
+        if (cachedSample && now - cachedSampleAt < ttl) return cachedSample;
         try {
-          // A WebGL frame can only be copied in the same task that drew it.
-          current.player?.drawNow();
-          const probe = document.createElement("canvas");
-          probe.width = probe.height = SAMPLE_SIZE;
-          const context = probe.getContext("2d", { willReadFrequently: true });
-          context.drawImage(current.element, 0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
-          const data = context.getImageData(0, 0, SAMPLE_SIZE, SAMPLE_SIZE).data;
+          if (!sampleProbe) {
+            sampleProbe = document.createElement("canvas");
+            sampleProbe.width = sampleProbe.height = SAMPLE_SIZE;
+            sampleCtx = sampleProbe.getContext("2d", { willReadFrequently: true });
+          }
+          if (!sampleCtx) return null;
+          sampleCtx.drawImage(current.element, 0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
+          const data = sampleCtx.getImageData(0, 0, SAMPLE_SIZE, SAMPLE_SIZE).data;
           const sum = [0, 0, 0];
           for (let index = 0; index < data.length; index += 4) {
             sum[0] += data[index];
@@ -274,7 +311,9 @@
             sum[2] += data[index + 2];
           }
           const count = data.length / 4;
-          return `#${sum.map((channel) => Math.round(channel / count).toString(16).padStart(2, "0")).join("")}`;
+          cachedSample = `#${sum.map((channel) => Math.round(channel / count).toString(16).padStart(2, "0")).join("")}`;
+          cachedSampleAt = now;
+          return cachedSample;
         } catch {
           return null; // a media file the browser will not let a canvas read
         }
@@ -377,8 +416,17 @@
       engine.setLook(model.selection);
       queueSave();
     });
+    const pausedRow = element("label", "ascii-toggle-row");
+    const pausedBox = element("input");
+    pausedBox.type = "checkbox";
+    pausedRow.append(pausedBox, element("span", "", "Pause wallpaper motion"));
+    pausedBox.addEventListener("change", () => {
+      model.selection = { ...model.selection, paused: pausedBox.checked };
+      engine.setLook(model.selection);
+      queueSave();
+    });
     const looks = element("div", "wp-looks");
-    looks.append(dim.row, blur.row, reactiveRow);
+    looks.append(dim.row, blur.row, reactiveRow, pausedRow);
     mount.replaceChildren(head, pills, grid, looks, status, picker);
 
     function say(message, tone) {
@@ -458,6 +506,7 @@
       dim.sync();
       blur.sync();
       reactiveBox.checked = model.selection.reactive;
+      pausedBox.checked = Boolean(model.selection.paused);
       looks.hidden = model.selection.source === "none";
       markActive();
       if (announce) queueSave();
@@ -675,7 +724,6 @@
 
     // --- environment changes
     document.addEventListener("visibilitychange", () => engine.syncPlayback());
-    window.matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", () => engine.syncPlayback());
 
     // --- start
     async function load() {

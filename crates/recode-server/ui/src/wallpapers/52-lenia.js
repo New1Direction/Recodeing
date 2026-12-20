@@ -13,12 +13,12 @@
 (() => {
   const { register, kit } = globalThis.RecodeScenes;
 
-  const KERNEL_RADIUS = 10; // cells
+  const KERNEL_RADIUS = 7; // cells
   const GROWTH_CENTRE = 0.15; // the neighbourhood average at which a cell grows fastest
   const GROWTH_WIDTH = 0.015;
-  const TIME_STEP = 0.1;
+  const TIME_STEP = 0.19;
   const BIRTH_CELL = 32; // births are decided per block of this many cells
-  const BIRTH_EVERY = 120; // simulation steps between rounds of births
+  const BIRTH_EVERY = 60; // simulation steps between rounds of births
   const SEED_SIDE = 20;
   // One glider, 20 x 20 cells, each digit a ninth of full strength.
   const SEED_ROWS = [
@@ -61,10 +61,10 @@
     note: "Soft creatures gliding in dark water",
     family: "living",
     scale: 0.5,
-    warmup: 45,
+    warmup: 24,
     create: kit.feedback({
-      size: 176,
-      steps: 2,
+      size: 152,
+      steps: 1,
       init: `${SEED_GLSL}
         void main() { outColor = vec4(birth(0.0, 0.22).x, 0.0, 0.0, 0.0); }`,
       sim: `${SEED_GLSL}
