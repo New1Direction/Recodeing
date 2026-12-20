@@ -1,13 +1,29 @@
-/* Consumer "Builder" vs Pro "Dev" Mode Switcher, Vertical Business Starters,
- * and Hosted Free-Trial / Stripe Pro Gateway Bar. */
+/* Consumer "Builder" vs Pro "Dev" Mode Switcher & Hosted Cloud Gateway Strip (theme-aware). */
+
+.rc-studio-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px 8px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.rc-studio-mode-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
 
 .rc-exp-seg {
   display: inline-flex;
   align-items: center;
   padding: 2px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-soft);
+  background: color-mix(in srgb, var(--bg) 52%, transparent);
   flex-shrink: 0;
 }
 
@@ -18,9 +34,9 @@
   color: var(--muted);
   font-size: 11px;
   font-weight: 600;
-  padding: 3px 9px;
+  padding: 3px 10px;
   cursor: pointer;
-  transition: background 120ms ease, color 120ms ease;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 .rc-exp-btn:hover {
@@ -28,23 +44,15 @@
 }
 
 .rc-exp-btn.is-active {
-  background: rgba(74, 222, 128, 0.16);
-  color: #4ade80;
-}
-
-.rc-builder-top-actions {
-  display: none;
-  align-items: center;
-  gap: 6px;
-}
-
-body.rc-mode-builder .rc-builder-top-actions {
-  display: inline-flex;
+  background: var(--mint-soft);
+  color: var(--mint);
 }
 
 /* In Simple Builder Mode, hide Git hunks, terminal panes, raw file tree, and CLI chrome */
 body.rc-mode-builder #nav-files,
-body.rc-mode-builder #rail-tools-section,
+body.rc-mode-builder #rail-tools-toggle,
+body.rc-mode-builder #rail-tools-list,
+body.rc-mode-builder #split-wrap,
 body.rc-mode-builder #split-trigger,
 body.rc-mode-builder #changes-trigger,
 body.rc-mode-builder #top-orch-pill,
@@ -58,26 +66,12 @@ body.rc-mode-builder .rc-dev-only-ctrl {
   display: none !important;
 }
 
-.rc-biz-templates {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.rc-biz-heading {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
 .rc-trial-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  padding-top: 7px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding-top: 8px;
+  border-top: 1px solid var(--border-soft);
 }

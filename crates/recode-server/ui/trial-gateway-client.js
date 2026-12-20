@@ -282,10 +282,6 @@
   }
 
   function injectGatewayStrips() {
-    const qc = document.querySelector(".rc-home-quick-connect");
-    if (qc && !qc.querySelector("[data-rc-trial-strip]")) {
-      qc.append(buildGatewayStrip());
-    }
     const mpBar = document.getElementById("rc-provider-connect-bar");
     if (mpBar && !mpBar.querySelector("[data-rc-trial-strip]")) {
       mpBar.append(buildGatewayStrip());
@@ -295,10 +291,10 @@
   function boot() {
     void maybeClaimCheckoutReturn();
     injectGatewayStrips();
-    const homeView = document.getElementById("home-view");
-    if (homeView && typeof MutationObserver !== "undefined") {
+    const modelsModal = document.getElementById("models-modal");
+    if (modelsModal && typeof MutationObserver !== "undefined") {
       const obs = new MutationObserver(() => injectGatewayStrips());
-      obs.observe(homeView, { childList: true, subtree: true });
+      obs.observe(modelsModal, { childList: true });
     }
   }
 

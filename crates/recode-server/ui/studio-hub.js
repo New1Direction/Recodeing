@@ -280,7 +280,13 @@
   }
 
   function consolidateSecondaryTriggers() {
-    for (const id of ["app-new-trigger", "orb-fleet-trigger", "mp-share-trigger", "rc-bakeoff-trigger"]) {
+    for (const id of [
+      "app-new-trigger",
+      "orb-fleet-trigger",
+      "mp-share-trigger",
+      "rc-bakeoff-trigger",
+      "rc-ship-trigger",
+    ]) {
       const el = document.getElementById(id);
       if (el) el.classList.add("rc-consolidated-in-studio");
     }
@@ -449,6 +455,8 @@
       );
     }
 
+    const modeSwitch = globalThis.RecodeExperienceMode?.buildModeSwitch?.();
+    if (modeSwitch) menuPopoverEl.append(modeSwitch);
     menuPopoverEl.append(secCreate, secPro, secSys);
   }
 

@@ -99,8 +99,8 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #4ade80;
-  box-shadow: 0 0 8px rgba(74, 222, 128, 0.7);
+  background: var(--mint);
+  box-shadow: 0 0 8px var(--mint);
 }
 
 .rc-studio-popover {
@@ -111,11 +111,12 @@
   width: 340px;
   padding: 10px;
   border-radius: 14px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(14, 17, 24, 0.96);
+  border: 1px solid var(--border);
+  background: var(--modal-glass, color-mix(in srgb, var(--panel) 96%, transparent));
+  color: var(--text);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
-  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.32);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -153,7 +154,7 @@
 }
 
 .rc-studio-item:hover {
-  background: rgba(255, 255, 255, 0.07);
+  background: var(--surface-hover);
 }
 
 .rc-studio-item-left {
@@ -189,17 +190,17 @@
   font-family: var(--font-mono);
   padding: 2px 7px;
   border-radius: 999px;
-  border: 1px solid rgba(74, 222, 128, 0.35);
-  background: rgba(74, 222, 128, 0.12);
-  color: #4ade80;
+  border: 1px solid var(--mint-border);
+  background: var(--mint-soft);
+  color: var(--mint);
   white-space: nowrap;
 }
 
 /* Built-In Full-Stack App DB Inspector Drawer */
 .rc-db-drawer {
   padding: 10px 12px;
-  border-bottom: 1px solid rgba(96, 165, 250, 0.25);
-  background: rgba(12, 19, 31, 0.9);
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -213,7 +214,8 @@
   gap: 10px;
   padding: 5px 8px;
   border-radius: 7px;
-  background: rgba(0, 0, 0, 0.32);
+  background: var(--card);
+  border: 1px solid var(--border-soft);
   font-size: 12px;
 }
 
@@ -322,11 +324,11 @@
   max-width: 360px;
   padding: 11px 14px;
   border-radius: 12px;
-  border: 1px solid rgba(74, 222, 128, 0.38);
-  background: rgba(13, 18, 26, 0.96);
+  border: 1px solid var(--mint-border);
+  background: var(--modal-glass, color-mix(in srgb, var(--panel) 96%, transparent));
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
-  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.3);
   color: var(--text);
   font-size: 12.5px;
   display: flex;
@@ -336,7 +338,7 @@
 }
 
 .rc-update-toast.rc-update-toast-err {
-  border-color: rgba(251, 113, 133, 0.48);
+  border-color: color-mix(in srgb, var(--coral) 50%, var(--border));
 }
 
 /* 1-Click MCP Integrations Modal */
@@ -344,7 +346,7 @@
   position: fixed;
   inset: 0;
   z-index: 2100;
-  background: rgba(5, 8, 13, 0.72);
+  background: rgba(5, 8, 13, 0.56);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   display: flex;
@@ -361,9 +363,10 @@
   width: min(680px, 96vw);
   max-height: 84vh;
   border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(14, 18, 26, 0.98);
-  box-shadow: 0 28px 64px rgba(0, 0, 0, 0.65);
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 28px 64px rgba(0, 0, 0, 0.42);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -375,7 +378,7 @@
   justify-content: space-between;
   gap: 14px;
   padding: 16px 18px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  border-bottom: 1px solid var(--border-soft);
 }
 
 .rc-mcp-header-copy h3 {
@@ -399,10 +402,10 @@
 }
 
 .rc-mcp-card {
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--border-soft);
   border-radius: 11px;
   padding: 11px 13px;
-  background: rgba(255, 255, 255, 0.025);
+  background: var(--card);
 }
 
 .rc-mcp-card-top {
@@ -433,14 +436,14 @@
   font-family: var(--font-mono);
   padding: 2px 7px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid var(--border);
   color: var(--muted);
 }
 
 .rc-mcp-pill.ok {
-  border-color: rgba(74, 222, 128, 0.4);
-  background: rgba(74, 222, 128, 0.12);
-  color: #4ade80;
+  border-color: var(--mint-border);
+  background: var(--mint-soft);
+  color: var(--mint);
 }
 
 .rc-mcp-pill.warn {
@@ -463,8 +466,8 @@
   font-size: 11.5px;
   font-family: var(--font-mono);
   border-radius: 7px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(0, 0, 0, 0.36);
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg) 65%, var(--panel));
   color: var(--text);
 }
 
@@ -490,8 +493,8 @@
   gap: 8px;
   padding: 10px 12px;
   border-radius: 11px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-soft);
+  background: var(--card);
 }
 
 .rc-conn-head-row {
@@ -668,48 +671,9 @@
   padding: 5px 8px;
   font-size: 12.5px;
   border-radius: 7px;
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  background: rgba(0, 0, 0, 0.24);
+  border: 1px solid var(--border-soft);
+  background: color-mix(in srgb, var(--bg) 55%, var(--card));
   color: var(--text);
-}
-
-.rc-home-quick-connect {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 10px;
-}
-
-.rc-qc-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.rc-qc-actions,
-.rc-qc-key-form {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
-}
-
-.rc-qc-prov-sel {
-  width: auto;
-  min-width: 136px;
-}
-
-.rc-qc-key-input {
-  flex: 1;
-  min-width: 180px;
-}
-
-.rc-home-blueprints {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
-  gap: 9px;
 }
 
 .rc-blueprint-card {
@@ -719,17 +683,17 @@
   gap: 4px;
   padding: 11px 13px;
   border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--border-soft);
+  background: color-mix(in srgb, var(--panel) 78%, transparent);
   color: var(--text);
   text-align: left;
   cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 
 .rc-blueprint-card:hover {
-  background: rgba(255, 255, 255, 0.055);
-  border-color: rgba(255, 255, 255, 0.18);
+  background: var(--card);
+  border-color: var(--border);
 }
 
 .rc-blueprint-top {

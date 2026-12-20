@@ -2,6 +2,12 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [1.17.0] - 2026-12-20
+
+### Changed
+- **Serene Home & Topbar Decluttering + Theme-Aware Surface Polish (`home-quickstart.js`, `experience-mode.js`, `trial-gateway-client.js`, `studio-hub.js`, `rebot-home.css`, `builder-launch.css`, `studio-fullstack.css`, `cloud-multiplayer.css`).** Removed the duplicate starter grids, multi-row quick-connect banner, and plan upsell strip from `#home-view` (mounting the cloud gateway strip strictly inside the **Models** modal and swapping `.rebot-starters` in-place to 3 native starter tiles in **Builder** mode), consolidated redundant `Preview App / Phone QR / Publish / Ship` topbar buttons and the `Builder | Pro Dev` mode switcher into the **Studio** popover, and replaced hardcoded dark-only `rgba(...)` popover/card overrides with theme tokens (`var(--panel)`, `var(--card)`, `var(--border)`, `var(--mint-soft)`) for cohesive dark, light, and glass rendering.
+- **Turbo-Optimized Live Wallpapers, SVG Pixel Backdrops, Glass Materials, Snow & `0ms` Instant Theme Switching (`_runtime.js`, `wallpaper.js`, `backdrop.ts`, `material-render.js`, `material.css`, `snow.js`, `dashboard.js`, `dashboard.css`).** Eliminated full-screen offscreen `filter: blur(0px)` GPU render passes when wallpaper blur is `0`, replaced 120Hz `requestAnimationFrame` busy-spinning with paced timer+rAF wakeups and automatic `8 FPS` unfocused ambient power-save, dirty-checked static WebGL uniforms, batched 60–130 individual animated SVG `<rect>` nodes into 2–4 GPU-composited `<g>` layers with `(scene, moment)` DOM memoization, removed double-nested `backdrop-filter` passes inside `.mat-host`, cached grain/dither data URLs and `.shell-merge` clip paths, batched snow particle draws without software `shadowBlur`, and froze 1,500+ node CSS transitions during `applyTheme()` while reusing `#theme-grid` swatches for `0ms` instant theme & preset switching.
+
 ## [1.16.1] - 2026-12-20
 
 ### Added

@@ -1,8 +1,8 @@
 "use strict";
 // Everyday Consumer / Business "Builder" Mode vs Pro "Dev" Mode Switcher + 3 Vertical Business
 // App Starters (`?mode=builder&template=quotes|inventory|booking`).
-// In Builder mode, Git hunks, terminal panes, swarms, and raw repo chrome step out of the way,
-// leaving a calm 4-action surface: Chat, Preview App, Phone QR, and Publish. Pure DOM APIs only.
+// Keeps the topbar and Home completely uncluttered: in Builder mode, updates the existing 3-tile
+// `.rebot-starters` row in-place rather than stacking duplicate grids or topbar buttons.
 (() => {
   const MODE_KEY = "recode.experience_mode";
 
@@ -11,6 +11,7 @@
       id: "quotes",
       icon: "list",
       name: "Client Quotes & Invoices",
+      shortSub: "Itemized quotes, status pills & print PDFs",
       summary: "Create itemized quotes, track Paid/Pending status, and print clean client PDFs.",
       idea: "Build a polished Client Quote & Invoice Manager for a small business: add client name/email, itemized line items (qty, rate, tax %), status pills (Draft, Sent, Paid), revenue summary cards, search/filter, and a clean Print Invoice view, persisted with RecodeDB.",
     },
@@ -18,6 +19,7 @@
       id: "inventory",
       icon: "layers",
       name: "Inventory & Order Tracker",
+      shortSub: "SKUs, +/- stock counts, low-stock alerts & CSV",
       summary: "Track SKUs, stock counts, low-stock alerts, and quick restock orders.",
       idea: "Build a modern Inventory & Stock Order Tracker for a business: SKU table with category tags, instant +1/-1 stock buttons, automatic Low-Stock alert banner when quantity drops below reorder threshold, and CSV export, persisted with RecodeDB.",
     },
@@ -25,6 +27,7 @@
       id: "booking",
       icon: "phone",
       name: "Booking & Lead Portal",
+      shortSub: "Service picker, client slots & owner schedule",
       summary: "Accept client appointments, service requests, and manage your daily schedule.",
       idea: "Build a mobile-friendly Client Booking & Lead Capture App: service & duration picker, date/time slot selector, customer contact form, and an Owner Schedule dashboard tab to confirm or complete bookings, persisted with RecodeDB.",
     },
@@ -57,20 +60,9 @@
     return el;
   }
 
-  function icoBtn(iconName, label, cls, onClick, title) {
-    const b = make("button", cls || "button quiet theme-trigger", label);
-    b.type = "button";
-    if (title) b.title = title;
-    if (typeof globalThis.rcSetIconText === "function") {
-      globalThis.rcSetIconText(b, iconName, label, 13);
-    }
-    if (onClick) b.addEventListener("click", () => onClick(b));
-    return b;
-  }
-
   let currentMode = "developer";
-  let builderBtn = null;
-  let devBtn = null;
+  let devStarterBackup = null;
+  let syncedStartersNode = null;
 
   function detectInitialMode() {
     try {
@@ -87,20 +79,82 @@
     return "developer";
   }
 
+  function buildNativeStarterTile(tpl) {
+    const tile = make("button", "rebot-starter-tile");
+    tile.type = "button";
+    const icoWrap = make("span", "rebot-starter-ico");
+    if (typeof globalThis.rcIcon === "function") {
+      icoWrap.append(globalThis.rcIcon(tpl.icon, 15));
+    }
+    const body = make("span", "rebot-starter-body");
+    body.append(
+      make("strong", "rebot-starter-title", tpl.name),
+      make("span", "rebot-starter-sub", tpl.shortSub || tpl.summary),
+    );
+    tile.append(icoWrap, body);
+    tile.addEventListener("click", () => void launchBusinessTemplate(tpl.id));
+    return tile;
+  }
+
+  function syncHomeStarters() {
+    const starters = document.querySelector("#home-view .rebot-shell.is-local .rebot-starters");
+    if (!starters) return;
+    if (starters !== syncedStartersNode) {
+      syncedStartersNode = starters;
+      devStarterBackup = Array.from(starters.childNodes);
+    }
+    if (currentMode === "builder") {
+      if (starters.dataset.rcMode === "builder") return;
+      starters.dataset.rcMode = "builder";
+      starters.replaceChildren(...Object.values(BUSINESS_TEMPLATES).map(buildNativeStarterTile));
+    } else if (starters.dataset.rcMode === "builder") {
+      delete starters.dataset.rcMode;
+      if (devStarterBackup && devStarterBackup.length) {
+        starters.replaceChildren(...devStarterBackup);
+      }
+    }
+  }
+
+  function buildModeSwitch() {
+    const row = make("div", "rc-studio-mode-bar");
+    const label = make("span", "rc-studio-mode-label", "Workspace");
+    const seg = make("div", "rc-exp-seg");
+    seg.setAttribute("role", "group");
+    seg.setAttribute("aria-label", "Interface mode");
+
+    const bBtn = make("button", `rc-exp-btn${currentMode === "builder" ? " is-active" : ""}`, "Builder");
+    bBtn.type = "button";
+    bBtn.setAttribute("aria-pressed", currentMode === "builder" ? "true" : "false");
+    bBtn.title = "Simple Builder mode: calm chat, live app preview & 1-click publish";
+
+    const dBtn = make("button", `rc-exp-btn${currentMode !== "builder" ? " is-active" : ""}`, "Pro Dev");
+    dBtn.type = "button";
+    dBtn.setAttribute("aria-pressed", currentMode !== "builder" ? "true" : "false");
+    dBtn.title = "Pro Developer mode: full Files, Git Changes, Split Terminal, Cloud Orbs & MCP";
+
+    const syncBtns = () => {
+      const isB = currentMode === "builder";
+      bBtn.classList.toggle("is-active", isB);
+      bBtn.setAttribute("aria-pressed", isB ? "true" : "false");
+      dBtn.classList.toggle("is-active", !isB);
+      dBtn.setAttribute("aria-pressed", !isB ? "true" : "false");
+    };
+    bBtn.addEventListener("click", () => { setMode("builder"); syncBtns(); });
+    dBtn.addEventListener("click", () => { setMode("developer"); syncBtns(); });
+
+    seg.append(bBtn, dBtn);
+    row.append(label, seg);
+    return row;
+  }
+
   function setMode(nextMode, persist = true) {
     currentMode = nextMode === "builder" ? "builder" : "developer";
     document.body?.classList.toggle("rc-mode-builder", currentMode === "builder");
     document.body?.classList.toggle("rc-mode-developer", currentMode !== "builder");
-    if (builderBtn && devBtn) {
-      builderBtn.classList.toggle("is-active", currentMode === "builder");
-      builderBtn.setAttribute("aria-pressed", currentMode === "builder" ? "true" : "false");
-      devBtn.classList.toggle("is-active", currentMode !== "builder");
-      devBtn.setAttribute("aria-pressed", currentMode !== "builder" ? "true" : "false");
-    }
     if (persist) {
       try { globalThis.localStorage?.setItem(MODE_KEY, currentMode); } catch {}
     }
-    renderBuilderHomeTemplates();
+    syncHomeStarters();
   }
 
   async function launchBusinessTemplate(tplId) {
@@ -145,93 +199,12 @@
     }
   }
 
-  function mountTopbarModeControls() {
-    const actions = document.querySelector(".topbar .top-actions");
-    if (!actions || document.getElementById("rc-exp-mode-toggle")) return;
-
-    const builderQuickBar = make("div", "rc-builder-top-actions");
-    builderQuickBar.id = "rc-builder-top-actions";
-    const previewB = icoBtn(
-      "desktop",
-      "Preview App",
-      "button secondary btn-xs",
-      () => globalThis.RecodeAppCreator?.openPreview?.("/app-preview/"),
-      "Open live split preview of your app",
-    );
-    const phoneB = icoBtn(
-      "phone",
-      "Phone QR",
-      "button quiet btn-xs",
-      () => globalThis.RecodePhonePair?.openModal?.(),
-      "Scan a QR code to test your app live on your phone",
-    );
-    if (globalThis.RecodeBrowserOS?.isStandalone?.()) phoneB.hidden = true;
-    const publishB = icoBtn(
-      "ship",
-      "Publish",
-      "button primary btn-xs",
-      () => globalThis.RecodeShip?.openModal?.("app"),
-      "Publish your app to a shareable link",
-    );
-    builderQuickBar.append(previewB, phoneB, publishB);
-
-    const seg = make("div", "rc-exp-seg");
-    seg.id = "rc-exp-mode-toggle";
-    seg.setAttribute("role", "group");
-    seg.setAttribute("aria-label", "Interface mode");
-
-    builderBtn = make("button", "rc-exp-btn", "Builder");
-    builderBtn.type = "button";
-    builderBtn.title = "Simple Builder mode: Chat, Live App Preview, Phone QR & Publish (hides Git/CLI complexity)";
-    builderBtn.addEventListener("click", () => setMode("builder"));
-
-    devBtn = make("button", "rc-exp-btn", "Dev");
-    devBtn.type = "button";
-    devBtn.title = "Pro Developer mode: full Files, Git Changes, Split Terminal, Cloud Orbs & MCP";
-    devBtn.addEventListener("click", () => setMode("developer"));
-
-    seg.append(builderBtn, devBtn);
-    actions.insertBefore(builderQuickBar, actions.firstChild);
-    actions.insertBefore(seg, actions.firstChild);
-  }
-
-  function renderBuilderHomeTemplates() {
-    const shell = document.querySelector("#home-view .rebot-shell");
-    if (!shell) return;
-    const existing = shell.querySelector(".rc-biz-templates");
-    if (currentMode !== "builder") {
-      existing?.remove();
-      return;
-    }
-    if (existing) return;
-
-    const sec = make("section", "rc-biz-templates");
-    sec.setAttribute("aria-label", "Business app templates");
-    const heading = make("div", "rc-biz-heading", "1-Click Business App Templates");
-    const grid = make("div", "rc-home-blueprints");
-    for (const tpl of Object.values(BUSINESS_TEMPLATES)) {
-      const card = make("button", "rc-blueprint-card");
-      card.type = "button";
-      const top = make("div", "rc-blueprint-top");
-      if (typeof globalThis.rcIcon === "function") top.append(globalThis.rcIcon(tpl.icon, 14));
-      top.append(make("strong", null, tpl.name));
-      card.append(top, make("span", "rc-blueprint-meta", tpl.summary));
-      card.addEventListener("click", () => void launchBusinessTemplate(tpl.id));
-      grid.append(card);
-    }
-    sec.append(heading, grid);
-    const composer = shell.querySelector(".rebot-composer-card");
-    if (composer) composer.after(sec);
-    else shell.prepend(sec);
-  }
-
   function boot() {
-    mountTopbarModeControls();
     setMode(detectInitialMode(), false);
 
     const homeView = document.getElementById("home-view");
     if (homeView && typeof MutationObserver !== "undefined") {
-      const obs = new MutationObserver(() => renderBuilderHomeTemplates());
+      const obs = new MutationObserver(() => syncHomeStarters());
       obs.observe(homeView, { childList: true });
     }
 
@@ -255,5 +228,6 @@
     getMode: () => currentMode,
     setMode,
     launchBusinessTemplate,
+    buildModeSwitch,
   };
 })();
