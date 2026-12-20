@@ -2,7 +2,7 @@
 
 # Recodeing
 
-**A coding agent you can leave running.**
+**The frontier coding agent you actually own.**
 
 Give it a task and walk away. Its commands run in your operating system's sandbox with the network off, it can't push to your remote, and a spend ceiling you set holds back any request that would pass it. Use the Claude, ChatGPT or Gemini plan you already pay for, an API key, or a local model. Open source, written in Rust, for macOS and Linux.
 

@@ -1,6 +1,6 @@
 # Quickstart
 
-**A coding agent you can leave running.** This guide takes you from nothing to a first task in the terminal or the Mac app, on macOS or Linux.
+**The frontier coding agent you actually own.** This guide takes you from nothing to a first task in the terminal or the Mac app, on macOS or Linux.
 
 > **Quick summary**
 > 1. **Install:** `curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh`
