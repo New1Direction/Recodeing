@@ -1,6 +1,6 @@
 # Offline Demo & Build from Source
 
-> **Want the fastest path with a real model?** Start with the [2-Minute Quickstart](TRY_IT.md) — `recode` automatically connects an existing Claude, ChatGPT, or Gemini sign-in (or run `recode setup`). Use this page when you want to test Recodeing completely offline with scripted mock replies or compile from source.
+> **Want the fastest path with a real model?** Start with the [Quickstart](TRY_IT.md) — `recode` automatically connects an existing Claude, ChatGPT, or Gemini sign-in (or run `recode setup`). Use this page when you want to test Recodeing completely offline with scripted mock replies or compile from source.
 
 This guide takes you from installing Recodeing to an offline scripted demo, then to connecting a model. The offline demos use fixed responses and never contact an AI provider.
 

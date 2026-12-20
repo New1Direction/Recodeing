@@ -9,7 +9,7 @@ const sections = [
     description:
       'Install the Rust CLI and native macOS app in one line, then connect your existing Claude, ChatGPT, or Gemini plan—or any API key or local model.',
     links: [
-      { label: '2-Minute Quickstart →', href: '/docs/try-it' },
+      { label: 'Quickstart →', href: '/docs/try-it' },
       { label: 'Claude Plan', href: '/docs/claude-agent' },
       { label: 'ChatGPT Plan', href: '/docs/chatgpt-plan' },
       { label: 'Gemini Plan', href: '/docs/gemini-agent' },
@@ -87,18 +87,19 @@ export default function HomePage() {
         <div className="portal-wrap">
           <p className="portal-eyebrow">
             <span className="portal-dot" aria-hidden="true" />
-            Recodeing Documentation · v1.9
+            Recodeing Documentation
           </p>
-          <h1 id="hero-title">The frontier coding agent you actually own.</h1>
+          <h1 id="hero-title">A coding agent you can leave running.</h1>
           <p className="portal-lead">
-            Run autonomous repo tasks, Cloud Orbs, and full-stack app previews on any model or the
-            Claude, ChatGPT, and Gemini plans you already pay for. Open-source Rust, OS-sandboxed by
-            default, and built to stay clear under real work.
+            Give it a task and walk away. Its commands run in your operating system&apos;s sandbox
+            with the network off, it can&apos;t push to your remote, and a spend ceiling you set
+            holds. Use the Claude, ChatGPT or Gemini plan you already pay for, an API key, or a
+            local model.
           </p>
 
           <div className="portal-actions">
             <Link className="portal-btn-primary" href="/docs/try-it">
-              2-Minute Quickstart →
+              Quickstart →
             </Link>
             <Link className="portal-btn-secondary" href="/docs">
               Browse All Guides

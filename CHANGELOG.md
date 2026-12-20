@@ -7,6 +7,12 @@ All notable changes to **Recodeing** are documented in this file.
 ### Security
 - **Site hosting on the trial gateway is off by default (`cloud/trial-gateway/worker.js`).** `/api/sites/*`, `/s/*` and `/app-db/*` now answer 410 unless the worker is deployed with `SITES_ENABLED = "1"`. `/app-db/*` has no caller check, so anyone who knew a site's name could read, change or delete its records. The gateway tests (`tests/trial-gateway*.test.cjs`) now run in CI; before this they were run by nothing.
 
+### Changed
+- **The README, the landing page and the docs hub lead with one product again: "A coding agent you can leave running."** The first screen holds that sentence, one install command and the terminal picture. The limits table says what the message history does and does not protect. The newer features (App Studio, Cloud Orbs, Walk Away, phone pairing, shared rooms) move to one short section that lists the limits they do not keep.
+
+### Removed
+- **Claims that did not hold when checked.** `npx recodeing` and `brew install` (neither is published), the Windows installer line (there is no Windows build), the "unsafe forbidden" badge, speeds that nothing measures (`<1s`, `0ms`, 2-second pairing, `<100ms` jumps, 60 FPS), "44% fewer tokens", the simulated `-67.5%` headline, and the $0, $20 and $39 pricing block. `tests/claims.test.cjs` now fails if one comes back.
+
 ## [1.23.1] - 2026-12-20
 
 ### Fixed

@@ -2,52 +2,77 @@
 
 # Recodeing
 
-**Build and launch real apps you actually own.**
+**A coding agent you can leave running.**
 
-Run autonomous repo tasks, Cloud Orbs, and full-stack app previews on any model or the AI plans you already pay for—OS-sandboxed, budget-capped, and open source across CLI, native Mac app, Browser Studio, and phone.
+Give it a task and walk away. Its commands run in your operating system's sandbox with the network off, it can't push to your remote, and a spend ceiling you set holds back any request that would pass it. Use the Claude, ChatGPT or Gemini plan you already pay for, an API key, or a local model. Open source, written in Rust, for macOS and Linux.
 
 [![Release v1.23.1](https://img.shields.io/badge/Release-v1.23.1-10b981?style=flat-square)](https://github.com/New1Direction/Recodeing/releases/tag/v1.23.1)
 [![Rust 1.92+](https://img.shields.io/badge/Rust-1.92%2B-orange?style=flat-square&logo=rust)](Cargo.toml)
-[![Unsafe Forbidden](https://img.shields.io/badge/unsafe-denied-brightgreen?style=flat-square)](Cargo.toml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue?style=flat-square)](LICENSE-MIT)
 
-[Website](https://new1direction.github.io/Recodeing/) · [Docs](https://new1direction.github.io/Recodeing/docs/) · [Install](#install) · [Native App & Cloud Orbs](#native-app-studio-cloud-orbs--phone-remote) · [Models](#models-and-plans) · [Swarms](#swarms) · [Benchmarks](#benchmarks)
-
-<br/>
-
-<img src="docs/assets/hero-demo.gif" alt="Recodeing.app native macOS Studio walkthrough: open-canvas Home, 1-click Live Split App Preview with persisted RecodeDB & CSV export, 0ms turbo glass Appearance Presets, and 1-click live HTTPS publishing." width="100%">
-
-<sub><code>Recodeing.app</code> (native macOS) &amp; <code>recode</code> CLI — OS-sandboxed Rust agent harness, <code>&lt;1s</code> Live Split Preview, <code>0ms</code> glass Appearance Presets, and 1-click live publishing.</sub>
-
 </div>
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh
+```
+
+<img src="docs/assets/terminal-ui.png" alt="Recodeing's terminal UI in the Studio Black theme: the request to fix an off-by-one, the model's reasoning, a file read, a one-line patch shown as a diff, cargo test passing inside the sandbox, and the reply." width="100%">
+
+<sub>The terminal UI (<code>recode</code>) fixing an off-by-one, with <code>cargo test</code> run inside the sandbox.</sub>
+
+[Leave it running](#leave-it-running) · [Install](#install) · [Models](#models-and-plans) · [Swarms](#swarms) · [Benchmarks](#benchmarks) · [Docs](#documentation) · [Website](https://new1direction.github.io/Recodeing/)
+
+---
+
+## Leave it running
+
+```sh
+cd your-project
+recode --full-auto -p "make the failing tests pass"
+```
+
+`--full-auto` lets the agent edit files and run commands without asking, inside these limits:
+
+| Limit | What it means |
+| --- | --- |
+| **Commands run in the OS sandbox** | Seatbelt on macOS, Landlock and seccomp on Linux. A command can write only in the project, the temp folder and folders you list in `booth.writable`. If the sandbox can't be applied, the command does not run. |
+| **No network** | Commands get no network unless you pass `--booth-network loopback` (macOS) or `--booth-network allow`, or set `booth.network`. |
+| **Credential stores unreadable** | On macOS, commands can't read `~/.ssh`, `~/.aws`, `~/.config/gh`, Recodeing's saved keys and the other credential stores in your home folder. The file tools also refuse a project's `.env*` and key files, but a script can still read those. On Linux the sandbox can't hide a file at all, and with `--booth-network allow` a command can reach the keychain and your ssh agent ([details](docs/SAFETY.md#permissions-are-separate-from-isolation)). |
+| **No push** | `git push` is blocked, so nothing leaves your machine until you have looked at it. |
+| **A spend ceiling** | Set `limits.max_cost_micro_usd` and a request is sent only when the most it could cost still fits, with what the run has spent and what its other requests in flight could cost. The rule that decides is model-checked with Kani ([the claims and their evidence](docs/KERNEL.md)). |
+| **A history the model can't rewrite** | Every message goes into Recodeing's history with the model's tool calls and their results, and the database refuses to change or delete a stored message. Run records and token and cost totals are ordinary rows that are updated as a run goes on. The history is not tamper-evident: you can still edit the file, and so could a command run with `--booth off`. |
+
+Without `--full-auto`, Recodeing asks before each edit and command, and commands still run in the sandbox. The sandbox does not limit reads, and MCP servers run outside it; see [Safety and limits](#safety-and-limits).
+
+These limits are the command line's. The Mac app's newer features keep fewer of them: see [Also in this repository](#also-in-this-repository).
+
+### Unplugged
+
+```sh
+recode --unplugged --full-auto -p "make the failing tests pass"
+```
+
+`--unplugged` leaves the decisions to the model and keeps the limits above: a short prompt that describes the runtime and sets no rules, one tool (`execute_command`), a meter line after each step (context, tokens, cost against your ceiling, time), and the model's own context as a file it can edit. Built for frontier models; not benchmarked yet. See [UNPLUGGED.md](docs/UNPLUGGED.md).
 
 ---
 
 ## Install
 
-One command on macOS and Linux:
-
-```sh
-# macOS & Linux (verified SHA-256 CLI + native macOS Recodeing.app):
-curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh
-
-# Windows (PowerShell 5.1 / 7+ with WSL2 Linux bwrap/Landlock sandbox & recode.cmd on PATH):
-# irm https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.ps1 | iex
-```
-
-Installs `recode` into `~/.local/bin` and, on macOS, puts `Recodeing.app` (with the `◉` menu bar orb) into `~/Applications`. Every archive is verified against its release SHA-256 checksum and carries signed GitHub build provenance (`gh attestation verify <file> --repo New1Direction/Recodeing`; [details](docs/RELEASING.md#checking-a-download)).
+The command at the top installs `recode` into `~/.local/bin` and, on a Mac, `Recodeing.app` into `~/Applications`. Each archive is checked against its release SHA-256 checksum and carries signed GitHub build provenance (`gh attestation verify <file> --repo New1Direction/Recodeing`; [details](docs/RELEASING.md#checking-a-download)).
 
 ```sh
 cd your-project
-recode                  # auto-connects your signed-in Claude, ChatGPT, or Gemini plan
-recode open             # open the native desktop app / Studio on this project
-recode update           # upgrade CLI + Recodeing.app in place
+recode                  # uses the Claude, ChatGPT or Gemini plan you are signed in to
+recode open             # the Mac app, on this project
+recode update           # upgrade the command and the app in place
 ```
 
-Follow the [**2-Minute Quickstart**](https://new1direction.github.io/Recodeing/docs/docs/try-it) or open the lightweight [**Web Preview**](https://new1direction.github.io/Recodeing/app/).
+Then follow the [quickstart](docs/TRY_IT.md).
+
+**Limits:** macOS and Linux only. There is no Windows build; `install.ps1` puts the Linux build inside WSL2 and has not been run on Windows in CI. The Mac app is signed ad hoc, not notarized. The npm package and the Homebrew formula in this repository are not published yet.
 
 <details>
-<summary><strong>Installer flags, Homebrew, local Ollama, and building from source</strong></summary>
+<summary><strong>Installer settings, the editor extension, local models, and building from source</strong></summary>
 
 ### Installer settings
 
@@ -60,11 +85,11 @@ Pass environment variables before `sh` (for example `curl -fsSL … | RECODE_NO_
 | `RECODE_NO_MODIFY_PATH=1` | Do not edit shell startup files. |
 | `RECODE_NO_APP=1` | On macOS, install only the `recode` CLI binary. |
 
-### Zero-Install (`npx`), Homebrew & VS Code / Cursor / Windsurf
+### VS Code, Cursor and Windsurf
+
+Build the extension from a checkout and install it:
 
 ```sh
-npx recodeing@latest
-brew install New1Direction/tap/recode
 python3 scripts/package_vscode.py && code --install-extension integrations/vscode/dist/recodeing-1.23.1.vsix
 ```
 
@@ -93,62 +118,6 @@ Build the macOS app bundle with `scripts/build-macos-app.sh` ([guide](docs/DASHB
 
 ---
 
-## Leave it running in the OS sandbox
-
-```sh
-cd your-project
-recode --full-auto -p "make the failing tests pass"
-```
-
-<img src="docs/assets/terminal-ui.png" alt="Recodeing's terminal UI in the Studio Black theme fixing an off-by-one bug and running cargo test inside the OS sandbox." width="100%">
-
-`--full-auto` lets the agent edit files and run commands autonomously inside hard operating-system boundaries:
-
-| Guardrail | How it is enforced |
-| --- | --- |
-| **OS command sandbox (`--booth`)** | macOS Seatbelt or Linux confinement. Commands can write only inside the project, temp dir, and `booth.writable`. If confinement cannot start, commands refuse to run. |
-| **Network off by default** | Commands get zero network unless you opt in with `--booth-network loopback` (macOS) or `--booth-network allow`. |
-| **Credential stores unreadable** | On macOS, commands cannot read `~/.ssh`, `~/.aws`, `~/.config/gh`, or Recodeing's lockbox. File tools also refuse `.env*` and private keys ([details](docs/SAFETY.md#permissions-are-separate-from-isolation)). |
-| **Blocked `git push`** | Outbound `git push` is blocked so nothing leaves your machine until you review and ship. |
-| **Kani-verified USD spend ceiling** | Set `limits.max_cost_micro_usd` and requests dispatch only when worst-case in-flight spend fits within budget ([kernel proofs](docs/KERNEL.md)). |
-| **Append-only receipt ledger** | Every message, tool call, diff, and check exit code is recorded in `recode.db`, which refuses mutation or deletion. |
-
-Prefer minimal harness prompting for frontier models? Pass `recode --unplugged --full-auto -p "..."` to expose a 250-word runtime description, `execute_command`, a live per-step spend/token meter, and self-editable context while keeping every sandbox and budget rule above ([UNPLUGGED.md](docs/UNPLUGGED.md)).
-
----
-
-## Native App Studio, Cloud Orbs & Phone Remote
-
-Recodeing **`v1.23.1`** pairs its OS-sandboxed Rust CLI & harness with a native macOS **App Studio** (`Recodeing.app`), zero-mutation **Cloud Orb Fleet**, **Live Multiplayer Rooms**, and **2-Second QR Phone Pairing** ([full guide](docs/STUDIO_AND_CLOUD.md)):
-
-![Recodeing architecture connecting native App Studio and RecodeDB to the OS-sandboxed Rust core, Cloud Orb Fleet, Multiplayer Rooms, and 2-Second QR Phone Pairing.](docs/assets/studio-and-cloud.svg)
-
-| Capability | What you can do |
-| --- | --- |
-| **Native App Studio & `RecodeDB`** | Scaffold or attach any web app with **Live Split Preview**, **Tap-to-Edit** DOM targeting, closed-loop runtime error auto-fix, and built-in `/recode-app-sdk.js` JSON collections + KV + live SSE sync. |
-| **Cloud Orb Fleet & Dirty-Tree Teleport** | Offload tasks to **Fly.io VMs**, **SSH Docker hosts**, or **local worktrees** via temporary-index Git bundles (exporting tracked *and* untracked edits with zero working-tree mutation) or GitHub/Linear/HMAC webhooks. |
-| **2-Second QR Phone Pairing** | Scan a locally generated ISO 18004 SVG QR code over Tailscale MagicDNS or LAN (`0` open LAN ports by default; single-use 5m ticket → revocable `HttpOnly` Pocket Remote) to test live apps on real iOS/Android hardware or steer remotely. |
-| **Multiplayer, Librarian & 5-Chapter Tour** | Share `/shared/{token}` live SSE rooms with co-steering, query upstream repos read-only via `/librarian owner/repo`, and review diffs in 5 architectural chapters with `<100ms` Cursor / VS Code / Zed / Xcode jumps. |
-| **Work Receipts, E2E Video & Pins** | Scrub Playwright/Cypress/Maestro videos inline over HTTP `206`, grab video frames into chat, pin UI/shell invariants with **Behavioral Pins**, and publish via **1-Click Publish & Ship PR** after a pre-flight secret scan. |
-
-<img src="docs/assets/cloud-orbs-and-phone.png" alt="Recodeing.app Cloud Orb Fleet and 2-Second QR Phone Pairing with local ISO 18004 SVG QR code." width="100%">
-
-<br/>
-
-<img src="docs/assets/history-threads.png" alt="Recodeing.app parallel isolated Git worktree runs with hard USD spend caps and verified test receipts." width="100%">
-
-<br/>
-
-<img src="docs/assets/files-ide.png" alt="Recodeing.app built-in Files and Editor pane in Pro Dev mode with syntax highlighting, git change badges, and 1-click Ask Chat." width="100%">
-
-<br/>
-
-<img src="docs/assets/looks.jpg" alt="Recodeing.app in four of its 12 glass and material presets: Event Horizon, Koi Pond, Northern Lights, and Night Surf." width="100%">
-
-<sub>Four of Recodeing's 12 material presets and 24 GPU wallpapers in <code>Recodeing.app</code>: <b>Event Horizon</b>, <b>Koi Pond</b>, <b>Northern Lights</b>, and <b>Night Surf</b> (<a href="docs/MATERIALS.md">Looks guide</a>).</sub>
-
----
-
 ## Models and plans
 
 ![Diagram showing Claude plan, Gemini plan, ChatGPT plan, direct cloud API keys, and local Ollama/LM Studio servers feeding into Recodeing's unified Provider layer, gate, sandbox, and UI surfaces.](docs/assets/auth-and-providers.svg)
@@ -171,8 +140,6 @@ Pair two frontier providers so one leads, the partner assists or takes over on f
 recode --pair opus+neon          # Claude Opus 5.5 leads + Gemini 4 Neon Second Ear
 recode open --pair neon+opus     # Desktop app with Gemini 4 Neon leading + Opus 5.5 Second Ear
 ```
-
----
 
 ## Swarms
 
@@ -241,9 +208,9 @@ See the [workspace guide](docs/IMORB.md), [skills reference](docs/REFERENCE.md#s
 
 ---
 
-## Git-native teams & Proof-first PRs
+## Teams and proof on pull requests
 
-Zero tool-credit markup and zero paywalled governance. Commit team guardrails directly into Git (`git pull` enforces stricter limits automatically while holding back hooks until SHA-256 trust approval) and stamp verifiable test + spend receipts onto PRs ([guide](docs/TEAM_AND_PROOF.md)):
+Commit a team's limits into the repository, and attach test and spend receipts to a pull request ([guide](docs/TEAM_AND_PROOF.md)):
 
 ```sh
 recode team init --max-usd 5 --gate dev --network deny
@@ -255,53 +222,44 @@ recode proof --verify auto --pr
 
 ## Benchmarks
 
-### Reproducible Harness Spend & Prompt-Cache Benchmark (`recode bench`)
+**Against Claude Code.** There is no current published number. The last published comparison ([`RESULTS_V2.md`](RESULTS_V2.md), 2 December 2026) was recorded before its graders ([#88](https://github.com/New1Direction/Recodeing/pull/88), [#91](https://github.com/New1Direction/Recodeing/pull/91)) and the Codex runner ([#85](https://github.com/New1Direction/Recodeing/pull/85)) were fixed, and it has not been rerun since, so its figures are not quoted here.
 
-Reproduce Recodeing's wire-prefix prompt-cache stability, unchanged `read_file` deduplication, and 12 KiB output capping locally in ~1 second (`$0` API spend) or against a live provider ([methodology & limits](docs/BENCHMARKS.md)):
+**`recode bench` is a simulation.** `recode bench --offline` replays scripted tool calls through the real agent loop and estimates tokens as bytes divided by four. It compares Recodeing with its own savings turned off, not with another tool, and it calls no model. Use it to catch a change that breaks prompt caching; it does not tell you what a real task costs ([method and limits](docs/BENCHMARKS.md)).
 
 ```sh
 recode bench --offline --price-as claude-sonnet-5-5 --markdown
-recode bench --offline --suite polyglot --unplugged --price-as claude-sonnet-5-5 --markdown
 recode bench --provider anthropic --model claude-sonnet-5-5 --suite all --unplugged --max-usd 2.0 --markdown
 ```
 
-| Metric (`3/3` graded multi-file tasks) | Naive Loop | Recodeing Stack | Delta |
-| --- | ---: | ---: | ---: |
-| **Total Input Tokens** (`offline_prefix_simulated`) | 489,868 | 323,045 | **-34.1%** |
-| **Prompt Cache Hit Rate** (64-tok LCP blocks) | 60.4% | 83.0% | **+22.6 pp** |
-| **Mid-Turn Cache Busts** (`effort` prefix drift) | 7 | 0 | **-7** |
-| **Projected Spend (`sonnet-5-5` / `opus-5-5` / `deepseek-flash`)** | `$0.5186` / `$1.0372` / `$0.0604` | `$0.1685` / `$0.3370` / `$0.0186` | **-67.5% / -67.5% / -69.2%** |
+---
 
-![Visual summary chart of Recodeing's 62-task V2 benchmark efficiency, 2.70x APFS CoW staging speed, and reproducible v1.9 recode bench -67.5% spend and 83.0% prompt-cache hit rate.](docs/assets/release-and-benchmarks.svg)
+## Also in this repository
 
-<details>
-<summary><strong>62-Task V2 Suite (1,521 Sonnet trials) &amp; APFS CoW staging numbers</strong></summary>
+Recodeing **`v1.23.1`** also carries newer features built on the same agent: an app builder with a live preview (App Studio), agents on remote machines (Cloud Orbs), Walk Away runs, phone pairing and shared rooms. The guide is [STUDIO_AND_CLOUD.md](docs/STUDIO_AND_CLOUD.md).
 
-> [!NOTE]
-> Runs below are from 2 December 2026 prior to grader tightening ([#88](https://github.com/New1Direction/Recodeing/pull/88), [#91](https://github.com/New1Direction/Recodeing/pull/91)) and Codex runner fix ([#85](https://github.com/New1Direction/Recodeing/pull/85)); see [`RESULTS_V2.md`](RESULTS_V2.md) and [`RESULTS.md`](RESULTS.md) for 95% confidence intervals and caveats.
+**Limits:** these have had far less use and testing than the command line, and they keep fewer of the limits in the table at the top:
 
-| Benchmark / Metric | Recodeing | External CLI Reference | Notes |
-| --- | --- | --- | --- |
-| **30-Task Regression Floor (`sonnet`)** | **100.0%** (`52.8k` tok, `22.26s`) | `claude_code` **100.0%** (`95.1k` tok, `22.90s`) | **44% fewer tokens** than `claude_code` |
-| **32-Task Hard Suite (`sonnet`)** | **59.87%** (`pass^5` **43.75%**) | `claude_code` **57.59%** (`pass^5` **43.75%**) | `0 / 1,521` turn-cap hits (`--max-requests 60`) |
-| **VM Sandbox Staging (`node`, 57k files)** | **12.32 s** (APFS `clonefile` CoW) | `33.30 s` (`cp -R`) | **2.70× faster**, O(1) copy-on-write blocks |
-
-</details>
+- A remote agent does not enforce the spend ceiling: the setting is passed to it and nothing reads it.
+- A Walk Away run records its cost as zero instead of unknown.
+- Phone pairing listens on every network interface for as long as it is on.
+- The dashboard's shell pane runs commands outside the sandbox.
+- Publishing a site through the hosted gateway is switched off.
 
 ---
 
 ## Documentation
 
-Browse the searchable [**Recodeing Documentation Site**](https://new1direction.github.io/Recodeing/docs/) — or jump directly to a guide:
+Browse the [documentation site](https://new1direction.github.io/Recodeing/docs/), or go straight to a guide:
 
 | Category | Guides |
 | --- | --- |
-| **Start Here** | [**2-Minute Quickstart**](docs/TRY_IT.md) · [**Use a Claude Plan**](docs/CLAUDE_AGENT.md) · [**Use a ChatGPT Plan**](docs/CHATGPT_PLAN.md) · [**Use a Gemini Plan**](docs/GEMINI_AGENT.md) · [**Recodeing, Explained**](docs/EXPLAINED.md) · [**FAQ**](docs/FAQ.md) · [**Changelog (v1.23.1)**](CHANGELOG.md) |
-| **Studio, Cloud & Team** | [**App Studio, Cloud Orbs & Phone**](docs/STUDIO_AND_CLOUD.md) · [**Mac App & Live Dashboard**](docs/DASHBOARD.md) · [**Swarm Guide (`/swarm` & `--swarm`)**](docs/SWARM_GUIDE.md) · [**Background Bots**](docs/BOTS.md) · [**Self-Hosted Cloud Server**](docs/CLOUD.md) · [**Team Governance & Proof PRs**](docs/TEAM_AND_PROOF.md) |
-| **CLI, Editors & Customization** | [**CLI Reference**](docs/REFERENCE.md) · [**ACP Editors (Zed & T3 Code)**](docs/ACP.md) · [**MCP Guide**](docs/MCP_GUIDE.md) · [**Unplugged Mode**](docs/UNPLUGGED.md) · [**Pressings**](docs/PRESSINGS.md) · [**Looks & Materials**](docs/MATERIALS.md) · [**Wallpapers**](docs/WALLPAPERS.md) · [**Themes & Mods**](docs/THEMES_AND_MODS.md) |
-| **Safety, Benchmarks & Reference** | [**Safety & Boundaries**](docs/SAFETY.md) · [**Instant Sandbox (Wasm Linux)**](docs/SANDBOX.md) · [**Cost Benchmarks (`recode bench`)**](docs/BENCHMARKS.md) · [**Benchmarks (V2)**](RESULTS_V2.md) · [**Memory & Trace Vault**](docs/MEMORY_AND_VAULT.md) · [**Offline Demo & Build from Source**](docs/GETTING_STARTED.md) · [**Architecture**](docs/ARCHITECTURE.md) · [**Tool Contracts**](docs/TOOLS.md) · [**Decision Kernel**](docs/KERNEL.md) · [**Docs Hub**](docs/README.md) |
+| **Start here** | [Quickstart](docs/TRY_IT.md) · [Use a Claude plan](docs/CLAUDE_AGENT.md) · [Use a ChatGPT plan](docs/CHATGPT_PLAN.md) · [Use a Gemini plan](docs/GEMINI_AGENT.md) · [Recodeing, explained](docs/EXPLAINED.md) · [FAQ](docs/FAQ.md) · [Changelog (v1.23.1)](CHANGELOG.md) |
+| **Safety and reference** | [Safety and boundaries](docs/SAFETY.md) · [Decision kernel](docs/KERNEL.md) · [CLI reference](docs/REFERENCE.md) · [Architecture](docs/ARCHITECTURE.md) · [Tool contracts](docs/TOOLS.md) · [Unplugged mode](docs/UNPLUGGED.md) · [Memory and Trace Vault](docs/MEMORY_AND_VAULT.md) |
+| **Working with it** | [Swarm guide](docs/SWARM_GUIDE.md) · [Team limits and proof PRs](docs/TEAM_AND_PROOF.md) · [Background Bots](docs/BOTS.md) · [MCP guide](docs/MCP_GUIDE.md) · [ACP editors (Zed and T3 Code)](docs/ACP.md) · [Mac app and dashboard](docs/DASHBOARD.md) · [Themes and mods](docs/THEMES_AND_MODS.md) |
+| **Benchmarks** | [`recode bench` method and limits](docs/BENCHMARKS.md) · [2 December results, superseded](RESULTS_V2.md) |
+| **Newer features** | [App Studio, Cloud Orbs and phone](docs/STUDIO_AND_CLOUD.md) · [Self-hosted cloud server](docs/CLOUD.md) · [Instant sandbox (Wasm Linux)](docs/SANDBOX.md) · [Offline demo and build from source](docs/GETTING_STARTED.md) · [Docs hub](docs/README.md) |
 
-Run the docs portal locally from [`docs-site/`](docs-site/README.md) or try the [offline interactive workflow simulator](docs/explorer.html).
+Run the docs portal locally from [`docs-site/`](docs-site/README.md).
 
 ---
 

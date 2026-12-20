@@ -12,7 +12,7 @@ const { spawnSync } = require("node:child_process");
 const ROOT = path.join(__dirname, "..");
 const INSTALL_COMMAND =
   "curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh";
-const HEADLINE = "Build and launch real apps you actually own.";
+const HEADLINE = "A coding agent you can leave running.";
 
 let built;
 function site() {
@@ -84,10 +84,16 @@ test("the landing page loads nothing from other sites", () => {
   assert.doesNotMatch(landing, /(?:src|href)="https?:\/\/(?!github\.com\/New1Direction\/Recodeing)/);
   assert.doesNotMatch(css, /url\(\s*["']?https?:/);
   assert.match(landing, /http-equiv="Content-Security-Policy"/);
-  assert.match(landing, /media-src 'self'/);
-  assert.match(landing, /src="hero-demo\.mp4"/);
-  assert.ok(fs.existsSync(path.join(site(), "hero-demo.mp4")), "hero-demo.mp4 copied to assembled site");
-  assert.ok(fs.existsSync(path.join(site(), "hero-poster.jpg")), "hero-poster.jpg copied to assembled site");
+});
+
+test("the landing page's one picture is the terminal, and it is in the site", () => {
+  const landing = fs.readFileSync(path.join(site(), "index.html"), "utf8");
+  const pictures = [...landing.matchAll(/<(?:img|video)\b[^>]*\bsrc="([^"]+)"/g)]
+    .map((m) => m[1])
+    .filter((src) => src !== "orb.png");
+
+  assert.deepEqual(pictures, ["terminal-ui.png"]);
+  assert.ok(fs.existsSync(path.join(site(), "terminal-ui.png")));
 });
 
 // Runs landing.js against a small stand-in for the page.

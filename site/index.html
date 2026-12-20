@@ -5,17 +5,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'"
     />
-    <title>Recodeing — Build and launch real apps you actually own</title>
+    <title>Recodeing: a coding agent you can leave running</title>
     <meta
       name="description"
-      content="Build and launch real apps you actually own. Launch a custom Booking, Quote, or Inventory app for your business in 60 seconds, or run sandboxed developer repo tasks."
+      content="A coding agent you can leave running. Its commands run in your operating system's sandbox with the network off, it can't push, and a spend ceiling you set holds. Open source, for macOS and Linux."
     />
     <meta property="og:title" content="Recodeing" />
     <meta
       property="og:description"
-      content="Build and launch real apps you actually own. Launch a custom Booking, Quote, or Inventory app in 60 seconds—or run autonomous developer repo tasks."
+      content="A coding agent you can leave running. OS sandbox with the network off, no push, a spend ceiling you set. Open source, for macOS and Linux."
     />
     <meta name="theme-color" content="#0b0c10" />
     <link rel="icon" href="orb.png" />
@@ -29,243 +29,161 @@
         <span>Recodeing</span>
       </a>
       <nav class="top-nav" aria-label="Site">
-        <a class="quiet" href="#cli-harness">CLI &amp; Harness</a>
         <a class="quiet" href="./docs/">Docs</a>
+        <a class="quiet" href="./app/">Preview</a>
         <a class="quiet" href="https://github.com/New1Direction/Recodeing">GitHub</a>
       </nav>
     </header>
 
     <main>
       <section class="intro">
-        <p class="eyebrow">Native Mac App · CLI · OS-Sandboxed Rust Harness</p>
-        <h1>Build and launch real apps you actually own.</h1>
+        <h1>A coding agent you can leave running.</h1>
         <p class="pitch">
-          Run autonomous OS-sandboxed repo tasks, multi-model Swarms, and full-stack live app
-          previews in a native macOS app and CLI—on the Claude, ChatGPT, or Gemini plan you already use.
-        </p>
-        <div class="hero-cta-row">
-          <a
-            class="button primary-btn"
-            href="https://github.com/New1Direction/Recodeing/releases/latest/download/Recodeing-aarch64-apple-darwin.dmg"
-          >
-            Download for Mac (.dmg)
-          </a>
-          <a class="button" href="#cli-harness">Install CLI &amp; Harness</a>
-          <a class="button quiet-btn" href="./app/index.html?mode=builder">Web Preview</a>
-        </div>
-        <p class="hero-sub">
-          Apple Silicon &amp;
-          <a href="https://github.com/New1Direction/Recodeing/releases/latest/download/Recodeing-x86_64-apple-darwin.dmg">Intel Mac (.dmg)</a>
-          · Auto-connects Claude, ChatGPT, Gemini &amp; Ollama · Plus 3 free hosted builds out of the box.
+          Give it a task and walk away. Its commands run in your operating system's sandbox with
+          the network off, it can't push to your remote, and a spend ceiling you set holds back
+          any request that would pass it. Use the Claude, ChatGPT or Gemini plan you already pay
+          for, an API key, or a local model.
         </p>
       </section>
 
-      <figure class="shot hero-showcase">
-        <video
-          class="hero-video"
-          src="hero-demo.mp4"
-          poster="hero-poster.jpg"
-          width="1280"
-          height="800"
-          autoplay
-          loop
-          muted
-          playsinline
-          preload="metadata"
-          aria-label="Live walkthrough of Recodeing launching a Client Quotes and Invoices app in under a second, exporting CSV records, switching glass themes instantly, and publishing a live customer link."
-        ></video>
-        <figcaption>
-          Live 18-second capture — open a working Quotes app in under a second, inspect records &amp; CSVs, switch glass themes in 0ms, and publish a shareable customer link.
-        </figcaption>
-      </figure>
-
-      <section class="biz-starters" aria-labelledby="biz-starters-title">
-        <h2 id="biz-starters-title" class="section-heading">Open a working business app in one click</h2>
-        <div class="biz-grid">
-          <a class="biz-card" href="./app/index.html?mode=builder&amp;template=quotes">
-            <strong>Client Quotes &amp; Invoices</strong>
-            <span>Itemized quotes, tax &amp; totals, Paid vs Pending status, and clean print-to-PDF invoices.</span>
-            <em>Launch live app →</em>
-          </a>
-          <a class="biz-card" href="./app/index.html?mode=builder&amp;template=inventory">
-            <strong>Inventory &amp; Order Tracker</strong>
-            <span>Live SKU stock counts, instant +1/-1 adjustments, low-stock reorder alerts, and CSV export.</span>
-            <em>Launch live app →</em>
-          </a>
-          <a class="biz-card" href="./app/index.html?mode=builder&amp;template=booking">
-            <strong>Booking &amp; Lead Portal</strong>
-            <span>Mobile appointment booking page for clients plus an owner schedule tab and CSV export.</span>
-            <em>Launch live app →</em>
-          </a>
+      <section class="install" aria-labelledby="install-title">
+        <h2 id="install-title" class="visually-hidden">Install</h2>
+        <div class="command">
+          <code id="command">curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh</code>
+          <button id="copy" type="button">Copy</button>
         </div>
-      </section>
-
-      <section class="how-steps" aria-labelledby="how-title">
-        <h2 id="how-title" class="section-heading">From idea to live customer link in three steps</h2>
-        <div class="biz-grid">
-          <article class="pillar-card">
-            <span class="step-num">Step 1</span>
-            <h3>Pick a starter or describe your business</h3>
-            <p>
-              Start from an already-working Quotes, Inventory, or Booking app in under a second—or
-              describe any tool your business needs in plain English.
-            </p>
-          </article>
-          <article class="pillar-card">
-            <span class="step-num">Step 2</span>
-            <h3>Click anything to tailor it &amp; test on phone</h3>
-            <p>
-              Tap any heading, price, or form field to customize it for your brand, and scan a QR
-              code to try it live on your iPhone or Android in 2 seconds.
-            </p>
-          </article>
-          <article class="pillar-card">
-            <span class="step-num">Step 3</span>
-            <h3>Publish in 1 click &amp; export Excel CSVs</h3>
-            <p>
-              Share a live HTTPS link with customers—no hosting account or terminal setup—and
-              download all bookings, leads, or orders as a clean CSV anytime.
-            </p>
-          </article>
-        </div>
-      </section>
-
-      <section class="plans-wrap" id="plans" aria-labelledby="plans-title">
-        <h2 id="plans-title" class="section-heading">Simple, honest pricing—you own everything you build</h2>
-        <div class="biz-grid">
-          <article class="pillar-card">
-            <h3>Free Starter &amp; BYO Account · $0</h3>
-            <p>
-              Includes <strong>3 free instant builds</strong> + <strong>1 live published site</strong>,
-              or connect your own ChatGPT, Claude, Gemini, or offline Ollama account free forever.
-            </p>
-          </article>
-          <article class="pillar-card plan-featured">
-            <h3>Pro Business Builder · $20/mo</h3>
-            <p>
-              Unlimited hosted frontier builds, up to <strong>25 live customer apps</strong> with
-              shared multi-user databases, clean custom branding (no badge), and 1-click CSV backups.
-            </p>
-          </article>
-          <article class="pillar-card">
-            <h3>Team &amp; Security Control · $39/seat</h3>
-            <p>
-              Shared team rooms, background Cloud Orbs, strict OS sandbox confinement, secret
-              redaction, spend caps, and verifiable execution receipts for engineering teams.
-            </p>
-          </article>
-        </div>
+        <p id="copy-status" class="visually-hidden" aria-live="polite"></p>
+        <p class="after">
+          Paste into Terminal on macOS or Linux. It installs <code>recode</code> and, on a Mac,
+          <code>Recodeing.app</code>. Then, in a project:
+          <code>recode --full-auto -p "make the failing tests pass"</code>
+        </p>
       </section>
 
       <figure class="shot">
         <img
-          src="looks.jpg"
-          width="1936"
-          height="1216"
-          loading="lazy"
-          alt="Recodeing.app on macOS shown in four customizable glass and material themes."
+          src="terminal-ui.png"
+          width="2200"
+          height="1520"
+          alt="Recodeing's terminal UI: a request to fix an off-by-one, the model's reasoning, a file read, a one-line patch shown as a diff, cargo test passing inside the sandbox, and the reply."
         />
-        <figcaption>Recodeing.app on macOS — calm Builder view or full Pro Dev harness (Files, Git Changes, Swarms, Cloud Orbs) in one click.</figcaption>
+        <figcaption>
+          <code>recode</code> fixing an off-by-one, with <code>cargo test</code> run inside the
+          sandbox.
+        </figcaption>
       </figure>
 
-      <section class="dev-section" id="cli-harness" aria-labelledby="dev-drawer-summary">
-        <details class="dev-drawer" open>
-          <summary id="dev-drawer-summary" class="dev-summary">
-            <span>CLI &amp; OS-Sandboxed Rust Harness — Install, Seatbelt Confinement, Cloud Orbs &amp; Swarms</span>
-            <em class="dev-summary-cta">Toggle</em>
-          </summary>
+      <section class="matrix-wrap" aria-labelledby="limits-title">
+        <h2 id="limits-title" class="section-heading">What holds while you are away</h2>
+        <div class="table-scroll">
+          <table class="matrix">
+            <thead>
+              <tr>
+                <th scope="col">Limit</th>
+                <th scope="col">What it means</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Commands run in the OS sandbox</td>
+                <td>
+                  Seatbelt on macOS, Landlock and seccomp on Linux. A command can write only in
+                  the project, the temp folder and folders you list. If the sandbox can't be
+                  applied, the command does not run.
+                </td>
+              </tr>
+              <tr>
+                <td>No network</td>
+                <td>Commands get no network unless you turn it on.</td>
+              </tr>
+              <tr>
+                <td>Credential stores unreadable</td>
+                <td>
+                  On macOS, commands can't read <code>~/.ssh</code>, <code>~/.aws</code>,
+                  <code>~/.config/gh</code> or Recodeing's saved keys. On Linux the sandbox can't
+                  hide a file.
+                </td>
+              </tr>
+              <tr>
+                <td>No push</td>
+                <td>
+                  <code>git push</code> is blocked, so nothing leaves your machine until you have
+                  looked at it.
+                </td>
+              </tr>
+              <tr>
+                <td>A spend ceiling</td>
+                <td>
+                  A request is sent only when the most it could cost still fits under the ceiling
+                  you set. The rule that decides is model-checked with Kani.
+                </td>
+              </tr>
+              <tr>
+                <td>A history the model can't rewrite</td>
+                <td>
+                  Every message is stored with the model's tool calls and their results, and the
+                  database refuses to change or delete one. It is not tamper-evident: you can
+                  still edit the file.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
 
-          <div class="dev-drawer-body">
-            <div class="install" aria-labelledby="install-title">
-              <h2 id="install-title" class="dev-cli-label">Terminal CLI &amp; package managers</h2>
-              <div class="install-tabs" role="tablist" aria-label="Operating system">
-                <button
-                  type="button"
-                  class="install-tab active"
-                  role="tab"
-                  aria-selected="true"
-                  data-cmd="curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh"
-                  data-after="Paste into Terminal on macOS or Linux. Installs recode and, on a Mac, Recodeing.app (with the ◉ menu bar orb). Your signed-in Claude, ChatGPT, or Gemini plan connects automatically on first launch."
-                >
-                  macOS &amp; Linux
-                </button>
-                <button
-                  type="button"
-                  class="install-tab"
-                  role="tab"
-                  aria-selected="false"
-                  data-cmd="irm https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.ps1 | iex"
-                  data-after="Paste into Windows PowerShell 5.1 or 7+. Verifies SHA-256 checksums, installs the Linux bwrap/Landlock sandboxed binary inside WSL2, and puts recode.cmd on your Windows PATH."
-                >
-                  Windows (PowerShell)
-                </button>
-                <button
-                  type="button"
-                  class="install-tab"
-                  role="tab"
-                  aria-selected="false"
-                  data-cmd="brew install New1Direction/tap/recode   # or: npx recodeing@latest"
-                  data-after="Install via Homebrew on macOS &amp; Linux, or launch immediately with zero global install via npx recodeing@latest (macOS, Linux, and Windows WSL2)."
-                >
-                  Homebrew &amp; npx
-                </button>
-              </div>
-              <div class="command">
-                <code id="command">curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh</code>
-                <button id="copy" type="button">Copy</button>
-              </div>
-              <p id="copy-status" class="visually-hidden" aria-live="polite"></p>
-              <p class="after" id="install-after">
-                Paste into Terminal on macOS or Linux. Installs <code>recode</code> and, on a Mac,
-                <code>Recodeing.app</code> (with the <code>◉</code> menu bar orb). Your signed-in
-                Claude, ChatGPT, or Gemini plan connects automatically on first launch, or via
-                <code>recode setup</code>.
-              </p>
-            </div>
+      <section class="points" aria-labelledby="points-title">
+        <h2 id="points-title" class="section-heading">What it works with</h2>
+        <ul role="list">
+          <li>
+            <strong>The plan you already pay for.</strong> A Claude, ChatGPT or Gemini plan you
+            are signed in to, an API key (Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter), or a
+            local model through Ollama or LM Studio.
+          </li>
+          <li>
+            <strong>A terminal, a Mac app, or your editor.</strong> <code>recode</code> in a
+            terminal, <code>recode open</code> for the Mac app on the same project, and an
+            extension for VS Code, Cursor and Windsurf that you build from the repository.
+          </li>
+          <li>
+            <strong>More than one agent.</strong> <code>/swarm</code> runs a coordinator and
+            workers in separate git worktrees, and you check the result before it merges.
+          </li>
+        </ul>
+      </section>
 
-            <div class="try">
-              <a class="button primary-btn" href="./docs/">Read Architecture &amp; Harness Docs</a>
-              <a class="button" href="./app/">Open Web Preview</a>
-            </div>
+      <section class="points" aria-labelledby="not-yet-title">
+        <h2 id="not-yet-title" class="section-heading">What it does not do yet</h2>
+        <ul role="list">
+          <li>
+            <strong>Windows.</strong> There is no Windows build. The Mac app is signed ad hoc,
+            not notarized.
+          </li>
+          <li>
+            <strong>A published comparison.</strong> The last comparison with Claude Code was
+            recorded before its graders were fixed and has not been rerun, so no figure is
+            quoted here.
+          </li>
+          <li>
+            <strong>The same limits everywhere.</strong> The newer features in the Mac app (the
+            app builder, agents on remote machines, phone pairing) keep fewer of the limits
+            above.
+            <a href="https://github.com/New1Direction/Recodeing#also-in-this-repository">The README lists which</a>.
+          </li>
+        </ul>
+      </section>
 
-            <div class="pillar-grid dev-pillars">
-              <article class="pillar-card">
-                <h3>OS-Sandboxed Autonomous Runs</h3>
-                <p>
-                  Commands run inside macOS Seatbelt or Linux namespace confinement with network
-                  off by default, a Kani-verified USD spend ceiling, inline HTTP <code>206</code>
-                  E2E video proofs, and 1-click per-turn checkpoints.
-                </p>
-              </article>
-              <article class="pillar-card">
-                <h3>Cloud Orbs, Multiplayer &amp; File Tour</h3>
-                <p>
-                  Spin up isolated Cloud Orbs on Fly.io, SSH hosts, or Docker with zero-mutation
-                  dirty-tree Git-bundle sync, collaborate in live <code>/shared/</code> rooms, and
-                  review diffs as a 5-Chapter File Tour.
-                </p>
-              </article>
-              <article class="pillar-card">
-                <h3>Every Model, Open Source Rust Core</h3>
-                <p>
-                  Connect Claude, ChatGPT, or Gemini plans, direct API keys, or local Ollama.
-                  Built in Rust (<code>#![forbid(unsafe_code)]</code> outside FFI) under MIT /
-                  Apache-2.0 with SHA-256 + Sigstore provenance.
-                </p>
-              </article>
-            </div>
-          </div>
-        </details>
+      <section class="try">
+        <a class="button primary-btn" href="https://github.com/New1Direction/Recodeing/blob/main/docs/TRY_IT.md">Read the quickstart</a>
+        <a class="button" href="./app/">Open the browser preview</a>
       </section>
     </main>
 
     <footer class="links">
       <a href="./docs/">Documentation</a>
-      <a href="./app/">Developer Studio</a>
       <a href="https://github.com/New1Direction/Recodeing/blob/main/CHANGELOG.md">Changelog (v1.23.1)</a>
-      <a href="https://github.com/New1Direction/Recodeing/blob/main/docs/STUDIO_AND_CLOUD.md">Studio &amp; Cloud</a>
-      <a href="https://github.com/New1Direction/Recodeing/blob/main/docs/LAUNCH_CHECKLIST.md">Launch Checklist</a>
-      <a href="https://github.com/New1Direction/Recodeing#safety-and-limits">Safety and limits</a>
+      <a href="https://github.com/New1Direction/Recodeing/blob/main/docs/SAFETY.md">Safety and boundaries</a>
+      <a href="https://github.com/New1Direction/Recodeing/blob/main/docs/BENCHMARKS.md">Benchmark method</a>
+      <a href="https://github.com/New1Direction/Recodeing">GitHub</a>
       <span>MIT or Apache 2.0</span>
     </footer>
   </body>

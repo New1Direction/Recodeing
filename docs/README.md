@@ -1,6 +1,6 @@
 # Recodeing Documentation
 
-**The frontier coding agent you actually own.** Recodeing ([Changelog (`v1.23.1`)](../CHANGELOG.md)) gives you an open-source Rust CLI, native macOS app (`Recodeing.app` + `◉` menu bar orb), Browser Studio, Cloud Orb Fleet, and QR Pocket Remote — powered by any API key, local Ollama/LM Studio model, or the **Claude, ChatGPT, and Gemini plans** you already pay for.
+**A coding agent you can leave running.** Recodeing ([Changelog (`v1.23.1`)](../CHANGELOG.md)) is an open-source command-line agent and Mac app, written in Rust. Its commands run in your operating system's sandbox with the network off, and a spend ceiling you set holds. Use the Claude, ChatGPT or Gemini plan you already pay for, an API key, or a local Ollama or LM Studio model.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh
@@ -8,27 +8,27 @@ curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/instal
 
 ---
 
-## 1. Start in 2 Minutes
+## 1. Start
 
 | Goal | Guide |
 | --- | --- |
-| Install `recode` + `Recodeing.app`, connect a model, and run your first task | [2-Minute Quickstart](TRY_IT.md) |
+| Install `recode` + `Recodeing.app`, connect a model, and run your first task | [Quickstart](TRY_IT.md) |
 | Connect your existing **Claude**, **ChatGPT**, or **Gemini** subscription | [Claude plan](CLAUDE_AGENT.md) · [ChatGPT plan](CHATGPT_PLAN.md) · [Gemini plan](GEMINI_AGENT.md) |
 | Understand how Recodeing works in plain English | [Recodeing, explained](EXPLAINED.md) · [FAQ](FAQ.md) |
 | Try an offline scripted demo or build from source | [Offline demo & source build](GETTING_STARTED.md) |
 
 ---
 
-## 2. App Studio, Cloud Orbs & Team Workflows
+## 2. Mac App, Swarms, Bots & Team Workflows
 
 | Goal | Guide |
 | --- | --- |
-| Build full-stack apps (**✨ New App**, `/recode-app-sdk.js`), run **Cloud Orbs**, share **Multiplayer** rooms, or pair your phone via **QR** | [App Studio, Cloud Orbs & Phone](STUDIO_AND_CLOUD.md) |
 | Use the native Mac app, Browser Studio, inline E2E video player, and **Field** browser | [Mac App & Browser Dashboard](DASHBOARD.md) |
 | Coordinate parallel multi-agent **Swarms** (`/swarm`) across isolated Git worktrees | [Multi-Agent Swarms](SWARM_GUIDE.md) |
 | Run persistent background **Bots** for GitHub PR checks, Linear issues, and Slack | [Background Bots](BOTS.md) |
 | Host a 24/7 private Linux + Tailscale HTTPS cloud server (`recode cloud serve`) | [Self-Hosted Cloud Server](CLOUD.md) |
 | Enforce Git-committed team spend/sandbox rules and generate PR proof receipts | [Team Policies & PR Proofs](TEAM_AND_PROOF.md) |
+| Newer features, which keep fewer of the command line's limits: the app builder (`/recode-app-sdk.js`), **Cloud Orbs**, shared rooms and phone pairing | [App Studio, Cloud Orbs & Phone](STUDIO_AND_CLOUD.md) |
 
 ---
 
@@ -49,7 +49,7 @@ curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/instal
 | Goal | Guide |
 | --- | --- |
 | Understand macOS Seatbelt / Linux sandboxing, blocked `git push`, secret redaction, and hard USD spend ceilings | [Safety & Boundaries](SAFETY.md) · [OS Sandbox](SANDBOX.md) · [Decision Kernel](KERNEL.md) |
-| Reproduce `-34.1%` token and `-67.5%` spend savings in 1 second (`recode bench --offline`) | [Token & Spend Benchmarks](BENCHMARKS.md) |
+| Run the simulated cost benchmark (`recode bench --offline`): it calls no model and compares Recodeing with its own savings turned off | [Benchmark method and limits](BENCHMARKS.md) |
 | Inspect verified project lessons, context compaction, `recode top`, and Uphill targets | [Memory & Saved Sessions](MEMORY_AND_VAULT.md) · [Monitor](MONITOR.md) · [Uphill](UPHILL.md) |
 | Explore the Rust workspace crates, tool contracts, and release pipeline | [Architecture](ARCHITECTURE.md) · [Tools](TOOLS.md) · [Contributing](CONTRIBUTING.md) · [Releasing](RELEASING.md) · [Launch Checklist](LAUNCH_CHECKLIST.md) |
 
