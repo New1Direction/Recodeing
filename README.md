@@ -35,8 +35,8 @@ recode --full-auto -p "make the failing tests pass"
 
 | Limit | What it means |
 | --- | --- |
-| **Commands run in the OS sandbox** | Seatbelt on macOS, Landlock and seccomp on Linux. A command can write only in the project, the temp folder and folders you list in `booth.writable`. If the sandbox can't be applied, the command does not run. |
-| **No network** | Commands get no network unless you pass `--booth-network loopback` (macOS) or `--booth-network allow`, or set `booth.network`. |
+| **Commands run in the OS sandbox** | Seatbelt on macOS, Landlock and seccomp on Linux. A command can write only in the project, the temp folder and folders you list in `booth.writable`. If the sandbox can't be applied, the command does not run. A command that needs more can ask to run outside it, and does only if you approve that call ([leaving the sandbox](docs/SAFETY.md#leaving-the-sandbox)). |
+| **No network** | Commands get no network unless you pass `--booth-network loopback` (macOS) or `--booth-network allow`, set `booth.network`, or approve a command to run outside the sandbox. |
 | **Credential stores unreadable** | On macOS, commands can't read `~/.ssh`, `~/.aws`, `~/.config/gh`, Recodeing's saved keys and the other credential stores in your home folder. The file tools also refuse a project's `.env*` and key files, but a script can still read those. On Linux the sandbox can't hide a file at all, and with `--booth-network allow` a command can reach the keychain and your ssh agent ([details](docs/SAFETY.md#permissions-are-separate-from-isolation)). |
 | **No push** | `git push` is blocked, so nothing leaves your machine until you have looked at it. |
 | **A spend ceiling** | Set `limits.max_cost_micro_usd` and a request is sent only when the most it could cost still fits, with what the run has spent and what its other requests in flight could cost. The rule that decides is model-checked with Kani ([the claims and their evidence](docs/KERNEL.md)). |

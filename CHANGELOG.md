@@ -2,6 +2,18 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **A command can ask to run outside the sandbox, and you answer in the chat (`crates/recode-gate/src/outside_sandbox.rs`).** `execute_command` takes `outside_sandbox: true` for a command that needs the network or a file outside the project, such as `gh` or a package install. You are asked first in every permission mode: **Allow once**, **Always allow `<program>` outside the sandbox** (kept per project in `outside-sandbox.json` in your data folder), or **Deny**. Only the approved call leaves the sandbox, and its output says so. When a confined command's output shows a refused write or a failed network lookup, the result now tells the model how to ask. Limits: "always allow" trusts the program with any arguments; shells, interpreters and wrappers are never offered; a run that cannot ask does not run the command; a command outside the sandbox can read your credential stores ([leaving the sandbox](docs/SAFETY.md#leaving-the-sandbox)).
+
+### Changed
+- **Line protocol: a live permission question may carry a third option (`spec/recode-line-v1.md`).** A question titled `Run this command outside the sandbox?` can offer `Always allow <program> outside the sandbox` between `Allow once` and `Deny`. A client that accepted only the exact pair must accept this too, or it cannot show that question; answering with either of the two older options still works.
+
+### Fixed
+- **Full Access in the app now turns the sandbox off (`crates/recode-server/src/session_args.rs`).** The chat kept `--booth required` at every level, so at Full Access commands still ran with the network off and writes limited to the project, and switching levels changed nothing for a command such as `gh`. The level's description and its confirmation now say that it runs commands without the sandbox.
+- **Two sandbox staging tests no longer race (`crates/recode-tools/src/sandbox/tests.rs`).** One test's cleanup removed the other's staged folder about once in thirty runs.
+
 ## [1.24.0] - 2026-12-20
 
 ### Added

@@ -204,7 +204,10 @@ A permission request shows what it would do in plain view. For a command, that i
 command and the folder it runs in. For a file edit, it is each file with the lines that would be
 removed (red), added (green) and kept (plain), so you read the change, not a block of JSON. The
 exact call is still there under **Full request**. **Allow once** covers that one call; **Deny**
-refuses it. On a phone the card scrolls as one piece and its buttons stay in view. Dismissing a choice closes it and ends the agent's turn without
+refuses it. A command that asks to run outside the sandbox, because it needs the network or a
+file outside the project, may add **Always allow `<program>` outside the sandbox**: that answer is
+kept for the project, and later commands of that program leave the sandbox without a question
+([limits](SAFETY.md#leaving-the-sandbox)). On a phone the card scrolls as one piece and its buttons stay in view. Dismissing a choice closes it and ends the agent's turn without
 choosing for you; the chat stays open, and your next message is your answer. Dismissing a
 permission request refuses that call. An approval does not guarantee that the files or environment
 stay unchanged while you review it.
@@ -498,6 +501,7 @@ as the same user. Do not expose or proxy the listener to a network.
 | Path | Guarded · Ask | Full Access |
 | --- | --- | --- |
 | Agent tool calls | The agent asks before changes. | Allowed. |
+| Commands the agent runs | In the sandbox the dashboard was started with (on by default, network off). A command can ask to leave it, and you answer in the chat. | No sandbox: commands run with your ordinary permissions and the network. Applies from the next message. |
 | `!command` in the composer | The page asks before each command; nothing runs until you confirm. | Runs at once. |
 | Background worktree threads | Start with `--gate workspace` and the launcher's booth setting; edits stay in the thread's worktree. | Start with `--gate free`. |
 | Scheduled automations | Run only when you approved that exact command for that project. | The same. |

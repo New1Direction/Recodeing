@@ -46,7 +46,8 @@ side effects; callers should stop and review before retrying.
 
 `--booth required`, the default, requires the native sandbox for a normal shell command and
 refuses the command if it cannot be applied (`booth_unavailable`). It never falls back to an
-unconfined command. When the booth is on only by default, the refusal says that nothing ran
+unconfined command on its own; one command at a time can run outside it when you approve that
+([leaving the sandbox](#leaving-the-sandbox)). When the booth is on only by default, the refusal says that nothing ran
 outside the sandbox and names `--booth off`, and a run on a machine that cannot confine commands
 says so at the start. The sandbox restricts writes and network, and temporary locations remain
 writable. On macOS it also keeps the project's `.git` folder read-only (`booth.protect_git_dir`).
@@ -78,6 +79,47 @@ hard host CPU or memory cap. Read the [VM limits](REFERENCE.md#disposable-vm-che
 Durable goals use a workspace host, containers and a different verification model. Read the
 [workspace guide](IMORB.md) and [runtime security limits](../orbd/docs/security-limitations.md)
 before using it; a container and passing checks are not guarantees of safety or correctness.
+
+
+## Leaving the sandbox
+
+Some commands cannot work inside the booth: `gh`, `git push`, a package install, anything that
+needs the network or a file outside the project. The agent can send such a command with
+`outside_sandbox: true`. That is a request, not a permission:
+
+- You are asked first, in every permission mode, including `free` and `--full-auto`. No rule and
+  no mode answers for you. The question shows the exact command and the folder it runs in.
+- **Allow once** runs that one call outside the booth. **Allow this exact command for the rest
+  of the take** (terminal only) does what it says. **Deny** refuses it; the agent may go on.
+- **Always allow `<program>` outside the sandbox** is offered when the command line names one
+  plain program, such as `gh pr list`. It is saved for this project in
+  `~/.local/share/recode/outside-sandbox.json` (or under `RECODE_HOME/data`), and later commands
+  of that program leave the booth without a question. Delete the file, or a program's name in
+  it, to take that back. A run with `--no-save` keeps the answer for that conversation only.
+- A run that cannot ask (`-p` without `--live-input`, a helper, a worker) does not run the
+  command. The agent is told to send it again without the request.
+- With `--booth off`, or when commands run in a VM, there is no booth to leave, so the input
+  does nothing and nobody is asked.
+
+Limits:
+
+- A command that runs outside the booth runs with your ordinary permissions for that one call:
+  network on, your whole home folder writable, credential stores readable. The other checks
+  still apply: guarded files, catastrophic commands and `--no-push` are refused as before.
+- "Always allow" trusts the program with any arguments. `Always allow gh` covers `gh repo
+  delete` as much as `gh pr list`; destructive and outward commands still ask on their own
+  account in `workspace` mode, but not in `free`.
+- The saved answer covers a later command line only when every program in it is plainly named:
+  simple commands joined by `|`, `&&`, `||` or `;`, with output going nowhere but `/dev/null` or
+  a file inside the project. Alongside an allowed program, `cd`, `echo`, `pwd` and `true` may
+  appear, and text filters such as `grep`, `head` and `jq` may follow a pipe. A line with `$(…)`,
+  a subshell, a loop, a variable assignment in front, or a program given by path asks again.
+- Shells, interpreters and wrappers (`bash`, `python`, `node`, `env`, `sudo`, `xargs`, `make`
+  and the like) are never offered as "always", because they run whatever they are handed.
+- The saved list is keyed by the project's folder path. A work copy, a swarm worker and a helper
+  do not read it.
+- A command that asked and was approved is not undone or rolled back by the booth: review what
+  it is about to do before you allow it.
 
 ## What a project cannot do on its own
 

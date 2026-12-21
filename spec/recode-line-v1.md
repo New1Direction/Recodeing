@@ -410,9 +410,13 @@ answered, became unavailable, or the turn was cut.
 The current CLI emits at most one open question in `--live-input` mode. It rejects a stale ID or
 invalid value with `input_error` while keeping the question open. Input EOF, cut or interruption
 closes the question. EOF and dismissal stop an unanswered choice turn; for a permission question,
-they refuse the call and the agent may continue. Live permission questions offer only `Allow once`
+they refuse the call and the agent may continue. Live permission questions offer `Allow once`
 and `Deny`, with the complete proposed call in `detail`; an unreviewable or oversized call is
-refused without a question. IDs are correlation values, not authentication. Call input and review
+refused without a question. A question about a command that asks to run outside the sandbox
+(title `Run this command outside the sandbox?`) may carry one more option between those two,
+`Always allow <program> outside the sandbox`, where `<program>` is a plain program name. Answer
+with the option's exact text. A client that shows only the two answers it knows can still answer
+with either of them. IDs are correlation values, not authentication. Call input and review
 details are untrusted data.
 
 | Field | Type | Meaning |
