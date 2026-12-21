@@ -1,5 +1,4 @@
-//! The Appearance panel's scripts and stylesheets: looks, areas, button styles and hover, and
-//! the wallpaper picker's stills, drawn ahead of time by `scripts/build-wallpaper-stills.sh`.
+//! The Appearance panel's scripts and stylesheets: looks, areas, button styles and hover.
 //! Also snow above the message box, Pick and Set (pick an element, set its rules' values), and
 //! Climb (Uphill's scores for the project), which the page loads when it first opens.
 //! The material files they build on (`material-*.js`, `material.css`) are served from `lib.rs`.
@@ -31,12 +30,10 @@ asset!(render_js, JS, "appearance-render.js");
 asset!(sections_js, JS, "appearance-sections.js");
 asset!(gallery_js, JS, "appearance-gallery.js");
 asset!(hover_panel_js, JS, "appearance-hover-panel.js");
-asset!(presets_js, JS, "appearance-presets.js");
 asset!(appearance_css, CSS, "appearance.css");
 asset!(panel_css, CSS, "appearance-panel.css");
 asset!(presets_css, CSS, "appearance-presets.css");
 asset!(hover_css, CSS, "hover.css");
-asset!(wallpaper_stills_js, JS, "wallpaper-stills.js");
 asset!(snow_js, JS, "snow.js");
 asset!(snow_css, CSS, "snow.css");
 asset!(pick_css_js, JS, "pick-css.js");

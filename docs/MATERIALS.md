@@ -1,10 +1,9 @@
-# Appearance: presets, looks, materials, buttons and hover
+# Appearance: looks, materials, buttons and hover
 
-Open the appearance menu (the palette button in the top bar). It leads with **Presets**; every
-separate control is under **Customize**, closed until you open it, in four groups that open one
-at a time:
+Open the appearance menu (the palette button in the top bar). Every control is under
+**Customize**, in four groups that open one at a time:
 
-- **Wallpaper**: the live scenes and your own files ([WALLPAPERS.md](WALLPAPERS.md)).
+- **Wallpaper**: your own video, image or page ([WALLPAPERS.md](WALLPAPERS.md)).
 - **Glass & buttons**: **Looks** (six complete glass looks you can try, keep, mix and save your
   own of), **Areas** (one appearance everywhere, or a different one for a single area),
   **Material**, **Shape**, **Color** and **Depth**, and **Hover**.
@@ -14,31 +13,6 @@ at a time:
 
 Nothing changes until you choose something. A new install leaves every area, button and
 hover exactly as the active theme draws it.
-
-## Presets
-
-A preset sets everything at once, chosen to suit each other: a colour theme, a font, a glass
-look (material, buttons, hover, spacing) and a live wallpaper with its dim and blur. Twelve come
-built in, from Midnight Rain (rain on a city window, smoked chrome) to 1-Bit Dusk. They differ
-in how much of the wallpaper comes through, for the frame and the conversation separately:
-Night Surf and Event Horizon have no panels at all, Midnight Rain, Koi Pond and Outrun show the
-wallpaper through the conversation, Northern Lights is frosted throughout, and Gold Seam and
-Forge put a solid conversation on a frame with no glass. Text on a see-through conversation
-gets a backing of its own (**Protect text**). A card shows the preset's wallpaper drawn in the
-preset's own colours under a small window in its glass, drawn as an outline where there is next
-to none; the one that matches what is on screen is marked **In use**. **Undo** goes back one preset at a
-time. Everything a preset sets can still be changed under **Customize**, and is saved the same
-way as changing it there.
-
-Presets live in `ui/appearance-presets.js`; their card stills are drawn ahead of time by
-`scripts/build-wallpaper-stills.sh` (see [WALLPAPERS.md](WALLPAPERS.md)). Run it after changing
-a preset's scene or theme, or a theme's colours; a test fails while a still is out of date.
-
-**Limits:** presets use the built-in colour themes, looks and scenes only, and all twelve are
-dark. A preset keeps whether the wallpaper reacts to the agent. **Undo** lasts for the visit and
-returns everything a preset set, so a change made under Customize after the preset is undone
-with it. The card's window is flat colour, without the glass's blur or texture. In demo mode the
-colour theme is not saved, so after a restart a preset no longer shows as in use.
 
 ## Looks
 
@@ -78,7 +52,7 @@ The areas are the **Sidebar**, **Toolbar**, **Bot list**, **Conversation**, **In
 
 Pick one area and change anything: that area now has its own material (an override). A dot
 marks it, and the line under the area buttons lists every override with a ✕ to return it to
-All areas. **Reset all** clears every override. A look or preset can give the conversation its
+All areas. **Reset all** clears every override. A look can give the conversation its
 own material too. Changing anything with **All areas** picked reaches every area, including one
 with its own look: that area follows All areas again. To keep one area different, change it
 after All areas.
@@ -314,7 +288,7 @@ position, and only while the pointer moves over an element.
 - **Bending the background** needs a browser that accepts an SVG filter in `backdrop-filter`.
   Chromium does. Safari and Firefox show the same material with plain blur.
 - **Without `backdrop-filter` at all**, a material that depended on blur is given more fill.
-- **Ambient** reads the colour of the built-in scenes, videos and images about once every
+- **Ambient** reads the colour of a video or image wallpaper about once every
   1.5 seconds. It cannot read a sandboxed page wallpaper and uses the theme accent then.
 - **Cost.** Blur over a moving scene is the expensive part and grows with the blurred area.
   Turn off **Rich effects** to drop texture, bending and motion, and use **Low effects** for
@@ -330,8 +304,8 @@ position, and only while the pointer moves over an element.
   last opened, and **Restore previous** to before the first look you tried; both keep looks and
   materials you saved since. Undo, Cancel or an import ends a try. Per-project appearances need
   the local app.
-- **A workspace theme** carries built-in scenes only, and names the colour theme rather than
-  copying it. The wallpaper part applies when the page next loads.
+- **A workspace theme** carries the wallpaper's dim and blur but no wallpaper, and names the
+  colour theme rather than copying it. The wallpaper part applies when the page next loads.
 - Looks, areas and hover were checked in a Chromium-based browser at 320, 375, 768, 1280 and
   1440 px wide, with reduced motion on and off and with the keyboard; not yet in the Mac app,
   Safari or Firefox.

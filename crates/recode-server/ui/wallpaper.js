@@ -1,24 +1,23 @@
 "use strict";
 
-// Live wallpapers for the dashboard: built-in generative scenes, the person's own videos and
-// images, and self-contained HTML/WebGL pages.
+// Live wallpapers for the dashboard: the person's own videos and images, and self-contained
+// HTML/WebGL pages.
 //
 // What makes this more than a background:
-//   - it is ambient status: the wallpaper gets busier while the agent works, pulses when a turn
-//     finishes, and flashes on failure, so you can tell what is happening without reading;
+//   - it is ambient status: a video plays a little faster while the agent works, the scrim
+//     pulses when a turn finishes and flashes on failure, and a page is told all three;
 //   - an HTML wallpaper is someone else's program, so it runs in a sandboxed frame with no
 //     network and no access to this page;
-//   - it stays out of the way: paused when the window is hidden, a single still frame under
-//     "reduce motion", rendered below full resolution, and always behind a legibility scrim.
+//   - it stays out of the way: a video is paused when the window is hidden, and everything
+//     sits behind a legibility scrim.
 //
-// The scenes themselves and the player that runs them live in wallpaper-scenes.js
-// (`RecodeScenes`); this file owns the layer, the library of files and the picker.
+// This file owns the layer, the library of files and the picker.
 //
-// Limits: a wallpaper still costs GPU and battery while visible. Browsers decide which video
-// codecs play. An HTML wallpaper only reacts if it listens for the documented message.
+// Limits: there are no built-in scenes; a choice saved while there were (`builtin:<id>`) reads
+// as no wallpaper. A wallpaper still costs GPU and battery while visible. Browsers decide which
+// video codecs play. An HTML wallpaper only reacts if it listens for the documented message.
 
 (() => {
-  const scenes = globalThis.RecodeScenes;
   const STORAGE_KEY = "recode-wallpaper";
   const DEFAULT_SELECTION = { source: "none", dim: 35, blur: 0, reactive: true, paused: false };
   const MAX_DIM = 90;
@@ -35,25 +34,12 @@
     [/ready|forked|ended|stopped|handoff/i, REST_ACTIVITY, "rest"],
   ];
 
-  // Picker groups, in display order. "yours" holds the person's own files.
-  const FAMILIES = [
-    ["all", "All"],
-    ["craft", "Craft"],
-    ["living", "Living"],
-    ["optics", "Optics"],
-    ["world", "Worlds"],
-    ["retro", "Retro"],
-    ["classic", "Classic"],
-    ["yours", "Yours"],
-  ];
-
   const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 
   function sanitizeSelection(raw) {
     const input = raw && typeof raw === "object" ? raw : {};
     const source = typeof input.source === "string" ? input.source : "none";
-    const known =
-      source === "none" || (source.startsWith("builtin:") && scenes.has(source.slice(8))) || source.startsWith("file:");
+    const known = source === "none" || source.startsWith("file:");
     return {
       source: known ? source : "none",
       dim: clamp(Math.round(Number(input.dim ?? DEFAULT_SELECTION.dim)) || 0, 0, MAX_DIM),
@@ -86,21 +72,10 @@
     const scrim = layer.querySelector(".wallpaper-scrim");
     const state = {
       selection: { ...DEFAULT_SELECTION },
-      current: null, // { element, kind, player? }
+      current: null, // { element, kind }
       activity: REST_ACTIVITY,
       colors: themeColors(),
     };
-    // Read by the scene player every frame, so toggling "react" needs no restart.
-    const sceneEnv = {
-      colors: () => state.colors,
-      get reactive() {
-        return state.selection.reactive;
-      },
-      get paused() {
-        return Boolean(state.selection.paused);
-      },
-    };
-
     const canPlay = () => !document.hidden && !state.selection.paused;
 
     function tellFrame(extra) {
@@ -122,7 +97,6 @@
     function applyActivity() {
       const current = state.current;
       if (!current) return;
-      current.player?.setActivity(state.activity);
       if (current.kind === "video") {
         current.element.playbackRate = state.selection.reactive ? 1 + state.activity * 0.3 : 1;
       }
@@ -130,7 +104,7 @@
 
     function syncPlayback() {
       const current = state.current;
-      if (current?.kind !== "video") return; // scenes pause themselves; images have nothing to pause
+      if (current?.kind !== "video") return; // images and pages have nothing to pause
       if (canPlay()) current.element.play().catch(() => undefined);
       else current.element.pause();
     }
@@ -154,7 +128,6 @@
       if (!previous) return;
       previous.element.classList.remove("is-shown");
       window.setTimeout(() => {
-        previous.player?.dispose();
         if (previous.kind === "video") {
           previous.element.pause();
           previous.element.removeAttribute("src");
@@ -162,19 +135,6 @@
         }
         previous.element.remove();
       }, CROSSFADE_MS);
-    }
-
-    function buildScene(id) {
-      const canvas = document.createElement("canvas");
-      canvas.className = "wallpaper-item";
-      // The player sizes the canvas from its box, so it has to be in the page first.
-      media.append(canvas);
-      const player = scenes.play(canvas, id, sceneEnv);
-      if (!player) {
-        canvas.remove();
-        return null;
-      }
-      return { element: canvas, kind: "scene", player };
     }
 
     function buildFile(kind, url) {
@@ -235,11 +195,10 @@
         };
         applyLook();
         applyActivity();
-        state.current?.player?.sync?.();
         syncPlayback();
         tellFrame({});
       },
-      /** `resolved` is null (none), `{ scene }` or `{ kind, url }`. Returns false if it cannot run. */
+      /** `resolved` is null (none) or `{ kind, url }`. */
       setSource(selection, resolved) {
         state.selection = { ...selection };
         cachedSample = null;
@@ -249,18 +208,15 @@
           show(null);
           return true;
         }
-        layer.hidden = false; // a scene needs a laid-out box to size itself
-        const next = resolved.scene ? buildScene(resolved.scene) : buildFile(resolved.kind, resolved.url);
-        show(next);
-        return Boolean(next);
+        show(buildFile(resolved.kind, resolved.url));
+        return true;
       },
       setActivity(level, word) {
         state.activity = clamp(level, 0, 1);
         applyActivity();
         tellFrame({ status: word });
       },
-      pulse(strength, word) {
-        state.current?.player?.pulse(strength);
+      pulse(word) {
         // Restart the scrim's glow animation.
         scrim.dataset.tone = word === "alert" ? "alert" : "ok";
         scrim.classList.remove("is-pulsing");
@@ -272,7 +228,6 @@
         state.colors = themeColors();
         cachedSample = null;
         cachedSampleAt = 0;
-        state.current?.player?.refresh();
         tellFrame({});
       },
       /**
@@ -282,16 +237,6 @@
       sampleColor() {
         const current = state.current;
         if (!current || current.kind === "html") return null;
-        if (state.selection.source.startsWith("builtin:")) {
-          if (cachedSample) return cachedSample;
-          const { bg, a, b } = state.colors;
-          const ch = (idx) =>
-            Math.round(clamp(bg[idx] * 0.64 + a[idx] * 0.26 + b[idx] * 0.1, 0, 1) * 255)
-              .toString(16)
-              .padStart(2, "0");
-          cachedSample = `#${ch(0)}${ch(1)}${ch(2)}`;
-          return cachedSample;
-        }
         const now = typeof performance !== "undefined" ? performance.now() : Date.now();
         const ttl = current.kind === "image" ? 60_000 : 4_000;
         if (cachedSample && now - cachedSampleAt < ttl) return cachedSample;
@@ -339,39 +284,24 @@
   function init(options) {
     const layer = document.getElementById("wallpaper-layer");
     const mount = document.getElementById("wallpaper-controls");
-    if (!layer || !mount || !scenes) return null;
+    if (!layer || !mount) return null;
     const apiHeaders = options.apiHeaders;
     const engine = createEngine(layer);
-    // New scenes lead and the four originals close, in the same order as the group tabs.
-    const familyRank = (family) => {
-      const index = FAMILIES.findIndex(([id]) => id === family);
-      return index < 0 ? FAMILIES.length : index;
-    };
-    const builtins = scenes
-      .list()
-      .map((scene, index) => ({ scene, index }))
-      .sort((first, second) => familyRank(first.scene.family) - familyRank(second.scene.family) || first.index - second.index)
-      .map(({ scene }) => scene);
     const model = {
       items: [],
       selection: { ...DEFAULT_SELECTION },
       online: false,
       maxBytes: 0,
       tickets: new Map(),
-      family: "all",
     };
     let saveTimer = 0;
-    let sceneTiles = [];
 
     // --- DOM
     const head = element("div", "theme-pop-label");
     head.append(
       element("span", "", "Live wallpaper"),
-      element("span", "theme-pop-hint", `${builtins.length} scenes · or your own file`),
+      element("span", "theme-pop-hint", "Your own video, image or page"),
     );
-    const pills = element("div", "font-pills wp-pills");
-    pills.setAttribute("role", "group");
-    pills.setAttribute("aria-label", "Wallpaper groups");
     const grid = element("div", "wp-grid");
     grid.setAttribute("role", "group");
     grid.setAttribute("aria-label", "Wallpapers");
@@ -427,7 +357,7 @@
     });
     const looks = element("div", "wp-looks");
     looks.append(dim.row, blur.row, reactiveRow, pausedRow);
-    mount.replaceChildren(head, pills, grid, looks, status, picker);
+    mount.replaceChildren(head, grid, looks, status, picker);
 
     function say(message, tone) {
       status.textContent = message;
@@ -489,9 +419,6 @@
       try {
         if (source === "none") {
           engine.setSource(model.selection, null);
-        } else if (source.startsWith("builtin:")) {
-          shown = engine.setSource(model.selection, { scene: source.slice(8) });
-          if (!shown) say("This browser cannot run that scene.", "error");
         } else {
           engine.setSource(model.selection, await ticketFor(source.slice(5)));
         }
@@ -513,11 +440,10 @@
     }
 
     // --- tiles
-    function tile(source, label, note, family) {
+    function tile(source, label, note) {
       const button = element("button", "wp-tile");
       button.type = "button";
       button.dataset.source = source;
-      button.dataset.family = family;
       button.setAttribute("aria-pressed", "false");
       const preview = element("span", "wp-thumb");
       const caption = element("span", "wp-caption");
@@ -555,58 +481,11 @@
       }
     }
 
-    // Picker stills are drawn ahead of time (scripts/build-wallpaper-stills.sh): drawing 24 of them
-    // in the page took about 0.75 s and made the Appearance menu stutter or fill in slowly.
-    function showStills() {
-      const stills = globalThis.RecodeWallpaperStills || {};
-      for (const entry of sceneTiles) {
-        const url = stills[entry.id];
-        if (!url || entry.image.getAttribute("src")) continue;
-        entry.image.src = url;
-        entry.image.hidden = false;
-      }
-    }
-
-    function applyFamily() {
-      for (const pill of pills.children) pill.classList.toggle("active", pill.dataset.family === model.family);
-      for (const node of grid.querySelectorAll(".wp-tile")) {
-        const family = node.dataset.family;
-        node.hidden = !(model.family === "all" || family === model.family || family === "always");
-      }
-    }
-
-    function renderPills() {
-      const shown = FAMILIES.filter(
-        ([id]) => id === "all" || id === "yours" || builtins.some((scene) => scene.family === id),
-      );
-      pills.replaceChildren(
-        ...shown.map(([id, label]) => {
-          const pill = element("button", "font-pill", label);
-          pill.type = "button";
-          pill.dataset.family = id;
-          pill.addEventListener("click", () => {
-            model.family = id;
-            applyFamily();
-          });
-          return pill;
-        }),
-      );
-    }
-
     function renderGrid() {
-      const none = tile("none", "None", "Plain theme", "always");
+      const none = tile("none", "None", "Plain theme");
       none.preview.classList.add("is-none");
-      sceneTiles = builtins.map((scene) => {
-        const made = tile(`builtin:${scene.id}`, scene.name, scene.note, scene.family);
-        const image = element("img");
-        image.alt = "";
-        image.decoding = "async";
-        image.hidden = true;
-        made.preview.append(image);
-        return { id: scene.id, button: made.button, image };
-      });
       const fileTiles = model.items.map((item) => {
-        const made = tile(`file:${item.name}`, item.name, `${item.kind} · ${formatBytes(item.bytes)}`, "yours");
+        const made = tile(`file:${item.name}`, item.name, `${item.kind} · ${formatBytes(item.bytes)}`);
         void fillFilePreview(made.preview, item);
         const remove = element("span", "wp-remove", "×");
         remove.setAttribute("role", "button");
@@ -626,7 +505,6 @@
       });
       const add = element("button", "wp-tile wp-add");
       add.type = "button";
-      add.dataset.family = "yours";
       add.disabled = !model.online;
       const plus = element("span", "wp-thumb");
       plus.append(element("span", "wp-glyph", "+"));
@@ -637,9 +515,7 @@
       );
       add.append(plus, addCaption);
       add.addEventListener("click", () => picker.click());
-      grid.replaceChildren(none.button, ...sceneTiles.map((entry) => entry.button), ...fileTiles, add);
-      showStills();
-      applyFamily();
+      grid.replaceChildren(none.button, ...fileTiles, add);
       markActive();
     }
 
@@ -670,7 +546,6 @@
         }
         model.items = data.items || [];
         model.tickets.delete(data.name);
-        model.family = "yours";
         renderGrid();
         say(`Added ${data.name}.`);
         void apply({ ...model.selection, source: `file:${data.name}` }, true);
@@ -744,9 +619,8 @@
           stored = data.selection || stored;
         }
       } catch {
-        model.online = false; // the browser-only build has no library; scenes still work
+        model.online = false; // the browser-only build has no library
       }
-      renderPills();
       renderGrid();
       const wanted = sanitizeSelection(stored);
       const missingFile =
@@ -755,8 +629,8 @@
     }
     void load();
 
-    // Offered to the rest of the app (surface materials read the scene's colour; an imported
-    // workspace theme and the appearance presets read and set the wallpaper).
+    // Offered to the rest of the app (surface materials read the wallpaper's colour; an imported
+    // workspace theme reads and sets the wallpaper).
     globalThis.RecodeWallpaper.sampleColor = () => engine.sampleColor();
     globalThis.RecodeWallpaper.currentSelection = () => ({ ...model.selection });
     globalThis.RecodeWallpaper.applySelection = (selection) => {
@@ -771,18 +645,16 @@
         const match = ACTIVITY_BY_STATUS.find(([pattern]) => pattern.test(String(label)));
         const [, level, word] = match || [null, 0.2, "rest"];
         engine.setActivity(level, word);
-        if (word === "alert") engine.pulse(1, "alert");
+        if (word === "alert") engine.pulse("alert");
       },
       /** A turn finished: one soft pulse. */
       turnFinished() {
-        engine.pulse(0.9, "done");
+        engine.pulse("done");
       },
-      /** The theme changed: repaint with its colours. Does not rebuild the wallpaper. */
+      /** The theme changed: tell a page wallpaper its colours. Does not rebuild the wallpaper. */
       refreshColors() {
         engine.refreshColors();
       },
-      /** Fill in picker stills once wallpaper-stills.js loads on demand. */
-      refreshStills: showStills,
     };
   }
 

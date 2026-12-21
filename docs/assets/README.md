@@ -48,7 +48,9 @@ Connector geometry rule: when 2+ source cards feed one target box, merge them on
 
 The AI-generated artwork illustrates an idea; it is not a screenshot or evidence of capabilities.
 `looks.jpg`, `appearance.jpg` and `pressings.jpg` were taken in the Mac app's engine (WebKit) at
-twice the window size, in a scratch home with no account connected.
+twice the window size, in a scratch home with no account connected. They, `live-dashboard.png`
+and `hero-demo.mp4` were taken before the built-in wallpaper scenes and the appearance presets
+were removed, and still show them.
 The SVGs use text, paths, and local system fonts only. Their descriptions are included inside the
 files, and the accompanying guides explain the same flows in text. When behavior changes, update
 the diagrams and their adjacent explanations together.

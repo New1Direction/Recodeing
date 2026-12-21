@@ -32,7 +32,7 @@ const pages = [
   ['UNPLUGGED.md', 'unplugged', 'Unplugged mode', 'Minimal shell-and-meter mode (--unplugged) with full OS sandbox and spend guarantees.'],
   ['PRESSINGS.md', 'pressings', 'Pressings', 'Pages agents publish locally, with every version kept in an embedded gallery.'],
   ['MATERIALS.md', 'materials', 'Looks and materials', 'Customize presets, glass surfaces, button styles, and hover effects.'],
-  ['WALLPAPERS.md', 'wallpapers', 'Live wallpapers', 'Configure or author any of the 24 live dashboard wallpapers.'],
+  ['WALLPAPERS.md', 'wallpapers', 'Live wallpapers', 'Use your own video, image or page as a live dashboard wallpaper.'],
   ['THEMES_AND_MODS.md', 'themes-and-mods', 'Themes and mods', 'Create custom color themes and page style modifications.'],
   ['SAFETY.md', 'safety', 'Safety and boundaries', 'Understand OS sandboxing, permission gates, secret redaction, spend caps, and limits.'],
   ['SANDBOX.md', 'sandbox', 'Instant Sandbox (Wasm Linux)', 'Run isolated Alpine or Debian Linux commands in WebAssembly without Docker or root.'],

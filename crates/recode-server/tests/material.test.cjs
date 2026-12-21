@@ -157,7 +157,7 @@ test("the sidebar and top bar stay joined unless that is switched off", () => {
   assert.equal(schema.validateState({ layout: { joined: false } }).state.layout.joined, false);
 });
 
-test("a workspace theme round-trips and carries only built-in scenes", () => {
+test("a workspace theme round-trips and carries no wallpaper", () => {
   const materials = schema.defaultState();
   materials.surfaces.conversation = { preset: "liquid", material: schema.findPreset("liquid").material };
   const theme = schema.buildWorkspaceTheme({
@@ -170,6 +170,7 @@ test("a workspace theme round-trips and carries only built-in scenes", () => {
   const parsed = schema.parseWorkspaceTheme(JSON.stringify(theme));
   assert.ok(parsed.ok);
   assert.deepEqual(parsed.theme, theme);
+  assert.deepEqual(theme.wallpaper, { source: "none", dim: 20, blur: 4, reactive: false });
   const local = schema.buildWorkspaceTheme({ wallpaper: { source: "file:/etc/passwd" }, materials });
   assert.equal(local.wallpaper.source, "none");
   assert.equal(schema.parseWorkspaceTheme(JSON.stringify({ format: "something-else" })).ok, false);

@@ -379,9 +379,9 @@
       name: cleanName(parts.name, "My workspace"),
       theme: cleanId(parts.theme) || null,
       font: cleanId(parts.font) || null,
-      // Only built-in scenes travel; a file wallpaper lives on one machine.
+      // No wallpaper travels: a file wallpaper lives on one machine and there are no built-in scenes.
       wallpaper: {
-        source: typeof wallpaper.source === "string" && /^(none|builtin:[a-z0-9-]{1,32})$/.test(wallpaper.source) ? wallpaper.source : "none",
+        source: "none",
         dim: snap(wallpaper.dim, [0, 90, 1, 35]),
         blur: snap(wallpaper.blur, [0, 40, 1, 0]),
         reactive: wallpaper.reactive !== false,

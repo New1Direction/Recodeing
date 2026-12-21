@@ -105,7 +105,7 @@ fn safe_file_name(raw: &str) -> Option<String> {
 /// with defaults when read.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Selection {
-    /// `none`, `builtin:<id>` or `file:<name>`.
+    /// `none` or `file:<name>`. There are no built-in scenes, so `builtin:<id>` reads as `none`.
     pub(crate) source: String,
     /// Darkening over the wallpaper, 0 to 90 percent.
     pub(crate) dim: u8,
@@ -131,10 +131,6 @@ impl Selection {
         let source_ok = self.source == "none"
             || self
                 .source
-                .strip_prefix("builtin:")
-                .is_some_and(|id| !id.is_empty() && id.len() <= 32 && id.bytes().all(is_id_byte))
-            || self
-                .source
                 .strip_prefix("file:")
                 .is_some_and(|name| safe_file_name(name).as_deref() == Some(name));
         Self {
@@ -148,10 +144,6 @@ impl Selection {
             reactive: self.reactive,
         }
     }
-}
-
-fn is_id_byte(byte: u8) -> bool {
-    byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
 }
 
 /// Tickets handed to the page. Each maps to one wallpaper file name.
@@ -615,12 +607,12 @@ mod tests {
         .sanitized();
         assert_eq!(wild.source, "none");
         assert_eq!((wild.dim, wild.blur), (90, 40));
-        let fine = Selection {
+        let scene = Selection {
             source: "builtin:aurora".to_string(),
             ..Selection::default()
         }
         .sanitized();
-        assert_eq!(fine.source, "builtin:aurora");
+        assert_eq!(scene.source, "none");
         let file = Selection {
             source: "file:sea.webm".to_string(),
             ..Selection::default()
