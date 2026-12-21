@@ -1,7 +1,7 @@
 "use strict";
 // Recodeing Pocket Remote (`/mobile` on the paired Phone Bridge).
 // Pure DOM construction, thumb-first live controls, mobile `/app-preview/` launcher,
-// 1-tap Behavioral Pins verification, and prompt dispatch to Mac Chat or Cloud/Local Orb.
+// 1-tap Behavioral Pins verification, and prompt dispatch to Mac Chat or a remote agent.
 (() => {
   function make(tag, cls, text) {
     const el = document.createElement(tag);
@@ -37,7 +37,7 @@
       if (pulseMetaEl) {
         pulseMetaEl.textContent =
           `${p.project_name} · ${p.branch} · ${p.changed_files} changed · ` +
-          `${p.orbs_count} orbs · ${p.pins_count} pins · ${p.runtime_errors} runtime errors`;
+          `${p.orbs_count} remote agents · ${p.pins_count} pins · ${p.runtime_errors} runtime errors`;
       }
       if (previewLinkEl) {
         previewLinkEl.hidden = false;
@@ -83,14 +83,14 @@
     pulseCard.append(pulseMetaEl, actionsRow);
 
     const promptCard = make("section", "card");
-    promptCard.append(make("h2", null, "Send Task or Start Background Orb"));
+    promptCard.append(make("h2", null, "Send a task or start a remote agent"));
     const input = make("textarea");
-    input.placeholder = "Describe a change, dictate with iOS/Android mic, or spin up an Orb…";
+    input.placeholder = "Describe a change, dictate with iOS/Android mic, or start a remote agent…";
     const sendRow = make("div", "row");
     sendRow.style.marginTop = "10px";
     const sendMacBtn = make("button", "btn primary", "Send to Mac Chat →");
     sendMacBtn.type = "button";
-    const sendOrbBtn = make("button", "btn", "Start Background Orb");
+    const sendOrbBtn = make("button", "btn", "Start remote agent");
     sendOrbBtn.type = "button";
     sendRow.append(sendMacBtn, sendOrbBtn);
     feedbackEl = make("p", "stat", "");
@@ -110,7 +110,7 @@
         input.value = "";
         feedbackEl.className = "stat ok";
         feedbackEl.textContent = mode === "orb"
-          ? "✓ Background Orb started on your Mac."
+          ? "✓ Remote agent started from your Mac."
           : "✓ Delivered to your Mac conversation.";
         await refreshPulse();
       } catch (err) {

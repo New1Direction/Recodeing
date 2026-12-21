@@ -97,7 +97,7 @@ function buildStudioHtml(nonce, state) {
       <span class="title">Recodeing Studio</span>
       <span class="pill ${trustClass}">${escapeHtml(trustBadge)}</span>
     </div>
-    <div class="sub">OS-sandboxed coding agent with spend caps, Cloud Orbs, and SHA-256 Proof Receipts.</div>
+    <div class="sub">OS-sandboxed coding agent with spend caps, remote agents, and SHA-256 Proof Receipts.</div>
     <div class="meta">${escapeHtml(modelLabel)}</div>
   </div>
 
@@ -115,7 +115,7 @@ function buildStudioHtml(nonce, state) {
       <span class="hint">Walk uncommitted &amp; branch changes grouped by architecture layer</span>
     </button>
     <button class="btn" data-cmd="recode.launchCloudOrb">
-      <span>Teleport Task to Worktree Orb</span>
+      <span>Run Task in a Background Worktree</span>
       <span class="hint">Run a background task in an isolated git worktree</span>
     </button>
     <button class="btn" data-cmd="recode.askAboutSelection">

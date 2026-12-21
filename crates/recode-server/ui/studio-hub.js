@@ -2,9 +2,9 @@
 // Calm Progressive-Disclosure `✦ Studio` Hub + Live `<100ms` Workspace File-Watcher SSE +
 // `file:line` Deep-Link Editor Jump (`studio-hub.js`).
 //
-// Consolidates secondary power buttons (`☁️ Orbs`, `👥 Share`, `⚡ 2x Compare`) into a single calm
-// `✦ Studio` popover (with live green activity indicator) so `.topbar .top-actions` stays clean
-// and focused, while auto-reloading Live Split App Preview on external editor saves.
+// Consolidates secondary power buttons (`☁️ Remote agents`, `👥 Share`, `⚡ 2x Compare`) into a
+// single calm `✦ Studio` popover (with live green activity indicator) so `.topbar .top-actions`
+// stays clean and focused, while auto-reloading Live Split App Preview on external editor saves.
 (() => {
   const token = () => {
     try { return sessionStorage.getItem("recode-session-token") || ""; } catch { return ""; }
@@ -376,8 +376,8 @@
       make("div", "rc-studio-heading", "Cloud, Guards & Team"),
       labsOnly(buildMenuItem(
         "cloud",
-        "Cloud Orb Fleet",
-        "Zero-setup Fly.io / SSH / Hosted / Local Orbs & issue triggers",
+        "Remote agents",
+        "Run tasks on Fly.io, SSH, hosted or local worktrees, with issue triggers",
         orbCount ? `${orbCount} active` : "",
         () => globalThis.RecodeOrbFleet?.open?.("", "orbs"),
       )),
@@ -477,7 +477,7 @@
     trigger.type = "button";
     trigger.id = "rc-studio-trigger";
     trigger.setAttribute("aria-expanded", "false");
-    trigger.title = "Open Studio Hub: Live Preview, Screen Annotate, 2x Bake-Off, Cloud Orbs, Multiplayer & Pins";
+    trigger.title = "Open Studio Hub: Live Preview, Screen Annotate, 2x Bake-Off, remote agents, Multiplayer & Pins";
     activityDotEl = make("span", "rc-studio-dot");
     activityDotEl.hidden = true;
     trigger.append(ico("studio", 13), make("span", null, "Studio"), activityDotEl);

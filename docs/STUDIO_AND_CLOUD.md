@@ -1,12 +1,12 @@
-# App Studio, Cloud Orbs, Multiplayer & Phone Remote
+# App Studio, remote agents, Multiplayer & Phone Remote
 
 Recodeing pairs its local CLI and OS sandbox with a calm visual **Studio** inside both the native macOS app (`Recodeing.app`) and the browser dashboard (`recode desktop`). Everything secondary lives inside the top-bar **✦ Studio** menu (or **`⌘K`**), so your workspace stays uncluttered until you open a tool.
 
-![Recodeing v1.9 App Studio, Cloud Orb Fleet, Multiplayer Rooms, and 2-Second QR Phone Pairing architecture.](assets/studio-and-cloud.svg)
+![Recodeing v1.9 App Studio, remote agents, Multiplayer Rooms, and 2-Second QR Phone Pairing architecture.](assets/studio-and-cloud.svg)
 
 ![Recodeing v1.9 App Studio running a multi-file coding turn alongside Live Split App Preview and RecodeDB.](assets/hero-studio-v19.png)
 
-![Cloud Orb Fleet dirty-tree teleportation beside 2-Second QR Phone Pairing.](assets/cloud-orbs-and-phone.png)
+![The remote agents window, with dirty-tree teleportation, beside 2-Second QR Phone Pairing.](assets/cloud-orbs-and-phone.png)
 
 ---
 
@@ -60,13 +60,13 @@ Inside standalone [**Browser Studio**](https://new1direction.github.io/Recodeing
 
 ---
 
-## 3. Cloud Orb Fleet, Dirty-Tree Teleport & Webhooks
+## 3. Remote agents, Dirty-Tree Teleport & Webhooks
 
 When you want tasks to keep running after you close your laptop:
 
-- **☁️ Launch Cloud Orbs (`✦ Studio` → *Cloud Orb Fleet*, or Home → *Cloud Orb*):** Spin up isolated Linux/worktree Orbs across **Fly.io Machines**, **remote SSH Docker hosts**, or **local Docker / worktrees** (`packaging/orb/Dockerfile`).
-- **Zero-Mutation Dirty-Tree Teleportation:** Sync uncommitted tracked *and* untracked files into an Orb (and pull its branch back) via a temporary-index Git bundle (`POST /api/orbs/{id}/sync`). Your working tree, staging index, and `HEAD` are never mutated during export.
-- **GitHub, Linear & Webhook Triggers:** Configure HMAC-verified webhook secrets in the **Triggers** tab of Cloud Orb Fleet so labeled GitHub issues, Linear assignments, or CI webhooks spin up dedicated per-thread Orbs automatically.
+- **☁️ Launch remote agents (`✦ Studio` → *Remote agents*, or Home → *Remote agent*):** Start an isolated agent for each task on **Fly.io Machines**, **remote SSH Docker hosts**, or **local Docker / worktrees** (`packaging/orb/Dockerfile`).
+- **Zero-Mutation Dirty-Tree Teleportation:** Sync uncommitted tracked *and* untracked files into a remote agent (and pull its branch back) via a temporary-index Git bundle (`POST /api/orbs/{id}/sync`). Your working tree, staging index, and `HEAD` are never mutated during export.
+- **GitHub, Linear & Webhook Triggers:** Configure HMAC-verified webhook secrets in the **Triggers** tab of **Remote agents** so each labeled GitHub issue, Linear assignment, or CI webhook starts its own remote agent automatically.
 
 For a dedicated 24/7 self-hosted Linux server behind Tailscale HTTPS with persistent background Bots, see [Self-Hosted Cloud Server](CLOUD.md).
 
@@ -95,7 +95,7 @@ For a dedicated 24/7 self-hosted Linux server behind Tailscale HTTPS with persis
 - **🧠 Verified Project Lessons (`✦ Studio` → *Project Lessons & Bounce*):** Save verified repository facts (`.recode/lessons.json`) that survive automatic context compaction.
 - **🚀 1-Click Ship, Public URL Hosting & Shared Cloud `RecodeDB` (`🚀 Ship` button in the top bar):** Runs a preflight secret scan across changed files, publishes a capability-shared web app (`/published/{slug}/` + `.tar.gz`), deploys a live public `https://` URL via **GitHub Pages** (`gh`), **Cloudflare Pages** (`wrangler`), or **Vercel** (`vercel`), and optionally wires **Shared Multi-User Cloud `RecodeDB`** (either 1-click auto-provisioned **Cloudflare Worker KV** via `wrangler` or **BYO Supabase / REST URL**—zero app code changes and zero platform markup).
 - **⬆️ 1-Click Self-Update & Hot-Relaunch (`⬆ Update to vX.Y.Z` top-bar pill & `✦ Studio` → *Check for Updates*):** Whenever a newer GitHub Release is available, an emerald **⬆ Update to vX.Y.Z** pill appears in the Studio top bar (and in macOS **Recodeing → Check for Updates…** and the `◉` Menu Bar Orb). One click downloads and SHA-256-verifies the official CLI and `Recodeing.app` bundles (`/api/update/apply`) and automatically relaunches `Recodeing.app` or hot-restarts `recode dashboard` on the same port and session token (`/api/update/relaunch`). `recode update` also runs `brew upgrade recode` directly for Homebrew installs while keeping `Recodeing.app` in sync.
-- **🧩 VS Code, Cursor & Windsurf Studio Extension (`integrations/vscode`):** Install `recodeing-1.25.0.vsix` (`python3 scripts/package_vscode.py`) for an in-editor Activity Bar Studio panel, **Fix Active Problems** (compiler/linter diagnostics repair), **5-Chapter File Tour**, **Teleport Task to Worktree Orb**, **Generate PR Proof Receipt**, and **⬆ 1-Click Update Recodeing**.
+- **🧩 VS Code, Cursor & Windsurf Studio Extension (`integrations/vscode`):** Install `recodeing-1.25.0.vsix` (`python3 scripts/package_vscode.py`) for an in-editor Activity Bar Studio panel, **Fix Active Problems** (compiler/linter diagnostics repair), **5-Chapter File Tour**, **Run Task in a Background Worktree**, **Generate PR Proof Receipt**, and **⬆ 1-Click Update Recodeing**.
 - **⚡ Live Dev-Server Proxy, Server Logs & Auto-Attach (`/api/dev-servers`, `/api/dev-servers/logs`, `/dev-proxy/{port}/*`):** Live App Preview automatically detects running Vite (`:5173`), Next.js (`:3000`), Astro (`:4321`), FastAPI (`:8000`), or custom localhost servers (and offers 1-click **Start Dev** with redacted live `stdout`/`stderr` **Logs** + **Fix Server Error in Chat**), proxying them same-origin with **Tap to Edit**, **Runtime Error Telemetry**, and **Phone Bridge** support.
 - **🎬 Interactive Multi-Step `verify_ui` & Executable Plan Cards:** `verify_ui` executes real multi-step browser journeys (`click`, `fill`, `press`, `wait_for`, `assert_text`, `screenshot`) over local Chrome DevTools Protocol into `.recode/captures/` (PNG + `.mp4` inline proof), while **Plan** mode replies render interactive **Executable Plan** cards with checkboxes, inline step edits, and 1-click **Approve & Build**.
 - **🔌 1-Click Model Readiness, Home Quick Connect, `Builder | Dev` Mode, Zero-CLI Cloud Publish & Billing Portal (`Home`, `Publish`, & `Models`):** Toggle between everyday **Builder** mode (Chat, Preview App, Phone QR, Publish, **Records & CSV** customer submission export, and 3 `<1s` pre-built working business apps) and **Dev** mode anytime; publish live HTTPS apps with a shared customer database in 1 click via the Cloudflare **"First 3 Builds Free" + Stripe Pro/Team Gateway** (`cloud/trial-gateway/`, including self-serve Stripe **Billing & Invoices** portal — see `docs/LAUNCH_CHECKLIST.md`) without requiring `gh`, `wrangler`, or `vercel` CLIs.
@@ -110,17 +110,17 @@ Test your live app on physical iPhone or Android hardware — or steer your Mac 
 1. Open **✦ Studio** → **2-Second QR Phone Pairing**.
 2. Recodeing generates a crisp local ISO 18004 SVG QR code (no external QR service is contacted) for **Tailscale MagicDNS** (if running) or **Same Wi-Fi (LAN)**.
 3. Point your phone camera at the QR code. The **single-use 5-minute pairing ticket** is consumed immediately and exchanged for a per-device `HttpOnly` cookie (`recode_phone_session`), opening **Pocket Remote** (`/mobile`).
-4. From your phone you can tap **⚡ Open Live App on Phone** (testing real touch viewports and live `/recode-app-sdk.js` sync), run **📌 Behavioral Pins**, send prompts straight into your Mac chat, or launch a background **☁️ Cloud Orb**.
+4. From your phone you can tap **⚡ Open Live App on Phone** (testing real touch viewports and live `/recode-app-sdk.js` sync), run **📌 Behavioral Pins**, send prompts straight into your Mac chat, or launch a background **☁️ remote agent**.
 5. Click **Revoke** beside any device — or **Stop Bridge & Revoke All** — to close the ephemeral bridge listener immediately (`0` open LAN ports by default).
 
 ---
 
 ## Limits
 
-- **Labs switch:** Cloud Orbs, Walk Away, phone pairing, shared rooms and preview links are off until you turn them on. Open **Labs** in the dashboard and turn on **Labs features**, or start with `RECODE_LABS=1`. While the switch is off their routes answer `403 labs_off` and their buttons are hidden. The choice is saved in `labs.json` in Recodeing's data folder; `RECODE_LABS=1` or `RECODE_LABS=0` sets it for one run, and the page then cannot change it. The switch covers routes by path, so it is not a sandbox: it keeps these features from running by accident, and each one keeps the limit listed on the Labs page once it is on.
+- **Labs switch:** Remote agents, Walk Away, phone pairing, shared rooms and preview links are off until you turn them on. Open **Labs** in the dashboard and turn on **Labs features**, or start with `RECODE_LABS=1`. While the switch is off their routes answer `403 labs_off` and their buttons are hidden. The choice is saved in `labs.json` in Recodeing's data folder; `RECODE_LABS=1` or `RECODE_LABS=0` sets it for one run, and the page then cannot change it. The switch covers routes by path, so it is not a sandbox: it keeps these features from running by accident, and each one keeps the limit listed on the Labs page once it is on.
 - **Previews run on their own origin:** Live Preview, the dev-server proxy and bake-off previews are served on `http://localhost:PORT`, while the dashboard is on `http://127.0.0.1:PORT`. A browser treats those as different origins, so a script in the app being previewed cannot read the dashboard's session token or call its API. This rests on the browser's same-origin rule and is not authentication: a program on the same machine can still fetch the previewed files. `localhost` must reach the dashboard's listener, and previews do not load when the dashboard is opened under another host name (for example through `recode cloud serve`). Published apps (`/published/{slug}/`) and preview links are still served on the dashboard's origin.
 - **Loopback-first Phone Bridge:** `recode dashboard` listens only on `127.0.0.1` until you explicitly open **Pair Phone**. The Phone Bridge expires automatically after 60 minutes (or when stopped) and requires Tailscale or same-LAN client isolation off (guest Wi-Fi networks that block peer-to-peer traffic should use Tailscale).
 - **Single-node local, portable static & BYO Cloud App DB:** `/recode-app-sdk.js` stores up to 32 collections (500 documents each, 32 KiB per document) and 200 KV keys in local JSON storage (`0600`) when served by Recodeing, falls back to per-browser `localStorage` + `BroadcastChannel` on static hosts by default, and supports shared multi-user persistence when configured with a Cloudflare Worker KV or Supabase PostgREST endpoint (`globalThis.__RECODE_CLOUD_DB__`). Never embed a privileged Supabase `service_role` secret in client bundles—use only a public `anon` key with Row-Level Security (RLS) policies.
 - **Browser Studio File System Access & CORS boundaries:** Direct local-disk read/write mounting requires a browser supporting `window.showDirectoryPicker` (Chromium-based browsers; Safari/Firefox use OPFS + `.zip` export), and Local Ollama browser calls require `OLLAMA_ORIGINS=*` when invoked from an HTTPS origin.
-- **Host CLI prerequisites for remote targets:** Fly.io Orbs, SSH Docker Orbs, 1-click public URL deploys, and automated GitHub PR creation use your local `flyctl`, `ssh`, `docker`, `gh`, `wrangler`, or `vercel` binaries and logged-in credentials when selected.
+- **Host CLI prerequisites for remote targets:** Remote agents on Fly.io or an SSH Docker host, 1-click public URL deploys, and automated GitHub PR creation use your local `flyctl`, `ssh`, `docker`, `gh`, `wrangler`, or `vercel` binaries and logged-in credentials when selected.
 - **SSRF & read-only boundaries:** URL Blueprint intake refuses loopback, RFC1918 private-network, and link-local addresses and parses HTML/CSS tokens without executing third-party scripts. External-Repo Librarian clones public HTTPS repositories read-only (up to 50 sparse-checkout files) and runs no shell commands.

@@ -21,7 +21,7 @@
     chat: { label: "Chat", cta: "Start →", placeholder: "Describe what to build, fix a bug, or ask anything about this project…" },
     walkaway: { label: "Background", cta: "Configure run →", placeholder: "Describe a self-contained background task for an isolated git worktree…" },
     swarm: { label: "Swarm", cta: "Launch swarm →", placeholder: "Describe a multi-part goal for parallel agents working in isolated branches…" },
-    orb: { label: "Cloud Orb", cta: "Launch Orb →", placeholder: "Describe a task for an isolated Cloud Orb VM (safe to close your laptop)…" },
+    orb: { label: "Remote agent", cta: "Launch remote agent →", placeholder: "Describe a task for a remote agent on an isolated VM (safe to close your laptop)…" },
   };
   let homeOpen = false, pollTimer = null, sheetEl = null, cloudAvailable = null, runMode = "chat", draftText = "";
 

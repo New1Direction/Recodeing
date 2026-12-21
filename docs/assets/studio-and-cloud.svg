@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="620" viewBox="0 0 1600 620" role="img" aria-labelledby="title description">
-  <title id="title">Recodeing v1.9 App Studio, Cloud Orb Fleet, Multiplayer, and 2-Second QR Phone Architecture</title>
-  <desc id="description">Zero-repo App Studio with RecodeDB and Tap-to-Edit feeds into the OS-sandboxed local runtime with Work Receipts, inline HTTP 206 E2E video, and Behavioral Pins, fanning out cleanly to Cloud Orb Fleet (zero-mutation dirty-tree Git-bundle teleport), Live Multiplayer Rooms and 5-Chapter File Tour, and 2-Second QR Phone Pairing plus 1-Click Ship.</desc>
+  <title id="title">Recodeing v1.9 App Studio, remote agents, Multiplayer, and 2-Second QR Phone Architecture</title>
+  <desc id="description">Zero-repo App Studio with RecodeDB and Tap-to-Edit feeds into the OS-sandboxed local runtime with Work Receipts, inline HTTP 206 E2E video, and Behavioral Pins, fanning out cleanly to remote agents (zero-mutation dirty-tree Git-bundle teleport), Live Multiplayer Rooms and 5-Chapter File Tour, and 2-Second QR Phone Pairing plus 1-Click Ship.</desc>
   <defs>
     <radialGradient id="topGlow" cx="0.78" cy="0.06" r="0.65">
       <stop offset="0%" stop-color="#18181b" stop-opacity="0.7"/>
@@ -27,17 +27,17 @@
   <rect x="1" y="1" width="1598" height="618" rx="16" fill="url(#topGlow)"/>
 
   <!-- Header -->
-  <text x="48" y="48" class="mono" fill="#71717a" font-size="11.5" font-weight="600" letter-spacing="1.6">RECODEING // APP STUDIO, CLOUD ORBS, MULTIPLAYER &amp; PHONE</text>
+  <text x="48" y="48" class="mono" fill="#71717a" font-size="11.5" font-weight="600" letter-spacing="1.6">RECODEING // APP STUDIO, REMOTE AGENTS, MULTIPLAYER &amp; PHONE</text>
   <rect x="1350" y="29" width="202" height="26" rx="6" fill="#141418" stroke="#27272a"/>
   <circle cx="1366" cy="42" r="3.5" fill="#10b981"/>
   <text x="1378" y="46" class="mono" fill="#a1a1aa" font-size="11" font-weight="600">v1.9 · STUDIO + CLOUD</text>
-  <text x="48" y="88" class="sans" fill="#fafafa" font-size="25" font-weight="600" letter-spacing="-0.4">Build full-stack apps locally, teleport dirty trees to Cloud Orbs, and test on your phone in 2s.</text>
+  <text x="48" y="88" class="sans" fill="#fafafa" font-size="25" font-weight="600" letter-spacing="-0.4">Build full-stack apps locally, teleport dirty trees to remote agents, and test on your phone in 2s.</text>
   <line x1="48" y1="112" x2="1552" y2="112" stroke="#1f1f23" stroke-width="1"/>
 
   <!-- Column Eyebrows -->
   <text x="48" y="144" class="mono" fill="#71717a" font-size="11" font-weight="600" letter-spacing="1.4">01 / STUDIO &amp; VISUAL INTAKE</text>
   <text x="424" y="144" class="mono" fill="#71717a" font-size="11" font-weight="600" letter-spacing="1.4">02 / SANDBOXED ENGINE &amp; PROOFS</text>
-  <text x="812" y="144" class="mono" fill="#71717a" font-size="11" font-weight="600" letter-spacing="1.4">03 / CLOUD ORBS &amp; MULTIPLAYER</text>
+  <text x="812" y="144" class="mono" fill="#71717a" font-size="11" font-weight="600" letter-spacing="1.4">03 / REMOTE AGENTS &amp; MULTIPLAYER</text>
   <text x="1232" y="144" class="mono" fill="#71717a" font-size="11" font-weight="600" letter-spacing="1.4">04 / POCKET &amp; 1-CLICK SHIP</text>
 
   <!-- Orthogonal Bus Connectors -->
@@ -91,9 +91,9 @@
   <text x="592" y="431" text-anchor="middle" class="mono" fill="#34d399" font-size="11.5" font-weight="600">Proof-Carrying Work Receipts</text>
   <text x="592" y="448" text-anchor="middle" class="mono" fill="#71717a" font-size="11">&lt;100ms Cursor / Zed / VS Code bridge</text>
 
-  <!-- Col 3 Top: Cloud Orb Fleet -->
+  <!-- Col 3 Top: Remote agents -->
   <rect x="812" y="164" width="370" height="148" rx="12" fill="#111114" stroke="#27272a"/>
-  <text x="834" y="195" class="sans" fill="#fafafa" font-size="18" font-weight="600">☁️ Cloud Orb Fleet</text>
+  <text x="834" y="195" class="sans" fill="#fafafa" font-size="18" font-weight="600">☁️ Remote agents</text>
   <rect x="1044" y="177" width="118" height="23" rx="6" fill="#0b1f19" stroke="#14533f"/>
   <text x="1103" y="193" text-anchor="middle" class="mono" fill="#34d399" font-size="10.5" font-weight="600">CLOSE LAPTOP</text>
   <text x="834" y="224" class="sans" fill="#a1a1aa" font-size="13.5">Fly.io VMs · Remote SSH Docker · Local Worktrees</text>
@@ -126,7 +126,7 @@
 
   <!-- Return loop badge -->
   <rect x="774" y="502" width="420" height="30" rx="8" fill="#15152a" stroke="#2e2c5c"/>
-  <text x="984" y="521" text-anchor="middle" class="mono" fill="#a5b4fc" font-size="11.5" font-weight="500">Phone prompts, team comments &amp; Orb commits sync back live</text>
+  <text x="984" y="521" text-anchor="middle" class="mono" fill="#a5b4fc" font-size="11.5" font-weight="500">Phone prompts, team comments &amp; agent commits sync back live</text>
 
   <!-- Footer -->
   <line x1="48" y1="548" x2="1552" y2="548" stroke="#1f1f23" stroke-width="1"/>

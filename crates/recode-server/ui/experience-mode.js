@@ -130,7 +130,7 @@
     const dBtn = make("button", `rc-exp-btn${currentMode !== "builder" ? " is-active" : ""}`, "Pro Dev");
     dBtn.type = "button";
     dBtn.setAttribute("aria-pressed", currentMode !== "builder" ? "true" : "false");
-    dBtn.title = "Pro Developer mode: full Files, Git Changes, Split Terminal, Cloud Orbs & MCP";
+    dBtn.title = "Pro Developer mode: full Files, Git Changes, Split Terminal, remote agents & MCP";
 
     const syncBtns = () => {
       const isB = currentMode === "builder";

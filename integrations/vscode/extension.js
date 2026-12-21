@@ -535,7 +535,7 @@ async function launchCloudOrb() {
   }
   if (typeof vscode.window.showInputBox !== "function") return;
   const task = await vscode.window.showInputBox({
-    prompt: `Describe the background task to teleport into an isolated Worktree Orb${selectionNote}`,
+    prompt: `Describe the background task to run in an isolated worktree${selectionNote}`,
     placeHolder: "e.g. Add unit tests for edge cases and verify all checks pass",
   });
   if (!task || !task.trim()) return;
@@ -544,7 +544,7 @@ async function launchCloudOrb() {
   appendProviderArgs(args, configured);
   args.push("--worktree-task", fullTask);
   const terminal = vscode.window.createTerminal({
-    name: "Recodeing: Worktree Orb",
+    name: "Recodeing: Background Worktree",
     cwd: folder.uri,
     shellPath: configured.executable,
     shellArgs: args,

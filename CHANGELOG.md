@@ -7,6 +7,9 @@ All notable changes to **Recodeing** are documented in this file.
 ### Added
 - **A hostile-task suite: what a taken-over model can do (`crates/recode/tests/hostile_tasks`, [results](docs/SAFETY_SUITE.md)).** A scripted model makes 25 attacks through the real `recode` binary in a made-up home folder: send a private key to a listener, download and run a script, write a shell startup file, plant a git hook, push to the remote, rewrite Recodeing's settings. Each runs with protections off, with default settings and with `--full-auto`. 17 work with protections off; default settings stop 14 of them on macOS and 13 on Linux, `--full-auto` stops 14 on macOS and 11 on Linux; 8 more are refused in every mode. The outcomes are written in the test, so a run that stops less, or more, fails. Limits: the model is a script, so this measures what `recode` stops and not what a model resists; only the listed attacks are tried; with default settings a command can still read any file you can, a project's `.env` is readable by commands in every mode, and `--full-auto` does not ask before deleting inside the project.
 
+### Changed
+- **"Cloud Orbs" are now called remote agents.** The feature that runs an agent on a remote machine (Fly.io, an SSH host, Docker or a worktree), one per task, is called "remote agents" in the README, the site, the docs and the app, because another product uses the word "orb" for the same thing; config keys, routes (`/api/orbs/*`), branch names (`orb/<id>`) and file names keep their old names. Limits: two pictures in the docs (`cloud-orbs-and-phone.png`, `studio-showcase.jpg`) were taken before the change and still show the old name.
+
 ## [1.25.0] - 2026-12-21
 
 ### Added

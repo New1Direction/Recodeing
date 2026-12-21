@@ -1,7 +1,7 @@
 {
   "name": "recodeing",
   "displayName": "Recodeing",
-  "description": "Sandboxed coding agent Studio for VS Code, Cursor & Windsurf — Fix Problems, 5-Chapter File Tour, Worktree Orbs & PR Proof Receipts.",
+  "description": "Sandboxed coding agent Studio for VS Code, Cursor & Windsurf — Fix Problems, 5-Chapter File Tour, Background Worktree Tasks & PR Proof Receipts.",
   "version": "1.25.0",
   "publisher": "recodeing-local",
   "engines": {
@@ -79,7 +79,7 @@
       },
       {
         "command": "recode.launchCloudOrb",
-        "title": "Recodeing: Teleport Task to Worktree Orb"
+        "title": "Recodeing: Run Task in a Background Worktree"
       },
       {
         "command": "recode.generateProof",

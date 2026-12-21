@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Interactive v1.9 simulator of Recodeing's OS-sandboxed execution, App Studio, Cloud Orbs, Swarms, and 2-Second QR Phone Pairing.">
+  <meta name="description" content="Interactive v1.9 simulator of Recodeing's OS-sandboxed execution, App Studio, remote agents, Swarms, and 2-Second QR Phone Pairing.">
   <title>Recodeing v1.9 — Interactive Workflow Simulator</title>
   <style>
     :root {
@@ -181,7 +181,7 @@
         <p class="kicker"><span class="dot" aria-hidden="true"></span> Offline Interactive Field Guide · No Model Calls</p>
         <h1>Explore how Recodeing runs, verifies, and ships work.</h1>
         <p class="lead">
-          Step through a complete v1.9 task—from connecting your existing Claude, ChatGPT, or Gemini plan to OS-sandboxed tool execution, live App Studio previews, Cloud Orbs, and 2-Second QR Phone Pairing.
+          Step through a complete v1.9 task—from connecting your existing Claude, ChatGPT, or Gemini plan to OS-sandboxed tool execution, live App Studio previews, remote agents, and 2-Second QR Phone Pairing.
         </p>
         <div class="hero-actions">
           <a class="btn-primary" href="#workflow">Step through the simulator ↓</a>
@@ -203,7 +203,7 @@
         <button class="step" type="button" role="tab" id="tab-1" aria-selected="false" aria-controls="stage-panel" tabindex="-1"><span class="step-num">02 /</span><span class="step-name">Studio / Swarm</span></button>
         <button class="step" type="button" role="tab" id="tab-2" aria-selected="false" aria-controls="stage-panel" tabindex="-1"><span class="step-num">03 /</span><span class="step-name">OS Sandbox</span></button>
         <button class="step" type="button" role="tab" id="tab-3" aria-selected="false" aria-controls="stage-panel" tabindex="-1"><span class="step-num">04 /</span><span class="step-name">Proofs &amp; Video</span></button>
-        <button class="step" type="button" role="tab" id="tab-4" aria-selected="false" aria-controls="stage-panel" tabindex="-1"><span class="step-num">05 /</span><span class="step-name">Cloud Orbs</span></button>
+        <button class="step" type="button" role="tab" id="tab-4" aria-selected="false" aria-controls="stage-panel" tabindex="-1"><span class="step-num">05 /</span><span class="step-name">Remote agents</span></button>
         <button class="step" type="button" role="tab" id="tab-5" aria-selected="false" aria-controls="stage-panel" tabindex="-1"><span class="step-num">06 /</span><span class="step-name">Phone &amp; Ship</span></button>
       </div>
 
@@ -226,7 +226,7 @@
             <input id="opt-studio" type="checkbox" checked>
           </label>
           <label class="option">
-            <span><strong>Cloud Orb + QR Phone</strong><small>Dirty-tree Git-bundle teleport &amp; 2s SVG QR pairing</small></span>
+            <span><strong>Remote agent + QR Phone</strong><small>Dirty-tree Git-bundle teleport &amp; 2s SVG QR pairing</small></span>
             <input id="opt-cloud" type="checkbox">
           </label>
           <p class="option-output" id="option-summary" aria-live="polite"></p>
@@ -241,7 +241,7 @@
         <p class="section-intro">Every surface speaks to the same permission gate, spend ceiling, and append-only receipt database.</p>
       </div>
       <figure class="diagram">
-        <img src="assets/studio-and-cloud.svg" alt="Recodeing v1.9 architecture connecting App Studio and RecodeDB to the OS-sandboxed Rust core, Cloud Orb Fleet, Multiplayer Rooms, and 2-Second QR Phone Pairing.">
+        <img src="assets/studio-and-cloud.svg" alt="Recodeing v1.9 architecture connecting App Studio and RecodeDB to the OS-sandboxed Rust core, remote agents, Multiplayer Rooms, and 2-Second QR Phone Pairing.">
         <figcaption>
           <span>0 LAN ports open by default — Phone Bridge opens ephemerally only when you click Pair Phone.</span>
           <a href="STUDIO_AND_CLOUD.md">Read the full Studio &amp; Cloud guide →</a>
@@ -353,11 +353,11 @@
           cmd: () => 'recode proof --verify auto   # SHA-256 diff + secret scan + spend receipt',
         },
         {
-          label: 'CLOUD ORBS',
-          title: 'Close your laptop while Cloud Orbs keep building.',
-          base: 'Local worktrees stay isolated on your machine by default. Enable Cloud Orbs anytime to offload long-running tasks.',
-          cloud: 'Zero-mutation dirty-tree Git-bundle teleportation exports tracked and untracked edits to Fly.io VMs or SSH Docker Orbs without touching your local index or HEAD.',
-          cmd: () => optCloud.checked ? 'POST /api/orbs/launch   # dirty-tree Git bundle -> isolated Cloud Orb' : 'recode --gate workspace   # local worktree mode (Cloud Orbs off)',
+          label: 'REMOTE AGENTS',
+          title: 'Close your laptop while remote agents keep building.',
+          base: 'Local worktrees stay isolated on your machine by default. Turn on remote agents anytime to offload long-running tasks.',
+          cloud: 'Zero-mutation dirty-tree Git-bundle teleportation exports tracked and untracked edits to a remote agent on a Fly.io VM or an SSH Docker host without touching your local index or HEAD.',
+          cmd: () => optCloud.checked ? 'POST /api/orbs/launch   # dirty-tree Git bundle -> isolated remote agent' : 'recode --gate workspace   # local worktree mode (remote agents off)',
         },
         {
           label: 'PHONE & 1-CLICK SHIP',
@@ -387,7 +387,7 @@
         const flags = [
           optEar.checked ? 'Second Ear ON' : 'Single model',
           optStudio.checked ? 'App Studio + RecodeDB ON' : 'Repo CLI/Chat',
-          optCloud.checked ? 'Cloud Orbs + QR Phone ON' : '127.0.0.1 local-only',
+          optCloud.checked ? 'Remote agents + QR Phone ON' : '127.0.0.1 local-only',
         ];
         summary.textContent = `Active profile: ${flags.join(' · ')}`;
       }

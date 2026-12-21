@@ -13,7 +13,7 @@ Attach **`docs/assets/hero-demo.mp4`** (18-second Retina H.264 walkthrough) to X
 Hi HN — I built Recodeing (`https://github.com/New1Direction/Recodeing`, MIT / Apache-2.0), a native macOS app, browser builder, and Rust CLI that bridges two worlds:
 
 1. **For everyday builders & small businesses (`Builder` mode):** Click a starter (Client Quotes & Invoices, Inventory & Order Tracker, or Booking & Lead Portal) and a complete, working app backed by a built-in JSON collection API (`RecodeDB`) opens in Split Preview in under a second — before spending a single LLM token. Customize anything in plain English, export customer submissions to formula-safe Excel `.csv`, and publish a live HTTPS link in 1 click without touching `git`, `wrangler`, or a terminal.
-2. **For developers (`Pro Dev` mode + `recode` TUI):** Flip one switch (or run `recode` in Terminal) to get OS-level Seatbelt (macOS) and `bwrap`/Landlock (Linux/WSL2) command sandboxing with network off by default, a Kani-verified spend ceiling, per-hunk diff staging & single-line undo, headless CDP visual verification (`verify_ui`) with inline E2E video proofs, isolated Cloud Orbs, and live multiplayer `/shared/` rooms.
+2. **For developers (`Pro Dev` mode + `recode` TUI):** Flip one switch (or run `recode` in Terminal) to get OS-level Seatbelt (macOS) and `bwrap`/Landlock (Linux/WSL2) command sandboxing with network off by default, a Kani-verified spend ceiling, per-hunk diff staging & single-line undo, headless CDP visual verification (`verify_ui`) with inline E2E video proofs, isolated remote agents, and live multiplayer `/shared/` rooms.
 
 Under the hood, the workspace is Rust 1.92 (`#![forbid(unsafe_code)]` outside FFI), works with existing ChatGPT, Claude, or Gemini subscriptions, direct API keys, or local Ollama, and uses a zero-framework vanilla DOM + WebGL shader glass UI (`0ms` theme switching, strict `default-src 'none'` / `connect-src 'self'` CSP).
 
@@ -45,7 +45,7 @@ Recodeing renders real HTML/JS + `RecodeDB` apps in under a second, saves plain 
 Need full engineering power? Flip from **Builder** to **Pro Dev** (or run `recode` in Terminal):
 - macOS Seatbelt & Linux Landlock OS sandbox (network off by default)
 - Automated browser UI verification + inline E2E video receipts
-- Isolated Cloud Orbs & 5-Chapter File Tours
+- Isolated remote agents & 5-Chapter File Tours
 - WebGL live wallpapers + glass presets that switch in `0ms`
 
 GitHub: https://github.com/New1Direction/Recodeing
@@ -60,7 +60,7 @@ GitHub: https://github.com/New1Direction/Recodeing
 - **Maker's First Comment:**
   > Hey Product Hunt! Every small business owner I talked to wanted simple custom tools—a clean client quote generator, an inventory tracker with low-stock alerts, or a booking page—without paying $99/mo per SaaS tool or getting locked into an AI builder where they don't own the code.
   >
-  > With **Recodeing**, clicking a starter opens a working app with a real database in `<1s`. You customize it by clicking elements and typing plain English, test on your phone via a 2-second QR code, publish to a live HTTPS link in 1 click, and export customer records to CSV anytime. And if you're an engineer, flipping to **Pro Dev** unlocks our full Rust CLI, OS-sandboxed autonomous runs, Cloud Orbs, and Git workflows. Your first 3 hosted builds + 1 live site are free (or bring your own Claude/ChatGPT/Gemini/Ollama account free forever). Would love your feedback!
+  > With **Recodeing**, clicking a starter opens a working app with a real database in `<1s`. You customize it by clicking elements and typing plain English, test on your phone via a 2-second QR code, publish to a live HTTPS link in 1 click, and export customer records to CSV anytime. And if you're an engineer, flipping to **Pro Dev** unlocks our full Rust CLI, OS-sandboxed autonomous runs, remote agents, and Git workflows. Your first 3 hosted builds + 1 live site are free (or bring your own Claude/ChatGPT/Gemini/Ollama account free forever). Would love your feedback!
 
 ---
 

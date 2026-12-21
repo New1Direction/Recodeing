@@ -1,7 +1,7 @@
-//! Per-Thread Cloud Orb Triggers (`/api/orbs/triggers*`, `/api/orbs/webhook/{token}`).
+//! Per-thread remote agent triggers (`/api/orbs/triggers*`, `/api/orbs/webhook/{token}`).
 //!
-//! Spawns a fresh isolated Spend-Capped Cloud Orb branch for each matching GitHub Issue (`gh`),
-//! Linear ticket, or incoming capability-token Webhook delivery.
+//! Starts a fresh spend-capped remote agent on an isolated branch for each matching GitHub Issue
+//! (`gh`), Linear ticket, or incoming capability-token Webhook delivery.
 
 use super::{
     LaunchOrbReq, MAX_BODY_BYTES, MAX_TRIGGERS, OrbTriggerRule, load_store, mint_token, now_unix,
@@ -69,7 +69,7 @@ async fn add_trigger(
         spend_cap_usd: req.spend_cap_usd.unwrap_or(5.0).clamp(0.5, 100.0),
         webhook_token: mint_token("wh", 12),
         seen_keys: Vec::new(),
-        last_status: "Ready — spawns 1 isolated Orb per issue/delivery".into(),
+        last_status: "Ready — spawns 1 isolated remote agent per issue/delivery".into(),
         created_unix: now_unix(),
     };
     store.triggers.insert(0, rule.clone());
@@ -172,7 +172,7 @@ async fn poll_trigger_now(
     }
 
     if let Some(t) = store.triggers.iter_mut().find(|t| t.id == id) {
-        t.last_status = format!("Checked · spawned {} new Orb(s)", spawned.len());
+        t.last_status = format!("Checked · spawned {} new remote agent(s)", spawned.len());
     }
     let _ = save_store(&state, &store);
     json_response(

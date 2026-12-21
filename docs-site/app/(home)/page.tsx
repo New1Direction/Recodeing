@@ -28,11 +28,11 @@ const sections = [
   },
   {
     kicker: '03 · Remote & Multiplayer',
-    title: 'Cloud Orbs, Multiplayer & QR Phone',
+    title: 'Remote agents, Multiplayer & QR Phone',
     description:
-      'Teleport dirty working trees to Fly.io, SSH Docker, or worktree Orbs, collaborate in live rooms, and pair iPhone or Android in 2 seconds via QR.',
+      'Teleport dirty working trees to remote agents on Fly.io, an SSH Docker host, or a local worktree, collaborate in live rooms, and pair iPhone or Android in 2 seconds via QR.',
     links: [
-      { label: 'Cloud Orbs & Phone →', href: '/docs/studio-and-cloud#3-cloud-orb-fleet-dirty-tree-teleport--webhooks' },
+      { label: 'Remote agents & Phone →', href: '/docs/studio-and-cloud#3-remote-agents-dirty-tree-teleport--webhooks' },
       { label: 'Self-Hosted Cloud VM', href: '/docs/cloud' },
       { label: 'Background Bots', href: '/docs/bots' },
     ],
@@ -168,14 +168,14 @@ export default function HomePage() {
       <section className="portal-section" aria-labelledby="flow-title">
         <div className="portal-wrap">
           <div className="portal-section-head">
-            <h2 id="flow-title">Studio, Cloud Orbs, and OS-sandboxed execution</h2>
-            <p>One local Rust core powering App Studio, Cloud Orb teleportation, QR Phone Pairing, and auditable receipts.</p>
+            <h2 id="flow-title">Studio, remote agents, and OS-sandboxed execution</h2>
+            <p>One local Rust core powering App Studio, teleportation to remote agents, QR Phone Pairing, and auditable receipts.</p>
           </div>
 
           <figure className="portal-visual">
             <img
               src={`${basePath}/assets/studio-and-cloud.svg`}
-              alt="Recodeing v1.9 architecture connecting App Studio and RecodeDB to the OS-sandboxed Rust core, Cloud Orb Fleet, Multiplayer Rooms, and 2-Second QR Phone Pairing."
+              alt="Recodeing v1.9 architecture connecting App Studio and RecodeDB to the OS-sandboxed Rust core, remote agents, Multiplayer Rooms, and 2-Second QR Phone Pairing."
             />
             <figcaption>
               <span>0 LAN ports open by default — every tool step runs through the permission gate, spend fuse, and receipt log.</span>

@@ -6,9 +6,9 @@
 | `orb-swarm-hero.png` | AI-generated conceptual artwork of a team around a shared workspace. |
 | `orb-workspace.png` | AI-generated conceptual artwork for the plain-English explainer. |
 | `hero-studio-v19.png` | Framed 2x Retina (`2000×1280`) hero screenshot of `v1.9` running a multi-file coding turn beside **Live Split App Preview** + `RecodeDB`. |
-| `cloud-orbs-and-phone.png` | Framed 2x Retina (`2000×1140`) side-by-side showcase of **Cloud Orb Fleet** and **2-Second QR Phone Pairing** (local ISO 18004 SVG QR). |
+| `cloud-orbs-and-phone.png` | Framed 2x Retina (`2000×1140`) side-by-side showcase of the remote agents window and **2-Second QR Phone Pairing** (local ISO 18004 SVG QR). Taken before the feature was renamed: the window in the picture is still titled "Cloud Orb Fleet". |
 | `live-dashboard.png` | Framed 2x Retina screenshot of the `v1.9` workspace dashboard with `Space Grotesk` typography, Studio top bar, and a completed multi-file turn. |
-| `studio-showcase.jpg` | Four `v1.9` Studio screenshots: Home with the `✦ Studio` menu open, standalone Browser Studio running Live Split App Preview + `RecodeDB`, Cloud Orb Fleet, and 2-Second QR Phone Pairing. |
+| `studio-showcase.jpg` | Four `v1.9` Studio screenshots: Home with the `✦ Studio` menu open, standalone Browser Studio running Live Split App Preview + `RecodeDB`, the remote agents window, and 2-Second QR Phone Pairing. Taken before the rename: the picture still shows the old name, "Cloud Orb Fleet". |
 | `swarms-graph.png` | Screenshot of the `v1.9` Interactive Swarms Flow & Mentions Graph over the offline demo swarm (`recode dashboard --demo`), showing member lanes and the timeline scrubber. |
 | `sota-composer.png` | Screenshot of the `v1.9` composer Orchestrator popover over the offline demo (`recode dashboard --demo`), showing Agent modes and 1-click `Opus 5.5 + Gemini 4 Neon` presets. |
 | `files-ide.png` | Screenshot of the multi-tab Files & Editor IDE with folder tree, syntax highlighting, `⌘F` Find & Replace, and `⌘L` Ask Chat. |
@@ -18,8 +18,8 @@
 | `looks.jpg` | Four screenshots of the offline demo (`recode dashboard --demo`), one per look: Event Horizon, Koi Pond, Northern Lights and Night Surf. |
 | `appearance.jpg` | Screenshot of the Appearance menu over the offline demo, with the Night Surf look in use. |
 | `pressings.jpg` | Screenshot of the Pressings gallery in a scripted dashboard (`--mock`) with the built-in Midnight Rain look, showing three sample pages as cards with their previews. |
-| `studio-and-cloud.svg` | Diagram of `v1.9` App Studio (`/recode-app-sdk.js`), OS-sandboxed Work Receipts + inline E2E video, Cloud Orb Fleet dirty-tree teleport, Multiplayer Rooms, and 2-Second QR Phone Pairing. |
-| `everyday-journey.svg` | Diagram of the everyday `v1.9` flow from connecting a plan or key to App Studio or `/swarm`, OS sandbox + spend fuse execution, Work Receipts, and Cloud Orb / QR Phone delivery. |
+| `studio-and-cloud.svg` | Diagram of `v1.9` App Studio (`/recode-app-sdk.js`), OS-sandboxed Work Receipts + inline E2E video, dirty-tree teleport to remote agents, Multiplayer Rooms, and 2-Second QR Phone Pairing. |
+| `everyday-journey.svg` | Diagram of the everyday `v1.9` flow from connecting a plan or key to App Studio or `/swarm`, OS sandbox + spend fuse execution, Work Receipts, and remote agent / QR Phone delivery. |
 | `interactive-swarms.svg` | Diagram of `v1.9` Interactive Multi-Agent Swarms (`/swarm`): cross-provider Coordinator, `@mention` board, reactive wakeups, isolated git worktrees, and Inspector **Verify & Merge**. |
 | `orb-workflow.svg` | Editable diagram of the CLI `--swarm` proposal flow (parallel scouts, builder, optional check, reviewer, and handoff). |
 | `recodeing-hero.png` | Original AI-generated editorial artwork made for the documentation. It is conceptual, not an architecture diagram. |

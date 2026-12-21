@@ -33,7 +33,7 @@ const NEW_FILES = [
   "builder-launch.css",
 ];
 
-test("Cloud Orb, File Tour, and Multiplayer UI assets parse cleanly with zero DOM HTML sinks or legacy names", () => {
+test("Remote agent, File Tour, and Multiplayer UI assets parse cleanly with zero DOM HTML sinks or legacy names", () => {
   for (const file of NEW_FILES) {
     const src = fs.readFileSync(path.join(UI_DIR, file), "utf8");
     if (file.endsWith(".js")) {
@@ -83,9 +83,9 @@ test("file-tour.js routes external owner/repo /librarian queries while preservin
   assert.equal(parse("/librarian parse_line_local_symbol"), null);
 });
 
-test("rebot-home.js exposes Cloud Orb mode alongside Chat, Walk Away, and Swarm", () => {
+test("rebot-home.js exposes Remote agent mode alongside Chat, Walk Away, and Swarm", () => {
   const src = fs.readFileSync(path.join(UI_DIR, "rebot-home.js"), "utf8");
-  assert.match(src, /label:\s*"Cloud Orb"/);
+  assert.match(src, /label:\s*"Remote agent"/);
   assert.match(src, /\["chat",\s*"walkaway",\s*"swarm",\s*"orb"\]/);
 });
 

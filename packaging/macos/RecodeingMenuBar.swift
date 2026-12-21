@@ -1,7 +1,7 @@
 // Ambient macOS Presence for Recodeing:
-// 1) Native `NSStatusBar` Menu Bar Orb (`◉`) showing active Cloud Orbs, live tool runs, and runtime alerts.
-// 2) Global floating Quick-Prompt & Cloud Orb launcher panel (`NSPanel`).
-// 3) Native macOS completion notifications (`UNUserNotificationCenter`) when background Cloud Orbs finish.
+// 1) Native `NSStatusBar` Menu Bar Orb (`◉`) showing active remote agents, live tool runs, and runtime alerts.
+// 2) Global floating Quick-Prompt & remote agent launcher panel (`NSPanel`).
+// 3) Native macOS completion notifications (`UNUserNotificationCenter`) when background remote agents finish.
 
 import Cocoa
 import UserNotifications
@@ -36,7 +36,7 @@ final class RecodeMenuBarController: NSObject, UNUserNotificationCenterDelegate 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
             button.title = "◉"
-            button.toolTip = "Recodeing Studio — Quick Prompt, Cloud Orbs & Live Status"
+            button.toolTip = "Recodeing Studio — Quick Prompt, remote agents & Live Status"
         }
 
         let menu = NSMenu()
@@ -53,7 +53,7 @@ final class RecodeMenuBarController: NSObject, UNUserNotificationCenterDelegate 
         menu.addItem(.separator())
 
         let quick = NSMenuItem(
-            title: "Quick Prompt / Dispatch Orb…",
+            title: "Quick Prompt / Launch remote agent…",
             action: #selector(openQuickPromptPanel(_:)),
             keyEquivalent: "k")
         quick.keyEquivalentModifierMask = [.command, .shift]
@@ -245,7 +245,7 @@ final class RecodeMenuBarController: NSObject, UNUserNotificationCenterDelegate 
                     previous == "RUNNING" || previous == "QUEUED",
                     status != previous
                 {
-                    let label = status == "FAILED" ? "Cloud Orb Failed" : "Cloud Orb Ready"
+                    let label = status == "FAILED" ? "Remote agent failed" : "Remote agent ready"
                     self.postCompletionNotification(
                         title: label,
                         body: "\(title) finished with status \(status).")
@@ -292,7 +292,7 @@ final class RecodeMenuBarController: NSObject, UNUserNotificationCenterDelegate 
         lastRunningOrbs = runningOrbs
         let winTitle = appDelegate?.window?.title ?? "Recodeing"
         summaryItem?.title = runningOrbs > 0
-            ? "\(winTitle) · \(runningOrbs) Orb(s) active"
+            ? "\(winTitle) · \(runningOrbs) remote agent(s) active"
             : winTitle
         if pendingAttentionBadge == "!" {
             statusItem?.button?.title = "◉ !"
@@ -368,7 +368,7 @@ final class RecodeMenuBarController: NSObject, UNUserNotificationCenterDelegate 
                 styleMask: [.titled, .closable, .utilityWindow],
                 backing: .buffered,
                 defer: false)
-            panel.title = "Recodeing Quick Prompt & Cloud Orb"
+            panel.title = "Recodeing Quick Prompt & remote agent"
             panel.isFloatingPanel = true
             panel.level = .floating
             panel.appearance = NSAppearance(named: .darkAqua)
@@ -376,12 +376,12 @@ final class RecodeMenuBarController: NSObject, UNUserNotificationCenterDelegate 
 
             let container = NSView(frame: NSRect(x: 0, y: 0, width: 520, height: 150))
             let label = NSTextField(
-                labelWithString: "Send a prompt to Main Chat (or steer a running turn) or spin up a detached Cloud Orb:")
+                labelWithString: "Send a prompt to Main Chat (or steer a running turn) or start a remote agent:")
             label.frame = NSRect(x: 18, y: 112, width: 484, height: 20)
             label.font = NSFont.systemFont(ofSize: 12, weight: .medium)
 
             let input = NSTextField(frame: NSRect(x: 18, y: 66, width: 484, height: 34))
-            input.placeholderString = "Describe a feature, fix, or background Cloud Orb task…"
+            input.placeholderString = "Describe a feature, fix, or a task for a remote agent…"
             input.font = NSFont.systemFont(ofSize: 13)
             quickInput = input
 
@@ -394,7 +394,7 @@ final class RecodeMenuBarController: NSObject, UNUserNotificationCenterDelegate 
             chatBtn.frame = NSRect(x: 332, y: 18, width: 170, height: 32)
 
             let orbBtn = NSButton(
-                title: "Dispatch Cloud Orb",
+                title: "Launch remote agent",
                 target: self,
                 action: #selector(submitQuickToOrb(_:)))
             orbBtn.bezelStyle = .rounded

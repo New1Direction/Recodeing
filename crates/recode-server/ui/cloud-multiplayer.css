@@ -1,5 +1,5 @@
 /* Styles for Guided Commit-Range File Tours, External-Repo Librarian Cards,
- * Zero-Setup Cloud Orb Fleet Modal, and Live Multiplayer Rooms.
+ * the Remote agents modal, and Live Multiplayer Rooms.
  */
 
 /* ---- Guided File Tour Panel inside Changes Drawer ---- */
@@ -208,7 +208,7 @@
   color: var(--text);
 }
 
-/* ---- Cloud Orb Fleet & Multiplayer Modals ---- */
+/* ---- Remote agents & Multiplayer Modals ---- */
 .orb-modal-card {
   width: min(640px, 100%);
 }

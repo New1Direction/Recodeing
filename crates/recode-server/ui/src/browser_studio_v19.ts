@@ -1,6 +1,6 @@
 /**
  * Browser Studio (`?mode=web` / `/Recodeing/app/`) interactive handlers for v1.9 Studio surfaces:
- * Zero-Repo New App + Live Blob Preview + Built-In RecodeDB, 5-Chapter File Tour, Cloud Orb Fleet,
+ * Zero-Repo New App + Live Blob Preview + Built-In RecodeDB, 5-Chapter File Tour, remote agents,
  * 2-Second QR Phone Pairing preview, Live Multiplayer Rooms, Behavioral Pins, Bake-Off, Lessons,
  * and 1-Click Ship preflight. Zero eval, strict CSP safe.
  */
@@ -457,7 +457,7 @@ export async function handleBrowserStudioV19Api(ctx: StudioV19Context): Promise<
   }
 
   if (pathname === "/api/orbs/launch" && method === "POST") {
-    const prompt = String(body.prompt || "Background Orb task").trim();
+    const prompt = String(body.prompt || "Remote agent task").trim();
     const id = `orb-${Math.random().toString(36).slice(2, 7)}`;
     const slug = prompt.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 22) || "task";
     const driver = String(body.driver || "auto") === "auto" ? "fly" : String(body.driver);
@@ -469,7 +469,7 @@ export async function handleBrowserStudioV19Api(ctx: StudioV19Context): Promise<
       branch: `recode/orb-${slug}`,
       spend_cap_usd: Number(body.spend_cap_usd || 5),
       close_laptop_safe: driver !== "local_orb",
-      logs: `[${id}] Exported dirty-tree git bundle from Browser Studio preview\n[${id}] Booted isolated ${driver} Orb with $${Number(body.spend_cap_usd || 5).toFixed(2)} Spend Fuse\n[${id}] Executing task in sandboxed worktree...`,
+      logs: `[${id}] Exported dirty-tree git bundle from Browser Studio preview\n[${id}] Booted isolated ${driver} remote agent with $${Number(body.spend_cap_usd || 5).toFixed(2)} Spend Fuse\n[${id}] Executing task in sandboxed worktree...`,
     };
     orbs.unshift(orb);
     return json({ ok: true, orb });

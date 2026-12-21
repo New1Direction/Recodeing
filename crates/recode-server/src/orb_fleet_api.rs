@@ -1,6 +1,6 @@
-//! Unified Zero-Setup Cloud Orb Fleet & Per-Thread Trigger Engine (`/api/orbs/*`).
+//! Remote agents and their per-thread triggers (`/api/orbs/*`). The code calls one an "orb".
 //!
-//! Spins up isolated per-thread Debian/Ubuntu cloud VMs or containers ("Orbs") with hard micro-USD
+//! Spins up an isolated Debian/Ubuntu cloud VM or container for each thread, with hard micro-USD
 //! Spend Fuses across four unified drivers:
 //! - `fly`: Ephemeral Fly.io Cloud Machines (`auto_destroy: true`) — $0 SaaS markup, close laptop.
 //! - `ssh_docker`: Remote Linux Docker / Tailscale host over SSH (`docker run --rm -d`).
@@ -8,7 +8,7 @@
 //! - `local_orb`: Detached local git-worktree background daemon (zero cloud credentials needed).
 //!
 //! Also wires per-thread triggers from GitHub Issues (`gh`), Linear Issues, and capability-token
-//! Webhooks (`/api/orbs/webhook/{token}`) so each ticket spawns its own isolated Orb branch.
+//! Webhooks (`/api/orbs/webhook/{token}`) so each ticket starts its own agent on its own branch.
 
 use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::Router;
@@ -514,7 +514,7 @@ pub(crate) async fn spawn_orb_internal(
 ) -> Result<OrbRecord, String> {
     let prompt = req.prompt.trim().to_owned();
     if prompt.is_empty() || prompt.len() > 8000 {
-        return Err("Orb task prompt must be 1..8000 characters.".into());
+        return Err("Remote agent task prompt must be 1..8000 characters.".into());
     }
     let mut store = load_store(state);
     let secrets = load_secrets(state);
@@ -625,7 +625,7 @@ async fn get_orb_logs(
         return status_response(&state, StatusCode::NOT_FOUND);
     };
     let raw = fs::read_to_string(logs_dir(&state).join(format!("{clean_id}.log")))
-        .unwrap_or_else(|_| "Waiting for Orb output…".into());
+        .unwrap_or_else(|_| "Waiting for the remote agent's output…".into());
     json_response(
         &state,
         StatusCode::OK,
@@ -689,7 +689,7 @@ async fn sync_orb_branch(
         return json_response(
             &state,
             StatusCode::BAD_REQUEST,
-            json!({ "error": "no_bundle", "message": "No completed return bundle or worktree found for this Orb yet." }),
+            json!({ "error": "no_bundle", "message": "No completed return bundle or worktree found for this remote agent yet." }),
         );
     };
     match orb_bundle::import_source_into_branch(&project, &source, &orb.branch).await {
