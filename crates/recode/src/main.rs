@@ -2374,13 +2374,10 @@ async fn run_cli() -> Result<()> {
                     agent.set_execution_options(ExecutionOptions {
                         booth: wt_booth,
                         launcher: launcher_clone,
-                        protected_paths: booth_git::protected_paths(
-                            &wt_path,
-                            settings_clone.booth.protect_git_dir,
-                        ),
+                        protected_paths: booth_git::protected_paths(&wt_path, &settings_clone),
                         network: wt_network,
                         writable_roots: writable_clone,
-                        // The agent sets these for each command from the gate (`deny_secret_reads`).
+                        // The agent sets these for each command from the gate (`hide_credentials`).
                         unreadable_paths: Vec::new(),
                         fast_build_tools: wt_ultraspeed,
                         skip_shell_change_report: !settings_clone.booth.report_shell_changes,
@@ -2899,10 +2896,10 @@ async fn run_cli() -> Result<()> {
     agent.set_execution_options(ExecutionOptions {
         booth,
         launcher: Some(std::env::current_exe()?),
-        protected_paths: booth_git::protected_paths(&cwd, settings.booth.protect_git_dir),
+        protected_paths: booth_git::protected_paths(&cwd, &settings),
         network: perms.network,
         writable_roots: booth_writable,
-        // The agent sets these for each command from the gate (`deny_secret_reads`).
+        // The agent sets these for each command from the gate (`hide_credentials`).
         unreadable_paths: Vec::new(),
         fast_build_tools: args.ultraspeed,
         skip_shell_change_report: !settings.booth.report_shell_changes,

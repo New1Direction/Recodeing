@@ -93,6 +93,15 @@ fn anthropic_settings_parse() {
 }
 
 #[test]
+fn credential_stores_are_hidden_from_commands_unless_turned_off() {
+    assert!(Settings::default().gate.hide_credentials);
+
+    let parsed = Settings::from_value(json!({"gate": {"hide_credentials": false}})).unwrap();
+
+    assert!(!parsed.gate.hide_credentials);
+}
+
+#[test]
 fn gate_safety_flags_default_false_and_parse() {
     let defaults = Settings::default();
     assert!(!defaults.gate.deny_secret_reads);
@@ -140,10 +149,15 @@ fn command_output_budget_respects_tighter_cap_and_defaults() {
 }
 
 #[test]
-fn booth_defaults_report_shell_changes_and_protect_git_where_the_booth_can() {
+fn booth_defaults_report_shell_changes_and_leave_git_writable() {
     let defaults = Settings::default();
     assert!(defaults.booth.report_shell_changes);
-    assert_eq!(defaults.booth.protect_git_dir, cfg!(target_os = "macos"));
+    assert!(
+        !defaults.booth.protect_git_dir,
+        "a command in the booth can commit unless the person asks for a read-only .git"
+    );
+    let asked = Settings::from_value(json!({"booth": {"protect_git_dir": true}})).unwrap();
+    assert!(asked.booth.protect_git_dir);
 
     let parsed = Settings::from_value(json!({
         "booth": {

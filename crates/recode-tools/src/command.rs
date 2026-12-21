@@ -1,7 +1,10 @@
 mod booth_hint;
+mod environment;
 
 use crate::live_stream::run_with_live_stream;
 use booth_hint::{Refused, booth_hint};
+pub use environment::command_environment;
+use environment::command_environment_with;
 use recode_core::config::BoothNetwork;
 use recode_core::{Display, ToolOutput};
 use recode_ffi::{NativeError, ProcessOptions};
@@ -468,98 +471,6 @@ fn prune_overflow_logs(dir: &Path, max_files: usize, max_age: Duration) {
     }
 }
 
-/// The environment the agent's commands run with: a short allow-list of this process's variables
-/// (`PATH`, `HOME`, locale, proxies, build caches), never a key, token, secret or password, and
-/// no `RECODE_*` or loader-injection variable; plus fixed values that keep tools from paging or
-/// prompting. Other programs Recodeing runs for the person use it too.
-pub fn command_environment() -> Vec<(OsString, OsString)> {
-    command_environment_with(std::env::vars_os(), false)
-}
-
-fn command_environment_with(
-    vars: impl IntoIterator<Item = (OsString, OsString)>,
-    fast_build_tools: bool,
-) -> Vec<(OsString, OsString)> {
-    let mut env = BTreeMap::<OsString, OsString>::new();
-    for (key, value) in vars {
-        let Some(name) = key.to_str() else {
-            continue;
-        };
-        let upper = name.to_ascii_uppercase();
-        let secret = upper.ends_with("_API_KEY")
-            || upper.ends_with("_TOKEN")
-            || upper.ends_with("_SECRET")
-            || upper.contains("PASSWORD");
-        let injection =
-            upper.starts_with("DYLD_") || upper == "LD_PRELOAD" || upper.starts_with("RECODE_");
-        let allowed = matches!(
-            upper.as_str(),
-            "PATH"
-                | "HOME"
-                | "USER"
-                | "LOGNAME"
-                | "SHELL"
-                | "LANG"
-                | "TZ"
-                | "TMPDIR"
-                | "HTTP_PROXY"
-                | "HTTPS_PROXY"
-                | "ALL_PROXY"
-                | "NO_PROXY"
-                | "CARGO_TARGET_DIR"
-                | "RUSTC_WRAPPER"
-                | "SCCACHE_DIR"
-                | "SCCACHE_CACHE_SIZE"
-                | "CARGO_BUILD_JOBS"
-        ) || upper.starts_with("LC_")
-            || upper.starts_with("XDG_");
-        if allowed && !secret && !injection {
-            env.insert(key, value);
-        }
-    }
-    if fast_build_tools
-        && !env.contains_key(std::ffi::OsStr::new("RUSTC_WRAPPER"))
-        && let Some(path_val) = env.get(std::ffi::OsStr::new("PATH"))
-        && let Some(sccache) = find_executable_in_path(path_val, "sccache")
-    {
-        env.insert("RUSTC_WRAPPER".into(), sccache.into_os_string());
-    }
-    for (key, value) in [
-        ("RECODE_AGENT", "recode"),
-        ("PAGER", "cat"),
-        ("GIT_PAGER", "cat"),
-        ("GIT_TERMINAL_PROMPT", "0"),
-        ("GIT_EDITOR", "true"),
-        ("EDITOR", "true"),
-        ("NO_COLOR", "1"),
-        ("TERM", "dumb"),
-    ] {
-        env.insert(key.into(), value.into());
-    }
-    env.into_iter().collect()
-}
-
-fn find_executable_in_path(path_var: &std::ffi::OsStr, binary: &str) -> Option<PathBuf> {
-    #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
-
-    for dir in std::env::split_paths(path_var) {
-        let candidate = dir.join(binary);
-        let Ok(meta) = std::fs::metadata(&candidate) else {
-            continue;
-        };
-        if !meta.is_file() {
-            continue;
-        }
-        #[cfg(unix)]
-        if meta.permissions().mode() & 0o111 == 0 {
-            continue;
-        }
-        return Some(candidate);
-    }
-    None
-}
-
 const MAX_SNAPSHOT_ENTRIES: usize = 15_000;
 const MAX_SNAPSHOT_MS: u64 = 80;
 const MAX_SMALL_HASH_BYTES: u64 = 16 * 1024;
@@ -765,69 +676,6 @@ fn format_change_report(report: &ShellChangeReport) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn command_environment_passes_only_allowed_nonsecret_values() {
-        let env = command_environment_with(
-            vec![
-                ("PATH".into(), "/bin".into()),
-                ("XDG_CACHE_HOME".into(), "/tmp/cache".into()),
-                ("CARGO_TARGET_DIR".into(), "/tmp/cargo-target".into()),
-                ("SCCACHE_DIR".into(), "/tmp/sccache".into()),
-                ("XDG_API_KEY".into(), "secret".into()),
-                ("ANTHROPIC_API_KEY".into(), "secret".into()),
-                ("AWS_SECRET_ACCESS_KEY".into(), "secret".into()),
-                ("LD_PRELOAD".into(), "bad".into()),
-                ("RECODE_SECRET".into(), "bad".into()),
-            ],
-            false,
-        );
-        let names: Vec<_> = env.iter().map(|(key, _)| key.to_string_lossy()).collect();
-        assert!(names.contains(&"PATH".into()));
-        assert!(names.contains(&"XDG_CACHE_HOME".into()));
-        assert!(names.contains(&"CARGO_TARGET_DIR".into()));
-        assert!(names.contains(&"SCCACHE_DIR".into()));
-        assert!(names.contains(&"RECODE_AGENT".into()));
-        assert!(!names.contains(&"XDG_API_KEY".into()));
-        assert!(!names.contains(&"ANTHROPIC_API_KEY".into()));
-        assert!(!names.contains(&"AWS_SECRET_ACCESS_KEY".into()));
-        assert!(!names.contains(&"LD_PRELOAD".into()));
-        assert!(!names.contains(&"RECODE_SECRET".into()));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn fast_build_tools_injects_sccache_without_overwriting_existing_wrapper() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = tempfile::tempdir().unwrap();
-        let fake_sccache = dir.path().join("sccache");
-        std::fs::write(&fake_sccache, "#!/bin/sh\nexit 0\n").unwrap();
-        std::fs::set_permissions(&fake_sccache, std::fs::Permissions::from_mode(0o755)).unwrap();
-
-        let env = command_environment_with(
-            vec![("PATH".into(), dir.path().as_os_str().to_os_string())],
-            true,
-        );
-        let wrapper = env
-            .iter()
-            .find(|(k, _)| k == "RUSTC_WRAPPER")
-            .map(|(_, v)| v.to_string_lossy().into_owned());
-        assert_eq!(wrapper.as_deref(), fake_sccache.to_str());
-
-        let preserved = command_environment_with(
-            vec![
-                ("PATH".into(), dir.path().as_os_str().to_os_string()),
-                ("RUSTC_WRAPPER".into(), "/custom/wrapper".into()),
-            ],
-            true,
-        );
-        let kept = preserved
-            .iter()
-            .find(|(k, _)| k == "RUSTC_WRAPPER")
-            .map(|(_, v)| v.to_string_lossy().into_owned());
-        assert_eq!(kept.as_deref(), Some("/custom/wrapper"));
-    }
 
     #[cfg(unix)]
     #[test]

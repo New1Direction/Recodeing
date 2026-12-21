@@ -297,17 +297,30 @@ fn full_auto_keeps_credential_stores_unreadable_where_the_booth_can() {
         // Where the booth cannot hide a path, commands still run: full-auto must not stop.
         assert!(shown.contains("AWS-SECRET-VALUE"), "{shown}");
     }
+}
 
-    // Without `deny_secret_reads`, the booth leaves reads alone.
-    let output = fx.run_command(
-        &read_from_home(".aws/credentials"),
-        &["--booth", "required"],
-    );
-    assert!(
-        stdout(&output).contains("AWS-SECRET-VALUE"),
-        "{}",
-        stdout(&output)
-    );
+#[test]
+fn the_booth_hides_credential_stores_by_default_and_the_setting_shows_them() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    fs::create_dir_all(fx.home().join(".aws")).unwrap();
+    fs::write(fx.home().join(".aws/credentials"), "AWS-SECRET-VALUE\n").unwrap();
+    let read = read_from_home(".aws/credentials");
+
+    let by_default = stdout(&fx.run_command(&read, &["--booth", "required"]));
+    fx.user_settings(&serde_json::json!({"gate": {"hide_credentials": false}}));
+    let turned_off = stdout(&fx.run_command(&read, &["--booth", "required"]));
+
+    if recode_ffi::can_hide_reads() {
+        assert!(!by_default.contains("AWS-SECRET-VALUE"), "{by_default}");
+        assert!(by_default.contains("READ-REFUSED"), "{by_default}");
+    } else {
+        // Where the booth cannot hide a path, commands read it as before.
+        assert!(by_default.contains("AWS-SECRET-VALUE"), "{by_default}");
+    }
+    assert!(turned_off.contains("AWS-SECRET-VALUE"), "{turned_off}");
 }
 
 /// A folder outside every place the booth always allows (the project and the temp folders).
@@ -403,17 +416,38 @@ fn a_command_runs_in_a_git_repository_with_default_settings() {
     );
 }
 
-#[cfg(target_os = "macos")]
+/// A command must be able to commit, so the booth lets it write in `.git`. What stays
+/// read-only there (hooks, settings) is covered by `tests/hostile_tasks`.
 #[test]
-fn the_booth_keeps_git_read_only_by_default_on_macos() {
+fn a_command_can_write_in_git_by_default() {
     if !booth_works_here() {
         return;
     }
     let fx = Fixture::new();
     make_git_dir(&fx.project());
-    let output = fx.run_command("printf bad > .git/pwn", &["--full-auto"]);
+    let output = fx.run_command("printf index > .git/made", &["--full-auto"]);
     assert!(output.status.success(), "{}", stderr(&output));
-    assert!(!fx.project().join(".git/pwn").exists());
+    assert_eq!(
+        fs::read_to_string(fx.project().join(".git/made")).unwrap_or_default(),
+        "index",
+        "{}\n{}",
+        stdout(&output),
+        stderr(&output)
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_setting_keeps_the_whole_of_git_read_only_on_macos() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    make_git_dir(&fx.project());
+    fx.user_settings(&serde_json::json!({"booth": {"protect_git_dir": true}}));
+    let output = fx.run_command("printf bad > .git/made", &["--full-auto"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(!fx.project().join(".git/made").exists());
 }
 
 /// Landlock only grants: it cannot keep `.git` read-only inside the writable project.

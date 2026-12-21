@@ -158,6 +158,7 @@ fn number(value: Option<&Value>) -> Option<f64> {
 /// file cannot set them at all, trusted or not.
 const STRICTER_ONLY: &[(&[&str], Stricter)] = &[
     (&["gate", "deny_secret_reads"], Stricter::Is(true)),
+    (&["gate", "hide_credentials"], Stricter::Is(true)),
     (&["gate", "dev_allowlist"], Stricter::Is(false)),
     (&["gate", "block_git_push"], Stricter::Is(true)),
     (&["gate", "block_giant_dumps"], Stricter::Is(true)),

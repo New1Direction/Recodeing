@@ -96,10 +96,13 @@ subject to the built-in floor) or `--full-auto`. An explicitly chosen mode keeps
 
 **Permission default limits:** A project's gate rules still apply: an `allow` rule in a cloned
 project's `.recode/settings.json` skips the question for that tool, even under the default. The
-booth still confines commands such a rule allows. On Linux the booth cannot keep a project's
-`.git` folder read-only, so there `booth.protect_git_dir` is off by default and a run in a git
-repository says `.git is not protected` at the start. Setting it to `true` on Linux stops the run
-before anything runs. A run that cannot ask counts its refusals but cannot tell which ones you
+booth still confines commands such a rule allows. A command may write inside the project's
+`.git`, so it can commit. On macOS the booth keeps git's hooks and settings read-only. On Linux
+it cannot, and a run in a git repository says `.git is not protected` at the start.
+`booth.protect_git_dir` (off by default) keeps the whole of `.git` read-only on macOS, so that no
+command can commit; setting it to `true` on Linux stops the run before anything runs. On macOS
+the booth also hides the credential stores in your home folder from commands
+(`gate.hide_credentials`, on by default). A run that cannot ask counts its refusals but cannot tell which ones you
 would have allowed.
 
 The first line on stderr says which mode and booth a run uses and where each came from: `flag`,
@@ -1214,7 +1217,7 @@ What an untrusted project file can do, key by key (`recode capabilities` lists t
 | `routing.connections`, `ui.verify_command`, `ui.external_cli_worker`, `ui.escalation_provider`, `ui.escalation_model`, `gate.mode`, `booth.mode`, `pedals` | Never applied, trusted or not. Pedals see and can change every tool call, so they load only from your own settings, never from a folder the model can write. |
 | `gate.hooks`, `gate.unguarded_files`, `booth.writable`, `booth.env_allow`, `tools.enable`, `web.search_key_env`, `web.search_url`, `tape.hmac_key_env`, `ui.subagent_provider`, `ui.subagent_model`, `ui.verify_max_retries`, `ui.decider_url`, `ui.custom_models`, `ui.keymap`, `gain`, `routing.channels`, `routing.needle`, `routing.on_refusal`, `anthropic.thinking`, `players`, `riff_dirs`, `rack_dirs` | Wait for trust; your value is used. |
 | `gate.rules` | `reject` rules apply ahead of yours (the project's message is dropped) and `ask` rules after yours. `allow` and `delegate` rules wait for trust. |
-| `gate.deny_secret_reads`, `gate.block_git_push`, `booth.report_shell_changes`, `booth.protect_git_dir`, `web.allow_private_addresses`, `tape.enabled`, `tape.redact`, `ui.verify_in_sandbox`, `gate.dev_allowlist`, `web.search` (`none`) | Applied only when it is the safer value, or the same as yours. |
+| `gate.deny_secret_reads`, `gate.hide_credentials`, `gate.block_git_push`, `booth.report_shell_changes`, `booth.protect_git_dir`, `web.allow_private_addresses`, `tape.enabled`, `tape.redact`, `ui.verify_in_sandbox`, `gate.dev_allowlist`, `web.search` (`none`) | Applied only when it is the safer value, or the same as yours. |
 | `booth.network` (`deny`, `loopback`, `allow`) | Applied only when it comes no later in that order than yours. |
 | `limits.*`, `tools.output_head_bytes`, `tools.output_tail_bytes`, `tools.read_max_bytes`, `web.fetch_max_bytes` | Applied only when it is no higher than yours. |
 | `gate.guarded_files`, `tools.disable` | Added to yours. |

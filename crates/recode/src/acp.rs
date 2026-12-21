@@ -293,10 +293,10 @@ fn configure(
             BoothArg::Required => Booth::Required,
         },
         launcher: Some(launcher),
-        protected_paths: booth_git::protected_paths(root, settings.booth.protect_git_dir),
+        protected_paths: booth_git::protected_paths(root, &settings),
         network: perms.network,
         writable_roots,
-        // The agent sets these for each command from the gate (`deny_secret_reads`).
+        // The agent sets these for each command from the gate (`hide_credentials`).
         unreadable_paths: Vec::new(),
         fast_build_tools: false,
         skip_shell_change_report: !settings.booth.report_shell_changes,

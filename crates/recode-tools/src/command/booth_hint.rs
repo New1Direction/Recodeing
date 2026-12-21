@@ -28,6 +28,11 @@ const REFUSED_WRITE: [&str; 3] = [
     "Read-only file system",
 ];
 
+/// What a read inside a hidden store can print besides a refusal: a program that tries several
+/// names for a key reports the last one as missing (`ssh-keygen` does). It counts only on a line
+/// that names a hidden store, which exists.
+const HIDDEN_READ: &str = "No such file or directory";
+
 /// Whether `line` names `store` or something inside it. The output may reach the store through
 /// a symlink (`/var` is `/private/var` on macOS), so the store's last two components are matched,
 /// and only as whole components.
@@ -43,8 +48,9 @@ fn names_store(line: &str, store: &Path) -> bool {
     })
 }
 
-/// What a program prints when it cannot reach the network, lower case.
-const REFUSED_NETWORK: [&str; 10] = [
+/// What a program prints when it cannot reach the network, lower case. Looked for only while
+/// the booth keeps the network off, when a connection that fails was refused by the booth.
+const REFUSED_NETWORK: [&str; 17] = [
     "could not resolve host",
     "error connecting to",
     "enotfound",
@@ -55,6 +61,14 @@ const REFUSED_NETWORK: [&str; 10] = [
     "failed to look up address",
     "network is unreachable",
     "no route to host",
+    // curl to an address, Go, wget, psql, Node, Docker.
+    "couldn't connect to server",
+    "failed to connect to",
+    "no such host",
+    "unable to resolve host",
+    "could not translate host name",
+    "connect eperm",
+    "cannot connect to the docker daemon",
 ];
 
 /// How a command that needs more than the booth allows can get it.
@@ -79,20 +93,19 @@ pub(super) fn booth_hint(seen: &Refused<'_>) -> Option<String> {
             let line = line.to_ascii_lowercase();
             REFUSED_NETWORK.iter().any(|message| line.contains(message))
         });
-    let refused: Vec<&str> = stdout
-        .lines()
-        .chain(stderr.lines())
-        .filter(|line| REFUSED_WRITE.iter().any(|message| line.contains(message)))
-        .collect();
     let mut hidden: Vec<&Path> = Vec::new();
     let mut writes_refused = false;
-    for line in &refused {
+    for line in stdout.lines().chain(stderr.lines()) {
+        let refused = REFUSED_WRITE.iter().any(|message| line.contains(message));
+        if !refused && !line.contains(HIDDEN_READ) {
+            continue;
+        }
         let named: Vec<&Path> = unreadable
             .iter()
             .map(PathBuf::as_path)
             .filter(|store| names_store(line, store))
             .collect();
-        writes_refused |= named.is_empty();
+        writes_refused |= refused && named.is_empty();
         for store in named {
             if !hidden.contains(&store) {
                 hidden.push(store);
@@ -106,8 +119,10 @@ pub(super) fn booth_hint(seen: &Refused<'_>) -> Option<String> {
             .map(|store| store.display().to_string())
             .collect();
         hint.push_str(&format!(
-            "Commands in this run may not read {}: they hold credentials \
-             (`gate.deny_secret_reads`).\n",
+            "Commands in the booth may not read {}: they hold credentials \
+             (`gate.hide_credentials`). Do not look for another way to read them. If the task \
+             itself needs one of them, such as signing a commit, send the command again with \
+             `outside_sandbox: true`: the person decides.\n",
             list.join(", ")
         ));
     }
@@ -215,6 +230,12 @@ mod tests {
             "fatal: unable to access 'https://github.com/o/r/': Could not resolve host: github.com\n",
             "pip: Temporary failure in name resolution\n",
             "ssh: connect to host example.com port 22: Network is unreachable\n",
+            "curl: (7) Failed to connect to 127.0.0.1 port 64950 after 0 ms: Couldn't connect to server\n",
+            "go: dial tcp: lookup proxy.golang.org: no such host\n",
+            "wget: unable to resolve host address 'example.com'\n",
+            "psql: error: could not translate host name \"db\" to address\n",
+            "Error: connect EPERM 127.0.0.1:3000 - Local (0.0.0.0:0)\n",
+            "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.\n",
         ] {
             let hint = hint_with(true, &[], "", stderr).unwrap();
 
@@ -245,17 +266,31 @@ mod tests {
     }
 
     #[test]
-    fn a_hidden_credential_store_is_not_a_reason_to_leave_the_sandbox() {
+    fn a_hidden_credential_store_says_how_a_task_that_needs_it_can_ask() {
         let hidden = [PathBuf::from("/Users/a/.ssh")];
 
-        let hint = hint_with(
+        // What git prints when `ssh-keygen` cannot read a signing key in a hidden `~/.ssh`.
+        let signing = "error: Couldn't load public key /Users/a/.ssh/id_sign.pub: \
+                       No such file or directory?\n\nfatal: failed to write commit object\n";
+
+        let hint = hint_with(true, &hidden, "", signing).unwrap();
+        let elsewhere = hint_with(
             true,
             &hidden,
             "",
-            "ls: /Users/a/.ssh: Operation not permitted\n",
-        )
-        .unwrap();
+            "cat: /w/app/x: No such file or directory\n",
+        );
 
-        assert!(!hint.contains("outside_sandbox"), "{hint}");
+        assert_eq!(elsewhere, None, "a missing file that is in no store");
+        assert!(hint.contains("may not read /Users/a/.ssh"), "{hint}");
+        assert!(
+            hint.contains("Do not look for another way"),
+            "a store is not to be worked around: {hint}"
+        );
+        assert!(
+            hint.contains("`outside_sandbox: true`"),
+            "signing a commit needs the key, and the person can allow it: {hint}"
+        );
+        assert!(!hint.contains("write only under"), "{hint}");
     }
 }

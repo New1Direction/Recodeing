@@ -165,7 +165,12 @@ fn a_project_may_make_switches_and_limits_stricter_but_not_looser() {
     }));
     fx.project(&json!({
         "limits": {"max_steps": 500, "max_parallel_tools": 2, "max_cost_micro_usd": 1000},
-        "gate": {"deny_secret_reads": false, "block_git_push": true, "dev_allowlist": true},
+        "gate": {
+            "deny_secret_reads": false,
+            "hide_credentials": false,
+            "block_git_push": true,
+            "dev_allowlist": true
+        },
         "booth": {"network": "allow", "protect_git_dir": false},
         "tape": {"redact": false},
         "web": {"allow_private_addresses": true, "fetch_max_bytes": 1024},
@@ -181,6 +186,10 @@ fn a_project_may_make_switches_and_limits_stricter_but_not_looser() {
         "a new ceiling: applied"
     );
     assert!(s.gate.deny_secret_reads, "turned off: held back");
+    assert!(
+        s.gate.hide_credentials,
+        "on by default, turned off: held back"
+    );
     assert!(s.gate.block_git_push, "turned on: applied");
     assert!(!s.gate.dev_allowlist, "turned on: held back");
     assert_eq!(s.booth.network, recode_core::config::BoothNetwork::Deny);
@@ -194,6 +203,7 @@ fn a_project_may_make_switches_and_limits_stricter_but_not_looser() {
         keys,
         [
             "gate.deny_secret_reads",
+            "gate.hide_credentials",
             "gate.dev_allowlist",
             "booth.network",
             "booth.protect_git_dir",
@@ -206,6 +216,7 @@ fn a_project_may_make_switches_and_limits_stricter_but_not_looser() {
     let trusted = fx.trusted();
     assert_eq!(trusted.settings.limits.max_steps, 500);
     assert!(!trusted.settings.gate.deny_secret_reads);
+    assert!(!trusted.settings.gate.hide_credentials);
 }
 
 #[test]

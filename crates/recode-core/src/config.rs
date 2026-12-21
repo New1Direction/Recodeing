@@ -262,6 +262,10 @@ pub struct GateSettings {
     pub hooks: Vec<Hook>,
     /// Hard-deny read-only file reads and searches targeting built-in or configured secret files.
     pub deny_secret_reads: bool,
+    /// Keep commands in the booth from reading the credential stores in the home folder
+    /// (`~/.ssh`, `~/.aws`, `~/.config/gh` and the like), where the booth can hide a path
+    /// (macOS). Default: on. `deny_secret_reads` hides them too, whatever this says.
+    pub hide_credentials: bool,
     /// In `workspace` mode, auto-approve safe read-only/dev shell commands (`rg`, `fd`,
     /// `git status`, `git diff`, `cargo test`, etc.) while gating unrecognized or mutating commands.
     pub dev_allowlist: bool,
@@ -280,6 +284,7 @@ impl Default for GateSettings {
             unguarded_files: Vec::new(),
             hooks: Vec::new(),
             deny_secret_reads: false,
+            hide_credentials: true,
             dev_allowlist: false,
             block_git_push: false,
             block_giant_dumps: false,
@@ -327,8 +332,9 @@ pub struct BoothSettings {
     /// Report workspace file additions, modifications, and deletions after `execute_command`.
     #[serde(default = "default_true")]
     pub report_shell_changes: bool,
-    /// Keep `<project>/.git` read-only in the booth. Default: on where the booth can (macOS).
-    #[serde(default = "crate::booth_platform::can_keep_git_read_only")]
+    /// Keep the whole of `<project>/.git` read-only in the booth, so that no command in it can
+    /// commit. Default: off. Git's hooks and settings stay read-only either way, where the booth
+    /// can keep a path read-only inside the project (macOS).
     pub protect_git_dir: bool,
 }
 
@@ -344,7 +350,7 @@ impl Default for BoothSettings {
             writable: Vec::new(),
             env_allow: Vec::new(),
             report_shell_changes: true,
-            protect_git_dir: crate::booth_platform::can_keep_git_read_only(),
+            protect_git_dir: false,
         }
     }
 }

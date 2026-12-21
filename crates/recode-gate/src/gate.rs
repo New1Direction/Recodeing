@@ -38,6 +38,8 @@
 //! for it. Calls a pedal answers in place of a tool are not this crate's business; the agent
 //! applies pedals itself.
 
+mod credentials;
+
 use crate::approvals::{Approvals, CommandKey};
 use crate::command::{
     CommandClass, CommandContext, CommandReport, command_operand_paths, inspect,
@@ -466,6 +468,7 @@ impl World {
 struct Inner {
     mode: GateMode,
     deny_secret_reads: bool,
+    hide_credentials: bool,
     dev_allowlist: bool,
     block_git_push: bool,
     block_giant_dumps: bool,
@@ -591,6 +594,7 @@ impl GateBuilder {
             inner: Arc::new(Inner {
                 mode: self.settings.mode,
                 deny_secret_reads: self.settings.deny_secret_reads,
+                hide_credentials: self.settings.hide_credentials,
                 dev_allowlist: self.settings.dev_allowlist,
                 block_git_push: self.settings.block_git_push,
                 block_giant_dumps: self.settings.block_giant_dumps,
@@ -661,15 +665,6 @@ impl Gate {
     /// The compiled guarded-file matcher shared by this gate.
     pub fn guarded(&self) -> Arc<GuardedSet> {
         Arc::clone(&self.inner.guarded)
-    }
-
-    /// The paths a confined command may not read: the credential stores of
-    /// [`GuardedSet::command_unreadable`] when `deny_secret_reads` is set, and none otherwise.
-    pub fn command_unreadable(&self) -> Vec<std::path::PathBuf> {
-        if !self.inner.deny_secret_reads {
-            return Vec::new();
-        }
-        self.inner.guarded.command_unreadable()
     }
 
     /// The approvals remembered so far. The handle is shared with the gate.
@@ -1011,6 +1006,11 @@ impl Gate {
             if inner.deny_secret_reads {
                 lines.push(
                     "Secret reads: hard-blocked across credential, key, and `.env` categories."
+                        .to_string(),
+                );
+            } else if inner.hide_credentials {
+                lines.push(
+                    "Credential stores: hidden from commands in the booth, where the booth can hide a path (macOS). The file tools and commands outside the booth are not covered."
                         .to_string(),
                 );
             }

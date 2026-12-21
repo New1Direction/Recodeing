@@ -50,16 +50,25 @@ unconfined command on its own; one command at a time can run outside it when you
 ([leaving the sandbox](#leaving-the-sandbox)). When the booth is on only by default, the refusal says that nothing ran
 outside the sandbox and names `--booth off`, and a run on a machine that cannot confine commands
 says so at the start. The sandbox restricts writes and network, and temporary locations remain
-writable. On macOS it also keeps the project's `.git` folder read-only (`booth.protect_git_dir`).
-On Linux it cannot, so commands there can change `.git`, and a run in a git repository says so at
-the start. It restricts reads in one case: with `gate.deny_secret_reads`, which `--full-auto` and
-`--gate dev` turn on, the macOS sandbox keeps these credential stores unreadable to commands, and
-keeps them from being changed or moved: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.config/gcloud`, `~/.docker/config.json`, `~/.config/gh`, `~/.config/glab-cli`, `~/.git-credentials`, `~/.netrc`, `~/.pypirc`, `~/.cargo/credentials` and `credentials.toml`, `~/.gem/credentials`, `~/.dockercfg`, and Recodeing's saved keys and sign-ins (`secrets.json`, `chatgpt-auth.json`, `mcp-logins`). Where a link inside one of those stores leads elsewhere (a key file a dotfiles manager keeps in another folder), that place is hidden too, and so is a copy of the saved keys that an unfinished save left behind. A store you lift with `gate.unguarded_files`
+writable. A command may write inside the project's `.git` folder, so it can commit, branch,
+stash and tag. On macOS the sandbox keeps the part of `.git` that runs code later read-only:
+`hooks`, `config`, `config.worktree` and `commondir`, the same four for each submodule under
+`.git/modules`, and a `.git` that is a pointer file. On Linux it cannot keep a path read-only
+inside the project, so commands there can change git's hooks and settings, and a run in a git
+repository says so at the start. `booth.protect_git_dir` keeps the whole of `.git` read-only on
+macOS instead: no command can then commit, and on Linux the setting stops the run. Limits: a
+command can delete or damage the rest of `.git`, your commits included, as it can the project's
+files, so push before a run nobody watches; and in a linked worktree the repository is outside
+the project, so a command there cannot commit. The sandbox restricts reads in one case: on macOS
+it keeps these credential stores unreadable to commands (`gate.hide_credentials`, on by
+default; `gate.deny_secret_reads`, which `--full-auto` and `--gate dev` turn on, hides them
+whatever that setting says), and keeps them from being changed or moved: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.config/gcloud`, `~/.docker/config.json`, `~/.config/gh`, `~/.config/glab-cli`, `~/.git-credentials`, `~/.netrc`, `~/.pypirc`, `~/.cargo/credentials` and `credentials.toml`, `~/.gem/credentials`, `~/.dockercfg`, and Recodeing's saved keys and sign-ins (`secrets.json`, `chatgpt-auth.json`, `mcp-logins`). Where a link inside one of those stores leads elsewhere (a key file a dotfiles manager keeps in another folder), that place is hidden too, and so is a copy of the saved keys that an unfinished save left behind. A store you lift with `gate.unguarded_files`
 stays readable. Commands may still read `~/.gitconfig`, `~/.npmrc` and a project's `.env` and
 key files, because git, npm and test suites read them; Recodeing's file tools refuse those. On
 Linux the sandbox (Landlock) cannot hide a path, so commands there can read every file you can.
 A command can no longer use a key in `~/.ssh` or `~/.gnupg` either, so a commit signed with one
-fails inside the booth. With `--booth-network allow`, a command can reach the macOS keychain and
+fails inside the booth; the agent is told why, and can ask to run that command
+[outside the sandbox](#leaving-the-sandbox). With `--booth-network allow`, a command can reach the macOS keychain and
 your ssh agent, so a credential kept there (the `gh` token by default, or what git's
 `osxkeychain` helper stores) is within its reach. Hard links made before the run, backups and
 synced copies of a store are not covered, and of the links in a store only those directly inside
