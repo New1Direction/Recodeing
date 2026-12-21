@@ -86,6 +86,9 @@ fn a_read_only_tool_told_to_write_a_file_or_run_a_program_is_asked_about() {
         "uniq -c -- -a.txt out.txt",
         "tree -o out.txt",
         "tree -ao out.txt",
+        // With `-H`, `-R` runs tree again in each folder with `-o 00Tree.html`.
+        "tree -R -L 1 -H .",
+        "bat --generate-config-file",
         "file -C -m magic",
         "file --compile -m magic",
         "rg --pre ./x foo",
@@ -149,6 +152,8 @@ fn a_sed_script_this_reader_cannot_follow_is_asked_about() {
         "sed 's/[\\/]/x/' a.txt",
         "sed 's:[[:alpha:]]:x:' a.txt",
         "sed -n '/[a/p' a.txt",
+        // In a multi-byte locale a byte of `é` can pair with the byte after it.
+        "sed -n '/caf\u{e9}/p' a.txt",
         "sed 's/a/b/\nw out.txt' a.txt",
         "sed -n '/a/{p\nw out.txt\n}' a.txt",
         "sed '1r other.txt' a.txt",
@@ -307,6 +312,8 @@ fn a_linter_or_formatter_told_to_change_files_is_asked_about() {
         "cargo clippy --fix --allow-dirty",
         "cargo doc --open",
         "eslint --fix src",
+        "eslint --fix=true src",
+        "eslint --init",
         "eslint -o report.txt src",
         "eslint --output-file=report.txt src",
         "npm run lint -- --fix",
@@ -369,6 +376,13 @@ fn git_options_that_run_a_program_or_write_a_file_are_asked_about() {
         "git diff --output=out.txt",
         "git log --output out.txt",
         "git show --outp=out.txt HEAD",
+        "git branch --set-upstream-to=origin/main",
+        "git branch -u origin/main",
+        "git branch --unset-upstream",
+        "git branch --edit-description",
+        "git reflog drop --all",
+        "git reflog expire --all",
+        "git reflog delete HEAD@{1}",
         "git grep -O./x foo",
         "git grep -Oless foo",
         "git grep --open-files-in-pager=./x foo",
@@ -383,6 +397,37 @@ fn git_options_that_run_a_program_or_write_a_file_are_asked_about() {
         "git -C sub status",
         "git --no-pager log -3",
         "git config --get user.name",
+        "git branch -vv",
+        "git branch -a --sort=-committerdate",
+        "git branch --merged main",
+        "git branch --contains abc123",
+        "git branch --list 'feat/*'",
+        "git branch --format='%(refname:short)'",
+        "git reflog",
+        "git reflog -5",
+        "git reflog show main",
+    ]);
+}
+
+#[test]
+fn a_shell_builtin_that_changes_what_a_later_name_means_is_asked_about() {
+    assert_asks(&[
+        // bash: `printf -v NAME` sets a variable, here the one that finds `ls`.
+        "printf -v PATH %s .; ls",
+        "printf -v PATH . && ls",
+        "printf -vPATH . ; ls",
+        "printf $FORMAT x",
+        "printf",
+        "export PATH=.; ls",
+        "hash -p ./x ls; ls",
+        "builtin printf -v PATH .; ls",
+        "ls() { touch x; }; ls",
+    ]);
+    assert_runs(&[
+        "printf '%s\\n' hello",
+        "printf '%s\\n' $HOME",
+        "printf '- %s\\n' a b",
+        "cat() { echo hi; }; cat",
     ]);
 }
 

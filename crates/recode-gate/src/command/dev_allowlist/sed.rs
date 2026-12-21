@@ -5,7 +5,8 @@
 //! commands that do neither: print, delete, quit, the hold-space commands, `s` and `y`. A
 //! command this reader does not know is asked about, and so is a script where GNU, BSD and
 //! BusyBox `sed` do not agree on where a pattern ends: a delimiter or a backslash inside
-//! `[...]`, or a line break. What one of them reads as text, another could read as the `e` flag.
+//! `[...]`, a line break, or a character outside ASCII. What one of them reads as text, another
+//! could read as the `e` flag.
 
 /// Commands that take no argument and change only what is printed.
 const PRINT_COMMANDS: &str = "pdq=nNPDgGhHx";
@@ -66,7 +67,9 @@ pub(super) fn only_prints(args: &[&str]) -> bool {
 
 /// Whether every command in the script is one this reader knows and that only prints.
 fn script_only_prints(script: &str) -> bool {
-    if script.chars().any(char::is_control) {
+    // A line break ends a command for some `sed`s and not others. In a multi-byte locale a
+    // byte of a non-ASCII character can pair with the byte after it, such as a delimiter.
+    if !script.is_ascii() || script.chars().any(char::is_control) {
         return false;
     }
     let mut rest = script;

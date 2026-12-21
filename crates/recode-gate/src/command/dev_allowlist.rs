@@ -67,8 +67,7 @@ const PROJECT_TOOLS: &[&str] = &[
 const PURE_READ_TOOLS: &[&str] = &[
     "ls", "ll", "la", "cat", "head", "tail", "wc", "cut", "tr", "grep", "egrep", "fgrep", "stat",
     "readlink", "realpath", "basename", "dirname", "which", "type", "pwd", "printenv", "id",
-    "whoami", "uname", "date", "echo", "printf", "true", "false", "test", "[", "diff", "cmp",
-    "comm", "jq",
+    "whoami", "uname", "date", "echo", "true", "false", "test", "[", "diff", "cmp", "comm", "jq",
 ];
 
 /// Whether every pipeline stage in `command` is a recognized non-destructive read-only,
@@ -373,6 +372,14 @@ fn is_allowlisted_program(prog: &str, args: &[Option<String>]) -> bool {
     if PURE_READ_TOOLS.contains(&prog) {
         return true;
     }
+    if prog == "printf" {
+        // In bash, `printf -v NAME` sets a shell variable, and `PATH` is one. What follows the
+        // format is only printed.
+        return args
+            .first()
+            .and_then(|format| format.as_deref())
+            .is_some_and(|format| !format.starts_with("-v"));
+    }
     // Every other program has options that matter, so each argument must be text we can see.
     let Some(lit_args) = args
         .iter()
@@ -388,7 +395,8 @@ fn is_allowlisted_program(prog: &str, args: &[Option<String>]) -> bool {
         "sort" => !has_option(&lit_args, "o", &["output", "compress-program"]),
         // A second operand is the file `uniq` writes.
         "uniq" => operand_count(&lit_args) <= 1,
-        "tree" => !has_option(&lit_args, "o", &[]),
+        // With `-H`, `-R` runs `tree` again in each folder with `-o 00Tree.html`.
+        "tree" => !has_option(&lit_args, "oR", &[]),
         "file" => !has_option(&lit_args, "C", &["compile"]),
         "rg" => !has_option(&lit_args, "", &["pre", "hostname-bin"]),
         "fd" | "fdfind" => !has_option(&lit_args, "xX", &["exec", "exec-batch"]),
@@ -404,7 +412,9 @@ fn is_allowlisted_program(prog: &str, args: &[Option<String>]) -> bool {
             !has_option(&lit_args, "oOk", LOGS_AND_KEYS)
                 && !lit_args.iter().any(|a| a.starts_with('+'))
         }
-        "bat" => !has_option(&lit_args, "", &["pager"]) && !has_flag("cache"),
+        "bat" => {
+            !has_option(&lit_args, "", &["pager", "generate-config-file"]) && !has_flag("cache")
+        }
         "yq" => !has_option(&lit_args, "is", &["inplace", "in-place", "split-exp"]),
         "sed" => sed::only_prints(&lit_args),
         "find" => !lit_args.iter().any(|a| {
@@ -450,7 +460,12 @@ fn is_allowlisted_program(prog: &str, args: &[Option<String>]) -> bool {
                 _ => false,
             }
         }
-        "eslint" => !has_flag("--fix") && !has_option(&lit_args, "o", &["output-file"]),
+        "eslint" => {
+            let changes_files = lit_args
+                .iter()
+                .any(|a| matches!(*a, "--fix" | "--init") || a.starts_with("--fix="));
+            !changes_files && !has_option(&lit_args, "o", &["output-file"])
+        }
         "ruff" => ruff_only_checks(&lit_args),
         // `--install-types` installs packages.
         "mypy" => !has_flag("--install-types"),
@@ -517,6 +532,36 @@ fn python_runs_a_checker(args: &[&str]) -> bool {
     }
 }
 
+/// Options of `git branch` that only choose what is listed and how.
+const BRANCH_LIST_OPTIONS: &[&str] = &[
+    "-l",
+    "--list",
+    "-a",
+    "--all",
+    "-r",
+    "--remotes",
+    "--show-current",
+    "-v",
+    "-vv",
+    "--verbose",
+    "--contains",
+    "--no-contains",
+    "--merged",
+    "--no-merged",
+    "--points-at",
+    "--sort",
+    "--format",
+    "--color",
+    "--no-color",
+    "--column",
+    "--no-column",
+    "--abbrev",
+    "--no-abbrev",
+    "-i",
+    "--ignore-case",
+    "--omit-empty",
+];
+
 fn is_safe_git_dev(args: &[&str]) -> bool {
     let mut i = 0;
     while i < args.len() {
@@ -550,26 +595,17 @@ fn is_safe_git_dev(args: &[&str]) -> bool {
         | "blame" | "shortlog" | "check-ignore" => true,
         // `-O` opens the files that match in a program.
         "grep" => !has_option(rest, "O", &["open-files-in-pager"]),
-        "reflog" => !rest.iter().any(|a| matches!(*a, "expire" | "delete")),
+        // `expire`, `delete` and `drop` remove entries.
+        "reflog" => matches!(
+            rest.iter().copied().find(|a| !a.starts_with('-')),
+            None | Some("show" | "list" | "exists")
+        ),
         "branch" => {
-            let mutating = rest.iter().any(|a| {
-                matches!(
-                    *a,
-                    "-d" | "-D"
-                        | "-m"
-                        | "-M"
-                        | "-c"
-                        | "-C"
-                        | "-f"
-                        | "--delete"
-                        | "--move"
-                        | "--copy"
-                        | "--force"
-                )
+            // Any other option sets, renames, copies or deletes a branch, or opens an editor.
+            let only_lists = rest.iter().filter(|a| a.starts_with('-')).all(|a| {
+                let name = a.split('=').next().unwrap_or(a);
+                BRANCH_LIST_OPTIONS.contains(&name)
             });
-            if mutating {
-                return false;
-            }
             let list_mode = rest.iter().any(|a| {
                 matches!(
                     *a,
@@ -585,7 +621,7 @@ fn is_safe_git_dev(args: &[&str]) -> bool {
                 )
             });
             let operands = rest.iter().filter(|a| !a.starts_with('-')).count();
-            list_mode || operands == 0
+            only_lists && (list_mode || operands == 0)
         }
         "tag" => {
             let operands = rest.iter().filter(|a| !a.starts_with('-')).count();
