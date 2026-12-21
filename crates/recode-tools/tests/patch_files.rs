@@ -1279,8 +1279,8 @@ fn auto_verify_reports_python_ok_and_syntax_diagnostics_after_patch() {
     .run(&root);
     assert!(!applied.is_error, "{}", applied.text());
     assert!(
-        applied.text().contains("Auto-verify: ok (python)"),
-        "{}",
+        applied.text().contains("Auto-verify: ok (python"),
+        "with ruff installed the label also names python-ruff: {}",
         applied.text()
     );
 
