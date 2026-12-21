@@ -112,7 +112,7 @@ candidate; do not carry a green result forward from an older commit.
 | Bounded live-goal acceptance | The first-party engine completes the two-step researcher → builder plan below, with actual provider usage and checked evidence, within a separately approved spending ceiling |
 
 The latest published-head GitHub job
-([run 40429173111](https://github.com/New1Direction/ImOrb/actions/runs/40429173111))
+(run 40429173111)
 never started a test step. GitHub reports failed account payments **or** a spending
 limit. The integration cannot read account billing settings. The account owner
 must clear that restriction before dispatching candidate CI; a local pass is not

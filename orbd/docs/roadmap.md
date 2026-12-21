@@ -58,7 +58,7 @@ engines stay disabled until their OS isolation boundary has independent evidence
 ## Historical record
 
 Status as of 2026-10-15. The published cutover baseline is GitHub `main` at
-[2aa2241](https://github.com/New1Direction/ImOrb/commit/2aa2241398f607703e9aa9312633db78f0d88ce4).
+2aa2241.
 The Amp-hosted `origin` is unchanged. "Unverified" means no real external-service or hardware
 result exists. The paid campaign is suspended; blocker repairs require review before push.
 

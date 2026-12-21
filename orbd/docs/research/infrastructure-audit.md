@@ -149,7 +149,7 @@ See [the executable protocol](../developer-preview.md#running-the-goal-gate).
 - Baseline install/upgrade and full suite: previously retained on the exact
   published baseline, **90 Rust + 15 TypeScript passed; seven explicit ignores**.
   This is baseline evidence, not qualification of new uncommitted changes.
-- Baseline [GitHub CI run 40429173111](https://github.com/New1Direction/ImOrb/actions/runs/40429173111)
+- Baseline GitHub CI run 40429173111
   has zero test steps. The check annotation says failed account payments **or** a
   spending-limit restriction. Billing API access is denied. No settings changed,
   no paid workflow dispatched and no CI result represented as passing.
