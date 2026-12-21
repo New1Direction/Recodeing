@@ -1,5 +1,7 @@
 # Consumer & Business Launch Checklist
 
+**This is a draft that was never sent.** It was written when Recodeing was pitched as an app builder with paid plans, before the product was narrowed to the developer agent. The speeds in it are not measured, the prices are not for sale, and the install commands are not published. The [README](../README.md) says what holds today.
+
 Everything required to ship **Recodeing** to everyday consumers (notarized `.dmg` + zero-key Browser/Desktop trial) and business buyers (`$20/mo` Pro Builder + `$39/seat` Team Control) is wired into the repository.
 
 Run the **1-command interactive hidden-input configurator** (never echoes secret values or writes secrets to git) and preflight doctor anytime:

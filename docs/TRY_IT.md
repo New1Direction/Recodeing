@@ -139,7 +139,7 @@ git branch -D try-recodeing
 
 `git stash drop` deletes the set-aside copy once you are sure.
 
-Prefer a visual window, full-stack **✨ New App** builder, **remote agents**, or **📱 2-Second QR Phone Pairing**? Open `Recodeing.app` on macOS or run `recode desktop` in your project folder — see [App Studio, remote agents & Phone](STUDIO_AND_CLOUD.md).
+Prefer a visual window, full-stack **✨ New App** builder, **remote agents**, or **📱 QR Phone Pairing**? Open `Recodeing.app` on macOS or run `recode desktop` in your project folder — see [App Studio, remote agents & Phone](STUDIO_AND_CLOUD.md).
 
 ## 5. Tell us how it went
 

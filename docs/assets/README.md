@@ -6,9 +6,9 @@
 | `orb-swarm-hero.png` | AI-generated conceptual artwork of a team around a shared workspace. |
 | `orb-workspace.png` | AI-generated conceptual artwork for the plain-English explainer. |
 | `hero-studio-v19.png` | Framed 2x Retina (`2000×1280`) hero screenshot of `v1.9` running a multi-file coding turn beside **Live Split App Preview** + `RecodeDB`. |
-| `cloud-orbs-and-phone.png` | Framed 2x Retina (`2000×1140`) side-by-side showcase of the remote agents window and **2-Second QR Phone Pairing** (local ISO 18004 SVG QR). Taken before the feature was renamed: the window in the picture is still titled "Cloud Orb Fleet". |
+| `cloud-orbs-and-phone.png` | Framed 2x Retina (`2000×1140`) side-by-side showcase of the remote agents window and **QR Phone Pairing** (local ISO 18004 SVG QR). Taken before both were renamed: the windows in the picture are still titled "Cloud Orb Fleet" and "2-Second QR Phone Pairing". No test times phone pairing. |
 | `live-dashboard.png` | Framed 2x Retina screenshot of the `v1.9` workspace dashboard with `Space Grotesk` typography, Studio top bar, and a completed multi-file turn. |
-| `studio-showcase.jpg` | Four `v1.9` Studio screenshots: Home with the `✦ Studio` menu open, standalone Browser Studio running Live Split App Preview + `RecodeDB`, the remote agents window, and 2-Second QR Phone Pairing. Taken before the rename: the picture still shows the old name, "Cloud Orb Fleet". |
+| `studio-showcase.jpg` | Four `v1.9` Studio screenshots: Home with the `✦ Studio` menu open, standalone Browser Studio running Live Split App Preview + `RecodeDB`, the remote agents window, and QR Phone Pairing. Taken before both were renamed: the picture still shows the old names, "Cloud Orb Fleet" and "2-Second QR Phone Pairing". |
 | `swarms-graph.png` | Screenshot of the `v1.9` Interactive Swarms Flow & Mentions Graph over the offline demo swarm (`recode dashboard --demo`), showing member lanes and the timeline scrubber. |
 | `sota-composer.png` | Screenshot of the `v1.9` composer Orchestrator popover over the offline demo (`recode dashboard --demo`), showing Agent modes and 1-click `Opus 5.5 + Gemini 4 Neon` presets. |
 | `files-ide.png` | Screenshot of the multi-tab Files & Editor IDE with folder tree, syntax highlighting, `⌘F` Find & Replace, and `⌘L` Ask Chat. |
@@ -18,7 +18,7 @@
 | `looks.jpg` | Four screenshots of the offline demo (`recode dashboard --demo`), one per look: Event Horizon, Koi Pond, Northern Lights and Night Surf. |
 | `appearance.jpg` | Screenshot of the Appearance menu over the offline demo, with the Night Surf look in use. |
 | `pressings.jpg` | Screenshot of the Pressings gallery in a scripted dashboard (`--mock`) with the built-in Midnight Rain look, showing three sample pages as cards with their previews. |
-| `studio-and-cloud.svg` | Diagram of `v1.9` App Studio (`/recode-app-sdk.js`), OS-sandboxed Work Receipts + inline E2E video, dirty-tree teleport to remote agents, Multiplayer Rooms, and 2-Second QR Phone Pairing. |
+| `studio-and-cloud.svg` | Diagram of `v1.9` App Studio (`/recode-app-sdk.js`), OS-sandboxed Work Receipts + inline E2E video, dirty-tree teleport to remote agents, Multiplayer Rooms, and QR Phone Pairing. |
 | `everyday-journey.svg` | Diagram of the everyday `v1.9` flow from connecting a plan or key to App Studio or `/swarm`, OS sandbox + spend fuse execution, Work Receipts, and remote agent / QR Phone delivery. |
 | `interactive-swarms.svg` | Diagram of `v1.9` Interactive Multi-Agent Swarms (`/swarm`): cross-provider Coordinator, `@mention` board, reactive wakeups, isolated git worktrees, and Inspector **Verify & Merge**. |
 | `orb-workflow.svg` | Editable diagram of the CLI `--swarm` proposal flow (parallel scouts, builder, optional check, reviewer, and handoff). |
@@ -29,7 +29,7 @@
 | `mcp-flow.svg` | Editable diagram of external stdio/HTTP MCP servers and `127.0.0.1` loopback subscription bridges passing through Recodeing's permission gate. |
 | `sota-orchestration.svg` | Diagram of Recodeing `v1.9` 1-click Opus 5.5 + Gemini 4 Neon orchestration, sandbox gate, and automatic `Second Ear` diff review. |
 | `auth-and-providers.svg` | Diagram of all supported subscription plans (`claude-agent`, `gemini-agent`, `chatgpt`), API keys, and local servers converging into one runtime. |
-| `release-and-benchmarks.svg` | Visual chart of 62-task V2 suite efficiency (`1,521` Sonnet trials), APFS CoW staging speed, reproducible `recode bench` `-67.5%` spend / `83.0%` prompt-cache hit rate, and `37 MB` binary footprint. |
+| `release-and-benchmarks.svg` | Visual chart of 62-task V2 suite efficiency (`1,521` Sonnet trials), APFS CoW staging speed, reproducible `recode bench` `-67.5%` spend / `83.0%` prompt-cache hit rate, and `37 MB` binary footprint. No guide shows this chart. Its token means count a timed-out trial as 0 tokens, so they are low by an amount the records cannot recover (`RESULTS_V2.md`), and the `recode bench` figures are simulated. |
 
 ## SVG Design System (Linear × OpenCode)
 

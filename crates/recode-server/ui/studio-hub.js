@@ -390,7 +390,7 @@
       )),
       labsOnly(buildMenuItem(
         "phone",
-        "2-Second QR Phone Pairing",
+        "QR Phone Pairing",
         "Scan single-use QR to test live apps & steer from iPhone or Android",
         phoneLive,
         () => globalThis.RecodePhonePair?.openModal?.(),

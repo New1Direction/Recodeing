@@ -1,6 +1,6 @@
 # Split-Screen QA Checklist TUI & `recode mcp serve`
 
-Recodeing is a native compiled Rust binary (~2 ms startup, zero Node runtime required) with a built-in split-screen QA/gameplay checklist pane and one-command MCP server exposure so AI agents can inspect the screen, click or press keys deterministically, and check off verification items live.
+Recodeing is a native compiled Rust binary (zero Node runtime required) with a built-in split-screen QA/gameplay checklist pane and one-command MCP server exposure so AI agents can inspect the screen, click or press keys deterministically, and check off verification items live.
 
 ## Split-Screen Checklist TUI (`--checklist`)
 

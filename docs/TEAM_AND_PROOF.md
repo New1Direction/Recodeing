@@ -7,7 +7,7 @@ Recodeing is built so an individual developer or a 500-engineer organization own
 ## 1. Zero Tool-Credit Tax & Open Governance
 
 - **No platform credits or utility markup:** Bring your own Claude plan, Gemini plan, ChatGPT plan, API keys, local Ollama/LM Studio models, search endpoints, browser, and MCP servers directly.
-- **Inspectable security in the open core:** OS sandboxing (Seatbelt on macOS, confinement + `orbd` nftables auditing proxy on Linux), Kani-proven `no_std` spend caps (`recode-kernel`), and append-only audit logs (`recode-tape` / `recode-store`) ship in the single `#![forbid(unsafe_code)]` Rust binary—no enterprise sales call required.
+- **Security you can read in the source:** Commands run in the OS sandbox (Seatbelt on macOS, Landlock and seccomp on Linux). The rule that decides whether a request fits the spend ceiling is model-checked with Kani (`recode-kernel`; see [the claims and their evidence](KERNEL.md)). Stored messages, bounce points and walk-away events are append-only: the database refuses to change or delete them (`recode-store`). All of it is in this repository, under the MIT or Apache-2.0 license. **Limits:** run records and token and cost totals are ordinary rows that are updated, and the history is not tamper-evident, because the database file can still be edited from outside Recodeing. Not all of the code is safe Rust: the Rust crates deny `unsafe` code by a workspace lint except `recode-ffi`, where new `unsafe` lives, and the imported `orbd` runtime and runner, and `native/` and `engine/` are C and C++.
 
 ---
 

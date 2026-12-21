@@ -1,7 +1,7 @@
 //! Loopback Dev-Server Auto-Detector, Lifecycle Launcher, and Same-Origin Reverse Proxy
 //! (`/api/dev-servers`, `/api/dev-servers/start`, `/api/dev-servers/stop`, `/dev-proxy/{port}/*`).
 //!
-//! Lets Live Split App Preview, Tap-to-Edit, Closed-Loop Runtime Error Telemetry, and 2-Second QR
+//! Lets Live Split App Preview, Tap-to-Edit, Closed-Loop Runtime Error Telemetry, and QR
 //! Phone Pairing attach seamlessly to live Vite (`:5173`), Next.js (`:3000`), Astro (`:4321`),
 //! FastAPI/Django (`:8000`), or custom `127.0.0.1:{port}` dev servers.
 

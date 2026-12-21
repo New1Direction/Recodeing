@@ -2,7 +2,7 @@
 
 ## What is Recodeing?
 
-Recodeing is a local-first coding agent and full-stack app studio with a terminal UI (`recode`), native Mac desktop app (`Recodeing.app` + `◉` menu bar orb), Browser Studio, remote agents, 2-Second QR Phone Pairing, 1-click **Opus 5.5 + Gemini 4 Neon** orchestration (`--pair`), Interactive Multi-Agent Swarms (`/swarm`), **Claude / Gemini / ChatGPT** plan bridges, Bots, Pressings, and OS-sandboxed workspaces.
+Recodeing is a local-first coding agent and full-stack app studio with a terminal UI (`recode`), native Mac desktop app (`Recodeing.app` + `◉` menu bar orb), Browser Studio, remote agents, QR Phone Pairing, 1-click **Opus 5.5 + Gemini 4 Neon** orchestration (`--pair`), Interactive Multi-Agent Swarms (`/swarm`), **Claude / Gemini / ChatGPT** plan bridges, Bots, Pressings, and OS-sandboxed workspaces.
 
 ## What is the difference between `/swarm` and `--swarm`?
 

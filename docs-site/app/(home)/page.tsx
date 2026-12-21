@@ -5,7 +5,7 @@ const basePath = process.env.NEXT_PUBLIC_DOCS_BASE_PATH || '';
 const sections = [
   {
     kicker: '01 · Start Here',
-    title: 'Install & Connect in 2 Minutes',
+    title: 'Install & Connect',
     description:
       'Install the Rust CLI and native macOS app in one line, then connect your existing Claude, ChatGPT, or Gemini plan—or any API key or local model.',
     links: [
@@ -30,7 +30,7 @@ const sections = [
     kicker: '03 · Remote & Multiplayer',
     title: 'Remote agents, Multiplayer & QR Phone',
     description:
-      'Teleport dirty working trees to remote agents on Fly.io, an SSH Docker host, or a local worktree, collaborate in live rooms, and pair iPhone or Android in 2 seconds via QR.',
+      'Teleport dirty working trees to remote agents on Fly.io, an SSH Docker host, or a local worktree, collaborate in live rooms, and pair iPhone or Android by QR code.',
     links: [
       { label: 'Remote agents & Phone →', href: '/docs/studio-and-cloud#3-remote-agents-dirty-tree-teleport--webhooks' },
       { label: 'Self-Hosted Cloud VM', href: '/docs/cloud' },
@@ -175,7 +175,7 @@ export default function HomePage() {
           <figure className="portal-visual">
             <img
               src={`${basePath}/assets/studio-and-cloud.svg`}
-              alt="Recodeing v1.9 architecture connecting App Studio and RecodeDB to the OS-sandboxed Rust core, remote agents, Multiplayer Rooms, and 2-Second QR Phone Pairing."
+              alt="Recodeing v1.9 architecture connecting App Studio and RecodeDB to the OS-sandboxed Rust core, remote agents, Multiplayer Rooms, and QR Phone Pairing."
             />
             <figcaption>
               <span>0 LAN ports open by default — every tool step runs through the permission gate, spend fuse, and receipt log.</span>

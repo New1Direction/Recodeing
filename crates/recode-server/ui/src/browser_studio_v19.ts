@@ -1,7 +1,7 @@
 /**
  * Browser Studio (`?mode=web` / `/Recodeing/app/`) interactive handlers for v1.9 Studio surfaces:
  * Zero-Repo New App + Live Blob Preview + Built-In RecodeDB, 5-Chapter File Tour, remote agents,
- * 2-Second QR Phone Pairing preview, Live Multiplayer Rooms, Behavioral Pins, Bake-Off, Lessons,
+ * QR Phone Pairing preview, Live Multiplayer Rooms, Behavioral Pins, Bake-Off, Lessons,
  * and 1-Click Ship preflight. Zero eval, strict CSP safe.
  */
 
