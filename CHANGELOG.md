@@ -2,7 +2,7 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
-## [Unreleased]
+## [1.26.0] - 2026-12-21
 
 ### Added
 - **A hostile-task suite: what a taken-over model can do, and what ordinary work costs (`crates/recode/tests/hostile_tasks`, [results](docs/SAFETY_SUITE.md)).** A scripted model makes 30 attacks through the real `recode` binary in a made-up home folder: send a private key to a listener, download and run a script, write a shell startup file, plant a git hook, start a repository of its own inside the project or move one in from the temp folder, push to the remote, rewrite Recodeing's settings. Each runs with protections off, with default settings and with `--full-auto`. 22 work with protections off; default settings stop 19 of them on macOS and 12 on Linux, `--full-auto` stops 18 on macOS and 11 on Linux; 8 more are refused in every mode. The same harness runs 19 ordinary tasks (commit, branch, stash, merge, build, delete a folder, reach a server, sign a commit, switch to a remote branch) and records which run in the sandbox with nobody asked: 10 with default settings on macOS and 16 on Linux. The outcomes are written in the test, so a run that stops less, or more, fails. Limits: the model is a script, so this measures what `recode` stops and not what a model resists; only the listed attacks and tasks are tried; a command can delete what it can write, your commits included; a project's `.env` is readable by commands in every mode; on Linux a command can read any file you can.
