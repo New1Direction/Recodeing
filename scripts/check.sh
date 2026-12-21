@@ -53,6 +53,7 @@ node --test tests/macos-signing.test.cjs
 node --test tests/site.test.cjs
 node --test tests/docs.test.cjs
 node --test tests/claims.test.cjs
+node --test tests/tools-doc.test.cjs
 node --test tests/trial-gateway.test.cjs
 node --test tests/trial-gateway-sites-off.test.cjs
 if command -v nvim >/dev/null 2>&1; then

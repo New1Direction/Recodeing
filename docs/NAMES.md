@@ -107,10 +107,10 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 | `shell_command_kill` | `stop_command` | Stop a background command and its children. | planned |
 | `Read` | `read_file` | Read numbered pages and continue long lines in a UTF-8 project file; 8 MiB file limit, bounded output and no symlinks. | partial |
 | `create_file` | `write_file` | Create or replace a project file; 256 KiB limit and no symlinks. | partial |
-| `edit_file` | `edit_file` | Replace uniquely matched text in files up to 8 MiB, with whitespace-aware matching and a bounded diff; large files have line and match limits. | partial |
-| Multi-file edits | `patch_files` | Make up to 32 exact replacements across up to eight existing files, with preflight checks and explicit partial-outcome handling. It does not parse unified patches or create or delete files. | partial |
+| `edit_file` | `patch` | Replace uniquely matched text in files up to 8 MiB, with whitespace-aware matching and a bounded diff; `replace_all` stops at 10,000 matches. | partial |
+| Multi-file edits | `patch` | The same tool: up to 32 replacements across up to eight files, and creating or deleting a file, with preflight checks and explicit partial-outcome handling. It does not parse unified patches. | partial |
 | — | `recode patch preview` | Read a prepared edit from stdin and inspect a bounded, guarded diff page without a model or file changes. | partial |
-| Preview edits | `preview_patch` | Preview the same bounded edits without writing file contents and optionally bind a later application to a review ID. The ID is not authentication or proof of review. | partial |
+| Preview edits | `patch` with `dry_run: true` | Preview the same bounded edits without writing file contents and bind a later application to a review ID. The ID is not authentication or proof of review. | partial |
 | (via `rg` in the shell) | `search_code` | Search with the native regex engine and ignore-aware walking; see README for limits. | partial |
 | (via `rg --files`) | `find_files` | Find project files by glob, optionally rank names by fuzzy query, and report bounded or incomplete results. | partial |
 | (via `ls`) | `list_files` | List one project directory; at most 1,000 entries. | partial |
