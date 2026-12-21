@@ -7,10 +7,7 @@ use crate::{
 use axum::extract::ws::{Message, WebSocket};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
-use std::{
-    ffi::OsString,
-    sync::{Arc, atomic::Ordering},
-};
+use std::sync::{Arc, atomic::Ordering};
 use tokio::{
     io::AsyncWriteExt,
     process::{Child, ChildStdin, Command},

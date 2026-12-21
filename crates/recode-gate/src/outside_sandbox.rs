@@ -72,7 +72,7 @@ pub(crate) fn judge(command: Option<&str>, allowed: &[String]) -> Leaving {
     let Some(programs) = command.and_then(plain_programs) else {
         return Leaving::Ask { program: None };
     };
-    let is_allowed = |program: &Program| allowed.iter().any(|name| *name == program.name);
+    let is_allowed = |program: &Program| allowed.contains(&program.name);
     let mut open: Vec<&str> = programs
         .iter()
         .filter(|program| !is_allowed(program) && !program.rides_along)

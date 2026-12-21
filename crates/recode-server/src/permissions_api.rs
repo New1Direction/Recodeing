@@ -79,7 +79,7 @@ fn gate_label_and_desc(mode: &str) -> (&'static str, &'static str) {
         ),
         "free" => (
             "Full Access",
-            "Unrestricted file edits, terminal commands, and full-access CLI execution.",
+            "Unrestricted file edits and terminal commands, with no prompts and no sandbox.",
         ),
         _ => (
             "Guarded · Ask",
@@ -113,7 +113,7 @@ fn available_modes_json() -> serde_json::Value {
         {
             "id": "free",
             "label": "Full Access",
-            "description": "Run tools, shell commands, and CLI helpers without permission prompts."
+            "description": "Run tools, shell commands, and CLI helpers without permission prompts and without the sandbox."
         }
     ])
 }

@@ -276,16 +276,8 @@ fn configure(
     };
     let (output_head_bytes, output_tail_bytes, overflow_log_dir) =
         crate::resolve_output_options(&settings.tools, None);
-    agent
-        .set_gate_settings(build_gate_settings(
-            &settings.gate,
-            mode,
-            perms.gate,
-            false,
-            args.no_push,
-            false,
-        ))
-        .map_err(agent_error)?;
+    let gate = build_gate_settings(&settings.gate, mode, perms.gate, false, args.no_push, false);
+    crate::permissions::apply_gate(agent, gate, !args.no_save).map_err(agent_error)?;
     let launcher = std::env::current_exe().map_err(|error| {
         failed(
             "launcher_unavailable",
@@ -306,15 +298,14 @@ fn configure(
         writable_roots,
         // The agent sets these for each command from the gate (`deny_secret_reads`).
         unreadable_paths: Vec::new(),
-        read_allowed: None,
-        vm: None,
-        cancel: None,
         fast_build_tools: false,
         skip_shell_change_report: !settings.booth.report_shell_changes,
         booth_unavailable_hint: perms.booth_unavailable_hint(),
         output_head_bytes,
         output_tail_bytes,
         overflow_log_dir,
+        // Everything else keeps its default; the agent sets what one call needs.
+        ..ExecutionOptions::default()
     });
     Ok(())
 }

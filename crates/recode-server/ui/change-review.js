@@ -4,6 +4,7 @@
 //   settings, and generated or lock files last), largest change first within each group.
 // - parseProposedCall / proposedChanges: turn the exact tool call in an approval request into
 //   a list of files with the lines that would be removed and added.
+// - permissionAnswers: which answers an approval request may offer.
 // - renderProposedChanges: draws that list. Every piece of text goes in through textContent.
 
 const GROUPS = Object.freeze({
@@ -432,6 +433,19 @@ function renderReviewDetail(doc, detail) {
   return wrap;
 }
 
+// The answers a permission request may offer: "Allow once" and "Deny", and between them, for a
+// command that asks to run outside the sandbox, "Always allow <program> outside the sandbox".
+// Returns null for any other set, so the page never shows an answer it cannot explain.
+const ALWAYS_OUTSIDE_SANDBOX = /^Always allow ([A-Za-z0-9][A-Za-z0-9._+-]{0,63}) outside the sandbox$/;
+
+function permissionAnswers(options) {
+  if (!Array.isArray(options) || options[0] !== "Allow once" || options[options.length - 1] !== "Deny") return null;
+  if (options.length === 2) return { always: null, program: null };
+  const middle = options.length === 3 && typeof options[1] === "string" ? options[1] : "";
+  const program = ALWAYS_OUTSIDE_SANDBOX.exec(middle)?.[1];
+  return program ? { always: middle, program } : null;
+}
+
 const ChangeReview = {
   GROUPS,
   diffLines,
@@ -439,6 +453,7 @@ const ChangeReview = {
   orderChangedFiles,
   orderUnifiedDiff,
   parseProposedCall,
+  permissionAnswers,
   proposedChanges,
   renderProposedChanges,
   renderReviewDetail,

@@ -3154,7 +3154,7 @@ function showQuestion(event) {
     (q.detail !== undefined && q.detail !== null && typeof q.detail !== "string") ||
     !Array.isArray(q.options) || q.options.length < 2 || q.options.length > 5 || !q.options.every(validOption) ||
     typeof q.allow_other !== "boolean" ||
-    (kind === "permission" && (q.allow_other || q.options.length !== 2 || q.options[0] !== "Allow once" || q.options[1] !== "Deny"))
+    (kind === "permission" && (q.allow_other || !(globalThis.RecodeChangeReview?.permissionAnswers?.(q.options) ?? (q.options.length === 2 && q.options[0] === "Allow once" && q.options[1] === "Deny"))))
   ) {
     entry("warning", "Unsupported decision", "no approval sent", "The agent requested a decision this dashboard cannot safely display. Stop the turn and inspect the session.");
     setStatus("Needs attention");
@@ -3175,7 +3175,7 @@ function showQuestion(event) {
       ? "Choose an option or dismiss the question."
       : shownChange
         ? "Above is exactly what would change. Approval applies once."
-        : "Read the complete proposed call before deciding. Approval applies once.";
+        : `Read the complete proposed call before deciding. Allow once covers this call only.${q.options.length === 3 ? " Always allow covers every later command of that program in this project." : ""}`;
   ui["question-options"].replaceChildren();
   q.options.forEach((option) => {
     const button = document.createElement("button");

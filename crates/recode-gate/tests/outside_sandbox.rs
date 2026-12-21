@@ -400,6 +400,43 @@ async fn a_command_allowed_inside_the_sandbox_is_asked_about_again_outside() {
 }
 
 #[tokio::test]
+async fn a_block_still_wins_over_a_request_to_leave() {
+    let world = World::new();
+    let gate = world.gate(json!({"mode": "free", "block_git_push": true}));
+    gate.approvals().allow_outside_sandbox_program("git");
+    gate.approvals().allow_outside_sandbox_program("rm");
+
+    for command in ["rm -rf /", "git push origin main"] {
+        let outcome = outside(&gate, &world, command).await;
+        assert!(
+            matches!(outcome.decision, Decision::Block { .. }),
+            "{command}: {:?}",
+            outcome.decision
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_remembered_program_does_not_waive_the_other_reasons_to_ask() {
+    let world = World::new();
+    let gate = world.mode("workspace");
+    gate.approvals().allow_outside_sandbox_program("git");
+
+    // `git push` reaches other people, which workspace mode asks about on its own account.
+    let outcome = outside(&gate, &world, "git push origin main").await;
+
+    let reasons: Vec<AskKind> = ticket(&outcome).reasons.iter().map(|r| r.kind).collect();
+    assert!(!reasons.is_empty());
+    assert!(!reasons.contains(&AskKind::OutsideSandbox), "{reasons:?}");
+    assert_eq!(offered(&outcome), None);
+    // A plain git command is covered and has no other reason, so nobody is asked.
+    assert_eq!(
+        outside(&gate, &world, "git fetch origin").await.decision,
+        Decision::Allow
+    );
+}
+
+#[tokio::test]
 async fn when_nobody_can_be_asked_the_command_does_not_run_and_the_model_is_told_to_stay_inside() {
     let world = World::new();
     let gate = world.mode("free");
