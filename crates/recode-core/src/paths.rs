@@ -148,6 +148,11 @@ impl Dirs {
         self.cache.join("sandbox-images")
     }
 
+    /// Records which programs the person allowed to run outside the sandbox, per project.
+    pub fn outside_sandbox_file(&self) -> PathBuf {
+        self.data.join("outside-sandbox.json")
+    }
+
     /// Records which project MCP servers the person has approved.
     pub fn mcp_approvals_file(&self) -> PathBuf {
         self.data.join("mcp-approvals.json")

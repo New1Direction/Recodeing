@@ -244,6 +244,10 @@ pub struct CallFacts {
     /// URLs the call will fetch.
     #[serde(default)]
     pub urls: Vec<String>,
+    /// The call asks to run its command outside the sandbox. The caller sets it only when the
+    /// command would otherwise run confined; the gate then puts the question to the person.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outside_sandbox: bool,
 }
 
 /// Something the model can call.

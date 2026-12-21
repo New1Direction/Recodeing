@@ -32,6 +32,7 @@ mod mcp;
 mod mcp_switch;
 mod mentions;
 mod needle;
+mod outside_sandbox;
 pub use agent::OnRefusal;
 pub use needle::Needle;
 mod agent;
@@ -412,6 +413,8 @@ pub struct Agent {
     overdubs_counted: Option<recode_store::Totals>,
     cancelled_cleanly: bool,
     execution: recode_tools::ExecutionOptions,
+    /// The programs the person allowed to run outside the sandbox.
+    outside_sandbox: outside_sandbox::OutsideSandbox,
     session: Option<Session>,
     guidance_checked: bool,
     pending_guidance: Option<String>,

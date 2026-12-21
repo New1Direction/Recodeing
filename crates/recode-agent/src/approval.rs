@@ -2,17 +2,19 @@
 
 use crate::{ApprovalRequest, require_clean};
 use recode_core::{Answer, CancellationToken, Question, QuestionKind, ToolCall};
-use recode_gate::{OPTION_ALLOW_ONCE, OPTION_DENY};
+use recode_gate::{OPTION_ALLOW_ONCE, OPTION_DENY, outside_sandbox_option_program};
 use tokio::sync::{mpsc, oneshot};
 
 /// Maximum serialized size of a live approval question, including its complete call input.
 pub const MAX_APPROVAL_REVIEW_BYTES: usize = 16 * 1024;
 
-/// Whether an approval is one of the two explicit answers offered by the live interface.
+/// Whether an approval is one of the explicit answers offered by the live interface: once, no,
+/// or, for a command that asks to leave the sandbox, "always allow this program outside it".
 pub fn valid_approval_answer(question: &Question, value: &str) -> bool {
     let value = value.trim();
     question.kind == QuestionKind::Permission
-        && matches!(value, OPTION_ALLOW_ONCE | OPTION_DENY)
+        && (matches!(value, OPTION_ALLOW_ONCE | OPTION_DENY)
+            || outside_sandbox_option_program(value).is_some())
         && question.options.iter().any(|option| option == value)
 }
 
@@ -60,11 +62,21 @@ fn review_question(original: &Question, call: &ToolCall) -> Option<Question> {
         "{}\n\nExact proposed tool call:\n{fence}json\n{invocation}\n{fence}",
         original.detail.as_deref().unwrap_or("")
     );
+    // The answers a live front end may give: once, no, and the one lasting answer whose scope
+    // its own text states, "always allow this program outside the sandbox".
+    let always = original
+        .options
+        .iter()
+        .find(|option| outside_sandbox_option_program(option).is_some());
+    let options = std::iter::once(OPTION_ALLOW_ONCE.to_string())
+        .chain(always.cloned())
+        .chain(std::iter::once(OPTION_DENY.to_string()))
+        .collect();
     let question = Question {
         kind: QuestionKind::Permission,
         title: original.title.clone(),
         detail: Some(detail),
-        options: vec![OPTION_ALLOW_ONCE.into(), OPTION_DENY.into()],
+        options,
         allow_other: false,
     };
     let value = serde_json::to_value(&question).ok()?;
@@ -152,6 +164,41 @@ mod tests {
         assert!(detail.contains("call_1"));
         assert!(detail.contains("text with ``` fences"));
         assert!(detail.contains("````json"));
+    }
+
+    #[test]
+    fn a_command_leaving_the_sandbox_keeps_its_always_answer_and_no_other() {
+        let mut leaving = question();
+        leaving.options = vec![
+            OPTION_ALLOW_ONCE.into(),
+            "Allow this exact command for the rest of the take".into(),
+            "Always allow gh outside the sandbox".into(),
+            OPTION_DENY.into(),
+        ];
+
+        let review = review_question(&leaving, &call(json!({"command":"gh repo list"}))).unwrap();
+
+        assert_eq!(
+            review.options,
+            [
+                OPTION_ALLOW_ONCE,
+                "Always allow gh outside the sandbox",
+                OPTION_DENY
+            ]
+        );
+        assert!(valid_approval_answer(
+            &review,
+            "Always allow gh outside the sandbox"
+        ));
+        // Not offered for this call, or not an answer a live front end may give.
+        assert!(!valid_approval_answer(
+            &review,
+            "Always allow curl outside the sandbox"
+        ));
+        assert!(!valid_approval_answer(
+            &review,
+            "Allow this exact command for the rest of the take"
+        ));
     }
 
     #[test]
