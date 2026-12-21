@@ -58,6 +58,13 @@ a booth, it also names `--booth off`, which runs commands with your ordinary per
 runs outside the sandbox unless you choose that. Set `booth.mode` to `off` in your own settings
 file to make that choice for every run.
 
+## A command needs the network. Do I have to turn the sandbox off?
+
+No. The agent can ask to run that one command outside the sandbox, and you answer in the chat:
+**Allow once**, **Always allow `gh` outside the sandbox** (kept for the project), or **Deny**.
+Everything else keeps running inside it. In the app, **Full Access** is the level with no
+sandbox and no questions at all. See [leaving the sandbox](SAFETY.md#leaving-the-sandbox).
+
 ## Does it run tests automatically?
 
 For the local swarm, add `--swarm-check "YOUR_TEST_COMMAND"` when you want a check. It runs in a

@@ -42,6 +42,11 @@ node --test crates/recode-server/tests/labs.test.cjs
 node --test crates/recode-server/tests/preview-origin.test.cjs
 node --test crates/recode-server/tests/toolbox-review.test.cjs
 node --test crates/recode-server/tests/bots-no-project.test.cjs
+node --test crates/recode-server/tests/agent-ready.test.cjs
+node --test crates/recode-server/tests/bots-cloud.test.cjs
+node --test crates/recode-server/tests/change-review.test.cjs
+node --test crates/recode-server/tests/cloud-onboard.test.cjs
+node --test crates/recode-server/tests/mobile-ui.test.cjs
 node --test tests/install.test.cjs
 node --test tests/version.test.cjs
 node --test tests/macos-signing.test.cjs

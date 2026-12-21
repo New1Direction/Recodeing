@@ -113,7 +113,10 @@ the code `booth_unavailable`. When the booth is on only by default, the message 
 nothing ran outside the sandbox and that `--booth off` (or `booth.mode` set to `off` in your
 settings file) runs commands without it, and a run on a machine that cannot confine commands
 says so at the start. `--booth off` runs commands with your ordinary permissions. `--booth auto`
-reports when it falls back to an unconfined command. The booth restricts writes and network, not
+reports when it falls back to an unconfined command. With a booth on, the agent can ask to run
+one command outside it (`outside_sandbox: true` on `execute_command`); you are asked first in
+every mode, and "always allow" answers are kept per project in `outside-sandbox.json` in your
+data folder ([leaving the sandbox](SAFETY.md#leaving-the-sandbox)). The booth restricts writes and network, not
 reads; the project and the temporary folders remain writable (`TMPDIR`, plus the per-user temp
 folder on macOS, or `/tmp` and `/dev/shm` on Linux). When a confined command's output shows a
 refused write ("Operation not permitted", "Permission denied" or "Read-only file system"), its

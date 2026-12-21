@@ -139,7 +139,11 @@ impl Agent {
         if approvals.is_some() && cancel.is_some_and(CancellationToken::is_cancelled) {
             answer = Answer::Unavailable;
         }
-        self.gate.resolve(&ticket, &answer).decision
+        let resolution = self.gate.resolve(&ticket, &answer);
+        if let Some(program) = &resolution.remembered_outside_sandbox {
+            self.outside_sandbox.remember(&self.root, program);
+        }
+        resolution.decision
     }
 
     pub(crate) async fn call_tool(

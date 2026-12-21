@@ -221,3 +221,39 @@ test("an edit shows unchanged lines as context, not as removed and added", () =>
   assert.ok(shown.includes(" def f():"));
   assert.ok(shown.includes("+    check()"));
 });
+
+test("a permission request may offer once and no, and one lasting answer about the sandbox", () => {
+  assert.deepEqual(review.permissionAnswers(["Allow once", "Deny"]), { always: null, program: null });
+  assert.deepEqual(
+    review.permissionAnswers(["Allow once", "Always allow gh outside the sandbox", "Deny"]),
+    { always: "Always allow gh outside the sandbox", program: "gh" },
+  );
+  assert.equal(
+    review.permissionAnswers(["Allow once", "Always allow cargo-nextest outside the sandbox", "Deny"]).program,
+    "cargo-nextest",
+  );
+});
+
+test("any other set of permission answers is refused", () => {
+  for (const options of [
+    null,
+    [],
+    ["Allow once"],
+    ["Deny", "Allow once"],
+    ["Allow once", "Allow write_file for the rest of the take", "Deny"],
+    ["Allow once", "Always allow gh pr outside the sandbox", "Deny"],
+    ["Allow once", "Always allow ../gh outside the sandbox", "Deny"],
+    ["Allow once", "Always allow <b>gh</b> outside the sandbox", "Deny"],
+    ["Allow once", "Always allow gh outside the sandbox", "Always allow npm outside the sandbox", "Deny"],
+    ["Allow once", 7, "Deny"],
+  ]) {
+    assert.equal(review.permissionAnswers(options), null, JSON.stringify(options));
+  }
+});
+
+test("the dashboard checks a permission request's answers with the same rule", () => {
+  const dashboard = require("node:fs").readFileSync(require("node:path").join(__dirname, "../ui/dashboard.js"), "utf8");
+  assert.match(dashboard, /RecodeChangeReview\?\.permissionAnswers\?\.\(q\.options\)/);
+  // Without the helper the page still accepts the plain pair, and nothing else.
+  assert.match(dashboard, /\?\? \(q\.options\.length === 2 && q\.options\[0\] === "Allow once" && q\.options\[1\] === "Deny"\)/);
+});

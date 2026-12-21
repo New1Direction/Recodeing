@@ -9,7 +9,14 @@
 //!   still asked about when the command guard, the workspace guard or a rule has a specific
 //!   concern.
 //!
-//! Limits: approvals live in memory only and are gone when the take ends. "The same command"
+//! - **Run this exact command outside the sandbox for the rest of the take.** Kept apart from
+//!   the first list: a command allowed inside the sandbox is asked about again outside it.
+//! - **Always allow this program outside the sandbox.** Later commands of that program are not
+//!   asked about for leaving the sandbox; see [`crate::outside_sandbox`] for what that covers.
+//!
+//! Limits: approvals live in memory only and are gone when the take ends; the caller may save
+//! the programs allowed outside the sandbox and put them back with
+//! [`Approvals::allow_outside_sandbox_program`]. "The same command"
 //! means the same text: an extra space is a different command. Approvals never weaken the
 //! floor: a guarded file or a catastrophic command is blocked before approvals are looked at.
 //!
@@ -38,6 +45,8 @@ struct State {
     tools: BTreeSet<String>,
     once_commands: BTreeMap<CommandKey, u32>,
     once_tools: BTreeMap<String, u32>,
+    outside_commands: BTreeSet<CommandKey>,
+    outside_programs: BTreeSet<String>,
 }
 
 /// The approvals remembered for one take. Clones share the same list.
@@ -132,6 +141,30 @@ impl Approvals {
         self.lock().commands.iter().cloned().collect()
     }
 
+    /// Remember that this exact command may run outside the sandbox without asking.
+    pub fn allow_outside_sandbox_command(&self, key: CommandKey) {
+        self.lock().outside_commands.insert(key);
+    }
+
+    /// Whether this exact command was approved to run outside the sandbox.
+    pub fn has_outside_sandbox_command(&self, key: &CommandKey) -> bool {
+        self.lock().outside_commands.contains(key)
+    }
+
+    /// Remember that commands of this program may run outside the sandbox without asking. A
+    /// name that says nothing about what will run (a shell, an interpreter, a wrapper) is not
+    /// kept: see [`crate::outside_sandbox::may_always_leave`].
+    pub fn allow_outside_sandbox_program(&self, program: &str) {
+        if crate::outside_sandbox::may_always_leave(program) {
+            self.lock().outside_programs.insert(program.to_string());
+        }
+    }
+
+    /// The programs approved to run outside the sandbox, sorted.
+    pub fn outside_sandbox_programs(&self) -> Vec<String> {
+        self.lock().outside_programs.iter().cloned().collect()
+    }
+
     /// Forget everything.
     pub fn clear(&self) {
         let mut state = self.lock();
@@ -139,6 +172,8 @@ impl Approvals {
         state.tools.clear();
         state.once_commands.clear();
         state.once_tools.clear();
+        state.outside_commands.clear();
+        state.outside_programs.clear();
     }
 }
 

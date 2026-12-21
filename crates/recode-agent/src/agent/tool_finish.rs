@@ -70,6 +70,9 @@ impl Agent {
             duration_ms,
         });
         on_update(Update::ToolResult(&output));
+        if let Some(notice) = self.outside_sandbox.take_notice() {
+            on_update(Update::Notice(&notice));
+        }
         if call.name == "ask_choice"
             && output.data.get("answer_required").and_then(Value::as_bool) == Some(true)
         {
@@ -172,7 +175,12 @@ impl Agent {
                 )));
             }
         };
-        let facts = prepared.facts();
+        let mut facts = prepared.facts();
+        // Asking to leave the sandbox means something only where a sandbox confines the command.
+        facts.outside_sandbox &= matches!(
+            self.execution.booth,
+            recode_tools::Booth::Auto | recode_tools::Booth::Required
+        );
         // A tool can report several paths rather than a single `input.path`. Apply the same
         // swarm restrictions to every prepared read and write before the tool can run.
         if !matches!(self.profile, AgentProfile::Normal)
@@ -266,6 +274,9 @@ impl Agent {
                 if let Some(cancel) = cancel {
                     options.cancel = Some(cancel.clone());
                 }
+                // The gate allowed a call that asked to leave the sandbox: the person said yes
+                // to this call, or had already allowed its programs.
+                options.outside_sandbox_approved = facts.outside_sandbox;
                 // Only tools that may spawn a sandboxed command need credential-store deny lists.
                 let needs_command_unreadable = match call.name.as_str() {
                     "execute_command" | "write_file" => true,

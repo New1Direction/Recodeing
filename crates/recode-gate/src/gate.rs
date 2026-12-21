@@ -46,9 +46,11 @@ use crate::command::{
 use crate::error::{BlockCode, GateError};
 use crate::guarded::{GuardDirs, GuardedSet};
 use crate::hooks::{HookEvent, HookOutcome, HookRun, HookSet};
+use crate::outside_sandbox::{self, Leaving, option_allow_outside_sandbox};
 use crate::paths::{
     NormalPath, default_case_insensitive, is_within, normalize, probe_case_insensitive,
 };
+use crate::question::{QuestionParts, build_question, clip, list, one_line};
 use crate::record::{GateRecord, RecordOutcome};
 use crate::rules::{Caller, RuleMatch, RuleSet};
 use crate::runner::{Invocation, ProgramRunner, RunRequest, TokioRunner};
@@ -266,6 +268,8 @@ pub enum AskKind {
     Rule,
     /// Stage 5: a delegate program says ask.
     Delegate,
+    /// After the stages: the command asks to run outside the sandbox. No mode or rule waives it.
+    OutsideSandbox,
 }
 
 /// One reason the person is being asked.
@@ -299,6 +303,18 @@ pub struct AskTicket {
     pub command: Option<CommandKey>,
     /// Whether "allow this tool for the rest of the take" is among the options.
     pub offers_tool: bool,
+    /// The program "always allow outside the sandbox" is offered for, when it is offered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outside_sandbox_program: Option<String>,
+}
+
+impl AskTicket {
+    /// Whether the call asks to run outside the sandbox.
+    pub fn leaves_sandbox(&self) -> bool {
+        self.reasons
+            .iter()
+            .any(|reason| reason.kind == AskKind::OutsideSandbox)
+    }
 }
 
 /// The gate's ruling on one call.
@@ -379,6 +395,10 @@ pub struct Resolution {
     pub decision: Decision,
     /// For the tape.
     pub record: GateRecord,
+    /// The program the person just allowed outside the sandbox for good. The gate remembers it
+    /// in its approvals; saving it for later sessions is the caller's job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remembered_outside_sandbox: Option<String>,
 }
 
 /// What the rules alone say about a call. See [`Gate::test_rules`].
@@ -741,6 +761,7 @@ impl Gate {
                     format!("the person allowed `{}` ({choice})", ticket.tool),
                     json!({"choice": choice}),
                 ),
+                remembered_outside_sandbox: None,
             }
         };
         let deny = |code: BlockCode, event: &str, message: String, note: &str| -> Resolution {
@@ -751,6 +772,7 @@ impl Gate {
                     by: event.to_string(),
                 },
                 record: GateRecord::block(event, code, note, Value::Null),
+                remembered_outside_sandbox: None,
             }
         };
 
@@ -771,10 +793,25 @@ impl Gate {
                 if value == OPTION_ALLOW_ONCE || plain_yes {
                     allow("once")
                 } else if value == OPTION_ALLOW_COMMAND && ticket.command.is_some() {
-                    if let Some(key) = &ticket.command {
-                        self.inner.approvals.allow_command(key.clone());
+                    match &ticket.command {
+                        Some(key) if ticket.leaves_sandbox() => {
+                            let approvals = &self.inner.approvals;
+                            approvals.allow_outside_sandbox_command(key.clone());
+                        }
+                        Some(key) => self.inner.approvals.allow_command(key.clone()),
+                        None => {}
                     }
                     allow("this exact command for the rest of the take")
+                } else if let Some(program) = ticket
+                    .outside_sandbox_program
+                    .as_deref()
+                    .filter(|program| value == option_allow_outside_sandbox(program))
+                {
+                    self.inner.approvals.allow_outside_sandbox_program(program);
+                    Resolution {
+                        remembered_outside_sandbox: Some(program.to_string()),
+                        ..allow("this program outside the sandbox from now on")
+                    }
                 } else if ticket.offers_tool && value == option_allow_tool(&ticket.tool) {
                     self.inner.approvals.allow_tool(&ticket.tool);
                     allow("this tool for the rest of the take")
@@ -1014,6 +1051,13 @@ impl Gate {
             }
         }
 
+        let outside = inner.approvals.outside_sandbox_programs();
+        if !outside.is_empty() {
+            lines.push(format!(
+                "Programs allowed to run outside the sandbox without asking: {}.",
+                outside.join(", ")
+            ));
+        }
         let tools = inner.approvals.tools();
         let commands = inner.approvals.commands();
         if tools.is_empty() && commands.is_empty() {
@@ -1385,6 +1429,32 @@ impl Gate {
             Some((input, by)) => Decision::AllowModified { input, by },
             None => Decision::Allow,
         };
+        let approvals = &self.inner.approvals;
+        // Leaving the sandbox is asked about here, after every stage, so that no mode and no
+        // rule can answer it. Only the person's own "always allow this program" does.
+        let mut outside_sandbox_program = None;
+        if facts.outside_sandbox {
+            let allowed = approvals.outside_sandbox_programs();
+            match outside_sandbox::judge(facts.command.as_deref(), &allowed) {
+                Leaving::Covered => {
+                    outcome.records.push(GateRecord::new(
+                        outside_sandbox::APPROVAL_EVENT,
+                        RecordOutcome::Allow,
+                        "the person already allowed these programs to run outside the sandbox",
+                        json!({"allowed": allowed}),
+                    ));
+                    verdict.allowed_by = Some(outside_sandbox::APPROVAL_EVENT.to_string());
+                }
+                Leaving::Ask { program } => {
+                    outside_sandbox_program = program;
+                    verdict.asks.push(AskReason {
+                        kind: AskKind::OutsideSandbox,
+                        event: outside_sandbox::ASK_EVENT.to_string(),
+                        text: outside_sandbox::ASK_TEXT.to_string(),
+                    });
+                }
+            }
+        }
 
         if verdict.asks.is_empty() {
             outcome.decided_by = match (&changed_input, verdict.allowed_by) {
@@ -1406,8 +1476,12 @@ impl Gate {
                 .clone()
                 .or_else(|| request.cwd.map(Path::to_path_buf)),
         });
-        let approvals = &self.inner.approvals;
-        if key.as_ref().is_some_and(|key| approvals.has_command(key)) {
+        // A command allowed inside the sandbox is not thereby allowed outside it.
+        let remembered = |key: &CommandKey| match facts.outside_sandbox {
+            true => approvals.has_outside_sandbox_command(key),
+            false => approvals.has_command(key),
+        };
+        if key.as_ref().is_some_and(remembered) {
             outcome.records.push(GateRecord::new(
                 "approval.command",
                 RecordOutcome::Allow,
@@ -1446,10 +1520,15 @@ impl Gate {
                     "Do not retry it. Carry on without it, or stop and say that this step needs approval: the person can run interactively, add a gate rule that allows it, or change `gate.mode`.",
                 ),
             };
-            let message = format!(
-                "`{tool}` did not run. It needs the person's approval because {}. {who} {next}",
-                why.join("; and because ")
-            );
+            let message = match verdict.asks.as_slice() {
+                [only] if only.kind == AskKind::OutsideSandbox => {
+                    outside_sandbox::nobody_to_ask(tool)
+                }
+                _ => format!(
+                    "`{tool}` did not run. It needs the person's approval because {}. {who} {next}",
+                    why.join("; and because ")
+                ),
+            };
             outcome.records.push(GateRecord::block(
                 "ask.unavailable",
                 BlockCode::ApprovalUnavailable,
@@ -1475,15 +1554,16 @@ impl Gate {
             None => (None, None),
         };
         let shown_input = input.as_ref().unwrap_or(&request.call.input);
-        let question = build_question(
+        let question = build_question(&QuestionParts {
             tool,
-            shown_input,
-            &facts,
-            key.as_ref(),
-            &verdict.asks,
-            only_mode,
-            modified_by.as_deref(),
-        );
+            input: shown_input,
+            facts: &facts,
+            key: key.as_ref(),
+            reasons: &verdict.asks,
+            offers_tool: only_mode,
+            outside_sandbox_program: outside_sandbox_program.as_deref(),
+            modified_by: modified_by.as_deref(),
+        });
         outcome.decision = Decision::Ask {
             ticket: Box::new(AskTicket {
                 question,
@@ -1494,6 +1574,7 @@ impl Gate {
                 modified_by,
                 command: key,
                 offers_tool: only_mode,
+                outside_sandbox_program,
             }),
         };
         outcome
@@ -1867,164 +1948,9 @@ fn refused(mut outcome: GateOutcome, refusal: Refusal) -> GateOutcome {
     outcome
 }
 
-fn build_question(
-    tool: &str,
-    input: &Value,
-    facts: &CallFacts,
-    key: Option<&CommandKey>,
-    reasons: &[AskReason],
-    offers_tool: bool,
-    modified_by: Option<&str>,
-) -> Question {
-    let mut detail = String::new();
-    let title = match key {
-        Some(key) => {
-            let shown = clip(&key.command, 4000);
-            let fence = fence_for(&shown);
-            detail.push_str(&format!("{fence}sh\n{shown}\n{fence}\n"));
-            if let Some(cwd) = &key.cwd {
-                detail.push_str(&format!("in {}\n", code_span(&cwd.display().to_string())));
-            }
-            "Run this command?".to_string()
-        }
-        None => {
-            if facts.writes.is_empty() {
-                let shown =
-                    serde_json::to_string_pretty(input).unwrap_or_else(|_| input.to_string());
-                let shown = clip(&shown, 1200);
-                let fence = fence_for(&shown);
-                detail.push_str(&format!("{fence}json\n{shown}\n{fence}\n"));
-            } else {
-                detail.push_str("It would write:\n");
-                for path in facts.writes.iter().take(8) {
-                    detail.push_str(&format!("- {}\n", code_span(&path.display().to_string())));
-                }
-                if facts.writes.len() > 8 {
-                    detail.push_str(&format!("- and {} more\n", facts.writes.len() - 8));
-                }
-            }
-            format!("Allow {}?", one_line(tool))
-        }
-    };
-    detail.push_str("\nWhy you are being asked:\n");
-    for reason in reasons {
-        detail.push_str(&format!("- {}\n", one_line(&reason.text)));
-    }
-    if let Some(by) = modified_by {
-        detail.push_str(&format!(
-            "\nYour hook {} changed the input. What is shown here is what will run.\n",
-            code_span(by)
-        ));
-    }
-
-    let mut options = vec![OPTION_ALLOW_ONCE.to_string()];
-    if key.is_some() {
-        options.push(OPTION_ALLOW_COMMAND.to_string());
-    }
-    if offers_tool {
-        options.push(option_allow_tool(tool));
-    }
-    options.push(OPTION_DENY.to_string());
-    Question {
-        kind: recode_core::QuestionKind::Permission,
-        title,
-        detail: Some(detail),
-        options,
-        // Anything typed instead of an option is taken as a "no" and passed to the model, so the
-        // person can say what they want done differently.
-        allow_other: true,
-    }
-}
-
-/// `text` with every line break and other control character written out (`\n`, `\u{1b}`), so
-/// that it stays on one line wherever it is shown.
-fn one_line(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{85}') {
-            out.extend(c.escape_default());
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
-/// `text` as one Markdown code span: on one line, inside a run of backticks longer than any
-/// run in the text itself, so nothing in it can end the span early.
-fn code_span(text: &str) -> String {
-    let text = one_line(text);
-    let mut longest = 0usize;
-    let mut run = 0usize;
-    for c in text.chars() {
-        if c == '`' {
-            run += 1;
-            longest = longest.max(run);
-        } else {
-            run = 0;
-        }
-    }
-    let ticks = "`".repeat(longest + 1);
-    // A span that starts or ends with a backtick needs a space to keep the two runs apart.
-    let pad = if text.starts_with('`') || text.ends_with('`') {
-        " "
-    } else {
-        ""
-    };
-    format!("{ticks}{pad}{text}{pad}{ticks}")
-}
-
-/// A Markdown code fence longer than any run of backticks in `text`.
-fn fence_for(text: &str) -> String {
-    let mut longest = 0usize;
-    let mut run = 0usize;
-    for c in text.chars() {
-        if c == '`' {
-            run += 1;
-            longest = longest.max(run);
-        } else {
-            run = 0;
-        }
-    }
-    "`".repeat(longest.max(2) + 1)
-}
-
-fn list(items: &[String], max: usize) -> String {
-    let mut shown: Vec<String> = items.iter().take(max).map(|item| code_span(item)).collect();
-    if items.len() > max {
-        shown.push(format!("and {} more", items.len() - max));
-    }
-    shown.join(", ")
-}
-
-fn clip(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        text.to_string()
-    } else {
-        let mut out: String = text.chars().take(max_chars).collect();
-        out.push('…');
-        out
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn fences_outgrow_the_backticks_inside() {
-        assert_eq!(fence_for("ls"), "```");
-        assert_eq!(fence_for("echo `date`"), "```");
-        assert_eq!(fence_for("cat <<EOF\n```\nEOF"), "````");
-        assert_eq!(fence_for("````` five"), "``````");
-    }
-
-    #[test]
-    fn lists_are_capped() {
-        let items: Vec<String> = ["a", "b", "c"].iter().map(|s| s.to_string()).collect();
-        assert_eq!(list(&items, 5), "`a`, `b`, `c`");
-        assert_eq!(list(&items, 2), "`a`, `b`, and 1 more");
-    }
 
     #[test]
     fn option_text_is_stable() {

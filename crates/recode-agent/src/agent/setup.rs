@@ -38,6 +38,7 @@ impl Agent {
             overdubs_counted: None,
             cancelled_cleanly: false,
             execution: recode_tools::ExecutionOptions::default(),
+            outside_sandbox: crate::outside_sandbox::OutsideSandbox::default(),
             session: None,
             history_store: None,
             history_read_enabled: false,
@@ -215,6 +216,24 @@ impl Agent {
     /// Set the command confinement to use for this conversation.
     pub fn set_execution_options(&mut self, options: recode_tools::ExecutionOptions) {
         self.execution = options;
+    }
+
+    /// Save "always allow this program outside the sandbox" answers in `file`, per project, and
+    /// allow what is already saved there for this project. Without it such an answer lasts for
+    /// this conversation only.
+    pub fn set_outside_sandbox_file(&mut self, file: PathBuf) {
+        self.outside_sandbox.set_file(file);
+        self.allow_saved_outside_sandbox();
+    }
+
+    /// Tell the gate which programs the person already allowed outside the sandbox. A new gate
+    /// starts with none, so this follows every gate that is built.
+    fn allow_saved_outside_sandbox(&self) {
+        for program in self.outside_sandbox.allowed(&self.root) {
+            self.gate
+                .approvals()
+                .allow_outside_sandbox_program(&program);
+        }
     }
 
     /// Enable or disable requesting readable thinking/reasoning summaries from providers.
@@ -500,6 +519,7 @@ impl Agent {
     pub fn set_gate_settings(&mut self, settings: GateSettings) -> Result<(), AgentError> {
         self.gate = Gate::new(&settings, gate_env(&self.root, &self.home))?;
         self.guarded = self.gate.guarded();
+        self.allow_saved_outside_sandbox();
         Ok(())
     }
 

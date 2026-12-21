@@ -118,6 +118,7 @@ Run a shell command and return its output.
 | `command` | string, required | Passed to `bash -c` (or `sh -c` where there is no bash). |
 | `workdir` | string | Directory to run in. Default: the turn's working directory. Must exist. |
 | `timeout_ms` | integer | Stop the command after this long. Default: 120000; maximum 1800000. |
+| `outside_sandbox` | boolean | Ask to run this one command outside the booth, for a command that needs the network or a path outside the project. It is a request: the person is asked first, in every permission mode. Ignored when no booth is on. |
 
 - No terminal: stdin is `/dev/null`, no pager, no editor, no prompts.
 - The environment is built from an allowlist, never inherited whole: `PATH`, `HOME`, `USER`,
@@ -129,6 +130,11 @@ Run a shell command and return its output.
 - With a booth (`--booth auto` or `--booth required`), the command runs inside it. `required`
   refuses to run when the booth cannot be applied. `auto` runs unconfined in that case and the
   result says so in its first line.
+- A command sent with `outside_sandbox: true` runs outside the booth only after the person
+  approves that call. Its result then starts with a line saying so. Without an approval it does
+  not run at all; a later command that does not ask runs inside the booth again. When a confined
+  command's output shows a refused write or a failed network lookup, the result ends with a line
+  that names this input. See [leaving the sandbox](SAFETY.md#leaving-the-sandbox).
 - Commands run in the foreground. Background jobs are not supported.
 - If `timeout_ms` runs out while the command's output is waiting to be read, the runner reads it
   and waits up to 250 ms more, once, for the command to exit: on macOS a command on a terminal is

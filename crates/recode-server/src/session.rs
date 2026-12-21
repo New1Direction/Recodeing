@@ -7,10 +7,7 @@ use crate::{
 use axum::extract::ws::{Message, WebSocket};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
-use std::{
-    ffi::OsString,
-    sync::{Arc, atomic::Ordering},
-};
+use std::sync::{Arc, atomic::Ordering};
 use tokio::{
     io::AsyncWriteExt,
     process::{Child, ChildStdin, Command},
@@ -103,124 +100,11 @@ impl Drop for SessionEnded {
     }
 }
 
-/// `--max-requests` caps every model call the chat process makes, helpers included, for the
-/// life of the chat, not one turn. Helper modes need a shared cap; size it for a whole chat.
-const PLAN_CHAT_REQUEST_CAP: u32 = 60;
-const DEEP_CHAT_REQUEST_CAP: u32 = 120;
-
+#[path = "session_args.rs"]
+mod args;
 #[cfg(test)]
-pub(crate) fn build_live_args(
-    base_args: &[OsString],
-    provider: Option<&str>,
-    model: Option<&str>,
-    orchestrator: &str,
-    resume_take_id: Option<&str>,
-    gate_mode: Option<&str>,
-) -> Vec<OsString> {
-    build_live_args_with_flags(
-        base_args,
-        provider,
-        model,
-        orchestrator,
-        resume_take_id,
-        gate_mode,
-        false,
-        false,
-        false,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn build_live_args_with_flags(
-    base_args: &[OsString],
-    provider: Option<&str>,
-    model: Option<&str>,
-    orchestrator: &str,
-    resume_take_id: Option<&str>,
-    gate_mode: Option<&str>,
-    ultraspeed: bool,
-    no_push: bool,
-    unplugged: bool,
-) -> Vec<OsString> {
-    let is_full_auto = gate_mode == Some("full_auto");
-    let mut out = Vec::with_capacity(base_args.len() + 18);
-    let mut i = 0;
-    while i < base_args.len() {
-        let arg = &base_args[i];
-        if (arg == "--provider"
-            || arg == "--model"
-            || arg == "--resume"
-            || arg == "--max-requests"
-            || arg == "--gate"
-            || (is_full_auto && arg == "--booth"))
-            && i + 1 < base_args.len()
-        {
-            i += 2;
-            continue;
-        }
-        if arg == "--delegate-readonly"
-            || arg == "--delegate-edit"
-            || arg == "--delegate-edit-parallel"
-            || arg == "--local-workers"
-            || arg == "--full-auto"
-            || arg == "--ultraspeed"
-            || arg == "--no-push"
-            || arg == "--unplugged"
-        {
-            i += 1;
-            continue;
-        }
-        out.push(arg.clone());
-        i += 1;
-    }
-    if let Some(p) = provider {
-        out.push("--provider".into());
-        out.push(p.into());
-    }
-    if let Some(m) = model {
-        out.push("--model".into());
-        out.push(m.into());
-    }
-    if is_full_auto {
-        out.push("--full-auto".into());
-    } else if let Some(gate) = gate_mode {
-        out.push("--gate".into());
-        out.push(gate.into());
-    }
-    if ultraspeed {
-        out.push("--ultraspeed".into());
-    }
-    if unplugged {
-        out.push("--unplugged".into());
-    }
-    if no_push && !is_full_auto {
-        out.push("--no-push".into());
-    }
-    match orchestrator {
-        // Rush, like Smart, keeps the agent's per-turn limit and no whole-chat cap.
-        "rush" => {}
-        "plan" => {
-            out.push("--delegate-readonly".into());
-            out.push("--local-workers".into());
-            out.push("--max-requests".into());
-            out.push(PLAN_CHAT_REQUEST_CAP.to_string().into());
-        }
-        "deep" | "team" | "auto" => {
-            out.push("--delegate-readonly".into());
-            out.push("--delegate-edit".into());
-            out.push("--delegate-edit-parallel".into());
-            out.push("--local-workers".into());
-            out.push("--max-requests".into());
-            out.push(DEEP_CHAT_REQUEST_CAP.to_string().into());
-        }
-        _ => {}
-    }
-    if let Some(take_id) = resume_take_id {
-        out.push("--resume".into());
-        out.push(take_id.into());
-    }
-    out
-}
+pub(crate) use args::build_live_args;
+pub(crate) use args::build_live_args_with_flags;
 
 /// Sets `key` in the agent's environment, or removes it so the dashboard's own value is not passed.
 fn env_or_remove(cmd: &mut Command, key: &str, value: Option<&str>) {

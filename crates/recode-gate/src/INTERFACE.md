@@ -72,7 +72,16 @@ mid-take, build a new one with `.approvals(old.approvals().clone())`.
 `denied`, `approval_unavailable`, `gate_failed`.
 
 Stage order, first block wins: workspace guard, guarded files, command guard, mode, rules,
-hooks; then remembered approvals; then ask or (when `can_ask` is false) block.
+hooks; then a request to leave the sandbox; then remembered approvals; then ask or (when
+`can_ask` is false) block.
+
+`CallFacts::outside_sandbox` says the call asks to run outside the sandbox. The gate does not
+know whether a sandbox is on: the caller sets the fact only when the call would otherwise run
+confined. Such a call is put to the person in every mode, `free` and `bypass` included, and no
+rule waives it, unless every program on its command line is covered by an "always allow" answer
+(`Approvals::allow_outside_sandbox_program`). An `Allow` for such a call means it may run
+unconfined. When nobody can be asked the call is blocked (`approval_unavailable`) with a message
+that tells the model to send it again without the request.
 
 | Mode | Behavior |
 | --- | --- |
@@ -83,15 +92,17 @@ hooks; then remembered approvals; then ask or (when `can_ask` is false) block.
 
 Records (`GateRecord { event, outcome, code, message, data }`, serde): `workspace.guard`,
 `guardrail.block`, `command_guard.block|ask|flag`, `edit_policy`, `rule.allow|ask|reject`,
-`rule.delegate`, `hook.PreToolUse|PostToolUse|UserPromptSubmit|Stop`,
-`approval.command|tool`, `ask.allow|deny|unavailable`, `gate.error`.
+`rule.delegate`, `hook.PreToolUse|PostToolUse|UserPromptSubmit|Stop`, `sandbox.leave`,
+`approval.command|tool|outside_sandbox`, `ask.allow|deny|unavailable`, `gate.error`.
 
 ## Asking and remembering
 
-`AskTicket { question, reasons: Vec<AskReason>, tool, call_id, input, modified_by, command, offers_tool }`
+`AskTicket { question, reasons: Vec<AskReason>, tool, call_id, input, modified_by, command, offers_tool, outside_sandbox_program }`
 
 Options in the question, in order: `OPTION_ALLOW_ONCE`; `OPTION_ALLOW_COMMAND` (only when the
 call has a command); `option_allow_tool(tool)` (only when the mode is the sole reason);
+`option_allow_outside_sandbox(program)` (only for a call that asks to leave the sandbox and
+names one plain program; `outside_sandbox_option_program` reads the program back);
 `OPTION_DENY`. `allow_other` is true: typed text counts as "no" and is passed to the model.
 
 `question.detail` is Markdown. The command is shown whole inside a code fence. Everything else
@@ -100,14 +111,25 @@ line breaks and other control characters are written out as `\n`, `\u{1b}`, and 
 code spans that their own backticks cannot close. `AskReason.text` is one line too. A file name
 or an argument cannot add lines of its own to the question.
 
-`Gate::resolve(&AskTicket, &Answer) -> Resolution { decision, record }`. Sync. Accepts the
+`Gate::resolve(&AskTicket, &Answer) -> Resolution { decision, record, remembered_outside_sandbox }`.
+Sync. `remembered_outside_sandbox` names the program the person chose to always allow outside
+the sandbox, for the caller to save; the gate keeps it for its own lifetime only. Accepts the
 option text or `yes/y/ok/allow/approve`. `Dismissed` is `denied`; `Unavailable` is
 `approval_unavailable`.
 
 `Approvals` (clone = shared handle): `allow_command(CommandKey { tool, command, cwd })`,
 `allow_tool(&str)`, `has_command`, `has_tool`, `commands()`, `tools()`, `clear()`.
 An exact-command approval waives every ask for that command. A tool approval waives only the
-mode's ask. Neither touches a block.
+mode's ask. Neither touches a block. Approvals for a call that leaves the sandbox are kept
+apart (`allow_outside_sandbox_command`, `has_outside_sandbox_command`,
+`allow_outside_sandbox_program`, `outside_sandbox_programs`): a command allowed inside the
+sandbox is asked about again when it asks to leave, and a tool approval never covers leaving.
+A remembered program covers a command line only when every program on it is plainly named and
+is either remembered or harmless alongside (`cd`, `echo`, `pwd`, `true`, and after a pipe a few
+filters with count or letter arguments only), and the shell opens no file for the line; see
+`outside_sandbox.rs`. "Always" is offered for the first program on the line that is not allowed
+yet. Shells, interpreters, wrappers, launchers and shell builtins are never offered and never
+count as allowed (`outside_sandbox::may_always_leave`).
 
 ## Rules
 

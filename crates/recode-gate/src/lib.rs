@@ -24,6 +24,7 @@
 //! | [`hooks`] | The hook protocol |
 //! | [`runner`] | How hooks and delegates are started, behind a trait |
 //! | [`approvals`] | Approvals remembered for the rest of a take |
+//! | [`outside_sandbox`] | Commands that ask to leave the sandbox, and what "always" covers |
 //! | [`record`] | Records for the tape |
 //! | [`error`] | Library errors and block codes |
 //!
@@ -55,7 +56,9 @@ pub mod error;
 pub mod gate;
 pub mod guarded;
 pub mod hooks;
+pub mod outside_sandbox;
 pub mod paths;
+mod question;
 pub mod record;
 pub mod rules;
 pub mod runner;
@@ -74,6 +77,7 @@ pub use gate::{
 };
 pub use guarded::{GuardDirs, GuardHit, GuardedSet};
 pub use hooks::{HookBlock, HookEvent, HookOutcome, HookReply, HookRun, HookSet};
+pub use outside_sandbox::{option_allow_outside_sandbox, outside_sandbox_option_program};
 pub use paths::NormalPath;
 pub use record::{GateRecord, RecordOutcome};
 pub use rules::{Caller, RuleMatch, RuleSet};

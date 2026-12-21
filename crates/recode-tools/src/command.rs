@@ -1,4 +1,7 @@
+mod booth_hint;
+
 use crate::live_stream::run_with_live_stream;
+use booth_hint::{Refused, booth_hint};
 use recode_core::config::BoothNetwork;
 use recode_core::{Display, ToolOutput};
 use recode_ffi::{NativeError, ProcessOptions};
@@ -58,6 +61,9 @@ pub struct ExecutionOptions {
     pub output_tail_bytes: Option<usize>,
     /// Directory for storing and auto-pruning redacted full overflow command logs.
     pub overflow_log_dir: Option<PathBuf>,
+    /// The person approved this one command to run outside the booth. Set for a single call,
+    /// after the gate allowed it; it has no effect on a command that did not ask.
+    pub outside_sandbox_approved: bool,
 }
 
 /// The code a refused command carries in its `data` when the booth could not confine it.
@@ -204,6 +210,9 @@ pub(crate) fn run_command(
         "exit status unknown".into()
     };
     let notice = match confinement {
+        "off" if options.outside_sandbox_approved => {
+            "unconfined (the person approved this command to run outside the sandbox)\n"
+        }
         "off" => "unconfined (booth is off)\n",
         "unavailable" => "unconfined (sandbox unavailable; auto mode)\n",
         _ => "sandbox requested (command runs only if setup succeeds)\n",
@@ -252,14 +261,15 @@ pub(crate) fn run_command(
     let mut text =
         format!("{notice}{status}\n--- stdout ---\n{stdout_text}\n--- stderr ---\n{stderr_text}");
     if confinement == "requested"
-        && let Some(hint) = booth_hint(
+        && let Some(hint) = booth_hint(&Refused {
             root,
-            &options.writable_roots,
-            &options.protected_paths,
-            unreadable_requested(&options.unreadable_paths),
-            &result.stdout,
-            &result.stderr,
-        )
+            writable: &options.writable_roots,
+            protected: &options.protected_paths,
+            unreadable: unreadable_requested(&options.unreadable_paths),
+            network_off: options.network != BoothNetwork::Allow,
+            stdout: &result.stdout,
+            stderr: &result.stderr,
+        })
     {
         text.push_str(&hint);
     }
@@ -298,20 +308,13 @@ pub(crate) fn run_command(
         ToolOutput::ok(text)
     };
     output.with_display(Display::Command { command: command.into(), exit_code: result.exit_code, background_pid: None, timed_out: result.timed_out })
-        .with_data(json!({"booth":confinement,"exit_code":result.exit_code,"timed_out":result.timed_out,
+        .with_data(json!({"booth":confinement,"outside_sandbox":options.outside_sandbox_approved,"exit_code":result.exit_code,"timed_out":result.timed_out,
             "cancelled":result.cancelled,
             "outcome_unknown":result.cancelled || (result.exit_code.is_none() && result.signal.is_none()),
             "stdout_dropped":result.stdout_dropped,"stderr_dropped":result.stderr_dropped,"output_omitted":incomplete,
             "output_trimmed_bytes":trimmed_bytes,"overflow_log":overflow_log.map(|p| p.display().to_string()),
             "shell_writes_detected":shell_writes_detected,"changed_files":changed_files_json}))
 }
-
-/// What a write the booth refused prints: Seatbelt on macOS; Landlock or a read-only mount on Linux.
-const REFUSED_WRITE: [&str; 3] = [
-    "Operation not permitted",
-    "Permission denied",
-    "Read-only file system",
-];
 
 /// The unreadable paths the booth was asked to hide for a command: all of them where it can,
 /// none elsewhere.
@@ -321,92 +324,6 @@ fn unreadable_requested(paths: &[PathBuf]) -> &[PathBuf] {
     } else {
         &[]
     }
-}
-
-/// Whether `line` names `store` or something inside it. The output may reach the store through
-/// a symlink (`/var` is `/private/var` on macOS), so the store's last two components are matched,
-/// and only as whole components.
-fn names_store(line: &str, store: &Path) -> bool {
-    let parts: Vec<_> = store.components().rev().take(2).collect();
-    let tail: PathBuf = parts.into_iter().rev().collect();
-    let needle = format!("/{}", tail.display());
-    line.match_indices(&needle).any(|(at, _)| {
-        line[at + needle.len()..]
-            .chars()
-            .next()
-            .is_none_or(|next| !(next.is_alphanumeric() || "._-".contains(next)))
-    })
-}
-
-/// For a confined command whose output shows a refusal: which credential stores it may not read,
-/// so it does not look for another way in, and the folders it may write, so the next attempt puts
-/// build output and scratch files there instead of guessing.
-fn booth_hint(
-    root: &Path,
-    writable: &[PathBuf],
-    protected: &[PathBuf],
-    unreadable: &[PathBuf],
-    stdout: &str,
-    stderr: &str,
-) -> Option<String> {
-    let refused: Vec<&str> = stdout
-        .lines()
-        .chain(stderr.lines())
-        .filter(|line| REFUSED_WRITE.iter().any(|message| line.contains(message)))
-        .collect();
-    let mut hidden: Vec<&Path> = Vec::new();
-    let mut writes_refused = false;
-    for line in &refused {
-        let named: Vec<&Path> = unreadable
-            .iter()
-            .map(PathBuf::as_path)
-            .filter(|store| names_store(line, store))
-            .collect();
-        writes_refused |= named.is_empty();
-        for store in named {
-            if !hidden.contains(&store) {
-                hidden.push(store);
-            }
-        }
-    }
-    let mut hint = String::new();
-    if !hidden.is_empty() {
-        let list: Vec<String> = hidden
-            .iter()
-            .map(|store| store.display().to_string())
-            .collect();
-        hint.push_str(&format!(
-            "Commands in this run may not read {}: they hold credentials \
-             (`gate.deny_secret_reads`).\n",
-            list.join(", ")
-        ));
-    }
-    if writes_refused {
-        hint.push_str(&booth_write_note(root, writable, protected));
-    }
-    (!hint.is_empty()).then(|| format!("\n--- booth ---\n{hint}"))
-}
-
-/// The folders the booth lets a command write.
-fn booth_write_note(root: &Path, writable: &[PathBuf], protected: &[PathBuf]) -> String {
-    // The booth allows the temp folder this names: TMPDIR, else the system's per-user one.
-    let temp: PathBuf = std::env::temp_dir().components().collect();
-    let except = if protected.is_empty() {
-        ""
-    } else {
-        " (except its protected paths)"
-    };
-    let more: String = writable
-        .iter()
-        .map(|folder| format!(", {}", folder.display()))
-        .collect();
-    format!(
-        "The booth lets this command write only under {}{except}{more} and the temp folder {}. \
-         Put build output and scratch files there, such as CARGO_TARGET_DIR={}.\n",
-        root.display(),
-        temp.display(),
-        temp.join("cargo-target").display()
-    )
 }
 
 pub(crate) fn safe_captured_output(output: &str, incomplete: bool) -> &str {
@@ -848,47 +765,6 @@ fn format_change_report(report: &ShellChangeReport) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_refused_read_of_a_credential_store_is_explained_as_such_and_not_as_a_write() {
-        let root = Path::new("/w/app");
-        let hidden = [
-            PathBuf::from("/Users/a/.ssh"),
-            PathBuf::from("/private/var/h/.aws"),
-        ];
-        let hint = |stdout: &str, stderr: &str| booth_hint(root, &[], &[], &hidden, stdout, stderr);
-
-        let read = hint("", "ls: /Users/a/.ssh: Operation not permitted\n").unwrap();
-        assert!(read.contains("may not read /Users/a/.ssh"), "{read}");
-        assert!(!read.contains("write only under"), "{read}");
-        // Reached through /var, which is /private/var.
-        let via = hint(
-            "",
-            "cat: /var/h/.aws/credentials: Operation not permitted\n",
-        )
-        .unwrap();
-        assert!(via.contains("may not read /private/var/h/.aws"), "{via}");
-        assert!(
-            !via.contains("/Users/a/.ssh"),
-            "only what was refused: {via}"
-        );
-        // A name that only begins like a store is not that store.
-        let other = hint("", "ls: /Users/a/.sshd: Operation not permitted\n").unwrap();
-        assert!(!other.contains("may not read"), "{other}");
-
-        let both = hint(
-            "touch: /etc/x: Operation not permitted\n",
-            "ls: /Users/a/.ssh: Operation not permitted\n",
-        )
-        .unwrap();
-        assert!(
-            both.contains("may not read") && both.contains("write only under"),
-            "{both}"
-        );
-        let write = hint("", "touch: /etc/x: Operation not permitted\n").unwrap();
-        assert!(!write.contains("may not read") && write.contains("write only under"));
-        assert!(hint("fine\n", "").is_none());
-    }
 
     #[test]
     fn command_environment_passes_only_allowed_nonsecret_values() {

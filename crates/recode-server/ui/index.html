@@ -4025,7 +4025,7 @@
             <strong>Workspace Auto</strong>
             <span class="perm-tier-tag">Project</span>
           </div>
-          <span>Auto-approve edits inside the active workspace.</span>
+          <span>Auto-approve edits inside the project. Commands stay in the sandbox and ask before leaving it.</span>
         </button>
 
         <button
@@ -4051,7 +4051,7 @@
             <strong>Full Access</strong>
             <span class="perm-tier-tag warn">Unrestricted</span>
           </div>
-          <span>Run tools and commands without confirmation prompts.</span>
+          <span>Run tools and commands without confirmation prompts and without the sandbox.</span>
         </button>
       </div>
 
@@ -4081,7 +4081,7 @@
 
       <div class="perm-confirm-bar" id="perm-full-confirm" hidden>
         <p>
-          <strong>Confirm Full Access?</strong> Agents and CLI workers can edit files and run commands without prompts.
+          <strong>Confirm Full Access?</strong> Agents and CLI workers can edit files and run commands without prompts, and commands run outside the sandbox, with the network on.
         </p>
         <div class="secondary-actions">
           <button type="button" class="button secondary btn-xs" id="perm-full-confirm-btn">

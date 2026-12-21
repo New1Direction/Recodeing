@@ -2382,15 +2382,14 @@ async fn run_cli() -> Result<()> {
                         writable_roots: writable_clone,
                         // The agent sets these for each command from the gate (`deny_secret_reads`).
                         unreadable_paths: Vec::new(),
-                        read_allowed: None,
-                        vm: None,
-                        cancel: None,
                         fast_build_tools: wt_ultraspeed,
                         skip_shell_change_report: !settings_clone.booth.report_shell_changes,
                         booth_unavailable_hint: booth_hint_clone,
                         output_head_bytes: wt_out_head,
                         output_tail_bytes: wt_out_tail,
                         overflow_log_dir: log_dir_clone,
+                        // Everything else keeps its default; the agent sets what one call needs.
+                        ..ExecutionOptions::default()
                     });
                     if wt_ultraspeed {
                         agent.set_ultraspeed(true);
@@ -2887,7 +2886,7 @@ async fn run_cli() -> Result<()> {
         args.no_push,
         args.block_giant_dumps,
     );
-    agent.set_gate_settings(gate_settings)?;
+    permissions::apply_gate(&mut agent, gate_settings, !args.no_save)?;
     let (output_head_bytes, output_tail_bytes, overflow_log_dir) =
         resolve_output_options(&settings.tools, args.max_output_bytes);
     let booth = match effective_booth {
@@ -2905,15 +2904,14 @@ async fn run_cli() -> Result<()> {
         writable_roots: booth_writable,
         // The agent sets these for each command from the gate (`deny_secret_reads`).
         unreadable_paths: Vec::new(),
-        read_allowed: None,
-        vm: None,
-        cancel: None,
         fast_build_tools: args.ultraspeed,
         skip_shell_change_report: !settings.booth.report_shell_changes,
         booth_unavailable_hint: perms.booth_unavailable_hint(),
         output_head_bytes,
         output_tail_bytes,
         overflow_log_dir,
+        // Everything else keeps its default; the agent sets what one call needs.
+        ..ExecutionOptions::default()
     });
     let effective_checklist = args
         .checklist

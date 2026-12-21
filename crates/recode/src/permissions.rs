@@ -23,8 +23,10 @@
 
 use crate::{BoothArg, BoothNetworkArg, GateArg};
 use anyhow::{Result, bail};
+use recode_agent::{Agent, AgentError};
 use recode_core::ToolOutput;
-use recode_core::config::{BoothMode, BoothNetwork, GateMode, Settings};
+use recode_core::config::{BoothMode, BoothNetwork, GateMode, GateSettings, Settings};
+use recode_core::paths::Dirs;
 use recode_ext::settings::LoadedSettings;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -141,6 +143,22 @@ pub(crate) fn resolve(
         network,
         network_from,
     })
+}
+
+/// Give the agent its gate, and with it the programs the person already allowed to run outside
+/// the sandbox in this project (`outside-sandbox.json` in their data folder). A run that saves
+/// nothing (`--no-save`), or one whose data folder cannot be found, reads and writes no such
+/// list: an "always allow" answer then lasts for the conversation.
+pub(crate) fn apply_gate(
+    agent: &mut Agent,
+    settings: GateSettings,
+    saved: bool,
+) -> Result<(), AgentError> {
+    agent.set_gate_settings(settings)?;
+    if saved && let Ok(dirs) = Dirs::from_env() {
+        agent.set_outside_sandbox_file(dirs.outside_sandbox_file());
+    }
+    Ok(())
 }
 
 /// One `booth.writable` entry as an absolute folder that exists.

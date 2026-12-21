@@ -1563,8 +1563,8 @@ fn write_file_runs_auto_verify_on_broken_python_and_valid_python() {
     let good_res = recode_tools::prepare(&good, &root).unwrap().run(&root);
     assert!(!good_res.is_error, "{}", good_res.text());
     assert!(
-        good_res.text().contains("Auto-verify: ok (python)"),
-        "{}",
+        good_res.text().contains("Auto-verify: ok (python"),
+        "with ruff installed the label also names python-ruff: {}",
         good_res.text()
     );
 }
