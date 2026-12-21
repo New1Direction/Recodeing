@@ -1,6 +1,6 @@
 [package]
 name = "recode-wasm"
-description = "WebAssembly core coding harness, Protein Pareto optimizer, and PufferRL CPU engine for in-browser execution."
+description = "WebAssembly core coding harness (in-memory workspace, diffs, checkpoints) for in-browser execution."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -38,7 +38,6 @@ footprint:
     pick.css: { baseline: 1410B }
     pick.js: { baseline: 8660B }
     receipt.js: { baseline: 1971B }
-    rl.js: { baseline: 3258B }
     snow.css: { baseline: 581B }
     snow.js: { baseline: 3412B }
     wallpaper.js: { baseline: 8697B }

@@ -60,7 +60,6 @@ const CORE_ASSETS = [
   "./commands.js",
   "./webmcp.js",
   "./field.js",
-  "./rl.js",
   "./webgpu.js",
   "./browser_linux.js",
   "./browser_os.js",

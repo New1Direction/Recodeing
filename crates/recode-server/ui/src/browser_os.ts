@@ -221,12 +221,9 @@ function formatWasmChanges(raw: any) {
   };
 }
 
-let wasmRlTimer: number | null = null;
-let wasmRlRunning = false;
-let wasmRlParams = { lr: 0.0025, gamma: 0.96, ent_coef: 0.02, num_envs: 32 };
 let standalonePerm = "workspace";
-let standaloneThreshold = 0.75;
-let standaloneRetries = 2;
+const standaloneThreshold = 0.75;
+const standaloneRetries = 2;
 let standaloneMode = "smart";
 let standaloneEffort = "medium";
 let activeWorkspaceLabel = "OPFS Browser Box";
@@ -572,99 +569,6 @@ export async function installStandaloneFetch(): Promise<void> {
     if (pathname === "/api/sandbox/stop" && linux) {
       const st = await linux.stop();
       return jsonResp(st);
-    }
-
-    // Protein CARBS Pareto via recode-wasm
-    if (pathname === "/api/protein/state") {
-      return jsonResp(JSON.parse(mod.protein_state_json()));
-    }
-    if (pathname === "/api/protein/sweep") {
-      const iters = Number(parsedBody.iterations || 8);
-      return jsonResp(JSON.parse(mod.protein_sweep(iters)));
-    }
-    if (pathname === "/api/protein/observe") {
-      const res = JSON.parse(
-        mod.protein_observe(
-          String(parsedBody.label || "Browser Run"),
-          Number(parsedBody.score ?? 1),
-          Number(parsedBody.cost_ms ?? 500),
-          Number(parsedBody.confidence_threshold ?? standaloneThreshold),
-          Number(parsedBody.verify_retries ?? standaloneRetries),
-          Boolean(parsedBody.prefer_sandbox ?? true),
-        ),
-      );
-      return jsonResp(res);
-    }
-    if (pathname === "/api/protein/reset") {
-      return jsonResp(JSON.parse(mod.protein_reset()));
-    }
-    if (pathname === "/api/protein/apply") {
-      const state = JSON.parse(mod.protein_state_json());
-      const preset = String(parsedBody.preset || "balanced");
-      const chosenId = parsedBody.trial_id ?? state.recommended?.[preset] ?? state.trials?.[0]?.id;
-      const chosen = (state.trials || []).find((t: any) => t.id === chosenId) || state.trials?.[0];
-      if (!chosen) {
-        return jsonResp({ error: "no_trials", message: "Run a Protein sweep first." }, 400);
-      }
-      standaloneThreshold = chosen.params.confidence_threshold;
-      standaloneRetries = chosen.params.verify_retries;
-      return jsonResp({ applied: chosen, state });
-    }
-
-    // RL Studio via recode-wasm
-    if (pathname === "/api/rl/status") {
-      const st = JSON.parse(mod.rl_status_json());
-      st.running = wasmRlRunning;
-      return jsonResp(st);
-    }
-    if (pathname === "/api/rl/start") {
-      if (parsedBody.env_id) mod.rl_select(String(parsedBody.env_id));
-      wasmRlParams = {
-        lr: Number(parsedBody.lr || 0.0025),
-        gamma: Number(parsedBody.gamma || 0.96),
-        ent_coef: Number(parsedBody.ent_coef || 0.02),
-        num_envs: Number(parsedBody.num_envs || 32),
-      };
-      wasmRlRunning = true;
-      if (wasmRlTimer === null) {
-        wasmRlTimer = window.setInterval(() => {
-          if (!wasmRlRunning) return;
-          mod.rl_train_burst(wasmRlParams.lr, wasmRlParams.gamma, wasmRlParams.ent_coef, wasmRlParams.num_envs);
-        }, 120);
-      }
-      mod.rl_train_burst(wasmRlParams.lr, wasmRlParams.gamma, wasmRlParams.ent_coef, wasmRlParams.num_envs);
-      const st = JSON.parse(mod.rl_status_json());
-      st.running = true;
-      return jsonResp(st);
-    }
-    if (pathname === "/api/rl/control") {
-      const act = String(parsedBody.action || "");
-      if (act === "stop" || act === "pause") wasmRlRunning = false;
-      if (act === "resume") wasmRlRunning = true;
-      if (act === "reset") {
-        wasmRlRunning = false;
-        mod.rl_reset();
-      }
-      if (act === "select" && parsedBody.env_id) {
-        wasmRlRunning = false;
-        mod.rl_select(String(parsedBody.env_id));
-      }
-      const st = JSON.parse(mod.rl_status_json());
-      st.running = wasmRlRunning;
-      return jsonResp(st);
-    }
-    if (pathname === "/api/rl/step") {
-      const st = JSON.parse(mod.rl_manual_step(Number(parsedBody.action || 0)));
-      st.running = wasmRlRunning;
-      return jsonResp(st);
-    }
-    if (pathname === "/api/rl/autotune") {
-      return jsonResp({
-        summary: "Wasm Protein Auto-Tune applied balanced PPO parameters.",
-        pareto_count: 3,
-        hyperparams: { ...wasmRlParams, clip_coef: 0.2 },
-        status: JSON.parse(mod.rl_status_json()),
-      });
     }
 
     // Virtual Workspace Diffs & Checkpoints via recode-wasm + OPFS

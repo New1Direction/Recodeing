@@ -50,7 +50,6 @@
     <script src="/commands.js" defer></script>
     <script src="/webmcp.js" defer></script>
     <script src="/field.js" defer></script>
-    <script src="/rl.js" defer></script>
     <script src="/webgpu.js" defer></script>
     <script src="/browser_linux.js" defer></script>
     <script src="/browser_os.js" defer></script>
@@ -322,26 +321,13 @@
                 role="tab"
                 aria-selected="false"
                 aria-controls="labs-view"
-                aria-label="Arena &amp; Auto-Tune"
-                title="Arena &amp; Auto-Tune"
+                aria-label="Arena &amp; Automations"
+                title="Arena &amp; Automations"
               >
                 <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4.5h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5v1.5a3 3 0 0 0 3 3M16 6h3v1.5a3 3 0 0 1-3 3"/><path d="M12 13.5V19M8.500 19.5h7"/></svg>
-                <span>Arena &amp; Auto-Tune</span>
+                <span>Arena &amp; Automations</span>
               </button>
 
-              <button
-                type="button"
-                class="rail-item"
-                id="nav-rl"
-                role="tab"
-                aria-selected="false"
-                aria-controls="rl-view"
-                aria-label="RL Studio"
-                title="RL Studio"
-              >
-                <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4.5v15h16"/><path d="M7.5 15l3.5-4.5 3 2.5 4.5-6"/></svg>
-                <span>RL Studio</span>
-              </button>
             </div>
           </div>
 
@@ -1936,9 +1922,9 @@
             >
               <div class="secondary-head">
                 <div>
-                  <h1 id="labs-title">Arena &amp; Auto-Tune</h1>
+                  <h1 id="labs-title">Arena &amp; Automations</h1>
                   <p>
-                    Compare models side-by-side and auto-tune speed vs. accuracy across routing and retry settings.
+                    Compare models side-by-side and run scheduled background jobs.
                   </p>
                 </div>
                 <span class="session-state">Labs</span>
@@ -1972,16 +1958,6 @@
                   aria-selected="true"
                 >
                   Model Arena
-                </button>
-                <button
-                  type="button"
-                  class="orch-subtab"
-                  id="orch-tab-learn"
-                  data-orch-tab="learn"
-                  role="tab"
-                  aria-selected="false"
-                >
-                  Speed vs. Accuracy
                 </button>
                 <button
                   type="button"
@@ -2039,90 +2015,6 @@
                     ></div>
                   </div>
                   <div class="arena-results" id="arena-results"></div>
-                </div>
-              </div>
-
-              <div id="orch-panel-learn" hidden>
-                <div class="orch-config-card orch-panel-card" id="protein-card">
-                  <div class="card-label">
-                    <span>Auto-Tune Settings</span>
-                    <span class="provider-badge" id="protein-count-badge"
-                      >0 trials · 0 best</span
-                    >
-                  </div>
-                  <h3>Speed vs. Accuracy Optimizer</h3>
-                  <p class="orch-config-sub">
-                    Balances latency and pass rate across retry, routing, and sandbox settings.
-                  </p>
-                  <div class="protein-canvas-wrap">
-                    <canvas
-                      id="protein-pareto-canvas"
-                      class="protein-pareto-canvas"
-                      width="640"
-                      height="240"
-                      aria-label="Speed vs accuracy optimization chart"
-                    ></canvas>
-                  </div>
-                  <div class="protein-meta-grid">
-                    <div class="orch-route-meta" id="protein-selected-summary">
-                      Click any point on the chart or run a sweep to inspect settings.
-                    </div>
-                    <div class="orch-route-meta" id="protein-next-summary">
-                      Run a sweep to generate recommendations.
-                    </div>
-                  </div>
-                  <div class="protein-presets">
-                    <button
-                      type="button"
-                      class="button secondary btn-xs"
-                      id="protein-preset-cheap"
-                    >
-                      Fastest
-                    </button>
-                    <button
-                      type="button"
-                      class="button secondary btn-xs"
-                      id="protein-preset-balanced"
-                    >
-                      Balanced
-                    </button>
-                    <button
-                      type="button"
-                      class="button secondary btn-xs"
-                      id="protein-preset-max"
-                    >
-                      Most Accurate
-                    </button>
-                  </div>
-                  <div class="orch-save-bar">
-                    <button
-                      type="button"
-                      class="button primary"
-                      id="protein-sweep-btn"
-                    >
-                      Run Sweep (+8)
-                    </button>
-                    <button
-                      type="button"
-                      class="button secondary"
-                      id="protein-apply-btn"
-                      disabled
-                    >
-                      Apply Selected
-                    </button>
-                    <button
-                      type="button"
-                      class="button quiet"
-                      id="protein-reset-btn"
-                    >
-                      Reset
-                    </button>
-                    <div
-                      class="models-banner"
-                      id="protein-feedback"
-                      hidden
-                    ></div>
-                  </div>
                 </div>
               </div>
 
@@ -2774,156 +2666,6 @@
                       </button>
                     </form>
                     <div class="field-tools-list" id="field-routines-list"></div>
-                  </div>
-                </aside>
-              </div>
-            </section>
-
-            <section
-              class="conversation secondary-view rl-view"
-              id="rl-view"
-              role="tabpanel"
-              aria-labelledby="rl-title"
-              hidden
-            >
-              <div class="secondary-head">
-                <div>
-                  <h1 id="rl-title">RL Studio</h1>
-                  <p>
-                    Train and test RL policies live, or export to C.
-                  </p>
-                </div>
-                <div class="rl-head-badges">
-                  <span class="orch-pill" id="rl-sps-pill">0 SPS</span>
-                  <span class="session-state" id="rl-status-pill">Idle</span>
-                </div>
-              </div>
-
-              <div class="rl-toolbar">
-                <div class="font-pills rl-env-pills" id="rl-env-pills">
-                  <button type="button" class="font-pill active" data-rl-env="warehouse_drones">
-                    Warehouse Drones
-                  </button>
-                  <button type="button" class="font-pill" data-rl-env="snake">
-                    Neon Snake
-                  </button>
-                  <button type="button" class="font-pill" data-rl-env="cartpole">
-                    CartPole
-                  </button>
-                  <button type="button" class="font-pill" data-rl-env="grid_forager">
-                    Key &amp; Chest
-                  </button>
-                </div>
-                <div class="rl-action-group">
-                  <button type="button" class="button primary btn-xs" id="rl-start-btn">
-                    Train
-                  </button>
-                  <button type="button" class="button quiet btn-xs" id="rl-pause-btn" disabled>
-                    Pause
-                  </button>
-                  <button type="button" class="button quiet btn-xs" id="rl-stop-btn" disabled>
-                    Stop
-                  </button>
-                  <button type="button" class="button secondary btn-xs" id="rl-takeover-btn">
-                    Take Over
-                  </button>
-                  <button type="button" class="button secondary btn-xs" id="rl-autotune-btn">
-                    Auto-Tune
-                  </button>
-                  <button type="button" class="button secondary btn-xs" id="rl-export-btn">
-                    Export C Env
-                  </button>
-                  <button type="button" class="button quiet btn-xs" id="rl-send-thread-btn">
-                    Send Telemetry to Thread
-                  </button>
-                </div>
-              </div>
-
-              <div class="models-banner" id="rl-feedback" hidden></div>
-
-              <div class="rl-layout" id="rl-layout">
-                <div class="rl-stage-card">
-                  <div class="rl-canvas-wrap">
-                    <canvas
-                      id="rl-env-canvas"
-                      class="rl-canvas"
-                      width="520"
-                      height="340"
-                      aria-label="Live RL environment canvas"
-                    ></canvas>
-                  </div>
-                  <div class="rl-hud-grid">
-                    <div class="rl-hud-cell">
-                      <span>Episode Return</span>
-                      <strong id="rl-ep-return">0.00</strong>
-                    </div>
-                    <div class="rl-hud-cell">
-                      <span>Best Return</span>
-                      <strong id="rl-best-return">0.00</strong>
-                    </div>
-                    <div class="rl-hud-cell">
-                      <span>Episodes</span>
-                      <strong id="rl-episodes">0</strong>
-                    </div>
-                    <div class="rl-hud-cell">
-                      <span>Total Steps</span>
-                      <strong id="rl-total-steps">0</strong>
-                    </div>
-                  </div>
-                  <div class="rl-stage-footer">
-                    <span class="orch-route-meta rl-diag" id="rl-diagnostic">
-                      Ready — press Train or Human Take Over
-                    </span>
-                    <div class="rl-dpad" id="rl-dpad" role="group" aria-label="Manual environment controls">
-                      <button type="button" class="button quiet tiny" data-rl-step="up">↑</button>
-                      <button type="button" class="button quiet tiny" data-rl-step="left">←</button>
-                      <button type="button" class="button quiet tiny" data-rl-step="stay">•</button>
-                      <button type="button" class="button quiet tiny" data-rl-step="right">→</button>
-                      <button type="button" class="button quiet tiny" data-rl-step="down">↓</button>
-                    </div>
-                  </div>
-                </div>
-
-                <aside class="rl-telemetry-card" aria-label="RL Telemetry and PPO config">
-                  <div class="theme-pop-label">
-                    <span>Mean Episode Return &amp; Speed</span>
-                    <span class="theme-pop-hint" id="rl-mean-return-label">Mean: 0.00</span>
-                  </div>
-                  <div class="rl-metrics-wrap">
-                    <canvas
-                      id="rl-metrics-canvas"
-                      class="rl-metrics-canvas"
-                      width="420"
-                      height="180"
-                      aria-label="Mean episode return curve"
-                    ></canvas>
-                  </div>
-
-                  <div class="theme-pop-label">
-                    <span>PPO Hyperparameters</span>
-                    <span class="theme-pop-hint">Auto-tunable</span>
-                  </div>
-                  <div class="rl-params-grid">
-                    <label class="orch-field">
-                      <span>Learning Rate</span>
-                      <input id="rl-hp-lr" type="number" step="0.0002" min="0.0001" max="0.02" value="0.0025" />
-                    </label>
-                    <label class="orch-field">
-                      <span>Gamma (γ)</span>
-                      <input id="rl-hp-gamma" type="number" step="0.005" min="0.85" max="0.999" value="0.96" />
-                    </label>
-                    <label class="orch-field">
-                      <span>Entropy Coef</span>
-                      <input id="rl-hp-ent" type="number" step="0.002" min="0" max="0.25" value="0.02" />
-                    </label>
-                    <label class="orch-field">
-                      <span>Parallel Envs</span>
-                      <input id="rl-hp-envs" type="number" step="8" min="8" max="64" value="32" />
-                    </label>
-                  </div>
-
-                  <div class="orch-route-meta rl-export-status" id="rl-export-status">
-                    PufferEnv C Export idle — click Export C Env to generate pufferenv_shim.h + C source and syntax-check with cc.
                   </div>
                 </aside>
               </div>

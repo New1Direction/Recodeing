@@ -30,9 +30,7 @@ mod pressings_api;
 mod preview_origin;
 mod project_fs;
 mod project_settings;
-mod protein_api;
 mod providers_api;
-mod rl_api;
 mod router_api;
 mod sandbox_api;
 mod session;
@@ -112,7 +110,6 @@ static MODELS_PANEL_JS_ASSET: CachedAsset = ui_asset!("models-panel.js");
 static COMMANDS_JS_ASSET: CachedAsset = ui_asset!("commands.js");
 static WEBMCP_JS_ASSET: CachedAsset = ui_asset!("webmcp.js");
 static FIELD_JS_ASSET: CachedAsset = ui_asset!("field.js");
-static RL_JS_ASSET: CachedAsset = ui_asset!("rl.js");
 static WEBGPU_JS_ASSET: CachedAsset = ui_asset!("webgpu.js");
 static BROWSER_LINUX_JS_ASSET: CachedAsset = ui_asset!("browser_linux.js");
 static BROWSER_OS_JS_ASSET: CachedAsset = ui_asset!("browser_os.js");
@@ -298,8 +295,6 @@ pub(crate) struct Shared {
     pub(crate) permission_state: std::sync::Mutex<permissions_api::PermissionState>,
     pub(crate) cli_manager: Arc<cli_api::CliManager>,
     pub(crate) field_manager: Arc<field_api::FieldManager>,
-    pub(crate) protein_manager: Arc<protein_api::ProteinManager>,
-    pub(crate) rl_manager: Arc<rl_api::RlManager>,
     pub(crate) project_dir: std::sync::RwLock<PathBuf>,
     pub(crate) sandbox_manager: Arc<sandbox_api::SandboxManager>,
     pub(crate) worktree_manager: Arc<worktree_api::WorktreeManager>,
@@ -438,8 +433,6 @@ impl Dashboard {
             permission_state: std::sync::Mutex::new(initial_perm),
             cli_manager: Arc::new(cli_api::CliManager::default()),
             field_manager: Arc::new(field_api::FieldManager::default()),
-            protein_manager: Arc::new(protein_api::ProteinManager::new()),
-            rl_manager: Arc::new(rl_api::RlManager::default()),
             project_dir: std::sync::RwLock::new(initial_project),
             sandbox_manager: Arc::new(sandbox_api::SandboxManager::default()),
             worktree_manager: Arc::new(worktree_api::WorktreeManager::default()),
@@ -511,7 +504,6 @@ impl Dashboard {
                 shutdown_state.swarm_manager.cancel_all();
                 shutdown_state.cli_manager.stop().await;
                 shutdown_state.field_manager.stop().await;
-                shutdown_state.rl_manager.stop_worker();
                 let sb = shutdown_state.sandbox_manager.clone();
                 let _ = tokio::task::spawn_blocking(move || sb.stop()).await;
             })
@@ -613,7 +605,6 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/commands.js", get(commands_js))
         .route("/webmcp.js", get(webmcp_js))
         .route("/field.js", get(field_js))
-        .route("/rl.js", get(rl_js))
         .route("/webgpu.js", get(webgpu_js))
         .route("/browser_linux.js", get(browser_linux_js))
         .route("/browser_os.js", get(browser_os_js))
@@ -821,20 +812,6 @@ fn router(state: Arc<Shared>) -> Router {
             post(field_api::delete_routine),
         )
         .route("/api/field/routines/run", post(field_api::run_routine))
-        .route("/api/protein/state", get(protein_api::get_state))
-        .route("/api/protein/sweep", post(protein_api::run_sweep))
-        .route(
-            "/api/protein/observe",
-            post(protein_api::record_observation),
-        )
-        .route("/api/protein/apply", post(protein_api::apply_trial))
-        .route("/api/protein/reset", post(protein_api::reset_trials))
-        .route("/api/rl/status", get(rl_api::get_status))
-        .route("/api/rl/start", post(rl_api::start_training))
-        .route("/api/rl/control", post(rl_api::control))
-        .route("/api/rl/step", post(rl_api::manual_step))
-        .route("/api/rl/export-c", post(rl_api::export_c))
-        .route("/api/rl/autotune", post(rl_api::autotune))
         .merge(bots_cloud_api::routes())
         .merge(swarm_assets::swarm_routes())
         .merge(chat_visuals_assets::routes())
@@ -1178,14 +1155,6 @@ async fn field_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Respo
         &FIELD_JS_ASSET,
     )
 }
-async fn rl_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset_cached(
-        &headers,
-        &state,
-        "text/javascript; charset=utf-8",
-        &RL_JS_ASSET,
-    )
-}
 async fn webgpu_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(
         &headers,
@@ -1498,8 +1467,6 @@ mod tests {
             ),
             cli_manager: Arc::new(cli_api::CliManager::default()),
             field_manager: Arc::new(field_api::FieldManager::default()),
-            protein_manager: Arc::new(protein_api::ProteinManager::new()),
-            rl_manager: Arc::new(rl_api::RlManager::default()),
             project_dir: std::sync::RwLock::new(PathBuf::from("/tmp/project")),
             sandbox_manager: Arc::new(sandbox_api::SandboxManager::default()),
             worktree_manager: Arc::new(worktree_api::WorktreeManager::default()),
@@ -3983,177 +3950,6 @@ mod tests {
             .unwrap();
 
         fixture_srv.abort();
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn api_protein_enforces_auth_runs_pareto_sweep_and_applies_config() {
-        let tmp = tempfile::tempdir().unwrap();
-        let home_dir = tmp.path().join("home").to_string_lossy().into_owned();
-        let dirs =
-            recode_core::paths::Dirs::resolve(|k| (k == "HOME").then(|| home_dir.clone())).unwrap();
-        let mut state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
-        state.project_dir = std::sync::RwLock::new(tmp.path().to_path_buf());
-        state.dirs_override = Some(dirs);
-        let (base, token, server) = spawn_test_server(state).await;
-        let client = reqwest::Client::new();
-
-        // Unauthenticated GET forbidden
-        let unauth = client
-            .get(format!("{base}/api/protein/state"))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(unauth.status(), StatusCode::FORBIDDEN);
-
-        // Apply before any trials cleanly fails 400
-        let early_apply = client
-            .post(format!("{base}/api/protein/apply"))
-            .header("Origin", &base)
-            .bearer_auth(&token)
-            .json(&json!({ "preset": "balanced" }))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(early_apply.status(), StatusCode::BAD_REQUEST);
-
-        // Run an 8-iteration Protein CARBS sweep
-        let swept = client
-            .post(format!("{base}/api/protein/sweep"))
-            .header("Origin", &base)
-            .bearer_auth(&token)
-            .json(&json!({ "iterations": 8 }))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(swept.status(), StatusCode::OK);
-        let sjson: Value = swept.json().await.unwrap();
-        assert_eq!(sjson["trials"].as_array().unwrap().len(), 8);
-        assert!(!sjson["pareto_ids"].as_array().unwrap().is_empty());
-
-        // Apply recommended balanced Pareto trial
-        let applied = client
-            .post(format!("{base}/api/protein/apply"))
-            .header("Origin", &base)
-            .bearer_auth(&token)
-            .json(&json!({ "preset": "balanced" }))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(applied.status(), StatusCode::OK);
-        let ajson: Value = applied.json().await.unwrap();
-        assert_eq!(ajson["applied"]["is_pareto"], true);
-
-        // Reset clears trials
-        let reset = client
-            .post(format!("{base}/api/protein/reset"))
-            .header("Origin", &base)
-            .bearer_auth(&token)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(reset.status(), StatusCode::OK);
-        let rjson: Value = reset.json().await.unwrap();
-        assert!(rjson["trials"].as_array().unwrap().is_empty());
-
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn api_rl_enforces_auth_trains_steps_takeover_exports_c_and_autotunes() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mut state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
-        state.project_dir = std::sync::RwLock::new(tmp.path().to_path_buf());
-        let (base, token, server) = spawn_test_server(state).await;
-        let client = reqwest::Client::new();
-
-        // Unauthenticated GET forbidden
-        let unauth = client
-            .get(format!("{base}/api/rl/status"))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(unauth.status(), StatusCode::FORBIDDEN);
-
-        // Start training warehouse_drones briefly and observe SPS > 0
-        let started = client
-            .post(format!("{base}/api/rl/start"))
-            .header("Origin", &base)
-            .bearer_auth(&token)
-            .json(&json!({ "env_id": "warehouse_drones", "num_envs": 16 }))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(started.status(), StatusCode::OK);
-        // Training runs on its own thread: wait for its first steps, not for a fixed pause.
-        let status_url = format!("{base}/api/rl/status");
-        let waited = std::time::Instant::now();
-        let status_json: Value = loop {
-            let seen = client.get(&status_url).bearer_auth(&token).send().await;
-            let seen: Value = seen.unwrap().json().await.unwrap();
-            if seen["sps"].as_u64() > Some(0) || waited.elapsed().as_secs() >= 20 {
-                break seen;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-        };
-        assert_eq!(status_json["running"], true);
-        assert!(status_json["total_steps"].as_u64().unwrap() > 0);
-        assert!(status_json["sps"].as_u64().unwrap() > 0);
-
-        // Stop training and step manually in Human Take Over
-        let stepped = client
-            .post(format!("{base}/api/rl/step"))
-            .header("Origin", &base)
-            .bearer_auth(&token)
-            .json(&json!({ "action": 4 }))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(stepped.status(), StatusCode::OK);
-        let st_json: Value = stepped.json().await.unwrap();
-        assert_eq!(st_json["takeover"], true);
-
-        let stopped = client
-            .post(format!("{base}/api/rl/control"))
-            .header("Origin", &base)
-            .bearer_auth(&token)
-            .json(&json!({ "action": "stop" }))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(stopped.status(), StatusCode::OK);
-
-        // Export C env & run cc syntax check
-        let exported = client
-            .post(format!("{base}/api/rl/export-c"))
-            .header("Origin", &base)
-            .bearer_auth(&token)
-            .json(&json!({ "env_id": "warehouse_drones" }))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(exported.status(), StatusCode::OK);
-        let ejson: Value = exported.json().await.unwrap();
-        assert_eq!(ejson["export"]["env_id"], "warehouse_drones");
-        assert!(std::path::Path::new(ejson["export"]["c_path"].as_str().unwrap()).exists());
-        if which::which("cc").is_ok() {
-            assert_eq!(ejson["export"]["compiled_ok"], true);
-        }
-
-        // Run Protein PPO Auto-Tune
-        let tuned = client
-            .post(format!("{base}/api/rl/autotune"))
-            .header("Origin", &base)
-            .bearer_auth(&token)
-            .json(&json!({ "env_id": "cartpole" }))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(tuned.status(), StatusCode::OK);
-        let tjson: Value = tuned.json().await.unwrap();
-        assert_eq!(tjson["trials"].as_array().unwrap().len(), 6);
-        assert!(tjson["pareto_count"].as_u64().unwrap() >= 1);
-
         server.abort();
     }
 
