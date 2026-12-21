@@ -108,6 +108,41 @@ Durable goals use a workspace host, containers and a different verification mode
 before using it; a container and passing checks are not guarantees of safety or correctness.
 
 
+### The dev list (`--gate dev`)
+
+`--gate dev` is `--gate workspace` with one more rule: a command runs without a question only
+when every part of the line is on a fixed list, and anything else is asked about. A run that
+cannot ask refuses it. `recode team init --gate dev` and bot workers use this mode.
+
+Two kinds of command are on the list:
+
+- **Tools that read, search or report**: `ls`, `cat`, `head`, `grep`, `rg`, `fd`, `find`, `sort`,
+  `uniq`, `wc`, `jq`, `sed`, `git status`, `git diff`, `git log` and the like. The tool has to be
+  the system's own (`grep` or `/usr/bin/grep`; `./ls` is a file in the project), with no option
+  that writes a file or runs a program: `sort -o`, `uniq in out`, `find -exec`, `rg --pre`,
+  `fd -x`, `git -c`, `git diff --output`, and a `sed` script that writes (`w`), runs (`e`) or
+  that the list cannot read with certainty are all asked about. So is a variable in front of it
+  other than fifteen that cannot change what runs, such as `CI`, `LC_ALL`, `TZ` and `NO_COLOR`
+  (`LC_ALL=C sort` runs, `PATH=. ls` does not), and an argument the list cannot see, such as `sort $OPTIONS`.
+- **Build, test and lint tools**: `cargo check|test|build|clippy`, `npm test`, `npm run lint`,
+  `pytest`, `python -m pytest`, `go test`, `make test`, `eslint`, `tsc`, `ruff check`,
+  `prettier --check` and the like. A form that changes files or fetches packages is asked
+  about: `cargo clippy --fix`, `eslint --fix`, `ruff format`, `prettier --write`, `npm install`.
+  These tools may be the project's own copy (`.venv/bin/pytest`) and take any variable but
+  `PATH` (`PYTHONPATH=src pytest`).
+
+Redirects to a file, `$(...)`, `sudo`, shells and `xargs` are never on the list.
+
+**Limits:** the list is a floor against surprises, not confinement; the booth confines. Build
+and test tools run the project's own code, which can do whatever the booth allows, so a model
+that can edit a test can run code of its choosing with `pytest` or `make test`. `git` reads the
+repository's configuration, which can name a pager, a file-system monitor or a diff program. A
+bare name such as `grep` is whatever `PATH` finds first. An unquoted glob that matches a file
+whose name starts with `-` hands that name to the tool as an option. `cd` is not on the list, so
+`cd sub && cargo test` is asked about; `cargo test --manifest-path sub/Cargo.toml` and
+`git -C sub status` are not.
+
+
 ## Leaving the sandbox
 
 Some commands cannot work inside the booth: `gh`, `git push`, a package install, anything that
