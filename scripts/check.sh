@@ -2,7 +2,6 @@
 # Fast checks for the combined project. Docker and provider credentials are not required.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-scripts/build-wallpapers.sh --check
 rust_tests=(--workspace --exclude orbd --exclude orbd-runner)
 # cargo-nextest, where installed (CI installs it), runs each test as its own process, one per CPU
 # at a time, instead of one test program after another. It skips doc tests, so those run apart.
@@ -22,7 +21,6 @@ node --test crates/recode-server/tests/receipt.test.cjs
 node --test crates/recode-server/tests/material.test.cjs
 node --test crates/recode-server/tests/appearance.test.cjs
 node --test crates/recode-server/tests/wallpaper.test.cjs
-node --test crates/recode-server/tests/presets.test.cjs
 node --test crates/recode-server/tests/chat-activity.test.cjs
 node --test crates/recode-server/tests/chat-images.test.cjs
 node --test crates/recode-server/tests/chat-media.test.cjs

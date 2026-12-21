@@ -9,7 +9,6 @@ footprint:
     appearance-hover-panel.js: { baseline: 2405B }
     appearance-panel.css: { baseline: 2418B }
     appearance-presets.css: { baseline: 1863B }
-    appearance-presets.js: { baseline: 5237B }
     appearance-render.js: { baseline: 3328B }
     appearance-schema.js: { baseline: 5726B }
     appearance-sections.js: { baseline: 6669B }
@@ -42,8 +41,6 @@ footprint:
     rl.js: { baseline: 3258B }
     snow.css: { baseline: 581B }
     snow.js: { baseline: 3412B }
-    wallpaper-scenes.js: { baseline: 71230B }
-    wallpaper-stills.js: { baseline: 558505B }
     wallpaper.js: { baseline: 8697B }
     webgpu.js: { baseline: 7396B }
     webmcp.js: { baseline: 1639B }

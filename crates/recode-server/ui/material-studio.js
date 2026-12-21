@@ -13,7 +13,7 @@
 // Limits: undo covers this visit only. Cancel returns to how things looked when the
 // Appearance menu was opened, not to an earlier visit. "Only for this project" needs the local
 // app; the browser-only build keeps one appearance in this browser. A workspace theme carries
-// built-in scenes only, because a wallpaper file lives on one machine.
+// the wallpaper's dim and blur but no wallpaper, because a wallpaper file lives on one machine.
 
 (() => {
   const schema = globalThis.RecodeMaterialSchema;

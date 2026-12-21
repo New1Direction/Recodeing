@@ -261,6 +261,8 @@ async function main() {
       document.getElementById("app-records-csv-btn")?.click();
     })()`);
 
+    // The appearance presets and built-in scenes were removed, so the `[data-preset]` clicks in
+    // this script find nothing. Redo these shots with looks before using it again.
     console.log("Beat 3: 0ms Turbo Appearance Presets & Glass Theme Switching...");
     await cdp.eval(`(() => { document.getElementById("theme-trigger")?.click(); })()`);
     await captureBeats(1200);

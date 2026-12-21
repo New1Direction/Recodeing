@@ -3719,24 +3719,6 @@ input[type="checkbox"] {
   outline-color: var(--mint-border);
 }
 
-/* One compact row of group tabs; it wraps rather than scrolls on a narrow menu. */
-.wp-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-bottom: 8px;
-}
-
-.wp-pills .font-pill {
-  flex: 0 0 auto;
-  width: auto;
-  padding: 4px 10px;
-}
-
-.wp-tile[hidden] {
-  display: none;
-}
-
 .wp-tile.is-unsupported {
   opacity: 0.45;
 }

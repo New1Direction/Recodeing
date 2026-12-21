@@ -103,7 +103,6 @@ static CSS_ASSET: CachedAsset = ui_asset!("dashboard.css");
 static JS_ASSET: CachedAsset = ui_asset!("dashboard.js");
 static BACKDROP_JS_ASSET: CachedAsset = ui_asset!("backdrop.js");
 static WALLPAPER_JS_ASSET: CachedAsset = ui_asset!("wallpaper.js");
-static WALLPAPER_SCENES_JS_ASSET: CachedAsset = ui_asset!("wallpaper-scenes.js");
 static MATERIAL_CSS_ASSET: CachedAsset = ui_asset!("material.css");
 static MATERIAL_SCHEMA_JS_ASSET: CachedAsset = ui_asset!("material-schema.js");
 static MATERIAL_RENDER_JS_ASSET: CachedAsset = ui_asset!("material-render.js");
@@ -539,7 +538,6 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/dashboard.js", get(js))
         .route("/backdrop.js", get(backdrop_js))
         .route("/wallpaper.js", get(wallpaper_js))
-        .route("/wallpaper-scenes.js", get(wallpaper_scenes_js))
         .route("/material.css", get(material_css))
         .route("/material-schema.js", get(material_schema_js))
         .route("/material-render.js", get(material_render_js))
@@ -555,7 +553,6 @@ fn router(state: Arc<Shared>) -> Router {
             "/appearance-hover-panel.js",
             get(appearance_assets::hover_panel_js),
         )
-        .route("/appearance-presets.js", get(appearance_assets::presets_js))
         .route("/appearance.css", get(appearance_assets::appearance_css))
         .route("/appearance-panel.css", get(appearance_assets::panel_css))
         .route(
@@ -579,10 +576,6 @@ fn router(state: Arc<Shared>) -> Router {
         )
         .route("/api/uphill/stop", post(uphill_api::post_stop))
         .route("/api/uphill/target", post(uphill_api::post_target))
-        .route(
-            "/wallpaper-stills.js",
-            get(appearance_assets::wallpaper_stills_js),
-        )
         .route("/models-panel.css", get(models_panel_css))
         .route("/models-panel.js", get(models_panel_js))
         .route("/bots.js", get(bots_assets::bots_js))
@@ -1153,14 +1146,6 @@ async fn material_studio_js(State(state): State<Arc<Shared>>, headers: HeaderMap
         &MATERIAL_STUDIO_JS_ASSET,
     )
 }
-async fn wallpaper_scenes_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset_cached(
-        &headers,
-        &state,
-        "text/javascript; charset=utf-8",
-        &WALLPAPER_SCENES_JS_ASSET,
-    )
-}
 async fn wallpaper_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(
         &headers,
@@ -1676,10 +1661,9 @@ mod tests {
             }
         }
         assert!(paths.contains("/appearance-panel.css") && paths.contains("/hover.css"));
-        // On-demand Swarms UI & wallpaper stills assets must also stay served cleanly.
+        // On-demand Swarms UI assets must also stay served cleanly.
         paths.insert("/swarms.js");
         paths.extend(["/swarms.css", "/swarms-flow.js"]);
-        paths.insert("/wallpaper-stills.js");
         let mut missing = Vec::new();
         for path in paths {
             let status = client

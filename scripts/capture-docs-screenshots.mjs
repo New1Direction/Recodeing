@@ -325,6 +325,8 @@ async function main() {
     })()`);
     await sleep(700);
 
+    // The appearance presets and built-in scenes were removed, so the `[data-preset]` clicks in
+    // this script find nothing. Redo these shots with looks before using it again.
     // 1. Capture 4 preset panels for docs/assets/looks.jpg (1936x1216)
     console.log("1/6 Capturing 4-theme mosaic (docs/assets/looks.jpg)...");
     const lookPresets = ["event-horizon", "koi-pond", "northern-lights", "night-surf"];

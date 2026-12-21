@@ -48,7 +48,7 @@ Need full engineering power? Flip from **Builder** to **Pro Dev** (or run `recod
 - macOS Seatbelt & Linux Landlock OS sandbox (network off by default)
 - Automated browser UI verification + inline E2E video receipts
 - Isolated remote agents & 5-Chapter File Tours
-- WebGL live wallpapers + glass presets that switch in `0ms`
+- Glass looks that switch in `0ms`, and your own video, image or page as a wallpaper
 
 GitHub: https://github.com/New1Direction/Recodeing
 
