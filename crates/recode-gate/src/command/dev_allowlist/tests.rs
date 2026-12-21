@@ -581,3 +581,29 @@ fn a_sed_address_may_be_told_to_ignore_case() {
         "sed 's/a/b/Iw out.txt' a.txt",
     ]);
 }
+
+#[test]
+fn a_test_that_has_bash_work_out_an_array_subscript_is_asked_about() {
+    // bash 4.3 and later work out the subscript of `-v 'name[...]'` as arithmetic and run a
+    // `$(...)` found in it, though the quotes kept the shell itself from running one.
+    assert_asks(&[
+        "test -v 'a[$(touch made)]'",
+        "[ -v 'a[$(touch made)]' ]",
+        "[ ! -v 'a[`touch made`]' ]",
+        "test -R 'a[$(touch made)]'",
+        "[ -n x -a -v 'a[$(touch made)]' ]",
+        "test -v 'a[x]'",
+        "test -v $NAME",
+        "test -v",
+    ]);
+    assert_runs(&[
+        "test -v HOME",
+        "[ -v CI ]",
+        "[ -f a.txt ]",
+        "test -n \"$CI\"",
+        "[ \"$A\" = b ]",
+        "test -d src -a -f Cargo.toml",
+        "[ 1 -eq 1 ]",
+        "[ -f a.txt ] && cat a.txt",
+    ]);
+}

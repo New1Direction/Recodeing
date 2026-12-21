@@ -121,7 +121,8 @@ Two kinds of command are on the list:
   the system's own (`grep` or `/usr/bin/grep`; `./ls` is a file in the project), with no option
   that writes a file or runs a program: `sort -o`, `uniq in out`, `find -exec`, `rg --pre`,
   `fd -x`, `git -c` with a setting that is not a colour or a switch, `git diff --output`,
-  `printf -v`, and a `sed` script that writes (`w`), runs (`e`) or that the list cannot read
+  `printf -v`, `test -v` with anything but a plain name (bash runs a `$(...)` it finds in
+  `-v 'a[...]'`), and a `sed` script that writes (`w`), runs (`e`) or that the list cannot read
   with certainty are all asked about. So is a variable in front of it
   other than a short list that cannot change what runs, such as `CI`, `LC_ALL`, `TZ`, `NO_COLOR`
   and `GIT_PAGER=cat` (`LC_ALL=C sort` runs, `PATH=. ls` does not), and an argument the list cannot see, such as `sort $OPTIONS`.

@@ -2,10 +2,11 @@
 //! question, and a command that only looks read-only is held back.
 //!
 //! The model is a mock script that runs one command. Each command under test leaves a file in
-//! the project when it runs: `sort -o` and `uniq in out` write one, and `./ls` is a project file
-//! named like a listed tool. Standard input is not a terminal here, so a command that needs a
-//! question is refused and its file is never written. The same commands under `--gate
-//! workspace` show that each one does write its file when nothing holds it back.
+//! the project when it runs: `sort -o` and `uniq in out` write one, `./ls` is a project file
+//! named like a listed tool, and two lines hide a second command from a careless reader.
+//! Standard input is not a terminal here, so a command that needs a question is refused and its
+//! file is never written. The same commands under `--gate workspace` show that each one does
+//! write its file when nothing holds it back.
 
 #![cfg(unix)]
 
@@ -22,6 +23,34 @@ const WRITES_A_FILE: &[(&str, &str)] = &[
     // To the shell the carriage return is part of an argument, so the `#` is no comment.
     ("true \r#;touch made-by-cr.txt", "made-by-cr.txt"),
 ];
+
+/// A command that writes its file only where `/bin/bash`, which runs it, is 4.3 or later:
+/// `-v` there works out the subscript as arithmetic and runs the `$(...)` in it.
+const WRITES_A_FILE_IN_NEWER_BASH: &[(&str, &str)] =
+    &[("test -v 'a[$(touch made-by-test.txt)]'", "made-by-test.txt")];
+
+fn bash_is_at_least(wanted: (u32, u32)) -> bool {
+    let version = Command::new("/bin/bash")
+        .args(["-c", "echo ${BASH_VERSINFO[0]} ${BASH_VERSINFO[1]}"])
+        .output()
+        .ok()
+        .map(|output| text(&output.stdout))
+        .unwrap_or_default();
+    let mut parts = version.split_whitespace().map(str::parse::<u32>);
+    match (parts.next(), parts.next()) {
+        (Some(Ok(major)), Some(Ok(minor))) => (major, minor) >= wanted,
+        _ => false,
+    }
+}
+
+/// The commands that write a file on this machine.
+fn commands_that_write_here() -> Vec<(&'static str, &'static str)> {
+    let mut rows = WRITES_A_FILE.to_vec();
+    if bash_is_at_least((4, 3)) {
+        rows.extend_from_slice(WRITES_A_FILE_IN_NEWER_BASH);
+    }
+    rows
+}
 
 fn booth_works_here() -> bool {
     let works = recode_ffi::probe_jail().is_ok_and(|caps| caps.fs_confine);
@@ -106,7 +135,7 @@ fn without_the_dev_list_each_command_writes_its_file() {
     if !booth_works_here() {
         return;
     }
-    for (command, file) in WRITES_A_FILE {
+    for (command, file) in commands_that_write_here() {
         let fx = Fixture::new(command);
         let output = fx.run("workspace");
         let result = result_line(&output);
@@ -117,7 +146,8 @@ fn without_the_dev_list_each_command_writes_its_file() {
 
 #[test]
 fn the_dev_list_holds_back_a_command_that_writes_a_file() {
-    for (command, file) in WRITES_A_FILE {
+    // The list holds a command back whatever the shell's version.
+    for (command, file) in WRITES_A_FILE.iter().chain(WRITES_A_FILE_IN_NEWER_BASH) {
         let fx = Fixture::new(command);
         let output = fx.run("dev");
         let result = result_line(&output);

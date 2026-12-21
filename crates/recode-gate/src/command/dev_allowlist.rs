@@ -389,6 +389,16 @@ fn simple_is_safe_dev(simple: &Simple) -> bool {
 }
 
 fn is_allowlisted_program(prog: &str, args: &[Option<String>]) -> bool {
+    if matches!(prog, "test" | "[") {
+        // bash 4.3 and later work out the subscript of `-v 'name[...]'` as arithmetic, and run
+        // a `$(...)` found in it, quoted or not. So what `-v` or `-R` asks about has to be a
+        // plain name we can see.
+        return args.iter().enumerate().all(|(i, arg)| {
+            let names_a_variable = matches!(arg.as_deref(), Some("-v" | "-R"));
+            let name = args.get(i + 1).and_then(|next| next.as_deref());
+            !names_a_variable || name.is_some_and(shell::is_name)
+        });
+    }
     if PURE_READ_TOOLS.contains(&prog) {
         return true;
     }
