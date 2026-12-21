@@ -280,8 +280,9 @@ request, once with a plain worktree and once inside the sandbox jail.
   provider when it reports them; an unreported count is shown as unknown.
 - **Merging is never automatic.** `merged` is recorded only when GitHub reports it.
 - **Workers run with the `dev` gate.** It allows reads, edits inside the worktree and a fixed list
-  of common development commands. Anything else is denied, including shell redirects, so a task
-  that needs another tool fails and says so. A worker must read an existing file with `read_file`
+  of common development commands ([what is on it](SAFETY.md#the-dev-list---gate-dev)). Anything
+  else is denied, including shell redirects, a read-only tool told to write a file (`sort -o`)
+  and a linter told to fix (`eslint --fix`), so a task that needs another tool fails and says so. A worker must read an existing file with `read_file`
   before it can overwrite it.
 - **Publishing needs `gh` signed in** on this machine. The status pill only checks that `gh` is
   installed; a missing sign-in shows up as a failed publish with `gh`'s own message.
