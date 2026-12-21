@@ -145,7 +145,6 @@ pub(crate) fn resolve(
     })
 }
 
-/// One `booth.writable` entry as an absolute folder that exists.
 /// Give the agent its gate, and with it the programs the person already allowed to run outside
 /// the sandbox in this project (`outside-sandbox.json` in their data folder). A run that saves
 /// nothing (`--no-save`), or one whose data folder cannot be found, reads and writes no such
@@ -162,6 +161,7 @@ pub(crate) fn apply_gate(
     Ok(())
 }
 
+/// One `booth.writable` entry as an absolute folder that exists.
 fn writable_folder(entry: &str, home: &Path) -> Result<PathBuf> {
     let path = match entry.strip_prefix("~/") {
         Some(rest) => home.join(rest),

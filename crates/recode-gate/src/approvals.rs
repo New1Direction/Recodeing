@@ -151,9 +151,13 @@ impl Approvals {
         self.lock().outside_commands.contains(key)
     }
 
-    /// Remember that commands of this program may run outside the sandbox without asking.
+    /// Remember that commands of this program may run outside the sandbox without asking. A
+    /// name that says nothing about what will run (a shell, an interpreter, a wrapper) is not
+    /// kept: see [`crate::outside_sandbox::may_always_leave`].
     pub fn allow_outside_sandbox_program(&self, program: &str) {
-        self.lock().outside_programs.insert(program.to_string());
+        if crate::outside_sandbox::may_always_leave(program) {
+            self.lock().outside_programs.insert(program.to_string());
+        }
     }
 
     /// The programs approved to run outside the sandbox, sorted.

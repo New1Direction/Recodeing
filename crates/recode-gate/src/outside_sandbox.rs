@@ -11,11 +11,13 @@
 //! - Every command in the line must be a plainly named program (`gh`, not `./gh`, `$TOOL` or
 //!   `PATH=/x gh`), joined only by `|`, `&&`, `||`, `;` or `&`.
 //! - Each program must be one the person allowed, or one of a few that ride along: `cd`, `echo`,
-//!   `pwd`, `true` anywhere, and text filters such as `head`, `grep` and `jq` after a pipe when
-//!   none of their arguments is a path.
-//! - Nothing in the line may make the shell run something else: no `$( .. )`, backticks,
-//!   `( .. )` groups, or expanding here-documents. Output may be redirected only to `/dev/null`
-//!   or to a relative path that does not climb out with `..`.
+//!   `pwd`, `true` anywhere, and after a pipe `cat`, `head`, `tail`, `sort`, `uniq`, `wc` and a
+//!   few more, with only the arguments that cannot name a file or a program (`head -20`,
+//!   `wc -l`, `sort -u`). Any other filter (`grep`, `jq`) is a program the person allows by name.
+//! - Nothing in the line may make the shell run something else: no `$( .. )`, backticks or
+//!   `( .. )` groups.
+//! - The shell opens no file for the line: a redirect may copy a descriptor (`2>&1`) or go to
+//!   or from `/dev/null`, and nothing else. No output file, no input file, no here-document.
 //!
 //! Anything else is asked about again; "allow once" is always there.
 //!
@@ -24,15 +26,19 @@
 //! - An allowed program is trusted with any arguments. `gh` allowed outside the sandbox can
 //!   upload a file as well as list pull requests. The other stages of the gate still apply.
 //! - Programs are told apart by name. Which file that name runs is the shell's business.
-//! - Loops and conditionals (`for`, `if`, `while`) are never covered: their keywords read as
-//!   programs nobody allowed.
-//! - Shells, interpreters and wrappers that run whatever they are given (`bash`, `python3`,
-//!   `env`, `sudo`, `xargs` and the like) are never offered for "always".
+//!   It is also trusted with whatever it runs itself: `git` runs hooks and aliases, `npm` runs
+//!   the project's scripts, `make` runs the Makefile.
+//! - `for` and `case` are never covered: their keywords read as programs nobody allowed. `if`
+//!   and `while` are covered when every command inside them is.
+//! - Shells, interpreters, wrappers and launchers that run whatever they are given (`bash`,
+//!   `python3`, `env`, `sudo`, `xargs`, `npx`, `open` and the like), and the shell's own
+//!   builtins, are never offered for "always" and never count as allowed, whatever a saved
+//!   list says.
 //! - The gate does not know whether a sandbox is on. It acts on
 //!   [`recode_core::CallFacts::outside_sandbox`], which the caller sets only when the command
 //!   would otherwise run confined.
 
-use crate::shell::{Node, RedirOp, Redirect, Simple, Word, parse, substitutions_in};
+use crate::shell::{Node, RedirOp, Redirect, Simple, Word, parse};
 
 /// The tape event of the question.
 pub(crate) const ASK_EVENT: &str = "sandbox.leave";
@@ -63,7 +69,8 @@ pub fn outside_sandbox_option_program(option: &str) -> Option<&str> {
 pub(crate) enum Leaving {
     /// Programs the person already allowed cover the whole line.
     Covered,
-    /// Ask the person. `program` is the one program "always" may be offered for.
+    /// Ask the person. `program` is the program "always" may be offered for: the first in the
+    /// line that is not allowed yet and may be.
     Ask { program: Option<String> },
 }
 
@@ -72,20 +79,21 @@ pub(crate) fn judge(command: Option<&str>, allowed: &[String]) -> Leaving {
     let Some(programs) = command.and_then(plain_programs) else {
         return Leaving::Ask { program: None };
     };
-    let is_allowed = |program: &Program| allowed.contains(&program.name);
-    let mut open: Vec<&str> = programs
+    let is_allowed =
+        |program: &Program| allowed.contains(&program.name) && !runs_anything(&program.name);
+    let mut open = programs
         .iter()
         .filter(|program| !is_allowed(program) && !program.rides_along)
-        .map(|program| program.name.as_str())
-        .collect();
-    open.sort_unstable();
-    open.dedup();
-    match open.as_slice() {
-        [] if programs.iter().any(is_allowed) => Leaving::Covered,
-        [program] if !runs_anything(program) => Leaving::Ask {
-            program: Some((*program).to_string()),
-        },
-        _ => Leaving::Ask { program: None },
+        .peekable();
+    if open.peek().is_none() && programs.iter().any(is_allowed) {
+        return Leaving::Covered;
+    }
+    // "Always" is offered for one program at a time: the first in the line that is not allowed
+    // yet and can be. A second one is offered the next time the line comes up.
+    Leaving::Ask {
+        program: open
+            .find(|program| may_always_leave(&program.name))
+            .map(|program| program.name.clone()),
     }
 }
 
@@ -126,13 +134,13 @@ fn plain_program(simple: &Simple, after_pipe: bool) -> Option<Program> {
     if !simple.assigns.is_empty() || !simple.words.iter().all(runs_nothing) {
         return None;
     }
-    if !simple.redirects.iter().all(redirect_stays_put) {
+    if !simple.redirects.iter().all(opens_no_file) {
         return None;
     }
     let (name, arguments) = simple.words.split_first()?;
     let name = name.literal().filter(|name| is_program_name(name))?;
-    let rides_along = BUILTINS.contains(&name.as_str())
-        || (after_pipe && FILTERS.contains(&name.as_str()) && arguments.iter().all(is_not_a_path));
+    let rides_along =
+        BUILTINS.contains(&name.as_str()) || (after_pipe && reads_only_its_input(&name, arguments));
     Some(Program { name, rides_along })
 }
 
@@ -146,41 +154,74 @@ fn runs_nothing(word: &Word) -> bool {
     })
 }
 
-/// A filter's argument that cannot name a file outside the working directory.
-fn is_not_a_path(word: &Word) -> bool {
-    word.literal()
-        .is_some_and(|text| !text.contains('/') && !text.starts_with('~'))
-}
-
-fn redirect_stays_put(redirect: &Redirect) -> bool {
-    if !runs_nothing(&redirect.target) {
+/// Whether a text filter after a pipe can only read what is piped to it: its arguments are among
+/// the few that cannot name a file or a program. `sort -o out`, `uniq - out`, `cat notes` and
+/// `rg --pre sh` are not.
+fn reads_only_its_input(name: &str, arguments: &[Word]) -> bool {
+    let Some(arguments) = arguments
+        .iter()
+        .map(Word::literal)
+        .collect::<Option<Vec<String>>>()
+    else {
         return false;
-    }
-    if let Some(heredoc) = &redirect.heredoc
-        && !heredoc.quoted
-        && !substitutions_in(&heredoc.body).is_empty()
-    {
-        return false;
-    }
-    let Some(target) = redirect.target.literal() else {
-        // An input whose name is a variable: the program could open that file itself.
-        return !writes_a_file(redirect, None);
     };
-    !writes_a_file(redirect, Some(&target))
-        || target == "/dev/null"
-        || (!target.starts_with('/')
-            && !target.starts_with('~')
-            && !target.split('/').any(|part| part == ".."))
+    let flags_from = |letters: &str| {
+        arguments
+            .iter()
+            .all(|argument| is_flag_cluster(argument, letters))
+    };
+    match name {
+        "cat" | "column" | "nl" | "rev" | "tac" => arguments.is_empty(),
+        "head" | "tail" => only_counts(&arguments),
+        "sort" => flags_from("bdfhnruV"),
+        "uniq" => flags_from("cdiu"),
+        "wc" => flags_from("clmw"),
+        _ => false,
+    }
 }
 
-/// Whether the redirect creates or changes a file. `>&2` and `2>&1` copy a descriptor; `>&name`
-/// writes `name`.
-fn writes_a_file(redirect: &Redirect, target: Option<&str>) -> bool {
-    match redirect.op {
-        RedirOp::Dup => {
-            !target.is_some_and(|text| text == "-" || text.chars().all(|c| c.is_ascii_digit()))
+/// `-rn`: a dash and letters, all of them from `letters`.
+fn is_flag_cluster(argument: &str, letters: &str) -> bool {
+    argument
+        .strip_prefix('-')
+        .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| letters.contains(c)))
+}
+
+/// `-20`, `-n 20`, `-n20`, `-c 100`, `-n +3`: how much to show, and nothing else.
+fn only_counts(arguments: &[String]) -> bool {
+    let is_digits = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
+    let is_count = |text: &str| is_digits(text.strip_prefix('+').unwrap_or(text));
+    let mut rest = arguments.iter().map(String::as_str);
+    while let Some(argument) = rest.next() {
+        let Some(flag) = argument.strip_prefix('-') else {
+            return false;
+        };
+        let counted = match flag.strip_prefix(['n', 'c']) {
+            Some("") => rest.next().is_some_and(is_count),
+            Some(value) => is_count(value),
+            None => is_digits(flag),
+        };
+        if !counted {
+            return false;
         }
-        op => op.writes(),
+    }
+    true
+}
+
+/// Whether the shell opens no file for this redirect: it copies or closes a descriptor (`2>&1`,
+/// `>&2`, `>&-`), or goes to or from `/dev/null`. A relative output file is only as safe as the
+/// folder the line is in by then and the links in it, and an input file or here-document hands
+/// a filter something to read that the person never saw named.
+fn opens_no_file(redirect: &Redirect) -> bool {
+    let Some(target) = redirect.target.literal() else {
+        return false;
+    };
+    match redirect.op {
+        RedirOp::Dup => target == "-" || target.chars().all(|c| c.is_ascii_digit()),
+        RedirOp::Out | RedirOp::Append | RedirOp::OutBoth | RedirOp::AppendBoth | RedirOp::In => {
+            target == "/dev/null"
+        }
+        RedirOp::ReadWrite | RedirOp::HereDoc | RedirOp::HereString => false,
     }
 }
 
@@ -193,43 +234,59 @@ pub fn is_program_name(text: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-'))
 }
 
+/// Whether "always allow outside the sandbox" may be offered for, or kept for, this name.
+pub fn may_always_leave(program: &str) -> bool {
+    is_program_name(program) && !runs_anything(program)
+}
+
 /// Shell builtins that change nothing outside the shell. They ride along anywhere.
 const BUILTINS: &[&str] = &["cd", "echo", "pwd", "true"];
 
-/// Text filters. After a pipe, with no path among their arguments, they ride along.
-const FILTERS: &[&str] = &[
-    "cat", "column", "cut", "egrep", "fgrep", "fold", "grep", "head", "jq", "nl", "rev", "rg",
-    "sort", "tac", "tail", "tr", "uniq", "wc",
-];
-
-/// Names that say nothing about what will run: shells, interpreters, wrappers, and the shell's
-/// own keywords. Never offered for "always".
+/// Names that say nothing about what will run: shells, interpreters, wrappers, launchers, and the
+/// shell's own keywords and builtins. Never offered for "always", and never counted as allowed.
 const RUNS_ANYTHING: &[&str] = &[
+    "Rscript",
+    "alias",
+    "arch",
     "ash",
+    "at",
     "awk",
     "bash",
+    "batch",
+    "bind",
     "builtin",
     "bun",
+    "bunx",
     "busybox",
     "caffeinate",
     "case",
     "chroot",
     "command",
+    "compgen",
+    "complete",
     "coproc",
+    "crontab",
     "csh",
     "dash",
+    "declare",
     "deno",
     "do",
     "doas",
     "done",
+    "dotnet",
+    "dtruss",
     "elif",
     "else",
+    "enable",
+    "entr",
     "env",
     "esac",
     "eval",
     "exec",
     "expect",
     "export",
+    "fakeroot",
+    "fc",
     "fi",
     "find",
     "fish",
@@ -237,40 +294,84 @@ const RUNS_ANYTHING: &[&str] = &[
     "for",
     "function",
     "gawk",
+    "getopts",
+    "gtimeout",
+    "hash",
+    "history",
     "if",
     "in",
     "ionice",
+    "irb",
+    "java",
+    "julia",
     "ksh",
+    "launchctl",
+    "let",
+    "local",
+    "ltrace",
     "lua",
+    "mapfile",
     "nice",
     "node",
     "nodejs",
     "nohup",
+    "npx",
+    "open",
     "osascript",
     "parallel",
     "perl",
     "php",
+    "pipx",
+    "pnpx",
+    "printf",
     "pwsh",
+    "read",
+    "readarray",
+    "readonly",
+    "rlwrap",
+    "runuser",
+    "sandbox-exec",
+    "screen",
     "script",
     "sed",
     "select",
+    "set",
+    "setpriv",
     "setsid",
     "sh",
+    "shopt",
     "source",
+    "ssh-agent",
     "stdbuf",
+    "strace",
     "su",
     "sudo",
+    "systemd-run",
+    "taskpolicy",
     "tclsh",
     "tcsh",
+    "test",
     "then",
     "time",
     "timeout",
+    "tmux",
     "trap",
+    "ts-node",
+    "tsx",
+    "type",
+    "typeset",
+    "ulimit",
+    "umask",
+    "unalias",
+    "unset",
     "unshare",
     "until",
+    "uvx",
+    "wait",
     "watch",
     "while",
     "xargs",
+    "xdg-open",
     "zsh",
 ];
 
@@ -299,18 +400,27 @@ mod tests {
     }
 
     #[test]
-    fn output_may_go_only_to_the_working_directory_or_nowhere() {
+    fn output_may_go_nowhere_but_dev_null_and_the_shell_opens_no_file() {
         for command in [
-            "gh pr list > prs.txt",
-            "gh pr list >> out/prs.txt",
             "gh pr list > /dev/null 2>&1",
             "gh pr list 2>/dev/null | head -3",
-            "gh api --input - < body.json",
-            "gh api --input - <<'EOF'\n$(not run)\nEOF",
+            "gh pr list 2>&1 | wc -l",
+            "gh pr list >&2",
         ] {
             assert!(covered(command, &["gh"]), "{command}");
         }
         for command in [
+            // A relative name is only as safe as the folder and the links in it.
+            "gh pr list > prs.txt",
+            "gh pr list >> out/prs.txt",
+            "cd ~ && gh pr list > .zshrc",
+            // The shell would open the file, for a program that was only meant to filter.
+            "gh api --input - < body.json",
+            "gh pr list | cat < ~/.aws/credentials",
+            "gh api --input - <<< data",
+            // A here-document: how its end marker is quoted decides whether its body runs.
+            "gh api --input - <<'EOF'\n$(not run)\nEOF",
+            "gh api --input - <<EO\\\nF\n$(touch x)\nEOF",
             "gh pr list > /etc/prs.txt",
             "gh pr list > ~/.zshrc",
             "gh pr list >> ../../prs.txt",
@@ -323,6 +433,97 @@ mod tests {
         ] {
             assert!(!covered(command, &["gh"]), "{command}");
         }
+    }
+
+    #[test]
+    fn a_filter_rides_along_only_with_arguments_that_cannot_name_a_file_or_a_program() {
+        for command in [
+            "gh pr list | head -20",
+            "gh pr list | head -n 20",
+            "gh pr list | tail -n +3",
+            "gh pr list | tail -c 100",
+            "gh pr list | wc -l",
+            "gh pr list | sort -u | uniq -c",
+            "gh pr list | sort -rn",
+            "gh pr list | cat",
+            "gh pr list | tac | nl",
+        ] {
+            assert!(covered(command, &["gh"]), "{command}");
+        }
+        for command in [
+            // Runs a program on every file.
+            "gh pr list | rg --pre sh .",
+            "gh pr list | sort --compress-program=sh",
+            // Writes a file.
+            "gh pr list | sort -o out",
+            "gh pr list | sort -oout",
+            "gh pr list | uniq - out",
+            "gh pr list | tee out",
+            // Reads a file, which a name without a slash can be too.
+            "gh pr list | cat id_rsa",
+            "gh pr list | head notes",
+            "gh pr list | wc -l notes",
+            "gh pr list | grep -r secret ..",
+            // A count with nothing to count.
+            "gh pr list | head -n",
+            // Not on the short list: the person allows these by name.
+            "gh pr list | grep draft",
+            "gh api repos/o/r | jq -n env",
+        ] {
+            assert!(!covered(command, &["gh"]), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_name_that_runs_anything_does_not_count_as_allowed() {
+        assert!(!covered("bash -c 'gh pr list'", &["bash"]));
+        assert!(!covered("env gh pr list", &["env", "gh"]));
+        assert!(covered("gh pr list", &["bash", "gh"]));
+    }
+
+    #[test]
+    fn runners_wrappers_and_shell_builtins_are_not_offered() {
+        for program in [
+            "npx",
+            "bunx",
+            "uvx",
+            "pipx",
+            "tsx",
+            "ts-node",
+            "arch",
+            "gtimeout",
+            "rlwrap",
+            "strace",
+            "sandbox-exec",
+            "let",
+            "declare",
+            "printf",
+            "alias",
+            "read",
+            "mapfile",
+        ] {
+            assert!(runs_anything(program), "{program}");
+            assert_eq!(
+                judge(Some(&format!("{program} x")), &[]),
+                Leaving::Ask { program: None },
+                "{program}"
+            );
+        }
+        // Ordinary tools are offered. Allowing one trusts it with any arguments and with what
+        // it runs itself (hooks, scripts, recipes).
+        for program in [
+            "gh", "git", "npm", "cargo", "make", "docker", "curl", "jq", "grep",
+        ] {
+            assert!(may_always_leave(program), "{program}");
+        }
+    }
+
+    #[test]
+    fn a_while_or_if_around_allowed_programs_is_covered_and_a_for_loop_is_not() {
+        assert!(covered("while true; do gh pr checks; done", &["gh"]));
+        assert!(covered("if gh pr view 7; then gh pr merge 7; fi", &["gh"]));
+        assert!(!covered("for n in 1 2; do gh pr view $n; done", &["gh"]));
+        assert!(!covered("while read n; do gh pr view $n; done", &["gh"]));
     }
 
     #[test]

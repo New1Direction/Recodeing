@@ -125,8 +125,11 @@ apart (`allow_outside_sandbox_command`, `has_outside_sandbox_command`,
 `allow_outside_sandbox_program`, `outside_sandbox_programs`): a command allowed inside the
 sandbox is asked about again when it asks to leave, and a tool approval never covers leaving.
 A remembered program covers a command line only when every program on it is plainly named and
-is either remembered or harmless alongside (`cd`, `echo`, `pwd`, `true`, and text filters after
-a pipe); see `outside_sandbox.rs`. Shells, interpreters and wrappers are never offered.
+is either remembered or harmless alongside (`cd`, `echo`, `pwd`, `true`, and after a pipe a few
+filters with count or letter arguments only), and the shell opens no file for the line; see
+`outside_sandbox.rs`. "Always" is offered for the first program on the line that is not allowed
+yet. Shells, interpreters, wrappers, launchers and shell builtins are never offered and never
+count as allowed (`outside_sandbox::may_always_leave`).
 
 ## Rules
 

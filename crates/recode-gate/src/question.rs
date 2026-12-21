@@ -12,6 +12,9 @@ use crate::outside_sandbox::option_allow_outside_sandbox;
 use recode_core::{CallFacts, Question};
 use serde_json::Value;
 
+/// How much of a command the question shows.
+const SHOWN_COMMAND_CHARS: usize = 4000;
+
 /// Everything the question is built from.
 pub(crate) struct QuestionParts<'a> {
     pub tool: &'a str,
@@ -46,9 +49,15 @@ pub(crate) fn build_question(parts: &QuestionParts<'_>) -> Question {
     let mut detail = String::new();
     let title = match key {
         Some(key) => {
-            let shown = clip(&key.command, 4000);
+            let shown = clip(&key.command, SHOWN_COMMAND_CHARS);
             let fence = fence_for(&shown);
             detail.push_str(&format!("{fence}sh\n{shown}\n{fence}\n"));
+            let length = key.command.chars().count();
+            if length > SHOWN_COMMAND_CHARS {
+                detail.push_str(&format!(
+                    "The command is {length} characters long. Only the first {SHOWN_COMMAND_CHARS} are shown.\n"
+                ));
+            }
             if let Some(cwd) = &key.cwd {
                 detail.push_str(&format!("in {}\n", code_span(&cwd.display().to_string())));
             }
@@ -89,8 +98,8 @@ pub(crate) fn build_question(parts: &QuestionParts<'_>) -> Question {
     }
     if let Some(program) = outside_sandbox_program {
         detail.push_str(&format!(
-            "\n\"Always allow\" covers every later {} command, with any arguments, not only this one.\n",
-            code_span(program)
+            "\n\"Always allow\" covers every later {program} command with any arguments, and whatever {program} runs itself, not only this one.\n",
+            program = code_span(program)
         ));
     }
 
@@ -190,6 +199,32 @@ pub(crate) fn clip(text: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_too_long_to_show_whole_says_so() {
+        let command = format!("gh api {}", "x".repeat(5000));
+        let key = CommandKey {
+            tool: "execute_command".to_string(),
+            command: command.clone(),
+            cwd: None,
+        };
+        let question = build_question(&QuestionParts {
+            tool: "execute_command",
+            input: &serde_json::json!({"command": command}),
+            facts: &CallFacts::default(),
+            key: Some(&key),
+            reasons: &[],
+            offers_tool: false,
+            outside_sandbox_program: None,
+            modified_by: None,
+        });
+
+        let detail = question.detail.unwrap_or_default();
+        assert!(
+            detail.contains("The command is 5007 characters long. Only the first 4000 are shown"),
+            "{detail}"
+        );
+    }
 
     #[test]
     fn fences_outgrow_the_backticks_inside() {

@@ -21,7 +21,7 @@
 //!   person is asked again the next time.
 //! - Helpers the agent starts (overdubs, swarm workers) do not read this list.
 
-use recode_gate::outside_sandbox::is_program_name;
+use recode_gate::outside_sandbox::may_always_leave;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -112,7 +112,8 @@ fn read(file: &Path) -> Result<Map<String, Value>, String> {
     }
 }
 
-/// The well-formed program names saved for `project`.
+/// The names saved for `project` that may be allowed for good: plain program names, and none
+/// that says nothing about what will run (a shell, an interpreter, a wrapper).
 fn programs_of(projects: &Map<String, Value>, project: &Path) -> Vec<String> {
     projects
         .get(&project.display().to_string())
@@ -120,7 +121,7 @@ fn programs_of(projects: &Map<String, Value>, project: &Path) -> Vec<String> {
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .filter(|name| is_program_name(name))
+        .filter(|name| may_always_leave(name))
         .map(str::to_string)
         .collect()
 }
@@ -176,7 +177,7 @@ mod tests {
         let file = dir.path().join("outside-sandbox.json");
         std::fs::write(
             &file,
-            r#"{"version":1,"projects":{"/w/app":["gh","../gh","bash -c x",7,""]}}"#,
+            r#"{"version":1,"projects":{"/w/app":["gh","../gh","bash -c x",7,"","bash","env","python3"]}}"#,
         )
         .unwrap();
 

@@ -276,9 +276,8 @@ async fn a_remembered_program_covers_plain_chains_and_pipes_into_filters() {
 
     for command in [
         "gh pr list | head -3",
-        "gh api repos/o/r | jq .name",
         "cd docs && gh pr view 7",
-        "gh pr list 2>&1 | grep -i draft | wc -l",
+        "gh pr list 2>&1 | sort -u | wc -l",
         "gh issue list; gh pr list",
         "gh pr view \"$PR\"",
     ] {
@@ -286,6 +285,39 @@ async fn a_remembered_program_covers_plain_chains_and_pipes_into_filters() {
 
         assert_eq!(outcome.decision, Decision::Allow, "{command}");
     }
+}
+
+#[tokio::test]
+async fn a_filter_the_person_has_not_allowed_is_offered_by_name() {
+    let world = World::new();
+    let gate = world.mode("workspace");
+    gate.approvals().allow_outside_sandbox_program("gh");
+    let command = "gh api repos/o/r | jq .name";
+
+    let outcome = outside(&gate, &world, command).await;
+
+    assert_eq!(offered(&outcome).as_deref(), Some("jq"));
+    gate.resolve(
+        ticket(&outcome),
+        &chose(&option_allow_outside_sandbox("jq")),
+    );
+    assert_eq!(
+        outside(&gate, &world, command).await.decision,
+        Decision::Allow
+    );
+}
+
+#[tokio::test]
+async fn a_shell_in_the_remembered_list_covers_nothing() {
+    let world = World::new();
+    let gate = world.mode("free");
+    gate.approvals().allow_outside_sandbox_program("bash");
+
+    let outcome = outside(&gate, &world, "bash -c 'echo hi'").await;
+
+    assert!(matches!(outcome.decision, Decision::Ask { .. }));
+    assert_eq!(offered(&outcome), None);
+    assert!(gate.approvals().outside_sandbox_programs().is_empty());
 }
 
 #[tokio::test]
@@ -309,6 +341,11 @@ async fn a_remembered_program_does_not_cover_a_command_that_runs_something_else(
         "PATH=/tmp/bin gh pr list",
         // The here-document's body is expanded by the shell.
         "gh gist create - <<EOF\n$(cat token)\nEOF",
+        // The shell would write or read a file on the program's behalf.
+        "gh pr list > prs.txt",
+        "gh pr list | cat < ~/.aws/credentials",
+        // A filter given a program to run.
+        "gh pr list | rg --pre sh .",
     ] {
         let outcome = outside(&gate, &world, command).await;
 
@@ -321,7 +358,7 @@ async fn a_remembered_program_does_not_cover_a_command_that_runs_something_else(
 }
 
 #[tokio::test]
-async fn only_a_single_plainly_named_program_is_offered_for_always() {
+async fn always_is_offered_for_the_first_program_that_is_not_allowed_yet() {
     let world = World::new();
     let gate = world.mode("workspace");
 
@@ -330,8 +367,9 @@ async fn only_a_single_plainly_named_program_is_offered_for_always() {
         ("gh api repos/o/r | jq .name", Some("gh")),
         ("cd docs && npm install", Some("npm")),
         ("curl -sS https://example.com 2>&1 | head -5", Some("curl")),
-        // Two programs: neither is singled out.
-        ("gh pr list && curl https://example.com", None),
+        // Two programs: one at a time. The other is offered the next time the line comes up.
+        ("gh pr list && curl https://example.com", Some("gh")),
+        ("sh fetch.sh && gh pr list", Some("gh")),
         // A shell, an interpreter or a wrapper runs whatever it is given.
         ("bash -c 'curl https://example.com'", None),
         ("sh fetch.sh", None),
