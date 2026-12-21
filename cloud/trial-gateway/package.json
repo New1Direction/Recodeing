@@ -1,6 +1,0 @@
-{
-  "name": "recodeing-trial-gateway",
-  "private": true,
-  "type": "module",
-  "description": "Cloudflare Worker for Recodeing 3 Free Instant Builds + Stripe Pro/Team Billing Gateway"
-}

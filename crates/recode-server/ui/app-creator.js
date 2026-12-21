@@ -626,31 +626,12 @@
     };
   }
 
-  async function loadCloudPublishedDb() {
-    try {
-      const saved = JSON.parse(localStorage.getItem("recode.last_published_site") || "null");
-      const gwUrl = saved?.gateway_url || globalThis.RecodeTrialGateway?.getGatewayUrl?.() || "";
-      const slug = saved?.slug || "";
-      if (!gwUrl || !slug) return null;
-      const data = await globalThis.RecodeTrialGateway?.gatewayFetch?.(
-        gwUrl,
-        `/api/sites/${encodeURIComponent(slug)}/export`,
-      );
-      return data && data.collections ? data : null;
-    } catch {
-      return null;
-    }
-  }
-
-  async function refreshDataDrawer(useCloud = false) {
+  async function refreshDataDrawer() {
     if (!dataDrawerEl) return;
     dataDrawerEl.replaceChildren(make("span", "rebot-card-meta", "Loading business records…"));
     try {
       let db = null;
-      if (useCloud) {
-        db = await loadCloudPublishedDb();
-        if (!db) throw new Error("Publish your app to Cloud first to sync live customer submissions.");
-      } else if (globalThis.RecodeBrowserOS?.isStandalone?.()) {
+      if (globalThis.RecodeBrowserOS?.isStandalone?.()) {
         db = loadBrowserPortableDb();
       } else {
         db = await api("GET", "/api/app-db/export");
@@ -661,14 +642,11 @@
       setIco(
         dbTitle,
         "database",
-        `${useCloud ? "Live Cloud Submissions" : "App Records"} (${db.slug})`,
+        `App Records (${db.slug})`,
         14,
       );
       const barBtns = make("div", "ft-nav-btns");
-      barBtns.append(
-        icoBtn("cloud", "Sync Cloud Site", "button secondary btn-xs", () => refreshDataDrawer(true)),
-        icoBtn("refresh", "Local DB", "button quiet btn-xs", () => refreshDataDrawer(false)),
-      );
+      barBtns.append(icoBtn("refresh", "Refresh", "button quiet btn-xs", () => refreshDataDrawer()));
       head.append(dbTitle, barBtns);
       dataDrawerEl.append(head);
 

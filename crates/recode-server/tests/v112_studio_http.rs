@@ -141,7 +141,6 @@ async fn dev_proxy_provider_ping_hunk_stage_and_context_suggest_work_end_to_end(
         "/home-quickstart.js",
         "/business-starters.js",
         "/experience-mode.js",
-        "/trial-gateway-client.js",
         "/builder-launch.css",
     ] {
         let r = client

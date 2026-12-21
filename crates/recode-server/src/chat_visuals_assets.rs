@@ -46,8 +46,6 @@ pub(crate) mod runtime_telemetry_api;
 pub(crate) mod ship_api;
 #[path = "tool_stream_api.rs"]
 pub(crate) mod tool_stream_api;
-#[path = "trial_gateway_proxy.rs"]
-pub(crate) mod trial_gateway_proxy;
 #[path = "undo_api.rs"]
 pub(crate) mod undo_api;
 #[path = "update_api.rs"]
@@ -126,10 +124,6 @@ static EXPERIENCE_MODE_JS: CachedAsset = CachedAsset::new(
     "experience-mode.js",
     include_bytes!("../ui/experience-mode.js"),
 );
-static TRIAL_GATEWAY_CLIENT_JS: CachedAsset = CachedAsset::new(
-    "trial-gateway-client.js",
-    include_bytes!("../ui/trial-gateway-client.js"),
-);
 static BUILDER_LAUNCH_CSS: CachedAsset = CachedAsset::new(
     "builder-launch.css",
     include_bytes!("../ui/builder-launch.css"),
@@ -172,7 +166,6 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route("/home-quickstart.js", get(home_quickstart_js))
         .route("/business-starters.js", get(business_starters_js))
         .route("/experience-mode.js", get(experience_mode_js))
-        .route("/trial-gateway-client.js", get(trial_gateway_client_js))
         .route("/studio-hub.js", get(studio_hub_js))
         .merge(project_media::routes())
         .merge(provider_connect_api::routes())
@@ -184,7 +177,6 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .merge(lessons_api::routes())
         .merge(visual_audit_api::routes())
         .merge(tool_stream_api::routes())
-        .merge(trial_gateway_proxy::routes())
         .merge(runtime_telemetry_api::routes())
         .merge(bakeoff_api::routes())
         .merge(crate::labs::routes())
@@ -246,10 +238,6 @@ async fn business_starters_js(State(state): State<Arc<Shared>>, headers: HeaderM
 
 async fn experience_mode_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(&headers, &state, JS, &EXPERIENCE_MODE_JS)
-}
-
-async fn trial_gateway_client_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset_cached(&headers, &state, JS, &TRIAL_GATEWAY_CLIENT_JS)
 }
 
 async fn builder_launch_css(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {

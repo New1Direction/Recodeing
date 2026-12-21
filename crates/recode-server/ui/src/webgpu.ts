@@ -694,19 +694,6 @@ async function parseToolBlocks(
   return results;
 }
 
-async function tryTrialGatewayProbe(): Promise<boolean> {
-  try {
-    const gw = (globalThis as any).RecodeTrialGateway;
-    const gwUrl = gw?.getGatewayUrl?.();
-    if (!gwUrl || typeof gw?.fetchGatewayStatus !== "function") return false;
-    const st = await gw.fetchGatewayStatus(gwUrl, true);
-    if (!st || st.ai_ready === false) return false;
-    return st.tier === "pro" || st.tier === "team" || Number(st.free_remaining) > 0;
-  } catch {
-    return false;
-  }
-}
-
 export async function runBrowserPrompt(
   prompt: string,
   wasmApi: Record<string, (...args: never[]) => string> | null,
@@ -718,10 +705,9 @@ export async function runBrowserPrompt(
   const lower = clean.toLowerCase();
   const toolsUsed: string[] = [];
 
-  // 1. Live BYOK Frontier Model, Hosted Trial Gateway, OR @mlc-ai/web-llm WebGPU 4-step loop
+  // 1. Live BYOK Frontier Model OR @mlc-ai/web-llm WebGPU 4-step loop
   const useByok = isByokActive();
-  const useTrialGw = !useByok && !(mlcEngine && mlcLive) && (await tryTrialGatewayProbe());
-  if (useByok || useTrialGw || (mlcEngine && mlcLive)) {
+  if (useByok || (mlcEngine && mlcLive)) {
     let filesList: string[] = [];
     let agentsNote = "";
     if (wasmApi) {
@@ -746,11 +732,7 @@ export async function runBrowserPrompt(
     const activeMode = String(prefs.mode || "smart").toLowerCase();
     const activeEffort = String(prefs.effort || "medium").toLowerCase();
     const maxSteps = activeMode === "rush" ? 2 : activeMode === "deep" ? 6 : 4;
-    const runtimeLabel = useByok
-      ? `BYOK ${byokConfig.provider}/${byokConfig.model}`
-      : useTrialGw
-        ? "Recodeing Cloud Trial"
-        : "WebGPU";
+    const runtimeLabel = useByok ? `BYOK ${byokConfig.provider}/${byokConfig.model}` : "WebGPU";
     const sysPrompt =
       `You are Recodeing running inside the user's browser (${runtimeLabel}, mode=${activeMode}, effort=${activeEffort}) with access to \`/work\` files: ${filesList.join(", ")}. ` +
       `You may invoke tools using \`\`\`tool JSON blocks: ` +
@@ -761,11 +743,9 @@ export async function runBrowserPrompt(
 
     const userContent: ChatMessageContent = useByok
       ? buildMultimodalUserContent(byokConfig.provider, clean, attachments)
-      : useTrialGw
-        ? buildMultimodalUserContent("openrouter", clean, attachments)
-        : attachments && attachments.length > 0
-          ? `${clean}\n\n[Attached images (${attachments.length}): ${attachments.map((a) => a.name).join(", ")}]`
-          : clean;
+      : attachments && attachments.length > 0
+        ? `${clean}\n\n[Attached images (${attachments.length}): ${attachments.map((a) => a.name).join(", ")}]`
+        : clean;
 
     const messages: Array<{ role: string; content: ChatMessageContent }> = [
       { role: "system", content: sysPrompt },
@@ -783,15 +763,6 @@ export async function runBrowserPrompt(
         let acc = "";
         if (useByok) {
           acc = await callByokCompletion(byokConfig, messages);
-          const words = acc.split(/\s+/).filter(Boolean).length;
-          tokens = Math.max(1, words);
-          onDelta?.(acc);
-        } else if (useTrialGw) {
-          const gwOut = await (globalThis as any).RecodeTrialGateway.chatCompletion(messages);
-          if (!gwOut || typeof gwOut.text !== "string") {
-            throw new Error("Trial gateway unavailable");
-          }
-          acc = gwOut.text;
           const words = acc.split(/\s+/).filter(Boolean).length;
           tokens = Math.max(1, words);
           onDelta?.(acc);
@@ -844,10 +815,10 @@ export async function runBrowserPrompt(
       while (chatHistory.length > 16) chatHistory.shift();
       return { text: fullTranscript, toolsUsed, tokPerSec: lastTokS, steps: stepCount };
     } catch (err) {
-      if (!useByok && !useTrialGw) mlcLive = false;
+      if (!useByok) mlcLive = false;
       const errNote = `\n(${runtimeLabel} request failed: ${String(err)})\n`;
       onDelta?.(errNote);
-      if (useByok || useTrialGw) {
+      if (useByok) {
         return { text: fullTranscript + errNote, toolsUsed, tokPerSec: 0, steps: stepCount };
       }
     }
