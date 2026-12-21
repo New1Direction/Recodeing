@@ -120,10 +120,11 @@ Two kinds of command are on the list:
   `uniq`, `wc`, `jq`, `sed`, `git status`, `git diff`, `git log` and the like. The tool has to be
   the system's own (`grep` or `/usr/bin/grep`; `./ls` is a file in the project), with no option
   that writes a file or runs a program: `sort -o`, `uniq in out`, `find -exec`, `rg --pre`,
-  `fd -x`, `git -c`, `git diff --output`, and a `sed` script that writes (`w`), runs (`e`) or
-  that the list cannot read with certainty are all asked about. So is a variable in front of it
-  other than fifteen that cannot change what runs, such as `CI`, `LC_ALL`, `TZ` and `NO_COLOR`
-  (`LC_ALL=C sort` runs, `PATH=. ls` does not), and an argument the list cannot see, such as `sort $OPTIONS`.
+  `fd -x`, `git -c` with a setting that is not a colour or a switch, `git diff --output`,
+  `printf -v`, and a `sed` script that writes (`w`), runs (`e`) or that the list cannot read
+  with certainty are all asked about. So is a variable in front of it
+  other than a short list that cannot change what runs, such as `CI`, `LC_ALL`, `TZ`, `NO_COLOR`
+  and `GIT_PAGER=cat` (`LC_ALL=C sort` runs, `PATH=. ls` does not), and an argument the list cannot see, such as `sort $OPTIONS`.
 - **Build, test and lint tools**: `cargo check|test|build|clippy`, `npm test`, `npm run lint`,
   `pytest`, `python -m pytest`, `go test`, `make test`, `eslint`, `tsc`, `ruff check`,
   `prettier --check` and the like. A form that changes files or fetches packages is asked

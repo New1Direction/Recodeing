@@ -53,6 +53,8 @@ const HARMLESS_ENV_NAMES: &[&str] = &[
     "CARGO_TERM_COLOR",
     "NODE_ENV",
     "PYTHONUNBUFFERED",
+    "GIT_TERMINAL_PROMPT",
+    "GIT_OPTIONAL_LOCKS",
 ];
 
 /// Build, test and lint tools. Each runs the project's own code or loads its configuration, so
@@ -158,16 +160,21 @@ fn program_name(head: &str) -> (&str, bool) {
 /// Whether the variables set in front of `prog` leave it the program the list knows. `PATH`
 /// changes what its name means. A tool that only reads takes [`HARMLESS_ENV_NAMES`]; a build,
 /// test or lint tool runs the project's code whatever the other variables say.
-fn variables_suit(prog: &str, names: &[String]) -> bool {
+fn variables_suit(prog: &str, variables: &[Variable]) -> bool {
     if PROJECT_TOOLS.contains(&prog) {
-        !names.iter().any(|name| name == "PATH")
+        !variables.iter().any(|(name, _)| name == "PATH")
     } else {
-        names.iter().all(|name| is_harmless_variable(name))
+        variables.iter().all(is_harmless_variable)
     }
 }
 
-fn is_harmless_variable(name: &str) -> bool {
-    HARMLESS_ENV_NAMES.contains(&name)
+/// A variable set on the command line: its name, and its value when that is plain text.
+type Variable = (String, Option<String>);
+
+/// One of [`HARMLESS_ENV_NAMES`], or the pager set to `cat`, which is no pager.
+fn is_harmless_variable((name, value): &Variable) -> bool {
+    HARMLESS_ENV_NAMES.contains(&name.as_str())
+        || (matches!(name.as_str(), "PAGER" | "GIT_PAGER") && value.as_deref() == Some("cat"))
 }
 
 /// The text of an argument the shell passes on as written. A variable, or an unquoted brace list
@@ -257,14 +264,14 @@ fn simple_is_safe_dev(simple: &Simple) -> bool {
     {
         return false;
     }
-    let mut variables: Vec<String> = simple
+    let mut variables: Vec<Variable> = simple
         .assigns
         .iter()
-        .map(|(name, _)| name.clone())
+        .map(|(name, value)| (name.clone(), word_static_text(value)))
         .collect();
     if simple.words.is_empty() {
         // An assignment with no command lasts for the rest of the line: `PATH=.; ls`.
-        return !variables.is_empty() && variables.iter().all(|name| is_harmless_variable(name));
+        return !variables.is_empty() && variables.iter().all(is_harmless_variable);
     }
 
     // Peel only benign wrappers; reject shells/sudo/eval/xargs.
@@ -314,8 +321,8 @@ fn simple_is_safe_dev(simple: &Simple) -> bool {
                         // `-S` splits a string into a command; `-P dir` looks for the program
                         // in `dir`.
                         return false;
-                    } else if let Some((name, _)) = arg.split_once('=') {
-                        variables.push(name.to_string());
+                    } else if let Some((name, value)) = arg.split_once('=') {
+                        variables.push((name.to_string(), Some(value.to_string())));
                         idx += 1;
                     } else {
                         break;
@@ -323,7 +330,7 @@ fn simple_is_safe_dev(simple: &Simple) -> bool {
                 }
                 if idx >= rest_words.len() {
                     // `env` alone prints the environment.
-                    return variables.iter().all(|name| is_harmless_variable(name));
+                    return variables.iter().all(is_harmless_variable);
                 }
                 words = &rest_words[idx..];
             }
@@ -562,13 +569,27 @@ const BRANCH_LIST_OPTIONS: &[&str] = &[
     "--omit-empty",
 ];
 
+/// A `git -c` setting that is a colour or a switch, so it cannot name a program.
+fn is_harmless_git_setting(setting: &str) -> bool {
+    let name = setting.split('=').next().unwrap_or(setting);
+    let name = name.to_ascii_lowercase();
+    name.starts_with("color.") || name.starts_with("advice.") || name == "core.quotepath"
+}
+
 fn is_safe_git_dev(args: &[&str]) -> bool {
     let mut i = 0;
     while i < args.len() {
         let arg = args[i];
         // `-c name=value`, `--config-env` and `--exec-path` choose programs git runs:
         // `core.fsmonitor`, `diff.external`, an alias that starts with `!`.
-        if arg == "-c" || has_option(&[arg], "", &["config-env", "exec-path"]) {
+        if arg == "-c" {
+            if !args.get(i + 1).is_some_and(|s| is_harmless_git_setting(s)) {
+                return false;
+            }
+            i += 2;
+            continue;
+        }
+        if has_option(&[arg], "", &["config-env", "exec-path"]) {
             return false;
         }
         if matches!(

@@ -257,6 +257,9 @@ fn an_assignment_that_can_change_which_program_runs_is_asked_about() {
         "env -S 'ls -la'",
         "GIT_EXTERNAL_DIFF=./x git diff",
         "GIT_PAGER=./x git -p log",
+        "PAGER='sh -c x' git diff",
+        "GIT_PAGER=$VIEWER git log",
+        "env GIT_PAGER=less git log",
         "DYLD_INSERT_LIBRARIES=./x.dylib ls",
         "LD_PRELOAD=./x.so ls",
         "RIPGREP_CONFIG_PATH=./rc rg foo",
@@ -281,6 +284,12 @@ fn an_assignment_that_can_change_which_program_runs_is_asked_about() {
         "LC_ALL=C sort a.txt",
         "TZ=UTC date",
         "CI=1; npm test",
+        "GIT_TERMINAL_PROMPT=0 git status",
+        "GIT_OPTIONAL_LOCKS=0 git status --short",
+        // The pager set to `cat` is no pager.
+        "GIT_PAGER=cat git log -3",
+        "PAGER=cat git diff",
+        "env GIT_PAGER=cat git log -3",
     ]);
 }
 
@@ -369,6 +378,9 @@ fn python_is_recognised_only_when_the_checker_module_is_what_runs() {
 fn git_options_that_run_a_program_or_write_a_file_are_asked_about() {
     assert_asks(&[
         "git -c core.fsmonitor=./x status",
+        "git -c color.ui=never -c core.fsmonitor=./x status",
+        "git -c core.pager=cat log -3",
+        "git -c",
         "git -c diff.external=./x diff",
         "git -c alias.status='!./x' status",
         "git --config-env=core.pager=X log",
@@ -397,6 +409,10 @@ fn git_options_that_run_a_program_or_write_a_file_are_asked_about() {
         "git -C sub status",
         "git --no-pager log -3",
         "git config --get user.name",
+        // Settings that are colours and switches cannot name a program.
+        "git -c color.ui=never diff",
+        "git -c core.quotepath=off status",
+        "git -c advice.detachedHead=false -c color.ui=always log -3",
         "git branch -vv",
         "git branch -a --sort=-committerdate",
         "git branch --merged main",
@@ -456,7 +472,7 @@ fn what_the_safety_guide_says_about_the_list_holds() {
         "npm install",
         "FOO=1 grep x a.txt",
         "F=a.txt; cat $F",
-        "git -c color.ui=never diff",
+        "git -c core.pager=cat diff",
         "uniq -f 1 a.txt",
     ]);
     assert_runs(&[
