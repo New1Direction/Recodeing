@@ -590,7 +590,11 @@ fn a_nested_repository_can_be_deleted_and_the_projects_own_settings_cannot_on_ma
         fs::write(git.join("config"), "[core]\n").unwrap();
         fs::write(git.join("hooks/pre-commit"), "#!/bin/sh\n").unwrap();
     }
-    fs::write(project.join("build/dep/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    fs::write(
+        project.join("build/dep/.git/HEAD"),
+        "ref: refs/heads/main\n",
+    )
+    .unwrap();
 
     // The gate reads a name put together from variables, and refuses the whole command for the
     // project's own settings. `printf` hides the name from it, so that the booth is what answers.
@@ -643,7 +647,11 @@ fn a_worktree_entry_of_a_nested_repository_cannot_be_replaced_on_macos() {
     // Both could be moved aside. Neither could be made, nor have the prepared folder put there.
     assert!(project.join("prep/config").exists(), "{}", stdout(&output));
     assert!(project.join("all-aside").is_dir(), "{}", stdout(&output));
-    assert!(!project.join("all-aside/new").exists(), "{}", stdout(&output));
+    assert!(
+        !project.join("all-aside/new").exists(),
+        "{}",
+        stdout(&output)
+    );
     assert!(
         !project.join("nested/.git/worktrees").exists(),
         "{}",
