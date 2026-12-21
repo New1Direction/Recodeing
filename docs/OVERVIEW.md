@@ -1,6 +1,6 @@
 # Recodeing and its swarm
 
-Recodeing brings a local-first AI coding agent, full-stack **App Studio** (`/recode-app-sdk.js`), **remote agents**, **2-Second QR Phone Pairing**, **1-click SOTA Cross-Model Orchestration (Opus 5.5 + Gemini 4 Neon)** with automatic **`Second Ear` diff reviews**, **Interactive Multi-Agent Swarms (`/swarm`)**, isolated **CLI Swarm Proposals (`--swarm`)**, persistent **Bots**, and an OS-sandboxed terminal + Mac desktop app to your machine. You can inspect every diff, check receipt, E2E video, and worker branch before deciding what lands.
+Recodeing brings a local-first AI coding agent, full-stack **App Studio** (`/recode-app-sdk.js`), **remote agents**, **QR Phone Pairing**, **1-click SOTA Cross-Model Orchestration (Opus 5.5 + Gemini 4 Neon)** with automatic **`Second Ear` diff reviews**, **Interactive Multi-Agent Swarms (`/swarm`)**, isolated **CLI Swarm Proposals (`--swarm`)**, persistent **Bots**, and an OS-sandboxed terminal + Mac desktop app to your machine. You can inspect every diff, check receipt, E2E video, and worker branch before deciding what lands.
 
 ![The original project branches into a frozen investigation copy and a builder's work copy; an optional check uses a further copy.](assets/copy-boundaries.svg)
 

@@ -525,12 +525,12 @@ Project-relative Markdown images and videos render inline in the conversation:
 [Replay](.recode/captures/flow.mp4)
 ```
 
-When `inspect_media` views a project screenshot or an E2E verification
-command (`playwright`, `cypress`, `maestro`, `vitest`, `pytest`, or files under `.recode/captures/`)
-produces recordings or failure screenshots, the page surfaces an evidence card directly in the chat
-timeline. Video cards support HTTP `Range` scrubbing (`206 Partial Content`), playback speed
-controls (`0.5×`, `1×`, `2×`), single-frame stepping (`◀ Frame` / `Frame ▶`), and **Grab frame to
-chat**, which snapshots the current decoded `<video>` frame as a PNG attachment in the composer.
+When an E2E verification command (`playwright`, `cypress`, `maestro`, `vitest`, `pytest`, or files
+under `.recode/captures/`) produces recordings or failure screenshots, the page surfaces an
+evidence card directly in the chat timeline. Video cards support HTTP `Range` scrubbing
+(`206 Partial Content`), playback speed controls (`0.5×`, `1×`, `2×`), single-frame stepping
+(`◀ Frame` / `Frame ▶`), and **Grab frame to chat**, which snapshots the current decoded `<video>`
+frame as a PNG attachment in the composer.
 
 **Limits:** Only plain project-relative paths without symbolic links and outside protected
 credential paths (`recode_core::paths::sensitive_project_path`, except `.recode/attachments/` and
@@ -561,12 +561,14 @@ popover (and **`⌘K`**) while keeping active status badges (**📌 Pins**, **�
 - **☁️ Remote agents, Git-Bundle Teleportation, and Triggers (`/api/orbs/*`):** Launches an agent in
   an isolated Debian/Ubuntu environment (local Docker, remote SSH Docker host, or Fly.io Machine),
   exports and imports dirty working trees without mutating `HEAD` or the user's index via a
-  temporary `GIT_INDEX_FILE` Git bundle, and accepts HMAC-verified GitHub, Linear, and generic
-  webhooks.
+  temporary `GIT_INDEX_FILE` Git bundle, and starts an agent for each GitHub, Linear, or generic
+  webhook sent to a trigger's URL. The URL carries a secret token, and the token is all that is
+  compared: the request's signature is not checked. Only [Bots](BOTS.md) check a webhook's
+  signature.
 - **👥 Live Multiplayer Rooms (`/shared/{token}`, `/api/multiplayer/*`):** Shares a live read-only
   or comment-enabled room with instant presence, SSE timeline updates, file-line review notes, and
   1-click handoff or revocation.
-- **📱 2-Second QR Phone Pairing (`/api/phone-pair/*`):** Generates a local ISO 18004 SVG QR code
+- **📱 QR Phone Pairing (`/api/phone-pair/*`):** Generates a local ISO 18004 SVG QR code
   for a single-use 5-minute pairing ticket over Tailscale MagicDNS or the same Wi-Fi LAN without
   exposing the dashboard's loopback bearer token. Scanning opens **Pocket Remote** (`/mobile`) with
   an `HttpOnly` device session cookie (`recode_phone_session`) for live workspace status, physical
@@ -575,7 +577,7 @@ popover (and **`⌘K`**) while keeping active status badges (**📌 Pins**, **�
 - **📚 External-Repo Librarian (`/api/librarian/*`) & 🗺️ Commit-Range File Tour (`/api/tour`):**
   Clones upstream public repositories with `--filter=blob:none --no-checkout` into an isolated cache
   for read-only `file:line` citation answers, and groups commit ranges into a 5-chapter architectural
-  reading tour with `<100ms` editor deep links (`/api/workspace/open`, `/api/workspace/events`).
+  reading tour with editor deep links (`/api/workspace/open`, `/api/workspace/events`).
 - **🧾 Proof-Carrying Work Receipts, 📌 Behavioral Pins, 🧠 Verified Lessons, and 🚀 1-Click Ship:**
   Turns verified runs into canonical `WorkReceipt` cards (`receipt.js`) with 1-click behavioral
   regression pins (`.recode/pins.json`), persists verified project lessons (`.recode/lessons.json`)

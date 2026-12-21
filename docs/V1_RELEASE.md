@@ -45,7 +45,7 @@ recode update
 recode update --check
 ```
 
-You can also install with Homebrew ([`packaging/homebrew/recode.rb`](../packaging/homebrew/recode.rb)) or build from source with Rust 1.92+:
+The Homebrew formula in this repository ([`packaging/homebrew/recode.rb`](../packaging/homebrew/recode.rb)) is not published yet. You can also build from source with Rust 1.92+:
 
 ```sh
 git clone https://github.com/New1Direction/Recodeing.git

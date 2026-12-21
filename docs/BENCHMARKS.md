@@ -5,7 +5,7 @@ Recodeing ships a 1-command reproducible benchmark (`recode bench`) that runs a 
 - **`naive` (pre-optimization baseline):** per-step `effort` toggling that invalidates upstream KV prompt caches, unchanged `read_file` deduplication off, and uncapped command output.
 - **`recode` (current efficiency stack):** invariant session `effort` prefix (zero mid-turn KV cache busts and zero `claude-agent` subprocess respawns), cache-safe insertion-time SHA-256 `read_file` deduplication, and 12 KiB head+tail command output capping with redacted overflow logs.
 
-## Reproduce in 1 Second (Zero API Spend)
+## Reproduce Offline (Zero API Spend)
 
 ```sh
 # Determine wire-prefix LCP cache simulation priced via Recodeing's built-in rate cards:

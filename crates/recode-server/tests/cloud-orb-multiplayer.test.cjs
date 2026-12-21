@@ -99,10 +99,10 @@ test("macOS native Menu Bar Orb and gemini-agent provider whitelist are wired", 
   assert.match(menuSwift, /UNUserNotificationCenter/);
 });
 
-test("Studio Hub wires 2-Second QR Phone Pairing and RecodePhonePair", () => {
+test("Studio Hub wires QR Phone Pairing and RecodePhonePair", () => {
   const studio = fs.readFileSync(path.join(UI_DIR, "studio-hub.js"), "utf8");
   const pair = fs.readFileSync(path.join(UI_DIR, "phone-pair.js"), "utf8");
-  assert.match(studio, /2-Second QR Phone Pairing/);
+  assert.match(studio, /"QR Phone Pairing"/);
   assert.match(studio, /RecodePhonePair\?\.openModal/);
   assert.match(pair, /\/api\/phone-pair\/qr\.svg/);
 });
@@ -297,7 +297,7 @@ test("experience-mode.js registers 3 business templates and trial-gateway-client
   assert.match(safeCsv, /'=SUM\(1,2\)/);
 });
 
-test("Home/Topbar stay decluttered and backgrounds/themes include turbo GPU & 0ms-switch optimizations", () => {
+test("Home/Topbar stay decluttered and backgrounds/themes include turbo GPU & theme-switch optimizations", () => {
   const homeQs = fs.readFileSync(path.join(UI_DIR, "home-quickstart.js"), "utf8");
   const expMode = fs.readFileSync(path.join(UI_DIR, "experience-mode.js"), "utf8");
   const trialGw = fs.readFileSync(path.join(UI_DIR, "trial-gateway-client.js"), "utf8");

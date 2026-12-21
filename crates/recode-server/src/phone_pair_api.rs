@@ -1,4 +1,4 @@
-//! `📱 2-Second QR Phone Pairing` Owner API (`/api/phone-pair/*`).
+//! `📱 QR Phone Pairing` Owner API (`/api/phone-pair/*`).
 //!
 //! Keeps `recode dashboard` strictly loopback-only (`127.0.0.1`) by default while letting the owner
 //! open a time-boxed, 1-click revocable LAN/Tailscale Phone Bridge (`phone_bridge.rs`) gated by a

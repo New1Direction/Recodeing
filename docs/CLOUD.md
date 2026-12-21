@@ -15,7 +15,7 @@ Run Recodeing's persistent **Bots** controller and **ImOrb (`orbd`)** together o
    - **Protected path globs (`protected_globs`):** Any change touching sensitive paths (for example `migrations/**`, `solana/**`, `contracts/**`, `auth/**`, `payments/**`) is deterministically downgraded to `pr_only` even when the bot is set to `auto_deploy` or `staged_promote`.
 4. **Phone push alerts:** Durable, deduplicated outbox (`bot_notifications`) sending alerts via `ntfy`, Discord, Slack, or generic JSON webhook when a staged preview is ready to promote, a release goes live, or a release fails/rolls back.
 
-## 5-Minute Cloud Setup (Ubuntu/Debian + Tailscale)
+## Cloud Setup (Ubuntu/Debian + Tailscale)
 
 Recommended starter VM: **4–8 vCPU, 16–32 GB RAM, 100–200 GB SSD** (Hetzner / DigitalOcean / AWS). Keep production hosting (Vercel / Cloudflare) separate from this dev VM.
 

@@ -1,5 +1,5 @@
 "use strict";
-// `📱 2-Second QR Phone Pairing` Studio Modal & Mac Inbox Poller (`phone-pair.js`).
+// `📱 QR Phone Pairing` Studio Modal & Mac Inbox Poller (`phone-pair.js`).
 // Pure DOM construction only. Renders crisp local SVG QR codes (`/api/phone-pair/qr.svg`),
 // switches between Tailscale MagicDNS and Same Wi-Fi LAN endpoints, lists paired phones
 // with 1-click per-device revocation or full bridge shutdown, and delivers phone prompts
@@ -226,8 +226,8 @@
           ? "The single-use QR ticket was scanned or expired. Generate another QR to pair an additional phone."
           : "Phone Bridge is closed (0 LAN ports open).",
       );
-      const genBtn = make("button", "button primary", "Generate 2-Second Pairing QR");
-      setIco(genBtn, "phone", "Generate 2-Second Pairing QR", 14);
+      const genBtn = make("button", "button primary", "Generate Pairing QR");
+      setIco(genBtn, "phone", "Generate Pairing QR", 14);
       genBtn.type = "button";
       genBtn.addEventListener("click", () => startNewQr());
       expiredCard.append(msg, genBtn);
@@ -323,7 +323,7 @@
     header.style.alignItems = "center";
     header.style.marginBottom = "12px";
     const hTitle = make("strong", null);
-    setIco(hTitle, "phone", "2-Second QR Phone Pairing", 15);
+    setIco(hTitle, "phone", "QR Phone Pairing", 15);
     header.append(hTitle);
     const closeBtn = make("button", "button quiet", "Close");
     closeBtn.type = "button";

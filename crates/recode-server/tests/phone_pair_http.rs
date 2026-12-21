@@ -1,4 +1,4 @@
-//! Hermetic end-to-end HTTP integration tests for `📱 2-Second QR Phone Pairing` & Pocket Remote:
+//! Hermetic end-to-end HTTP integration tests for `📱 QR Phone Pairing` & Pocket Remote:
 //! - Loopback isolation (`active: false` before owner activation)
 //! - Crisp ISO 18004 SVG QR generation (`/api/phone-pair/qr.svg`)
 //! - Single-use `/pair/{ticket}` redemption -> `HttpOnly` `recode_phone_session` cookie + replay rejection
