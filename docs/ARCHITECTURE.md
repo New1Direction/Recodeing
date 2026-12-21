@@ -203,7 +203,7 @@ it checks the work and reference roots against opened directory identities; obse
 make the result unknown. The evidence remains unauthenticated and the reads are not atomic. Worker fingerprints use
 directory handles for file contents and directory modes; on Unix they check the root's identity
 before and after traversal. `read_file`, `search_code` file reads and the reads performed by
-`edit_file` also open files relative to the project directory without following links. `list_files`
+`patch` also open files relative to the project directory without following links. `list_files`
 opens and lists directory handles without following path links; the native ABI provides a bounded
 prefix listing with an explicit truncation flag. Search traversal, entry enumeration, target path
 checks, writes and other worker operations can still race filesystem changes; none of these

@@ -199,69 +199,112 @@ required). Creates missing parent directories. Writes to a temporary file in the
 then renames it into place, keeping the old file's mode. Returns the number of bytes written.
 Effect: `idempotent_effect`. Facts: `writes`.
 
-### `edit_file`
+### `patch`
 
-Replace one piece of text in a file.
+Edit, create or delete project files. One tool previews a change without writing, applies a
+previewed change, or applies a change directly. Earlier versions of this page described it under
+three names, `edit_file`, `patch_files` and `preview_patch`; no tool has those names.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `path` | string, required | Must exist. |
-| `old_text` | string, required | The text to replace. Must not be empty and must differ from `new_text`. |
-| `new_text` | string, required | The replacement. |
-| `replace_all` | boolean | Replace every occurrence. Default false. |
+| `dry_run` | boolean, required | `true` previews: nothing is written, and the result has a diff page and a `review_id`. `false` applies. |
+| `edits` | array | The changes, as described below. Needed for a preview and for an apply without a `review_id`. |
+| `review_id` | string | The 64 hexadecimal characters a preview returned. |
+| `diff_offset` | integer | Preview only: the byte of the diff where the page starts. Default 0. A nonzero value needs `review_id`. |
+| `diff_limit` | integer | Preview only: the page size in bytes, from 4 to 24576. Default 8192. |
 
-- `old_text` must occur exactly once unless `replace_all` is set. Multiple or overlapping matches
-  are refused. `replace_all` uses non-overlapping exact matches only.
+Each entry of `edits`:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `path` | string, required | The file. |
+| `op` | string | `update` (the default), `create` or `delete`. An entry with `content` and none of the update fields is a create. |
+| `content` | string | For `create`: the whole new file. |
+| `old_text`, `new_text` | strings | For `update`: one replacement. `old_text` must not be empty and must differ from `new_text`. |
+| `replace_all` | boolean | Replace every occurrence of `old_text`. Default false. |
+| `replacements` | array | For `update`, in place of the pair: 1 to 32 objects, each with `old_text`, `new_text` and an optional `replace_all`. |
+
+The three ways to call it:
+
+- **Preview:** `dry_run: true` with `edits`. Nothing is written. The result gives a review ID, the
+  byte range of the diff it shows, and that page of the redacted diff. To read the next page, send
+  the same `edits` with the `review_id` and the `diff_offset` the result names; changed inputs or
+  targets are refused. The gate checks a preview as `read_only`.
+- **Apply a preview:** `dry_run: false` with the `review_id`. `edits` can be left out; if sent,
+  they must be the ones previewed. The apply is refused when a target changed after the preview.
+  A delete is applied only this way.
+- **Apply directly:** `dry_run: false` with `edits` and no `review_id`. Accepted only when the gate
+  mode is `workspace`, `free` or `bypass`; in `ask` mode the call is refused and the error asks
+  for a preview. The rules at the top of this page say when a file must be read first.
+
+How an update finds its text:
+
+- `old_text` must match one place unless `replace_all` is set. Several matches, or matches that
+  overlap, are refused. `replace_all` uses non-overlapping exact matches only, at most 10,000.
 - When there is no exact match, three looser comparisons are tried in order: ignoring CRLF versus
   LF, ignoring trailing spaces, and allowing the same whitespace prefix on each nonblank line.
-  These comparisons match whole lines; a unique match is required, and the result says which
-  comparison was used. Looser matching never applies with `replace_all`.
-- If no match is found, the error reports nearby line numbers when available, without applying an edit.
-- The byte-order mark and final-newline state are kept. For a file with consistent LF or CRLF
-  endings, replacement newlines use that style. A replacement containing newlines is refused in a
-  mixed-ending file. The file is rechecked before replacement, although another writer can race it.
-- Initial and recheck reads open the file relative to the project directory without following links.
+  These comparisons match whole lines, and a unique match is required. When the prefix was needed,
+  it is added to each nonblank line of `new_text`. Looser matching never applies with
+  `replace_all`.
+- If no match is found, the error reports the closest lines and their current text when
+  available, without applying an edit.
+- Every replacement is matched against the file as it was before the call, so one cannot target
+  text that another inserted, and their order does not change the result. Ranges that overlap in
+  one file are refused, and so is a set of replacements that leaves the file unchanged.
+- For a file with consistent LF or CRLF endings, replacement newlines use that style. A
+  replacement containing newlines is refused in a mixed-ending file. When a file gets a single
+  replacement that reaches its start or its end, a byte-order mark or a final newline that was
+  there is kept.
+
+What is checked before the first write:
+
+- At most 8 files and 32 replacements in one call. Paths, replacement texts and new file contents
+  together are at most 1 MiB. Each file is at most 8 MiB, before and after the change.
+- Entries for the same file are joined when all of them are updates; two different operations on
+  one file are refused. On Unix, two paths that are the same file are refused.
+- Files are UTF-8 text, opened relative to the project directory without following links.
   Symlinks and hard-linked files are refused; relative paths are limited to 32 components, 4,096
-  bytes total and 255 bytes per component. The subsequent write is a separate operation and can race
-  concurrent filesystem changes.
-- Original and edited files may be up to 8 MiB. Files over 256 KiB are limited to 100,000 lines
-  before and after the edit and at most 10,000 exact matches; narrow `old_text` if needed. The
-  individual `old_text` and `new_text` inputs remain limited to 256 KiB each. Large edits and their
-  diffs use more time and memory.
-- Returns a unified diff, redacted before being capped at 16 KiB. Inspect the file when the diff
-  is redacted or truncated. The replacement uses a temporary file and rename; it is not an atomic
-  transaction with other files or concurrent writers.
+  bytes total and 255 bytes per component. Files with setuid, setgid or sticky bits, visible
+  extended attributes or ACLs are refused.
+- `create` is refused when something already exists at the path. Missing parent folders are made.
+- Text that looks like a credential is refused in a path, in `old_text`, in `new_text` and in
+  `content`. An update that would change, remove or add such text in a file is refused; the text
+  around it can be edited. A file that holds such text is not deleted.
 
-Effect: `non_idempotent_effect`. Facts: `writes`.
+What comes back:
 
-### `patch_files`
+- A preview's text starts with `No file contents were written.`, then the review ID, the byte
+  range, whether there is a later page, and the page. Its data is `recode-patch-review@v4`.
+- An apply's text is `Applied N edit(s) across M file(s) (+A/-R lines).` The unified diff goes to
+  the screen, redacted before being capped at 24 KiB. Inspect the file when the diff is redacted
+  or truncated.
+- After an apply, short checks run on the changed files: a Python parse and two `ruff` rules,
+  `node --check`, `tsc --noEmit`, `go vet` and `cargo check --offline`. Each runs only where its
+  program is installed and, for the last three, where the project root has `tsconfig.json`,
+  `go.mod` or `Cargo.toml`. Each is stopped after 8 seconds. The result then adds
+  `Auto-verify: ok (...)` or a check's output, capped at 4 KiB, and may name up to six files that
+  import the changed ones.
 
-Apply up to 32 exact replacements in up to eight existing UTF-8 project files. Input is an `edits`
-array: each entry has one relative `path` and either an `old_text`/`new_text` pair or a
-`replacements` array of those pairs. Each old text must match exactly once in the original file;
-replacement ranges in the same file must not overlap. The tool checks all targets before writing
-and returns a bounded, redacted diff. An optional `review_id` binds the call to a prior preview.
-Effect: `non_idempotent_effect`. Facts: `reads` and `writes` for every target.
+An updated or created file is written to a temporary file in its folder and renamed into place.
+An update is refused if the owner, group or mode cannot be kept, and the file is rechecked just
+before the rename, although another writer can race it.
 
-**Limits:** This is not a transaction. A crash, cancellation or failed write can leave some files
-changed. When it detects a potentially partial write, the tool reports an unknown outcome and the
-agent stops without retrying; a crash can leave no result. It does not
-parse patch envelopes or unified patches, create or delete files, or perform fuzzy matches. The
-diff can be truncated, and checks can race concurrent writers. See the [reference](REFERENCE.md)
-for file, credential, metadata, permission and review limits.
+Effect: `non_idempotent_effect`. Facts: `reads` for every target, and `writes` for every target of
+an apply.
 
-### `preview_patch`
-
-Accept the same `edits` input and return a redacted diff page and a content-bound
-`recode-patch-review@v3` review ID without writing file contents. To continue, supply the returned
-`next_diff_offset` as `diff_offset` with the same `review_id`; changed inputs or targets are
-refused. `patch_files` can optionally check that ID before applying. Effect: `read_only`. Facts:
-`reads` for every target.
-
-**Limits:** The ID is not authentication or proof of review. A page may omit earlier or later
-diff content, and the preview does not protect against later concurrent changes. Previous v1 and
-v2 IDs need a new preview. A person can inspect the same pages without a model with
-`recode patch preview`; see the [reference](REFERENCE.md) for its input, page and request limits.
+**Limits:** This is not a transaction. Every edit is checked before the first write. If a later
+write fails, a target changes or the call is cancelled between files, the tool puts back the files
+it had already changed. When it cannot, it reports an unknown outcome and the agent stops without
+retrying; a crash can leave some files changed and no result. The checks can race concurrent
+writers. It does not parse patch envelopes or unified patches, and it matches no more loosely
+than the three comparisons above. A review ID is not authentication or proof of review. It works
+for one apply, for five minutes, in the process that made the preview, which keeps at most 64. A
+page may omit earlier or later diff content. The checks after an apply are commands the gate was
+not asked about: the call reports files, not commands. They run through the same runner and booth
+as `execute_command`. A check that is missing, times out or is not run is left out without a
+note, so a result with no `Auto-verify` line says nothing about the code. A person can inspect a
+preview without a model with `recode patch preview`; see the
+[reference](REFERENCE.md#preview-an-edit-yourself) for its input, page and request limits.
 
 ### `list_files`
 
@@ -363,26 +406,6 @@ restoration, and mount changes can race it. This is not an OS sandbox.
 Effect: `read_only`. Facts: `reads`.
 
 ## Helpers
-
-### `overdub`
-
-Start a helper agent with its own context.
-
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `description` | string, required | A few words shown to the person. |
-| `prompt` | string, required | The whole brief. The helper knows nothing else. |
-| `player` | string | Run as a named player. Default: the take's own model and tools. |
-| `background` | boolean | Return at once; the report arrives later as a message. |
-| `resume` | string | The id of an earlier overdub to continue with its context. |
-
-Returns the helper's final message and its id. Overdubs may not start overdubs unless
-`limits.max_overdub_depth` allows it. Effect: `non_idempotent_effect`.
-
-### `needle`
-
-Find code by what it does rather than by its exact text. A fast helper searches and reads, then
-reports locations. Field: `query` (string, required). Effect: `read_only`.
 
 ### `load_riff`
 
@@ -487,6 +510,42 @@ settings: `"env": {"GITHUB_TOKEN": "${GITHUB_TOKEN}"}`.
 `tools.disable` and `tools.enable` apply to every tool by its full name; a trailing `*` matches
 a prefix (`mcp__github__*`).
 
+## Built in, not described here yet
+
+The source declares these tools too, and this page has no section for them yet. Each row quotes
+the first sentence of the description the model is given, as the source has it. Some are offered
+only with a setting or a flag, and this page does not yet say which. `find_takes`, `playback_take`
+and `list_riffs` have no heading of their own either, but they are described: the first two under
+[Other takes](#other-takes), the third under [`load_riff`](#load_riff).
+
+| Tool | What the model is told |
+| --- | --- |
+| `checklist_read` | Read the active Visual QA / Testing Checklist (title, counts, items, and evidence notes) so you can see remaining checks and verify what passed or failed. |
+| `checklist_update` | Update an item in the active Visual QA / Testing Checklist (`pending`, `running`, `pass`, `fail`, `skip`) with an optional single-line evidence note saved to disk and reflected live in the TUI. |
+| `checkpoint` | Save, list, or restore lightweight in-memory project file checkpoints before risky edits (`action`: "save", "list", or "restore"). |
+| `code_graph` | Build a deterministic local dependency & architecture knowledge graph across Rust, TypeScript/JavaScript, Python, and Go project files with explained import/mod edges and hub rankings (no vector store). |
+| `code_impact` | Analyze the blast radius of a symbol or file before refactoring: finds definitions, callers/references, transitive dependent files, and exact targeted test commands across Rust, TypeScript/JavaScript, Python, and Go. |
+| `delegate_edit` | Ask one editable helper to propose a change in a filtered temporary project copy. |
+| `delegate_edits` | Ask two or three independent editable helpers to work concurrently on separate copies of the same filtered starting snapshot. |
+| `delete_file` | Delete an existing regular file inside the project without following symlinks or removing hard-linked, directory, or protected targets. |
+| `find_mcp_tools` | Search deferred MCP tools by keyword in name or description and activate matching tools for the next steps in this turn. |
+| `librarian_subagent` | Shallow-clone or reuse an external repository (e.g. `owner/repo` or `https://github.com/owner/repo`) in an isolated read-only cache and run a bounded subagent to inspect upstream source code, types, and patterns. |
+| `list_symbols` | Extract a compact symbol outline (fn, struct, enum, trait, impl, type, const, mod, class, interface, method) across Rust, TypeScript/JavaScript, Python, and Go project files without following symlinks. |
+| `move_file` | Move or rename a regular project file inside the project, creating missing destination parent directories safely and refusing symlinks, hard-linked files, directories, and protected targets. |
+| `notes` | Read, write, or append working session notes that survive context compaction (`action`: read, write, append). |
+| `read_lessons` | Read verified project lessons recorded for this workspace. |
+| `recall_read` | Read exact verbatim turns (secret-redacted) from a saved conversation in `recode.db` by `take` ID and message sequence range (`start_seq`..=`end_seq`). |
+| `recall_search` | Fast regex/substring search over never-deleted local conversation transcripts (Bitter-Lesson memory). |
+| `record_lesson` | Persist a concise, verified project or toolchain lesson (e.g. required build flags, test commands, or invariant rules) so future turns and context compactions never repeat the mistake. |
+| `search_subagent` | Run a bounded read-only subagent directly on the project (no repo copy) to answer a broad code search question and return only concise conclusions with file paths and line numbers. |
+| `swarm` | Coordinate a live multi-agent Swarm visible in the Swarms panel: set `title`, update task `groups`/`task_title` (`tasks`), `add` specialized workers (`inherit`, `share` git worktree, or `branch`) or sharded batches (`tasks`/`n`), `post` `@mention` updates on the shared board, inspect `status`, list/switch `models`/`model`, attach visual `capture` screenshots, `wait` reactively for worker progress, or `kill` finished workers. |
+| `verify_ui` | Render and interactively verify a local web UI (project-relative `.html` path or `http://127.0.0.1:PORT` loopback URL) at desktop (`1280x800`), mobile (`390x844`), or `both` viewports. |
+| `vm_exec` | Run a shell command inside a clean, isolated Linux sandbox with a safe copy of the project at /work. |
+
+**Limits:** a row is the model's description, not a contract: it gives no inputs, no result and no
+limits. The sentences were copied by hand, and the test that checks this page compares names only,
+so a sentence here can fall behind the source.
+
 ## Not built yet
 
 No source registers a tool by any of these names. A model that calls one gets the error
@@ -495,15 +554,17 @@ No source registers a tool by any of these names. A model that calls one gets th
 | Tool | Feature |
 | --- | --- |
 | `make_image` | Sleeve: image generation. |
-| `dig_repos` | Digger: reading other repositories. |
+| `dig_repos` | Digger: reading other repositories. `librarian_subagent`, in the table above, does this today. |
 | `set_loop` and friends | The sequencer. |
-| `find_tools` | Deferred tools for large MCP catalogs. |
+| `find_tools` | Deferred tools for large MCP catalogs. `find_mcp_tools`, in the table above, does this today. |
 | `command_status` | Background commands: waiting for one and reading its new output. |
 | `stop_command` | Background commands: stopping one and everything it started. |
 | `fetch_page` | Fetching a URL and returning it as Markdown. |
 | `search_web` | Searching the web through a search service that Recodeing calls. |
 | `inspect_media` | Scope: looking at an image or a PDF. |
 | `second_ear` | Asking a second model for a plan, a review or a second opinion. |
+| `overdub` | Starting a helper agent with its own context. `delegate_investigation`, `delegate_investigations`, `delegate_edit` and `delegate_edits` start helpers today. |
+| `needle` | Finding code by what it does and not by its exact text. `search_subagent`, in the table above, answers a broad code search question today. |
 
 What exists today where these would be:
 
@@ -522,5 +583,8 @@ What exists today where these would be:
   that asks for changes goes back to the lead model. The agent runs this step itself; it is not
   a tool the model calls.
 
-**Limits:** this list is kept by hand. Nothing checks this page against the tools the code
-registers, so a section above can be out of date.
+**Limits:** this list is kept by hand. `tests/tools-doc.test.cjs` compares names only: every
+`### ` section must be a tool that `recode-tools` or `recode-agent` declares, and every tool they
+declare must be named on this page. It does not read what a section says, so a section above can
+still describe its tool wrongly. It does not read the Pressings tools, which another crate
+declares.
