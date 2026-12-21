@@ -199,3 +199,73 @@ test("Hands-on-keyboard approval shortcuts (⌘Enter, y/n, 1-5, Esc) and native 
   await sandbox.RecodeAgentReady.pickNativeWorkspace();
   assert.equal(switchedTo, "/tmp/my-repo");
 });
+
+// ---- First run: a person with no model connected -------------------------------------------
+// The server keeps two records of the model in use (the live session's, and the one the Models
+// panel reports), and the composer's model menu only moves the first. So these rules do not ask
+// "is the lead model's account connected". They ask the one thing that is always known:
+// which accounts are connected.
+
+test("connectedAccounts lists the accounts that are connected, and nothing else", () => {
+  const { sandbox } = loadAgentReady();
+  const list = sandbox.RecodeAgentReady.connectedAccounts;
+  const providers = [
+    { id: "anthropic", connected: false },
+    { id: "chatgpt", connected: true },
+    { id: "local", connected: false },
+  ];
+  assert.deepEqual(Array.from(list({ providers })), ["chatgpt"]);
+  assert.deepEqual(Array.from(list({ providers: providers.map((p) => ({ ...p, connected: false })) })), []);
+  assert.deepEqual(Array.from(list(null)), []);
+});
+
+test("the page asks for an account before it starts a turn that can only fail", () => {
+  const dash = fs.readFileSync(path.join(UI_DIR, "dashboard.js"), "utf8");
+  const start = dash.indexOf("async function submitPromptText(");
+  const body = dash.slice(start, dash.indexOf("\nui.composer.addEventListener(", start));
+  const gate = body.indexOf("RecodeAgentReady?.connectedAccounts?.(providersState).length === 0");
+  assert.ok(gate > 0, "submitPromptText checks that an account is connected");
+  // Until the accounts are loaded the page cannot tell, so it sends as before.
+  assert.match(body.slice(gate - 80, gate), /sessionMode === "live" && providersState && /);
+  // A `!` shell line needs no model, so the check comes after it and before anything is sent.
+  assert.ok(gate > body.indexOf("runInlineBangShell("), "the check comes after the ! shell line");
+  assert.ok(gate < body.indexOf("send({"), "the check comes before the message is sent");
+  const held = body.slice(gate, body.indexOf("return false;", gate));
+  assert.match(held, /openModelsModal\(\);/);
+  assert.match(held, /setModelsFeedback\("Connect a model to send your message\. It is kept/);
+  // The held message is not cleared from the box.
+  assert.doesNotMatch(held, /ui\.prompt\.value = ""/);
+});
+
+test("the first account connected becomes the model in use", () => {
+  const dash = fs.readFileSync(path.join(UI_DIR, "dashboard.js"), "utf8");
+  const start = dash.indexOf("async function activateConnectedProviderIfInterrupted(");
+  const body = dash.slice(start, dash.indexOf("\nfunction ", start + 1));
+  // Before, this ran only after a failed send, so connecting first and then sending still failed.
+  const only = body.indexOf("RecodeAgentReady?.connectedAccounts?.(providersState).join() === providerId");
+  assert.ok(only > 0, "it also acts when the new account is the only one connected");
+  // An account whose model is already in use is left alone: nothing to switch.
+  assert.match(body, /inUse !== providerId/);
+  assert.ok(only < body.indexOf("await switchModel("), "the check decides whether to switch");
+});
+
+test("the first screen's connect card names plan sign-in, in plain words", () => {
+  const html = fs.readFileSync(path.join(UI_DIR, "index.html"), "utf8");
+  const card = html.slice(html.indexOf('id="onboarding-card"'), html.indexOf('id="onboarding-actions"'));
+  assert.match(card, /Sign in with your Claude, ChatGPT or Gemini plan, or add an API key\./);
+  assert.doesNotMatch(card, /WebGPU/);
+  assert.match(html, /id="onboarding-connect"[^>]*>\s*Connect a model\s*</);
+  const dash = fs.readFileSync(path.join(UI_DIR, "dashboard.js"), "utf8");
+  assert.doesNotMatch(dash, /Connect Claude \/ OpenAI \/ OpenRouter/);
+  assert.match(dash, /getElementById\("onboarding-connect"\)\?\.addEventListener\("click", openModelsModal\);/);
+});
+
+test("an API key or local server connected first is treated the same as a plan sign-in", () => {
+  const dash = fs.readFileSync(path.join(UI_DIR, "dashboard.js"), "utf8");
+  const start = dash.indexOf("async function connectProvider(");
+  const body = dash.slice(start, dash.indexOf("\nasync function ", start + 1));
+  const call = body.indexOf("if (!payload.clear) await activateConnectedProviderIfInterrupted(payload.provider);");
+  assert.ok(call > 0, "a saved key goes through the same step as a plan sign-in");
+  // It runs on the fresh account list, after the save succeeded.
+  assert.ok(call > body.indexOf("renderProvidersModal(data);"), "the account list is fresh by then");
+});

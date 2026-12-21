@@ -426,7 +426,7 @@
       buildMenuItem(
         "ship",
         "Ship & Publish",
-        "Deploy live public HTTPS URL (Cloud RecodeDB) or open a 5-chapter GitHub PR",
+        "Export or deploy a web app with your own hosting account, or open a GitHub pull request",
         "",
         () => globalThis.RecodeShip?.openModal?.(""),
       ),
