@@ -162,12 +162,14 @@ when a diff is redacted or shortened. If a command's output exceeded capture lim
 interrupted, its streams are omitted because partial credentials may not be recognizable. The
 known exit status is retained, and the command is not repeated automatically.
 
-The normal agent and swarm builder can use `patch_files` to make up to 32 exact replacements
-across up to eight existing project files in one call. Each path appears once. A file can use a
-single `old_text` and `new_text` pair, or a `replacements` array, as in this tool input:
+The normal agent and swarm builder can use `patch` to make up to 32 replacements across up to
+eight project files in one call; an entry can also create or delete a file. [TOOLS.md](TOOLS.md#patch)
+lists every field. A file can use a single `old_text` and `new_text` pair, or a `replacements`
+array, as in this tool input:
 
 ```json
 {
+  "dry_run": true,
   "edits": [
     {"path": "src/example.rs", "replacements": [
       {"old_text": "old first", "new_text": "new first"},
@@ -178,34 +180,35 @@ single `old_text` and `new_text` pair, or a `replacements` array, as in this too
 }
 ```
 
-Each `old_text` must occur exactly once in the original file; replacement ranges in that file
-must not overlap. Replacements are matched against the original contents, so one cannot target
+Each `old_text` must occur exactly once in the original file unless `replace_all` is set;
+replacement ranges in that file must not overlap. Replacements are matched against the original contents, so one cannot target
 text inserted by another. Their order in the input does not change the resulting file. A set of
 replacements that leaves a file unchanged is refused. It checks every target and replacement
-before the first write; permission checks cover every path. Paths must be distinct, relative and free of
-links, and each file is limited to 256 KiB. The combined path and replacement input is limited
-to 512 KiB. It refuses recognized credential-like text in its inputs, and any edit that would change,
+before the first write; permission checks cover every path. Paths must end inside the project and
+be free of links, and each file is limited to 8 MiB. The combined path and replacement input is
+limited to 1 MiB. It refuses recognized credential-like text in its inputs, and any edit that would change,
 remove or add such text in a file; the text around it can be edited. It does not delete a file that
-holds such text. The returned diff body
+holds such text. The diff shown for an applied edit
 is capped at 24 KiB and is redacted before shortening. On Unix, preflight also refuses two paths
 that identify the same file, including case aliases on a case-insensitive filesystem. It refuses
 special permission bits and files with visible extended attributes or ACLs, and stops if it cannot
 verify attributes. It checks that each replacement can retain the original owner, group and mode.
 
-They can first call `preview_patch` with the same edits to see a diff without writing file
-contents. It returns a `recode-patch-review@v3` review ID and the first page of the redacted diff.
-Previous v1 and v2 IDs are not accepted; make a new preview before applying an older reviewed
-request. Passing the ID to `patch_files` is optional; when supplied, the edit is refused if the
+With `dry_run: true` the call is a preview: it shows a diff without writing file contents, and
+returns a `recode-patch-review@v4` review ID and the first page of the redacted diff. An ID works
+for one apply, for five minutes, in the process that made the preview. With `dry_run: false` and
+that ID the edit is applied; it is refused if the
 project path, ordered file paths and replacement pairs, original or proposed contents, redacted
-diff, or observed file identity, owner, group or mode differ. The project path must be UTF-8 and
+diff, or observed file identity, owner, group or mode differ. An apply without an ID is accepted
+only when the gate mode is `workspace`, `free` or `bypass`, and never for a delete. The project path must be UTF-8 and
 free of recognized credential patterns and unsafe display controls to make a review ID.
 
-To read the next page, call `preview_patch` again with the same `edits`, the returned `review_id`,
-and `diff_offset` set to the previous `next_diff_offset`. The offset counts UTF-8 bytes in the
+To read the next page, call `patch` again with `dry_run: true`, the same `edits`, the returned
+`review_id`, and `diff_offset` set to the previous `next_diff_offset`. The offset counts UTF-8 bytes in the
 redacted diff, not lines in a file. The structured result contains `diff_page`, `diff_offset`,
 `diff_end`, `diff_total_bytes`, and `next_diff_offset`; `null` means there is no later page. A
 nonzero offset requires the review ID. A changed request, target, or rendered diff is refused.
-Pages default to 2 KiB and `diff_limit` can be set from 4 bytes to 24 KiB. The terminal can still
+Pages default to 8 KiB and `diff_limit` can be set from 4 bytes to 24 KiB. The terminal can still
 shorten larger pages and replaces terminal control characters; JSON output includes the bounded
 redacted page. Each page rechecks the files and repeats the edit input in the conversation; large
 reviews can use substantial time and context. The normal per-turn request limit still applies, so
@@ -218,7 +221,7 @@ two reviewed inputs are identical, and redaction cannot recognize every secret.
 ### Preview an edit yourself
 
 You can inspect the same edit without starting a model. Save an object containing only `edits`,
-using the input shape above, then run from the project root:
+in the shape above and without `dry_run`, then run from the project root:
 
 ```sh
 cat proposed-edit.json | recode patch preview --json
@@ -247,15 +250,16 @@ authenticate the input or review ID, and it cannot prove that any page was read.
 secrets, and filesystem checks can race other processes. Stop concurrent writers and recheck the
 files before applying a reviewed edit.
 
-**Multi-file edit limits:** `patch_files` does not create or delete files, parse unified patches,
-or perform fuzzy matching. It replaces exact text, including line endings, without automatically
-changing the file's style. It is not a transaction: concurrent writers, a crash or an I/O error
-can leave only some files changed. If a write was attempted and its outcome is uncertain, the
+**Multi-file edit limits:** `patch` does not parse unified patches. When `old_text` has no exact
+match it tries the three whitespace comparisons that [TOOLS.md](TOOLS.md#patch) lists, and no
+looser matching. It is not a transaction: it puts back the files it changed when a later write
+fails, but concurrent writers, a crash or an I/O error can leave only some files changed. If a write was attempted and its outcome is uncertain, the
 turn stops without an automatic retry; inspect the files before continuing. The path and content
 checks can race another process, cancellation can wait for file I/O or diff generation, and the
 credential detector can miss secrets or reject harmless text. The normal gate and protected-path
-checks apply to every target. Custom hooks or per-tool rules that name only `edit_file` or
-`write_file` do not automatically cover `patch_files`; update those matchers as needed. Some
+checks apply to every target. Custom hooks or per-tool rules that name only `write_file` do not
+automatically cover `patch`, and one that names `edit_file`, `patch_files` or `preview_patch`
+names no tool the agent has; update those matchers as needed. Some
 filesystem attributes may be hidden from the check, and timestamps are not preserved.
 
 Conversations are saved to `~/.local/share/recode/recode.db` by default. `RECODE_HOME` moves the
@@ -1556,7 +1560,7 @@ ancestor links, mount changes, renames, concurrent writes and special-file repla
 outside that check. Editable helpers, standalone swarms and local workers use the same initial reader.
 Diff generation, check-copy construction and retained handoff planning also open input files
 relative to directory handles. Handoff target reads and worker fingerprint reads use the same
-approach, as do `read_file`, `search_code` file reads and the reads performed by `edit_file`.
+approach, as do `read_file`, `search_code` file reads and the reads performed by `patch`.
 Search traversal, enumeration, target path checks, later writes and other worker operations can
 still race.
 The final report is limited to 16 KiB; omitted report text is not retained. Tool failures are counted, and claims
@@ -2772,7 +2776,7 @@ No live model was tested in this environment.
   UTF-8 byte position in the redacted text; the file must stay unchanged between requests.
   Recognized credentials are redacted from the entire file before paging, so large reads cost more
   time and memory. Files with recognized multiline secrets are refused when redaction
-  would change line numbers. `read_file` and `edit_file` reads open files relative to the project
+  would change line numbers. `read_file` and `patch` reads open files relative to the project
   directory without following links; hard-linked files and paths beyond 32 components or 4,096 bytes
   are refused. `list_files` opens directory components without following links and returns at most
   1,000 entries and 24 KiB with a truncation notice. It returns names as JSON strings, escapes control and bidirectional formatting
