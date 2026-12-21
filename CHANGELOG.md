@@ -2,7 +2,7 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
-## [Unreleased]
+## [1.25.0] - 2026-12-21
 
 ### Added
 - **A command can ask to run outside the sandbox, and you answer in the chat (`crates/recode-gate/src/outside_sandbox.rs`).** `execute_command` takes `outside_sandbox: true` for a command that needs the network or a file outside the project, such as `gh` or a package install. You are asked first in every permission mode: **Allow once**, **Always allow `<program>` outside the sandbox** (kept per project in `outside-sandbox.json` in your data folder), or **Deny**. Only the approved call leaves the sandbox, and its output says so. When a confined command's output shows a refused write or a failed network lookup, the result now tells the model how to ask. Limits: "always allow" trusts the program with any arguments and with whatever it runs itself (git hooks, npm scripts, a Makefile); it covers a later line only when the shell opens no file for it and every program on it is allowed, so `gh … > out.json` and `gh … | jq …` ask again until `jq` is allowed too; shells, interpreters, wrappers and launchers are never offered; a run that cannot ask does not run the command; a command outside the sandbox can read your credential stores and change any of your files ([leaving the sandbox](docs/SAFETY.md#leaving-the-sandbox)).
