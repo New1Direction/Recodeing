@@ -2,7 +2,7 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
-## [Unreleased]
+## [1.27.1] - 2026-12-21
 
 ### Added
 - **Open preview: after a turn that wrote a web page, the latest-turn bar offers the page itself (`ui/receipt.js`, `ui/app-creator.js`).** "Make me a one-page website" used to end with screenshots in the chat and no way to open the page. The bar now shows an Open preview button that opens the page beside the chat, in the live preview that was already under Studio. It offers the first `.html` file the turn wrote; a turn that wrote only styles or scripts offers the page shown last. Limits: it reads the file names the tools reported, so a page written by a shell command is not noticed. A project that needs a dev server (React, Vite and the like) is not offered: start it from the preview's own menu. The page offered last is forgotten when the window is reloaded.
