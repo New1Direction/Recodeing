@@ -758,6 +758,11 @@ pre,
   color: var(--mint);
 }
 
+/* Open preview sits at the right of the latest-turn bar, beside Details. */
+#receipt-preview {
+  margin-left: auto;
+}
+
 .receipt-expand-hint {
   font-size: 11.5px;
   color: var(--muted);
