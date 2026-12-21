@@ -3,38 +3,19 @@
 #
 # Safely configures (with hidden `read -r -s` input — NEVER echoing secret values or writing
 # secrets to git):
-#   1. Cloudflare Worker Trial & Stripe Pro Gateway (`UPSTREAM_API_KEY` + optional Stripe secrets)
-#   2. Custom Domain (`site/CNAME` + exact GitHub Pages DNS records)
-#   3. Apple Developer ID `.dmg` Notarization (`APPLE_*` 6 GitHub Actions secrets)
-#   4. Package & Editor Marketplaces (`NPM_TOKEN`, `VSCE_PAT`, `OVSX_PAT`, `HOMEBREW_TAP_TOKEN`)
+#   1. Custom Domain (`site/CNAME` + exact GitHub Pages DNS records)
+#   2. Apple Developer ID `.dmg` Notarization (`APPLE_*` 6 GitHub Actions secrets)
+#   3. Package & Editor Marketplaces (`NPM_TOKEN`, `VSCE_PAT`, `OVSX_PAT`, `HOMEBREW_TAP_TOKEN`)
 #
 # Usage:
-#   ./scripts/configure-live-launch.sh                  # interactive menu for all 4 sections
-#   ./scripts/configure-live-launch.sh --gateway        # Cloudflare UPSTREAM_API_KEY + Stripe only
+#   ./scripts/configure-live-launch.sh                  # interactive menu for all 3 sections
 #   ./scripts/configure-live-launch.sh --domain foo.com # set site/CNAME and print DNS instructions
 #   ./scripts/configure-live-launch.sh --apple          # Apple Developer ID + Notary secrets only
 #   ./scripts/configure-live-launch.sh --marketplaces   # npm / VS Code / OpenVSX / Homebrew tokens
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-GW_DIR="$ROOT_DIR/cloud/trial-gateway"
 REPO="${RECODE_GH_REPO:-New1Direction/Recodeing}"
-LIVE_GW_URL="https://recodeing-trial-gateway.rebaserh-web.workers.dev"
-
-put_wrangler_secret() {
-  local name="$1" prompt_label="$2"
-  printf "  %s (typing hidden, Enter to skip): " "$prompt_label"
-  local val=""
-  read -r -s val || true
-  echo ""
-  if [[ -z "$val" ]]; then
-    echo "    -> skipped $name"
-    return 0
-  fi
-  (cd "$GW_DIR" && printf '%s' "$val" | npx --yes wrangler secret put "$name" >/dev/null)
-  unset val
-  echo "    -> uploaded $name to Cloudflare Worker"
-}
 
 put_gh_secret_hidden() {
   local name="$1" prompt_label="$2"
@@ -82,34 +63,10 @@ put_gh_secret_file_b64() {
   echo "    -> encoded & set GitHub secret $name on $REPO"
 }
 
-configure_gateway() {
-  echo ""
-  echo "=== [1/4] Cloudflare Free-Trial & Stripe Pro Gateway ==="
-  echo "  Accepts any Google Gemini key (AIza...), OpenRouter key (sk-or-...), or OpenAI key (sk-proj-...)."
-  echo "  Tip: get a Gemini key at https://aistudio.google.com/apikey or OpenRouter key at https://openrouter.ai/keys"
-  put_wrangler_secret "UPSTREAM_API_KEY" "UPSTREAM_API_KEY"
-
-  printf "  Configure Stripe \$20/mo Pro & \$39/seat Team checkout now? [y/N]: "
-  local ans=""
-  read -r ans || true
-  if [[ "$ans" =~ ^[Yy]$ ]]; then
-    put_wrangler_secret "STRIPE_SECRET_KEY" "STRIPE_SECRET_KEY (sk_live_...)"
-    put_wrangler_secret "STRIPE_WEBHOOK_SECRET" "STRIPE_WEBHOOK_SECRET (whsec_...)"
-    put_wrangler_secret "STRIPE_PRO_PRICE_ID" "STRIPE_PRO_PRICE_ID (price_... for \$20/mo)"
-    put_wrangler_secret "STRIPE_TEAM_PRICE_ID" "STRIPE_TEAM_PRICE_ID (price_... for \$39/seat)"
-  fi
-
-  if command -v curl >/dev/null 2>&1; then
-    echo "  Verifying live gateway ($LIVE_GW_URL/api/trial/status)..."
-    curl -fsS "$LIVE_GW_URL/api/trial/status" || true
-    echo ""
-  fi
-}
-
 configure_domain() {
   local domain="${1:-}"
   echo ""
-  echo "=== [2/4] Custom Domain (GitHub Pages site/CNAME) ==="
+  echo "=== [1/3] Custom Domain (GitHub Pages site/CNAME) ==="
   if [[ -z "$domain" ]]; then
     printf "  Enter custom domain (e.g. recodeing.com, or Enter to skip): "
     read -r domain || true
@@ -138,7 +95,7 @@ configure_domain() {
 
 configure_apple() {
   echo ""
-  echo "=== [3/4] Apple Developer ID Signing & Notarized .dmg Releases ==="
+  echo "=== [2/3] Apple Developer ID Signing & Notarized .dmg Releases ==="
   echo "  Requires an Apple Developer Program account (https://developer.apple.com/account)."
   echo "  Note: all 6 APPLE_* secrets must be set together so release.yml signs & notarizes .dmg files."
   printf "  Configure Apple Developer ID & Notary secrets on %s now? [y/N]: " "$REPO"
@@ -158,7 +115,7 @@ configure_apple() {
 
 configure_marketplaces() {
   echo ""
-  echo "=== [4/4] Automated Package & Editor Marketplaces ==="
+  echo "=== [3/3] Automated Package & Editor Marketplaces ==="
   printf "  Configure npm / VS Code / OpenVSX / Homebrew tokens on %s now? [y/N]: " "$REPO"
   local ans=""
   read -r ans || true
@@ -174,9 +131,6 @@ configure_marketplaces() {
 
 MODE="${1:---all}"
 case "$MODE" in
-  --gateway)
-    configure_gateway
-    ;;
   --domain)
     configure_domain "${2:-}"
     ;;
@@ -187,7 +141,6 @@ case "$MODE" in
     configure_marketplaces
     ;;
   --all|"")
-    configure_gateway
     configure_domain ""
     configure_apple
     configure_marketplaces
@@ -195,7 +148,7 @@ case "$MODE" in
     echo "Done! Run ./scripts/launch-preflight.sh anytime to audit live status."
     ;;
   *)
-    echo "usage: $0 [--all | --gateway | --domain <domain> | --apple | --marketplaces]" >&2
+    echo "usage: $0 [--all | --domain <domain> | --apple | --marketplaces]" >&2
     exit 2
     ;;
 esac

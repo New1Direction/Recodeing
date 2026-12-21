@@ -36,7 +36,6 @@ jobs:
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'crates/**'
-              - 'cloud/**'
               - 'native/**'
               - 'engine/**'
               - 'orbd/**'

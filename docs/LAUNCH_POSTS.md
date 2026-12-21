@@ -41,7 +41,7 @@ https://new1direction.github.io/Recodeing/
 **Post 2:**
 Most "AI app builders" lock your data inside proprietary cloud silos or burn $10 in tokens before showing a working screen.
 
-Recodeing renders real HTML/JS + `RecodeDB` apps in under a second, saves plain files you own forever, and connects to your existing Claude, ChatGPT, or Gemini plan (or 3 free hosted builds).
+Recodeing renders real HTML/JS + `RecodeDB` apps in under a second, saves plain files you own forever, and connects to your existing Claude, ChatGPT, or Gemini plan.
 
 **Post 3:**
 Need full engineering power? Flip from **Builder** to **Pro Dev** (or run `recode` in Terminal):
@@ -82,6 +82,5 @@ GitHub: https://github.com/New1Direction/Recodeing
 
 ## Limits
 
-- **Hosted Free Trial requires `UPSTREAM_API_KEY` on the Cloudflare Worker:** Until `UPSTREAM_API_KEY` is uploaded via `./scripts/configure-live-launch.sh --gateway`, the 3 instant starter apps (`quotes`, `inventory`, `booking`) and 1-click Cloud Site Publishing (`/s/<slug>/` + `RecodeDB`) work immediately without an API key, while free hosted LLM turns require the Worker's upstream key (or connecting a personal Claude, ChatGPT, Gemini, or Ollama plan).
 - **macOS Gatekeeper notarization:** Direct `.dmg` downloads open without Gatekeeper's unidentified-developer dialog only after all 6 `APPLE_*` secrets are configured in GitHub Actions (`./scripts/configure-live-launch.sh --apple`).
 

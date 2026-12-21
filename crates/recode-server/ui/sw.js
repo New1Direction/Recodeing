@@ -101,7 +101,6 @@ const CORE_ASSETS = [
   "./home-quickstart.js",
   "./business-starters.js",
   "./experience-mode.js",
-  "./trial-gateway-client.js",
   "./studio-hub.js",
   "./wasm/recode_wasm.js",
   "./wasm/recode_wasm_bg.wasm",

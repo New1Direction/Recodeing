@@ -1,14 +1,14 @@
 # Consumer & Business Launch Checklist
 
-**This is a draft that was never sent.** It was written when Recodeing was pitched as an app builder with paid plans, before the product was narrowed to the developer agent. The speeds in it are not measured, the prices are not for sale, and the install commands are not published. The [README](../README.md) says what holds today.
+**This is a draft that was never sent.** It was written when Recodeing was pitched as an app builder with paid plans, before the product was narrowed to the developer agent. The speeds in it are not measured and the install commands are not published. The trial gateway and paid plans it described have been removed from the repository. The [README](../README.md) says what holds today.
 
-Everything required to ship **Recodeing** to everyday consumers (notarized `.dmg` + zero-key Browser/Desktop trial) and business buyers (`$20/mo` Pro Builder + `$39/seat` Team Control) is wired into the repository.
+Everything required to ship **Recodeing** to everyday consumers (notarized `.dmg`) is wired into the repository.
 
 Run the **1-command interactive hidden-input configurator** (never echoes secret values or writes secrets to git) and preflight doctor anytime:
 
 ```sh
-./scripts/configure-live-launch.sh   # Interactive wizard: Cloudflare Gateway, Custom Domain, Apple Notarization & Marketplaces
-./scripts/launch-preflight.sh        # Audit configured GitHub secrets (names only), custom domain & live gateway status
+./scripts/configure-live-launch.sh   # Interactive wizard: Custom Domain, Apple Notarization & Marketplaces
+./scripts/launch-preflight.sh        # Audit configured GitHub secrets (names only) & the custom domain
 ```
 
 ---
@@ -54,29 +54,6 @@ echo "recodeing.com" > site/CNAME
 
 ---
 
-## 4. Deploy the "First 3 Builds Free" + Stripe `$20/mo` Pro Gateway (`cloud/trial-gateway/`)
-
-The zero-dependency Cloudflare Worker in `cloud/trial-gateway/` gives brand-new visitors **3 free instant app builds** (with per-device quota + a hard global daily USD circuit breaker so abuse can never exceed your daily cap) and upgrades customers cleanly via **Stripe Checkout** (`$20/mo` Pro or `$39/seat` Business):
-
-```sh
-cd cloud/trial-gateway
-npx wrangler kv namespace create RECODE_TRIAL_KV
-# Paste the KV namespace id into wrangler.toml, then set secrets:
-npx wrangler secret put UPSTREAM_API_KEY        # OpenRouter, Gemini, or Anthropic API key
-npx wrangler secret put LICENSE_SIGNING_SECRET  # 32+ byte random HMAC secret (`openssl rand -hex 32`)
-npx wrangler secret put STRIPE_SECRET_KEY       # sk_live_...
-npx wrangler secret put STRIPE_WEBHOOK_SECRET   # whsec_...
-npx wrangler secret put STRIPE_PRO_PRICE_ID     # price_... ($20/mo Pro plan)
-npx wrangler secret put STRIPE_TEAM_PRICE_ID    # price_... ($39/seat Business plan)
-npx wrangler deploy
-```
-
-Once deployed, users can connect the gateway in 1 click inside **Home → Instant Free Builds** (or pre-bake the Worker URL in `globalThis.__RECODE_TRIAL_GATEWAY__`).
-
----
-
 ## Limits
 
 - **Apple notarization requires all 6 secrets:** If none of the 6 `APPLE_*` secrets are set, macOS releases continue building with ad-hoc code signatures; if some (but not all 6) are set, the release fails closed rather than shipping partially signed binaries.
-- **Cloudflare KV eventual consistency:** Free-trial quota counters and `DAILY_FREE_BUILD_CAP` stored in Cloudflare KV are eventually consistent (~60s across distant edge PoPs), so concurrent bursts across multiple PoPs can slightly exceed `DAILY_FREE_BUILD_CAP` by a few requests; set a matching monthly hard spend limit on your upstream OpenRouter / Gemini / Anthropic API key as a hard backstop.
-- **License revocation TTL:** `rc_pro_...` subscription tokens expire every 35 days and are checked against `revoked:<customer_id>` in KV on every request upon Stripe `customer.subscription.deleted` or non-active `customer.subscription.updated` webhooks.

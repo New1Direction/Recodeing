@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Consumer & Business Launch Preflight Doctor (`scripts/launch-preflight.sh`).
 # Audits distribution readiness across Apple Developer ID notarization, npm (`npx recodeing`),
-# VS Code Marketplace + OpenVSX (`.vsix`), Homebrew tap, GitHub Pages custom domain, and the
-# Cloudflare "3 Free Builds + Stripe Pro" Trial Gateway — printing secret NAMES only (never values).
+# VS Code Marketplace + OpenVSX (`.vsix`), Homebrew tap and the GitHub Pages custom domain,
+# printing secret NAMES only (never values).
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -12,7 +12,7 @@ VERSION="$(node scripts/version.cjs print)"
 echo "=== Recodeing v${VERSION} Launch & Distribution Preflight ==="
 echo ""
 
-echo "[1/4] Checking repository version & local packaging artifacts..."
+echo "[1/3] Checking repository version & local packaging artifacts..."
 node scripts/version.cjs check
 echo "  OK: all 14 versioned manifests agree on v${VERSION}"
 
@@ -29,7 +29,7 @@ if command -v npm >/dev/null 2>&1; then
 fi
 
 echo ""
-echo "[2/4] Checking GitHub repository distribution secrets (names only)..."
+echo "[2/3] Checking GitHub repository distribution secrets (names only)..."
 if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
   REPO="${RECODE_GH_REPO:-New1Direction/Recodeing}"
   SECRETS_LIST="$(gh secret list --repo "$REPO" --json name --jq '.[].name' 2>/dev/null || true)"
@@ -56,26 +56,12 @@ else
 fi
 
 echo ""
-echo "[3/4] Checking custom domain (site/CNAME)..."
+echo "[3/3] Checking custom domain (site/CNAME)..."
 if [[ -f site/CNAME ]]; then
   echo "  OK: custom domain configured -> $(cat site/CNAME)"
 else
   echo "  NOTE: no site/CNAME yet (currently serving at github.io/Recodeing/)."
   echo "        Add your domain with: echo 'recodeing.com' > site/CNAME"
-fi
-
-echo ""
-echo "[4/4] Checking Cloudflare Trial & Stripe Pro Worker (cloud/trial-gateway/)..."
-if [[ -f cloud/trial-gateway/worker.js && -f cloud/trial-gateway/wrangler.toml ]]; then
-  echo "  OK: cloud/trial-gateway/worker.js & wrangler.toml ready"
-  if command -v curl >/dev/null 2>&1; then
-    GW_JSON="$(curl -fsS --max-time 4 https://recodeing-trial-gateway.rebaserh-web.workers.dev/api/trial/status 2>/dev/null || true)"
-    if [[ -n "$GW_JSON" ]]; then
-      echo "  LIVE: $GW_JSON"
-    fi
-  fi
-else
-  echo "  MISSING: cloud/trial-gateway/"
 fi
 
 echo ""

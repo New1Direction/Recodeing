@@ -1,4 +1,4 @@
-/* Consumer "Builder" vs Pro "Dev" Mode Switcher & Hosted Cloud Gateway Strip (theme-aware). */
+/* Consumer "Builder" vs Pro "Dev" Mode Switcher (theme-aware). */
 
 .rc-studio-mode-bar {
   display: flex;
@@ -74,12 +74,3 @@ body.rc-mode-builder .rc-dev-only-ctrl {
   display: none !important;
 }
 
-.rc-trial-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding-top: 8px;
-  border-top: 1px solid var(--border-soft);
-}

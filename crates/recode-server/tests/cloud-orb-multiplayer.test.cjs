@@ -26,7 +26,6 @@ const NEW_FILES = [
   "plan-card.js",
   "home-quickstart.js",
   "experience-mode.js",
-  "trial-gateway-client.js",
   "studio-hub.js",
   "cloud-multiplayer.css",
   "studio-fullstack.css",
@@ -226,7 +225,7 @@ test("plan-card.js extracts executable plan steps and home-quickstart.js registe
   assert.equal(homeSb.RecodeHomeQuickstart.BLUEPRINTS.length, 4);
 });
 
-test("experience-mode.js registers 3 business templates and trial-gateway-client.js validates gateway URLs", () => {
+test("experience-mode.js registers 3 business templates and business-starters.js exports safe CSV", () => {
   const mk = (search = "") => {
     const sb = {
       location: { search, href: `https://example.test/app/${search}` },
@@ -269,18 +268,6 @@ test("experience-mode.js registers 3 business templates and trial-gateway-client
     "booking",
   ]);
 
-  const gwSb = mk("");
-  vm.runInNewContext(fs.readFileSync(path.join(UI_DIR, "trial-gateway-client.js"), "utf8"), gwSb, {
-    filename: "trial-gateway-client.js",
-  });
-  assert.equal(
-    gwSb.RecodeTrialGateway.normalizeGatewayUrl("https://cloud.recodeing.com/v1/"),
-    "https://cloud.recodeing.com",
-  );
-  assert.equal(gwSb.RecodeTrialGateway.normalizeGatewayUrl("http://evil.example.com"), "");
-  assert.equal(typeof gwSb.RecodeTrialGateway.openBillingPortal, "function");
-  assert.equal(typeof gwSb.RecodeTrialGateway.getAuthHeaders, "function");
-
   const bsSb = mk("");
   vm.runInNewContext(fs.readFileSync(path.join(UI_DIR, "business-starters.js"), "utf8"), bsSb, {
     filename: "business-starters.js",
@@ -300,13 +287,11 @@ test("experience-mode.js registers 3 business templates and trial-gateway-client
 test("Home/Topbar stay decluttered and backgrounds/themes include turbo GPU & theme-switch optimizations", () => {
   const homeQs = fs.readFileSync(path.join(UI_DIR, "home-quickstart.js"), "utf8");
   const expMode = fs.readFileSync(path.join(UI_DIR, "experience-mode.js"), "utf8");
-  const trialGw = fs.readFileSync(path.join(UI_DIR, "trial-gateway-client.js"), "utf8");
   const dashCss = fs.readFileSync(path.join(UI_DIR, "dashboard.css"), "utf8");
   const dashJs = fs.readFileSync(path.join(UI_DIR, "dashboard.js"), "utf8");
   const matCss = fs.readFileSync(path.join(UI_DIR, "material.css"), "utf8");
 
   assert.equal(homeQs.includes("rc-home-quick-connect"), false, "Home must not inject multi-row quick-connect card");
-  assert.equal(trialGw.includes("home-view"), false, "Trial gateway strip must live in Models modal only, not Home");
   assert.equal(expMode.includes("rc-builder-top-actions"), false, "Topbar must not add duplicate Preview/QR/Publish buttons");
   assert.equal(expMode.includes("rc-biz-templates"), false, "Builder templates swap .rebot-starters in-place");
 
@@ -352,92 +337,30 @@ test("Home/Topbar stay decluttered and backgrounds/themes include turbo GPU & th
   assert.equal(container.firstElementChild, firstSvg, "identical (scene, moment) render reuses existing SVG DOM");
 });
 
-test("Native harness auto-activates Trial Gateway only when zero providers exist, and WebGPU tool loop hot-reloads preview", async () => {
-  const mkNativeSb = (existingModels) => {
-    const calls = [];
-    const sb = {
-      calls,
-      location: { search: "", href: "http://127.0.0.1:4999/" },
-      localStorage: { getItem: () => null, setItem() {} },
-      sessionStorage: { getItem: () => "tok-1" },
-      crypto: { getRandomValues: (arr) => arr.fill(7) },
-      fetch: async (url, init = {}) => {
-        const body = init.body ? JSON.parse(init.body) : undefined;
-        calls.push({ url, method: init.method || "GET", body });
-        if (url === "/api/providers") {
-          return { ok: true, json: async () => ({ available_models: existingModels }) };
-        }
-        if (url === "/api/cloud-gateway/request" && body?.path === "/api/trial/status") {
-          return {
-            ok: true,
-            json: async () => ({
-              tier: "free",
-              ai_ready: true,
-              free_remaining: 3,
-              free_limit: 3,
-              free_model: "gemini-2.5-flash",
-            }),
-          };
-        }
-        return { ok: true, json: async () => ({ ok: true }) };
-      },
-      document: {
-        readyState: "complete",
-        getElementById: () => null,
-        addEventListener() {},
-      },
-      URLSearchParams,
-      URL,
-    };
-    sb.globalThis = sb;
-    return sb;
-  };
-
-  // 1. Existing user with Claude/Gemini/ChatGPT plan: zero auto-overwrite of native provider.
-  const withPlan = mkNativeSb([{ provider: "claude-agent", model: "claude-opus-5.5" }]);
-  vm.runInNewContext(fs.readFileSync(path.join(UI_DIR, "trial-gateway-client.js"), "utf8"), withPlan);
-  await new Promise((r) => setTimeout(r, 20));
-  assert.equal(
-    withPlan.calls.some((c) => c.url === "/api/providers/connect"),
-    false,
-    "must not overwrite an existing native provider",
-  );
-
-  // 2. Brand-new Mac install with zero configured providers: auto-connects 3 Free Builds in native Rust harness.
-  const cleanMac = mkNativeSb([]);
-  vm.runInNewContext(fs.readFileSync(path.join(UI_DIR, "trial-gateway-client.js"), "utf8"), cleanMac);
-  await new Promise((r) => setTimeout(r, 20));
-  assert.equal(
-    cleanMac.calls.some((c) => c.url === "/api/providers/connect"),
-    true,
-    "auto-activates Trial Gateway in native harness when zero providers are configured",
-  );
-
-  // 3. WebGPU prompt loop routes through RecodeTrialGateway when ai_ready and hot-reloads Live Preview on file edits.
+test("WebGPU tool loop runs on the person's own key and hot-reloads preview", async () => {
   let previewReloads = 0;
   const files = { "index.html": "<h1>Old Brand</h1>" };
+  const requests = [];
+  const store = { getItem: () => null, setItem() {}, removeItem() {} };
   const wgSb = {
-    window: { sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} }, localStorage: { getItem: () => null, setItem() {}, removeItem() {} } },
+    window: { sessionStorage: store, localStorage: store },
     navigator: {},
     performance: { now: () => 100 },
     RecodeAppCreator: { reloadPreview: () => { previewReloads += 1; } },
-    RecodeTrialGateway: {
-      getGatewayUrl: () => "https://recodeing-trial-gateway.rebaserh-web.workers.dev",
-      fetchGatewayStatus: async () => ({ tier: "free", ai_ready: true, free_remaining: 3 }),
-      chatCompletion: async (messages) => {
-        const last = String(messages[messages.length - 1]?.content || "");
-        if (last.startsWith("Tool outputs from step")) {
-          return { text: "Updated brand heading to Apex Plumbing.", model: "gemini-2.5-flash" };
-        }
-        return {
-          text: 'Updating heading:\n```tool\n{"tool":"write_file","path":"index.html","content":"<h1>Apex Plumbing</h1>"}\n```',
-          model: "gemini-2.5-flash",
-        };
-      },
+    fetch: async (url, init = {}) => {
+      const body = JSON.parse(init.body);
+      requests.push(url);
+      const last = body.messages[body.messages.length - 1]?.content;
+      const text = String(last).startsWith("Tool outputs from step")
+        ? "Updated brand heading to Apex Plumbing."
+        : 'Updating heading:\n```tool\n{"tool":"write_file","path":"index.html","content":"<h1>Apex Plumbing</h1>"}\n```';
+      return { ok: true, json: async () => ({ content: [{ type: "text", text }] }) };
     },
   };
   wgSb.globalThis = wgSb;
   vm.runInNewContext(fs.readFileSync(path.join(UI_DIR, "webgpu.js"), "utf8"), wgSb);
+  wgSb.RecodeWebGPU.setByokConfig({ provider: "anthropic", apiKey: "test-key", enabled: true });
+  assert.equal(wgSb.RecodeWebGPU.isByokActive(), true);
   const wasmMock = {
     ws_list_files: () => JSON.stringify(Object.keys(files)),
     ws_read_file: (p) => JSON.stringify({ ok: Boolean(files[p]), content: files[p] || "" }),
@@ -447,6 +370,7 @@ test("Native harness auto-activates Trial Gateway only when zero providers exist
   assert.equal(files["index.html"], "<h1>Apex Plumbing</h1>");
   assert.equal(previewReloads, 1, "Live Split Preview reloads automatically after workspace write_file");
   assert.match(out.text, /Apex Plumbing/);
+  assert.ok(requests.length >= 2 && requests.every((url) => url === "https://api.anthropic.com/v1/messages"));
 });
 
 test("live-steer.js performs zero idle HTTP polling and injects no duplicate second text input", async () => {
@@ -540,7 +464,6 @@ test("provider-connect.js unifies Test button into Lead model header and embeds 
             if (sel === ".mp-hint" && String(ch.className).includes("mp-hint")) return ch;
             if (sel === "[data-rc-cli-launch]" && ch.dataset?.rcCliLaunch) return ch;
             if (sel === "[data-rc-ollama-box]" && ch.dataset?.rcOllamaBox) return ch;
-            if (sel === "[data-rc-trial-strip]" && ch.dataset?.rcTrialStrip) return ch;
             const m = sel.match(/^details\[data-provider="([^"]+)"\]$/);
             if (m && ch.tagName === "DETAILS" && ch.dataset?.provider === m[1]) return ch;
             const sub = walk(ch);

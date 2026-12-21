@@ -1,8 +1,7 @@
 "use strict";
-// Calm 1-Card Publish & Git PR Modal (`ship.js`).
-// Presents a single focused Publish card (Title + URL slug + 1-click Publish Live Link) with
-// local `.tar.gz` bundle export, custom gateway override, and CLI deploy tucked inside a quiet
-// `<details>` disclosure — plus the Developer Git / 5-Chapter PR tab in Pro Dev mode.
+// Publish & Git PR modal (`ship.js`).
+// One Publish card (title + URL slug) with the local `.tar.gz` bundle export and the CLI deploy
+// in a `<details>` disclosure, plus the Developer Git / 5-Chapter PR tab in Pro Dev mode.
 (() => {
   const token = () => {
     try { return sessionStorage.getItem("recode-session-token") || ""; } catch { return ""; }
@@ -99,124 +98,51 @@
       make(
         "p",
         "rebot-card-meta",
-        "Publish a live HTTPS customer link with a shared database in one click — no hosting account, GitHub, or terminal setup needed.",
+        "Name the app, then export a snapshot of it or deploy it with your own hosting account.",
       ),
     );
 
     const row = make("div", "orb-form-row");
     const titleIn = make("input", "rebot-input");
-    titleIn.id = "rc-cloud-pub-title";
+    titleIn.id = "rc-ship-title";
     titleIn.value = humanizeTitle(preflight.project_name);
     titleIn.placeholder = "App title";
     titleIn.setAttribute("aria-label", "App title");
 
     const slugIn = make("input", "rebot-input");
-    slugIn.id = "rc-cloud-pub-slug";
+    slugIn.id = "rc-ship-slug";
     slugIn.value = preflight.suggested_slug || "my-business-app";
     slugIn.placeholder = "url-slug";
     slugIn.setAttribute("aria-label", "URL slug");
     row.append(labeledField("App Title", titleIn), labeledField("Public URL Slug", slugIn));
 
-    const gwIn = make("input", "rebot-input");
-    gwIn.id = "rc-cloud-pub-gw";
-    gwIn.value = globalThis.RecodeTrialGateway?.getGatewayUrl?.() || "";
-    gwIn.placeholder = "Cloud Gateway URL (https://your-gateway.workers.dev)";
-    gwIn.setAttribute("aria-label", "Cloud Gateway URL");
-
-    const pubBtn = icoBtn("globe", "Publish Live Link", "button primary", null);
-    pubBtn.id = "rc-cloud-pub-submit";
-    pubBtn.disabled = !preflight.is_web_app;
-
-    const out = make("div", "rc-ship-result");
-    out.hidden = true;
-
-    pubBtn.addEventListener("click", async () => {
-      const gwUrl = globalThis.RecodeTrialGateway?.normalizeGatewayUrl?.(gwIn.value) || "";
-      if (!gwUrl) {
-        advDetails.open = true;
-        out.replaceChildren(make("span", null, "Enter a valid https:// Cloud Gateway URL in Advanced options."));
-        out.hidden = false;
-        gwIn.focus();
-        return;
-      }
-      try { localStorage.setItem("recode.trial_gateway_url", gwUrl); } catch {}
-      pubBtn.disabled = true;
-      out.hidden = true;
-      try {
-        let bundle = null;
-        if (!preflight.standalone_browser) {
-          bundle = await api(
-            "GET",
-            `/api/ship/export-bundle?slug=${encodeURIComponent(slugIn.value.trim())}`,
-          );
-        } else {
-          const active =
-            globalThis.RecodeBusinessStarters?.getCurrentBundle?.() ||
-            globalThis.RecodeBusinessStarters?.getStarterBundle?.("quotes");
-          if (!active) throw new Error("Open a Business Starter or create an app first.");
-          bundle = { files: active.files, seed: active.seed };
-        }
-        const data = await globalThis.RecodeTrialGateway.gatewayFetch(gwUrl, "/api/sites/publish", {
-          method: "POST",
-          payload: {
-            slug: slugIn.value.trim(),
-            title: titleIn.value.trim(),
-            files: bundle.files,
-            seed: bundle.seed,
-          },
-        });
-
-        try {
-          localStorage.setItem(
-            "recode.last_published_site",
-            JSON.stringify({ slug: data.slug, url: data.url, gateway_url: gwUrl }),
-          );
-        } catch {}
-
-        out.replaceChildren(
-          make("strong", null, `Live Site Published (${data.files_published} files · Shared DB Ready)`),
-          make("code", "rc-ship-url", data.url),
-        );
-        const actions = make("div", "ft-nav-btns");
-        const openA = make("a", "button primary btn-xs");
-        setIco(openA, "globe", "Open Live Link", 13);
-        openA.href = data.url;
-        openA.target = "_blank";
-        openA.rel = "noopener";
-        const copyB = icoBtn("copy", "Copy Link", "button secondary btn-xs", async (b) => {
-          await navigator.clipboard?.writeText(data.url).catch(() => {});
-          setIco(b, "check", "Copied", 13);
-        });
-        actions.append(openA, copyB);
-        out.append(actions);
-        out.hidden = false;
-      } catch (err) {
-        out.replaceChildren(make("span", null, `Publish note: ${err.message}`));
-        out.hidden = false;
-      } finally {
-        pubBtn.disabled = false;
-      }
-    });
-
-    mainCard.append(row, pubBtn, out);
+    mainCard.append(row);
     host.append(mainCard);
 
-    // Quiet Advanced disclosure: custom gateway URL, local .tar.gz bundle, and CLI deploy targets.
+    if (preflight.standalone_browser || !preflight.is_web_app) {
+      host.append(
+        make(
+          "p",
+          "rebot-card-meta",
+          preflight.standalone_browser
+            ? "Exporting and deploying an app need the desktop app or `recode dashboard`."
+            : "This project is not a web app, so there is nothing to export or deploy.",
+        ),
+      );
+      return;
+    }
+
+    // Local .tar.gz bundle and CLI deploy targets.
     const advDetails = make("details", "rc-ship-advanced");
+    advDetails.open = true;
     const advSummary = make(
       "summary",
       "rc-ship-advanced-summary",
-      preflight.standalone_browser
-        ? "Advanced (custom gateway URL)"
-        : "Advanced (.tar.gz export, custom gateway, GitHub Pages / Cloudflare / Vercel)",
+      "Export and deploy (.tar.gz, GitHub Pages / Cloudflare / Vercel)",
     );
     const advBody = make("div", "rc-ship-advanced-body");
-    advBody.append(
-      make("div", "rebot-card-meta", "Cloud Gateway endpoint:"),
-      gwIn,
-    );
 
-    if (!preflight.standalone_browser && preflight.is_web_app) {
+    {
       const snapRow = make("div", "ft-nav-btns");
       const snapOut = make("div", "rc-ship-result");
       snapOut.hidden = true;
