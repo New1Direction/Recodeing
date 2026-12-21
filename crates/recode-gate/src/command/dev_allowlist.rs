@@ -237,16 +237,29 @@ fn has_option(args: &[&str], short: &str, long: &[&str]) -> bool {
     })
 }
 
-/// How many arguments are operands (files), not options. A lone `-` and everything after `--`
-/// are operands.
-fn operand_count(args: &[&str]) -> usize {
+/// How many files `uniq` is given: a second one is written to. A lone `-` and everything after
+/// `--` are files. `-f`, `-s` and `-w` take a number, which is not a file; anything else after
+/// them is counted, so `uniq -f in out` is two.
+fn uniq_file_count(args: &[&str]) -> usize {
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
     let mut count = 0;
-    let mut only_operands = false;
-    for arg in args {
-        if only_operands || *arg == "-" || !arg.starts_with('-') {
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i];
+        i += 1;
+        if arg == "--" {
+            return count + args.len() - i;
+        }
+        if arg == "-" || !arg.starts_with('-') {
             count += 1;
-        } else if *arg == "--" {
-            only_operands = true;
+            continue;
+        }
+        let takes_number = match arg.strip_prefix("--") {
+            Some(long) => matches!(long, "skip-fields" | "skip-chars" | "check-chars"),
+            None => arg.ends_with(['f', 's', 'w']),
+        };
+        if takes_number && args.get(i).is_some_and(|next| is_number(next)) {
+            i += 1;
         }
     }
     count
@@ -401,7 +414,7 @@ fn is_allowlisted_program(prog: &str, args: &[Option<String>]) -> bool {
     match prog {
         "sort" => !has_option(&lit_args, "o", &["output", "compress-program"]),
         // A second operand is the file `uniq` writes.
-        "uniq" => operand_count(&lit_args) <= 1,
+        "uniq" => uniq_file_count(&lit_args) <= 1,
         // With `-H`, `-R` runs `tree` again in each folder with `-o 00Tree.html`.
         "tree" => !has_option(&lit_args, "oR", &[]),
         "file" => !has_option(&lit_args, "C", &["compile"]),
@@ -569,10 +582,20 @@ const BRANCH_LIST_OPTIONS: &[&str] = &[
     "--omit-empty",
 ];
 
-/// A `git -c` setting that is a colour or a switch, so it cannot name a program.
+/// A `git -c` setting that cannot name a program of the project's: a colour, a switch, or the
+/// pager turned off.
 fn is_harmless_git_setting(setting: &str) -> bool {
-    let name = setting.split('=').next().unwrap_or(setting);
-    let name = name.to_ascii_lowercase();
+    let (name, value) = match setting.split_once('=') {
+        Some((name, value)) => (name.to_ascii_lowercase(), Some(value)),
+        None => (setting.to_ascii_lowercase(), None),
+    };
+    if name == "core.pager" {
+        return value == Some("cat");
+    }
+    if name.starts_with("pager.") {
+        let value = value.map(str::to_ascii_lowercase);
+        return matches!(value.as_deref(), Some("false" | "no" | "off" | "0"));
+    }
     name.starts_with("color.") || name.starts_with("advice.") || name == "core.quotepath"
 }
 
@@ -616,11 +639,10 @@ fn is_safe_git_dev(args: &[&str]) -> bool {
         | "blame" | "shortlog" | "check-ignore" => true,
         // `-O` opens the files that match in a program.
         "grep" => !has_option(rest, "O", &["open-files-in-pager"]),
-        // `expire`, `delete` and `drop` remove entries.
-        "reflog" => matches!(
-            rest.iter().copied().find(|a| !a.starts_with('-')),
-            None | Some("show" | "list" | "exists")
-        ),
+        // `expire`, `delete`, `drop` and `write` change the log. Any other word is a ref to show.
+        "reflog" => !rest
+            .iter()
+            .any(|a| matches!(*a, "expire" | "delete" | "drop" | "write")),
         "branch" => {
             // Any other option sets, renames, copies or deletes a branch, or opens an editor.
             let only_lists = rest.iter().filter(|a| a.starts_with('-')).all(|a| {

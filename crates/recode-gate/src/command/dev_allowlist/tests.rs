@@ -158,7 +158,7 @@ fn a_sed_script_this_reader_cannot_follow_is_asked_about() {
         "sed -n '/a/{p\nw out.txt\n}' a.txt",
         "sed '1r other.txt' a.txt",
         "sed '1a added' a.txt",
-        "sed -n '/a/Ip' a.txt",
+        "sed -n '/a/ Ip' a.txt",
         "sed 'sXaXbX' a.txt",
         "sed 's/a/b' a.txt",
         "sed 's/a/b/m' a.txt",
@@ -379,7 +379,10 @@ fn git_options_that_run_a_program_or_write_a_file_are_asked_about() {
     assert_asks(&[
         "git -c core.fsmonitor=./x status",
         "git -c color.ui=never -c core.fsmonitor=./x status",
-        "git -c core.pager=cat log -3",
+        "git -c core.pager=./x log -3",
+        "git -c core.pager='sh -c x' log -3",
+        "git -c pager.log=./x log -3",
+        "git -c pager.log log -3",
         "git -c",
         "git -c diff.external=./x diff",
         "git -c alias.status='!./x' status",
@@ -395,6 +398,9 @@ fn git_options_that_run_a_program_or_write_a_file_are_asked_about() {
         "git reflog drop --all",
         "git reflog expire --all",
         "git reflog delete HEAD@{1}",
+        "git reflog write refs/heads/x a b message",
+        "git reflog -n 5 expire --all",
+        "git reflog --output=out.txt HEAD",
         "git grep -O./x foo",
         "git grep -Oless foo",
         "git grep --open-files-in-pager=./x foo",
@@ -472,8 +478,6 @@ fn what_the_safety_guide_says_about_the_list_holds() {
         "npm install",
         "FOO=1 grep x a.txt",
         "F=a.txt; cat $F",
-        "git -c core.pager=cat diff",
-        "uniq -f 1 a.txt",
     ]);
     assert_runs(&[
         "cargo test --manifest-path sub/Cargo.toml",
@@ -511,5 +515,69 @@ fn ordinary_reading_searching_and_checking_still_runs() {
         "nice -n 5 cargo build",
         "timeout 60 cargo test",
         "command -v rg",
+    ]);
+}
+
+#[test]
+fn a_git_setting_that_turns_the_pager_off_runs() {
+    assert_runs(&[
+        "git -c core.pager=cat log -3",
+        "git -c core.pager=cat diff",
+        "git -c pager.log=false log -3",
+        "git -c pager.diff=0 diff",
+        "git -c PAGER.LOG=off log",
+    ]);
+}
+
+#[test]
+fn git_reflog_is_asked_about_only_when_it_changes_the_log() {
+    assert_runs(&[
+        "git reflog HEAD",
+        "git reflog main",
+        "git reflog -n 5",
+        "git reflog show --date=iso main",
+    ]);
+}
+
+#[test]
+fn the_number_a_uniq_option_takes_is_not_counted_as_a_file() {
+    assert_runs(&[
+        "uniq -f 1 a.txt",
+        "uniq -s 2 a.txt",
+        "uniq -w 5 a.txt",
+        "uniq -cf 1 a.txt",
+        "uniq -f1 a.txt",
+        "uniq --skip-fields 1 a.txt",
+        "uniq --skip-fields=1 a.txt",
+        "uniq -c -- a.txt",
+    ]);
+    assert_asks(&[
+        "uniq -f 1 a.txt out.txt",
+        "uniq -cf 1 a.txt out.txt",
+        "uniq -w 5 a.txt out.txt",
+        "uniq --skip-fields 1 a.txt out.txt",
+        "uniq -f 1 -- a.txt out.txt",
+        // Not a number, so not a value: two files.
+        "uniq -f a.txt out.txt",
+        // `-c` takes no value.
+        "uniq -c 1 out.txt",
+        // After `--` nothing is an option.
+        "uniq -- -f 1",
+    ]);
+}
+
+#[test]
+fn a_sed_address_may_be_told_to_ignore_case() {
+    assert_runs(&[
+        "sed -n '/pattern/Ip' log.txt",
+        "sed -n '/error/I p' log.txt",
+        "sed -n '/begin/I,/end/Ip' log.txt",
+        "sed '/^$/Md' a.txt",
+    ]);
+    assert_asks(&[
+        "sed -n '/a/Iw out.txt' a.txt",
+        "sed '/a/Ie touch made' a.txt",
+        "sed '/a/IMw out.txt' a.txt",
+        "sed 's/a/b/Iw out.txt' a.txt",
     ]);
 }

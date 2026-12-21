@@ -145,7 +145,9 @@ fn after_address(rest: &str) -> Option<&str> {
         return Some(rest);
     }
     if let Some(pattern) = rest.strip_prefix('/') {
-        return after_pattern(pattern, '/');
+        // `I` (ignore case) and GNU's `M` may follow the pattern. Neither is a command in any
+        // `sed`, so one that does not know the letter stops there with an error.
+        return after_pattern(pattern, '/').map(|rest| rest.trim_start_matches(['I', 'M']));
     }
     after_number(rest)
 }
