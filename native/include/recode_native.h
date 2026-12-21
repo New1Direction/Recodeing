@@ -244,6 +244,13 @@ typedef struct rcn_jail_opts {
                                           such as credential stores; each is also kept from being
                                           changed, moved or created. A path may not exist yet. Only
                                           when rcn_jail_caps.hide_reads is 1; may be NULL */
+  const char *git_guard_root;          /* the project, or NULL. When set, in every place the
+                                          command may write (roots and temp folders) it may not
+                                          make or change anything named `.git`, nor `config`,
+                                          `config.worktree`, `commondir`, `hooks` and `modules`
+                                          in a folder of that name: what git runs or follows
+                                          later. It may remove them. Only where a protected path
+                                          can be kept (macOS); refused elsewhere */
 } rcn_jail_opts;
 
 typedef struct rcn_jail_caps {

@@ -79,6 +79,7 @@ struct JailOpts {
     writable_roots: *const *const c_char,
     protected_paths: *const *const c_char,
     unreadable_paths: *const *const c_char,
+    git_guard_root: *const c_char,
 }
 
 #[repr(C)]
@@ -483,6 +484,7 @@ pub fn wrap_jail_with_protected(
         writable: &[],
         protected,
         unreadable: &[],
+        git_guard: false,
         network: BoothNetwork::Deny,
     };
     wrap_jail_with_policy(exe, &policy, argv)
@@ -500,6 +502,11 @@ pub struct JailPolicy<'a> {
     /// Paths the command may not read, such as credential stores; each is also kept from being
     /// changed or moved. Only where [`can_hide_reads`]: elsewhere a non-empty list is refused.
     pub unreadable: &'a [PathBuf],
+    /// Keep what git runs later out of the command's reach under `root`: nothing named `.git`
+    /// may be made, changed or moved there, nor the hooks, settings and submodule folders in a
+    /// folder of that name. Only where a protected path can be kept (macOS): elsewhere `true`
+    /// is refused.
+    pub git_guard: bool,
     /// What the command may reach over the network.
     pub network: BoothNetwork,
 }
@@ -562,6 +569,11 @@ pub fn wrap_jail_with_policy(
             ptr::null()
         } else {
             unreadable_ptrs.as_ptr()
+        },
+        git_guard_root: if policy.git_guard {
+            root.as_ptr()
+        } else {
+            ptr::null()
         },
     };
     let mut raw = ptr::null_mut();

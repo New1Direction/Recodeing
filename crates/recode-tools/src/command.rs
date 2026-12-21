@@ -1,7 +1,12 @@
 mod booth_hint;
+mod environment;
+mod options;
 
 use crate::live_stream::run_with_live_stream;
 use booth_hint::{Refused, booth_hint};
+pub use environment::command_environment;
+use environment::command_environment_with;
+pub use options::{Booth, ExecutionOptions};
 use recode_core::config::BoothNetwork;
 use recode_core::{Display, ToolOutput};
 use recode_ffi::{NativeError, ProcessOptions};
@@ -9,62 +14,10 @@ use serde_json::json;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// A per-file policy used before the search tool reads a file.
 pub type ReadPolicy = dyn Fn(&Path) -> bool + Send + Sync;
-
-/// How commands are confined.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Booth {
-    #[default]
-    Off,
-    Auto,
-    Required,
-    Vm,
-}
-
-/// Command execution settings fixed for a conversation.
-#[derive(Clone, Default)]
-pub struct ExecutionOptions {
-    pub booth: Booth,
-    /// The recode executable, which re-executes itself as the jail launcher.
-    pub launcher: Option<PathBuf>,
-    /// Paths that must remain read-only when the jail is active.
-    pub protected_paths: Vec<PathBuf>,
-    /// What a confined command may reach over the network. The default turns it off; the booth
-    /// being off leaves the network as it is.
-    pub network: BoothNetwork,
-    /// Folders a confined command may write besides the project and the temp folder
-    /// (`booth.writable`). Each must exist, or the booth refuses the command.
-    pub writable_roots: Vec<PathBuf>,
-    /// Paths a confined command may not read, such as credential stores. Applied only where the
-    /// booth can enforce it ([`recode_ffi::can_hide_reads`]); elsewhere commands can read them.
-    pub unreadable_paths: Vec<PathBuf>,
-    /// Optional per-file read policy, applied before search opens a file.
-    pub read_allowed: Option<Arc<ReadPolicy>>,
-    pub vm: Option<Arc<crate::VmConfig>>,
-    /// An optional request to stop an in-flight command; effects already made are not undone.
-    pub cancel: Option<recode_core::CancellationToken>,
-    /// Propagate fast Rust/dev build cache variables (such as `sccache` and `CARGO_TARGET_DIR`).
-    pub fast_build_tools: bool,
-    /// Suppress post-command workspace change report in tool output.
-    pub skip_shell_change_report: bool,
-    /// Added to the refusal when the booth cannot confine a command: how the person can run
-    /// commands without it, such as "Pass `--booth off` ...". Set it only when the person did not
-    /// choose the booth, so a front end that asked for `required` is not told to turn it off.
-    pub booth_unavailable_hint: Option<String>,
-    /// Optional command output head budget in bytes before trimming (when configured).
-    pub output_head_bytes: Option<usize>,
-    /// Optional command output tail budget in bytes before trimming (when configured).
-    pub output_tail_bytes: Option<usize>,
-    /// Directory for storing and auto-pruning redacted full overflow command logs.
-    pub overflow_log_dir: Option<PathBuf>,
-    /// The person approved this one command to run outside the booth. Set for a single call,
-    /// after the gate allowed it; it has no effect on a command that did not ask.
-    pub outside_sandbox_approved: bool,
-}
 
 /// The code a refused command carries in its `data` when the booth could not confine it.
 pub const BOOTH_UNAVAILABLE: &str = "booth_unavailable";
@@ -134,6 +87,7 @@ pub(crate) fn run_command(
                 writable: &options.writable_roots,
                 protected: &options.protected_paths,
                 unreadable,
+                git_guard: options.git_guard,
                 network: options.network,
             };
             match recode_ffi::wrap_jail_with_policy(exe, &policy, &argv) {
@@ -265,6 +219,7 @@ pub(crate) fn run_command(
             root,
             writable: &options.writable_roots,
             protected: &options.protected_paths,
+            git_guard: options.git_guard,
             unreadable: unreadable_requested(&options.unreadable_paths),
             network_off: options.network != BoothNetwork::Allow,
             stdout: &result.stdout,
@@ -466,98 +421,6 @@ fn prune_overflow_logs(dir: &Path, max_files: usize, max_age: Duration) {
             let _ = std::fs::remove_file(old_path);
         }
     }
-}
-
-/// The environment the agent's commands run with: a short allow-list of this process's variables
-/// (`PATH`, `HOME`, locale, proxies, build caches), never a key, token, secret or password, and
-/// no `RECODE_*` or loader-injection variable; plus fixed values that keep tools from paging or
-/// prompting. Other programs Recodeing runs for the person use it too.
-pub fn command_environment() -> Vec<(OsString, OsString)> {
-    command_environment_with(std::env::vars_os(), false)
-}
-
-fn command_environment_with(
-    vars: impl IntoIterator<Item = (OsString, OsString)>,
-    fast_build_tools: bool,
-) -> Vec<(OsString, OsString)> {
-    let mut env = BTreeMap::<OsString, OsString>::new();
-    for (key, value) in vars {
-        let Some(name) = key.to_str() else {
-            continue;
-        };
-        let upper = name.to_ascii_uppercase();
-        let secret = upper.ends_with("_API_KEY")
-            || upper.ends_with("_TOKEN")
-            || upper.ends_with("_SECRET")
-            || upper.contains("PASSWORD");
-        let injection =
-            upper.starts_with("DYLD_") || upper == "LD_PRELOAD" || upper.starts_with("RECODE_");
-        let allowed = matches!(
-            upper.as_str(),
-            "PATH"
-                | "HOME"
-                | "USER"
-                | "LOGNAME"
-                | "SHELL"
-                | "LANG"
-                | "TZ"
-                | "TMPDIR"
-                | "HTTP_PROXY"
-                | "HTTPS_PROXY"
-                | "ALL_PROXY"
-                | "NO_PROXY"
-                | "CARGO_TARGET_DIR"
-                | "RUSTC_WRAPPER"
-                | "SCCACHE_DIR"
-                | "SCCACHE_CACHE_SIZE"
-                | "CARGO_BUILD_JOBS"
-        ) || upper.starts_with("LC_")
-            || upper.starts_with("XDG_");
-        if allowed && !secret && !injection {
-            env.insert(key, value);
-        }
-    }
-    if fast_build_tools
-        && !env.contains_key(std::ffi::OsStr::new("RUSTC_WRAPPER"))
-        && let Some(path_val) = env.get(std::ffi::OsStr::new("PATH"))
-        && let Some(sccache) = find_executable_in_path(path_val, "sccache")
-    {
-        env.insert("RUSTC_WRAPPER".into(), sccache.into_os_string());
-    }
-    for (key, value) in [
-        ("RECODE_AGENT", "recode"),
-        ("PAGER", "cat"),
-        ("GIT_PAGER", "cat"),
-        ("GIT_TERMINAL_PROMPT", "0"),
-        ("GIT_EDITOR", "true"),
-        ("EDITOR", "true"),
-        ("NO_COLOR", "1"),
-        ("TERM", "dumb"),
-    ] {
-        env.insert(key.into(), value.into());
-    }
-    env.into_iter().collect()
-}
-
-fn find_executable_in_path(path_var: &std::ffi::OsStr, binary: &str) -> Option<PathBuf> {
-    #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
-
-    for dir in std::env::split_paths(path_var) {
-        let candidate = dir.join(binary);
-        let Ok(meta) = std::fs::metadata(&candidate) else {
-            continue;
-        };
-        if !meta.is_file() {
-            continue;
-        }
-        #[cfg(unix)]
-        if meta.permissions().mode() & 0o111 == 0 {
-            continue;
-        }
-        return Some(candidate);
-    }
-    None
 }
 
 const MAX_SNAPSHOT_ENTRIES: usize = 15_000;
@@ -765,69 +628,6 @@ fn format_change_report(report: &ShellChangeReport) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn command_environment_passes_only_allowed_nonsecret_values() {
-        let env = command_environment_with(
-            vec![
-                ("PATH".into(), "/bin".into()),
-                ("XDG_CACHE_HOME".into(), "/tmp/cache".into()),
-                ("CARGO_TARGET_DIR".into(), "/tmp/cargo-target".into()),
-                ("SCCACHE_DIR".into(), "/tmp/sccache".into()),
-                ("XDG_API_KEY".into(), "secret".into()),
-                ("ANTHROPIC_API_KEY".into(), "secret".into()),
-                ("AWS_SECRET_ACCESS_KEY".into(), "secret".into()),
-                ("LD_PRELOAD".into(), "bad".into()),
-                ("RECODE_SECRET".into(), "bad".into()),
-            ],
-            false,
-        );
-        let names: Vec<_> = env.iter().map(|(key, _)| key.to_string_lossy()).collect();
-        assert!(names.contains(&"PATH".into()));
-        assert!(names.contains(&"XDG_CACHE_HOME".into()));
-        assert!(names.contains(&"CARGO_TARGET_DIR".into()));
-        assert!(names.contains(&"SCCACHE_DIR".into()));
-        assert!(names.contains(&"RECODE_AGENT".into()));
-        assert!(!names.contains(&"XDG_API_KEY".into()));
-        assert!(!names.contains(&"ANTHROPIC_API_KEY".into()));
-        assert!(!names.contains(&"AWS_SECRET_ACCESS_KEY".into()));
-        assert!(!names.contains(&"LD_PRELOAD".into()));
-        assert!(!names.contains(&"RECODE_SECRET".into()));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn fast_build_tools_injects_sccache_without_overwriting_existing_wrapper() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = tempfile::tempdir().unwrap();
-        let fake_sccache = dir.path().join("sccache");
-        std::fs::write(&fake_sccache, "#!/bin/sh\nexit 0\n").unwrap();
-        std::fs::set_permissions(&fake_sccache, std::fs::Permissions::from_mode(0o755)).unwrap();
-
-        let env = command_environment_with(
-            vec![("PATH".into(), dir.path().as_os_str().to_os_string())],
-            true,
-        );
-        let wrapper = env
-            .iter()
-            .find(|(k, _)| k == "RUSTC_WRAPPER")
-            .map(|(_, v)| v.to_string_lossy().into_owned());
-        assert_eq!(wrapper.as_deref(), fake_sccache.to_str());
-
-        let preserved = command_environment_with(
-            vec![
-                ("PATH".into(), dir.path().as_os_str().to_os_string()),
-                ("RUSTC_WRAPPER".into(), "/custom/wrapper".into()),
-            ],
-            true,
-        );
-        let kept = preserved
-            .iter()
-            .find(|(k, _)| k == "RUSTC_WRAPPER")
-            .map(|(_, v)| v.to_string_lossy().into_owned());
-        assert_eq!(kept.as_deref(), Some("/custom/wrapper"));
-    }
 
     #[cfg(unix)]
     #[test]

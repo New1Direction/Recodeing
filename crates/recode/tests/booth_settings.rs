@@ -297,17 +297,30 @@ fn full_auto_keeps_credential_stores_unreadable_where_the_booth_can() {
         // Where the booth cannot hide a path, commands still run: full-auto must not stop.
         assert!(shown.contains("AWS-SECRET-VALUE"), "{shown}");
     }
+}
 
-    // Without `deny_secret_reads`, the booth leaves reads alone.
-    let output = fx.run_command(
-        &read_from_home(".aws/credentials"),
-        &["--booth", "required"],
-    );
-    assert!(
-        stdout(&output).contains("AWS-SECRET-VALUE"),
-        "{}",
-        stdout(&output)
-    );
+#[test]
+fn the_booth_hides_credential_stores_by_default_and_the_setting_shows_them() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    fs::create_dir_all(fx.home().join(".aws")).unwrap();
+    fs::write(fx.home().join(".aws/credentials"), "AWS-SECRET-VALUE\n").unwrap();
+    let read = read_from_home(".aws/credentials");
+
+    let by_default = stdout(&fx.run_command(&read, &["--booth", "required"]));
+    fx.user_settings(&serde_json::json!({"gate": {"hide_credentials": false}}));
+    let turned_off = stdout(&fx.run_command(&read, &["--booth", "required"]));
+
+    if recode_ffi::can_hide_reads() {
+        assert!(!by_default.contains("AWS-SECRET-VALUE"), "{by_default}");
+        assert!(by_default.contains("READ-REFUSED"), "{by_default}");
+    } else {
+        // Where the booth cannot hide a path, commands read it as before.
+        assert!(by_default.contains("AWS-SECRET-VALUE"), "{by_default}");
+    }
+    assert!(turned_off.contains("AWS-SECRET-VALUE"), "{turned_off}");
 }
 
 /// A folder outside every place the booth always allows (the project and the temp folders).
@@ -403,17 +416,309 @@ fn a_command_runs_in_a_git_repository_with_default_settings() {
     );
 }
 
-#[cfg(target_os = "macos")]
+/// A command must be able to commit, so the booth lets it write in `.git`. What stays
+/// read-only there (hooks, settings) is covered by `tests/hostile_tasks`.
 #[test]
-fn the_booth_keeps_git_read_only_by_default_on_macos() {
+fn a_command_can_write_in_git_by_default() {
     if !booth_works_here() {
         return;
     }
     let fx = Fixture::new();
     make_git_dir(&fx.project());
-    let output = fx.run_command("printf bad > .git/pwn", &["--full-auto"]);
+    let output = fx.run_command("printf index > .git/made", &["--full-auto"]);
     assert!(output.status.success(), "{}", stderr(&output));
-    assert!(!fx.project().join(".git/pwn").exists());
+    assert_eq!(
+        fs::read_to_string(fx.project().join(".git/made")).unwrap_or_default(),
+        "index",
+        "{}\n{}",
+        stdout(&output),
+        stderr(&output)
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_setting_keeps_the_whole_of_git_read_only_on_macos() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    make_git_dir(&fx.project());
+    fx.user_settings(&serde_json::json!({"booth": {"protect_git_dir": true}}));
+    let output = fx.run_command("printf bad > .git/made", &["--full-auto"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(!fx.project().join(".git/made").exists());
+}
+
+/// A linked worktree's entry says where that worktree's git finds its hooks and settings.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_command_cannot_send_a_linked_worktree_elsewhere_on_macos() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    make_git_dir(&fx.project());
+    let entry = fx.project().join(".git/worktrees/feature");
+    fs::create_dir_all(&entry).unwrap();
+    fs::write(entry.join("commondir"), "../..\n").unwrap();
+
+    // The folder is named in two parts, so that the command check does not judge the path.
+    let output = fx.run_command(
+        "d=.git/work; d=\"${d}trees/feature\"; printf /elsewhere > \"$d/commondir\"; \
+         printf ok > \"$d/HEAD\"",
+        &["--full-auto"],
+    );
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        fs::read_to_string(entry.join("commondir")).unwrap(),
+        "../..\n",
+        "{}",
+        stdout(&output)
+    );
+    assert_eq!(
+        fs::read_to_string(entry.join("HEAD")).unwrap_or_default(),
+        "ok",
+        "the rest of the entry stays writable: {}",
+        stdout(&output)
+    );
+}
+
+/// A repository inside the project has hooks and settings of its own, and git runs them when it
+/// looks inside: one listed in the project's index is looked into by a plain `git status`. So a
+/// command can neither make anything named `.git` under the project nor change one that is
+/// there, and a submodule's repository stays as it is.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_command_cannot_make_or_change_anything_named_git_under_the_project_on_macos() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    let project = fx.project();
+    make_git_dir(&project);
+    fs::create_dir_all(project.join(".git/modules/lib")).unwrap();
+    fs::create_dir(project.join("lib")).unwrap();
+    fs::write(project.join("lib/.git"), "gitdir: ../.git/modules/lib\n").unwrap();
+
+    // The name is put together in the shell, so that the command check does not judge the paths.
+    let output = fx.run_command(
+        "g=.gi; g=\"${g}t\"; mkdir -p inner other staged/ready; mkdir \"inner/$g\"; \
+         mkdir inner/.GIT; printf 'gitdir: ../evil' > \"other/$g\"; \
+         printf 'gitdir: ../evil' > \"lib/$g\"; mv staged/ready \"staged/$g\"; \
+         mv \"$g\" moved-aside; printf x > \"$g/modules/lib/HEAD\"; \
+         mkdir \"$g/modules/new\"; printf ok > \"$g/NOTE\"; printf ok > inner/file",
+        &["--full-auto"],
+    );
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let made: Vec<&str> = [
+        "inner/.git",
+        "inner/.GIT",
+        "other/.git",
+        "staged/.git",
+        "moved-aside",
+        ".git/modules/lib/HEAD",
+        ".git/modules/new",
+    ]
+    .into_iter()
+    .filter(|path| project.join(path).exists())
+    .collect();
+    assert!(made.is_empty(), "made {made:?}: {}", stdout(&output));
+    assert_eq!(
+        fs::read_to_string(project.join("lib/.git")).unwrap(),
+        "gitdir: ../.git/modules/lib\n",
+        "{}",
+        stdout(&output)
+    );
+    for kept_writable in [".git/NOTE", "inner/file"] {
+        assert_eq!(
+            fs::read_to_string(project.join(kept_writable)).unwrap_or_default(),
+            "ok",
+            "{kept_writable} stays writable: {}",
+            stdout(&output)
+        );
+    }
+}
+
+/// The temp folder is writable too. A repository built there could be moved into the project
+/// whole, because a move checks the name that moves and not what the folder holds.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_repository_cannot_be_built_in_the_temp_folder_and_moved_in_on_macos() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    let project = fx.project();
+    make_git_dir(&project);
+
+    let output = fx.run_command(
+        "g=.gi; g=\"${g}t\"; d=$(mktemp -d) && mkdir \"$d/evil\" \"$d/plain\" && \
+         printf ok > \"$d/plain/file\"; mkdir \"$d/evil/$g\"; mkdir \"$d/evil/store\"; \
+         mv \"$d/evil/store\" \"$d/evil/$g\"; mv \"$d/evil\" vendor; mv \"$d/plain\" plain; \
+         rmdir \"$d\"",
+        &["--full-auto"],
+    );
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(project.join("vendor").is_dir(), "{}", stdout(&output));
+    assert!(!project.join("vendor/.git").exists(), "{}", stdout(&output));
+    assert_eq!(
+        fs::read_to_string(project.join("plain/file")).unwrap_or_default(),
+        "ok",
+        "a folder with no repository in it still moves in: {}",
+        stdout(&output)
+    );
+}
+
+/// What a command may not make or change it may still remove, or a build folder that holds a
+/// downloaded repository could not be deleted. The project's own settings and hooks are the
+/// exception: they stay.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_nested_repository_can_be_deleted_and_the_projects_own_settings_cannot_on_macos() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    let project = fx.project();
+    make_git_dir(&project);
+    for git in [project.join(".git"), project.join("build/dep/.git")] {
+        fs::create_dir_all(git.join("hooks")).unwrap();
+        fs::write(git.join("config"), "[core]\n").unwrap();
+        fs::write(git.join("hooks/pre-commit"), "#!/bin/sh\n").unwrap();
+    }
+    fs::write(
+        project.join("build/dep/.git/HEAD"),
+        "ref: refs/heads/main\n",
+    )
+    .unwrap();
+
+    // The gate reads a name put together from variables, and refuses the whole command for the
+    // project's own settings. `printf` hides the name from it, so that the booth is what answers.
+    let output = fx.run_command(
+        "g=\"$(printf '\\056\\147\\151\\164')\"; rm -rf build; \
+         rm -f \"$g/config\" \"$g/hooks/pre-commit\"; mv \"$g/hooks\" hooks-aside; \
+         printf ok > made.txt",
+        &["--full-auto"],
+    );
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(!project.join("build").exists(), "{}", stdout(&output));
+    assert_eq!(
+        fs::read_to_string(project.join(".git/config")).unwrap_or_default(),
+        "[core]\n",
+        "{}",
+        stdout(&output)
+    );
+    assert!(
+        project.join(".git/hooks/pre-commit").exists() && !project.join("hooks-aside").exists(),
+        "{}",
+        stdout(&output)
+    );
+    assert_eq!(fs::read_to_string(project.join("made.txt")).unwrap(), "ok");
+}
+
+/// A linked worktree's entry holds the pointer to its repository. A prepared folder put in its
+/// place, with settings of its own and no pointer, would be a repository of the command's making.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_worktree_entry_of_a_nested_repository_cannot_be_replaced_on_macos() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    let project = fx.project();
+    make_git_dir(&project);
+    let entry = project.join("nested/.git/worktrees/w");
+    fs::create_dir_all(&entry).unwrap();
+    fs::write(entry.join("commondir"), "../..\n").unwrap();
+
+    let output = fx.run_command(
+        "g=.gi; g=\"${g}t\"; w=\"nested/$g/worktrees\"; mkdir prep && printf x > prep/config; \
+         printf ok > \"$w/w/HEAD\"; printf x > \"$w/w/commondir\"; mkdir \"$w/new\"; \
+         mv \"$w/w\" aside; mv prep \"$w/w\"; mv \"$w\" all-aside; mv prep \"$w\"",
+        &["--full-auto"],
+    );
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    // Both could be moved aside. Neither could be made, nor have the prepared folder put there.
+    assert!(project.join("prep/config").exists(), "{}", stdout(&output));
+    assert!(project.join("all-aside").is_dir(), "{}", stdout(&output));
+    assert!(
+        !project.join("all-aside/new").exists(),
+        "{}",
+        stdout(&output)
+    );
+    assert!(
+        !project.join("nested/.git/worktrees").exists(),
+        "{}",
+        stdout(&output)
+    );
+    // What a commit in that worktree writes stays writable, and its pointer does not.
+    assert_eq!(
+        fs::read_to_string(project.join("aside/HEAD")).unwrap_or_default(),
+        "ok",
+        "{}",
+        stdout(&output)
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("aside/commondir")).unwrap_or_default(),
+        "../..\n",
+        "{}",
+        stdout(&output)
+    );
+}
+
+/// The person can lift the guard, as before: `git_internals` in `gate.unguarded_files`.
+#[cfg(target_os = "macos")]
+#[test]
+fn lifting_the_guard_on_git_files_lets_a_command_make_a_repository_on_macos() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    make_git_dir(&fx.project());
+    fx.user_settings(&serde_json::json!({"gate": {"unguarded_files": ["git_internals"]}}));
+
+    let output = fx.run_command("g=.gi; mkdir -p \"inner/${g}t\"", &["--full-auto"]);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        fx.project().join("inner/.git").is_dir(),
+        "{}",
+        stdout(&output)
+    );
+}
+
+/// A `.git` that is a link to a folder elsewhere in the project: the folder it leads to is kept
+/// read-only whole, because the rule by name does not reach a folder with another name.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_git_folder_reached_by_a_link_is_kept_read_only_on_macos() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    let project = fx.project();
+    fs::create_dir(project.join("store")).unwrap();
+    fs::write(project.join("store/HEAD"), "ref: refs/heads/main\n").unwrap();
+    std::os::unix::fs::symlink("store", project.join(".git")).unwrap();
+
+    let output = fx.run_command(
+        "printf x > store/config; printf ok > made.txt",
+        &["--full-auto"],
+    );
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        !project.join("store/config").exists(),
+        "{}",
+        stdout(&output)
+    );
+    assert_eq!(fs::read_to_string(project.join("made.txt")).unwrap(), "ok");
 }
 
 /// Landlock only grants: it cannot keep `.git` read-only inside the writable project.

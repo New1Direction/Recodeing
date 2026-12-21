@@ -183,10 +183,15 @@ static void emit_network(seatbelt *sb, int32_t network, const rcn_strlist *areas
  * command could rename a directory above it out of the way and build a replacement, or move a
  * prepared tree into the place of a parent that does not exist yet. Every directory above a
  * protected path is therefore pinned: it can be neither created nor removed (a rename is both).
- * The cost is that a parent which does not exist yet cannot be created inside the booth. */
+ * The cost is that a parent which does not exist yet cannot be created inside the booth.
+ *
+ * Removing is named on its own beside `file-write*`. A rule that names one operation is
+ * consulted before any rule for the whole family, wherever the two stand in the profile, so the
+ * permission to remove in emit_git_names would otherwise reach a protected path (checked on
+ * macOS 26.5: `rm` of a protected `.git/config` went through until it was named here). */
 static void emit_guards(seatbelt *sb, const rcn_strlist *guarded, const rcn_strlist *parents) {
   if (guarded->len == 0) return;
-  sb_emit(sb, "(deny file-write*");
+  sb_emit(sb, "(deny file-write* file-write-unlink");
   for (size_t i = 0; i < guarded->len; i++) {
     sb_emit_path(sb, "subpath", guarded->items[i]);
     /* On macOS 26 subpath already covers creating the path itself. The literal is kept because
@@ -195,6 +200,48 @@ static void emit_guards(seatbelt *sb, const rcn_strlist *guarded, const rcn_strl
   }
   sb_emit(sb, ")\n");
   sb_emit_rule(sb, "(deny file-write-create file-write-unlink", "literal", parents);
+}
+
+/* What git runs or follows later, kept as it is in every place the command may write. A
+ * repository has hooks and settings of its own, and git runs them when it looks inside: one
+ * listed in the project's index is looked into by a plain `git status`. So a command may not
+ * make an entry named `.git` (a folder, or the pointer file of a submodule or a linked
+ * worktree) nor change one, and in a folder of that name it may not make or change `config`,
+ * `config.worktree`, `commondir`, `hooks`, `modules` (the repositories of submodules), nor
+ * `worktrees`, an entry under it, or that entry's pointer and settings: a prepared entry moved
+ * into the place of a linked worktree's would be a repository of its own. The rest of a `.git`
+ * folder, and of a worktree's entry, stays writable, so that a command can commit.
+ *
+ * The rule goes by name, at any depth, and covers the temp folders as well as the project. A
+ * rename checks only the name that moves, never what the moved folder holds, so a repository a
+ * command could build anywhere it may write could be moved into the project whole. With the
+ * rule everywhere, there is nowhere to build one: the name it would need is the one refused.
+ *
+ * Removing is allowed, so that a build or cache folder that holds a repository can be deleted.
+ * Taking one of these away gives a command nothing: it cannot put another in its place. The
+ * project's own settings and hooks are protected paths as well (emit_guards), which keeps them
+ * from being removed. Letters are matched in both cases because the usual macOS volume ignores
+ * case. */
+#define GIT_C(lower, upper) "[" lower upper "]"
+#define GIT_DOT_GIT "/\\." GIT_C("g", "G") GIT_C("i", "I") GIT_C("t", "T")
+#define GIT_CONFIG GIT_C("c", "C") GIT_C("o", "O") GIT_C("n", "N") GIT_C("f", "F") GIT_C("i", "I") GIT_C("g", "G")
+#define GIT_WORKTREE GIT_C("w", "W") GIT_C("o", "O") GIT_C("r", "R") GIT_C("k", "K") GIT_C("t", "T") GIT_C("r", "R") GIT_C("e", "E") GIT_C("e", "E")
+#define GIT_COMMONDIR GIT_C("c", "C") GIT_C("o", "O") GIT_C("m", "M") GIT_C("m", "M") GIT_C("o", "O") GIT_C("n", "N") GIT_C("d", "D") GIT_C("i", "I") GIT_C("r", "R")
+#define GIT_HOOKS GIT_C("h", "H") GIT_C("o", "O") GIT_C("o", "O") GIT_C("k", "K") GIT_C("s", "S")
+#define GIT_MODULES GIT_C("m", "M") GIT_C("o", "O") GIT_C("d", "D") GIT_C("u", "U") GIT_C("l", "L") GIT_C("e", "E") GIT_C("s", "S")
+#define GIT_SETTINGS "(" GIT_CONFIG "(\\." GIT_WORKTREE ")?|" GIT_COMMONDIR ")"
+static const char GIT_NAMES[] =
+    " (regex #\"" GIT_DOT_GIT "(/(" GIT_SETTINGS "|(" GIT_HOOKS "|" GIT_MODULES ")(/.*)?|" GIT_WORKTREE GIT_C("s", "S") "(/[^/]+(/" GIT_SETTINGS ")?)?))?$\")))\n";
+
+static void emit_git_names(seatbelt *sb, const rcn_strlist *areas) {
+  static const char *const RULES[] = {"(deny file-write* (require-all", "(allow file-write-unlink (require-all"};
+  for (size_t i = 0; i < areas->len; i++) {
+    for (size_t rule = 0; rule < sizeof RULES / sizeof RULES[0]; rule++) {
+      sb_emit(sb, RULES[rule]);
+      sb_emit_path(sb, "subpath", areas->items[i]);
+      sb_emit(sb, GIT_NAMES);
+    }
+  }
 }
 
 /* Add every directory above `path`, the filesystem root excepted, to `parents`. */
@@ -244,6 +291,7 @@ static int build_profile(seatbelt *sb, const rcn_jail_plan *plan, const rcn_strl
     /* Last, because later rules win: over the writable areas, and over "(allow file-read*)". An
      * unreadable path is pinned as well, or a command that may write around it could move it
      * to a readable name. */
+    if (plan->git.len > 0) emit_git_names(sb, &areas);
     emit_guards(sb, &pinned, &parents);
     sb_emit_rule(sb, "(deny file-read*", "subpath", &plan->hidden);
   }

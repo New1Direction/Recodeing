@@ -50,16 +50,43 @@ unconfined command on its own; one command at a time can run outside it when you
 ([leaving the sandbox](#leaving-the-sandbox)). When the booth is on only by default, the refusal says that nothing ran
 outside the sandbox and names `--booth off`, and a run on a machine that cannot confine commands
 says so at the start. The sandbox restricts writes and network, and temporary locations remain
-writable. On macOS it also keeps the project's `.git` folder read-only (`booth.protect_git_dir`).
-On Linux it cannot, so commands there can change `.git`, and a run in a git repository says so at
-the start. It restricts reads in one case: with `gate.deny_secret_reads`, which `--full-auto` and
-`--gate dev` turn on, the macOS sandbox keeps these credential stores unreadable to commands, and
-keeps them from being changed or moved: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.config/gcloud`, `~/.docker/config.json`, `~/.config/gh`, `~/.config/glab-cli`, `~/.git-credentials`, `~/.netrc`, `~/.pypirc`, `~/.cargo/credentials` and `credentials.toml`, `~/.gem/credentials`, `~/.dockercfg`, and Recodeing's saved keys and sign-ins (`secrets.json`, `chatgpt-auth.json`, `mcp-logins`). Where a link inside one of those stores leads elsewhere (a key file a dotfiles manager keeps in another folder), that place is hidden too, and so is a copy of the saved keys that an unfinished save left behind. A store you lift with `gate.unguarded_files`
+writable. A command may write inside the project's `.git` folder, so it can commit, branch,
+stash and tag. On macOS the sandbox keeps what git runs or follows later as it is, by name, in
+every place a command may write: the project, folders you add with `booth.writable`, and the
+temp folder. Nothing named `.git` can be made or changed: a repository has hooks and settings of
+its own, and once it is listed in the project's index a plain `git status` runs them. The temp
+folder is covered because a repository built there could be moved into the project whole. In a
+`.git` folder, `hooks`, `config`, `config.worktree`, `commondir`, `modules` (the repositories of
+submodules) and `worktrees` (the entries of linked worktrees, with each entry's `commondir` and
+settings) cannot be made or changed either. A command can remove any of these, so it can delete
+a build folder that holds a downloaded repository; it cannot put another in its place. The
+project's own hooks and settings cannot be removed.
+On Linux the sandbox cannot keep a path read-only inside the project, so commands there can
+change git's hooks and settings, and a run in a git repository says so at the start.
+`booth.protect_git_dir` keeps the whole of `.git` read-only on macOS as well: no command can then
+commit, and on Linux the setting stops the run. Limits: a command can delete or damage the rest
+of `.git`, your commits included, as it can the project's files, so push before a run nobody
+watches; it can leave an operation half done there, such as a rebase whose next step runs a
+command, so read `git status` before you continue one you did not start; it can lay out a
+repository that has no `.git` folder (a bare one), or change one that is already in the project,
+and git uses that if you run git from inside that folder or push to it (with
+`safe.bareRepository` set to `explicit` in your own git settings, git refuses one it finds by
+being run inside it); the same holds for a repository whose git folder was put under another
+name inside the project (`--separate-git-dir`); what the rule keeps has to be asked for, so
+`git config`, `git remote add`, `git init` and `git clone` (in the project or in the temp
+folder, which includes tests that make repositories of their own), a branch's upstream, a
+submodule, a worktree and a commit inside a submodule run outside the sandbox with your
+approval; and in a linked worktree
+the repository is outside the project, so a command there cannot commit. The sandbox restricts reads in one case: on macOS
+it keeps these credential stores unreadable to commands (`gate.hide_credentials`, on by
+default; `gate.deny_secret_reads`, which `--full-auto` and `--gate dev` turn on, hides them
+whatever that setting says), and keeps them from being changed or moved: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.config/gcloud`, `~/.docker/config.json`, `~/.config/gh`, `~/.config/glab-cli`, `~/.git-credentials`, `~/.netrc`, `~/.pypirc`, `~/.cargo/credentials` and `credentials.toml`, `~/.gem/credentials`, `~/.dockercfg`, and Recodeing's saved keys and sign-ins (`secrets.json`, `chatgpt-auth.json`, `mcp-logins`). Where a link inside one of those stores leads elsewhere (a key file a dotfiles manager keeps in another folder), that place is hidden too, and so is a copy of the saved keys that an unfinished save left behind. A store you lift with `gate.unguarded_files`
 stays readable. Commands may still read `~/.gitconfig`, `~/.npmrc` and a project's `.env` and
 key files, because git, npm and test suites read them; Recodeing's file tools refuse those. On
 Linux the sandbox (Landlock) cannot hide a path, so commands there can read every file you can.
 A command can no longer use a key in `~/.ssh` or `~/.gnupg` either, so a commit signed with one
-fails inside the booth. With `--booth-network allow`, a command can reach the macOS keychain and
+fails inside the booth; the agent is told why, and can ask to run that command
+[outside the sandbox](#leaving-the-sandbox). With `--booth-network allow`, a command can reach the macOS keychain and
 your ssh agent, so a credential kept there (the `gh` token by default, or what git's
 `osxkeychain` helper stores) is within its reach. Hard links made before the run, backups and
 synced copies of a store are not covered, and of the links in a store only those directly inside

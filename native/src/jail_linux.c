@@ -314,7 +314,7 @@ void rcn_jail_os_probe(rcn_jail_caps *caps) {
 
 rcn_status rcn_jail_os_check(const rcn_jail_plan *plan) {
   /* An early answer for the caller. The launcher checks again, with the command's TMPDIR. */
-  if (plan->hidden.len > 0) return RCN_E_UNSUPPORTED;
+  if (plan->hidden.len > 0 || plan->git.len > 0) return RCN_E_UNSUPPORTED;
   rcn_strlist temps = {0};
   rcn_status status = RCN_OK;
   if (collect_temp_dirs(&temps, 0) != 0) {
@@ -333,6 +333,10 @@ int rcn_jail_os_apply(const rcn_jail_plan *plan, char *why, size_t why_cap) {
   }
   if (plan->hidden.len > 0) {
     snprintf(why, why_cap, "Landlock cannot keep a path unreadable");
+    return -1;
+  }
+  if (plan->git.len > 0) {
+    snprintf(why, why_cap, "Landlock cannot keep `.git` read-only inside a writable area");
     return -1;
   }
   rcn_strlist temps = {0};
