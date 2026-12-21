@@ -282,3 +282,7 @@ not prevent reads, a project copy does not confine a model or a process, and the
 depth. The default question and booth do not cover MCP servers or a project's hooks, and a flag
 or your own settings file can turn them off. Use a disposable environment when appropriate, keep
 backups, and consult the [full limits and cleanup instructions](REFERENCE.md#limits).
+
+[What a taken-over model can do](SAFETY_SUITE.md) lists 25 attacks a model could make if an
+attacker controlled it, and which of them the default settings and `--full-auto` stop on macOS
+and on Linux. A test runs them on every pull request.

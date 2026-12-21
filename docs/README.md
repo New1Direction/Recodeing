@@ -48,7 +48,7 @@ curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/instal
 
 | Goal | Guide |
 | --- | --- |
-| Understand macOS Seatbelt / Linux sandboxing, blocked `git push`, secret redaction, and hard USD spend ceilings | [Safety & Boundaries](SAFETY.md) · [OS Sandbox](SANDBOX.md) · [Decision Kernel](KERNEL.md) |
+| Understand macOS Seatbelt / Linux sandboxing, blocked `git push`, secret redaction, and hard USD spend ceilings | [Safety & Boundaries](SAFETY.md) · [What a taken-over model can do](SAFETY_SUITE.md) · [OS Sandbox](SANDBOX.md) · [Decision Kernel](KERNEL.md) |
 | Run the simulated cost benchmark (`recode bench --offline`): it calls no model and compares Recodeing with its own savings turned off | [Benchmark method and limits](BENCHMARKS.md) |
 | Inspect verified project lessons, context compaction, `recode top`, and Uphill targets | [Memory & Saved Sessions](MEMORY_AND_VAULT.md) · [Monitor](MONITOR.md) · [Uphill](UPHILL.md) |
 | Explore the Rust workspace crates, tool contracts, and release pipeline | [Architecture](ARCHITECTURE.md) · [Tools](TOOLS.md) · [Contributing](CONTRIBUTING.md) · [Releasing](RELEASING.md) · [Launch Checklist](LAUNCH_CHECKLIST.md) |
