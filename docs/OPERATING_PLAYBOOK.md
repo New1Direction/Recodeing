@@ -47,6 +47,7 @@ next to the harness they apply to.
   rule.
 - The numbers describe those two model versions. Measure again before applying them to a newer
   model.
+- This page quotes the study's numbers. They were not measured again for this page.
 
 ## How this fits Recodeing
 
