@@ -1,6 +1,7 @@
 // First-open writable workspace initializer for Recodeing.app.
-// Ensures a brand-new Mac user opening Recodeing from the .dmg lands directly in a real,
-// writable ~/RecodeingApps/welcome workspace instead of a read-only demo or raw folder dialog.
+// Ensures a brand-new Mac user opening Recodeing lands directly in a real, writable
+// ~/RecodeingApps/welcome project instead of a read-only demo or raw folder dialog. Its one page
+// says what to do next: ask in the chat, or open their own code.
 
 import Foundation
 
@@ -23,15 +24,14 @@ enum RecodeingFirstOpen {
                 <head>
                   <meta charset="UTF-8" />
                   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-                  <title>Welcome to Recodeing Builder</title>
+                  <title>Welcome to Recodeing</title>
                   <link rel="stylesheet" href="styles.css" />
-                  <script src="/recode-app-sdk.js"></script>
                 </head>
                 <body>
                   <main class="shell">
-                    <span class="pill">Live Builder Workspace Ready</span>
-                    <h1>Pick a starter or describe your business app</h1>
-                    <p>Choose Quotes &amp; Invoices, Inventory Tracker, or Booking Portal on the left, or type what your business needs in plain English.</p>
+                    <span class="pill">Starter project</span>
+                    <h1>This folder is yours to try things in</h1>
+                    <p>Say what you want in the chat, for example "turn this page into a site for my bakery". To work on your own code, choose Open folder on the Home screen.</p>
                   </main>
                 </body>
                 </html>

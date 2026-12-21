@@ -103,7 +103,7 @@ fn provider_arg_name(provider: ProviderArg) -> &'static str {
 #[derive(Parser)]
 #[command(
     version,
-    about = "A small terminal coding assistant",
+    about = "An open-source coding agent you run on your own machine, with any model or AI plan",
     args_conflicts_with_subcommands = true,
     group(ArgGroup::new("helper_flags").args(["delegate_readonly", "delegate_edit"]).multiple(true)),
     group(ArgGroup::new("prompt_source").args(["prompt", "stream_input", "live_input"]).multiple(false))

@@ -3062,6 +3062,11 @@ del.diff-del {
   gap: 8px;
 }
 
+/* The buttons the page adds sit in the same row as the Connect button. */
+.onboarding-cli-actions {
+  display: contents;
+}
+
 .onboarding-actions {
   display: flex;
   flex-wrap: wrap;

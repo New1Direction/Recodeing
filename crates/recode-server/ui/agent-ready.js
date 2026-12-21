@@ -541,6 +541,10 @@
     return node;
   }
 
+  // First run: with no account connected a turn can only fail, so the page asks for one first.
+  function connectedAccounts(state) {
+    return (state?.providers || []).filter((p) => p.connected).map((p) => p.id);
+  }
   // ---- Friendly cards in place of raw errors in the chat (model, permission, stopped agent) ----
   function classifyRawError(rawText) {
     const t = String(rawText || "");
@@ -773,6 +777,7 @@
 
   globalThis.RecodeAgentReady = {
     classifyRawError,
+    connectedAccounts,
     isClearLabelsOn,
     setClearLabels,
     showOutcome,

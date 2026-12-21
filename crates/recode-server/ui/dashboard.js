@@ -3513,6 +3513,11 @@ async function submitPromptText(text) {
     await runInlineBangShell(shellCmd);
     return true;
   }
+  if (sessionMode === "live" && providersState && window.RecodeAgentReady?.connectedAccounts?.(providersState).length === 0) {
+    openModelsModal();
+    setModelsFeedback("Connect a model to send your message. It is kept in the message box.");
+    return false;
+  }
 
   const snapAttachments = pendingAttachments.slice();
   if (standaloneBrowserOs) {
@@ -4781,6 +4786,8 @@ async function connectProvider(payload) {
         merged,
       );
     }
+    // The first account becomes the model in use: the default model's own account is not connected.
+    if (!payload.clear) await activateConnectedProviderIfInterrupted(payload.provider);
     setModelsFeedback(
       payload.clear
         ? payload.provider === "chatgpt"
@@ -5023,9 +5030,9 @@ async function applyFrontierPairing(direction, opts = {}) {
 }
 
 async function activateConnectedProviderIfInterrupted(providerId) {
-  if (!providerId || sessionMode !== "live" || (!finishing && !ended)) {
-    return;
-  }
+  const inUse = availableModels[Number(ui["model-select"]?.value)]?.provider;
+  const first = inUse !== providerId && window.RecodeAgentReady?.connectedAccounts?.(providersState).join() === providerId;
+  if (!providerId || sessionMode !== "live" || (!finishing && !ended && !first)) return;
   const models = Array.isArray(providersState?.models) ? providersState.models : [];
   const candidates = models.filter((m) => m.provider === providerId && m.connected);
   if (candidates.length === 0) {
@@ -5043,9 +5050,7 @@ async function activateConnectedProviderIfInterrupted(providerId) {
     chosen = candidates.find((m) => m.model === id) || null;
     if (chosen) break;
   }
-  if (!chosen) {
-    chosen = candidates[0];
-  }
+  if (!chosen) chosen = candidates[0];
   await switchModel(providerId, chosen.model);
   const merged = mergeAvailableModels(availableModels, providersState?.available_models);
   if (merged.length > 0) {
@@ -6238,12 +6243,6 @@ function renderOnboarding(data) {
       actions.append(btn);
     }
   }
-  const modBtn = document.createElement("button");
-  modBtn.type = "button";
-  modBtn.className = "button secondary btn-xs";
-  modBtn.textContent = "Connect Claude / OpenAI / OpenRouter";
-  modBtn.addEventListener("click", openModelsModal);
-  actions.append(modBtn);
 }
 
 function renderWorkspacesUi(data) {
@@ -6889,6 +6888,7 @@ ui["workspace-path-form"]?.addEventListener("submit", (event) => {
   if (!path) return;
   pendingAction = switchWorkspacePath(path);
 });
+document.getElementById("onboarding-connect")?.addEventListener("click", openModelsModal);
 ui["onboarding-dismiss"]?.addEventListener("click", () => {
   onboardingDismissed = true;
   if (ui["onboarding-card"]) ui["onboarding-card"].hidden = true;

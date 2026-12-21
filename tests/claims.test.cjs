@@ -173,3 +173,28 @@ test("the README names a published comparison only if the file it names exists",
 
   for (const file of cited) assert.ok(fs.existsSync(path.join(ROOT, file)), file);
 });
+
+// ---- The first things a new person sees after installing ------------------------------------
+// The product is a coding agent. These three places still described the app builder it used to
+// lead with, or a hosting service that was removed in 1.27.0.
+
+test("recode --help opens by saying what the product is", () => {
+  const about = read(path.join("crates", "recode", "src", "main.rs")).match(/\n    about = "([^"]+)",/);
+  assert.ok(about, "main.rs sets the help text's first line");
+  assert.equal(about[1], "An open-source coding agent you run on your own machine, with any model or AI plan");
+});
+
+test("the Mac app's starter project is a coding agent's, not an app builder's", () => {
+  const swift = read(path.join("packaging", "macos", "RecodeingFirstOpen.swift"));
+  assert.doesNotMatch(swift, /Builder|business app|Quotes|Inventory|Booking|recode-app-sdk/);
+  assert.match(swift, /<title>Welcome to Recodeing<\/title>/);
+  // It says the two things a new person can do next: ask in the chat, or open their own code.
+  assert.match(swift, /in the chat/);
+  assert.match(swift, /Open folder/);
+});
+
+test("the Studio menu does not offer the hosting that was removed", () => {
+  const hub = read(path.join("crates", "recode-server", "ui", "studio-hub.js"));
+  assert.doesNotMatch(hub, /Cloud RecodeDB|Deploy live public HTTPS URL/);
+  assert.match(hub, /"Export or deploy a web app with your own hosting account, or open a GitHub pull request"/);
+});
