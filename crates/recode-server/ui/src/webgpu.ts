@@ -850,12 +850,6 @@ export async function runBrowserPrompt(
       replyParts.push(
         `Saved Wasm checkpoint **${cp.label || cp.id}** covering ${cp.files_count || files.length} workspace file(s).`,
       );
-    } else if (lower.includes("protein") || lower.includes("pareto")) {
-      const res = JSON.parse((wasmApi as any).protein_sweep?.(6) || "{}");
-      toolsUsed.push("wasm.protein_sweep");
-      replyParts.push(
-        `Ran **6-trial Protein CARBS Bayesian sweep** in WebAssembly — discovered **${res.pareto_ids?.length || 0} Pareto-optimal** harness configurations.`,
-      );
     } else if (
       lower.includes("test") ||
       lower.includes("edit") ||

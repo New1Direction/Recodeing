@@ -626,8 +626,7 @@ pre,
   border-left: 1px solid var(--border-soft);
 }
 
-.workspace-views.is-split .field-layout,
-.workspace-views.is-split .rl-layout {
+.workspace-views.is-split .field-layout {
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -3944,15 +3943,13 @@ input[type="checkbox"] {
 :root[data-backdrop-active="true"] .session-config,
 :root[data-backdrop-active="true"] .cli-console-card,
 :root[data-backdrop-active="true"] .field-stage-card,
-:root[data-backdrop-active="true"] .field-drawer-card,
-:root[data-backdrop-active="true"] .rl-stage-card,
-:root[data-backdrop-active="true"] .rl-telemetry-card {
+:root[data-backdrop-active="true"] .field-drawer-card {
   background: var(--panel-glass, var(--panel));
   backdrop-filter: blur(14px) saturate(1.16);
   -webkit-backdrop-filter: blur(14px) saturate(1.16);
 }
 
-:root[data-backdrop-active="true"] .mat-host :is(.inspector-card, .swarm-card, .orch-config-card, .orch-subtabs, .orch-live-feed, .session-config, .cli-console-card, .field-stage-card, .field-drawer-card, .rl-stage-card, .rl-telemetry-card) {
+:root[data-backdrop-active="true"] .mat-host :is(.inspector-card, .swarm-card, .orch-config-card, .orch-subtabs, .orch-live-feed, .session-config, .cli-console-card, .field-stage-card, .field-drawer-card) {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -5460,160 +5457,6 @@ body.is-resizing * {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-}
-
-/* Protein Pareto Harness Optimizer */
-.protein-canvas-wrap,
-.rl-canvas-wrap,
-.rl-metrics-wrap {
-  width: 100%;
-  min-width: 0;
-  border-radius: 10px;
-  border: 1px solid var(--border-soft);
-  background: var(--bg);
-  overflow: hidden;
-}
-
-.protein-pareto-canvas {
-  width: 100%;
-  height: auto;
-  display: block;
-  cursor: pointer;
-}
-
-.protein-meta-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.protein-presets {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-/* PufferLib-compatible RL Studio */
-.rl-view {
-  gap: 12px;
-}
-
-.rl-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.rl-env-pills {
-  flex-wrap: wrap;
-}
-
-.rl-action-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.rl-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(260px, 0.95fr);
-  gap: 12px;
-  align-items: start;
-}
-
-.rl-stage-card,
-.rl-telemetry-card {
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--panel);
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-}
-
-.rl-canvas,
-.rl-metrics-canvas {
-  width: 100%;
-  height: auto;
-  display: block;
-}
-
-.rl-hud-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.rl-hud-cell {
-  border: 1px solid var(--border-soft);
-  border-radius: 8px;
-  background: var(--card);
-  padding: 6px 8px;
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
-.rl-hud-cell span {
-  font-size: 10.5px;
-  color: var(--muted);
-}
-
-.rl-hud-cell strong {
-  font-family: var(--font-mono);
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.rl-stage-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.rl-diag {
-  flex: 1 1 200px;
-  margin: 0;
-}
-
-.rl-dpad {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.rl-params-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.rl-export-status {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-@media (max-width: 980px) {
-  .rl-layout,
-  .protein-meta-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-@media (max-width: 640px) {
-  .rl-hud-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 .webgpu-meta-row {
@@ -9793,8 +9636,7 @@ body.is-resizing * {
 
 #sandbox-view,
 #cli-view,
-#field-view,
-#rl-view {
+#field-view {
   max-width: 980px;
   width: 100%;
   margin: 0 auto;
@@ -9804,8 +9646,7 @@ body.is-resizing * {
 #labs-view .secondary-head,
 #sandbox-view .secondary-head,
 #cli-view .secondary-head,
-#field-view .secondary-head,
-#rl-view .secondary-head {
+#field-view .secondary-head {
   align-items: center;
   gap: 16px;
   padding-bottom: 16px;
@@ -9821,8 +9662,7 @@ body.is-resizing * {
 #labs-view .session-state,
 #sandbox-view .session-state,
 #cli-view .session-state,
-#field-view .session-state,
-#rl-view .session-state {
+#field-view .session-state {
   border: 0;
   background: transparent;
   padding: 0;
@@ -9913,8 +9753,7 @@ body.is-resizing * {
 #labs-view .button.primary,
 #sandbox-view .button.primary,
 #cli-view .button.primary,
-#field-view .button.primary,
-#rl-view .button.primary {
+#field-view .button.primary {
   border-radius: 999px;
   border: 0;
   background: var(--send-bg);
@@ -9928,8 +9767,7 @@ body.is-resizing * {
 #labs-view .button.primary:hover:not(:disabled),
 #sandbox-view .button.primary:hover:not(:disabled),
 #cli-view .button.primary:hover:not(:disabled),
-#field-view .button.primary:hover:not(:disabled),
-#rl-view .button.primary:hover:not(:disabled) {
+#field-view .button.primary:hover:not(:disabled) {
   background: var(--send-hover);
   box-shadow: none;
   filter: none;
@@ -9938,8 +9776,7 @@ body.is-resizing * {
 #labs-view .button.secondary,
 #sandbox-view .button.secondary,
 #cli-view .button.secondary,
-#field-view .button.secondary,
-#rl-view .button.secondary {
+#field-view .button.secondary {
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   background: rgba(255, 255, 255, 0.05);
@@ -9952,8 +9789,7 @@ body.is-resizing * {
 #labs-view .button.secondary:hover:not(:disabled),
 #sandbox-view .button.secondary:hover:not(:disabled),
 #cli-view .button.secondary:hover:not(:disabled),
-#field-view .button.secondary:hover:not(:disabled),
-#rl-view .button.secondary:hover:not(:disabled) {
+#field-view .button.secondary:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.095);
   border-color: rgba(255, 255, 255, 0.18);
 }
@@ -9961,8 +9797,7 @@ body.is-resizing * {
 #labs-view .button.quiet,
 #sandbox-view .button.quiet,
 #cli-view .button.quiet,
-#field-view .button.quiet,
-#rl-view .button.quiet {
+#field-view .button.quiet {
   border-radius: 999px;
 }
 
@@ -9973,9 +9808,7 @@ body.is-resizing * {
 #sandbox-view input[type="url"],
 #cli-view input[type="text"],
 #field-view input[type="url"],
-#field-view input[type="text"],
-#rl-view input[type="number"],
-#rl-view input[type="text"] {
+#field-view input[type="text"] {
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -10073,8 +9906,7 @@ body.is-resizing * {
 :root[data-theme-mode="light"] #labs-view .button.secondary,
 :root[data-theme-mode="light"] #sandbox-view .button.secondary,
 :root[data-theme-mode="light"] #cli-view .button.secondary,
-:root[data-theme-mode="light"] #field-view .button.secondary,
-:root[data-theme-mode="light"] #rl-view .button.secondary {
+:root[data-theme-mode="light"] #field-view .button.secondary {
   background: rgba(15, 23, 42, 0.045);
   border-color: rgba(15, 23, 42, 0.12);
 }
@@ -10083,8 +9915,7 @@ body.is-resizing * {
   #labs-view,
   #sandbox-view,
   #cli-view,
-  #field-view,
-  #rl-view {
+  #field-view {
     padding: 16px 14px 36px;
   }
   .shortcuts-grid {
@@ -10586,7 +10417,6 @@ body.is-resizing * {
   border-color: rgba(217, 119, 6, 0.35);
   background: rgba(245, 158, 11, 0.14);
 }
-
 
 /*
  * Icon rail, for windows between the phone layout and the full sidebar (781 to 1100px).

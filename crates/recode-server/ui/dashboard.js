@@ -206,10 +206,8 @@ const ui = Object.fromEntries(
     "orch-live-feed",
     "orch-tab-routing",
     "orch-tab-arena",
-    "orch-tab-learn",
     "orch-panel-routing",
     "orch-panel-arena",
-    "orch-panel-learn",
     "arena-task-input",
     "arena-mix-a",
     "arena-mix-b",
@@ -392,44 +390,6 @@ const ui = Object.fromEntries(
     "cmdk-modal",
     "cmdk-input",
     "cmdk-list",
-    "nav-rl",
-    "rl-view",
-    "rl-sps-pill",
-    "rl-status-pill",
-    "rl-env-pills",
-    "rl-start-btn",
-    "rl-pause-btn",
-    "rl-stop-btn",
-    "rl-takeover-btn",
-    "rl-autotune-btn",
-    "rl-export-btn",
-    "rl-send-thread-btn",
-    "rl-feedback",
-    "rl-env-canvas",
-    "rl-ep-return",
-    "rl-best-return",
-    "rl-episodes",
-    "rl-total-steps",
-    "rl-diagnostic",
-    "rl-dpad",
-    "rl-mean-return-label",
-    "rl-metrics-canvas",
-    "rl-hp-lr",
-    "rl-hp-gamma",
-    "rl-hp-ent",
-    "rl-hp-envs",
-    "rl-export-status",
-    "protein-count-badge",
-    "protein-pareto-canvas",
-    "protein-selected-summary",
-    "protein-next-summary",
-    "protein-preset-cheap",
-    "protein-preset-balanced",
-    "protein-preset-max",
-    "protein-sweep-btn",
-    "protein-apply-btn",
-    "protein-reset-btn",
-    "protein-feedback",
     "webgpu-status-badge",
     "webgpu-adapter-info",
     "webgpu-model-select",
@@ -1051,7 +1011,7 @@ function loadLayoutState() {
     const raw = window.localStorage?.getItem(LAYOUT_STORAGE_KEY);
     if (!raw) return { ...LAYOUT_DEFAULTS };
     const parsed = JSON.parse(raw);
-    const validViews = new Set(["session", "sessions", "swarm", "sandbox", "cli", "field", "rl", "files", "pressings"]);
+    const validViews = new Set(["session", "sessions", "swarm", "sandbox", "cli", "field", "files", "pressings"]);
     // Field was called Aside: layouts saved then name its view "aside" and its width asideRatio.
     const splitView = parsed.splitView === "aside" ? "field" : parsed.splitView;
     return {
@@ -1540,11 +1500,10 @@ function getViewMap() {
       shortLabel: "History",
     },
     swarm: { nav: ui["nav-swarm"], panel: ui["swarm-view"], label: "Rules & Tools", shortLabel: "Rules" },
-    labs: { nav: ui["nav-labs"], panel: ui["labs-view"], label: "Arena & Auto-Tune", shortLabel: "Arena" },
+    labs: { nav: ui["nav-labs"], panel: ui["labs-view"], label: "Arena & Automations", shortLabel: "Arena" },
     sandbox: { nav: ui["nav-sandbox"], panel: ui["sandbox-view"], label: "Sandbox", shortLabel: "Sandbox" },
     cli: { nav: ui["nav-cli"], panel: ui["cli-view"], label: "CLI", shortLabel: "CLI" },
     field: { nav: ui["nav-field"], panel: ui["field-view"], label: "Browser", shortLabel: "Browser" },
-    rl: { nav: ui["nav-rl"], panel: ui["rl-view"], label: "RL Studio", shortLabel: "RL Studio" },
     files: { nav: ui["nav-files"], panel: ui["files-view"], label: "Files", shortLabel: "Files" },
     bots: { nav: ui["nav-bots"], panel: ui["bots-view"], label: "Bots", shortLabel: "Bots" },
     swarms: { nav: ui["nav-swarms"], panel: ui["swarms-view"], label: "Swarms", shortLabel: "Swarms" },
@@ -1572,7 +1531,6 @@ function ensureViewLoaded(view) {
   }
   if (view === "labs") {
     void loadOrchestratorConfig();
-    void loadProteinState();
     void loadAutomations();
   }
   if (view === "sandbox") void loadSandboxStatus();
@@ -1582,9 +1540,6 @@ function ensureViewLoaded(view) {
     void loadFieldMemory();
     void loadFieldRoutines();
     renderDashboardWebMcpTools();
-  }
-  if (view === "rl") {
-    void loadRlStatus();
   }
   if (view === "files") {
     void loadFilesList();
@@ -1799,7 +1754,7 @@ function switchView(view) {
   if (layoutState.splitView === view && previousView !== view) {
     layoutState.splitView = previousView;
   }
-  if (view === "labs" || view === "rl") {
+  if (view === "labs") {
     setLabsExpanded(true);
   }
   currentView = view;
@@ -4098,7 +4053,6 @@ ui["nav-labs"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("lab
 ui["nav-sandbox"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("sandbox") : switchView("sandbox")));
 ui["nav-cli"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("cli") : switchView("cli")));
 ui["nav-field"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("field") : switchView("field")));
-ui["nav-rl"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("rl") : switchView("rl")));
 ui["nav-files"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("files") : switchView("files")));
 ui["nav-bots"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("bots") : switchView("bots")));
 ui["nav-swarms"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("swarms") : switchView("swarms")));
@@ -4417,8 +4371,8 @@ document.addEventListener("keydown", (event) => {
     setSplitView(layoutState.splitView ? "off" : "field");
     return;
   }
-  if (hasMod && !event.shiftKey && ui["cmdk-modal"]?.hidden && ["1", "2", "3", "4", "5", "6", "7", "8"].includes(event.key)) {
-    const viewOrder = ["session", "sessions", "swarm", "sandbox", "cli", "field", "rl", "files"];
+  if (hasMod && !event.shiftKey && ui["cmdk-modal"]?.hidden && ["1", "2", "3", "4", "5", "6", "7"].includes(event.key)) {
+    const viewOrder = ["session", "sessions", "swarm", "sandbox", "cli", "field", "files"];
     const target = viewOrder[Number(event.key) - 1];
     if (target) {
       event.preventDefault();
@@ -5764,9 +5718,6 @@ async function runSandboxCommand(command) {
     if (Number(data.exit_code) !== 0) {
       appendSandboxOutput(`[exit ${Number(data.exit_code)}]`);
     }
-    if (data.protein_recorded) {
-      void loadProteinState();
-    }
   } catch (err) {
     appendSandboxOutput(`[error: ${safe(err?.message || "Request failed")}]`);
   } finally {
@@ -5908,7 +5859,6 @@ async function bootStandaloneBrowserOs() {
   void refreshWebGpuAndWasmUi();
   void loadChanges();
   scheduleIdle(() => {
-    void loadProteinState();
     void loadThreads();
     void loadGateConfig();
     void loadAutomations();
@@ -6717,7 +6667,6 @@ function switchOrchSubtab(tab) {
   };
   const labsGroup = {
     arena: { tab: ui["orch-tab-arena"], panel: ui["orch-panel-arena"] },
-    learn: { tab: ui["orch-tab-learn"], panel: ui["orch-panel-learn"] },
     automations: { tab: ui["orch-tab-automations"], panel: ui["orch-panel-automations"] },
   };
   const targetGroup = Object.hasOwn(labsGroup, tab) ? labsGroup : rulesGroup;
@@ -6735,9 +6684,6 @@ function switchOrchSubtab(tab) {
   }
   if (tab === "hooks") {
     void loadGateConfig();
-  }
-  if (tab === "learn") {
-    void loadProteinState();
   }
   if (tab === "automations") {
     void loadAutomations();
@@ -6825,15 +6771,9 @@ async function runArenaComparison() {
     }
     setBanner(
       ui["arena-feedback"],
-      data.note ||
-        (data.protein_recorded
-          ? "Comparison completed & results recorded to Auto-Tune."
-          : "Comparison completed."),
+      data.note || "Comparison completed.",
       data.mode === "live" ? "ok" : "",
     );
-    if (data.protein_recorded) {
-      void loadProteinState();
-    }
   } catch {
     setBanner(ui["arena-feedback"], "Network error while running Arena comparison.", "error");
   } finally {
@@ -6974,7 +6914,6 @@ ui["checkpoint-rewind-btn"]?.addEventListener("click", () => {
 ui["orch-tab-routing"]?.addEventListener("click", () => switchOrchSubtab("routing"));
 ui["orch-tab-hooks"]?.addEventListener("click", () => switchOrchSubtab("hooks"));
 ui["orch-tab-arena"]?.addEventListener("click", () => switchOrchSubtab("arena"));
-ui["orch-tab-learn"]?.addEventListener("click", () => switchOrchSubtab("learn"));
 ui["orch-tab-automations"]?.addEventListener("click", () => switchOrchSubtab("automations"));
 ui["orch-tab-toolbox"]?.addEventListener("click", () => switchOrchSubtab("toolbox"));
 ui["arena-run-btn"]?.addEventListener("click", () => {
@@ -7938,7 +7877,7 @@ async function executeSlashCommand(parsed) {
         setSplitView("off");
         return;
       }
-      if (["files", "field", "cli", "sandbox", "swarm", "swarms", "sessions", "session", "rl", "swap", "off"].includes(target)) {
+      if (["files", "field", "cli", "sandbox", "swarm", "swarms", "sessions", "session", "swap", "off"].includes(target)) {
         setSplitView(target);
         return;
       }
@@ -7946,7 +7885,7 @@ async function executeSlashCommand(parsed) {
         "warning",
         "Unknown split target",
         args,
-        "Use `/split files`, `/split field`, `/split rl`, `/split cli`, `/split sandbox`, `/split swarms`, `/split swarm`, `/split sessions`, `/split swap`, or `/split off`.",
+        "Use `/split files`, `/split field`, `/split cli`, `/split sandbox`, `/split swarms`, `/split swarm`, `/split sessions`, `/split swap`, or `/split off`.",
       );
       return;
     }
@@ -7969,43 +7908,6 @@ async function executeSlashCommand(parsed) {
         return;
       }
       entry("warning", "Unknown sidebar action", args, "Use `/sidebar left`, `/sidebar right`, `/sidebar focus`, or `/sidebar reset`.");
-      return;
-    }
-    case "rl": {
-      const arg = args.toLowerCase();
-      switchView("rl");
-      if (!arg) return;
-      if (["warehouse_drones", "snake", "cartpole", "grid_forager"].includes(arg)) {
-        await controlRl("select", arg);
-        return;
-      }
-      if (arg === "train" || arg === "start") {
-        await startRlTraining();
-        return;
-      }
-      if (arg === "stop") {
-        await controlRl("stop");
-        return;
-      }
-      if (arg === "export") {
-        await exportRlC();
-        return;
-      }
-      return;
-    }
-    case "protein": {
-      const arg = args.toLowerCase();
-      switchView("labs");
-      switchOrchSubtab("learn");
-      if (arg === "reset") {
-        await resetProteinTrials();
-        return;
-      }
-      if (arg === "apply") {
-        await applyProteinSelection("balanced");
-        return;
-      }
-      await runProteinSweep(8);
       return;
     }
     case "webgpu": {
@@ -9468,24 +9370,6 @@ function buildCmdkCatalog() {
       run: () => setSplitView("sandbox"),
     },
     {
-      title: "Split Right: RL Studio (PufferLib)",
-      desc: "Train vectorized PPO policies & inspect rewards side-by-side",
-      cat: "Split",
-      keywords: "split rl pufferlib gym studio train side",
-      run: () => setSplitView("rl"),
-    },
-    {
-      title: "Run Speed vs. Accuracy Auto-Tune Sweep",
-      desc: "Explore speed vs. pass-rate trade-offs in Labs (/protein)",
-      cat: "Labs",
-      keywords: "protein pareto sweep optimizer carbs autotune",
-      run: () => {
-        switchView("labs");
-        switchOrchSubtab("learn");
-        void runProteinSweep(8);
-      },
-    },
-    {
       title: "Run WebGPU WGSL Compute Benchmark",
       desc: "Dispatch real tiled matrix multiply compute shader on local GPU (/webgpu bench)",
       cat: "WebGPU",
@@ -9497,7 +9381,7 @@ function buildCmdkCatalog() {
     },
     {
       title: "Verify recode-wasm Browser Harness",
-      desc: "Load WebAssembly virtual workspace & browser RL runtime (/wasm)",
+      desc: "Load the WebAssembly virtual workspace (/wasm)",
       cat: "Wasm",
       keywords: "wasm recode-wasm browser os opfs",
       run: () => {
@@ -9605,8 +9489,7 @@ function buildCmdkCatalog() {
     ["sandbox", "Instant Sandbox", "⌘4"],
     ["cli", "Claude & Codex CLI", "⌘5"],
     ["field", "Browser (Field)", "⌘6"],
-    ["rl", "RL Studio", "⌘7"],
-    ["files", "Files & Editor", "⌘8"],
+    ["files", "Files & Editor", "⌘7"],
   ];
   for (const [id, label, keyHint] of viewEntries) {
     items.push({
@@ -9842,440 +9725,6 @@ function initLayoutInteractions() {
   });
   window.addEventListener("resize", () => syncSplitLayout());
 }
-
-// ---------- Protein Pareto Harness Optimizer ----------
-let proteinState = null;
-let selectedProteinTrialId = null;
-
-function renderProteinState(data) {
-  if (!data || typeof data !== "object") return;
-  proteinState = data;
-  const trials = Array.isArray(data.trials) ? data.trials : [];
-  const paretoCount = Array.isArray(data.pareto_ids) ? data.pareto_ids.length : 0;
-
-  if (ui["protein-count-badge"]) {
-    ui["protein-count-badge"].textContent = `${trials.length} trials · ${paretoCount} Pareto`;
-  }
-  if (
-    selectedProteinTrialId === null ||
-    !trials.some((t) => t.id === selectedProteinTrialId)
-  ) {
-    selectedProteinTrialId =
-      data.recommended?.balanced ?? trials[trials.length - 1]?.id ?? null;
-  }
-
-  if (ui["protein-apply-btn"]) {
-    ui["protein-apply-btn"].disabled = selectedProteinTrialId === null;
-  }
-
-  const chosen = trials.find((t) => t.id === selectedProteinTrialId);
-  if (ui["protein-selected-summary"]) {
-    if (chosen) {
-      const srcTag = chosen.source === "measured" ? "Measured" : "Surrogate";
-      const rateVerb = chosen.source === "measured" ? "measured" : "est. pass";
-      ui["protein-selected-summary"].textContent =
-        `Selected #${chosen.id} [${srcTag}] (${safe(chosen.label)}): ${chosen.pass_rate_pct}% ${rateVerb} · ${Math.round(chosen.cost_ms)}ms · retries=${chosen.params.verify_retries} · handoff=${chosen.params.handoff_pct}% · sandbox=${chosen.params.prefer_sandbox ? "on" : "off"}`;
-    } else {
-      ui["protein-selected-summary"].textContent =
-        "Click any point on the chart or run a sweep to inspect settings.";
-    }
-  }
-  if (ui["protein-next-summary"] && data.next_suggestion) {
-    const ns = data.next_suggestion;
-    ui["protein-next-summary"].textContent =
-      `Next recommendation: ${safe(ns.label)} (predicted ${Math.round((ns.predicted_score || 0) * 100)}% @ ${Math.round(ns.predicted_cost_ms || 0)}ms)`;
-  }
-
-  if (ui["protein-pareto-canvas"] && window.RecodeRL) {
-    window.RecodeRL.drawParetoCanvas(
-      ui["protein-pareto-canvas"],
-      data,
-      selectedProteinTrialId,
-    );
-  }
-}
-
-async function loadProteinState() {
-  try {
-    const res = await fetch("/api/protein/state", {
-      credentials: "same-origin",
-      headers: apiHeaders(false),
-    });
-    if (res.ok) renderProteinState(await res.json());
-  } catch {
-    // Non-fatal in disconnected views.
-  }
-}
-
-async function runProteinSweep(iterations = 8) {
-  setBanner(ui["protein-feedback"], "Running Bayesian speed vs. accuracy auto-tune sweep…");
-  if (ui["protein-sweep-btn"]) ui["protein-sweep-btn"].disabled = true;
-  try {
-    const res = await fetch("/api/protein/sweep", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: apiHeaders(true),
-      body: JSON.stringify({ iterations }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok) {
-      renderProteinState(data);
-      setBanner(
-        ui["protein-feedback"],
-        `Auto-tune sweep mapped ${data.trials?.length || 0} trials (${data.pareto_ids?.length || 0} optimal).`,
-        "ok",
-      );
-    } else {
-      setBanner(ui["protein-feedback"], safe(data.message || "Sweep failed."), "error");
-    }
-  } finally {
-    if (ui["protein-sweep-btn"]) ui["protein-sweep-btn"].disabled = false;
-  }
-}
-
-async function applyProteinSelection(preset = null) {
-  const payload = preset
-    ? { preset }
-    : selectedProteinTrialId !== null
-      ? { trial_id: selectedProteinTrialId }
-      : { preset: "balanced" };
-  const res = await fetch("/api/protein/apply", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: apiHeaders(true),
-    body: JSON.stringify(payload),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (res.ok) {
-    if (data.applied?.id) selectedProteinTrialId = data.applied.id;
-    if (data.state) renderProteinState(data.state);
-    void loadOrchestratorConfig();
-    setBanner(
-      ui["protein-feedback"],
-      `Applied Pareto config: ${safe(data.applied?.label || "selected")} (${data.applied?.pass_rate_pct ?? "--"}% @ ${Math.round(data.applied?.cost_ms || 0)}ms).`,
-      "ok",
-    );
-  } else {
-    setBanner(ui["protein-feedback"], safe(data.message || "Could not apply trial."), "error");
-  }
-}
-
-async function resetProteinTrials() {
-  const res = await fetch("/api/protein/reset", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: apiHeaders(true),
-  });
-  if (res.ok) {
-    selectedProteinTrialId = null;
-    renderProteinState(await res.json());
-    setBanner(ui["protein-feedback"], "Cleared saved Protein optimization trials.", "ok");
-  }
-}
-
-ui["protein-sweep-btn"]?.addEventListener("click", () => void runProteinSweep(8));
-ui["protein-apply-btn"]?.addEventListener("click", () => void applyProteinSelection(null));
-ui["protein-reset-btn"]?.addEventListener("click", () => void resetProteinTrials());
-ui["protein-preset-cheap"]?.addEventListener("click", () => void applyProteinSelection("cheapest"));
-ui["protein-preset-balanced"]?.addEventListener("click", () => void applyProteinSelection("balanced"));
-ui["protein-preset-max"]?.addEventListener("click", () => void applyProteinSelection("max_accuracy"));
-ui["protein-pareto-canvas"]?.addEventListener("click", (event) => {
-  if (!proteinState || !window.RecodeRL) return;
-  const hitId = window.RecodeRL.hitTestPareto(
-    ui["protein-pareto-canvas"],
-    proteinState,
-    event.offsetX,
-    event.offsetY,
-  );
-  if (hitId !== null) {
-    selectedProteinTrialId = hitId;
-    renderProteinState(proteinState);
-  }
-});
-
-// ---------- PufferLib-Compatible RL Studio ----------
-let rlStatusState = null;
-let rlPollTimer = null;
-
-function stopRlPolling() {
-  if (rlPollTimer !== null) {
-    clearInterval(rlPollTimer);
-    rlPollTimer = null;
-  }
-}
-
-function startRlPolling() {
-  if (rlPollTimer !== null) return;
-  rlPollTimer = setInterval(() => {
-    const viewEl = ui["rl-view"];
-    if (!viewEl || viewEl.hidden) {
-      stopRlPolling();
-      return;
-    }
-    void loadRlStatus();
-  }, 240);
-}
-
-function syncRlControlsFromStatus(data) {
-  const running = Boolean(data.running);
-  const paused = Boolean(data.paused);
-  const takeover = Boolean(data.takeover);
-  if (ui["rl-start-btn"]) {
-    ui["rl-start-btn"].disabled = running && !paused;
-  }
-  if (ui["rl-pause-btn"]) {
-    ui["rl-pause-btn"].disabled = !running;
-    ui["rl-pause-btn"].textContent = paused ? "Resume" : "Pause";
-  }
-  if (ui["rl-stop-btn"]) {
-    ui["rl-stop-btn"].disabled = !running;
-  }
-  if (ui["rl-takeover-btn"]) {
-    ui["rl-takeover-btn"].classList.toggle("active", takeover);
-    ui["rl-takeover-btn"].textContent = takeover ? "Release Control" : "Take Over";
-  }
-  ui["rl-env-pills"]?.querySelectorAll("[data-rl-env]").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.rlEnv === data.env_id);
-  });
-}
-
-function renderRlStatus(data) {
-  if (!data || typeof data !== "object") return;
-  rlStatusState = data;
-  syncRlControlsFromStatus(data);
-
-  if (ui["rl-sps-pill"]) {
-    ui["rl-sps-pill"].textContent = `${Number(data.sps || 0).toLocaleString()} SPS`;
-  }
-  if (ui["rl-status-pill"]) {
-    ui["rl-status-pill"].textContent = data.takeover
-      ? "Human Take Over"
-      : data.running
-        ? data.paused
-          ? "Paused"
-          : "Training"
-        : "Idle";
-  }
-  if (ui["rl-ep-return"]) {
-    ui["rl-ep-return"].textContent = Number(data.frame?.episode_return ?? 0).toFixed(2);
-  }
-  if (ui["rl-best-return"]) {
-    ui["rl-best-return"].textContent = Number(data.best_return ?? 0).toFixed(2);
-  }
-  if (ui["rl-episodes"]) {
-    ui["rl-episodes"].textContent = String(data.episodes ?? 0);
-  }
-  if (ui["rl-total-steps"]) {
-    ui["rl-total-steps"].textContent = Number(data.total_steps ?? 0).toLocaleString();
-  }
-  if (ui["rl-mean-return-label"]) {
-    ui["rl-mean-return-label"].textContent = `Mean: ${Number(data.mean_return ?? 0).toFixed(2)}`;
-  }
-  if (ui["rl-diagnostic"]) {
-    ui["rl-diagnostic"].textContent = safe(data.diagnostic || "Ready");
-  }
-  if (data.hyperparams && document.activeElement?.closest?.(".rl-params-grid") == null) {
-    if (ui["rl-hp-lr"]) ui["rl-hp-lr"].value = String(data.hyperparams.lr ?? 0.0025);
-    if (ui["rl-hp-gamma"]) ui["rl-hp-gamma"].value = String(data.hyperparams.gamma ?? 0.96);
-    if (ui["rl-hp-ent"]) ui["rl-hp-ent"].value = String(data.hyperparams.ent_coef ?? 0.02);
-    if (ui["rl-hp-envs"]) ui["rl-hp-envs"].value = String(data.hyperparams.num_envs ?? 32);
-  }
-  if (data.c_export && ui["rl-export-status"]) {
-    const ex = data.c_export;
-    ui["rl-export-status"].textContent =
-      `${ex.compiled_ok ? "cc OK" : "cc failed"} · ${safe(ex.c_path)} — ${safe(ex.compiler_output)}`;
-  }
-
-  if (window.RecodeRL) {
-    if (ui["rl-env-canvas"]) {
-      const parsedFrame = window.RecodeRL.parseFrame(data.frame);
-      window.RecodeRL.drawEnvCanvas(ui["rl-env-canvas"], parsedFrame || data.frame);
-    }
-    if (ui["rl-metrics-canvas"]) {
-      window.RecodeRL.drawMetricsChart(
-        ui["rl-metrics-canvas"],
-        Array.isArray(data.history) ? data.history : [],
-      );
-    }
-  }
-
-  if (data.running && !data.paused && ui["rl-view"] && !ui["rl-view"].hidden) {
-    startRlPolling();
-  } else if (!data.running) {
-    stopRlPolling();
-  }
-}
-
-async function loadRlStatus() {
-  try {
-    const res = await fetch("/api/rl/status", {
-      credentials: "same-origin",
-      headers: apiHeaders(false),
-    });
-    if (res.ok) renderRlStatus(await res.json());
-  } catch {
-    // Non-fatal in background poll.
-  }
-}
-
-async function startRlTraining() {
-  const payload = {
-    env_id: rlStatusState?.env_id || "warehouse_drones",
-    lr: Number(ui["rl-hp-lr"]?.value || 0.0025),
-    gamma: Number(ui["rl-hp-gamma"]?.value || 0.96),
-    ent_coef: Number(ui["rl-hp-ent"]?.value || 0.02),
-    num_envs: Number(ui["rl-hp-envs"]?.value || 32),
-  };
-  const res = await fetch("/api/rl/start", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: apiHeaders(true),
-    body: JSON.stringify(payload),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (res.ok) {
-    setBanner(ui["rl-feedback"], "Vectorized CPU PPO training active.", "ok");
-    renderRlStatus(data);
-    startRlPolling();
-  } else {
-    setBanner(ui["rl-feedback"], safe(data.message || "Could not start training."), "error");
-  }
-}
-
-async function controlRl(action, envId = null) {
-  const res = await fetch("/api/rl/control", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: apiHeaders(true),
-    body: JSON.stringify(envId ? { action, env_id: envId } : { action }),
-  });
-  if (res.ok) {
-    renderRlStatus(await res.json());
-  }
-}
-
-function mapDirectionToAction(envId, dir) {
-  if (envId === "cartpole") {
-    return dir === "right" ? 1 : 0;
-  }
-  if (envId === "warehouse_drones") {
-    if (dir === "stay") return 0;
-    if (dir === "up") return 1;
-    if (dir === "down") return 2;
-    if (dir === "left") return 3;
-    return 4;
-  }
-  // Snake and GridForager use [Up, Down, Left, Right]
-  if (dir === "up") return 0;
-  if (dir === "down") return 1;
-  if (dir === "left") return 2;
-  return 3;
-}
-
-async function sendManualRlStep(dir) {
-  const envId = rlStatusState?.env_id || "warehouse_drones";
-  const action = mapDirectionToAction(envId, dir);
-  const res = await fetch("/api/rl/step", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: apiHeaders(true),
-    body: JSON.stringify({ action }),
-  });
-  if (res.ok) renderRlStatus(await res.json());
-}
-
-async function exportRlC() {
-  setBanner(ui["rl-feedback"], "Exporting PufferLib C environment & verifying with cc…");
-  const res = await fetch("/api/rl/export-c", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: apiHeaders(true),
-    body: JSON.stringify({ env_id: rlStatusState?.env_id || "warehouse_drones" }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (res.ok) {
-    if (data.status) renderRlStatus(data.status);
-    setBanner(
-      ui["rl-feedback"],
-      data.export?.compiled_ok
-        ? `Exported ${safe(data.export.env_id)}_env.c & passed cc syntax check.`
-        : `Exported ${safe(data.export?.env_id || "env")}.c (${safe(data.export?.compiler_output || "check logs")}).`,
-      data.export?.compiled_ok ? "ok" : "error",
-    );
-  }
-}
-
-async function runRlAutotune() {
-  setBanner(ui["rl-feedback"], "Running 6-trial PPO hyperparameter auto-tune sweep…");
-  if (ui["rl-autotune-btn"]) ui["rl-autotune-btn"].disabled = true;
-  try {
-    const res = await fetch("/api/rl/autotune", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: apiHeaders(true),
-      body: JSON.stringify({ env_id: rlStatusState?.env_id || "warehouse_drones" }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok) {
-      if (data.status) renderRlStatus(data.status);
-      setBanner(ui["rl-feedback"], safe(data.summary || "Auto-Tune complete."), "ok");
-    } else {
-      setBanner(ui["rl-feedback"], safe(data.message || "Auto-Tune failed."), "error");
-    }
-  } finally {
-    if (ui["rl-autotune-btn"]) ui["rl-autotune-btn"].disabled = false;
-  }
-}
-
-ui["rl-env-pills"]?.querySelectorAll("[data-rl-env]").forEach((btn) => {
-  btn.addEventListener("click", () => void controlRl("select", btn.dataset.rlEnv));
-});
-ui["rl-start-btn"]?.addEventListener("click", () => void startRlTraining());
-ui["rl-pause-btn"]?.addEventListener("click", () => {
-  void controlRl(rlStatusState?.paused ? "resume" : "pause");
-});
-ui["rl-stop-btn"]?.addEventListener("click", () => void controlRl("stop"));
-ui["rl-takeover-btn"]?.addEventListener("click", () => {
-  void controlRl(rlStatusState?.takeover ? "release" : "takeover");
-});
-ui["rl-autotune-btn"]?.addEventListener("click", () => void runRlAutotune());
-ui["rl-export-btn"]?.addEventListener("click", () => void exportRlC());
-ui["rl-send-thread-btn"]?.addEventListener("click", () => {
-  const promptText = window.RecodeRL?.buildRewardDebugPrompt(rlStatusState) || "";
-  if (ui.prompt && promptText) {
-    ui.prompt.value = promptText;
-  }
-  switchView("session");
-  ui.prompt?.focus();
-});
-ui["rl-dpad"]?.querySelectorAll("[data-rl-step]").forEach((btn) => {
-  btn.addEventListener("click", () => void sendManualRlStep(btn.dataset.rlStep || "stay"));
-});
-
-document.addEventListener("keydown", (event) => {
-  if (!rlStatusState?.takeover) return;
-  const view = ui["rl-view"];
-  if (!view || view.hidden) return;
-  const tag = event.target?.tagName;
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-  const key = event.key.toLowerCase();
-  const dirMap = {
-    arrowup: "up",
-    w: "up",
-    arrowdown: "down",
-    s: "down",
-    arrowleft: "left",
-    a: "left",
-    arrowright: "right",
-    d: "right",
-    " ": "stay",
-  };
-  const dir = dirMap[key];
-  if (dir) {
-    event.preventDefault();
-    void sendManualRlStep(dir);
-  }
-});
 
 initLayoutInteractions();
 applyLayoutState();

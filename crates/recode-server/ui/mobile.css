@@ -1008,8 +1008,7 @@
   #field-view,
   #cli-view,
   #swarm-view,
-  #labs-view,
-  #rl-view {
+  #labs-view {
     overflow-y: auto !important;
     -webkit-overflow-scrolling: touch;
     padding-bottom: calc(var(--mobile-tabbar-h) + 20px) !important;
