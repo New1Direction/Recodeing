@@ -3008,10 +3008,10 @@ function renderReceipt(receipt) {
   lastReceiptRenderKey = renderKey;
   ui.receipt.hidden = false;
   const labels = { ended: "Agent turn ended", failed: "Turn failed", cancelled: "Turn cancelled", unknown: "Outcome unknown" };
-  const ver =
-    typeof receiptTracker.summarizeVerification === "function"
-      ? receiptTracker.summarizeVerification(receipt)
-      : { filesModified: [], checksPassed: 0, checksFailed: 0, rlGrade: "unverified" };
+  const ver = receiptTracker.summarizeVerification(receipt);
+  const root = workspacesState?.current_path || workspacesState?.current;
+  const page = prior || standaloneBrowserOs ? null : receiptTracker.previewTarget(receipt, root);
+  globalThis.RecodeAppCreator?.offerPreview?.(page);
   let baseLabel = labels[receipt.status] || "Outcome unknown";
   if (ver.rlGrade === "verified_pass") {
     baseLabel += ` · ✓ Verified (${ver.filesModified.length} files, ${ver.checksPassed} check${ver.checksPassed === 1 ? "" : "s"})`;

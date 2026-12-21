@@ -238,6 +238,31 @@ class WorkReceipt {
     return this.last;
   }
 
+  /**
+   * The page to offer after a turn: the first web page the turn wrote, or, when it wrote only
+   * styles or scripts, the page offered last. Null for a turn that did not end, wrote no page
+   * file, or wrote outside the project. The answer is always under /app-preview/.
+   */
+  previewTarget(receipt, projectRoot) {
+    if (!receipt || !receipt.tools || receipt.status !== "ended") return null;
+    const written = [];
+    for (const item of receipt.tools.values()) {
+      if (item.status !== "reported_success") continue;
+      if (!["write_file", "edit_file", "patch", "patch_files"].includes(item.name)) continue;
+      for (const p of item.paths || []) {
+        const inProject = projectRelative(p, projectRoot);
+        if (inProject) written.push(inProject);
+      }
+    }
+    const page = written.find((p) => /\.html?$/i.test(p));
+    if (page) {
+      const rest = page === "index.html" ? "" : page.split("/").map(encodeURIComponent).join("/");
+      this.lastPreview = `/app-preview/${rest}`;
+      return this.lastPreview;
+    }
+    return written.some((p) => /\.(css|m?js)$/i.test(p)) ? this.lastPreview || null : null;
+  }
+
   summarizeVerification(receipt) {
     const r = receipt || this.last || this.current;
     if (!r || !r.tools) {
@@ -306,6 +331,21 @@ function resultText(content) {
     .filter((part) => part && part.type === "text" && typeof part.text === "string")
     .map((part) => part.text)
     .join("");
+}
+
+/** `path` as the project's own relative path, or null: outside the project, climbing out of it
+ *  with `..`, or inside a dot folder such as the agent's `.recode`. */
+function projectRelative(path, projectRoot) {
+  if (typeof path !== "string" || !path) return null;
+  const root = String(projectRoot || "").replace(/\/+$/, "");
+  let rel = path;
+  if (rel.startsWith("/")) {
+    if (!root || !rel.startsWith(`${root}/`)) return null;
+    rel = rel.slice(root.length + 1);
+  }
+  rel = rel.replace(/^(\.\/)+/, "");
+  const parts = rel.split("/");
+  return parts.some((part) => !part || part.startsWith(".")) ? null : rel;
 }
 
 if (typeof module !== "undefined" && module.exports)

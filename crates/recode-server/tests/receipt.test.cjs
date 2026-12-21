@@ -183,3 +183,135 @@ test("E2E runners and formal proof tools count as verification checks", () => {
     assert.equal(summary.rlGrade, "verified_pass", command);
   }
 });
+
+// ---- After a turn that wrote a web page, the person is offered the page itself ---------------
+// Found by a first-run test: "make me a one-page website" ended with screenshots in the chat and
+// no way to open the page.
+
+const ROOT = "/Users/someone/RecodeingApps/welcome";
+
+/** One finished turn in which each `[tool, path, ok]` ran, and how the turn stopped. */
+function turn(receipt, calls, stop_reason = "end_turn") {
+  receipt.observe(user("Make me a website"));
+  calls.forEach(([name, pathName, ok = true], i) => {
+    const id = `call${i}`;
+    receipt.observe(proposed(id, name));
+    receipt.observe({ type: "system", subtype: "tool_started", tool_use_id: id, name, input: { path: pathName } });
+    receipt.observe(result(id, !ok));
+  });
+  return receipt.observe({ type: "system", subtype: "turn_finished", stop_reason });
+}
+
+test("a turn that wrote the project's page offers that page", () => {
+  const receipt = new WorkReceipt();
+  const done = turn(receipt, [["write_file", "styles.css"], ["write_file", "index.html"]]);
+  assert.equal(receipt.previewTarget(done, ROOT), "/app-preview/");
+});
+
+test("the page offered is the one written, wherever in the project it is and however it was named", () => {
+  const cases = [
+    ["./index.html", "/app-preview/"],
+    [`${ROOT}/index.html`, "/app-preview/"],
+    ["site/about us.html", "/app-preview/site/about%20us.html"],
+    [`${ROOT}/docs/guide.htm`, "/app-preview/docs/guide.htm"],
+  ];
+  for (const [written, expected] of cases) {
+    const receipt = new WorkReceipt();
+    assert.equal(receipt.previewTarget(turn(receipt, [["edit_file", written]]), ROOT), expected, written);
+  }
+});
+
+test("a turn that only restyled the page offers the page shown last, and none if there was none", () => {
+  const receipt = new WorkReceipt();
+  assert.equal(receipt.previewTarget(turn(receipt, [["edit_file", "styles.css"]]), ROOT), null);
+  assert.equal(receipt.previewTarget(turn(receipt, [["write_file", "menu.html"]]), ROOT), "/app-preview/menu.html");
+  assert.equal(receipt.previewTarget(turn(receipt, [["edit_file", "styles.css"]]), ROOT), "/app-preview/menu.html");
+  assert.equal(receipt.previewTarget(turn(receipt, [["edit_file", "app.js"]]), ROOT), "/app-preview/menu.html");
+  // A turn that touched no page file offers nothing, even with a page shown earlier.
+  assert.equal(receipt.previewTarget(turn(receipt, [["edit_file", "README.md"]]), ROOT), null);
+});
+
+test("nothing is offered for a page that was not written, or that is not the project's", () => {
+  const nothing = [
+    [["write_file", "index.html", false]], // the write reported an error
+    [["delete_file", "index.html"]], // a deleted page cannot be shown
+    [["write_file", "/etc/hosts.html"]], // outside the project
+    [["write_file", "../other/index.html"]], // climbs out of the project
+    [["write_file", ".recode/captures/report.html"]], // the agent's own folder, not the person's page
+  ];
+  for (const calls of nothing) {
+    const receipt = new WorkReceipt();
+    assert.equal(receipt.previewTarget(turn(receipt, calls), ROOT), null, JSON.stringify(calls));
+  }
+  // A turn that was stopped or failed is not offered as a result.
+  const receipt = new WorkReceipt();
+  const stopped = turn(receipt, [["write_file", "index.html"]], "cancelled");
+  assert.notEqual(stopped.status, "ended");
+  assert.equal(receipt.previewTarget(stopped, ROOT), null);
+});
+
+// ---- The button itself (ui/app-creator.js) ----------------------------------------------------
+
+function loadPreviewOffer() {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const vm = require("node:vm");
+  const listeners = {};
+  const offer = {
+    hidden: true,
+    dataset: {},
+    addEventListener: (type, fn) => {
+      listeners[type] = (listeners[type] || []).concat(fn);
+    },
+  };
+  const sandbox = {
+    sessionStorage: { getItem: () => "" },
+    window: { addEventListener() {} },
+    document: {
+      readyState: "complete",
+      querySelector: () => null,
+      getElementById: (id) => (id === "receipt-preview" ? offer : null),
+      addEventListener() {},
+    },
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../ui/app-creator.js"), "utf8"), sandbox);
+  return { offer, listeners, creator: sandbox.RecodeAppCreator };
+}
+
+test("the Open preview button shows only when there is a page, and opens that page beside the chat", () => {
+  const { offer, listeners, creator } = loadPreviewOffer();
+  creator.offerPreview(null);
+  assert.equal(offer.hidden, true);
+
+  creator.offerPreview("/app-preview/");
+  assert.equal(offer.hidden, false);
+  creator.offerPreview("/app-preview/menu.html");
+  assert.equal(listeners.click.length, 1, "the click is bound once, however often a turn is shown");
+
+  const opened = [];
+  creator.openPreview = (url) => opened.push(url);
+  const event = { prevented: 0, stopped: 0, preventDefault() { this.prevented += 1; }, stopPropagation() { this.stopped += 1; } };
+  listeners.click[0](event);
+  assert.deepEqual(opened, ["/app-preview/menu.html"]);
+  // The button sits in the bar's <summary>: its click must not also fold the details open.
+  assert.equal(event.prevented, 1);
+  assert.equal(event.stopped, 1);
+
+  creator.offerPreview(null);
+  assert.equal(offer.hidden, true);
+});
+
+test("the latest-turn bar has the button, and shows it only for the turn on screen, where a server serves the page", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const html = fs.readFileSync(path.join(__dirname, "../ui/index.html"), "utf8");
+  const bar = html.slice(html.indexOf('<summary class="receipt-heading">'), html.indexOf('<div class="receipt-body">'));
+  assert.match(bar, /<button type="button" class="button primary btn-xs" id="receipt-preview" hidden>\s*Open preview\s*<\/button>/);
+  const dash = fs.readFileSync(path.join(__dirname, "../ui/dashboard.js"), "utf8");
+  const start = dash.indexOf("function renderReceipt(");
+  const body = dash.slice(start, dash.indexOf("\nfunction ", start + 1));
+  // The web version with no Recodeing program behind it has nothing at /app-preview/.
+  assert.match(body, /const page = prior \|\| standaloneBrowserOs \? null : receiptTracker\.previewTarget\(receipt, root\);/);
+  assert.match(body, /RecodeAppCreator\?\.offerPreview\?\.\(page\);/);
+});

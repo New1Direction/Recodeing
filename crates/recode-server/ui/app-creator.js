@@ -739,6 +739,23 @@
     });
   }
 
+  // After a turn that wrote a web page, the latest-turn bar offers to open it beside the chat.
+  function offerPreview(target) {
+    const offer = document.getElementById("receipt-preview");
+    if (!offer) return;
+    offer.hidden = !target;
+    if (!target) return;
+    offer.dataset.target = target;
+    if (offer.dataset.bound) return;
+    offer.dataset.bound = "1";
+    offer.addEventListener("click", (event) => {
+      // The button sits in the bar's <summary>: a plain click would also fold the details open.
+      event.preventDefault();
+      event.stopPropagation();
+      globalThis.RecodeAppCreator.openPreview(offer.dataset.target);
+    });
+  }
+
   function mountTopbarPreviewButton() {
     const actions = document.querySelector(".topbar .top-actions");
     if (!actions || document.getElementById("app-new-trigger")) return;
@@ -753,6 +770,7 @@
     globalThis.RecodeAppCreator = {
       openNewApp: openNewAppModal,
       openPreview: openLivePreviewDock,
+      offerPreview,
       reloadPreview,
       closePreview: closeLivePreviewDock,
       getRuntimeErrors: () => runtimeErrors.slice(),

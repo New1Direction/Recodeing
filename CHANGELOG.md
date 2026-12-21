@@ -4,6 +4,9 @@ All notable changes to **Recodeing** are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Open preview: after a turn that wrote a web page, the latest-turn bar offers the page itself (`ui/receipt.js`, `ui/app-creator.js`).** "Make me a one-page website" used to end with screenshots in the chat and no way to open the page. The bar now shows an Open preview button that opens the page beside the chat, in the live preview that was already under Studio. It offers the first `.html` file the turn wrote; a turn that wrote only styles or scripts offers the page shown last. Limits: it reads the file names the tools reported, so a page written by a shell command is not noticed. A project that needs a dev server (React, Vite and the like) is not offered: start it from the preview's own menu. The page offered last is forgotten when the window is reloaded.
+
 ### Fixed
 - **A first message with no model connected no longer starts a turn that can only fail (`ui/dashboard.js`, `ui/agent-ready.js`).** With no account connected, sending showed "Session interrupted" and "Outcome unknown" and left the message box disabled; New Conversation did not bring it back. Now the Models panel opens with one line saying to connect a model, and the message stays in the box. Limits: the check is "no account is connected at all". A person with one account connected who picks a model from another account still gets the old error.
 - **The first account connected becomes the model in use (`ui/dashboard.js`).** The default model is Claude through an API key. Connecting a different account (an OpenAI, DeepSeek, OpenRouter or Gemini key, a local server, or a plan before anything was sent) left that default in place, so the next send failed asking for an Anthropic key. The page now switches to the new account's model when it is the only account connected. With a second account connected nothing is switched.
