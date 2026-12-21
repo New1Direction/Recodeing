@@ -7,6 +7,8 @@
 > See [security limitations](security-limitations.md) and [contractor integration](contractor-evals.md#github-integration).
 > For new operators, use [getting started](getting-started.md) and [coding workflow](coding-workflow.md).
 > Paid campaign dispatches/retries remain suspended without separate authorization.
+>
+> **Link note (2026-12-21):** run and commit IDs below refer to the former private `ImOrb` repository, which has been removed. They are kept as plain text for the record.
 
 ImOrb is independent when it can be recovered, built, tested and run without Amp. This file
 records what still depends on Amp, and how to recover without it.
@@ -54,13 +56,13 @@ scripts/check.sh --full   # build, all Rust tests, both Bun suites
 |---|---|---|
 | 2026-10-14 | `git bundle --all` of `e194ab0` (14 commits, all refs) verified. A fresh clone from the bundle was built and tested under `env -i` with 9 variables (HOME, CARGO_HOME, RUSTUP_HOME, PATH, USER, LANG, ORBD_CLAUDE_BIN), so no Amp, GitHub or model credentials. A fresh `CARGO_HOME` meant all crates came from crates.io | **69 passed, 0 failed, 5 ignored**; both Bun suites passed; no test skipped (the engine tests used the real `claude` binary). This still ran on Amp-provided compute |
 | 2026-10-14 | GitHub mirror `github.com/New1Direction/ImOrb` (private) created by the owner. All refs pushed (`main` at `b2ad946`, no tags exist). A fresh clone from GitHub matches local: 16 commits, same root commit `a6a990c`, same tree `c20ea4f9…`, and `git fsck` is clean | **Pass** |
-| 2026-10-14 | GitHub Actions `ci` run [38608342590](https://github.com/New1Direction/ImOrb/actions/runs/38608342590) on `b2ad946`, `ubuntu-24.04` runner | **Failed, no test results.** Checkout, Rust, Bun, Node, the official Claude Code client (npm) and Docker all set up, and `cargo build --locked --tests` succeeded in 68 s, so the **build is proven outside Amp**. `cargo test` started at 17:39:49 and never completed. At 18:25:23 GitHub ended the job with "The hosted runner lost communication with the server" (killed runner process, CPU/memory starvation, or blocked network). GitHub kept no job log (404), so no per-test result exists. The suite takes about 12 min locally, so the runner was in trouble long before it died. Cause not yet identified. `ci.yml` now runs one step per test binary with its own timeout, and prints memory/disk/Docker usage between steps. The next run will name the failing binary even if the runner dies again |
-| 2026-10-14 | Source CI [38644115725](https://github.com/New1Direction/ImOrb/actions/runs/38644115725), baseline [2c326e4](https://github.com/New1Direction/ImOrb/commit/2c326e45dd9c7af5b05bcfce8b2622e8f748d551) | **75 Rust + 7 Bun passed; 5 ignored.** End sample: 6918 MiB available, 29 GiB free disk, no swap used. These samples do not diagnose the earlier lost runner |
-| 2026-10-14 | Free Anthropic preflight [38640846744](https://github.com/New1Direction/ImOrb/actions/runs/38640846744) | Pinned `claude-haiku-4-5-20251001` and tool schema accepted; no generation |
-| 2026-10-14 | Fixture [38640926651](https://github.com/New1Direction/ImOrb/actions/runs/38640926651) | **Completed:** 5 Bun tests, fresh-sandbox verification, expected base failure. 5 model calls, 6 tools, $0.024013 |
-| 2026-10-14 | Self setup [38641478805](https://github.com/New1Direction/ImOrb/actions/runs/38641478805) | Four-CPU container rejected on two-CPU runner before inference; changed the gate to `medium` |
-| 2026-10-14 | First paid self attempt [38643147688](https://github.com/New1Direction/ImOrb/actions/runs/38643147688) | **Failed:** 15-turn cap after diagnosing missing non-login Rust PATH; $0.187825. No independent completion receipt. Preserved, not hidden by retry |
-| 2026-10-14 | Self retry [38645205767](https://github.com/New1Direction/ImOrb/actions/runs/38645205767) | **Completed:** 35 ImOrb + 5 runner unit tests, real CLI SSH checks, fresh-sandbox negative control, unknown-project refusal. 10 calls, 10 tools; $0.141432 |
+| 2026-10-14 | GitHub Actions `ci` run 38608342590 on `b2ad946`, `ubuntu-24.04` runner | **Failed, no test results.** Checkout, Rust, Bun, Node, the official Claude Code client (npm) and Docker all set up, and `cargo build --locked --tests` succeeded in 68 s, so the **build is proven outside Amp**. `cargo test` started at 17:39:49 and never completed. At 18:25:23 GitHub ended the job with "The hosted runner lost communication with the server" (killed runner process, CPU/memory starvation, or blocked network). GitHub kept no job log (404), so no per-test result exists. The suite takes about 12 min locally, so the runner was in trouble long before it died. Cause not yet identified. `ci.yml` now runs one step per test binary with its own timeout, and prints memory/disk/Docker usage between steps. The next run will name the failing binary even if the runner dies again |
+| 2026-10-14 | Source CI 38644115725, baseline 2c326e4 | **75 Rust + 7 Bun passed; 5 ignored.** End sample: 6918 MiB available, 29 GiB free disk, no swap used. These samples do not diagnose the earlier lost runner |
+| 2026-10-14 | Free Anthropic preflight 38640846744 | Pinned `claude-haiku-4-5-20251001` and tool schema accepted; no generation |
+| 2026-10-14 | Fixture 38640926651 | **Completed:** 5 Bun tests, fresh-sandbox verification, expected base failure. 5 model calls, 6 tools, $0.024013 |
+| 2026-10-14 | Self setup 38641478805 | Four-CPU container rejected on two-CPU runner before inference; changed the gate to `medium` |
+| 2026-10-14 | First paid self attempt 38643147688 | **Failed:** 15-turn cap after diagnosing missing non-login Rust PATH; $0.187825. No independent completion receipt. Preserved, not hidden by retry |
+| 2026-10-14 | Self retry 38645205767 | **Completed:** 35 ImOrb + 5 runner unit tests, real CLI SSH checks, fresh-sandbox negative control, unknown-project refusal. 10 calls, 10 tools; $0.141432 |
 
 The gate is complete for those bounded tasks, not general autonomy. The self patch is
 evidence-only, not merged. Amp fixed the preparation harness and dispatched GitHub jobs;
@@ -133,8 +135,8 @@ patch is silently applied, and no agent can push/deploy. The harness owns crash 
 and restart. Amp may observe/download evidence, never execute or repair a counted task.
 
 The owner authorized a $5-maximum cohort, contingent on full independent CI. That CI passed
-on [2aa2241](https://github.com/New1Direction/ImOrb/commit/2aa2241398f607703e9aa9312633db78f0d88ce4),
-[run 38652122051](https://github.com/New1Direction/ImOrb/actions/runs/38652122051): 76 Rust
+on 2aa2241,
+run 38652122051: 76 Rust
 and 7 Bun tests passed, with 5 existing explicit ignores. **The campaign is now suspended**
 after fixture #1 exposed an automatic paid retry. Do not repeat it or dispatch task #7.
 The next publication requires review; green independent CI must then precede a new
@@ -150,7 +152,7 @@ turn missing evidence into a pass or exclude failed attempts from costs/denomina
 
 ### Campaign suspended after fixture #1
 
-Historical attempt [38653411648](https://github.com/New1Direction/ImOrb/actions/runs/38653411648),
+Historical attempt 38653411648,
 run `run-cf1d7e5d4e`, remains **one attempted task**, not a clean success or a replaced attempt.
 
 | Measure | Preserved result |
@@ -189,7 +191,7 @@ The previous GitHub runner loss cannot be attributed conclusively without its mi
 The migration is blocked on campaign execution/review and on host-network/engine isolation
 for broader use. No direct `orbd-demo` command or recovery was performed, but the old test's
 broad signal may have affected same-user processes; its state was not assessed or repaired.
-Its [separate incident](https://github.com/New1Direction/ImOrb/issues/1) does not authorize
+Its separate incident does not authorize
 recovery. No new platform feature should displace these blockers.
 
 ### One bounded combined recovery acceptance
@@ -211,16 +213,16 @@ deadline, reservation or attempt history is reset. The fixture fixes clamp; it i
 new genuine ImOrb defect or a human-accepted campaign result.
 
 The earlier repair passed independent CI on
-[f94af65](https://github.com/New1Direction/ImOrb/commit/f94af65eea3d446198db8401dcf9b1015b15a228):
+f94af65:
 77 Rust and 8 Bun tests, 5 explicit ignores. The combined harness must pass its own source
 CI before its one paid dispatch. Its real-model result remains unverified until evidence
 is downloaded, rehashed and audited; a failed job must not be rerun automatically.
 
 ### Combined recovery result and evidence-export repair
 
-The combined harness passed independent [CI](https://github.com/New1Direction/ImOrb/actions/runs/38669103776)
+The combined harness passed independent CI
 (77 Rust + 8 Bun tests; 5 ignored), but its one authorized
-[paid run](https://github.com/New1Direction/ImOrb/actions/runs/38670100067) **failed**.
+paid run **failed**.
 Run `run-c66e4f879c` exhausted 15 model turns without edits after repeatedly looking
 for tests under `/orb` rather than the repository root. Independent coding verification
 was not reached; human review remains pending. This is not a clean campaign success.
@@ -284,8 +286,8 @@ acceptance (at most $0.50 including reservations) needs fresh owner authorizatio
 
 ### Accepted bounded recovery and task #7 preparation failure
 
-The owner accepted recovery run [38765812255](https://github.com/New1Direction/ImOrb/actions/runs/38765812255)
-on source [7da5f6f86b1a0898b4ef2c3e5b26673160eae734](https://github.com/New1Direction/ImOrb/commit/7da5f6f86b1a0898b4ef2c3e5b26673160eae734)
+The owner accepted recovery run 38765812255
+on source 7da5f6f86b1a0898b4ef2c3e5b26673160eae734
 as the bounded first-party recovery gate. This is not acceptance of historical failed
 attempts, a production security sign-off, or permission to merge the fixture patch.
 The original evidence remains unchanged; the subsequent owner decision is recorded separately.
@@ -304,7 +306,7 @@ unknown. Added to the preserved $0.172302, the historical conservative total is 
 The injected replacement grant was consumed; it authorizes no further model request.
 
 One normal campaign task #7 was subsequently dispatched as
-[38784622493](https://github.com/New1Direction/ImOrb/actions/runs/38784622493) on the same
+38784622493 on the same
 CI-green source. The unchanged-source protected behavior check reproduced the empty-command
 defect before dispatch. Provisioning then failed with `Remote branch main not found in
 upstream origin`: Actions checked out the exact SHA detached, and its bare copy had no local
@@ -332,8 +334,8 @@ publication, merges, production actions, secret changes and `orbd-demo` remain u
 ### Task #7 accepted; exact candidate integrated locally
 
 After independent CI passed for the harness repair, the owner authorized one redispatch,
-[38791827787](https://github.com/New1Direction/ImOrb/actions/runs/38791827787), pinned to
-[1e1af68d3770ec0cbdc1e9c71a9a37328f84aea7](https://github.com/New1Direction/ImOrb/commit/1e1af68d3770ec0cbdc1e9c71a9a37328f84aea7).
+38791827787, pinned to
+1e1af68d3770ec0cbdc1e9c71a9a37328f84aea7.
 The first-party ImOrb engine produced the `src/projects.rs` fix and regression test without
 Amp executing or repairing its candidate. Approved test commands now reject empty or
 whitespace-only strings; nonblank commands, including surrounding whitespace, stay unchanged.
