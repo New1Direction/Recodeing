@@ -4101,17 +4101,17 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(started.status(), StatusCode::OK);
-        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-
-        let status_json: Value = client
-            .get(format!("{base}/api/rl/status"))
-            .bearer_auth(&token)
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
+        // Training runs on its own thread: wait for its first steps, not for a fixed pause.
+        let status_url = format!("{base}/api/rl/status");
+        let waited = std::time::Instant::now();
+        let status_json: Value = loop {
+            let seen = client.get(&status_url).bearer_auth(&token).send().await;
+            let seen: Value = seen.unwrap().json().await.unwrap();
+            if seen["sps"].as_u64() > Some(0) || waited.elapsed().as_secs() >= 20 {
+                break seen;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        };
         assert_eq!(status_json["running"], true);
         assert!(status_json["total_steps"].as_u64().unwrap() > 0);
         assert!(status_json["sps"].as_u64().unwrap() > 0);
