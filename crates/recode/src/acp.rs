@@ -293,19 +293,17 @@ fn configure(
             BoothArg::Required => Booth::Required,
         },
         launcher: Some(launcher),
-        protected_paths: booth_git::protected_paths(root, &settings),
         network: perms.network,
         writable_roots,
-        // The agent sets these for each command from the gate (`hide_credentials`).
-        unreadable_paths: Vec::new(),
         fast_build_tools: false,
         skip_shell_change_report: !settings.booth.report_shell_changes,
         booth_unavailable_hint: perms.booth_unavailable_hint(),
         output_head_bytes,
         output_tail_bytes,
         overflow_log_dir,
-        // Everything else keeps its default; the agent sets what one call needs.
-        ..ExecutionOptions::default()
+        // The guard on git, and defaults for the rest: the agent sets what one call needs, the
+        // unreadable paths among it (`hide_credentials`).
+        ..booth_git::guarded(root, &settings)
     });
     Ok(())
 }

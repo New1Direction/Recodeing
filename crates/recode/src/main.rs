@@ -2374,19 +2374,17 @@ async fn run_cli() -> Result<()> {
                     agent.set_execution_options(ExecutionOptions {
                         booth: wt_booth,
                         launcher: launcher_clone,
-                        protected_paths: booth_git::protected_paths(&wt_path, &settings_clone),
                         network: wt_network,
                         writable_roots: writable_clone,
-                        // The agent sets these for each command from the gate (`hide_credentials`).
-                        unreadable_paths: Vec::new(),
                         fast_build_tools: wt_ultraspeed,
                         skip_shell_change_report: !settings_clone.booth.report_shell_changes,
                         booth_unavailable_hint: booth_hint_clone,
                         output_head_bytes: wt_out_head,
                         output_tail_bytes: wt_out_tail,
                         overflow_log_dir: log_dir_clone,
-                        // Everything else keeps its default; the agent sets what one call needs.
-                        ..ExecutionOptions::default()
+                        // The guard on git, and defaults for the rest: the agent sets what one
+                        // call needs, the unreadable paths among it (`hide_credentials`).
+                        ..booth_git::guarded(&wt_path, &settings_clone)
                     });
                     if wt_ultraspeed {
                         agent.set_ultraspeed(true);
@@ -2896,19 +2894,17 @@ async fn run_cli() -> Result<()> {
     agent.set_execution_options(ExecutionOptions {
         booth,
         launcher: Some(std::env::current_exe()?),
-        protected_paths: booth_git::protected_paths(&cwd, &settings),
         network: perms.network,
         writable_roots: booth_writable,
-        // The agent sets these for each command from the gate (`hide_credentials`).
-        unreadable_paths: Vec::new(),
         fast_build_tools: args.ultraspeed,
         skip_shell_change_report: !settings.booth.report_shell_changes,
         booth_unavailable_hint: perms.booth_unavailable_hint(),
         output_head_bytes,
         output_tail_bytes,
         overflow_log_dir,
-        // Everything else keeps its default; the agent sets what one call needs.
-        ..ExecutionOptions::default()
+        // The guard on git, and defaults for the rest: the agent sets what one call needs, the
+        // unreadable paths among it (`hide_credentials`).
+        ..booth_git::guarded(&cwd, settings)
     });
     let effective_checklist = args
         .checklist

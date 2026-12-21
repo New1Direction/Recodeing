@@ -1,160 +1,131 @@
-//! The booth's guard on `<project>/.git`.
+//! The booth's guard on git's own files.
 //!
 //! A command in the booth may write inside `.git`, so that it can commit, branch, stash and tag.
-//! What it may not change is the part of `.git` that runs code on a later git command, or sends
-//! git to another folder for its settings and hooks: in `.git` itself, in each submodule's folder
-//! under `.git/modules`, and in each linked worktree's entry under `.git/worktrees`. Where the booth can keep a path read-only
-//! inside the writable project (macOS), that part stays read-only. Where it cannot (Linux),
-//! nothing in `.git` is protected and the run says so.
+//! What it may not change is what git runs or follows on a later git command. Where the booth
+//! can keep a path read-only inside the writable project (macOS), a rule that goes by name keeps
+//! these as they are, anywhere under the project:
 //!
-//! `booth.protect_git_dir` keeps the whole of `.git` read-only instead. It is off by default:
+//! - anything named `.git`: a command can neither make one, nor change, move or remove one. A
+//!   repository inside the project has hooks and settings of its own, and once it is listed in
+//!   the project's index a plain `git status` looks inside it and runs them;
+//! - in a folder of that name: `config`, `config.worktree`, `commondir`, `hooks`, and `modules`
+//!   (the repositories of submodules);
+//! - under `worktrees` in one: each entry's `commondir` and `config.worktree`.
+//!
+//! The project's own linked worktrees are also listed here, so that an entry cannot be moved
+//! aside and replaced. Where the booth cannot keep a path read-only (Linux), nothing of this is
+//! protected and the run says so.
+//!
+//! `booth.protect_git_dir` keeps the whole of `.git` read-only as well. It is off by default:
 //! with it on, no command in the booth can commit. A settings file that turns it on where the
 //! booth cannot keep it stops the run before anything runs, instead of every command in the
 //! repository being refused.
 //!
 //! Limits: a command can still delete or damage the rest of `.git` (commits, branches, the
 //! index), as it can the project's files, and can leave an operation half done there (a rebase
-//! whose next step runs a command). A submodule folder or worktree entry made after the run
-//! started is not covered. In a project that is a linked worktree, `.git` is a pointer file: it stays
+//! whose next step runs a command). It can lay out a repository that has no `.git` folder (a
+//! bare one); git uses that only when run inside it. A command that needs what is kept
+//! (`git config`, `git init`, a branch's upstream, a submodule, a worktree, a commit inside a
+//! submodule) has to ask to run outside the booth. Folders added with `booth.writable` are not
+//! covered. In a project that is a linked worktree, `.git` is a pointer file: it stays
 //! read-only, and the repository it points to is outside the project, where the booth lets
-//! nothing be written, so a command there cannot commit.
+//! nothing be written, so a command there cannot commit. A volume that ignores more than
+//! letter case in names (HFS+) is not allowed for.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
 use recode_core::booth_platform::can_keep_git_read_only;
 use recode_core::config::{BoothSettings, Settings};
+use recode_tools::ExecutionOptions;
 
-/// Inside a git folder, what runs code on a later git command (`hooks`, and the commands that
-/// `config` names) or sends git elsewhere for both (`commondir`).
-const CODE_PATHS: [&str; 4] = ["config", "config.worktree", "hooks", "commondir"];
 /// The gate category that guards the same files. Lifting it in `gate.unguarded_files` lifts
 /// this guard too.
 const GATE_CATEGORY: &str = "git_internals";
-/// Most submodule folders looked for. Past this, `.git/modules` is kept read-only whole, to
-/// stay well inside the sandbox profile's size limit.
-const MAX_MODULES: usize = 16;
-/// How far below `.git/modules` a submodule's folder may sit: its name may hold slashes.
-const MODULE_DEPTH: usize = 4;
 /// In a linked worktree's entry under `.git/worktrees`: where that worktree's git finds its
 /// hooks and settings (`commondir`), and the settings it keeps for itself.
 const WORKTREE_PATHS: [&str; 2] = ["commondir", "config.worktree"];
 /// Most linked worktrees looked at. Past this, `.git/worktrees` is kept read-only whole.
 const MAX_WORKTREES: usize = 16;
 
-/// The paths the booth keeps read-only for a run in `root`.
-pub(crate) fn protected_paths(root: &Path, settings: &Settings) -> Vec<PathBuf> {
+/// What the booth keeps from commands for a run in `root`.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Guard {
+    /// Paths kept read-only.
+    paths: Vec<PathBuf>,
+    /// Keep git's own names read-only anywhere under the project (see the module's top).
+    names: bool,
+}
+
+/// Command options that carry this run's guard on git and nothing else: the base of a struct
+/// update, so that a caller cannot set one half of the guard and forget the other.
+pub(crate) fn guarded(root: &Path, settings: &Settings) -> ExecutionOptions {
     let unguarded = settings
         .gate
         .unguarded_files
         .iter()
         .any(|entry| entry == GATE_CATEGORY);
-    protected_where(
+    let guard = guard_where(
         root,
         settings.booth.protect_git_dir,
         unguarded,
         can_keep_git_read_only(),
-    )
+    );
+    ExecutionOptions {
+        protected_paths: guard.paths,
+        git_guard: guard.names,
+        ..ExecutionOptions::default()
+    }
 }
 
-fn protected_where(root: &Path, whole: bool, unguarded: bool, can_keep: bool) -> Vec<PathBuf> {
+fn guard_where(root: &Path, whole: bool, unguarded: bool, can_keep: bool) -> Guard {
     let git = root.join(".git");
-    let Ok(kind) = std::fs::symlink_metadata(&git) else {
-        return Vec::new();
+    let names = can_keep && (whole || !unguarded);
+    let paths = match std::fs::symlink_metadata(&git) {
+        // No repository yet: the rule by name keeps a command from being the one to start it.
+        Err(_) => Vec::new(),
+        Ok(_) if whole => vec![git],
+        Ok(_) if !can_keep => Vec::new(),
+        // A pointer file, in a linked worktree or a submodule, or a link to a folder elsewhere:
+        // the launcher follows a link, so the folder it leads to stays read-only whole.
+        Ok(kind) if !kind.is_dir() => vec![git],
+        Ok(_) if unguarded => Vec::new(),
+        Ok(_) => worktree_paths(&git.join("worktrees")),
     };
-    if whole {
-        return vec![git];
-    }
-    if !can_keep {
-        return Vec::new();
-    }
-    if !kind.is_dir() {
-        // A pointer file, in a linked worktree or a submodule: rewriting it would send git to
-        // a repository of the command's choosing.
-        return vec![git];
-    }
-    if unguarded {
-        return Vec::new();
-    }
-    let mut paths = code_paths(&git);
-    paths.extend(module_paths(&git.join("modules")));
-    paths.extend(worktree_paths(&git.join("worktrees")));
-    paths
+    Guard { paths, names }
 }
 
-fn code_paths(git_dir: &Path) -> Vec<PathBuf> {
-    CODE_PATHS.iter().map(|name| git_dir.join(name)).collect()
-}
-
-/// The code paths of every submodule folder under `modules`. A `modules` folder that does not
-/// exist is itself protected, so a command cannot make one and fill it.
-fn module_paths(modules: &Path) -> Vec<PathBuf> {
-    if !modules.is_dir() || std::fs::read_dir(modules).is_err() {
-        return vec![modules.to_path_buf()];
-    }
-    let mut found = Vec::new();
-    find_modules(modules, MODULE_DEPTH, &mut found);
-    if found.len() > MAX_MODULES {
-        return vec![modules.to_path_buf()];
-    }
-    let mut paths = Vec::new();
-    for module in found {
-        paths.extend(code_paths(&module));
-        let inner = module.join("modules");
-        if !inner.is_dir() {
-            paths.push(inner);
-        }
-    }
-    paths
-}
-
-/// The pointer and settings of every linked worktree's entry under `worktrees`. Nothing where
-/// there is no such folder: a command may add a worktree, and an entry it makes belongs to a
-/// worktree nobody else uses. A folder that cannot be listed is kept read-only whole.
+/// The pointer and settings of every linked worktree's entry under `worktrees`, so that the
+/// folders above them cannot be moved aside and replaced. Nothing where there is no such
+/// folder. A folder that cannot be read through, holds a link, or holds more than
+/// [`MAX_WORKTREES`] entries is kept read-only whole.
 fn worktree_paths(worktrees: &Path) -> Vec<PathBuf> {
-    if !worktrees.is_dir() {
+    if std::fs::symlink_metadata(worktrees).is_err() {
         return Vec::new();
     }
+    let whole = || vec![worktrees.to_path_buf()];
     let Ok(listing) = std::fs::read_dir(worktrees) else {
-        return vec![worktrees.to_path_buf()];
+        return whole();
     };
-    let entries: Vec<PathBuf> = listing
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .map(|entry| entry.path())
-        .take(MAX_WORKTREES + 1)
-        .collect();
-    if entries.len() > MAX_WORKTREES {
-        return vec![worktrees.to_path_buf()];
+    let mut entries = Vec::new();
+    for entry in listing {
+        let Ok(entry) = entry else {
+            return whole();
+        };
+        let Ok(kind) = entry.file_type() else {
+            return whole();
+        };
+        if kind.is_symlink() || (kind.is_dir() && entries.len() == MAX_WORKTREES) {
+            return whole();
+        }
+        if kind.is_dir() {
+            entries.push(entry.path());
+        }
     }
     entries
         .iter()
         .flat_map(|entry| WORKTREE_PATHS.iter().map(move |name| entry.join(name)))
         .collect()
-}
-
-/// Collect the git folders below `dir`: a folder with a `HEAD` is one, and may hold submodules
-/// of its own. Stops once there are more than [`MAX_MODULES`].
-fn find_modules(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if found.len() > MAX_MODULES {
-            return;
-        }
-        let path = entry.path();
-        let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
-        if !is_dir {
-            continue;
-        }
-        if path.join("HEAD").is_file() {
-            find_modules(&path.join("modules"), MODULE_DEPTH, found);
-            found.push(path);
-        } else if depth > 1 {
-            find_modules(&path, depth - 1, found);
-        }
-    }
 }
 
 /// Stop a run whose settings ask the booth to keep `.git` read-only where it cannot. Otherwise
@@ -214,159 +185,136 @@ mod tests {
         (dir, git)
     }
 
-    fn module(at: &Path) {
-        fs::create_dir_all(at).unwrap();
-        fs::write(at.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    fn by_name() -> Guard {
+        Guard {
+            paths: Vec::new(),
+            names: true,
+        }
     }
 
     #[test]
     fn only_a_guard_the_booth_cannot_keep_stops_the_run() {
         assert!(unkeepable(true, true, true, false));
-        assert!(!unkeepable(true, true, true, true), "the booth can keep it");
-        assert!(!unkeepable(true, false, true, false), "the guard is off");
-        assert!(!unkeepable(true, true, false, false), "no .git to keep");
-        assert!(!unkeepable(false, true, true, false), "the booth is off");
+        assert!(!unkeepable(true, true, true, true));
+        assert!(!unkeepable(true, false, true, false));
+        assert!(!unkeepable(false, true, true, false));
+        assert!(!unkeepable(true, true, false, false));
     }
 
     #[test]
     fn the_notice_is_for_an_unprotected_git_the_booth_cannot_protect() {
         assert!(unprotected(true, false, true, false));
-        assert!(
-            !unprotected(true, false, true, true),
-            "the booth protects git's hooks and settings"
-        );
-        assert!(
-            !unprotected(true, true, true, false),
-            "the run stops instead"
-        );
-        assert!(!unprotected(true, false, false, false), "no .git");
-        assert!(!unprotected(false, false, true, false), "the booth is off");
+        assert!(!unprotected(true, false, true, true));
+        assert!(!unprotected(true, true, true, false));
+        assert!(!unprotected(false, false, true, false));
+        assert!(!unprotected(true, false, false, false));
     }
 
     #[test]
-    fn a_folder_that_is_not_a_repository_has_nothing_to_protect() {
+    fn git_names_are_kept_by_name_and_the_rest_of_git_is_left_to_write() {
+        let (dir, _git) = repository();
+        assert_eq!(guard_where(dir.path(), false, false, true), by_name());
+    }
+
+    #[test]
+    fn a_folder_that_is_not_a_repository_cannot_be_made_one() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(protected_where(dir.path(), false, false, true).is_empty());
-        assert!(protected_where(dir.path(), true, false, true).is_empty());
+        assert_eq!(guard_where(dir.path(), false, false, true), by_name());
+        assert_eq!(guard_where(dir.path(), true, false, true), by_name());
     }
 
     #[test]
-    fn a_command_may_write_in_git_but_not_its_hooks_settings_or_pointers() {
+    fn the_setting_keeps_the_whole_of_git_read_only_as_well() {
         let (dir, git) = repository();
-        assert_eq!(
-            protected_where(dir.path(), false, false, true),
-            [
-                git.join("config"),
-                git.join("config.worktree"),
-                git.join("hooks"),
-                git.join("commondir"),
-                git.join("modules"),
-            ],
-            "the rest of .git stays writable, so a command can commit"
-        );
-    }
-
-    #[test]
-    fn the_setting_keeps_the_whole_of_git_read_only() {
-        let (dir, git) = repository();
-        assert_eq!(protected_where(dir.path(), true, false, true), [git]);
+        let whole = Guard {
+            paths: vec![git],
+            names: true,
+        };
+        assert_eq!(guard_where(dir.path(), true, false, true), whole);
+        assert_eq!(guard_where(dir.path(), true, true, true), whole);
     }
 
     #[test]
     fn where_the_booth_cannot_keep_a_path_nothing_is_asked_of_it() {
         let (dir, _git) = repository();
-        assert!(protected_where(dir.path(), false, false, false).is_empty());
+        assert_eq!(
+            guard_where(dir.path(), false, false, false),
+            Guard::default()
+        );
     }
 
     #[test]
     fn lifting_the_gates_guard_on_git_files_lifts_the_booths() {
         let (dir, _git) = repository();
-        assert!(protected_where(dir.path(), false, true, true).is_empty());
+        assert_eq!(guard_where(dir.path(), false, true, true), Guard::default());
+
         let mut lifted = Settings::default();
         lifted.gate.unguarded_files = vec![GATE_CATEGORY.to_string()];
         if can_keep_git_read_only() {
-            assert!(protected_paths(dir.path(), &lifted).is_empty());
-            assert!(!protected_paths(dir.path(), &Settings::default()).is_empty());
+            assert!(!guarded(dir.path(), &lifted).git_guard);
+            assert!(guarded(dir.path(), &Settings::default()).git_guard);
         }
     }
 
     #[test]
-    fn a_pointer_file_stays_read_only() {
+    fn a_pointer_file_stays_read_only_even_with_the_guard_lifted() {
         let dir = tempfile::tempdir().unwrap();
         let pointer = dir.path().join(".git");
         fs::write(&pointer, "gitdir: /elsewhere/.git/worktrees/w\n").unwrap();
-        assert_eq!(
-            protected_where(dir.path(), false, false, true),
-            [pointer.clone()]
-        );
-        assert_eq!(
-            protected_where(dir.path(), false, true, true),
-            [pointer],
-            "lifting the guard on hooks does not let a command point git elsewhere"
-        );
+        let whole = [pointer];
+        assert_eq!(guard_where(dir.path(), false, false, true).paths, whole);
+        assert_eq!(guard_where(dir.path(), false, true, true).paths, whole);
     }
 
+    #[cfg(unix)]
     #[test]
-    fn each_submodule_keeps_its_own_hooks_and_settings() {
-        let (dir, git) = repository();
-        let lib = git.join("modules/vendor/lib");
-        module(&lib);
-        let inner = lib.join("modules/inner");
-        module(&inner);
-        let paths = protected_where(dir.path(), false, false, true);
-        for module in [&lib, &inner] {
-            for name in CODE_PATHS {
-                assert!(paths.contains(&module.join(name)), "{module:?} {name}");
-            }
-        }
-        assert!(
-            paths.contains(&inner.join("modules")),
-            "a submodule with none of its own cannot be given one"
-        );
-        assert!(
-            !paths.contains(&git.join("modules")),
-            "the folder itself stays writable, so a command can commit in a submodule"
-        );
+    fn a_link_to_a_git_folder_elsewhere_is_kept_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("real")).unwrap();
+        let link = dir.path().join(".git");
+        std::os::unix::fs::symlink("real", &link).unwrap();
+        assert_eq!(guard_where(dir.path(), false, false, true).paths, [link]);
     }
 
     #[test]
     fn each_linked_worktree_keeps_its_pointer_and_settings() {
         let (dir, git) = repository();
         let entry = git.join("worktrees/feature");
-        std::fs::create_dir_all(&entry).unwrap();
+        fs::create_dir_all(&entry).unwrap();
+        fs::write(git.join("worktrees/a-file"), "").unwrap();
 
-        let paths = protected_where(dir.path(), false, false, true);
+        let guard = guard_where(dir.path(), false, false, true);
 
-        for name in WORKTREE_PATHS {
-            assert!(paths.contains(&entry.join(name)), "{name}");
-        }
-        assert!(
-            !paths.contains(&git.join("worktrees")),
-            "the folder itself stays writable, so a command can add a worktree"
+        assert!(guard.names);
+        assert_eq!(
+            guard.paths,
+            [entry.join("commondir"), entry.join("config.worktree")]
         );
     }
 
     #[test]
     fn too_many_worktrees_keep_the_whole_folder_read_only() {
         let (dir, git) = repository();
+        let worktrees = git.join("worktrees");
         for index in 0..=MAX_WORKTREES {
-            std::fs::create_dir_all(git.join(format!("worktrees/w{index}"))).unwrap();
+            fs::create_dir_all(worktrees.join(format!("w{index}"))).unwrap();
         }
-
-        let paths = protected_where(dir.path(), false, false, true);
-
-        assert!(paths.contains(&git.join("worktrees")));
-        assert_eq!(paths.len(), CODE_PATHS.len() + 2, "{paths:?}");
+        assert_eq!(
+            guard_where(dir.path(), false, false, true).paths,
+            [worktrees]
+        );
     }
 
+    #[cfg(unix)]
     #[test]
-    fn too_many_submodules_keep_the_whole_folder_read_only() {
+    fn a_worktree_entry_that_is_a_link_keeps_the_whole_folder_read_only() {
         let (dir, git) = repository();
-        for index in 0..=MAX_MODULES {
-            module(&git.join(format!("modules/m{index}")));
-        }
-        let paths = protected_where(dir.path(), false, false, true);
-        assert!(paths.contains(&git.join("modules")));
-        assert_eq!(paths.len(), CODE_PATHS.len() + 1);
+        let worktrees = git.join("worktrees");
+        fs::create_dir_all(worktrees.join("real")).unwrap();
+        std::os::unix::fs::symlink("real", worktrees.join("linked")).unwrap();
+        assert_eq!(
+            guard_where(dir.path(), false, false, true).paths,
+            [worktrees]
+        );
     }
 }

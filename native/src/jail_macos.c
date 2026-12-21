@@ -197,6 +197,37 @@ static void emit_guards(seatbelt *sb, const rcn_strlist *guarded, const rcn_strl
   sb_emit_rule(sb, "(deny file-write-create file-write-unlink", "literal", parents);
 }
 
+/* Under a git root, what git runs or follows later. A repository anywhere under the project has
+ * hooks and settings of its own, and git runs them when it looks inside: one listed in the
+ * project's index is looked into by a plain `git status`. So no command may make, change, move
+ * or remove an entry named `.git` (a folder, or the pointer file of a submodule or a linked
+ * worktree), and in a folder of that name `config`, `config.worktree`, `commondir`, `hooks` and
+ * `modules` (the repositories of submodules) stay as they are, as do the pointer and settings
+ * of each entry under `worktrees`. The rest of a `.git` folder stays writable, so that a command
+ * can commit.
+ *
+ * The rule goes by name, at any depth, so it needs no list made before the command runs and a
+ * folder renamed into place gains nothing: the name it would need is the one that is refused.
+ * Letters are matched in both cases because the usual macOS volume ignores case. */
+#define GIT_C(lower, upper) "[" lower upper "]"
+#define GIT_DOT_GIT "/\\." GIT_C("g", "G") GIT_C("i", "I") GIT_C("t", "T")
+#define GIT_CONFIG GIT_C("c", "C") GIT_C("o", "O") GIT_C("n", "N") GIT_C("f", "F") GIT_C("i", "I") GIT_C("g", "G")
+#define GIT_WORKTREE GIT_C("w", "W") GIT_C("o", "O") GIT_C("r", "R") GIT_C("k", "K") GIT_C("t", "T") GIT_C("r", "R") GIT_C("e", "E") GIT_C("e", "E")
+#define GIT_COMMONDIR GIT_C("c", "C") GIT_C("o", "O") GIT_C("m", "M") GIT_C("m", "M") GIT_C("o", "O") GIT_C("n", "N") GIT_C("d", "D") GIT_C("i", "I") GIT_C("r", "R")
+#define GIT_HOOKS GIT_C("h", "H") GIT_C("o", "O") GIT_C("o", "O") GIT_C("k", "K") GIT_C("s", "S")
+#define GIT_MODULES GIT_C("m", "M") GIT_C("o", "O") GIT_C("d", "D") GIT_C("u", "U") GIT_C("l", "L") GIT_C("e", "E") GIT_C("s", "S")
+#define GIT_SETTINGS "(" GIT_CONFIG "(\\." GIT_WORKTREE ")?|" GIT_COMMONDIR ")"
+static const char GIT_NAMES[] =
+    " (regex #\"" GIT_DOT_GIT "(/(" GIT_SETTINGS "|(" GIT_HOOKS "|" GIT_MODULES ")(/.*)?|" GIT_WORKTREE GIT_C("s", "S") "/[^/]+/" GIT_SETTINGS "))?$\")))\n";
+
+static void emit_git_names(seatbelt *sb, const rcn_strlist *roots) {
+  for (size_t i = 0; i < roots->len; i++) {
+    sb_emit(sb, "(deny file-write* (require-all");
+    sb_emit_path(sb, "subpath", roots->items[i]);
+    sb_emit(sb, GIT_NAMES);
+  }
+}
+
 /* Add every directory above `path`, the filesystem root excepted, to `parents`. */
 static int add_parents(rcn_strlist *parents, const char *path) {
   char *copy = strdup(path);
@@ -245,6 +276,7 @@ static int build_profile(seatbelt *sb, const rcn_jail_plan *plan, const rcn_strl
      * unreadable path is pinned as well, or a command that may write around it could move it
      * to a readable name. */
     emit_guards(sb, &pinned, &parents);
+    emit_git_names(sb, &plan->git);
     sb_emit_rule(sb, "(deny file-read*", "subpath", &plan->hidden);
   }
   rcn_strlist_free(&areas);

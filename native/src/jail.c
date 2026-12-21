@@ -3,7 +3,8 @@
  *
  *   rcn_jail_wrap  turns a request into the launcher command line
  *                      self_exe __jail --mode ro|rw --net deny|loopback|allow
- *                               [--rw ROOT]... [--ro PROTECTED]... [--hide UNREADABLE]... -- argv...
+ *                               [--rw ROOT]... [--ro PROTECTED]... [--hide UNREADABLE]...
+ *                               [--git ROOT]... -- argv...
  *   rcn_jail_main  runs in that re-executed, single-threaded process: it reads the options back,
  *                  confines itself through the per-OS back end, then execs the command.
  *
@@ -69,6 +70,7 @@ static void plan_free(rcn_jail_plan *plan) {
   rcn_strlist_free(&plan->roots);
   rcn_strlist_free(&plan->guarded);
   rcn_strlist_free(&plan->hidden);
+  rcn_strlist_free(&plan->git);
 }
 
 /* ---- paths ------------------------------------------------------------------------------- */
@@ -245,6 +247,7 @@ static rcn_status encode(const char *self_exe, const rcn_jail_plan *plan, const 
   for (size_t i = 0; !bad && i < plan->roots.len; i++) bad = add_pair(out, "--rw", plan->roots.items[i]) != 0;
   for (size_t i = 0; !bad && i < plan->guarded.len; i++) bad = add_pair(out, "--ro", plan->guarded.items[i]) != 0;
   for (size_t i = 0; !bad && i < plan->hidden.len; i++) bad = add_pair(out, "--hide", plan->hidden.items[i]) != 0;
+  for (size_t i = 0; !bad && i < plan->git.len; i++) bad = add_pair(out, "--git", plan->git.items[i]) != 0;
   bad = bad || rcn_strlist_add(out, "--") != 0;
   for (size_t i = 0; !bad && argv[i] != NULL; i++) bad = rcn_strlist_add(out, argv[i]) != 0;
   return bad ? RCN_E_NOMEM : RCN_OK;
@@ -273,6 +276,7 @@ static rcn_status plan_from_opts(const rcn_jail_opts *opts, rcn_jail_plan *plan)
   for (const char *const *p = known.unreadable_paths; status == RCN_OK && p != NULL && *p != NULL; p++) {
     status = plan_add(&plan->hidden, *p, 0);
   }
+  if (status == RCN_OK && known.git_guard_root != NULL) status = plan_add(&plan->git, known.git_guard_root, 1);
   return status;
 }
 
@@ -336,6 +340,8 @@ static int launcher_option(rcn_jail_plan *plan, const char *name, const char *va
     status = plan_add(&plan->guarded, value, 0);
   } else if (strcmp(name, "--hide") == 0) {
     status = plan_add(&plan->hidden, value, 0);
+  } else if (strcmp(name, "--git") == 0) {
+    status = plan_add(&plan->git, value, 1);
   } else {
     snprintf(why, cap, "unknown option %s", name);
     return -1;

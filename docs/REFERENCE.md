@@ -97,8 +97,9 @@ subject to the built-in floor) or `--full-auto`. An explicitly chosen mode keeps
 **Permission default limits:** A project's gate rules still apply: an `allow` rule in a cloned
 project's `.recode/settings.json` skips the question for that tool, even under the default. The
 booth still confines commands such a rule allows. A command may write inside the project's
-`.git`, so it can commit. On macOS the booth keeps git's hooks and settings read-only. On Linux
-it cannot, and a run in a git repository says `.git is not protected` at the start.
+`.git`, so it can commit. On macOS the booth keeps git's hooks, settings and submodule
+repositories read-only, and lets no command make or change anything named `.git` under the
+project. On Linux it cannot, and a run in a git repository says `.git is not protected` at the start.
 `booth.protect_git_dir` (off by default) keeps the whole of `.git` read-only on macOS, so that no
 command can commit; setting it to `true` on Linux stops the run before anything runs. On macOS
 the booth also hides the credential stores in your home folder from commands

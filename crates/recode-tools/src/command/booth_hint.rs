@@ -13,6 +13,8 @@ pub(super) struct Refused<'a> {
     pub root: &'a Path,
     pub writable: &'a [PathBuf],
     pub protected: &'a [PathBuf],
+    /// The booth keeps what git runs later read-only under the project.
+    pub git_guard: bool,
     /// The credential stores the booth hides from the command.
     pub unreadable: &'a [PathBuf],
     /// The booth keeps the command off the network, or lets it reach this machine only.
@@ -71,6 +73,9 @@ const REFUSED_NETWORK: [&str; 17] = [
     "cannot connect to the docker daemon",
 ];
 
+/// Why a write to git's own files was refused inside the project, and what to do about it.
+const GIT_GUARD_NOTE: &str = "In the booth nothing named `.git` can be made, changed or moved under the project, and git's hooks, settings (`.git/config`) and submodule folders stay read-only: git runs what they hold later. Committing, branching, stashing and tagging still work. A command that needs more (`git config`, `git init`, a branch's upstream, a submodule or a worktree) can be sent again with `outside_sandbox: true`.\n";
+
 /// How a command that needs more than the booth allows can get it.
 const OUTSIDE_SANDBOX_NOTE: &str = "If the command needs the network or a path outside the project, send it again with `outside_sandbox: true`. The person is asked to approve it first, so ask only for a command the task needs.\n";
 
@@ -83,6 +88,7 @@ pub(super) fn booth_hint(seen: &Refused<'_>) -> Option<String> {
         root,
         writable,
         protected,
+        git_guard,
         unreadable,
         network_off,
         stdout,
@@ -95,11 +101,13 @@ pub(super) fn booth_hint(seen: &Refused<'_>) -> Option<String> {
         });
     let mut hidden: Vec<&Path> = Vec::new();
     let mut writes_refused = false;
+    let mut git_refused = false;
     for line in stdout.lines().chain(stderr.lines()) {
         let refused = REFUSED_WRITE.iter().any(|message| line.contains(message));
         if !refused && !line.contains(HIDDEN_READ) {
             continue;
         }
+        git_refused |= git_guard && refused && line.to_ascii_lowercase().contains(".git");
         let named: Vec<&Path> = unreadable
             .iter()
             .map(PathBuf::as_path)
@@ -128,6 +136,9 @@ pub(super) fn booth_hint(seen: &Refused<'_>) -> Option<String> {
     }
     if writes_refused {
         hint.push_str(&booth_write_note(root, writable, protected));
+    }
+    if git_refused {
+        hint.push_str(GIT_GUARD_NOTE);
     }
     if network_refused {
         hint.push_str("The booth keeps this command off the network.\n");
@@ -174,11 +185,40 @@ mod tests {
             root: Path::new("/w/app"),
             writable: &[],
             protected: &[],
+            git_guard: false,
             unreadable: hidden,
             network_off,
             stdout,
             stderr,
         })
+    }
+
+    #[test]
+    fn a_refused_write_to_gits_own_files_says_what_is_kept_and_how_to_ask() {
+        let refused = |git_guard: bool, stderr: &str| {
+            booth_hint(&Refused {
+                root: Path::new("/w/app"),
+                writable: &[],
+                protected: &[],
+                git_guard,
+                unreadable: &[],
+                network_off: true,
+                stdout: "",
+                stderr,
+            })
+            .unwrap_or_default()
+        };
+        // What git prints when it may not write its settings, and what `git init` prints.
+        let config = "error: could not write config file .git/config: Operation not permitted";
+        let init = "/w/app/vendor/.git: Operation not permitted";
+
+        for line in [config, init] {
+            let hint = refused(true, line);
+            assert!(hint.contains("nothing named `.git` can be made"), "{hint}");
+            assert!(hint.contains("`outside_sandbox: true`"), "{hint}");
+        }
+        assert!(!refused(false, config).contains("nothing named `.git`"));
+        assert!(!refused(true, "cp: /etc/x: Operation not permitted").contains("named `.git`"));
     }
 
     #[test]

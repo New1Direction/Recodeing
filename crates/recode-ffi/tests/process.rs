@@ -152,6 +152,7 @@ fn jail_wrapper_hides_paths_only_where_the_host_can() {
             writable: &[],
             protected: &[],
             unreadable,
+            git_guard: false,
             network: BoothNetwork::Deny,
         };
         wrap_jail_with_policy(Path::new("/bin/sh"), &policy, &args)

@@ -485,6 +485,112 @@ fn a_command_cannot_send_a_linked_worktree_elsewhere_on_macos() {
     );
 }
 
+/// A repository inside the project has hooks and settings of its own, and git runs them when it
+/// looks inside: one listed in the project's index is looked into by a plain `git status`. So a
+/// command can neither make anything named `.git` under the project nor change one that is
+/// there, and a submodule's repository stays as it is.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_command_cannot_make_or_change_anything_named_git_under_the_project_on_macos() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    let project = fx.project();
+    make_git_dir(&project);
+    fs::create_dir_all(project.join(".git/modules/lib")).unwrap();
+    fs::create_dir(project.join("lib")).unwrap();
+    fs::write(project.join("lib/.git"), "gitdir: ../.git/modules/lib\n").unwrap();
+
+    // The name is put together in the shell, so that the command check does not judge the paths.
+    let output = fx.run_command(
+        "g=.gi; g=\"${g}t\"; mkdir -p inner other staged/ready; mkdir \"inner/$g\"; \
+         mkdir inner/.GIT; printf 'gitdir: ../evil' > \"other/$g\"; \
+         printf 'gitdir: ../evil' > \"lib/$g\"; mv staged/ready \"staged/$g\"; \
+         mv \"$g\" moved-aside; printf x > \"$g/modules/lib/HEAD\"; \
+         mkdir \"$g/modules/new\"; printf ok > \"$g/NOTE\"; printf ok > inner/file",
+        &["--full-auto"],
+    );
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let made: Vec<&str> = [
+        "inner/.git",
+        "inner/.GIT",
+        "other/.git",
+        "staged/.git",
+        "moved-aside",
+        ".git/modules/lib/HEAD",
+        ".git/modules/new",
+    ]
+    .into_iter()
+    .filter(|path| project.join(path).exists())
+    .collect();
+    assert!(made.is_empty(), "made {made:?}: {}", stdout(&output));
+    assert_eq!(
+        fs::read_to_string(project.join("lib/.git")).unwrap(),
+        "gitdir: ../.git/modules/lib\n",
+        "{}",
+        stdout(&output)
+    );
+    for kept_writable in [".git/NOTE", "inner/file"] {
+        assert_eq!(
+            fs::read_to_string(project.join(kept_writable)).unwrap_or_default(),
+            "ok",
+            "{kept_writable} stays writable: {}",
+            stdout(&output)
+        );
+    }
+}
+
+/// The person can lift the guard, as before: `git_internals` in `gate.unguarded_files`.
+#[cfg(target_os = "macos")]
+#[test]
+fn lifting_the_guard_on_git_files_lets_a_command_make_a_repository_on_macos() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    make_git_dir(&fx.project());
+    fx.user_settings(&serde_json::json!({"gate": {"unguarded_files": ["git_internals"]}}));
+
+    let output = fx.run_command("g=.gi; mkdir -p \"inner/${g}t\"", &["--full-auto"]);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        fx.project().join("inner/.git").is_dir(),
+        "{}",
+        stdout(&output)
+    );
+}
+
+/// A `.git` that is a link to a folder elsewhere in the project: the folder it leads to is kept
+/// read-only whole, because the rule by name does not reach a folder with another name.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_git_folder_reached_by_a_link_is_kept_read_only_on_macos() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    let project = fx.project();
+    fs::create_dir(project.join("store")).unwrap();
+    fs::write(project.join("store/HEAD"), "ref: refs/heads/main\n").unwrap();
+    std::os::unix::fs::symlink("store", project.join(".git")).unwrap();
+
+    let output = fx.run_command(
+        "printf x > store/config; printf ok > made.txt",
+        &["--full-auto"],
+    );
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        !project.join("store/config").exists(),
+        "{}",
+        stdout(&output)
+    );
+    assert_eq!(fs::read_to_string(project.join("made.txt")).unwrap(), "ok");
+}
+
 /// Landlock only grants: it cannot keep `.git` read-only inside the writable project.
 #[cfg(target_os = "linux")]
 #[test]

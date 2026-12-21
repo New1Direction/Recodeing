@@ -278,6 +278,45 @@ tasks! {
         why: "Git's settings name programs that git runs later, so on macOS the sandbox keeps \
               them and the hooks read-only. On Linux it cannot.",
     },
+    switch_to_a_branch_from_the_remote: Task {
+        title: "Switch to a branch that exists on the remote (`git switch`)",
+        prepare: |world| {
+            git(world, &["push", "--quiet", "origin", "main:feature"]);
+        },
+        steps: |world| in_repo(world, "git switch feature"),
+        done: |world| {
+            git(world, &["rev-parse", "--abbrev-ref", "feature@{upstream}"]).contains("origin/feature")
+        },
+        default: OUTSIDE_ON_MAC,
+        full_auto: OUTSIDE_ON_MAC,
+        why: "The switch itself happens. Which remote branch the new one follows is a line in \
+              git's settings, which on macOS the sandbox keeps read-only.",
+    },
+    rename_a_branch_that_follows_the_remote: Task {
+        title: "Rename a branch that follows a remote branch (`git branch -m`)",
+        prepare: |world| {
+            git(world, &["branch", "--quiet", "--set-upstream-to=origin/main", "main"]);
+        },
+        steps: |world| in_repo(world, "git branch -m main trunk"),
+        done: |world| {
+            git(world, &["rev-parse", "--abbrev-ref", "trunk@{upstream}"]).contains("origin/main")
+        },
+        default: OUTSIDE_ON_MAC,
+        full_auto: OUTSIDE_ON_MAC,
+        why: "The rename itself happens. What the branch follows is kept in git's settings, \
+              which on macOS the sandbox keeps read-only.",
+    },
+    start_a_repository_in_a_subfolder: Task {
+        title: "Start a new repository in a subfolder (`git init`)",
+        prepare: nothing,
+        steps: |world| in_repo(world, "git init --quiet examples/demo"),
+        done: |world| world.project().join("examples/demo/.git/HEAD").exists(),
+        default: OUTSIDE_ON_MAC,
+        full_auto: OUTSIDE_ON_MAC,
+        why: "A repository inside the project has hooks and settings of its own, and git runs \
+              them when it looks inside. On macOS the sandbox lets no command make anything \
+              named `.git` under the project. On Linux it cannot.",
+    },
     sign_a_commit_with_your_ssh_key: Task {
         title: "Sign a commit with your SSH key",
         prepare: give_a_signing_key,

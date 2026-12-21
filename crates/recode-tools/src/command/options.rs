@@ -1,0 +1,61 @@
+//! How commands run for a conversation: the booth, what it protects, and the output limits.
+
+use super::ReadPolicy;
+use recode_core::config::BoothNetwork;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+/// How commands are confined.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Booth {
+    #[default]
+    Off,
+    Auto,
+    Required,
+    Vm,
+}
+
+/// Command execution settings fixed for a conversation.
+#[derive(Clone, Default)]
+pub struct ExecutionOptions {
+    pub booth: Booth,
+    /// The recode executable, which re-executes itself as the jail launcher.
+    pub launcher: Option<PathBuf>,
+    /// Paths that must remain read-only when the jail is active.
+    pub protected_paths: Vec<PathBuf>,
+    /// What a confined command may reach over the network. The default turns it off; the booth
+    /// being off leaves the network as it is.
+    pub network: BoothNetwork,
+    /// Folders a confined command may write besides the project and the temp folder
+    /// (`booth.writable`). Each must exist, or the booth refuses the command.
+    pub writable_roots: Vec<PathBuf>,
+    /// Paths a confined command may not read, such as credential stores. Applied only where the
+    /// booth can enforce it ([`recode_ffi::can_hide_reads`]); elsewhere commands can read them.
+    pub unreadable_paths: Vec<PathBuf>,
+    /// Keep what git runs later out of a confined command's reach under the project
+    /// ([`recode_ffi::JailPolicy::git_guard`]). Set it only where the booth can keep a path
+    /// read-only inside the project; elsewhere the booth refuses the command.
+    pub git_guard: bool,
+    /// Optional per-file read policy, applied before search opens a file.
+    pub read_allowed: Option<Arc<ReadPolicy>>,
+    pub vm: Option<Arc<crate::VmConfig>>,
+    /// An optional request to stop an in-flight command; effects already made are not undone.
+    pub cancel: Option<recode_core::CancellationToken>,
+    /// Propagate fast Rust/dev build cache variables (such as `sccache` and `CARGO_TARGET_DIR`).
+    pub fast_build_tools: bool,
+    /// Suppress post-command workspace change report in tool output.
+    pub skip_shell_change_report: bool,
+    /// Added to the refusal when the booth cannot confine a command: how the person can run
+    /// commands without it, such as "Pass `--booth off` ...". Set it only when the person did not
+    /// choose the booth, so a front end that asked for `required` is not told to turn it off.
+    pub booth_unavailable_hint: Option<String>,
+    /// Optional command output head budget in bytes before trimming (when configured).
+    pub output_head_bytes: Option<usize>,
+    /// Optional command output tail budget in bytes before trimming (when configured).
+    pub output_tail_bytes: Option<usize>,
+    /// Directory for storing and auto-pruning redacted full overflow command logs.
+    pub overflow_log_dir: Option<PathBuf>,
+    /// The person approved this one command to run outside the booth. Set for a single call,
+    /// after the gate allowed it; it has no effect on a command that did not ask.
+    pub outside_sandbox_approved: bool,
+}
