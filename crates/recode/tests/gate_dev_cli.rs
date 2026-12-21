@@ -19,6 +19,8 @@ const WRITES_A_FILE: &[(&str, &str)] = &[
     ("sort -o sorted.txt a.txt", "sorted.txt"),
     ("uniq a.txt copy.txt", "copy.txt"),
     ("./ls", "made-by-ls.txt"),
+    // To the shell the carriage return is part of an argument, so the `#` is no comment.
+    ("true \r#;touch made-by-cr.txt", "made-by-cr.txt"),
 ];
 
 fn booth_works_here() -> bool {

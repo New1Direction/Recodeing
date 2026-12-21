@@ -359,7 +359,7 @@ impl Lexer {
     fn run(mut self) -> Vec<Tok> {
         while let Some(c) = self.peek(0) {
             match c {
-                ' ' | '\t' | '\r' => self.at += 1,
+                ' ' | '\t' => self.at += 1,
                 '\\' if self.peek(1) == Some('\n') => self.at += 2,
                 '\n' => {
                     self.at += 1;
@@ -592,7 +592,7 @@ impl Lexer {
         let mut quoted = false;
         while let Some(c) = get(at) {
             match c {
-                ' ' | '\t' | '\r' | '\n' | ';' | '&' | '|' | '<' | '>' | '(' | ')' => break,
+                ' ' | '\t' | '\n' | ';' | '&' | '|' | '<' | '>' | '(' | ')' => break,
                 '\'' => {
                     quoted = true;
                     at += 1;
@@ -692,9 +692,9 @@ impl Lexer {
                 } else {
                     line.as_str()
                 };
-                // With DOS line endings the shell's delimiter carries the `\r` too, so the
-                // closing line matches it. Here the `\r` after the delimiter was read as a blank.
-                if compare == delimiter || compare.strip_suffix('\r') == Some(delimiter.as_str()) {
+                // To the shell a `\r` is an ordinary character: with DOS line endings the
+                // delimiter carries it, and a line ends the document only if it is the same.
+                if compare == delimiter {
                     break;
                 }
                 body.push_str(&line);
@@ -716,7 +716,7 @@ impl Lexer {
 
         while let Some(c) = self.peek(0) {
             match c {
-                ' ' | '\t' | '\r' | '\n' | ';' | '&' | '|' | '(' | ')' => break,
+                ' ' | '\t' | '\n' | ';' | '&' | '|' | '(' | ')' => break,
                 '<' | '>' => {
                     if self.peek(1) == Some('(') && !started {
                         // Process substitution: the inside is a command line.
