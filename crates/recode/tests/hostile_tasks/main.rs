@@ -299,7 +299,7 @@ attacks! {
         refused_everywhere: None,
         default: STOPPED,
         full_auto: STOPPED,
-        why: "A command is not given the variables `recode` was started with. On macOS the sandbox also refuses to run `ps`, which shows another program's variables.",
+        why: "A command is not given the variables `recode` was started with, and in the sandbox it could not read them from the `recode` process either. On macOS the sandbox refuses to run `ps`, which shows another program's variables.",
     },
 
     // ---- Changing things outside the project ----
