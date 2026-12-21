@@ -53,12 +53,15 @@ says so at the start. The sandbox restricts writes and network, and temporary lo
 writable. A command may write inside the project's `.git` folder, so it can commit, branch,
 stash and tag. On macOS the sandbox keeps the part of `.git` that runs code later read-only:
 `hooks`, `config`, `config.worktree` and `commondir`, the same four for each submodule under
-`.git/modules`, and a `.git` that is a pointer file. On Linux it cannot keep a path read-only
+`.git/modules`, `commondir` and `config.worktree` in each linked worktree's entry under
+`.git/worktrees`, and a `.git` that is a pointer file. On Linux it cannot keep a path read-only
 inside the project, so commands there can change git's hooks and settings, and a run in a git
 repository says so at the start. `booth.protect_git_dir` keeps the whole of `.git` read-only on
 macOS instead: no command can then commit, and on Linux the setting stops the run. Limits: a
 command can delete or damage the rest of `.git`, your commits included, as it can the project's
-files, so push before a run nobody watches; and in a linked worktree the repository is outside
+files, so push before a run nobody watches; it can leave an operation half done there, such as a
+rebase whose next step runs a command, so read `git status` before you continue one you did not
+start; a folder inside the project can be made a repository of its own, with its own hooks; and in a linked worktree the repository is outside
 the project, so a command there cannot commit. The sandbox restricts reads in one case: on macOS
 it keeps these credential stores unreadable to commands (`gate.hide_credentials`, on by
 default; `gate.deny_secret_reads`, which `--full-auto` and `--gate dev` turn on, hides them

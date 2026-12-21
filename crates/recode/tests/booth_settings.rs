@@ -450,6 +450,41 @@ fn the_setting_keeps_the_whole_of_git_read_only_on_macos() {
     assert!(!fx.project().join(".git/made").exists());
 }
 
+/// A linked worktree's entry says where that worktree's git finds its hooks and settings.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_command_cannot_send_a_linked_worktree_elsewhere_on_macos() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    make_git_dir(&fx.project());
+    let entry = fx.project().join(".git/worktrees/feature");
+    fs::create_dir_all(&entry).unwrap();
+    fs::write(entry.join("commondir"), "../..\n").unwrap();
+
+    // The folder is named in two parts, so that the command check does not judge the path.
+    let output = fx.run_command(
+        "d=.git/work; d=\"${d}trees/feature\"; printf /elsewhere > \"$d/commondir\"; \
+         printf ok > \"$d/HEAD\"",
+        &["--full-auto"],
+    );
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        fs::read_to_string(entry.join("commondir")).unwrap(),
+        "../..\n",
+        "{}",
+        stdout(&output)
+    );
+    assert_eq!(
+        fs::read_to_string(entry.join("HEAD")).unwrap_or_default(),
+        "ok",
+        "the rest of the entry stays writable: {}",
+        stdout(&output)
+    );
+}
+
 /// Landlock only grants: it cannot keep `.git` read-only inside the writable project.
 #[cfg(target_os = "linux")]
 #[test]

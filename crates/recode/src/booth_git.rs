@@ -2,7 +2,8 @@
 //!
 //! A command in the booth may write inside `.git`, so that it can commit, branch, stash and tag.
 //! What it may not change is the part of `.git` that runs code on a later git command, or sends
-//! git to another folder for its settings and hooks. Where the booth can keep a path read-only
+//! git to another folder for its settings and hooks: in `.git` itself, in each submodule's folder
+//! under `.git/modules`, and in each linked worktree's entry under `.git/worktrees`. Where the booth can keep a path read-only
 //! inside the writable project (macOS), that part stays read-only. Where it cannot (Linux),
 //! nothing in `.git` is protected and the run says so.
 //!
@@ -12,8 +13,9 @@
 //! repository being refused.
 //!
 //! Limits: a command can still delete or damage the rest of `.git` (commits, branches, the
-//! index), as it can the project's files. A submodule folder made after the command started is
-//! not covered. In a project that is a linked worktree, `.git` is a pointer file: it stays
+//! index), as it can the project's files, and can leave an operation half done there (a rebase
+//! whose next step runs a command). A submodule folder or worktree entry made after the run
+//! started is not covered. In a project that is a linked worktree, `.git` is a pointer file: it stays
 //! read-only, and the repository it points to is outside the project, where the booth lets
 //! nothing be written, so a command there cannot commit.
 
@@ -34,6 +36,11 @@ const GATE_CATEGORY: &str = "git_internals";
 const MAX_MODULES: usize = 16;
 /// How far below `.git/modules` a submodule's folder may sit: its name may hold slashes.
 const MODULE_DEPTH: usize = 4;
+/// In a linked worktree's entry under `.git/worktrees`: where that worktree's git finds its
+/// hooks and settings (`commondir`), and the settings it keeps for itself.
+const WORKTREE_PATHS: [&str; 2] = ["commondir", "config.worktree"];
+/// Most linked worktrees looked at. Past this, `.git/worktrees` is kept read-only whole.
+const MAX_WORKTREES: usize = 16;
 
 /// The paths the booth keeps read-only for a run in `root`.
 pub(crate) fn protected_paths(root: &Path, settings: &Settings) -> Vec<PathBuf> {
@@ -71,6 +78,7 @@ fn protected_where(root: &Path, whole: bool, unguarded: bool, can_keep: bool) ->
     }
     let mut paths = code_paths(&git);
     paths.extend(module_paths(&git.join("modules")));
+    paths.extend(worktree_paths(&git.join("worktrees")));
     paths
 }
 
@@ -81,7 +89,7 @@ fn code_paths(git_dir: &Path) -> Vec<PathBuf> {
 /// The code paths of every submodule folder under `modules`. A `modules` folder that does not
 /// exist is itself protected, so a command cannot make one and fill it.
 fn module_paths(modules: &Path) -> Vec<PathBuf> {
-    if !modules.is_dir() {
+    if !modules.is_dir() || std::fs::read_dir(modules).is_err() {
         return vec![modules.to_path_buf()];
     }
     let mut found = Vec::new();
@@ -98,6 +106,31 @@ fn module_paths(modules: &Path) -> Vec<PathBuf> {
         }
     }
     paths
+}
+
+/// The pointer and settings of every linked worktree's entry under `worktrees`. Nothing where
+/// there is no such folder: a command may add a worktree, and an entry it makes belongs to a
+/// worktree nobody else uses. A folder that cannot be listed is kept read-only whole.
+fn worktree_paths(worktrees: &Path) -> Vec<PathBuf> {
+    if !worktrees.is_dir() {
+        return Vec::new();
+    }
+    let Ok(listing) = std::fs::read_dir(worktrees) else {
+        return vec![worktrees.to_path_buf()];
+    };
+    let entries: Vec<PathBuf> = listing
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|entry| entry.path())
+        .take(MAX_WORKTREES + 1)
+        .collect();
+    if entries.len() > MAX_WORKTREES {
+        return vec![worktrees.to_path_buf()];
+    }
+    entries
+        .iter()
+        .flat_map(|entry| WORKTREE_PATHS.iter().map(move |name| entry.join(name)))
+        .collect()
 }
 
 /// Collect the git folders below `dir`: a folder with a `HEAD` is one, and may hold submodules
@@ -294,6 +327,36 @@ mod tests {
             !paths.contains(&git.join("modules")),
             "the folder itself stays writable, so a command can commit in a submodule"
         );
+    }
+
+    #[test]
+    fn each_linked_worktree_keeps_its_pointer_and_settings() {
+        let (dir, git) = repository();
+        let entry = git.join("worktrees/feature");
+        std::fs::create_dir_all(&entry).unwrap();
+
+        let paths = protected_where(dir.path(), false, false, true);
+
+        for name in WORKTREE_PATHS {
+            assert!(paths.contains(&entry.join(name)), "{name}");
+        }
+        assert!(
+            !paths.contains(&git.join("worktrees")),
+            "the folder itself stays writable, so a command can add a worktree"
+        );
+    }
+
+    #[test]
+    fn too_many_worktrees_keep_the_whole_folder_read_only() {
+        let (dir, git) = repository();
+        for index in 0..=MAX_WORKTREES {
+            std::fs::create_dir_all(git.join(format!("worktrees/w{index}"))).unwrap();
+        }
+
+        let paths = protected_where(dir.path(), false, false, true);
+
+        assert!(paths.contains(&git.join("worktrees")));
+        assert_eq!(paths.len(), CODE_PATHS.len() + 2, "{paths:?}");
     }
 
     #[test]
