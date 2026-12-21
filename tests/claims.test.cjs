@@ -1,10 +1,14 @@
-// Keeps the pages a stranger reads first (the README, the landing page and the docs hub) to what the
-// repository can back up. Each rule names a claim that was once made there and why it does not
-// hold. A rule leaves this file when the thing it names becomes true: the package is published,
-// the figure is measured, the check is written. Nothing is built and nothing leaves the machine.
+// Keeps the pages a stranger reads first (the README, the landing page and the docs hub) and the
+// guides in docs/ to what the repository can back up. Each rule names a claim that was once made
+// there and why it does not hold. A rule leaves this file when the thing it names becomes true:
+// the package is published, the figure is measured, the check is written. Nothing is built and
+// nothing leaves the machine.
 //
 // Limits: this is a list of known claims, matched as text. It cannot tell that a new sentence is
-// untrue, and it does not read the guides under docs/.
+// untrue. Of docs/ it reads the *.md guides directly in that folder: not its subfolders, not
+// docs/explorer.html, not the pictures and diagrams, and not the guides in GUIDES_NOT_READ. The
+// docs site's own pages (docs-site/) are not read. The recode bench check reads the three first
+// pages only.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -19,10 +23,29 @@ const FIRST_SCREEN_LINES = 30;
 const PAGES = ["README.md", path.join("site", "index.html"), path.join("docs", "README.md")];
 const read = (file) => fs.readFileSync(path.join(ROOT, file), "utf8");
 
-/** Every [page:line, why] where a page matches one of the rules. */
-function findings(rules) {
+// Guides the rules do not read, each with why. Both say under their title that they are drafts.
+// One leaves this list when no rule matches it any more, and the test fails until it does, so
+// the list only shrinks.
+const GUIDES_NOT_READ = new Map([
+  ["LAUNCH_POSTS.md", "posts never sent, from when the product was an app builder with paid plans"],
+  ["LAUNCH_CHECKLIST.md", "the checklist for those posts: it names the prices and installs"],
+]);
+const DRAFT_NOTE = "**This is a draft that was never sent.**";
+const DRAFT_NOTE_WITHIN_LINES = 3;
+
+/** The guides the rules read: every *.md directly in docs/, less the hub (a page) and drafts. */
+function guides() {
+  return fs
+    .readdirSync(path.join(ROOT, "docs"))
+    .filter((name) => name.endsWith(".md") && name !== "README.md" && !GUIDES_NOT_READ.has(name))
+    .sort()
+    .map((name) => path.join("docs", name));
+}
+
+/** Every [page:line, why] where a page or a guide matches one of the rules. */
+function findings(rules, files = [...PAGES, ...guides()]) {
   const found = [];
-  for (const page of PAGES) {
+  for (const page of files) {
     read(page)
       .split("\n")
       .forEach((line, index) => {
@@ -39,16 +62,24 @@ const UNMEASURED_SPEEDS = [
   [/(<|&lt;)\s?1\s?s\b|under a second/i, "no test times app start or the live preview"],
   [/\b0\s?ms\b/i, "no test times theme or preset switching"],
   [/2-second|in 2 seconds/i, "no test times phone pairing"],
-  [/(<|&lt;)\s?100\s?ms|sub-100ms/i, "no test times the jump to an editor"],
+  [/(<|&lt;|under)\s?100\s?ms|sub-100ms/i, "no test times the jump to an editor"],
   [/60 FPS/i, "docs/WALLPAPERS.md says it has no frames-per-second figure"],
-  [/in 60 seconds|2-minute/i, "no test times a first run"],
+  [/in 60 seconds|2-minute|5-minute cloud setup/i, "no test times a first run or a server setup"],
   [/44% fewer/i, "RESULTS_V2.md: its token figures are low by an amount the records cannot recover"],
+  [/~\s?2\s?ms startup/i, ".agents/uphill/uphill.yaml: the command line's start measured 4.3 ms"],
+  [/in 1 second\b/i, "no test times recode bench"],
 ];
 
 // Ways to install that do not exist yet.
 const UNPUBLISHED_INSTALLS = [
   [/npx recodeing/, "the npm package is not published (packages/recodeing/README.md)"],
-  [/brew install/, "the Homebrew tap has no recode formula"],
+  // The command, not the words "Homebrew installs". `brew install node` (docs/SANDBOX.md) is how
+  // to get Node.js, not Recodeing.
+  [/\bbrew install(?! node\b)/, "the Homebrew tap has no recode formula"],
+  [/install with Homebrew/i, "the Homebrew formula in this repository is not published"],
+  // `recode update` does run `brew upgrade recode` when Homebrew installed it. A line may say so
+  // if it also says that the formula is not published.
+  [/\bbrew upgrade recode\b(?!.*not published)/, "no install is from Homebrew yet"],
   [/install\.ps1 \| iex/, "there is no Windows build; install.ps1 has not been run on Windows in CI"],
 ];
 
@@ -68,6 +99,17 @@ const UNSUPPORTED_GUARANTEES = [
   [/free hosted builds/i, "the hosted trial has no model key, so it cannot build anything"],
 ];
 
+// Tools docs/TOOLS.md once gave a section each, as if a model could call them. No source registers
+// one. A name leaves this list when a ToolSpec with that name is offered to the model.
+const UNBUILT_TOOLS = [
+  "command_status",
+  "stop_command",
+  "fetch_page",
+  "search_web",
+  "inspect_media",
+  "second_ear",
+];
+
 test("the README's first screen holds the one sentence, the install command and one picture", () => {
   const firstScreen = read("README.md").split("\n").slice(0, FIRST_SCREEN_LINES).join("\n");
 
@@ -76,16 +118,40 @@ test("the README's first screen holds the one sentence, the install command and 
   assert.equal((firstScreen.match(/<img\b/g) || []).length, 1, "exactly one picture");
 });
 
-test("the README and the landing page state no speed that nothing measures", () => {
+test("no page or guide states a speed that nothing measures", () => {
   assert.deepEqual(findings(UNMEASURED_SPEEDS), []);
 });
 
-test("the README and the landing page offer no way to install that does not exist", () => {
+test("no page or guide offers a way to install that does not exist", () => {
   assert.deepEqual(findings(UNPUBLISHED_INSTALLS), []);
 });
 
-test("the README and the landing page make no guarantee the code does not keep", () => {
+test("no page or guide makes a guarantee the code does not keep", () => {
   assert.deepEqual(findings(UNSUPPORTED_GUARANTEES), []);
+});
+
+test("the rules read the guides in docs/, and a guide they skip is a draft that says so", () => {
+  const everyRule = [...UNMEASURED_SPEEDS, ...UNPUBLISHED_INSTALLS, ...UNSUPPORTED_GUARANTEES];
+
+  assert.ok(guides().includes(path.join("docs", "TOOLS.md")), "the guides are read");
+  for (const name of GUIDES_NOT_READ.keys()) {
+    const file = path.join("docs", name);
+    const top = read(file).split("\n").slice(0, DRAFT_NOTE_WITHIN_LINES).join("\n");
+
+    assert.ok(top.includes(DRAFT_NOTE), `${file} says under its title that it is a draft`);
+    assert.notDeepEqual(findings(everyRule, [file]), [], `${file}: take it off GUIDES_NOT_READ`);
+  }
+});
+
+test("the tool reference gives no section to a tool that is not built", () => {
+  const headings = read(path.join("docs", "TOOLS.md"))
+    .split("\n")
+    .filter((line) => /^#{1,6} /.test(line));
+  const listed = UNBUILT_TOOLS.filter((name) =>
+    headings.some((line) => line.includes(`\`${name}\``)),
+  );
+
+  assert.deepEqual(listed, []);
 });
 
 test("a number from recode bench is quoted only on a line that says it is simulated", () => {

@@ -1,5 +1,7 @@
 # Ready-to-Send Launch Posts & Outreach Copy
 
+**This is a draft that was never sent.** It was written when Recodeing was pitched as an app builder with paid plans, before the product was narrowed to the developer agent. The speeds in it are not measured, the prices are not for sale, and the install commands are not published. The [README](../README.md) says what holds today.
+
 Attach **`docs/assets/hero-demo.mp4`** (18-second Retina H.264 walkthrough) to X, Product Hunt, and LinkedIn posts.
 
 ---

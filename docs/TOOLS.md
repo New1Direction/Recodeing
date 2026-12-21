@@ -164,26 +164,6 @@ exit code 0            (or: killed by signal 15 | timed out after 30000 ms and w
 
 Effect: `non_idempotent_effect`. Facts: `command`, `command_cwd`.
 
-### `command_status`
-
-Wait for a background command and return its new output.
-
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `pid` | integer, required | From `execute_command`. |
-| `timeout_ms` | integer | How long to wait. Default 10000, at most 270000. |
-| `pattern` | string | Return as soon as a new output line matches this regex. |
-
-Returns output produced since the last read, whether the command is still running, for how long,
-and how long it has been silent. Returns early when the command exits, when `pattern` matches,
-or when the person sends a message. Effect: `read_only`.
-
-### `stop_command`
-
-Stop a background command and everything it started: TERM to the process group, KILL two seconds
-later. Returns unread output and the final status. Field: `pid` (integer, required).
-Effect: `idempotent_effect`.
-
 ## Files
 
 ### `read_file`
@@ -382,45 +362,6 @@ restoration, and mount changes can race it. This is not an OS sandbox.
 
 Effect: `read_only`. Facts: `reads`.
 
-## Web
-
-### `fetch_page`
-
-Fetch a URL and return it as Markdown.
-
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `url` | string, required | `http` or `https`. |
-| `start` | integer | Character offset to continue from. Default 0. |
-| `max_chars` | integer | Default 20000, at most 100000. |
-
-- Only public addresses, unless `web.allow_private_addresses` is set: the name is resolved once,
-  every address is checked, and the connection is made to the checked address. Redirects are
-  followed up to five times and checked the same way each time.
-- HTML is converted to Markdown by the engine. Plain text, Markdown and JSON are returned as they
-  are. PDFs and other binary types are refused with their type and size.
-- At most `web.fetch_max_bytes` are downloaded.
-- The result ends with a line saying how many characters remain, if any.
-
-The description tells the model that the page is outside content. Effect: `read_only`.
-Facts: `urls`.
-
-### `search_web`
-
-Search the web. Fields: `query` (string, required), `max_results` (integer, default 5, at most 10).
-Returns title, URL and snippet per result. Uses the backend named in `web.search`. With the
-default `provider` backend this tool is not offered; the model provider's own search tool is
-switched on instead where the take's model has one. Effect: `read_only`.
-
-## Media
-
-### `inspect_media`
-
-Look at an image or a PDF. Fields: `path` (string, required; a file path or an `https` URL),
-`question` (string). If the take's model can see images, the image is returned to it directly.
-Otherwise the `scope` channel's model is asked `question` (or to describe the file) and its
-answer is returned. Effect: `read_only`.
-
 ## Helpers
 
 ### `overdub`
@@ -437,12 +378,6 @@ Start a helper agent with its own context.
 
 Returns the helper's final message and its id. Overdubs may not start overdubs unless
 `limits.max_overdub_depth` allows it. Effect: `non_idempotent_effect`.
-
-### `second_ear`
-
-Ask a stronger model for a plan, a review or a second opinion. It can read and search but not
-change anything. Fields: `task` (string, required), `context` (string), `files` (array of paths
-to attach). Effect: `read_only`.
 
 ### `needle`
 
@@ -554,9 +489,38 @@ a prefix (`mcp__github__*`).
 
 ## Not built yet
 
+No source registers a tool by any of these names. A model that calls one gets the error
+``unknown tool `<name>` ``.
+
 | Tool | Feature |
 | --- | --- |
 | `make_image` | Sleeve: image generation. |
 | `dig_repos` | Digger: reading other repositories. |
 | `set_loop` and friends | The sequencer. |
 | `find_tools` | Deferred tools for large MCP catalogs. |
+| `command_status` | Background commands: waiting for one and reading its new output. |
+| `stop_command` | Background commands: stopping one and everything it started. |
+| `fetch_page` | Fetching a URL and returning it as Markdown. |
+| `search_web` | Searching the web through a search service that Recodeing calls. |
+| `inspect_media` | Scope: looking at an image or a PDF. |
+| `second_ear` | Asking a second model for a plan, a review or a second opinion. |
+
+What exists today where these would be:
+
+- **Commands.** `execute_command` runs in the foreground and ends when the command exits or its
+  timeout runs out. There is no background command to wait for or to stop.
+- **Web search.** When `web.search` is written in settings as `provider`, each request asks the
+  model provider to switch on its own web search tool. The provider runs the search, not
+  Recodeing, and the default alone does not ask. Requests to Anthropic and to OpenAI's Responses
+  API carry the tool; the Gemini and chat-completions adapters refuse such a request, and the
+  `claude-agent` and `gemini-agent` connections do not read the setting. The search services
+  `web.search` can name (`brave`, `tavily`, `exa`, `searxng`), and `web.search_key_env`,
+  `web.search_url`, `web.allow_private_addresses` and `web.fetch_max_bytes`, are read from
+  settings, but no search or fetch uses them yet.
+- **Second-model review.** With `--pair`, or with `--second-ear` and a second model set, a second
+  model reviews the diff of a turn that changed files, once, before the turn is done. A review
+  that asks for changes goes back to the lead model. The agent runs this step itself; it is not
+  a tool the model calls.
+
+**Limits:** this list is kept by hand. Nothing checks this page against the tools the code
+registers, so a section above can be out of date.
