@@ -2,7 +2,7 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
-## [Unreleased]
+## [1.27.0] - 2026-12-21
 
 ### Removed
 - **The hosted trial gateway, its client and the paid-plan buttons (`cloud/trial-gateway`, `trial-gateway-client.js`, `POST /api/cloud-gateway/request`).** The Models panel no longer shows the "3 free builds" strip or the `$20/mo` and `$39/seat` upgrade buttons, a new install no longer connects itself to the gateway when no provider is set up, and the browser-only build runs on your own key or the local WebGPU model. The Publish card keeps the local `.tar.gz` export and the deploy through your own `gh`, `wrangler` or `vercel` CLI; "Publish Live Link" and "Sync Cloud Site", which sent an app to the gateway, are gone. `scripts/deploy-cloud-gateway.sh` and the gateway sections of `scripts/configure-live-launch.sh` and `scripts/launch-preflight.sh` went with it. Limits: the worker that was already deployed is not touched by this change and keeps answering older installs; its source is in the `v1.26.0` tag.
