@@ -1,9 +1,9 @@
-//! Zero-mutation Git-Bundle State Teleportation for Cloud Orbs.
+//! Zero-mutation Git-Bundle State Teleportation for remote agents.
 //!
 //! Captures the active repository — including uncommitted dirty working-tree edits — into a
 //! portable `.bundle` archive using an isolated temporary `GIT_INDEX_FILE` without modifying the
-//! user's `HEAD`, staging area, or working tree. Also imports completed Orb bundles or worktree
-//! commits back into `refs/heads/orb/<id>` so the user can review them in `File Tour`.
+//! user's `HEAD`, staging area, or working tree. Also imports a remote agent's completed bundle or
+//! worktree commits back into `refs/heads/orb/<id>` so the user can review them in `File Tour`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -31,9 +31,9 @@ async fn run_git_env(
         .arg(project)
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_AUTHOR_NAME", "Recodeing Orb")
+        .env("GIT_AUTHOR_NAME", "Recodeing remote agent")
         .env("GIT_AUTHOR_EMAIL", "orb@recodeing.local")
-        .env("GIT_COMMITTER_NAME", "Recodeing Orb")
+        .env("GIT_COMMITTER_NAME", "Recodeing remote agent")
         .env("GIT_COMMITTER_EMAIL", "orb@recodeing.local")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -98,7 +98,7 @@ pub(super) async fn pack_workspace_bundle(
                 "-p",
                 &head_sha,
                 "-m",
-                "Recodeing Orb dirty workspace snapshot",
+                "Recodeing remote agent dirty workspace snapshot",
             ],
             &[],
         )
@@ -131,7 +131,7 @@ pub(super) async fn pack_workspace_bundle(
     })
 }
 
-/// Fetch commits from a returned `.bundle` file or an Orb git worktree back into
+/// Fetch commits from a returned `.bundle` file or a remote agent's git worktree back into
 /// `refs/heads/<branch>` in `project`, returning the landed short commit SHA.
 pub(super) async fn import_source_into_branch(
     project: &Path,
@@ -139,7 +139,7 @@ pub(super) async fn import_source_into_branch(
     branch: &str,
 ) -> Result<String, String> {
     if !source_repo_or_bundle.exists() {
-        return Err("Orb bundle or worktree source does not exist on disk.".into());
+        return Err("The remote agent's bundle or worktree does not exist on disk.".into());
     }
     let src = source_repo_or_bundle.to_string_lossy().into_owned();
     run_git_env(project, &["fetch", &src, "HEAD"], &[]).await?;

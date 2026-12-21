@@ -192,7 +192,7 @@
 
     const orbBtn = icoBtn(
       "cloud",
-      "Run in Worktree / Orb",
+      "Run in worktree or remote agent",
       "button secondary btn-xs",
       () => {
         const chosen = collectChecked();
@@ -204,7 +204,7 @@
           document.getElementById("nav-walkaway")?.click();
         }
       },
-      "Dispatch the approved plan into an isolated background worktree or Cloud Orb",
+      "Dispatch the approved plan into an isolated background worktree or remote agent",
     );
 
     actions.append(approveBtn, orbBtn);

@@ -160,6 +160,7 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 | Local executor | **Live room** | Tools run on your machine, in your checkout. | planned |
 | Orb (cloud sandbox per thread) | **Sandbox** (`--booth`) | Commands can use OS write and network confinement; private worktrees and protected subpaths are not yet wired. Messages say "sandbox"; the flag and settings keep the name `booth`. | partial |
 | Orb sizes, Amp-hosted compute | none | Recodeing does not rent you machines. A booth runs on hardware you own. | not planned |
+| Orb, started from the web app | **Remote agent** | An agent the dashboard starts on a Fly.io machine, an SSH Docker host or a local worktree, one per task. A labs feature; it does not enforce the spend ceiling. Routes, branches and files keep the old word (`/api/orbs/`, `orb/<id>`, `orb-fleet.js`). | partial |
 | `.agents/setup`, `.agents/resume` | the same files | Prepare a booth, and wake it. Setup never sees secrets. | planned |
 | `.amp/services.yaml` | `.recode/services.yaml` | Long-running services a booth should keep up. | planned |
 | Portal | **Preview link** | A private HTTPS link to a dev server port on your cloud host, with tap to comment. Cloud mode only (`recode cloud serve`); the URL path stays `/portal/`. | partial |
@@ -195,8 +196,9 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 `orb`, `portal`, `puck`, `pilot`, `recall`, `receipt`, `seal`, `rewind`, `anchor`, `genome`, `campaign`,
 `arena` already mean something in korg, korgex, the workspace runtime or another repo, or are Amp's own words.
 `Rush`, `Smart`, `Deep`, `box` and `satellite` are Amp's words too, and no longer appear in the app; old ids,
-flags and URL paths keep them so saved settings and links still work. Made-up names such as Rebot,
-Trace Vault, Second Ear and UltraSpeed were replaced in the app by plain words: the assistant, Saved
-sessions, second-model review and Faster runs.
+flags and URL paths keep them so saved settings and links still work. The dashboard's "Cloud Orbs"
+became remote agents for the same reason. Made-up names such as Rebot, Trace Vault, Second Ear and
+UltraSpeed were replaced in the app by plain words: the assistant, Saved sessions, second-model review
+and Faster runs.
 `patch` was rejected for port forwarding because in a coding tool it already means a diff.
 The agent browser was called Aside until another company shipped an AI browser by that name; it is now Field. The `aside` side-request channel, which nothing used, was removed.

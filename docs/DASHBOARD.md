@@ -541,11 +541,11 @@ are not transcoded, so playback depends on codecs the host WebKit or Chromium vi
 artifact scanning inspects bounded depth (4 levels, up to 256 entries) across standard E2E folders
 during live sessions only.
 
-### Studio Hub, Cloud Orb Fleet, Multiplayer Rooms, and App Builder
+### Studio Hub, remote agents, Multiplayer Rooms, and App Builder
 
 The top bar groups advanced creation, review, cloud, and shipping tools under the **✦ Studio**
-popover (and **`⌘K`**) while keeping active status badges (**📌 Pins**, **⚡ Bake-Off**, **☁️ Orbs**,
-**👥 Share**) visible whenever a feature is active:
+popover (and **`⌘K`**) while keeping active status badges (**📌 Pins**, **⚡ Bake-Off**,
+**☁️ Remote agents**, **👥 Share**) visible whenever a feature is active:
 
 - **✨ New App & Built-In Full-Stack Store (`/api/apps/*`, `/recode-app-sdk.js`):** Scaffolds a
   runnable application in `~/RecodeingApps/<slug>` without requiring an existing Git repository,
@@ -558,10 +558,11 @@ popover (and **`⌘K`**) while keeping active status badges (**📌 Pins**, **�
   annotated image and brief to the composer.
 - **⚡ 2x Parallel Bake-Off (`/api/bakeoff/*`):** Runs two isolated Git worktrees side by side with
   live preview frames and promotes the chosen variant cleanly onto the workspace branch.
-- **☁️ Cloud Orb Fleet, Git-Bundle Teleportation, and Triggers (`/api/orbs/*`):** Launches isolated
-  Debian/Ubuntu Orb environments (local Docker, remote SSH Docker host, or Fly.io Machine), exports
-  and imports dirty working trees without mutating `HEAD` or the user's index via a temporary
-  `GIT_INDEX_FILE` Git bundle, and accepts HMAC-verified GitHub, Linear, and generic webhooks.
+- **☁️ Remote agents, Git-Bundle Teleportation, and Triggers (`/api/orbs/*`):** Launches an agent in
+  an isolated Debian/Ubuntu environment (local Docker, remote SSH Docker host, or Fly.io Machine),
+  exports and imports dirty working trees without mutating `HEAD` or the user's index via a
+  temporary `GIT_INDEX_FILE` Git bundle, and accepts HMAC-verified GitHub, Linear, and generic
+  webhooks.
 - **👥 Live Multiplayer Rooms (`/shared/{token}`, `/api/multiplayer/*`):** Shares a live read-only
   or comment-enabled room with instant presence, SSE timeline updates, file-line review notes, and
   1-click handoff or revocation.
@@ -570,7 +571,7 @@ popover (and **`⌘K`**) while keeping active status badges (**📌 Pins**, **�
   exposing the dashboard's loopback bearer token. Scanning opens **Pocket Remote** (`/mobile`) with
   an `HttpOnly` device session cookie (`recode_phone_session`) for live workspace status, physical
   phone `/app-preview/` testing, 1-tap Behavioral Pins checks, and prompt dispatch to Mac Chat or
-  background Orbs, with 1-click per-device revocation or full bridge shutdown.
+  background remote agents, with 1-click per-device revocation or full bridge shutdown.
 - **📚 External-Repo Librarian (`/api/librarian/*`) & 🗺️ Commit-Range File Tour (`/api/tour`):**
   Clones upstream public repositories with `--filter=blob:none --no-checkout` into an isolated cache
   for read-only `file:line` citation answers, and groups commit ranges into a 5-chapter architectural
@@ -585,9 +586,9 @@ popover (and **`⌘K`**) while keeping active status badges (**📌 Pins**, **�
 local disk (`.recode/app-db.json`), not a multi-node SQL cluster. URL Blueprint cloning blocks
 loopback, link-local, RFC1918 private, and `.local`/`.internal` hosts (SSRF guard) and extracts CSS
 and HTML tokens rather than executing third-party JavaScript. Interactive screen capture requires
-macOS Screen Recording permission. Remote SSH/Fly Orb drivers and GitHub PR creation require the
-corresponding local CLI credentials (`docker`, `ssh`, `flyctl`, or `gh`). Behavioral pins run inside
-the workspace with a 30-second timeout per pin and run as your local user.
+macOS Screen Recording permission. The SSH and Fly.io remote agent drivers and GitHub PR creation
+require the corresponding local CLI credentials (`docker`, `ssh`, `flyctl`, or `gh`). Behavioral
+pins run inside the workspace with a 30-second timeout per pin and run as your local user.
 
 Field keeps a project's notes (`memory.md`), saved routines (`routines.json`) and, with **Keep
 session** on, its Chrome profile in `.recode/field/`. Field used to be called Aside and kept them

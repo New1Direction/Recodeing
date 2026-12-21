@@ -448,7 +448,7 @@ test("launchCloudOrb and generateProof run in isolated worktree and proof termin
   inputBoxValue = "Add rate limiting middleware";
   await commands["recode.launchCloudOrb"]();
   assert.equal(terminals.length, 1);
-  assert.equal(terminals[0].name, "Recodeing: Worktree Orb");
+  assert.equal(terminals[0].name, "Recodeing: Background Worktree");
   assert.ok(terminals[0].shellArgs.includes("--worktree-task"));
   assert.match(terminals[0].shellArgs.at(-1), /src\/api\.rs:10-20/);
 

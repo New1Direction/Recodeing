@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Ephemeral Debian Cloud Orb runtime image for Recodeing (`fly`, `ssh_docker`, `hosted_fleet`).
+# Ephemeral Debian runtime image for Recodeing remote agents (`fly`, `ssh_docker`, `hosted_fleet`).
 # Build: docker build -t recode-orb:latest -f packaging/orb/Dockerfile .
 
 FROM rust:1.92-bookworm AS builder

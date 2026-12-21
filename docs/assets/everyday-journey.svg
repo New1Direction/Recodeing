@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="470" viewBox="0 0 1600 470" role="img" aria-labelledby="title desc">
   <title id="title">The Recodeing v1.9 everyday workflow</title>
-  <desc id="desc">Connect a subscription or API key, launch a task from Home, Chat, New App Studio, or /swarm, execute inside the OS sandbox with a Kani-verified spend fuse, verify with Work Receipts, inline E2E video, and Behavioral Pins, then teleport to Cloud Orbs, pair your phone via QR, or ship in one click.</desc>
+  <desc id="desc">Connect a subscription or API key, launch a task from Home, Chat, New App Studio, or /swarm, execute inside the OS sandbox with a Kani-verified spend fuse, verify with Work Receipts, inline E2E video, and Behavioral Pins, then teleport to remote agents, pair your phone via QR, or ship in one click.</desc>
   <defs>
     <radialGradient id="topGlow" cx="0.82" cy="0.06" r="0.65">
       <stop offset="0%" stop-color="#18181b" stop-opacity="0.7"/>
@@ -28,7 +28,7 @@
   <rect x="1426" y="29" width="126" height="26" rx="6" fill="#141418" stroke="#27272a"/>
   <circle cx="1442" cy="42" r="3.5" fill="#10b981"/>
   <text x="1454" y="46" class="mono" fill="#a1a1aa" font-size="11" font-weight="600">v1.9 FLOW</text>
-  <text x="48" y="88" class="sans" fill="#fafafa" font-size="25" font-weight="600" letter-spacing="-0.4">From idea to verified diff or live full-stack app — Mac, CLI, Cloud Orbs, or Phone.</text>
+  <text x="48" y="88" class="sans" fill="#fafafa" font-size="25" font-weight="600" letter-spacing="-0.4">From idea to verified diff or live full-stack app — Mac, CLI, remote agents, or Phone.</text>
   <line x1="48" y1="112" x2="1552" y2="112" stroke="#1f1f23" stroke-width="1"/>
 
   <!-- Connectors -->
@@ -69,11 +69,11 @@
   <circle cx="1296" cy="196" r="4" fill="#10b981"/>
   <text x="1308" y="200" class="mono" fill="#34d399" font-size="11" font-weight="600" letter-spacing="1.3">05 / TELEPORT &amp; SHIP</text>
   <text x="1294" y="236" class="sans" fill="#fafafa" font-size="21" font-weight="600">Cloud, Phone &amp; PR</text>
-  <text x="1294" y="266" class="sans" fill="#d4d4d8" font-size="13.5">Cloud Orbs + 2s QR Phone</text>
+  <text x="1294" y="266" class="sans" fill="#d4d4d8" font-size="13.5">Remote agents + 2s QR Phone</text>
   <text x="1294" y="294" class="mono" fill="#34d399" font-size="11.5">5-Chapter Tour · 1-Click Ship</text>
 
   <!-- Footer -->
   <line x1="48" y1="382" x2="1552" y2="382" stroke="#1f1f23" stroke-width="1"/>
   <circle cx="54" cy="422" r="4" fill="#10b981"/>
-  <text x="70" y="426" class="mono" fill="#a1a1aa" font-size="12.5">Local-first runtime across Recodeing.app (Mac + ◉ menu bar), CLI/TUI, Browser Studio, Cloud Orbs, and QR Pocket Remote.</text>
+  <text x="70" y="426" class="mono" fill="#a1a1aa" font-size="12.5">Local-first runtime across Recodeing.app (Mac + ◉ menu bar), CLI/TUI, Browser Studio, remote agents, and QR Pocket Remote.</text>
 </svg>

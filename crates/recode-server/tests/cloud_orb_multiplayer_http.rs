@@ -1,7 +1,7 @@
 //! End-to-end HTTP integration tests for:
 //! 1. External-Repo Librarian (`/api/librarian/external`)
 //! 2. 5-Chapter Commit-Range File Tour Reviewer (`/api/changes/tour`)
-//! 3. Unified Cloud Orb Fleet & Webhook Per-Thread Triggers (`/api/orbs/*`)
+//! 3. Remote agents & Webhook Per-Thread Triggers (`/api/orbs/*`)
 //! 4. Live Multiplayer Shared Thread & File-Tour Comments (`/shared/{token}`, `/api/multiplayer/*`)
 
 use recode_server::cloud_auth::CloudBindOptions;
@@ -203,7 +203,7 @@ async fn librarian_file_tour_cloud_orbs_and_multiplayer_work_end_to_end() {
             .any(|r| r == "Auth / Gate")
     );
 
-    // 4. Unified Cloud Orb Fleet + Capability-Token Webhook Trigger
+    // 4. Remote agents + Capability-Token Webhook Trigger
     let trig: Value = client
         .post(format!("{origin}/api/orbs/triggers"))
         .header("Authorization", &auth_hdr)

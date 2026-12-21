@@ -62,7 +62,7 @@ const UNSUPPORTED_GUARANTEES = [
     /append-only receipt ledger|refuses mutation or deletion/i,
     "only messages, bounce points and walk-away events are append-only (recode-store schema.rs)",
   ],
-  [/HMAC/, "the cloud agent webhook compares a token in the URL; only Bots verify an HMAC"],
+  [/HMAC/, "the remote agent webhook compares a token in the URL; only Bots verify an HMAC"],
   [/bwrap/i, "bwrap is used nowhere; the Linux sandbox is Landlock and seccomp"],
   [/\$\d+\s?\/\s?(mo|seat)\b/, "nothing is for sale: no payment is set up and there are no terms"],
   [/free hosted builds/i, "the hosted trial has no model key, so it cannot build anything"],

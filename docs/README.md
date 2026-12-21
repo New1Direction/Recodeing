@@ -28,7 +28,7 @@ curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/instal
 | Run persistent background **Bots** for GitHub PR checks, Linear issues, and Slack | [Background Bots](BOTS.md) |
 | Host a 24/7 private Linux + Tailscale HTTPS cloud server (`recode cloud serve`) | [Self-Hosted Cloud Server](CLOUD.md) |
 | Enforce Git-committed team spend/sandbox rules and generate PR proof receipts | [Team Policies & PR Proofs](TEAM_AND_PROOF.md) |
-| Newer features, which keep fewer of the command line's limits: the app builder (`/recode-app-sdk.js`), **Cloud Orbs**, shared rooms and phone pairing | [App Studio, Cloud Orbs & Phone](STUDIO_AND_CLOUD.md) |
+| Newer features, which keep fewer of the command line's limits: the app builder (`/recode-app-sdk.js`), **remote agents**, shared rooms and phone pairing | [App Studio, remote agents & Phone](STUDIO_AND_CLOUD.md) |
 
 ---
 

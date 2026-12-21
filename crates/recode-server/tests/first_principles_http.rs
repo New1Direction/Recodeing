@@ -166,7 +166,8 @@ async fn first_principles_pillars_work_end_to_end() {
     assert_eq!(audit["ok"], true, "{audit}");
     assert_eq!(audit["findings"].as_array().map(Vec::len), Some(0));
 
-    // 4. Dirty-Tree Git-Bundle Teleportation -> Orb Worktree -> Sync back to local `orb/<id>` branch
+    // 4. Dirty-Tree Git-Bundle Teleportation -> remote agent worktree -> sync back to the local
+    // `orb/<id>` branch
     fs::write(app_path.join("dirty_note.txt"), "uncommitted local state\n").expect("dirty write");
     let launched: Value = client
         .post(format!("{origin}/api/orbs/launch"))
@@ -205,13 +206,14 @@ async fn first_principles_pillars_work_end_to_end() {
         }
     }
     let wt = wt_dir.expect("worktree_dir populated");
-    // Dirty uncommitted file teleported into the isolated Orb worktree!
+    // Dirty uncommitted file teleported into the remote agent's isolated worktree!
     assert_eq!(
         fs::read_to_string(wt.join("dirty_note.txt")).expect("teleported dirty file"),
         "uncommitted local state\n"
     );
 
-    // Simulate Orb committing work on its isolated branch and syncing back into local repo
+    // Simulate the remote agent committing work on its isolated branch and syncing back into the
+    // local repo
     fs::write(wt.join("streak.js"), "export const streak = 7;\n").expect("orb commit file");
     run_git(&wt, &["add", "."]);
     run_git(&wt, &["commit", "-m", "Implement 7-day streak"]);

@@ -1,4 +1,4 @@
-//! The labs switch: cloud agents, Walk Away, phone pairing, shared rooms and portals answer
+//! The labs switch: remote agents, Walk Away, phone pairing, shared rooms and portals answer
 //! nothing until it is on, and only the dashboard itself can turn it on.
 
 use recode_server::cloud_auth::CloudBindOptions;
@@ -173,7 +173,7 @@ async fn the_state_names_each_feature_and_its_limit() {
     assert_eq!(
         names,
         [
-            "Cloud agents",
+            "Remote agents",
             "Walk Away",
             "Phone pairing",
             "Shared rooms",

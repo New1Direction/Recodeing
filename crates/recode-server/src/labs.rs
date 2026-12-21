@@ -1,6 +1,6 @@
 //! The labs switch.
 //!
-//! Five features keep fewer limits than the rest of Recodeing: cloud agents, Walk Away, phone
+//! Five features keep fewer limits than the rest of Recodeing: remote agents, Walk Away, phone
 //! pairing, shared rooms and preview links (portals). Their routes answer `403 labs_off` until
 //! the switch is on. It starts off.
 //!
@@ -47,8 +47,8 @@ pub(crate) struct Feature {
 pub(crate) const FEATURES: [Feature; 5] = [
     Feature {
         key: "cloud_agents",
-        name: "Cloud agents",
-        limit: "A cloud agent on another machine does not keep the spend ceiling.",
+        name: "Remote agents",
+        limit: "A remote agent on another machine does not keep the spend ceiling.",
         roots: &["/api/orbs"],
         bot_segments: &[],
     },

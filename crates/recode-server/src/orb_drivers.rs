@@ -1,4 +1,4 @@
-//! Execution drivers for Unified Cloud Orbs (`fly`, `ssh_docker`, `hosted_fleet`, `local_orb`),
+//! Execution drivers for remote agents (`fly`, `ssh_docker`, `hosted_fleet`, `local_orb`),
 //! wired with zero-mutation Git-Bundle State Teleportation (`orb_bundle`).
 
 use super::orb_bundle::{import_source_into_branch, pack_workspace_bundle};
@@ -88,7 +88,7 @@ pub(super) async fn run_orb_driver(
         "fly" => {
             if cfg.fly_app.trim().is_empty() {
                 append_log(
-                    "Error: Fly.io app name is not configured yet (open Cloud Orbs -> Fleet Connect).",
+                    "Error: Fly.io app name is not configured yet (open Remote agents -> Zero-Setup Cloud Connect).",
                 );
                 update_orb(state, &orb.id, |o| o.status = "NEEDS_CONFIG".into());
                 return;
@@ -111,7 +111,7 @@ pub(super) async fn run_orb_driver(
 
             let remote_script = "set -e; mkdir -p /tmp/orb-work && cd /tmp/orb-work; \
                 if [ -n \"$RECODE_BUNDLE_B64\" ]; then echo \"$RECODE_BUNDLE_B64\" | base64 -d > /tmp/in.bundle && git clone /tmp/in.bundle repo && cd repo && git checkout -B \"$RECODE_ORB_BRANCH\"; fi; \
-                if command -v recode >/dev/null 2>&1; then recode --full-auto --no-push -p \"$RECODE_ORB_PROMPT\"; else echo 'Orb VM booted; install recode-orb image (packaging/orb/Dockerfile) for full agent execution.'; fi";
+                if command -v recode >/dev/null 2>&1; then recode --full-auto --no-push -p \"$RECODE_ORB_PROMPT\"; else echo 'Remote agent VM booted; install the recode-orb image (packaging/orb/Dockerfile) for full agent execution.'; fi";
 
             let mut cmd = Command::new(bin);
             cmd.args([

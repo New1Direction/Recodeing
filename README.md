@@ -235,9 +235,9 @@ recode bench --provider anthropic --model claude-sonnet-5-5 --suite all --unplug
 
 ## Also in this repository
 
-Recodeing **`v1.25.0`** also carries newer features built on the same agent: an app builder with a live preview (App Studio), agents on remote machines (Cloud Orbs), Walk Away runs, phone pairing and shared rooms. The guide is [STUDIO_AND_CLOUD.md](docs/STUDIO_AND_CLOUD.md).
+Recodeing **`v1.25.0`** also carries newer features built on the same agent: an app builder with a live preview (App Studio), remote agents (an agent on another machine for each task), Walk Away runs, phone pairing and shared rooms. The guide is [STUDIO_AND_CLOUD.md](docs/STUDIO_AND_CLOUD.md).
 
-**Limits:** these have had far less use and testing than the command line, and they keep fewer of the limits in the table at the top. Cloud agents, Walk Away, phone pairing, shared rooms and preview links are off until you turn them on, on the dashboard's Labs page or with `RECODE_LABS=1`:
+**Limits:** these have had far less use and testing than the command line, and they keep fewer of the limits in the table at the top. Remote agents, Walk Away, phone pairing, shared rooms and preview links are off until you turn them on, on the dashboard's Labs page or with `RECODE_LABS=1`:
 
 - A remote agent does not enforce the spend ceiling: the setting is passed to it and nothing reads it.
 - A Walk Away run records its cost as zero instead of unknown.
@@ -263,7 +263,7 @@ Browse the [documentation site](https://new1direction.github.io/Recodeing/docs/)
 | **Safety and reference** | [Safety and boundaries](docs/SAFETY.md) · [What a taken-over model can do](docs/SAFETY_SUITE.md) · [Decision kernel](docs/KERNEL.md) · [CLI reference](docs/REFERENCE.md) · [Architecture](docs/ARCHITECTURE.md) · [Tool contracts](docs/TOOLS.md) · [Unplugged mode](docs/UNPLUGGED.md) · [Memory and Trace Vault](docs/MEMORY_AND_VAULT.md) |
 | **Working with it** | [Swarm guide](docs/SWARM_GUIDE.md) · [Team limits and proof PRs](docs/TEAM_AND_PROOF.md) · [Background Bots](docs/BOTS.md) · [MCP guide](docs/MCP_GUIDE.md) · [ACP editors (Zed and T3 Code)](docs/ACP.md) · [Mac app and dashboard](docs/DASHBOARD.md) · [Themes and mods](docs/THEMES_AND_MODS.md) |
 | **Benchmarks** | [`recode bench` method and limits](docs/BENCHMARKS.md) · [20 December comparison with Claude Code](RESULTS_2026-12-20.md) |
-| **Newer features** | [App Studio, Cloud Orbs and phone](docs/STUDIO_AND_CLOUD.md) · [Self-hosted cloud server](docs/CLOUD.md) · [Instant sandbox (Wasm Linux)](docs/SANDBOX.md) · [Offline demo and build from source](docs/GETTING_STARTED.md) · [Docs hub](docs/README.md) |
+| **Newer features** | [App Studio, remote agents and phone](docs/STUDIO_AND_CLOUD.md) · [Self-hosted cloud server](docs/CLOUD.md) · [Instant sandbox (Wasm Linux)](docs/SANDBOX.md) · [Offline demo and build from source](docs/GETTING_STARTED.md) · [Docs hub](docs/README.md) |
 
 Run the docs portal locally from [`docs-site/`](docs-site/README.md).
 

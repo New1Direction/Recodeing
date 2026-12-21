@@ -5,7 +5,7 @@
 //   - docs/assets/files-ide.png (1440x900 Pro Dev Files & Editor view)
 //   - docs/assets/history-threads.png (1440x900 Parallel isolated Git worktree runs + spend cap receipt)
 //   - docs/assets/swarms-graph.png (1440x900 Multi-Agent Swarms Flow & Mentions Graph)
-//   - docs/assets/cloud-orbs-and-phone.png (1936x1080 Cloud Orb Fleet + 2-Second QR Phone Pairing)
+//   - docs/assets/cloud-orbs-and-phone.png (1936x1080 Remote agents window + 2-Second QR Phone Pairing)
 //   - docs/assets/browser-os.png (1440x900 1-row Live Split App Preview + RecodeDB CSV drawer)
 
 import { spawn, spawnSync } from "node:child_process";
@@ -365,8 +365,8 @@ async function main() {
       path.join(ASSETS_DIR, "looks.jpg"),
     ]);
 
-    // 2. Capture Cloud Orb Fleet + 2-Second QR Phone Pairing (docs/assets/cloud-orbs-and-phone.png)
-    console.log("2/6 Capturing Cloud Orbs & QR Phone Pairing (docs/assets/cloud-orbs-and-phone.png)...");
+    // 2. Capture the Remote agents window + 2-Second QR Phone Pairing (docs/assets/cloud-orbs-and-phone.png)
+    console.log("2/6 Capturing remote agents & QR Phone Pairing (docs/assets/cloud-orbs-and-phone.png)...");
     await cdp.eval(`(async () => {
       document.getElementById("theme-trigger")?.click();
       await new Promise((r) => setTimeout(r, 250));

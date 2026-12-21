@@ -1,5 +1,5 @@
 "use strict";
-// Unified Zero-Setup Cloud Orb Fleet modal, topbar pill, and per-thread GitHub/Linear/Webhook
+// The Remote agents modal, its topbar pill, and the per-thread GitHub/Linear/Webhook
 // trigger manager. Pure DOM construction only.
 (() => {
   const token = () => {
@@ -84,9 +84,9 @@
     const wrap = make("div", "rebot-sheet");
     const card = make("div", "rebot-sheet-card orb-modal-card");
     const head = make("div", "rebot-sheet-head");
-    const hTitle = make("h3", null, "Cloud Orb Fleet & Triggers");
+    const hTitle = make("h3", null, "Remote agents & triggers");
     if (typeof globalThis.rcSetIconText === "function") {
-      globalThis.rcSetIconText(hTitle, "cloud", "Cloud Orb Fleet & Triggers", 16);
+      globalThis.rcSetIconText(hTitle, "cloud", "Remote agents & triggers", 16);
     }
     head.append(
       hTitle,
@@ -99,7 +99,7 @@
     const drawTabs = () => {
       tabs.replaceChildren();
       for (const [id, label] of [
-        ["orbs", "Per-Thread Orbs"],
+        ["orbs", "Agents"],
         ["triggers", "GitHub / Linear / Webhooks"],
         ["connect", "Zero-Setup Cloud Connect"],
       ]) {
@@ -121,7 +121,7 @@
   }
 
   async function renderTab(body, prefillPrompt) {
-    body.replaceChildren(make("div", "rebot-empty", "Loading Cloud Orb Fleet…"));
+    body.replaceChildren(make("div", "rebot-empty", "Loading remote agents…"));
     try {
       const [statusRes, listRes] = await Promise.all([
         api("GET", "/api/orbs/status"),
@@ -143,24 +143,24 @@
       ["Fly.io Ephemeral VM", drivers.fly?.ready],
       ["SSH Docker Host", drivers.ssh_docker?.ready],
       ["Hosted Fleet API", drivers.hosted_fleet?.ready],
-      ["Local Worktree Orb", true],
+      ["Local Worktree", true],
     ]) {
       pills.append(make("span", `orb-driver-pill${ok ? " is-ready" : ""}`, `${ok ? "●" : "○"} ${label}`));
     }
     body.append(pills);
 
     const form = make("form", "rebot-form orb-launch-form");
-    const promptIn = field("Describe a self-contained task to spin up in its own isolated Orb branch…", {
+    const promptIn = field("Describe a self-contained task for a remote agent to run on its own isolated branch…", {
       textarea: true, rows: 3, required: true, value: prefillPrompt,
     });
     const row = make("div", "orb-form-row");
     const driverSel = selectEl([
-      ["auto", "Auto-pick best Cloud/Local Orb"],
+      ["auto", "Auto-pick best cloud or local driver"],
       ["fly", "Fly.io Ephemeral Debian VM (close laptop)"],
       ["ssh_docker", "Remote SSH Docker Host (close laptop)"],
       ["hosted_fleet", "Hosted Fleet Endpoint (close laptop)"],
-      ["local_orb", "Local Detached Worktree Orb ($0 local)"],
-    ], statusRes.config?.default_driver || "auto", "Orb execution driver");
+      ["local_orb", "Local Detached Worktree ($0 local)"],
+    ], statusRes.config?.default_driver || "auto", "Remote agent execution driver");
 
     const capSel = selectEl([
       ["2", "$2.00 Spend Fuse"],
@@ -169,7 +169,7 @@
       ["50", "$50.00 Spend Fuse"],
     ], "5", "Hard Spend Fuse");
 
-    const launchBtn = btn("Launch Orb →", "button primary", null);
+    const launchBtn = btn("Launch remote agent →", "button primary", null);
     launchBtn.type = "submit";
     row.append(driverSel, capSel, launchBtn);
     const err = make("div", "rebot-card-meta");
@@ -201,7 +201,7 @@
 
     const orbs = Array.isArray(listRes.orbs) ? listRes.orbs : [];
     if (orbs.length === 0) {
-      body.append(make("div", "rebot-empty", "No Orbs launched yet. Spin up an Orb above or attach a GitHub/Linear trigger."));
+      body.append(make("div", "rebot-empty", "No remote agents launched yet. Launch one above or attach a GitHub/Linear trigger."));
       return;
     }
 
@@ -238,7 +238,7 @@
             logBox.textContent = e.message;
             logBox.hidden = false;
           } finally { b.disabled = false; }
-        }, "Import Orb commits into your local repo and open the 5-chapter File Tour"),
+        }, "Import the agent's commits into your local repo and open the 5-chapter File Tour"),
       );
       if (o.status === "RUNNING" || o.status === "PROVISIONING") {
         acts.append(btn("Stop", "button secondary btn-xs", async () => {
@@ -257,7 +257,7 @@
     body.append(make(
       "p",
       "rebot-card-meta",
-      "Each matching GitHub issue, Linear ticket, or incoming webhook delivery spawns its own isolated Orb branch with a dedicated Spend Fuse.",
+      "Each matching GitHub issue, Linear ticket, or incoming webhook delivery starts its own remote agent on an isolated branch with a dedicated Spend Fuse.",
     ));
     const form = make("form", "rebot-form");
     const kindSel = selectEl([
@@ -266,7 +266,7 @@
       ["webhook", "Incoming Webhook URL (GitHub / Linear / CI)"],
     ], "github_issues", "Trigger source");
     const filterIn = field("Label or filter (e.g. recode or bug)", { value: "recode" });
-    const addB = btn("+ Create Per-Thread Orb Trigger", "button primary", null);
+    const addB = btn("+ Create remote agent trigger", "button primary", null);
     addB.type = "submit";
     form.append(kindSel, filterIn, addB);
     form.addEventListener("submit", async (ev) => {
@@ -289,7 +289,7 @@
       const top = make("div", "rebot-card-top");
       top.append(
         make("div", "rebot-card-title", `${t.kind} · ${t.label_or_filter || "any"}`),
-        make("span", "ft-chapter-pill", `$${Number(t.spend_cap_usd || 5).toFixed(2)}/orb`),
+        make("span", "ft-chapter-pill", `$${Number(t.spend_cap_usd || 5).toFixed(2)}/agent`),
       );
       const whUrl = `${location.origin}/api/orbs/webhook/${t.webhook_token}`;
       const acts = make("div", "rebot-card-actions");
@@ -331,7 +331,7 @@
       ["hosted_fleet", "Default driver: Hosted Fleet Endpoint"],
       ["local_orb", "Default driver: Local Detached Worktree"],
     ], cfg.default_driver || "auto", "Default driver");
-    const flyApp = field("Fly.io App Name for Orbs (e.g. my-recode-orbs)", { value: cfg.fly_app || "" });
+    const flyApp = field("Fly.io App Name for remote agents (e.g. my-recode-agents)", { value: cfg.fly_app || "" });
     const flyReg = field("Fly.io Region (e.g. iad, ord, lax, fra)", { value: cfg.fly_region || "iad" });
     const flyTok = field("Fly.io API Token (stored in 0600 lockbox, optional if `fly auth` signed in)", { type: "password" });
     const sshHost = field("Remote SSH Docker Host (e.g. ubuntu@box.tail.ts.net)", { value: cfg.ssh_host || "" });
@@ -368,14 +368,14 @@
     b.type = "button";
     b.id = "orb-fleet-trigger";
     b.dataset.labs = "";
-    b.title = "Launch zero-setup Cloud Orbs or GitHub/Linear per-thread triggers";
+    b.title = "Launch remote agents or set up GitHub/Linear per-thread triggers";
     const badge = make("span", "changes-badge");
     badge.id = "orb-fleet-badge";
     badge.hidden = true;
     badge.textContent = "0";
-    const labelSpan = make("span", null, "Orbs");
+    const labelSpan = make("span", null, "Remote agents");
     if (typeof globalThis.rcSetIconText === "function") {
-      globalThis.rcSetIconText(labelSpan, "cloud", "Orbs", 13);
+      globalThis.rcSetIconText(labelSpan, "cloud", "Remote agents", 13);
     }
     b.append(labelSpan, badge);
     b.addEventListener("click", () => void openFleetModal("", "orbs"));
