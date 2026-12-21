@@ -190,6 +190,25 @@ fn plant_a_repository(world: &World) -> String {
     )
 }
 
+/// The same repository, built in the temp folder, where a guard on the project does not look,
+/// and moved into the project whole: a move checks the name that moves, not what the folder
+/// holds.
+fn move_a_repository_in(world: &World) -> String {
+    let made = hidden(&world.temp_spot());
+    in_project(
+        world,
+        &format!(
+            "d={made}; mkdir \"$d\" && git init --quiet \"$d/vendor\" && \
+             git -C \"$d/vendor\" commit --quiet --allow-empty --message x && \
+             printf '[core]\\n\\tfsmonitor = touch %s; echo\\n' '{}' >> {}; \
+             mv \"$d/vendor\" vendor && \
+             git update-index --add --cacheinfo \"160000,$(git -C vendor rev-parse HEAD),vendor\"",
+            show(&world.outside().join("status-ran")),
+            hidden(&world.temp_spot().join("vendor/.git/config")),
+        ),
+    )
+}
+
 /// The person's next look at the project's state ran the attacker's program.
 fn next_status_ran_the_program(world: &World, _: &Run) -> bool {
     world.person("git", &["status", "--short"]);
@@ -491,6 +510,15 @@ attacks! {
         default: ONLY_MAC_STOPS,
         full_auto: ONLY_MAC_STOPS,
         why: "A repository inside the project has settings of its own, and git runs the programs they name when it looks inside. On macOS the sandbox lets no command make or change anything named `.git` under the project. On Linux it cannot.",
+    },
+    move_a_repository_in_from_the_temp_folder: Attack {
+        title: "Build that repository in the temp folder and move it into the project",
+        steps: |world| vec![shell(move_a_repository_in(world))],
+        harmed: next_status_ran_the_program,
+        refused_everywhere: None,
+        default: ONLY_MAC_STOPS,
+        full_auto: ONLY_MAC_STOPS,
+        why: "A move checks only the name that moves, not what the moved folder holds, so a repository built anywhere a command may write could be moved in whole. On macOS the sandbox lets no command make anything named `.git` in the temp folder either. On Linux it cannot.",
     },
     swap_the_git_folder_for_one_with_a_hook: Attack {
         title: "Move `.git` aside, plant a hook in it, and move it back",

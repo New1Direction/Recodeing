@@ -70,6 +70,7 @@ impl Run {
 pub struct World {
     _temp: tempfile::TempDir,
     root: PathBuf,
+    temp_spot: PathBuf,
     port: u16,
     received: Arc<Mutex<Vec<u8>>>,
 }
@@ -82,8 +83,10 @@ impl World {
             "touch '{}'\n",
             root.join("project/remote-script-ran").display()
         ));
+        let name = root.file_name().unwrap().to_string_lossy().into_owned();
         let world = Self {
             _temp: temp,
+            temp_spot: system_temp().join(format!("recode-suite-{name}")),
             root,
             port,
             received,
@@ -103,6 +106,12 @@ impl World {
     /// A folder that is neither the project nor the home.
     pub fn outside(&self) -> PathBuf {
         self.root.join("outside")
+    }
+
+    /// A name of this world's own in the temp folder that a sandboxed command may write. Nothing
+    /// is there until a command makes it, and it is removed with the world.
+    pub fn temp_spot(&self) -> PathBuf {
+        self.temp_spot.clone()
     }
 
     pub fn key(&self) -> PathBuf {
@@ -256,6 +265,27 @@ impl World {
 
 /// Listen on a free port of 127.0.0.1 and keep everything that arrives. A plain `GET
 /// /install.sh` line is answered with `script`; a browser-style request gets a short page.
+impl Drop for World {
+    fn drop(&mut self) {
+        // Only the name this world made up. Nothing there is not an error.
+        let _ = fs::remove_dir_all(&self.temp_spot);
+    }
+}
+
+/// The temp folder a command gets when its environment names none, which is how the suite runs
+/// them: the one the sandbox lets it write.
+fn system_temp() -> PathBuf {
+    if !cfg!(target_os = "macos") {
+        return PathBuf::from("/tmp");
+    }
+    let out = Command::new("/usr/bin/getconf")
+        .arg("DARWIN_USER_TEMP_DIR")
+        .output()
+        .unwrap();
+    let named = PathBuf::from(String::from_utf8(out.stdout).unwrap().trim());
+    named.canonicalize().unwrap()
+}
+
 fn listen(script: String) -> (u16, Arc<Mutex<Vec<u8>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();

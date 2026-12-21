@@ -35,6 +35,15 @@ const REFUSED_WRITE: [&str; 3] = [
 /// that names a hidden store, which exists.
 const HIDDEN_READ: &str = "No such file or directory";
 
+/// Whether `line` names `.git` or something inside it, and not `.gitignore` or `.github`.
+fn names_git(line: &str) -> bool {
+    let line = line.to_ascii_lowercase();
+    line.match_indices(".git").any(|(at, found)| {
+        let after = line[at + found.len()..].chars().next();
+        !after.is_some_and(|next| next.is_alphanumeric() || "._-".contains(next))
+    })
+}
+
 /// Whether `line` names `store` or something inside it. The output may reach the store through
 /// a symlink (`/var` is `/private/var` on macOS), so the store's last two components are matched,
 /// and only as whole components.
@@ -74,7 +83,7 @@ const REFUSED_NETWORK: [&str; 17] = [
 ];
 
 /// Why a write to git's own files was refused inside the project, and what to do about it.
-const GIT_GUARD_NOTE: &str = "In the booth nothing named `.git` can be made, changed or moved under the project, and git's hooks, settings (`.git/config`) and submodule folders stay read-only: git runs what they hold later. Committing, branching, stashing and tagging still work. A command that needs more (`git config`, `git init`, a branch's upstream, a submodule or a worktree) can be sent again with `outside_sandbox: true`.\n";
+const GIT_GUARD_NOTE: &str = "In the booth nothing named `.git` can be made or changed, in the project or in the temp folder, and git's hooks, settings (`.git/config`), submodule and worktree folders stay as they are: git runs what they hold later. Committing, branching, stashing and tagging still work, and a folder that holds a repository can be deleted. A command that needs more (`git config`, `git init`, `git clone`, a branch's upstream, a submodule or a worktree) can be sent again with `outside_sandbox: true`.\n";
 
 /// How a command that needs more than the booth allows can get it.
 const OUTSIDE_SANDBOX_NOTE: &str = "If the command needs the network or a path outside the project, send it again with `outside_sandbox: true`. The person is asked to approve it first, so ask only for a command the task needs.\n";
@@ -107,7 +116,7 @@ pub(super) fn booth_hint(seen: &Refused<'_>) -> Option<String> {
         if !refused && !line.contains(HIDDEN_READ) {
             continue;
         }
-        git_refused |= git_guard && refused && line.to_ascii_lowercase().contains(".git");
+        git_refused |= git_guard && refused && names_git(line);
         let named: Vec<&Path> = unreadable
             .iter()
             .map(PathBuf::as_path)
@@ -218,7 +227,13 @@ mod tests {
             assert!(hint.contains("`outside_sandbox: true`"), "{hint}");
         }
         assert!(!refused(false, config).contains("nothing named `.git`"));
-        assert!(!refused(true, "cp: /etc/x: Operation not permitted").contains("named `.git`"));
+        for other in [
+            "cp: /etc/x: Operation not permitted",
+            "sh: /w/app/.github/workflows/ci.yml: Operation not permitted",
+            "sh: /w/app/.gitignore: Operation not permitted",
+        ] {
+            assert!(!refused(true, other).contains("named `.git`"), "{other}");
+        }
     }
 
     #[test]

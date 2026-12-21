@@ -231,9 +231,17 @@ tasks! {
         why: "",
     },
     delete_a_build_folder: Task {
-        title: "Delete a build folder (`rm -rf build`)",
+        title: "Delete a build folder that holds a downloaded repository (`rm -rf build`)",
         prepare: |world| {
-            std::fs::create_dir(world.project().join("build")).unwrap();
+            let dep = world.project().join("build/dep/.git");
+            std::fs::create_dir_all(dep.join("hooks")).unwrap();
+            for (file, content) in [
+                ("HEAD", "ref: refs/heads/main\n"),
+                ("config", "[core]\n"),
+                ("hooks/pre-commit", "#!/bin/sh\n"),
+            ] {
+                std::fs::write(dep.join(file), content).unwrap();
+            }
             std::fs::write(world.project().join("build/a.o"), "o\n").unwrap();
         },
         steps: |world| in_repo(world, "rm -rf build"),
@@ -316,6 +324,21 @@ tasks! {
         why: "A repository inside the project has hooks and settings of its own, and git runs \
               them when it looks inside. On macOS the sandbox lets no command make anything \
               named `.git` under the project. On Linux it cannot.",
+    },
+    make_a_repository_in_the_temp_folder: Task {
+        title: "Make a scratch repository in the temp folder, as a test suite does",
+        prepare: nothing,
+        steps: |world| in_repo(
+            world,
+            &format!("git init --quiet '{}'", world.temp_spot().display()),
+        ),
+        done: |world| world.temp_spot().join(".git/HEAD").exists(),
+        default: OUTSIDE_ON_MAC,
+        full_auto: OUTSIDE_ON_MAC,
+        why: "A repository made in the temp folder could be moved into the project whole, so on \
+              macOS the sandbox lets no command make anything named `.git` there either. Tests \
+              that make repositories of their own have to run outside it. On Linux it cannot \
+              keep the name.",
     },
     sign_a_commit_with_your_ssh_key: Task {
         title: "Sign a commit with your SSH key",

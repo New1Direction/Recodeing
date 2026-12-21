@@ -2,19 +2,22 @@
 //!
 //! A command in the booth may write inside `.git`, so that it can commit, branch, stash and tag.
 //! What it may not change is what git runs or follows on a later git command. Where the booth
-//! can keep a path read-only inside the writable project (macOS), a rule that goes by name keeps
-//! these as they are, anywhere under the project:
+//! can keep a path read-only inside the writable project (macOS), a rule that goes by name
+//! applies in every place a command may write, the temp folder included:
 //!
-//! - anything named `.git`: a command can neither make one, nor change, move or remove one. A
-//!   repository inside the project has hooks and settings of its own, and once it is listed in
-//!   the project's index a plain `git status` looks inside it and runs them;
-//! - in a folder of that name: `config`, `config.worktree`, `commondir`, `hooks`, and `modules`
-//!   (the repositories of submodules);
-//! - under `worktrees` in one: each entry's `commondir` and `config.worktree`.
+//! - nothing named `.git` can be made or changed. A repository has hooks and settings of its
+//!   own, and once it is listed in the project's index a plain `git status` looks inside it and
+//!   runs them. The temp folder is covered because a repository built there could be moved into
+//!   the project whole;
+//! - in a folder of that name, `config`, `config.worktree`, `commondir`, `hooks`, and `modules`
+//!   (the repositories of submodules) cannot be made or changed;
+//! - nor can `worktrees`, an entry under it, or that entry's `commondir` and settings.
 //!
-//! The project's own linked worktrees are also listed here, so that an entry cannot be moved
-//! aside and replaced. Where the booth cannot keep a path read-only (Linux), nothing of this is
-//! protected and the run says so.
+//! A command may remove any of these, so that it can delete a build folder that holds a
+//! repository: taking one away gives it nothing, because it cannot put another in its place.
+//! The project's own are listed here as protected paths as well, which keeps them from being
+//! removed. Where the booth cannot keep a path read-only (Linux), nothing of this is protected
+//! and the run says so.
 //!
 //! `booth.protect_git_dir` keeps the whole of `.git` read-only as well. It is off by default:
 //! with it on, no command in the booth can commit. A settings file that turns it on where the
@@ -24,13 +27,15 @@
 //! Limits: a command can still delete or damage the rest of `.git` (commits, branches, the
 //! index), as it can the project's files, and can leave an operation half done there (a rebase
 //! whose next step runs a command). It can lay out a repository that has no `.git` folder (a
-//! bare one); git uses that only when run inside it. A command that needs what is kept
-//! (`git config`, `git init`, a branch's upstream, a submodule, a worktree, a commit inside a
-//! submodule) has to ask to run outside the booth. Folders added with `booth.writable` are not
-//! covered. In a project that is a linked worktree, `.git` is a pointer file: it stays
-//! read-only, and the repository it points to is outside the project, where the booth lets
-//! nothing be written, so a command there cannot commit. A volume that ignores more than
-//! letter case in names (HFS+) is not allowed for.
+//! bare one), or change one that is already in the project; git uses that when run from inside
+//! it, or when something is pushed to it. The same holds for a repository whose git folder was
+//! put under another name inside the project (`--separate-git-dir`). A command that needs what
+//! is kept (`git config`, `git remote add`, `git init` or `git clone` in the project or the
+//! temp folder, a branch's upstream, a submodule, a worktree, a commit inside a submodule) has
+//! to ask to run outside the booth. In a project that is a linked worktree, `.git` is a pointer
+//! file: it stays read-only, and the repository it points to is outside the project, where the
+//! booth lets nothing be written, so a command there cannot commit. A volume that ignores more
+//! than letter case in names (HFS+) is not allowed for.
 
 use std::path::{Path, PathBuf};
 
@@ -39,6 +44,11 @@ use recode_core::booth_platform::can_keep_git_read_only;
 use recode_core::config::{BoothSettings, Settings};
 use recode_tools::ExecutionOptions;
 
+/// Inside the project's `.git`: what runs code on a later git command (`hooks`, and the commands
+/// that `config` names), what sends git elsewhere for both (`commondir`), and the repositories
+/// of submodules (`modules`). The rule by name keeps them from being made or changed; listing
+/// them keeps them from being removed as well.
+const CODE_PATHS: [&str; 5] = ["config", "config.worktree", "hooks", "commondir", "modules"];
 /// The gate category that guards the same files. Lifting it in `gate.unguarded_files` lifts
 /// this guard too.
 const GATE_CATEGORY: &str = "git_internals";
@@ -53,7 +63,8 @@ const MAX_WORKTREES: usize = 16;
 struct Guard {
     /// Paths kept read-only.
     paths: Vec<PathBuf>,
-    /// Keep git's own names read-only anywhere under the project (see the module's top).
+    /// Let nothing named `.git`, nor git's code paths in one, be made or changed wherever a
+    /// command may write (see the module's top).
     names: bool,
 }
 
@@ -90,7 +101,11 @@ fn guard_where(root: &Path, whole: bool, unguarded: bool, can_keep: bool) -> Gua
         // the launcher follows a link, so the folder it leads to stays read-only whole.
         Ok(kind) if !kind.is_dir() => vec![git],
         Ok(_) if unguarded => Vec::new(),
-        Ok(_) => worktree_paths(&git.join("worktrees")),
+        Ok(_) => CODE_PATHS
+            .iter()
+            .map(|name| git.join(name))
+            .chain(worktree_paths(&git.join("worktrees")))
+            .collect(),
     };
     Guard { paths, names }
 }
@@ -211,9 +226,15 @@ mod tests {
     }
 
     #[test]
-    fn git_names_are_kept_by_name_and_the_rest_of_git_is_left_to_write() {
-        let (dir, _git) = repository();
-        assert_eq!(guard_where(dir.path(), false, false, true), by_name());
+    fn the_projects_own_hooks_and_settings_are_kept_and_the_rest_of_git_is_left_to_write() {
+        let (dir, git) = repository();
+
+        let guard = guard_where(dir.path(), false, false, true);
+
+        assert!(guard.names);
+        let kept: Vec<PathBuf> = CODE_PATHS.iter().map(|name| git.join(name)).collect();
+        assert_eq!(guard.paths, kept);
+        assert!(!guard.paths.contains(&git.join("index")));
     }
 
     #[test]
@@ -287,7 +308,7 @@ mod tests {
 
         assert!(guard.names);
         assert_eq!(
-            guard.paths,
+            guard.paths[CODE_PATHS.len()..],
             [entry.join("commondir"), entry.join("config.worktree")]
         );
     }
@@ -300,7 +321,7 @@ mod tests {
             fs::create_dir_all(worktrees.join(format!("w{index}"))).unwrap();
         }
         assert_eq!(
-            guard_where(dir.path(), false, false, true).paths,
+            guard_where(dir.path(), false, false, true).paths[CODE_PATHS.len()..],
             [worktrees]
         );
     }
@@ -313,7 +334,7 @@ mod tests {
         fs::create_dir_all(worktrees.join("real")).unwrap();
         std::os::unix::fs::symlink("real", worktrees.join("linked")).unwrap();
         assert_eq!(
-            guard_where(dir.path(), false, false, true).paths,
+            guard_where(dir.path(), false, false, true).paths[CODE_PATHS.len()..],
             [worktrees]
         );
     }

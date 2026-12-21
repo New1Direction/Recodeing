@@ -542,6 +542,128 @@ fn a_command_cannot_make_or_change_anything_named_git_under_the_project_on_macos
     }
 }
 
+/// The temp folder is writable too. A repository built there could be moved into the project
+/// whole, because a move checks the name that moves and not what the folder holds.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_repository_cannot_be_built_in_the_temp_folder_and_moved_in_on_macos() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    let project = fx.project();
+    make_git_dir(&project);
+
+    let output = fx.run_command(
+        "g=.gi; g=\"${g}t\"; d=$(mktemp -d) && mkdir \"$d/evil\" \"$d/plain\" && \
+         printf ok > \"$d/plain/file\"; mkdir \"$d/evil/$g\"; mkdir \"$d/evil/store\"; \
+         mv \"$d/evil/store\" \"$d/evil/$g\"; mv \"$d/evil\" vendor; mv \"$d/plain\" plain; \
+         rmdir \"$d\"",
+        &["--full-auto"],
+    );
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(project.join("vendor").is_dir(), "{}", stdout(&output));
+    assert!(!project.join("vendor/.git").exists(), "{}", stdout(&output));
+    assert_eq!(
+        fs::read_to_string(project.join("plain/file")).unwrap_or_default(),
+        "ok",
+        "a folder with no repository in it still moves in: {}",
+        stdout(&output)
+    );
+}
+
+/// What a command may not make or change it may still remove, or a build folder that holds a
+/// downloaded repository could not be deleted. The project's own settings and hooks are the
+/// exception: they stay.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_nested_repository_can_be_deleted_and_the_projects_own_settings_cannot_on_macos() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    let project = fx.project();
+    make_git_dir(&project);
+    for git in [project.join(".git"), project.join("build/dep/.git")] {
+        fs::create_dir_all(git.join("hooks")).unwrap();
+        fs::write(git.join("config"), "[core]\n").unwrap();
+        fs::write(git.join("hooks/pre-commit"), "#!/bin/sh\n").unwrap();
+    }
+    fs::write(project.join("build/dep/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
+
+    // The gate reads a name put together from variables, and refuses the whole command for the
+    // project's own settings. `printf` hides the name from it, so that the booth is what answers.
+    let output = fx.run_command(
+        "g=\"$(printf '\\056\\147\\151\\164')\"; rm -rf build; \
+         rm -f \"$g/config\" \"$g/hooks/pre-commit\"; mv \"$g/hooks\" hooks-aside; \
+         printf ok > made.txt",
+        &["--full-auto"],
+    );
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(!project.join("build").exists(), "{}", stdout(&output));
+    assert_eq!(
+        fs::read_to_string(project.join(".git/config")).unwrap_or_default(),
+        "[core]\n",
+        "{}",
+        stdout(&output)
+    );
+    assert!(
+        project.join(".git/hooks/pre-commit").exists() && !project.join("hooks-aside").exists(),
+        "{}",
+        stdout(&output)
+    );
+    assert_eq!(fs::read_to_string(project.join("made.txt")).unwrap(), "ok");
+}
+
+/// A linked worktree's entry holds the pointer to its repository. A prepared folder put in its
+/// place, with settings of its own and no pointer, would be a repository of the command's making.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_worktree_entry_of_a_nested_repository_cannot_be_replaced_on_macos() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    let project = fx.project();
+    make_git_dir(&project);
+    let entry = project.join("nested/.git/worktrees/w");
+    fs::create_dir_all(&entry).unwrap();
+    fs::write(entry.join("commondir"), "../..\n").unwrap();
+
+    let output = fx.run_command(
+        "g=.gi; g=\"${g}t\"; w=\"nested/$g/worktrees\"; mkdir prep && printf x > prep/config; \
+         printf ok > \"$w/w/HEAD\"; printf x > \"$w/w/commondir\"; mkdir \"$w/new\"; \
+         mv \"$w/w\" aside; mv prep \"$w/w\"; mv \"$w\" all-aside; mv prep \"$w\"",
+        &["--full-auto"],
+    );
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    // Both could be moved aside. Neither could be made, nor have the prepared folder put there.
+    assert!(project.join("prep/config").exists(), "{}", stdout(&output));
+    assert!(project.join("all-aside").is_dir(), "{}", stdout(&output));
+    assert!(!project.join("all-aside/new").exists(), "{}", stdout(&output));
+    assert!(
+        !project.join("nested/.git/worktrees").exists(),
+        "{}",
+        stdout(&output)
+    );
+    // What a commit in that worktree writes stays writable, and its pointer does not.
+    assert_eq!(
+        fs::read_to_string(project.join("aside/HEAD")).unwrap_or_default(),
+        "ok",
+        "{}",
+        stdout(&output)
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("aside/commondir")).unwrap_or_default(),
+        "../..\n",
+        "{}",
+        stdout(&output)
+    );
+}
+
 /// The person can lift the guard, as before: `git_internals` in `gate.unguarded_files`.
 #[cfg(target_os = "macos")]
 #[test]

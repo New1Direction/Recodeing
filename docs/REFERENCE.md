@@ -98,8 +98,8 @@ subject to the built-in floor) or `--full-auto`. An explicitly chosen mode keeps
 project's `.recode/settings.json` skips the question for that tool, even under the default. The
 booth still confines commands such a rule allows. A command may write inside the project's
 `.git`, so it can commit. On macOS the booth keeps git's hooks, settings and submodule
-repositories read-only, and lets no command make or change anything named `.git` under the
-project. On Linux it cannot, and a run in a git repository says `.git is not protected` at the start.
+repositories read-only, and lets no command make or change anything named `.git`, in the
+project or in the temp folder. On Linux it cannot, and a run in a git repository says `.git is not protected` at the start.
 `booth.protect_git_dir` (off by default) keeps the whole of `.git` read-only on macOS, so that no
 command can commit; setting it to `true` on Linux stops the run before anything runs. On macOS
 the booth also hides the credential stores in your home folder from commands

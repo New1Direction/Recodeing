@@ -51,12 +51,16 @@ unconfined command on its own; one command at a time can run outside it when you
 outside the sandbox and names `--booth off`, and a run on a machine that cannot confine commands
 says so at the start. The sandbox restricts writes and network, and temporary locations remain
 writable. A command may write inside the project's `.git` folder, so it can commit, branch,
-stash and tag. On macOS the sandbox keeps what git runs or follows later as it is, by name,
-anywhere under the project. Nothing named `.git` can be made, changed, moved or removed: a
-repository inside the project has hooks and settings of its own, and once it is listed in the
-project's index a plain `git status` runs them. In a `.git` folder, `hooks`, `config`,
-`config.worktree`, `commondir` and `modules` (the repositories of submodules) stay read-only, and
-so do `commondir` and `config.worktree` in each linked worktree's entry under `.git/worktrees`.
+stash and tag. On macOS the sandbox keeps what git runs or follows later as it is, by name, in
+every place a command may write: the project, folders you add with `booth.writable`, and the
+temp folder. Nothing named `.git` can be made or changed: a repository has hooks and settings of
+its own, and once it is listed in the project's index a plain `git status` runs them. The temp
+folder is covered because a repository built there could be moved into the project whole. In a
+`.git` folder, `hooks`, `config`, `config.worktree`, `commondir`, `modules` (the repositories of
+submodules) and `worktrees` (the entries of linked worktrees, with each entry's `commondir` and
+settings) cannot be made or changed either. A command can remove any of these, so it can delete
+a build folder that holds a downloaded repository; it cannot put another in its place. The
+project's own hooks and settings cannot be removed.
 On Linux the sandbox cannot keep a path read-only inside the project, so commands there can
 change git's hooks and settings, and a run in a git repository says so at the start.
 `booth.protect_git_dir` keeps the whole of `.git` read-only on macOS as well: no command can then
@@ -64,10 +68,15 @@ commit, and on Linux the setting stops the run. Limits: a command can delete or 
 of `.git`, your commits included, as it can the project's files, so push before a run nobody
 watches; it can leave an operation half done there, such as a rebase whose next step runs a
 command, so read `git status` before you continue one you did not start; it can lay out a
-repository that has no `.git` folder (a bare one), which git uses only if you run git inside that
-folder; what the rule keeps has to be asked for, so `git config`, `git init`, a branch's
-upstream, a submodule, a worktree and a commit inside a submodule run outside the sandbox with
-your approval; folders you add with `booth.writable` are not covered; and in a linked worktree
+repository that has no `.git` folder (a bare one), or change one that is already in the project,
+and git uses that if you run git from inside that folder or push to it (with
+`safe.bareRepository` set to `explicit` in your own git settings, git refuses one it finds by
+being run inside it); the same holds for a repository whose git folder was put under another
+name inside the project (`--separate-git-dir`); what the rule keeps has to be asked for, so
+`git config`, `git remote add`, `git init` and `git clone` (in the project or in the temp
+folder, which includes tests that make repositories of their own), a branch's upstream, a
+submodule, a worktree and a commit inside a submodule run outside the sandbox with your
+approval; and in a linked worktree
 the repository is outside the project, so a command there cannot commit. The sandbox restricts reads in one case: on macOS
 it keeps these credential stores unreadable to commands (`gate.hide_credentials`, on by
 default; `gate.deny_secret_reads`, which `--full-auto` and `--gate dev` turn on, hides them
