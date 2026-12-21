@@ -15,7 +15,7 @@ use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
-const ALWAYS_PRINTF: &str = "Always allow printf outside the sandbox";
+const ALWAYS_TOUCH: &str = "Always allow touch outside the sandbox";
 
 /// A model that runs each command in turn and then stops.
 fn runs(commands: &[(&str, bool)]) -> Arc<MockProvider> {
@@ -80,10 +80,7 @@ async fn live_turn(agent: &mut Agent, answers: &[&str]) -> Vec<Question> {
 #[tokio::test]
 async fn an_approved_command_leaves_the_sandbox_and_the_next_one_does_not() {
     let dir = tempfile::tempdir().unwrap();
-    let provider = runs(&[
-        ("printf one > one.txt", true),
-        ("printf two > two.txt", false),
-    ]);
+    let provider = runs(&[("touch one.txt", true), ("touch two.txt", false)]);
     let mut agent = confined_agent(provider, dir.path());
 
     let asked = live_turn(&mut agent, &["Allow once"]).await;
@@ -94,11 +91,8 @@ async fn an_approved_command_leaves_the_sandbox_and_the_next_one_does_not() {
         "only the command that asked is put to the person"
     );
     assert_eq!(asked[0].title, "Run this command outside the sandbox?");
-    assert_eq!(asked[0].options, ["Allow once", ALWAYS_PRINTF, "Deny"]);
-    assert_eq!(
-        std::fs::read_to_string(dir.path().join("one.txt")).unwrap(),
-        "one"
-    );
+    assert_eq!(asked[0].options, ["Allow once", ALWAYS_TOUCH, "Deny"]);
+    assert!(dir.path().join("one.txt").exists());
     assert!(
         !dir.path().join("two.txt").exists(),
         "a command that did not ask stays in the booth"
@@ -108,7 +102,7 @@ async fn an_approved_command_leaves_the_sandbox_and_the_next_one_does_not() {
 #[tokio::test]
 async fn a_denied_command_does_not_run() {
     let dir = tempfile::tempdir().unwrap();
-    let mut agent = confined_agent(runs(&[("printf one > one.txt", true)]), dir.path());
+    let mut agent = confined_agent(runs(&[("touch one.txt", true)]), dir.path());
 
     let asked = live_turn(&mut agent, &["Deny"]).await;
 
@@ -126,13 +120,10 @@ async fn always_allow_is_saved_for_the_project_and_answers_from_then_on() {
     let saved = dir.path().join("data/outside-sandbox.json");
 
     // The first conversation: asked once, then not again.
-    let provider = runs(&[
-        ("printf one > one.txt", true),
-        ("printf two > two.txt", true),
-    ]);
+    let provider = runs(&[("touch one.txt", true), ("touch two.txt", true)]);
     let mut agent = confined_agent(provider, &project);
     agent.set_outside_sandbox_file(saved.clone());
-    let asked = live_turn(&mut agent, &[ALWAYS_PRINTF]).await;
+    let asked = live_turn(&mut agent, &[ALWAYS_TOUCH]).await;
     assert_eq!(asked.len(), 1);
     assert!(project.join("one.txt").exists());
     assert!(project.join("two.txt").exists());
@@ -141,17 +132,17 @@ async fn always_allow_is_saved_for_the_project_and_answers_from_then_on() {
     let file: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&saved).unwrap()).unwrap();
     let key = project.canonicalize().unwrap().display().to_string();
-    assert_eq!(file["projects"][&key], json!(["printf"]));
+    assert_eq!(file["projects"][&key], json!(["touch"]));
 
     // A later conversation in the same project is not asked.
-    let mut later = confined_agent(runs(&[("printf three > three.txt", true)]), &project);
+    let mut later = confined_agent(runs(&[("touch three.txt", true)]), &project);
     later.set_outside_sandbox_file(saved.clone());
     let asked = live_turn(&mut later, &[]).await;
     assert!(asked.is_empty());
     assert!(project.join("three.txt").exists());
 
     // Another project is asked.
-    let mut elsewhere = confined_agent(runs(&[("printf x > x.txt", true)]), &other);
+    let mut elsewhere = confined_agent(runs(&[("touch x.txt", true)]), &other);
     elsewhere.set_outside_sandbox_file(saved);
     let asked = live_turn(&mut elsewhere, &["Deny"]).await;
     assert_eq!(asked.len(), 1);
@@ -164,11 +155,11 @@ async fn the_saved_answer_survives_a_change_of_permission_level() {
     let saved = dir.path().join("data/outside-sandbox.json");
     let project = dir.path().join("project");
     std::fs::create_dir_all(&project).unwrap();
-    let mut first = confined_agent(runs(&[("printf one > one.txt", true)]), &project);
+    let mut first = confined_agent(runs(&[("touch one.txt", true)]), &project);
     first.set_outside_sandbox_file(saved.clone());
-    live_turn(&mut first, &[ALWAYS_PRINTF]).await;
+    live_turn(&mut first, &[ALWAYS_TOUCH]).await;
 
-    let mut agent = confined_agent(runs(&[("printf two > two.txt", true)]), &project);
+    let mut agent = confined_agent(runs(&[("touch two.txt", true)]), &project);
     agent.set_outside_sandbox_file(saved);
     // Changing the level builds a new gate; the saved programs go with it.
     agent.set_gate_mode(GateMode::Ask).unwrap();
@@ -182,7 +173,7 @@ async fn the_saved_answer_survives_a_change_of_permission_level() {
 #[tokio::test]
 async fn with_the_sandbox_off_nobody_is_asked() {
     let dir = tempfile::tempdir().unwrap();
-    let provider = runs(&[("printf one > one.txt", true)]);
+    let provider = runs(&[("touch one.txt", true)]);
     let mut agent = Agent::new(provider, "mock", dir.path(), dir.path()).unwrap();
     agent.set_gate_mode(GateMode::Workspace).unwrap();
 
@@ -195,7 +186,7 @@ async fn with_the_sandbox_off_nobody_is_asked() {
 #[tokio::test]
 async fn a_run_that_cannot_ask_keeps_the_command_in_and_tells_the_model_how_to_go_on() {
     let dir = tempfile::tempdir().unwrap();
-    let mut agent = confined_agent(runs(&[("printf one > one.txt", true)]), dir.path());
+    let mut agent = confined_agent(runs(&[("touch one.txt", true)]), dir.path());
     let mut results = Vec::new();
 
     agent
@@ -220,10 +211,7 @@ async fn a_run_that_cannot_ask_keeps_the_command_in_and_tells_the_model_how_to_g
 async fn a_terminal_front_end_is_offered_every_answer() {
     let dir = tempfile::tempdir().unwrap();
     let mut agent = confined_agent(
-        runs(&[
-            ("printf one > one.txt", true),
-            ("printf two > two.txt", true),
-        ]),
+        runs(&[("touch one.txt", true), ("touch two.txt", true)]),
         dir.path(),
     );
     let mut asked: Vec<Vec<String>> = Vec::new();
@@ -236,7 +224,7 @@ async fn a_terminal_front_end_is_offered_every_answer() {
             |question| {
                 asked.push(question.options.clone());
                 Answer::Chose {
-                    value: ALWAYS_PRINTF.to_string(),
+                    value: ALWAYS_TOUCH.to_string(),
                 }
             },
         )
@@ -248,7 +236,7 @@ async fn a_terminal_front_end_is_offered_every_answer() {
         [[
             "Allow once",
             "Allow this exact command for the rest of the take",
-            ALWAYS_PRINTF,
+            ALWAYS_TOUCH,
             "Deny"
         ]]
     );
@@ -262,7 +250,7 @@ async fn a_saved_list_that_cannot_be_read_allows_nothing_and_says_so() {
     std::fs::create_dir_all(&project).unwrap();
     let saved = dir.path().join("outside-sandbox.json");
     std::fs::write(&saved, "{ not json").unwrap();
-    let mut agent = confined_agent(runs(&[("printf one > one.txt", true)]), &project);
+    let mut agent = confined_agent(runs(&[("touch one.txt", true)]), &project);
     agent.set_outside_sandbox_file(saved.clone());
     let mut notices = Vec::new();
     let mut asked = 0;
@@ -279,7 +267,7 @@ async fn a_saved_list_that_cannot_be_read_allows_nothing_and_says_so() {
             |_| {
                 asked += 1;
                 Answer::Chose {
-                    value: ALWAYS_PRINTF.to_string(),
+                    value: ALWAYS_TOUCH.to_string(),
                 }
             },
         )
