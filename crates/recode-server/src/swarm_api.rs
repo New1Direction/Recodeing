@@ -1,5 +1,8 @@
 //! HTTP endpoints for multi-agent Swarms (`/api/swarms`).
 
+#[path = "jam/mod.rs"]
+pub(crate) mod jam;
+
 use crate::swarm_runtime::{SwarmRecord, compute_task_counts, now_ms};
 use crate::{Shared, api_authenticated, apply_security_headers, json_response, status_response};
 use axum::body::Bytes;
@@ -208,6 +211,13 @@ pub(crate) async fn swarm_action(
             json!({ "error": "Swarm not found." }),
         );
     };
+
+    if let Some(result) = jam::action(&state, &target_id, &payload).await {
+        return match result {
+            Ok(value) => json_response(&state, StatusCode::OK, value),
+            Err(err) => json_response(&state, StatusCode::BAD_REQUEST, json!({ "error": err })),
+        };
+    }
 
     match state
         .swarm_manager

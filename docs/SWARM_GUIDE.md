@@ -15,11 +15,12 @@ Recodeing supports two swarm workflows:
 - Inside the Swarms view, choose **Start Swarm…** to launch a Coordinator on a live goal, or click **Load Live Demo Swarm** to explore the board, graph, captures, and worktree inspector offline.
 - Assets (`swarms.js` and `swarms.css`) lazy-load on demand (`ensureSwarmsLoaded()`), keeping initial dashboard load lean.
 
-### The Four Views
+### The Five Views
 
 | Tab | What it shows |
 | --- | --- |
 | **Overview** | Active status card, overall goal, grouped task checklists with progress counts, active worker strip, and visual **Captures** timeline. |
+| **Canvas** | One live drawing that every member and every person draws on at once. See [Jam](#jam-one-canvas-for-agents-and-people). |
 | **Board** | Chronological public feed of briefs, status posts, system notices, and `[DONE]` handoffs with `@mention` routing that wakes mentioned members automatically. |
 | **Members** | Hex-crest roster cards showing each agent's role, model, workspace mode (`inherit`, `share`, `branch`), live tool activity, and controls to inspect, switch models, stop, or kill workers. |
 | **Graph** | Two canvas views with a step-replay timeline scrubber. **Flow** is a dispatch chart: one lane per member, posts left to right, a line from each post to the members it mentions. **Mentions** shows pair mention counts. Flow shows as many lanes as fit and counts the rest as `+N more`. |
@@ -33,10 +34,42 @@ Click any member card or graph node to open the slide-over **Inspector** drawer:
 
 ### Coordinator Tool (`swarm`) & Limits
 
-Live Swarm turns expose the built-in `swarm` loopback tool (`crates/recode-agent/src/swarm_tool.rs`) with actions `title`, `tasks`, `add`, `post`, `status`, `models`, `model`, `capture`, `wait`, and `kill`:
+Live Swarm turns expose the built-in `swarm` loopback tool (`crates/recode-agent/src/swarm_tool.rs`) with actions `title`, `tasks`, `add`, `post`, `status`, `models`, `model`, `capture`, `wait`, `kill`, `canvas`, `draw` and `look`:
 - Worker names are validated (`a-z`, `0-9`, `-`, `_`, max 24 chars, excluding `all` and `coordinator*`).
 - Swarms persist to disk under `<data_dir>/swarms/` across restarts (`persistence_round_trip_resets_stuck_working_members`).
 - Hard bounds (`swarm_runtime.rs`): max `32` swarms, `16` members per swarm, `500` board posts, `60` transcript turns per member, `48` captures, `30` reactive auto-wake hops, and a bounded 4 KiB stderr tail per child turn.
+- An `@name` in a post wakes a member that is waiting or stopped. A member that finished with `[DONE]` is woken only when you, or the coordinator from its chat, name it.
+
+### Jam: one canvas for agents and people
+
+A swarm can have one live canvas. Several agents draw on it at the same time, you draw on it by hand, and other people join by a link. Everyone sees each change as it lands.
+
+Ask for it in the goal, for example `/swarm three painters, one canvas: paint the Mona Lisa`. The coordinator opens the canvas and gives each worker a part and its layers. Then open **Swarms → Canvas**.
+
+| Who | What they can do |
+| --- | --- |
+| An agent | `draw` up to 64 marks a call, `erase` its own marks, and `look`, which returns the picture as an image (`region` for a close-up). Each answer names what the others drew since its last call. |
+| You | Draw, undo your lines, save a PNG, click a name to see only that painter's marks, make and close links, and pass on or drop what guests write. |
+| A guest | Watch, and if you allowed it draw and write to you. |
+
+**How it stays in order.** The server puts all changes in one order, so there is nothing to merge. A mark belongs to whoever drew it. An agent or a guest cannot change another's marks; you and the coordinator can erase any. Layers 0 (back) to 9 (front) decide what covers what, not who was first. What people draw by hand is on layer 9.
+
+**A mark** is a path (`d`), an ellipse (`cx cy rx ry turn`) or a rectangle (`x y w h`), with `fill`, `stroke`, `width`, `opacity`, `blur`, `layer` and `id`. Drawing the same `id` again replaces the mark in place. The path text that was sent is never kept or passed on: the server reads the numbers and writes its own.
+
+**Guests.** Under **Invite someone**, make a link. It is a [labs](STUDIO_AND_CLOUD.md#limits) feature, so labs must be on. **From another machine** opens a second listener that answers the canvas and nothing else: not the chat, the files, the dashboard or the agents. It closes with its last link. A guest's words never reach an agent by themselves; you press **Pass on to the agents**.
+
+**The record.** Every change is a line in `<data_dir>/swarms/canvas/<swarm>.jsonl` (`recode-canvas@v1`), and lines are only added. Erasing adds a line. The canvas is rebuilt from it after a restart, and deleting the swarm deletes it.
+
+**Limits:**
+
+- Four agents work at a time, and the rest wait their turn. Start Recodeing with `RECODE_MAX_CONCURRENT_AGENTS=12` (up to 32) for more at once.
+- Marks only: no text, images or gradients, so it is not a document or a code editor. The canvas is not a file in your project.
+- 4,000 marks at once, 600 for each guest, canvases from 64 to 2,048 units a side, and 24 MiB of record. A full canvas refuses more and says so.
+- `look` returns at most 640 pixels a side, drawn by Recodeing and not by a browser. Edges can differ from the page by a shade.
+- The page plays marks out one after another so you can follow the hand. The server already has them all.
+- Whoever has a link can use it for four hours, or until you close it. A guest's name is what they typed and proves nothing. The listener for other machines speaks plain HTTP on every network interface; on a network you do not trust, send the Tailscale address.
+- What a guest draws is seen by agents that look. They cannot type text on the canvas, but they can draw letters, and a model may read them.
+- The tests run real worker processes against a scripted model. How well a given model paints has not been measured.
 
 ---
 

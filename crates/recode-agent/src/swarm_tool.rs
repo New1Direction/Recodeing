@@ -3,7 +3,8 @@
 
 use crate::{Agent, AgentError, ApprovalRequest, clean_text, gate_blocked};
 use recode_core::{
-    Answer, CallFacts, CancellationToken, Effect, Question, ToolCall, ToolOutput, ToolSpec,
+    Answer, CallFacts, CancellationToken, Effect, ImageSource, Part, Question, ToolCall,
+    ToolOutput, ToolSpec,
 };
 use recode_gate::{Decision, GateRequest};
 use serde_json::{Value, json};
@@ -12,7 +13,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 
-const MAX_RESPONSE_BYTES: usize = 512 * 1024;
+/// Room for the picture `look` returns: at most 640 by 640 pixels, as base64.
+const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(190);
 const LOOPBACK_PREFIX: &str = "http://127.0.0.1:";
 
@@ -39,13 +41,13 @@ pub(crate) fn is_available() -> bool {
 pub(crate) fn spec() -> ToolSpec {
     ToolSpec::builtin(
         "swarm",
-        "Coordinate a live multi-agent Swarm visible in the Swarms panel: set `title`, update task `groups`/`task_title` (`tasks`), `add` specialized workers (`inherit`, `share` git worktree, or `branch`) or sharded batches (`tasks`/`n`), `post` `@mention` updates on the shared board, inspect `status`, list/switch `models`/`model`, attach visual `capture` screenshots, `wait` reactively for worker progress, or `kill` finished workers.",
+        "Coordinate a live multi-agent Swarm visible in the Swarms panel: set `title`, update task `groups`/`task_title` (`tasks`), `add` specialized workers (`inherit`, `share` git worktree, or `branch`) or sharded batches (`tasks`/`n`), `post` `@mention` updates on the shared board, inspect `status`, list/switch `models`/`model`, attach visual `capture` screenshots, `wait` reactively for worker progress, or `kill` finished workers. For a picture or diagram made together, open one live `canvas` (`width`, `height`, `background`) before adding workers; members `draw` on it at the same time (`marks`, `erase`) and `look` at it (`region`).",
         json!({
             "type": "object",
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["title", "add", "post", "status", "models", "model", "kill", "tasks", "capture", "wait"]
+                    "enum": ["title", "add", "post", "status", "models", "model", "kill", "tasks", "capture", "wait", "canvas", "draw", "look"]
                 },
                 "swarm_id": { "type": "string", "minLength": 1, "maxLength": 64 },
                 "title": { "type": "string", "minLength": 1, "maxLength": 140 },
@@ -76,6 +78,14 @@ pub(crate) fn spec() -> ToolSpec {
                 "run_label": { "type": "string", "minLength": 1, "maxLength": 48 },
                 "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 180 },
                 "after_seq": { "type": "integer", "minimum": 0 },
+                "width": { "type": "integer", "minimum": 64, "maximum": 2048 },
+                "height": { "type": "integer", "minimum": 64, "maximum": 2048 },
+                "background": { "type": "string", "maxLength": 7 },
+                "marks": { "type": "array", "items": { "type": "object" }, "maxItems": 64 },
+                "erase": { "type": "array", "items": { "type": "string" }, "maxItems": 64 },
+                "region": {
+                    "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4
+                },
                 "resume": { "type": "boolean" },
                 "reason": { "type": "string", "maxLength": 240 }
             },
@@ -276,6 +286,20 @@ fn summarize_swarm_response(action: &str, response: &Value) -> Value {
     })
 }
 
+/// Takes the picture out of `look`'s answer, so that it reaches the model as an image and is not
+/// kept a second time as text.
+fn take_picture(answer: &mut Value) -> Option<Part> {
+    let Value::String(data) = answer.as_object_mut()?.remove("png_base64")? else {
+        return None;
+    };
+    Some(Part::Image {
+        source: ImageSource::Base64 {
+            media_type: "image/png".to_string(),
+            data,
+        },
+    })
+}
+
 impl Agent {
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn call_swarm(
@@ -304,6 +328,9 @@ impl Agent {
                 | "tasks"
                 | "capture"
                 | "wait"
+                | "canvas"
+                | "draw"
+                | "look"
         ) {
             return Ok(ToolOutput::error(format!(
                 "unsupported swarm action `{action}`"
@@ -311,7 +338,7 @@ impl Agent {
         }
 
         let mut check_spec = spec.clone();
-        if matches!(action, "status" | "models" | "wait") {
+        if matches!(action, "status" | "models" | "wait" | "look") {
             check_spec.effect = Effect::ReadOnly;
         }
         let facts = CallFacts::default();
@@ -396,11 +423,14 @@ impl Agent {
             Err(err) => return Ok(ToolOutput::error(err)),
         };
 
-        let compact = summarize_swarm_response(action, &response);
+        let mut compact = summarize_swarm_response(action, &response);
+        let picture = take_picture(&mut compact);
         let serialized =
             serde_json::to_string_pretty(&compact).unwrap_or_else(|_| compact.to_string());
         let cleaned = clean_text(&serialized)?;
-        Ok(ToolOutput::ok(cleaned).with_data(compact))
+        let mut output = ToolOutput::ok(cleaned).with_data(compact);
+        output.parts.extend(picture);
+        Ok(output)
     }
 }
 
@@ -425,6 +455,19 @@ mod tests {
         assert_eq!(parse_loopback_origin("http://127.0.0.1:0"), None);
         assert_eq!(parse_loopback_origin("http://127.0.0.1:4123/evil"), None);
         assert_eq!(parse_loopback_origin("http://example.com:80"), None);
+    }
+
+    #[test]
+    fn a_look_reaches_the_model_as_an_image_and_not_as_text() {
+        let mut answer = json!({ "ok": true, "seq": 3, "png_base64": "iVBORw0KGgo=" });
+        let picture = take_picture(&mut answer);
+        assert_eq!(answer, json!({ "ok": true, "seq": 3 }));
+        assert!(matches!(
+            picture,
+            Some(Part::Image { source: ImageSource::Base64 { media_type, data } })
+                if media_type == "image/png" && data == "iVBORw0KGgo="
+        ));
+        assert_eq!(take_picture(&mut answer), None);
     }
 
     #[test]

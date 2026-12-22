@@ -124,7 +124,7 @@ struct StartPairReq {
     bind_loopback_only: bool,
 }
 
-fn detect_lan_ipv4() -> Option<Ipv4Addr> {
+pub(crate) fn detect_lan_ipv4() -> Option<Ipv4Addr> {
     let sock = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
     sock.connect((Ipv4Addr::new(192, 0, 2, 1), 80)).ok()?;
     match sock.local_addr().ok()?.ip() {
@@ -133,7 +133,7 @@ fn detect_lan_ipv4() -> Option<Ipv4Addr> {
     }
 }
 
-async fn detect_tailscale_hosts() -> Vec<(String, String)> {
+pub(crate) async fn detect_tailscale_hosts() -> Vec<(String, String)> {
     let mut out = Vec::new();
     for bin in [
         "tailscale",

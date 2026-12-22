@@ -1,7 +1,7 @@
 //! The labs switch.
 //!
-//! Five features keep fewer limits than the rest of Recodeing: remote agents, Walk Away, phone
-//! pairing, shared rooms and preview links (portals). Their routes answer `403 labs_off` until
+//! Six features keep fewer limits than the rest of Recodeing: remote agents, Walk Away, phone
+//! pairing, shared rooms, jam links and preview links (portals). Their routes answer `403 labs_off` until
 //! the switch is on. It starts off.
 //!
 //! The choice is saved in `labs.json` in the data folder and changed from the dashboard's Labs
@@ -44,7 +44,7 @@ pub(crate) struct Feature {
     bot_segments: &'static [&'static str],
 }
 
-pub(crate) const FEATURES: [Feature; 5] = [
+pub(crate) const FEATURES: [Feature; 6] = [
     Feature {
         key: "cloud_agents",
         name: "Remote agents",
@@ -72,6 +72,15 @@ pub(crate) const FEATURES: [Feature; 5] = [
         name: "Shared rooms",
         limit: "Anyone who has a room's link can read that thread and post to it.",
         roots: &["/api/multiplayer", "/shared"],
+        bot_segments: &[],
+    },
+    Feature {
+        key: "jam_links",
+        name: "Jam links",
+        limit: "Anyone who has a jam link can watch that canvas, and draw on it if you allowed \
+                that. A link for another machine opens a port on every network interface, over \
+                plain HTTP.",
+        roots: &["/api/jam", "/jam"],
         bot_segments: &[],
     },
     Feature {
@@ -241,6 +250,9 @@ mod tests {
             ("/api/multiplayer/rooms/r1/sync", "shared_rooms"),
             ("/api/multiplayer/public/tok/messages", "shared_rooms"),
             ("/shared/mp_room", "shared_rooms"),
+            ("/api/jam/invites", "jam_links"),
+            ("/api/jam/tok/draw", "jam_links"),
+            ("/jam/tok", "jam_links"),
             ("/portal/p-1", "portals"),
             ("/portal/p-1/assets/app.js", "portals"),
             ("/box/demo/", "portals"),
@@ -264,6 +276,9 @@ mod tests {
             "/api/bots/cloud/boxes",
             "/api/bots/portals",
             "/shared-room.js",
+            "/jam.js",
+            "/api/swarms/sw-1/canvas/ticket",
+            "/api/canvas/some-ticket/live",
             "/portal-overlay.js",
             "/walkaway.js",
             "/multiplayer.js",

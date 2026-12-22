@@ -9,13 +9,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// One request for each labs feature, and for each kind of path it answers on.
-const LABS_REQUESTS: [(&str, &str); 11] = [
+const LABS_REQUESTS: [(&str, &str); 13] = [
     ("GET", "/api/orbs/status"),
     ("POST", "/api/orbs/webhook/some-token"),
     ("GET", "/api/walkaway/runs"),
     ("GET", "/api/phone-pair"),
     ("GET", "/api/multiplayer/rooms"),
     ("GET", "/shared/mp_some_room"),
+    ("POST", "/api/jam/invites"),
+    ("GET", "/jam/some-link"),
     ("GET", "/portal/p-1/"),
     ("GET", "/box/demo/"),
     ("POST", "/api/bots/bot_1/portals"),
@@ -177,6 +179,7 @@ async fn the_state_names_each_feature_and_its_limit() {
             "Walk Away",
             "Phone pairing",
             "Shared rooms",
+            "Jam links",
             "Preview links"
         ]
     );

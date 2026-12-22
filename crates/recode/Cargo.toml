@@ -50,3 +50,4 @@ rustix.workspace = true
 agent-client-protocol.workspace = true
 recode-llm = { workspace = true, features = ["testkit"] }
 tokio-tungstenite = "0.29"
+reqwest.workspace = true

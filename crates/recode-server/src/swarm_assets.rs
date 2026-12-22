@@ -16,6 +16,7 @@ static SWARMS_CSS: CachedAsset = CachedAsset::new("swarms.css", include_bytes!("
 
 pub(crate) fn swarm_routes() -> Router<Arc<Shared>> {
     Router::new()
+        .merge(swarm_api::jam::routes())
         .route("/swarms-flow.js", get(swarms_flow_js))
         .route(
             "/api/swarms",
