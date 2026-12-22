@@ -4427,7 +4427,7 @@ fn worktree_task_and_merge_runs_parallel_mock_agents_and_cleans_up() {
 }
 
 #[test]
-fn execute_command_reports_changed_files_and_protects_git_hooks_in_booth() {
+fn execute_command_reports_changed_files_and_cannot_write_git_hooks() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
     fs::create_dir(&project).unwrap();
@@ -4471,12 +4471,10 @@ fn execute_command_reports_changed_files_and_protects_git_hooks_in_booth() {
         fs::read_to_string(project.join("added.txt")).unwrap(),
         "added"
     );
-    // Seatbelt keeps what git runs read-only inside `.git`; Landlock cannot.
-    assert_eq!(
-        project.join(".git/hooks/pre-commit").exists(),
-        !cfg!(target_os = "macos"),
-        "only the macOS booth blocks writes into .git/hooks"
-    );
+    // The gate refuses a command that names git's hooks, on every system. What the booth itself
+    // keeps read-only is tested in `booth_settings.rs`.
+    assert!(!project.join(".git/hooks/pre-commit").exists());
+    assert!(stdout.contains("git configuration and hooks"));
 }
 
 /// A settings file with a spend ceiling of 500 micro-dollars, and a mock script whose input is free
