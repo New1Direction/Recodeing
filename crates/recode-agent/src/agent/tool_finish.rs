@@ -380,7 +380,15 @@ impl Agent {
     /// is gone is forgotten. A write never makes an unread file read: an apply by a previewed
     /// `review_id` changes a file the model saw only in part (`recode_tools` `patch::reads`).
     /// A file the call created or wrote whole is recorded as read when the call finishes.
-    pub(crate) fn refresh_post_write_paths(&self, writes: &[PathBuf]) {
+    ///
+    /// `changed_elsewhere` are the files something else had changed since the model read them. They
+    /// keep the hash of that read: the model has still not seen the other change, so an edit that
+    /// can reach text it did not write out needs a new read first.
+    pub(crate) fn refresh_post_write_paths(
+        &self,
+        writes: &[PathBuf],
+        changed_elsewhere: &[PathBuf],
+    ) {
         let updates: Vec<(PathBuf, Option<[u8; 32]>)> = writes
             .iter()
             .map(|path| {
@@ -408,6 +416,7 @@ impl Agent {
         if let Ok(mut hash_guard) = self.read_file_hashes.lock() {
             for (lexical, hash) in known {
                 match hash {
+                    Some(_) if changed_elsewhere.contains(&lexical) => {}
                     Some(digest) => {
                         hash_guard.insert(lexical, digest);
                     }
@@ -417,6 +426,42 @@ impl Agent {
                 }
             }
         }
+    }
+
+    /// Which of these files are no longer what the model read. A file it never read is not one.
+    pub(crate) fn changed_since_read(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
+        let Ok(hashes) = self.read_file_hashes.lock() else {
+            return Vec::new();
+        };
+        paths
+            .iter()
+            .filter_map(|path| {
+                let lexical = recode_gate::paths::normalize(path, &self.root).lexical;
+                let read = hashes.get(&lexical)?;
+                let now = recode_tools::hash_file_for_patch(&self.root, path)?;
+                (now != *read).then_some(lexical)
+            })
+            .collect()
+    }
+
+    /// Tells the model that its patch landed on a file something else had changed.
+    pub(crate) fn note_changed_elsewhere(&self, changed: &[PathBuf], output: &mut ToolOutput) {
+        if changed.is_empty() {
+            return;
+        }
+        let names: Vec<String> = changed
+            .iter()
+            .map(|path| {
+                let rel = path.strip_prefix(&self.root).unwrap_or(path);
+                format!("`{}`", rel.display())
+            })
+            .collect();
+        output.parts.push(Part::Text {
+            text: format!(
+                "Changed by something else since you read it: {}. Your edit was applied to the current text and the other change was kept.",
+                names.join(", ")
+            ),
+        });
     }
 
     /// Remember the `review_id` a successful patch preview handed out. It is not a read: only an

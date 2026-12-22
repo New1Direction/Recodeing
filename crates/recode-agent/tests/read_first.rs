@@ -271,3 +271,102 @@ async fn agent_enforces_read_before_edit_and_allows_creating_new_files() {
         "after\n"
     );
 }
+
+/// Read `a.txt`, let something else change it to `now`, then send the same direct patch twice.
+/// Returns what the model was told each time.
+async fn patch_twice_after_outside_change(dir: &Path, now: &str, edits: Value) -> Vec<String> {
+    fs::write(dir.join("a.txt"), FILE).unwrap();
+    let patch = json!({"dry_run": false, "edits": edits});
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool("read_file", json!({"path": "a.txt"})),
+            MockStep::text("Read."),
+            MockStep::tool("patch", patch.clone()),
+            MockStep::tool("patch", patch),
+            MockStep::text("Done."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", dir, dir).unwrap();
+    agent.turn("Read a.txt", |_| {}).await.unwrap();
+    fs::write(dir.join("a.txt"), now).unwrap();
+    agent.turn("Change a.txt", |_| {}).await.unwrap();
+    provider
+        .requests()
+        .iter()
+        .skip(3)
+        .map(|request| format!("{:?}", request.messages.last().unwrap().blocks))
+        .collect()
+}
+
+#[tokio::test]
+async fn an_exact_edit_applies_to_a_read_file_changed_elsewhere_and_keeps_that_change() {
+    // The same edit of a file the model never read is applied, so having read it must not make
+    // the edit fail.
+    let dir = tempfile::tempdir().unwrap();
+    let results =
+        patch_twice_after_outside_change(dir.path(), "keep\nold\nkeep # theirs\n", change_old())
+            .await;
+
+    assert!(results[0].contains("Applied 1 edit(s)"), "{}", results[0]);
+    assert_eq!(
+        fs::read_to_string(dir.path().join("a.txt")).unwrap(),
+        "keep\nnew\nkeep # theirs\n"
+    );
+    assert!(
+        results[0].contains("Changed by something else since you read it: `a.txt`"),
+        "{}",
+        results[0]
+    );
+}
+
+#[tokio::test]
+async fn an_edit_whose_text_was_changed_elsewhere_is_refused_and_shows_the_current_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let theirs = "keep\nold but theirs\nkeep\n";
+    let edits = json!([{"path": "a.txt", "old_text": "old\nkeep", "new_text": "new\nkeep"}]);
+    let results = patch_twice_after_outside_change(dir.path(), theirs, edits).await;
+
+    assert!(
+        results[0].contains("did not match") && results[0].contains("old but theirs"),
+        "{}",
+        results[0]
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("a.txt")).unwrap(),
+        theirs
+    );
+}
+
+#[tokio::test]
+async fn a_replace_all_of_a_file_changed_elsewhere_still_needs_a_new_read() {
+    // It could reach an `old` the model never saw, even after an exact edit of the same file.
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("a.txt"), FILE).unwrap();
+    let keep_all =
+        json!([{"path": "a.txt", "old_text": "keep", "new_text": "kept", "replace_all": true}]);
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool("read_file", json!({"path": "a.txt"})),
+            MockStep::text("Read."),
+            MockStep::tool("patch", json!({"dry_run": false, "edits": change_old()})),
+            MockStep::tool("patch", json!({"dry_run": false, "edits": keep_all})),
+            MockStep::text("Done."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    agent.turn("Read a.txt", |_| {}).await.unwrap();
+    fs::write(dir.path().join("a.txt"), "keep\nold\nkeep\nkeep # theirs\n").unwrap();
+    agent.turn("Change a.txt", |_| {}).await.unwrap();
+
+    let last = format!(
+        "{:?}",
+        provider.requests()[4].messages.last().unwrap().blocks
+    );
+    assert!(last.contains("is_error: true"), "{last}");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("a.txt")).unwrap(),
+        "keep\nnew\nkeep\nkeep # theirs\n"
+    );
+}

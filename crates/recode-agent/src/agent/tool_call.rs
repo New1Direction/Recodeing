@@ -378,6 +378,7 @@ impl Agent {
             BuiltinPrepared::Finish(output) => Ok(output),
             BuiltinPrepared::Run(prepared, options, root) => {
                 let write_paths = prepared.facts().writes;
+                let changed_elsewhere = self.changed_since_read(&write_paths);
                 let output = run_tool_worker(&call.name, move || {
                     if options
                         .cancel
@@ -390,9 +391,12 @@ impl Agent {
                     }
                 })
                 .await?;
-                let output = require_known_tool_outcome(output, &call.name)?;
+                let mut output = require_known_tool_outcome(output, &call.name)?;
                 if !output.is_error && !write_paths.is_empty() {
-                    self.refresh_post_write_paths(&write_paths);
+                    self.refresh_post_write_paths(&write_paths, &changed_elsewhere);
+                    if call.name == "patch" {
+                        self.note_changed_elsewhere(&changed_elsewhere, &mut output);
+                    }
                 }
                 Ok(output)
             }
