@@ -48,7 +48,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | Thread import (Claude Code, Codex, ...) | **Remaster** | Import a conversation recorded by another agent. | planned |
 | Thread export (`.md`, JSON) | **Export** | The CLI exports a redacted text-only Markdown reading aid; JSON and restorable exports are not wired. | partial |
 | Share, visibility levels | **Share** | Who can see a take: `private`, `studio`, `link`. | planned |
-| Multiplayer threads | **Jam** | More than one person in the same take. | not planned |
+| Multiplayer threads | **Jam** | Several agents and several people on one live canvas in a swarm. Not in one take's chat: a guest's message waits for the host, who passes it on. | partial |
 | Artifacts | **Pressings** | Pages a take produces and publishes, with every version, in a gallery on this Mac. | partial |
 | (no Amp equivalent) | **Tape** | A tamper-evident journal of everything a take did, in `korg-ledger@v1`. | planned |
 

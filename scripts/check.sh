@@ -35,6 +35,7 @@ node --test crates/recode-server/tests/field.test.cjs
 node --test crates/recode-press/tests/gallery.test.cjs
 node --test crates/recode-server/tests/pressings-view.test.cjs
 node --test crates/recode-server/tests/swarms.test.cjs
+node --test crates/recode-server/tests/jam.test.cjs
 node --test crates/recode-server/tests/walkaway.test.cjs
 node --test crates/recode-server/tests/labs.test.cjs
 node --test crates/recode-server/tests/preview-origin.test.cjs

@@ -1,0 +1,395 @@
+/* The shared canvas (ui/jam.js): in the Swarms view's Canvas tab, and on a guest's own page.
+   Colours come from the dashboard's tokens. A guest's page has no dashboard.css, so it sets them. */
+
+.jam-guest-page {
+  --bg: #17181b;
+  --text: #eceae4;
+  --muted: #a3a19a;
+  --border: rgba(255, 255, 255, 0.12);
+  --font-ui: system-ui, sans-serif;
+  color-scheme: dark;
+  margin: 0;
+  height: 100dvh;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.5 var(--font-ui);
+}
+
+@media (prefers-color-scheme: light) {
+  .jam-guest-page {
+    --bg: #f1efe9;
+    --text: #1d1d1b;
+    --muted: #66645e;
+    --border: rgba(0, 0, 0, 0.14);
+    color-scheme: light;
+  }
+}
+
+.jam-guest-page main {
+  height: 100%;
+}
+
+.jam-gone {
+  padding: 48px 24px;
+}
+
+.jam-door {
+  display: grid;
+  gap: 12px;
+  max-width: 340px;
+  padding: 18vh 24px 0;
+  margin: 0 auto;
+}
+
+.jam-door h1 {
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.2;
+}
+
+.jam-door p {
+  margin: 0 0 8px;
+  color: var(--muted);
+}
+
+.sw-body.is-jam-tab {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+}
+
+.jam {
+  container: jam / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 216px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+}
+
+/* The wall the canvas hangs on: a step away from the page, so white paper and dark paper both show. */
+.jam-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--bg), var(--text) 7%);
+}
+
+.jam-paper {
+  position: relative;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 16px 40px -12px rgba(0, 0, 0, 0.45);
+}
+
+.jam-paper[hidden],
+.jam-note[hidden],
+.jam-hand[hidden] {
+  display: none;
+}
+
+.jam-board {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.jam-board.can-draw {
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.jam-board.is-solo path:not(.is-lit) {
+  opacity: 0.06;
+}
+
+.jam-note {
+  text-align: center;
+  color: var(--muted);
+}
+
+/* Hands: an agent's is a brush tip, a person's is a pointer. */
+.jam-hands {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.jam-hand {
+  position: absolute;
+  transition: left 90ms linear, top 90ms linear, opacity 600ms;
+}
+
+.jam-hand::before {
+  content: "";
+  position: absolute;
+  background: var(--hand);
+}
+
+.jam-hand.is-agent::before {
+  width: 12px;
+  height: 12px;
+  left: -6px;
+  top: -6px;
+  border-radius: 50% 50% 50% 0;
+  transform: rotate(-20deg);
+  outline: 2px solid #fff;
+}
+
+.jam-hand.is-person::before {
+  width: 14px;
+  height: 18px;
+  clip-path: polygon(0 0, 100% 62%, 52% 66%, 28% 100%);
+}
+
+.jam-hand.is-resting {
+  opacity: 0.35;
+}
+
+/* An agent that has put its brush down is out of the picture. A person may still be looking. */
+.jam-hand.is-agent.is-resting {
+  opacity: 0;
+}
+
+.jam-hand-name {
+  position: absolute;
+  left: 12px;
+  top: 10px;
+  padding: 1px 6px 2px;
+  background: var(--hand);
+  color: #fff;
+  font: 600 11px/1.4 var(--font-ui, system-ui);
+  white-space: nowrap;
+}
+
+.jam-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 14px 16px 20px;
+  overflow-y: auto;
+  border-left: 1px solid var(--border);
+}
+
+.jam-title {
+  margin: 0 0 -12px;
+  font-size: 15px;
+  letter-spacing: -0.01em;
+}
+
+.jam-status {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.jam-roster {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.jam-painter {
+  display: grid;
+}
+
+.jam-painter.is-away {
+  opacity: 0.5;
+}
+
+.jam-button.jam-painter-name {
+  display: grid;
+  grid-template-columns: 10px auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 3px 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+.jam-swatch {
+  width: 10px;
+  height: 16px;
+  background: var(--hand);
+}
+
+.jam-painter.is-solo .jam-painter-label {
+  text-decoration: underline;
+  text-decoration-color: var(--hand);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+}
+
+.jam-painter-label {
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jam-painter-count {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+
+.jam-painter-doing {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.jam-tools,
+.jam-extra {
+  display: grid;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.jam-tools:empty,
+.jam-extra:empty {
+  display: none;
+}
+
+.jam-inks {
+  display: flex;
+}
+
+.jam-button.jam-ink {
+  flex: 1;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--ink);
+}
+
+.jam-button.jam-ink.is-on {
+  box-shadow: 0 5px 0 -1px var(--bg), 0 7px 0 -1px var(--text);
+}
+
+.jam-width {
+  width: 100%;
+  margin: 8px 0 0;
+  accent-color: var(--text);
+}
+
+.jam-button {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font: 500 13px/1.3 var(--font-ui, system-ui);
+  cursor: pointer;
+}
+
+.jam-button:hover:not(:disabled):not(.jam-ink):not(.jam-painter-name) {
+  background: color-mix(in srgb, transparent, var(--text) 8%);
+}
+
+.jam-button:focus-visible,
+.jam input:focus-visible,
+.jam textarea:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+.jam-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.jam-button.is-main,
+.jam-button.is-main:hover:not(:disabled) {
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--bg);
+}
+
+.jam-extra h3 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.jam-check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+}
+
+.jam-say,
+.jam-invite,
+.jam-message {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+
+.jam-say p,
+.jam-invite p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.jam-invite {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.jam-invite p {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.jam-invite input,
+.jam-message textarea,
+.jam-door input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+
+@container jam (max-width: 620px) {
+  .jam-stage {
+    grid-column: 1 / -1;
+  }
+  .jam-rail {
+    grid-column: 1 / -1;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+  .jam-roster {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 16px;
+  }
+}
+
+@media (max-width: 620px) {
+  .jam {
+    grid-template-rows: minmax(0, 1fr) minmax(0, 40%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jam-hand {
+    transition: none;
+  }
+}

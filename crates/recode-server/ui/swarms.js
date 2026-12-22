@@ -240,7 +240,7 @@
     activeId: null,
     detail: null,
     availableModels: [],
-    tab: "overview", // overview | board | members | graph
+    tab: "overview", // overview | canvas | board | members | graph
     expandedGroups: new Set(["tasks"]),
     statusCollapsed: false,
     teamFilter: "all",
@@ -595,7 +595,10 @@
       const nextDigest = JSON.stringify([s.activeId, s.list.map((x) => [x.id, x.status, x.member_count, x.working_count, x.post_count]), s.detail?.swarm?.status, s.detail?.swarm?.updated_at, s.detail?.swarm?.posts?.length, (s.detail?.swarm?.members || []).map((m) => [m.name, m.state, m.turns])]);
       s.lastDigest = nextDigest;
       updateRailBadge();
-      if (isVisible() && (!silent || nextDigest !== prevDigest)) render();
+      // On the canvas a full redraw would cut a line being drawn, so only its names are updated.
+      const calm = silent && s.tab === "canvas" && s.shownStatus === s.detail?.swarm?.status;
+      if (calm) globalThis.RecodeJam?.setMembers(s.detail?.swarm);
+      else if (isVisible() && (!silent || nextDigest !== prevDigest)) render();
     } catch {
       // Non-fatal in background poll
     } finally {
@@ -626,13 +629,7 @@
     await refresh(false);
   }
 
-  async function createSwarm({
-    title,
-    goal,
-    demo,
-    coordinatorProvider,
-    coordinatorModel,
-  }) {
+  async function createSwarm({ title, goal, demo, coordinatorProvider, coordinatorModel }) {
     const payload = { title, goal, demo: Boolean(demo) };
     if (coordinatorProvider) payload.coordinator_provider = coordinatorProvider;
     if (coordinatorModel) payload.coordinator_model = coordinatorModel;
@@ -801,6 +798,7 @@
       const activeMembersCount = (swarm.members || []).filter((m) => m.state !== "killed").length;
       const tabDefs = [
         ["overview", "Overview", null],
+        ["canvas", "Canvas", null],
         ["board", "Board", (swarm.posts || []).length],
         ["members", "Members", activeMembersCount],
         ["graph", "Graph", null],
@@ -811,9 +809,7 @@
         tabBtn.setAttribute("role", "tab");
         tabBtn.setAttribute("aria-selected", s.tab === key ? "true" : "false");
         tabBtn.appendChild(document.createTextNode(label));
-        if (count !== null) {
-          tabBtn.appendChild(el("span", "sw-tab-count", count));
-        }
+        if (count !== null) tabBtn.appendChild(el("span", "sw-tab-count", count));
         tabBtn.addEventListener("click", () => {
           s.tab = key;
           render();
@@ -821,18 +817,9 @@
         tabs.appendChild(tabBtn);
       }
 
-      const statusText =
-        swarm.status === "running"
-          ? "Live"
-          : swarm.status === "done"
-            ? "Done"
-            : swarm.status === "stopped"
-              ? "Paused"
-              : "Standing by";
-      const liveBadge = el(
-        "span",
-        `sw-live-badge${swarm.status === "running" ? " is-running" : swarm.status === "done" ? " is-done" : ""}`,
-      );
+      const statusText = { running: "Live", done: "Done", stopped: "Paused" }[swarm.status] || "Standing by";
+      const liveClass = { running: " is-running", done: " is-done" }[swarm.status] || "";
+      const liveBadge = el("span", `sw-live-badge${liveClass}`);
       liveBadge.appendChild(el("span", "sw-live-dot"));
       liveBadge.appendChild(document.createTextNode(statusText));
       tabsRow.appendChild(liveBadge);
@@ -851,13 +838,13 @@
     } else if (s.tab === "overview") {
       stopAnimation();
       renderOverview(body, swarm, metrics);
+    } else if (s.tab === "canvas") {
+      stopAnimation();
+      renderCanvas(body, swarm);
     } else if (s.tab === "board") {
       stopAnimation();
       renderBoard(body, swarm, boardDraft);
-      if (wasBoardInputFocused) {
-        const inp = body.querySelector("#sw-board-input");
-        if (inp) inp.focus();
-      }
+      if (wasBoardInputFocused) body.querySelector("#sw-board-input")?.focus();
     } else if (s.tab === "members") {
       stopAnimation();
       renderMembers(body, swarm);
@@ -1825,6 +1812,17 @@
     ctx.restore();
   }
 
+  // The shared canvas lives in ui/jam.js, which loads the first time its tab opens.
+  function renderCanvas(body, swarm) {
+    s.shownStatus = swarm.status;
+    if (globalThis.RecodeJam) return globalThis.RecodeJam.mount(body, { swarmId: swarm.id, headers: s.headers, members: swarm.members });
+    const script = document.createElement("script");
+    script.src = "./jam.js";
+    script.onload = () => { if (s.tab === "canvas") render(); };
+    script.onerror = () => { body.textContent = "The canvas did not load (jam.js). Reload the page to try again."; };
+    document.head.append(script);
+  }
+
   // The Flow chart lives in ui/swarms-flow.js and loads the first time the Graph tab draws it.
   // If it does not load, the canvas says so: there is no other Flow view to fall back to.
   function loadFlowChart(ctx, w, h) {
@@ -2372,7 +2370,8 @@
         `Use the built-in \`swarm\` tool now to orchestrate specialist workers:\n` +
         `1. Set a clear short \`title\` and define task \`groups\` via \`action: "tasks"\`.\n` +
         `2. Add 2–4 focused workers via \`action: "add"\` with clear ownership briefs and \`workspace: "share"\` when editing in parallel.${frontierHint}\n` +
-        `3. Call \`action: "wait"\` to wake as workers post updates or finish with \`[DONE]\`, review their results, update tasks, and summarize clearly for the user.`,
+        `3. Call \`action: "wait"\` to wake as workers post updates or finish with \`[DONE]\`, review their results, update tasks, and summarize clearly for the user.\n` +
+        `If the goal is a picture or a diagram, call \`action: "canvas"\` first, then give each worker one part of it and its own layers: they all draw on that canvas at once.`,
     };
   }
 

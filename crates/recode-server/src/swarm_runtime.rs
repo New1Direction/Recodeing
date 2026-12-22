@@ -388,6 +388,7 @@ fn save_swarm_to_disk(data_dir: &Path, record: &SwarmRecord) {
 fn delete_swarm_from_disk(data_dir: &Path, swarm_id: &str) {
     let path = data_dir.join("swarms").join(format!("{swarm_id}.json"));
     let _ = fs::remove_file(path);
+    crate::swarm_api::jam::forget(data_dir, swarm_id);
 }
 
 fn load_swarms_from_disk(data_dir: &Path) -> Vec<SwarmRecord> {
@@ -1500,11 +1501,9 @@ impl SwarmManager {
             if author == "user" || author == "coordinator" {
                 rec.auto_wake_hops = 0;
             }
-            let effective_author = if author == "user" {
-                "coordinator"
-            } else {
-                author
-            };
+            let effective_author = Some(author)
+                .filter(|a| *a != "user")
+                .unwrap_or("coordinator");
             let post = append_board_post(rec, effective_author, body.to_string(), kind, None);
 
             if kind == PostKind::Done
@@ -1522,8 +1521,11 @@ impl SwarmManager {
                 if member.name == effective_author || member.name == "coordinator" {
                     continue;
                 }
-                if matches!(member.state, MemberState::Waiting | MemberState::Stopped)
-                    && (mentions_all || post.mentions.iter().any(|m| m == &member.name))
+                // A person who names a finished member wants more from it.
+                let recalled = author == "user" && member.state == MemberState::Done;
+                if (recalled || matches!(member.state, MemberState::Waiting | MemberState::Stopped))
+                    && ((mentions_all && !recalled)
+                        || post.mentions.iter().any(|m| m == &member.name))
                     && rec.auto_wake_hops < MAX_AUTO_WAKE_HOPS
                 {
                     member.state = MemberState::Working;
@@ -2457,9 +2459,8 @@ impl SwarmManager {
         }
 
         let (prompt, workdir, provider, model, cursor_at_start, is_live) = {
-            let mut guard = match self.swarms.lock() {
-                Ok(g) => g,
-                Err(_) => return,
+            let Ok(mut guard) = self.swarms.lock() else {
+                return;
             };
             let Some(rec) = guard.get_mut(&swarm_id) else {
                 return;
@@ -2509,9 +2510,10 @@ impl SwarmManager {
                 Unread Board Posts:\n{board}\n\n\
                 Instructions:\n\
                 - Complete your assigned slice carefully inside your workspace.\n\
-                - Do NOT run unrelated destructive actions outside your assigned scope.\n\
+                - Do NOT run unrelated destructive actions outside your assigned scope.\n{canvas}\
                 - Report concisely to `@coordinator` (and any relevant `@member`) summarizing concrete files/results.\n\
                 - Include `[DONE]` in your final reply once your assigned work is complete.",
+                canvas = crate::swarm_api::jam::worker_note(&state, &rec.id),
                 name = member.name,
                 role = member.role,
                 title = rec.title,
@@ -2596,9 +2598,8 @@ impl SwarmManager {
         let data_dir = state.resolve_dirs().map(|d| d.data);
 
         let (seq, wake_targets) = {
-            let mut guard = match self.swarms.lock() {
-                Ok(g) => g,
-                Err(_) => return,
+            let Ok(mut guard) = self.swarms.lock() else {
+                return;
             };
             let Some(rec) = guard.get_mut(&swarm_id) else {
                 return;
@@ -2791,8 +2792,7 @@ impl SwarmManager {
         cmd.args([
             "-x",
             prompt,
-            "--output-format",
-            "stream-json",
+            "--stream-json",
             "--partial-messages",
             "--no-save",
             "--max-requests",

@@ -1,6 +1,6 @@
 # Recodeing Documentation
 
-**The frontier coding agent you actually own.** Recodeing ([Changelog (`v1.27.1`)](../CHANGELOG.md)) is an open-source command-line agent and Mac app, written in Rust. Its commands run in your operating system's sandbox with the network off, and a spend ceiling you set holds. Use the Claude, ChatGPT or Gemini plan you already pay for, an API key, or a local Ollama or LM Studio model.
+**The frontier coding agent you actually own.** Recodeing ([Changelog (`v1.28.0`)](../CHANGELOG.md)) is an open-source command-line agent and Mac app, written in Rust. Its commands run in your operating system's sandbox with the network off, and a spend ceiling you set holds. Use the Claude, ChatGPT or Gemini plan you already pay for, an API key, or a local Ollama or LM Studio model.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh

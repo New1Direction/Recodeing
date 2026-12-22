@@ -2,6 +2,17 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [1.28.0] - 2026-12-22
+
+### Added
+- **Jam: several agents and several people on one live canvas (`crates/recode-server/src/jam`, `ui/jam.js`).** A swarm can open one canvas. Its workers draw on it at the same time with the `swarm` tool's new `canvas`, `draw` and `look` actions, and `look` gives the model the picture as an image. The Swarms view has a **Canvas** tab that shows each change as it lands, with a named hand for every painter, and you can draw there too. A link lets someone else watch or draw, on this machine or from another one; what a guest writes waits until you pass it on. A mark belongs to whoever drew it, and every change is a line in an append-only record. No new dependency: the picture is drawn and packed by `jam/raster.rs`. Limits: marks only (no text, images or gradients), 4,000 at once; links are a labs feature, last four hours, and from another machine use plain HTTP; tested with real worker processes and a scripted model, so how well a given model paints is not measured ([the guide](docs/SWARM_GUIDE.md#jam-one-canvas-for-agents-and-people)).
+
+### Changed
+- **A person who names a finished swarm member wakes it (`swarm_runtime.rs`).** A post with `@name` woke only members that were waiting or stopped, so asking a member that had said `[DONE]` for a change did nothing. It now goes back to work when you, or the coordinator from its chat, name it. `@all` still leaves finished members alone, and so does another worker's post.
+
+### Fixed
+- **Swarm workers in the dashboard start again (`swarm_runtime.rs`).** Each worker was started with `--partial-messages` and without the `--stream-json` it needs, so every one ended at once with "Worker exited with status 2". The server's tests pretend a worker's turn and did not see it. A new test runs the real binary from the dashboard down to the model request (`crates/recode/tests/swarm_worker_cli.rs`).
+
 ## [1.27.1] - 2026-12-21
 
 ### Added
