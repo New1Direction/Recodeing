@@ -32,7 +32,13 @@ Rules every tool keeps:
   its text still matches once, the other change is kept, and the result names the file. If the
   text no longer matches, the error shows the closest current lines.
   Limits: a `replace_all` replacement still needs a read of the file as it is now, since it can
-  change text the model never saw; so do `write_file`, deletes, and any apply by `review_id`. A patch
+  change text the model never saw; so do `write_file`, deletes, and any apply by `review_id`. If the
+  file changed since that read, through anything but the model's own `write_file` or `patch`, the
+  call is refused and writes nothing until the file is read again. A command the model ran, such as
+  a formatter, counts as such a change. After a session is reopened the check goes by the file's
+  times: a file changed since the session last read it or wrote it whole must be read again, and a
+  `touch`, or an edit the session made with `patch`, counts as a change. An image has no such check
+  while the session stays open: it only has to have been read. A patch
   preview (`dry_run: true`) writes nothing, so it needs no read, and it is not a read either. An
   apply by the `review_id` of a preview the same agent made needs no read for its replacements:
   they are the regions the preview matched, and the apply is refused if a file changed since. It

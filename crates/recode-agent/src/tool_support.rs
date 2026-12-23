@@ -1,5 +1,6 @@
 //! Helpers for running tool calls: parallel reads, the paths a call touched, and outcomes.
 
+use crate::session::CallEnds;
 use crate::*;
 
 pub(crate) enum BuiltinPrepared {
@@ -226,9 +227,19 @@ pub(crate) fn push_seen_paths_for_call(call: &ToolCall, root: &Path, out: &mut V
     }
 }
 
-pub(crate) fn extract_successful_read_paths(messages: &[Message], root: &Path) -> Vec<PathBuf> {
+/// The files a saved conversation read or wrote whole that are still what it saw. One changed after
+/// the last such call ended is left out, so it must be read again before it is replaced. `ends` says
+/// when the calls ended; the messages only say when their step was saved, which can be much later.
+///
+/// Limits: this goes by the file's times, not its content, so a touch counts as a change. So does
+/// an edit the conversation itself made with `patch` after its last read of the file.
+pub(crate) fn extract_successful_read_paths(
+    messages: &[Message],
+    ends: &CallEnds,
+    root: &Path,
+) -> Vec<PathBuf> {
     let mut calls_by_id: HashMap<String, ToolCall> = HashMap::new();
-    let mut out = Vec::new();
+    let mut last_seen: HashMap<PathBuf, u64> = HashMap::new();
     for message in messages {
         for call in message.tool_calls() {
             calls_by_id.insert(call.id.clone(), call);
@@ -241,11 +252,55 @@ pub(crate) fn extract_successful_read_paths(messages: &[Message], root: &Path) -
             } = block
                 && let Some(call) = calls_by_id.get(call_id.as_str())
             {
-                push_seen_paths_for_call(call, root, &mut out);
+                // Of the calls with this id, the one this message answers is the last to end
+                // before the message was saved. Without one, the file counts as not seen here.
+                let Some(ended_ms) = ends.get(call_id.as_str()).and_then(|ends| {
+                    ends.iter()
+                        .filter(|end| **end <= message.meta.created_ms)
+                        .max()
+                }) else {
+                    continue;
+                };
+                let mut seen = Vec::new();
+                push_seen_paths_for_call(call, root, &mut seen);
+                for path in seen {
+                    last_seen.insert(path, *ended_ms);
+                }
             }
         }
     }
-    out
+    last_seen
+        .into_iter()
+        .filter(|(path, seen_ms)| !changed_after(path, *seen_ms))
+        .map(|(path, _)| path)
+        .collect()
+}
+
+/// Whether a file changed after `seen_ms`, in milliseconds since the Unix epoch. A file whose times
+/// cannot be read counts as changed. On Unix the change time counts too: moving an older file into
+/// place, or restoring one with its old times, leaves the modification time in the past.
+fn changed_after(path: &Path, seen_ms: u64) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return true;
+    };
+    let Some(modified_ms) = meta
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|since| since.as_millis())
+    else {
+        return true;
+    };
+    #[cfg(unix)]
+    let latest_ms = {
+        use std::os::unix::fs::MetadataExt;
+        let changed_ms =
+            i128::from(meta.ctime()) * 1000 + i128::from(meta.ctime_nsec()) / 1_000_000;
+        modified_ms.max(u128::try_from(changed_ms).unwrap_or(0))
+    };
+    #[cfg(not(unix))]
+    let latest_ms = modified_ms;
+    latest_ms > u128::from(seen_ms)
 }
 
 pub(crate) fn collect_tool_call_paths(
