@@ -28,8 +28,11 @@ Rules every tool keeps:
   match exactly once: the model wrote out the exact text it replaces, which it can only have from
   seeing the file, often through a shell command that records no read. That file's hash is taken
   when the call is prepared, and the patch is refused if the file changes before it is written.
-  Limits: a `replace_all` replacement still needs a read, since it can change text the model never
-  saw; so do `write_file`, deletes, and any apply by `review_id`. A patch
+  The same holds for a file the model read and something else changed since: the patch applies if
+  its text still matches once, the other change is kept, and the result names the file. If the
+  text no longer matches, the error shows the closest current lines.
+  Limits: a `replace_all` replacement still needs a read of the file as it is now, since it can
+  change text the model never saw; so do `write_file`, deletes, and any apply by `review_id`. A patch
   preview (`dry_run: true`) writes nothing, so it needs no read, and it is not a read either. An
   apply by the `review_id` of a preview the same agent made needs no read for its replacements:
   they are the regions the preview matched, and the apply is refused if a file changed since. It

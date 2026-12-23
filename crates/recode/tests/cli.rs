@@ -4427,7 +4427,7 @@ fn worktree_task_and_merge_runs_parallel_mock_agents_and_cleans_up() {
 }
 
 #[test]
-fn execute_command_reports_changed_files_and_protects_git_dir_in_booth() {
+fn execute_command_reports_changed_files_and_cannot_write_git_hooks() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
     fs::create_dir(&project).unwrap();
@@ -4440,7 +4440,7 @@ fn execute_command_reports_changed_files_and_protects_git_dir_in_booth() {
         "steps": [
             {"tool_calls": [{"name": "execute_command", "input": {"command": "ls"}}]},
             {"tool_calls": [{"name": "execute_command", "input": {"command": "printf added > added.txt"}}]},
-            {"tool_calls": [{"name": "execute_command", "input": {"command": "printf bad > .git/pwn"}}]},
+            {"tool_calls": [{"name": "execute_command", "input": {"command": "mkdir -p .git/hooks; printf bad > .git/hooks/pre-commit"}}]},
             {"text": "Finished."}
         ]
     });
@@ -4456,7 +4456,7 @@ fn execute_command_reports_changed_files_and_protects_git_dir_in_booth() {
             script.to_str().unwrap(),
             "--stream-json",
             "-p",
-            "check shell diff and .git guard",
+            "check shell diff and the hooks guard",
         ],
     );
     assert!(
@@ -4471,12 +4471,10 @@ fn execute_command_reports_changed_files_and_protects_git_dir_in_booth() {
         fs::read_to_string(project.join("added.txt")).unwrap(),
         "added"
     );
-    // Seatbelt keeps `.git` read-only; Landlock cannot, so on Linux the guard is off by default.
-    assert_eq!(
-        project.join(".git/pwn").exists(),
-        !cfg!(target_os = "macos"),
-        "only the macOS booth blocks writes into .git/"
-    );
+    // The gate refuses a command that names git's hooks, on every system. What the booth itself
+    // keeps read-only is tested in `booth_settings.rs`.
+    assert!(!project.join(".git/hooks/pre-commit").exists());
+    assert!(stdout.contains("git configuration and hooks"));
 }
 
 /// A settings file with a spend ceiling of 500 micro-dollars, and a mock script whose input is free

@@ -2,6 +2,11 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **An exact edit is no longer refused because something else changed the file (`crates/recode-tools/src/files/patch/reads.rs`).** When a file changed after the model read it (a formatter, a person, another agent), `patch` refused every edit of it until the model read it again, even when the text to replace was still there once and unchanged. The same edit was allowed on a file the model had never read. Now it applies to the file as it is, keeps the other change, and the result says the file had changed. If the text no longer matches, the error shows the closest current lines instead of only asking for a new read. Limits: `replace_all`, `write_file`, deletes and an apply by `review_id` follow the same rules as before, and `replace_all` still needs a new read after such an edit.
+
 ## [1.28.0] - 2026-12-22
 
 ### Added

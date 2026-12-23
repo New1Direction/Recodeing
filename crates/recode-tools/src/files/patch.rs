@@ -2742,7 +2742,7 @@ mod tests {
     }
 
     #[test]
-    fn direct_patch_applies_with_matching_hash_and_rejects_external_edits() {
+    fn direct_patch_applies_and_replace_all_after_an_external_edit_needs_a_read() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         let target = root.join("src.rs");
@@ -2768,12 +2768,12 @@ mod tests {
             "fn v() -> i32 { 2 }\n"
         );
 
-        // Changing the file externally makes the old hash stale.
+        // Changing the file externally makes the old hash stale: `replace_all` needs a new read.
         fs::write(&target, "fn v() -> i32 { 3 }\n").unwrap();
         let stale = prepare_with_direct(
             &json!({
                 "dry_run": false,
-                "edits": [{"path": "src.rs", "old_text": "3", "new_text": "4"}]
+                "edits": [{"path": "src.rs", "old_text": "3", "new_text": "4", "replace_all": true}]
             }),
             &root,
             Some(&hashes),

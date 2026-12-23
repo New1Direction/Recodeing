@@ -9,7 +9,10 @@
 //!   every replacement must match exactly once. The caller wrote out the exact text it replaces,
 //!   which it can only have from seeing the file, often through a shell command such as `sed -n`.
 //!   The file's hash is taken when the call is prepared, and the apply refuses a file changed
-//!   since. A `replace_all` replacement still needs a read: it can reach text the caller never saw.
+//!   since. That holds for a file the caller read earlier too: if something else changed it
+//!   meanwhile, the edit applies where its text still matches once, and the other change is kept.
+//!   A `replace_all` replacement still needs a read, of the file as it is now: it can reach text
+//!   the caller never saw.
 //! - Any other apply needs every file it changes or deletes read.
 
 use super::{Edit, EditKind, PreparedPatch, Replacement, hash_file_for_patch};
@@ -21,25 +24,24 @@ fn replaces_only_written_text(replacements: &[Replacement]) -> bool {
     replacements.iter().all(|r| !r.replace_all)
 }
 
-/// The pre-image hash a direct apply expects for an update: the one from the caller's read, or,
-/// for an update that replaces only text it wrote out, the file as it is now. `None` means the
-/// file must be read first.
+/// The pre-image hash a direct apply expects for an update. An update that replaces only text it
+/// wrote out is held to the file as it is now, whether or not the caller read an earlier version:
+/// the text it names is what proves it knows what it replaces. Any other update is held to the
+/// caller's read, and `None` means the file must be read first.
 pub(super) fn direct_update_hash(
     hashes: &HashMap<PathBuf, [u8; 32]>,
     root: &Path,
     edit: &Edit,
     replacements: &[Replacement],
 ) -> Option<[u8; 32]> {
+    if replaces_only_written_text(replacements) {
+        return hash_file_for_patch(root, &edit.path);
+    }
     hashes
         .get(&edit.path)
         .or_else(|| hashes.get(&edit.relative))
         .or_else(|| hashes.get(&root.join(&edit.relative)))
         .copied()
-        .or_else(|| {
-            replaces_only_written_text(replacements)
-                .then(|| hash_file_for_patch(root, &edit.path))
-                .flatten()
-        })
 }
 
 impl PreparedPatch {
