@@ -5,6 +5,7 @@ use crate::budget::BudgetError;
 use recode_core::{Block, Gain, Message, ModelRef, Role, TakeId};
 use recode_store::{NewTake, ReelPage, ReelQuery, RunRecord, RunState, Store};
 use recode_tape::redact::redact_string;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -24,6 +25,22 @@ pub(crate) struct Session {
     pub model: ModelRef,
 }
 
+/// When each tool call of a take ended, in milliseconds since the Unix epoch, by call id. Some
+/// providers use an id again in a later turn, so one id can have several times.
+pub(crate) type CallEnds = HashMap<String, Vec<u64>>;
+
+fn call_ends(db: &Store, take: &TakeId) -> Result<CallEnds, AgentError> {
+    let mut ends = CallEnds::new();
+    for run in db.runs(take)? {
+        for call in db.tool_calls(&run.id)? {
+            if let Some(end) = call.end {
+                ends.entry(call.call_id).or_default().push(end.ended_ms);
+            }
+        }
+    }
+    Ok(ends)
+}
+
 pub(crate) async fn blocking<T, F>(store: Arc<Store>, operation: F) -> Result<T, AgentError>
 where
     T: Send + 'static,
@@ -39,11 +56,11 @@ pub(crate) async fn attach(
     root: &Path,
     model: ModelRef,
     resume: Option<String>,
-) -> Result<(Session, Vec<Message>), AgentError> {
+) -> Result<(Session, Vec<Message>, CallEnds), AgentError> {
     let root = root.to_string_lossy().into_owned();
     crate::require_clean(&serde_json::json!({"root":root,"model":model.to_string()}))?;
     let chosen_model = model.clone();
-    let (take, messages) = blocking(store.clone(), move |db| {
+    let (take, messages, ends) = blocking(store.clone(), move |db| {
         db.recover()?;
         let take = if let Some(id) = resume {
             let take = db.resolve_take(&id)?;
@@ -64,9 +81,10 @@ pub(crate) async fn attach(
         };
         let messages: Vec<Message> = db.context(&take.id)?.into_iter().map(|stored| stored.message).collect();
         for message in &messages { crate::require_clean(&serde_json::to_value(message)?)?; }
-        Ok((take.id, messages))
+        let ends = call_ends(db, &take.id)?;
+        Ok((take.id, messages, ends))
     }).await?;
-    Ok((Session { store, take, model }, messages))
+    Ok((Session { store, take, model }, messages, ends))
 }
 
 /// Whether a conversation can take another message after its last run: the run finished, was

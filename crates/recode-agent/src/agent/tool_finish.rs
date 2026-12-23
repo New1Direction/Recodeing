@@ -252,23 +252,10 @@ impl Agent {
                     ));
                 }
                 // Everything in the scratch folder was made during this session.
-                let unread = if scratch.is_some() {
-                    Vec::new()
-                } else {
-                    self.unread_edit_paths(&prepared)
-                };
-                if !unread.is_empty() {
-                    let names: Vec<String> = unread
-                        .iter()
-                        .map(|path| {
-                            let rel = path.strip_prefix(&self.root).unwrap_or(path);
-                            format!("`{}`", rel.display())
-                        })
-                        .collect();
-                    return Ok(BuiltinPrepared::Finish(ToolOutput::error(format!(
-                        "Read {} with read_file before editing or overwriting an existing file, then send the same call again; nothing was written.",
-                        names.join(", ")
-                    ))));
+                if scratch.is_none()
+                    && let Some(refusal) = self.refusal_until_read(&prepared)
+                {
+                    return Ok(BuiltinPrepared::Finish(ToolOutput::error(refusal)));
                 }
                 let mut options = self.execution.clone();
                 if let Some(cancel) = cancel {
@@ -369,10 +356,30 @@ impl Agent {
         }
         if let Ok(mut hash_guard) = self.read_file_hashes.lock() {
             for (lexical, hash) in entries {
-                if let Some(hash) = hash {
-                    hash_guard.insert(lexical, hash);
-                }
+                // An image has no text hash. An older hash must not stand in for this read, or the
+                // file would count as changed however often it is read.
+                match hash {
+                    Some(hash) => hash_guard.insert(lexical, hash),
+                    None => hash_guard.remove(&lexical),
+                };
             }
+        }
+    }
+
+    /// Forget every file and preview the open conversation has shown the model. Another conversation
+    /// has not seen them.
+    pub(crate) fn forget_reads(&self) {
+        if let Ok(mut files) = self.read_files.lock() {
+            files.clear();
+        }
+        if let Ok(mut hashes) = self.read_file_hashes.lock() {
+            hashes.clear();
+        }
+        if let Ok(mut dedup) = self.read_dedup.lock() {
+            dedup.clear();
+        }
+        if let Ok(mut previewed) = self.previewed_reviews.lock() {
+            previewed.clear();
         }
     }
 
@@ -428,7 +435,8 @@ impl Agent {
         }
     }
 
-    /// Which of these files are no longer what the model read. A file it never read is not one.
+    /// Which of these files are no longer what the model read. A file it never read is not one, nor
+    /// is one that is gone. A file that is there but can no longer be hashed as text is one.
     pub(crate) fn changed_since_read(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
         let Ok(hashes) = self.read_file_hashes.lock() else {
             return Vec::new();
@@ -438,8 +446,8 @@ impl Agent {
             .filter_map(|path| {
                 let lexical = recode_gate::paths::normalize(path, &self.root).lexical;
                 let read = hashes.get(&lexical)?;
-                let now = recode_tools::hash_file_for_patch(&self.root, path)?;
-                (now != *read).then_some(lexical)
+                let now = recode_tools::hash_file_for_patch(&self.root, path);
+                (now != Some(*read) && path.exists()).then_some(lexical)
             })
             .collect()
     }
@@ -449,19 +457,24 @@ impl Agent {
         if changed.is_empty() {
             return;
         }
-        let names: Vec<String> = changed
+        output.parts.push(Part::Text {
+            text: format!(
+                "Changed by something else since you read it: {}. Your edit was applied to the current text and the other change was kept.",
+                self.quoted_names(changed)
+            ),
+        });
+    }
+
+    /// These files as the model names them: relative to the project, in backticks.
+    fn quoted_names(&self, paths: &[PathBuf]) -> String {
+        let names: Vec<String> = paths
             .iter()
             .map(|path| {
                 let rel = path.strip_prefix(&self.root).unwrap_or(path);
                 format!("`{}`", rel.display())
             })
             .collect();
-        output.parts.push(Part::Text {
-            text: format!(
-                "Changed by something else since you read it: {}. Your edit was applied to the current text and the other change was kept.",
-                names.join(", ")
-            ),
-        });
+        names.join(", ")
     }
 
     /// Remember the `review_id` a successful patch preview handed out. It is not a read: only an
@@ -477,23 +490,45 @@ impl Agent {
         }
     }
 
-    /// Every existing file this call would edit that the model has not read, in call order.
-    /// When the read list cannot be checked, every such file counts as unread.
-    fn unread_edit_paths(&self, prepared: &recode_tools::PreparedCall) -> Vec<PathBuf> {
+    /// Why this call must wait for a read, or `None` when it need not. A call that replaces or
+    /// deletes text it did not write out needs every such file read, as the file is now: a read
+    /// from before something else changed it would let the call erase a change nobody showed the
+    /// model.
+    fn refusal_until_read(&self, prepared: &recode_tools::PreparedCall) -> Option<String> {
         let required = prepared.requires_prior_read_paths(|id| {
             self.previewed_reviews
                 .lock()
                 .is_ok_and(|previewed| previewed.contains(id))
         });
+        let unread = self.unread_paths(&required);
+        if !unread.is_empty() {
+            return Some(format!(
+                "Read {} with read_file before editing or overwriting an existing file, then send the same call again; nothing was written.",
+                self.quoted_names(&unread)
+            ));
+        }
+        let changed = self.changed_since_read(&required);
+        (!changed.is_empty()).then(|| {
+            format!(
+                "Read {} again with read_file before overwriting or deleting it: it has changed since you read it. Keep what changed unless you were asked to remove it; nothing was written. If read_file can no longer read it, move it aside with a command first.",
+                self.quoted_names(&changed)
+            )
+        })
+    }
+
+    /// Which of these files the model has not read, in the order given. When the read list cannot
+    /// be checked, every one counts as unread.
+    fn unread_paths(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
         let Ok(guard) = self.read_files.lock() else {
-            return required;
+            return paths.to_vec();
         };
-        required
-            .into_iter()
+        paths
+            .iter()
             .filter(|path| {
                 let normal = recode_gate::paths::normalize(path, &self.root);
                 !guard.contains(&normal.lexical)
             })
+            .cloned()
             .collect()
     }
 }

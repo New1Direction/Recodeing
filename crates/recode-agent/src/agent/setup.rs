@@ -542,12 +542,12 @@ impl Agent {
         let model = ModelRef::new(self.provider.connection(), &self.model);
         // A fresh take has spent nothing yet, so every overdub of it is counted in full.
         let fresh = resume.is_none();
-        let (session, messages) = session::attach(store, &self.root, model, resume).await?;
+        let (session, messages, ends) = session::attach(store, &self.root, model, resume).await?;
         if fresh {
             self.overdubs_counted = Some(recode_store::Totals::default());
         }
         let take = session.take.clone();
-        let seen = extract_successful_read_paths(&messages, &self.root);
+        let seen = extract_successful_read_paths(&messages, &ends, &self.root);
         self.record_read_paths(seen);
         self.messages = messages;
         self.session = Some(session);
@@ -601,10 +601,11 @@ impl Agent {
         };
         let store = Arc::clone(&existing.store);
         let model = ModelRef::new(self.provider.connection(), &self.model);
-        let (new_session, messages) =
+        let (new_session, messages, ends) =
             session::attach(store, &self.root, model, Some(take_id.to_owned())).await?;
         let id = new_session.take.clone();
-        let seen = extract_successful_read_paths(&messages, &self.root);
+        self.forget_reads();
+        let seen = extract_successful_read_paths(&messages, &ends, &self.root);
         self.record_read_paths(seen);
         self.messages = messages.clone();
         self.session = Some(new_session);
