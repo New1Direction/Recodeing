@@ -27,6 +27,7 @@ jobs:
           - { name: linux, os: ubuntu-24.04, make: "WERROR=1" }
           - { name: linux-sanitizers, os: ubuntu-24.04, make: "WERROR=1 SAN=address,undefined" }
           - { name: macos-arm64, os: macos-15, make: "WERROR=1" }
+          - { name: macos-arm64-14, os: macos-14, make: "WERROR=1" }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
