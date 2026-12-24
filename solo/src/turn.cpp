@@ -25,6 +25,7 @@ Task<Unit> Agent::run() {
   }
   running_ = false;
   tasks_--;
+  if (!options_.swarm_member) release_memory();
   idle_.notify_all();
   tasks_done_.notify_all();
   emit("idle", Out());

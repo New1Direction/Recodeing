@@ -122,6 +122,7 @@ void Swarm::finish(std::string status, std::string error) {
   told.kraw("swarm", out.text());
   if (emit_) emit_("swarm.end", told.text());
   done_ = true;
+  release_memory();
   done_list_.notify_all();
 }
 

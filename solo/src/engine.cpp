@@ -4,17 +4,26 @@
 
 namespace solo {
 
+Engine::Engine(bool interactive) : interactive_(interactive) {
+  auto text = read_file(cat({config_home(), "/solo.json"}), 1u << 20);
+  auto config = text ? json_parse(*text) : Result<Json>(Error{});
+  if (config) set_max_in_flight(static_cast<int>(std::min<u64>((*config)["max_in_flight"].count().value_or(64), 4096)));
+  if (text && !config) fprintf(stderr, "recode-solo: solo.json is not valid JSON and is ignored\n");
+}
+
 // --- events ---------------------------------------------------------------------------------------
 
 void Engine::emit(sv type, sv members) {
   u64 seq = ++seq_;
   std::string line = cat({"{\"event\":\"", type, "\",\"seq\":", unum(seq), ",\"at\":", unum(wall_ms()), members.empty() ? "" : ",", members, "}"});
   auto shared = std::make_shared<const std::string>(std::move(line));
-  recent_bytes_ += shared->size();
+  // What a line really takes: most are short, and the allocations around one are not free.
+  constexpr size_t kOverhead = 96;
+  recent_bytes_ += shared->size() + kOverhead;
   recent_.emplace_back(seq, shared);
   // Enough for a client to reconnect and miss nothing; not a second journal.
-  while (recent_.size() > 1 && recent_bytes_ > (2u << 20)) {
-    recent_bytes_ -= recent_.front().second->size();
+  while (recent_.size() > 1 && recent_bytes_ > (512u << 10)) {
+    recent_bytes_ -= recent_.front().second->size() + kOverhead;
     recent_.pop_front();
   }
   for (auto &[token, listener] : listeners_) listener(shared);

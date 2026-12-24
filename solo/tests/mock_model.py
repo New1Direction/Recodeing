@@ -15,7 +15,7 @@ class Say:
     """One reply: text, tool calls, or a misbehaviour."""
 
     def __init__(self, text="", calls=(), usage=None, status=200, headers=None, body=None, cut=None,
-                 delay=0.0, chunk=None, gap=0.0, stop=None, thinking=None):
+                 delay=0.0, chunk=None, gap=0.0, stop=None, thinking=None, raw=None):
         self.text, self.calls, self.usage = text, list(calls), usage or {}
         self.status, self.headers, self.body = status, headers or {}, body
         self.cut = cut          # close the connection after this many events
@@ -24,6 +24,7 @@ class Say:
         self.gap = gap          # seconds between events
         self.stop = stop
         self.thinking = thinking
+        self.raw = raw          # the whole chunked body, made beforehand
 
 
 def call(name, /, **args):
@@ -155,6 +156,10 @@ class Model:
             writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(data) + data)
             await writer.drain()
             return True
+        if path.split("?")[0] not in FORMATS:
+            writer.write(b"HTTP/1.1 404 X\r\nContent-Length: 0\r\n\r\n")
+            await writer.drain()
+            return True
         request = json.loads(body)
         number = len(self.requests)
         self.requests.append({"path": path, "headers": headers, "body": request})
@@ -176,6 +181,10 @@ class Model:
                 await writer.drain()
                 return True
             writer.write(f"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n{extra}\r\n".encode())
+            if say.raw is not None:
+                writer.write(say.raw)
+                await writer.drain()
+                return True
             sent = 0
             for event in FORMATS[path](say):
                 if say.cut is not None and sent >= say.cut:
@@ -192,6 +201,16 @@ class Model:
             return True
         finally:
             self.live -= 1
+
+
+def prepared(path, say):
+    """The body of a reply as bytes, so that making it does not count when it is measured."""
+    _ids(say, 0)
+    parts = []
+    for event in FORMATS[path](say):
+        data = b"data: " + json.dumps(event).encode() + b"\n\n"
+        parts.append(b"%x\r\n" % len(data) + data + b"\r\n")
+    return b"".join(parts) + b"0\r\n\r\n"
 
 
 def last_text(body):

@@ -4,6 +4,7 @@ import json
 import os
 
 from harness import Place, refused, wait_for
+import harness
 from mock_model import Model, Say, call
 
 
@@ -139,7 +140,8 @@ def test_a_thousand_agents_in_one_process():
         assert done["peak_live"] == 1024 and len(model.requests) == 2048
         assert {m["status"] for m in done["members"]} == {"done"}
         assert model.peak <= 64  # the limiter, not the number of agents, decides what is in flight
-        assert solo.ask("stats")["peak_rss_kib"] < 200000
+        if "/san/" not in harness.BINARY:  # the sanitizers keep freed memory
+            assert solo.ask("stats")["peak_rss_kib"] < 200000
 
 
 def test_cancel_stops_everything():

@@ -138,5 +138,7 @@ std::string config_home();
 // Resident memory of this process, now and at its highest, in KiB. 0 when unknown.
 u64 rss_kib();
 u64 peak_rss_kib();
+// Gives freed heap memory back to the system. Worth it when nothing will run for a while.
+void release_memory();
 
 }  // namespace solo

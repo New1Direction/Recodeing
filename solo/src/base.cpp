@@ -15,7 +15,10 @@
 
 #ifdef __APPLE__
 #include <mach/mach.h>
+#include <malloc/malloc.h>
 #include <sys/random.h>
+#elif defined(__GLIBC__)
+#include <malloc.h>
 #endif
 
 #include "recode_native.h"
@@ -313,6 +316,14 @@ u64 peak_rss_kib() {
   buf[got] = 0;
   const char *line = strstr(buf, "VmHWM:");
   return line != nullptr ? strtoull(line + 6, nullptr, 10) : 0;
+#endif
+}
+
+void release_memory() {
+#ifdef __APPLE__
+  malloc_zone_pressure_relief(nullptr, 0);
+#elif defined(__GLIBC__)
+  malloc_trim(0);
 #endif
 }
 

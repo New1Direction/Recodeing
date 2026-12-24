@@ -21,12 +21,6 @@ static const uint32_t ROUND_K[64] = {
 static const uint32_t INITIAL_STATE[8] = {0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
                                           0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u};
 
-static uint32_t rotr(uint32_t x, unsigned n) { return (x >> n) | (x << (32u - n)); }
-
-static uint32_t load_be32(const uint8_t *p) {
-  return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
-}
-
 static void store_be32(uint8_t *p, uint32_t v) {
   p[0] = (uint8_t)(v >> 24);
   p[1] = (uint8_t)(v >> 16);
@@ -40,6 +34,33 @@ static void wipe(void *memory, size_t len) {
   volatile uint8_t *p = (volatile uint8_t *)memory;
   while (len-- > 0) *p++ = 0;
 }
+
+#if defined(__ARM_FEATURE_SHA2) || (defined(__aarch64__) && defined(__ARM_FEATURE_CRYPTO))
+/* ARMv8's SHA-256 instructions, which every Apple Silicon Mac has and Apple's compiler assumes.
+ * They do four rounds at a time and leave nothing of the message in memory. */
+#include <arm_neon.h>
+
+static void compress(uint32_t state[8], const uint8_t block[RCN_SHA256_BLOCK]) {
+  uint32x4_t abcd = vld1q_u32(state), efgh = vld1q_u32(state + 4);
+  const uint32x4_t abcd_before = abcd, efgh_before = efgh;
+  uint32x4_t w[4];
+  for (int i = 0; i < 4; i++) w[i] = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(block + 16 * i)));
+  for (int t = 0; t < 16; t++) {
+    uint32x4_t words = vaddq_u32(w[t & 3], vld1q_u32(ROUND_K + 4 * t));
+    if (t < 12) w[t & 3] = vsha256su1q_u32(vsha256su0q_u32(w[t & 3], w[(t + 1) & 3]), w[(t + 2) & 3], w[(t + 3) & 3]);
+    uint32x4_t abcd_now = abcd;
+    abcd = vsha256hq_u32(abcd, efgh, words);
+    efgh = vsha256h2q_u32(efgh, abcd_now, words);
+  }
+  vst1q_u32(state, vaddq_u32(abcd, abcd_before));
+  vst1q_u32(state + 4, vaddq_u32(efgh, efgh_before));
+}
+#else
+static uint32_t load_be32(const uint8_t *p) {
+  return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+
+static uint32_t rotr(uint32_t x, unsigned n) { return (x >> n) | (x << (32u - n)); }
 
 static void expand_schedule(const uint8_t block[RCN_SHA256_BLOCK], uint32_t w[64]) {
   for (int t = 0; t < 16; t++) w[t] = load_be32(block + 4 * t);
@@ -81,6 +102,7 @@ static void compress(uint32_t state[8], const uint8_t block[RCN_SHA256_BLOCK]) {
   state[7] += h;
   wipe(w, sizeof w);
 }
+#endif
 
 void rcn_sha256_init(rcn_sha256_ctx *ctx) {
   memcpy(ctx->state, INITIAL_STATE, sizeof ctx->state);

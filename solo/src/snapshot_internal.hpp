@@ -5,7 +5,10 @@
 #include <sys/file.h>
 
 #include <algorithm>
+#include <atomic>
+#include <thread>
 
+#include "loop.hpp"
 #include "recode_native.h"
 #include "snapshot.hpp"
 
@@ -72,4 +75,18 @@ void each_difference(const Tree &from, const Tree &to, Fn fn) {
     fn(x, y);
   }
 }
+// Calls fn(i) for each i below `count`, on several threads when there is enough to do.
+template <class Fn>
+void in_parallel(size_t count, Fn fn) {
+  size_t workers = std::min<size_t>(static_cast<size_t>(std::min(cpu_count(), 8)), count / 16 + 1);
+  std::atomic<size_t> next{0};
+  auto work = [&] {
+    for (size_t i; (i = next.fetch_add(1)) < count;) fn(i);
+  };
+  std::vector<std::thread> threads;
+  for (size_t i = 1; i < workers; i++) threads.emplace_back(work);
+  work();
+  for (std::thread &thread : threads) thread.join();
+}
+
 }  // namespace solo

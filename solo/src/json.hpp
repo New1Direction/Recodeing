@@ -7,6 +7,8 @@
 // document can then walk it without looking for errors again.
 #pragma once
 
+#include <concepts>
+
 #include "base.hpp"
 
 namespace solo {
@@ -80,11 +82,13 @@ class Out {
   Out &val(sv text);
   Out &val(const char *text) { return val(sv(text)); }
   Out &val(const std::string &text) { return val(sv(text)); }
-  Out &val(bool value) { return raw(value ? "true" : "false"); }
-  Out &val(i64 value) { return raw(num(value)); }
-  Out &val(int value) { return raw(num(value)); }
-  Out &val(u64 value) { return raw(unum(value)); }
-  Out &val(u32 value) { return raw(unum(value)); }
+  // One template, because size_t and uint64_t are the same type on Linux and not on macOS.
+  template <std::integral T>
+  Out &val(T value) {
+    if constexpr (std::same_as<T, bool>) return raw(value ? "true" : "false");
+    if constexpr (std::is_signed_v<T>) return raw(num(static_cast<i64>(value)));
+    return raw(unum(static_cast<u64>(value)));
+  }
   Out &null() { return raw("null"); }
   Out &raw(sv json);  // already JSON
   // An unknown count is null, never 0.

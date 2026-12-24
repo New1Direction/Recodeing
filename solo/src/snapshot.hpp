@@ -131,7 +131,13 @@ class Workspace {
   Status run(std::vector<Op> ops, const std::string &safety, Restored &result);
   Result<bool> finish_plan();  // with the lock held
   Status stage(const Op &op, const std::string &temp) const;
-  bool is_now(const std::string &path, const std::optional<Entry> &expected) const;
+  // What is at a path at this moment.
+  struct Now {
+    bool absent = false;
+    std::optional<Entry> entry;  // neither: something that is not a file or cannot be read
+    bool is(const std::optional<Entry> &expected) const;
+  };
+  Now look(const std::string &path) const;
   void give_git(const std::string &dest) const;
 
   std::string root_, store_, index_, journal_;

@@ -31,21 +31,37 @@ bool parent_is_link(const std::string &root, sv path) {
 }
 }  // namespace
 
-bool Workspace::is_now(const std::string &path, const std::optional<Entry> &expected) const {
+Workspace::Now Workspace::look(const std::string &path) const {
   std::string full = cat({root_, "/", path});
+  Now now;
   struct stat info{};
-  if (lstat(full.c_str(), &info) != 0) return !expected && (errno == ENOENT || errno == ENOTDIR);
-  if (!expected) return S_ISDIR(info.st_mode);  // a folder in its place: the file itself is absent
-  if (expected->kind == 'l') {
-    std::string target(4096, 0);
-    ssize_t size = S_ISLNK(info.st_mode) ? readlink(full.c_str(), target.data(), target.size()) : -1;
-    return size >= 0 && hash_of(sv(target).substr(0, static_cast<size_t>(size))) == expected->hash;
+  if (lstat(full.c_str(), &info) != 0) {
+    now.absent = errno == ENOENT || errno == ENOTDIR;
+    return now;
   }
-  if (!S_ISREG(info.st_mode) || (info.st_mode & 0777) != expected->mode ||
-      static_cast<u64>(info.st_size) != expected->size)
-    return false;
-  auto data = read_file(full, kMaxFile);
-  return data && hash_of(*data) == expected->hash;
+  now.absent = S_ISDIR(info.st_mode);  // a folder in its place: the file itself is absent
+  Entry entry;
+  if (S_ISLNK(info.st_mode)) {
+    std::string target(4096, 0);
+    ssize_t size = readlink(full.c_str(), target.data(), target.size());
+    if (size < 0) return now;
+    entry.kind = 'l';
+    entry.mode = 0777;
+    entry.hash = hash_of(sv(target).substr(0, static_cast<size_t>(size)));
+  } else if (S_ISREG(info.st_mode)) {
+    auto data = read_file(full, kMaxFile);
+    if (!data) return now;
+    entry.mode = info.st_mode & 0777;
+    entry.hash = hash_of(*data);
+  } else {
+    return now;
+  }
+  now.entry = std::move(entry);
+  return now;
+}
+
+bool Workspace::Now::is(const std::optional<Entry> &expected) const {
+  return expected ? entry && entry->same(*expected) : absent;
 }
 
 Status Workspace::stage(const Op &op, const std::string &temp) const {
@@ -58,12 +74,26 @@ Status Workspace::stage(const Op &op, const std::string &temp) const {
   }
   bool shared = false;
   if (!clone_file(object, temp, op.to->mode, &shared)) return sys_error(cat({"cannot restore ", op.path}), errno);
-  Fd fd(::open(temp.c_str(), O_RDONLY | O_CLOEXEC));
-  if (fd) fsync(fd.get());
   return ok();
 }
 
 namespace {
+// Waits until these files are on disk. For many of them one request for the whole file system is
+// far cheaper than one each, and says the same.
+void make_durable(const std::vector<std::string> &files) {
+#ifdef __linux__
+  if (files.size() > 32) {
+    Fd fd(::open(files[0].c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+    if (!fd) fd = Fd(::open(std::string(dir_name(files[0])).c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    if (fd && syncfs(fd.get()) == 0) return;
+  }
+#endif
+  in_parallel(files.size(), [&](size_t i) {
+    Fd fd(::open(files[i].c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+    if (fd) fsync(fd.get());
+  });
+}
+
 void entry_json(Out &out, sv key, const std::optional<Entry> &entry) {
   if (!entry) return void(out.key(key).null());
   out.key(key).obj().kv("kind", sv(&entry->kind, 1)).kv("mode", entry->mode).kv("size", entry->size);
@@ -107,15 +137,20 @@ Status Workspace::run(std::vector<Op> ops, const std::string &safety, Restored &
   if (ops.empty()) return ok();
   // Everything that can go wrong with the contents goes wrong here, before anything is touched.
   // The state being left is made durable too: it is what a second thought goes back to.
+  std::vector<const Entry *> needed;
   for (const Op &op : ops) {
     for (const std::optional<Entry> *side : {&op.from, &op.to}) {
-      if (!*side) continue;
-      SOLO_TRY(data, content(**side));
-      (void)data;
-      Fd fd(::open(object_path((*side)->hash).c_str(), O_RDONLY | O_CLOEXEC));
-      if (fd) fsync(fd.get());
+      if (*side) needed.push_back(&**side);
     }
   }
+  std::atomic<const Entry *> damaged{nullptr};
+  std::vector<std::string> objects(needed.size());
+  in_parallel(needed.size(), [&](size_t i) {
+    objects[i] = object_path(needed[i]->hash);
+    if (!content(*needed[i])) damaged = needed[i];
+  });
+  if (damaged != nullptr) return content(*damaged).error();
+  if (!objects.empty()) make_durable(objects);
   std::string id = make_id("r");
   Out plan;
   plan.obj().kv("v", "solo-restore@v1").kv("id", id).kv("safety", safety).key("ops").arr();
@@ -139,6 +174,11 @@ Status Workspace::run(std::vector<Op> ops, const std::string &safety, Restored &
     }
     maybe_crash();
   }
+  std::vector<std::string> temps;
+  for (const Op &op : ops) {
+    if (op.to && op.to->kind == 'f') temps.push_back(temp_name(root_, op.path, id));
+  }
+  if (!temps.empty()) make_durable(temps);
   if (auto finished = finish_plan(); !finished) return finished.error();
   return ok();
 }
@@ -176,7 +216,7 @@ Result<bool> Workspace::finish_plan() {
   // Deletions come first, and folders they leave empty go with them, so that a file can take the
   // place of a folder and the other way round.
   for (const Op &op : ops) {
-    if (op.to || parent_is_link(root_, op.path) || !is_now(op.path, op.from)) continue;
+    if (op.to || parent_is_link(root_, op.path) || !look(op.path).is(op.from)) continue;
     std::string full = cat({root_, "/", op.path});
     if (unlink(full.c_str()) != 0 && errno != ENOENT) return sys_error(cat({"cannot delete ", op.path}), errno);
     folders.emplace_back(dir_name(full));
@@ -190,7 +230,8 @@ Result<bool> Workspace::finish_plan() {
   for (const Op &op : ops) {
     if (!op.to) continue;
     std::string full = cat({root_, "/", op.path}), temp = temp_name(root_, op.path, id);
-    if (is_now(op.path, op.to) || parent_is_link(root_, op.path) || !is_now(op.path, op.from)) {
+    Now now = look(op.path);
+    if (now.is(op.to) || parent_is_link(root_, op.path) || !now.is(op.from)) {
       unlink(temp.c_str());
       continue;
     }
@@ -237,7 +278,7 @@ Result<Restored> Workspace::restore(const Tree &target, const std::vector<std::s
   });
   Lock lock(store_);
   SOLO_CHECK(run(ops, now.id, result));
-  report(ops, [&](const Op &op) { return is_now(op.path, op.to); }, result);
+  report(ops, [&](const Op &op) { return look(op.path).is(op.to); }, result);
   return result;
 }
 
@@ -284,7 +325,7 @@ Result<Restored> Workspace::undo(const std::vector<TurnSpan> &turns) {
   Lock lock(store_);
   result.conflicts.clear();
   SOLO_CHECK(run(ops, now.id, result));
-  report(ops, [&](const Op &op) { return is_now(op.path, op.to); }, result);
+  report(ops, [&](const Op &op) { return look(op.path).is(op.to); }, result);
   for (std::string &path : stuck) {
     if (std::find(result.conflicts.begin(), result.conflicts.end(), path) == result.conflicts.end())
       result.conflicts.push_back(std::move(path));
@@ -316,7 +357,7 @@ Result<Restored> Workspace::apply(const Tree &from, const Tree &to, bool all_or_
   }
   Lock lock(store_);
   SOLO_CHECK(run(ops, now.id, result));
-  report(ops, [&](const Op &op) { return is_now(op.path, op.to); }, result);
+  report(ops, [&](const Op &op) { return look(op.path).is(op.to); }, result);
   return result;
 }
 

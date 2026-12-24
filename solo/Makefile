@@ -20,7 +20,7 @@ ifdef WERROR
 WARN += -Werror
 endif
 # gcc wants to be told how many jobs; clang decides for itself.
-LTO := $(if $(findstring Free Software,$(shell $(CXX) --version 2>/dev/null)),-flto=auto,-flto)
+LTO ?= $(if $(findstring Free Software,$(shell $(CXX) --version 2>/dev/null)),-flto=auto,-flto)
 INCLUDES := -Isrc -I../native/include -I../engine/include -I../engine/src -I../native/src
 SIZE := -Os -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fvisibility=hidden
 ifdef SAN
@@ -36,11 +36,11 @@ ENGINE_FLAGS := -std=c++20 $(SIZE) $(WARN) -fno-rtti $(INCLUDES)
 C_FLAGS := -std=c11 $(SIZE) $(WARN) -Wno-deprecated-declarations -D_GNU_SOURCE -D_DARWIN_C_SOURCE $(INCLUDES)
 
 ifeq ($(UNAME),Darwin)
-LINK := $(SIZE) -Wl,-dead_strip
+LINK := $(SIZE) -Wl,-dead_strip $(LINK_EXTRA)
 LIBS := -lpthread
 else
 # libstdc++ is linked in: the program then needs only the C library, and starts faster.
-LINK := $(SIZE) -Wl,--gc-sections -Wl,-z,relro,-z,now -Wl,--hash-style=gnu -pie
+LINK := $(SIZE) -Wl,--gc-sections -Wl,-z,relro,-z,now -Wl,--hash-style=gnu -pie $(LINK_EXTRA)
 ifndef SAN
 LINK += -static-libstdc++ -static-libgcc
 endif
@@ -59,18 +59,22 @@ LIB_OBJECTS := $(SOLO:src/%.cpp=$(BUILD)/solo/%.o) $(ENGINE:../engine/src/%.cpp=
 	$(NATIVE:../native/src/%.c=$(BUILD)/native/%.o)
 UNIT_TESTS := $(patsubst tests/%.cpp,$(BUILD)/tests/%,$(wildcard tests/test_*.cpp))
 
-.PHONY: all test unit e2e bench clean macos-arm64 linux-arm64 table
+.PHONY: all test unit unit-binaries e2e bench clean macos-arm64 linux-arm64 table
 all: $(BUILD)/recode-solo
 
 $(BUILD)/recode-solo.sym: $(BUILD)/solo/main.o $(LIB_OBJECTS)
 	@echo "  LINK $@"
 	@$(CXX) $(LINK) -o $@ $^ $(LIBS)
 $(BUILD)/recode-solo: $(BUILD)/recode-solo.sym
-ifdef SAN
+ifneq ($(SAN)$(CROSS),)
 	cp $< $@
 else
 	$(or $(STRIP),strip) -o $@ $<
 endif
+
+# Loops over every byte of a stream are worth their size; the rest is not.
+$(BUILD)/solo/json.o $(BUILD)/solo/redact.o: SOLO_FLAGS += $(if $(SAN),,-O2)
+$(BUILD)/native/sha256.o: C_FLAGS += $(if $(SAN),,-O2)
 
 $(BUILD)/solo/%.o: src/%.cpp
 	@mkdir -p $(@D)
@@ -89,6 +93,7 @@ $(BUILD)/tests/%: tests/%.cpp tests/check.hpp $(LIB_OBJECTS)
 	@echo "  LINK $@"
 	@$(CXX) $(SOLO_FLAGS) $(LINK) -MMD -MP -o $@ $< $(LIB_OBJECTS) $(LIBS)
 
+unit-binaries: $(UNIT_TESTS)
 unit: $(UNIT_TESTS)
 	@set -e; for t in $(UNIT_TESTS); do ./$$t; done
 e2e: $(BUILD)/recode-solo
@@ -101,11 +106,11 @@ bench: all
 	$(PYTHON) -I bench/bench.py --solo $(abspath $(BUILD)/recode-solo)
 
 macos-arm64:
-	$(MAKE) MACOS=1 BUILD=build/macos-arm64 CXX="$(ZIG) c++ -target aarch64-macos.13.0" \
-		CC="$(ZIG) cc -target aarch64-macos.13.0" STRIP=true all
+	$(MAKE) MACOS=1 CROSS=1 LTO= BUILD=build/macos-arm64 CXX="$(ZIG) c++ -target aarch64-macos.13.0" \
+		CC="$(ZIG) cc -target aarch64-macos.13.0 -Itools/darwin-shim" LINK_EXTRA=-Wl,-s all
 linux-arm64:
-	$(MAKE) BUILD=build/linux-arm64 CXX="$(ZIG) c++ -target aarch64-linux-gnu.2.31" \
-		CC="$(ZIG) cc -target aarch64-linux-gnu.2.31" STRIP="cp" all
+	$(MAKE) CROSS=1 LTO= BUILD=build/linux-arm64 CXX="$(ZIG) c++ -target aarch64-linux-gnu.2.31" \
+		CC="$(ZIG) cc -target aarch64-linux-gnu.2.31" LINK_EXTRA=-s all unit-binaries
 
 clean:
 	rm -rf build

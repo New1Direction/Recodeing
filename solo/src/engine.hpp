@@ -32,7 +32,7 @@ class Engine {
  public:
   using Listener = std::function<void(const std::shared_ptr<const std::string> &line)>;
 
-  explicit Engine(bool interactive) : interactive_(interactive) {}
+  explicit Engine(bool interactive);
 
   // Handles one line; the answer is a line, without its newline.
   Task<std::string> handle(std::string line);

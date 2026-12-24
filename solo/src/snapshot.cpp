@@ -82,19 +82,6 @@ void split_nul(sv text, std::vector<std::string> &out) {
   }
 }
 
-template <class Fn>
-void in_parallel(size_t count, Fn fn) {
-  size_t workers = std::min<size_t>(static_cast<size_t>(std::min(cpu_count(), 8)), count / 16 + 1);
-  std::atomic<size_t> next{0};
-  auto work = [&] {
-    for (size_t i; (i = next.fetch_add(1)) < count;) fn(i);
-  };
-  std::vector<std::thread> threads;
-  for (size_t i = 1; i < workers; i++) threads.emplace_back(work);
-  work();
-  for (std::thread &thread : threads) thread.join();
-}
-
 }  // namespace
 
 std::string hash_hex(const Hash &hash) {
@@ -307,8 +294,9 @@ void Workspace::save_index(const std::vector<Cached> &entries, u64 started) cons
 Status Workspace::store_file(int fd, u64 size, Hash &hash) const {
   auto keep = [&](const std::string &temp) -> Status {
     std::string path = object_path(hash);
-    mkdir(std::string(dir_name(path)).c_str(), 0700);
-    if (exists(path) || rename(temp.c_str(), path.c_str()) == 0) return unlink(temp.c_str()), ok();
+    if (rename(temp.c_str(), path.c_str()) == 0) return ok();
+    if (errno == ENOENT) mkdir(std::string(dir_name(path)).c_str(), 0700);
+    if (rename(temp.c_str(), path.c_str()) == 0) return ok();
     int err = errno;
     unlink(temp.c_str());
     return sys_error("cannot store a snapshot", err);
@@ -367,18 +355,25 @@ Result<Tree> Workspace::capture() {
   std::vector<size_t> to_read;
   enum State : u8 { gone, known, skipped };
   std::vector<u8> state(paths.size(), gone);
+  std::vector<struct stat> infos(paths.size());
+  std::vector<u8> there(paths.size());
+  constexpr size_t kBatch = 256;
+  in_parallel(paths.size() / kBatch + 1, [&](size_t batch) {
+    for (size_t i = batch * kBatch; i < std::min(paths.size(), (batch + 1) * kBatch); i++)
+      there[i] = lstat(cat({root_, "/", paths[i]}).c_str(), &infos[i]) == 0;
+  });
   size_t old_at = 0;
   for (size_t i = 0; i < paths.size(); i++) {
     Cached &now = found[i];
     now.entry.path = std::move(paths[i]);
     const std::string &path = now.entry.path;
-    struct stat info{};
+    const struct stat &info = infos[i];
     if (path.starts_with(kTemp)) continue;
     if (!safe_path(path) && !path.ends_with('/')) {
       state[i] = skipped;
       continue;
     }
-    if (lstat(cat({root_, "/", path}).c_str(), &info) != 0) continue;
+    if (there[i] == 0) continue;
     bool file = S_ISREG(info.st_mode), link = S_ISLNK(info.st_mode);
     if ((!file && !link) || static_cast<u64>(info.st_size) > kMaxFile) {
       state[i] = skipped;
@@ -444,8 +439,25 @@ Result<Tree> Workspace::capture() {
   }
   std::sort(tree.unknown.begin(), tree.unknown.end());
   tree.unknown.erase(std::unique(tree.unknown.begin(), tree.unknown.end()), tree.unknown.end());
+  // When nothing was read again and nothing came or went, the tree is the one of last time. Its
+  // name then only depends on what is unknown.
+  std::string unknown_hash;
+  {
+    std::string joined;
+    for (const std::string &path : tree.unknown) joined += cat({path, sv("\0", 1)});
+    unknown_hash = sha256_hex(joined);
+  }
+  bool same = to_read.empty() && kept.size() == old.size();
+  auto last = same ? read_file(cat({index_, ".tree"})) : Result<std::string>(Error{});
+  if (last && last->size() == 26 + 64 && sv(*last).substr(26) == unknown_hash && exists(cat({store_, "/trees/", sv(*last).substr(0, 26)}))) {
+    tree.id = last->substr(0, 26);
+    utimensat(AT_FDCWD, cat({store_, "/trees/", tree.id}).c_str(), nullptr, 0);  // still in use, for prune()
+    return tree;
+  }
   SOLO_CHECK(write_tree(tree));
-  if (!to_read.empty() || kept.size() != old.size()) save_index(kept, started);
+  if (!same) save_index(kept, started);
+  Fd note(::open(cat({index_, ".tree"}).c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600));
+  if (note) write_all(note.get(), cat({tree.id, unknown_hash}));
   return tree;
 }
 
