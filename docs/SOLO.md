@@ -154,7 +154,9 @@ How to read it:
 
 - **"–" is not measured.** `recode` has no command for that snapshot. The others need a process for each agent, and
   were not tried beyond 32 (`recode`) and 128 (microcodex); `recode` was not tried over https.
-- **microcodex is smaller in memory and starts sooner.** It is linked into one static file. Solo loads the
+- **Memory of many agents** counts a page that several processes share only once. Resident memory counts all of it.
+- **microcodex is smaller at rest, gains less over a long session and starts sooner.** It is linked into one static
+  file. Solo loads the
   system's C library, and for https the system's libcurl, which on Linux brings in about 30 more libraries.
   Nearly all of that is library pages the system can drop and shares between programs; "its own memory" is what
   is left. With https in use solo misses its target of 10 MB resident on Linux.
