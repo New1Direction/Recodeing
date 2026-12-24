@@ -1,21 +1,24 @@
 # Riff evaluation
 
-Compares Recodeing without its built-in riffs against Recodeing with them, on the same 51 tasks.
+Compares Recodeing without its built-in riffs against Recodeing with them, on the same 60 tasks.
 The results are in [`RESULTS_RIFFS_2026-12-24.md`](../../RESULTS_RIFFS_2026-12-24.md).
 
 | Tasks | Count | What they ask for |
 | --- | --- | --- |
 | research | 10 | An answer from several documents that disagree, are out of date or need sums |
 | design | 10 | A page or form from a brief |
-| visualize | 10 | A chart, a diagram or an interactive figure from data or code |
-| cinematic | 8 | A scroll-driven product page |
+| visualize | 14 | A chart, a diagram or an interactive figure from data or code |
+| cinematic | 13 | A scroll-driven product page |
 | autoresearch | 9 | A better score on a measured problem, one of them without a real winner |
 | control | 4 | Ordinary coding, where riffs should change nothing |
 
 Two tasks in each of the first five groups are **new tasks** (`suite/fresh.py`, names that start
 with `fresh_`). The other tasks were run once while the riffs were still being written, and what
 went wrong there was mended. A gain on them may be fitted to them. The new tasks were written
-after the last change to a riff, and the report shows them as a group of their own.
+after the riffs were frozen for the second round. After that round `/cinematic` and `/visualize`
+were reworked and frozen again, and nine more tasks were written for them (`suite/held_out.py`,
+names that start with `held_`). For these two riffs only the nine count as unseen. The report shows
+the new tasks of a run as a group of their own.
 
 No prompt names a riff. A test checks that.
 

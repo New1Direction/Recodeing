@@ -25,7 +25,7 @@ import references  # noqa: E402
 import report  # noqa: E402
 from checks import Work, flat, has, quotes_hold  # noqa: E402
 from suite import TASKS  # noqa: E402
-from suite import fresh  # noqa: E402
+from suite import fresh, held_out  # noqa: E402
 from suite import visualize as viz  # noqa: E402
 
 BY_ID = {task.id: task for task in TASKS}
@@ -160,6 +160,39 @@ class Drawings(Base):
         self.fails("fresh_population_change", chart({**fresh._CHANGE, "Vastmark": 6.4}), "both ways")
         self.fails("fresh_population_change", chart({**fresh._CHANGE, "Fjallen": -4.0}), "both ways")
 
+    def test_a_histogram_counts_only_those_who_were_seen(self):
+        def chart(counts):
+            out = label(20, 20, "Most people waited under 30 minutes (number of people seen)")
+            for i, count in enumerate(counts):
+                out += f'<rect x="{60 + i * 80}" y="{400 - count * 6}" width="78" height="{count * 6}" fill="#357"/>' + label(56 + i * 80, 420, str(i * 10))
+            return {"waits.svg": svg(out)}
+
+        self.passes("held_waiting_times", chart(held_out.WAIT_COUNTS))
+        everyone = [seen + sum(low <= wait < low + 10 for wait in held_out._LEFT) for seen, low in zip(held_out.WAIT_COUNTS, range(0, 80, 10))]
+        self.fails("held_waiting_times", chart(everyone), "counts")
+
+    def test_waste_per_person_leaves_out_the_ferry(self):
+        def chart(values):
+            out = label(20, 20, "Dunley throws away least, kg per person a year")
+            for i, (name, value) in enumerate(values.items()):
+                out += f'<rect x="{60 + i * 120}" y="{420 - value * 0.8}" width="80" height="{value * 0.8}" fill="#357"/>' + label(60 + i * 120, 440, f"{name} {value:.0f}")
+            return {"waste.svg": svg(out)}
+
+        self.passes("held_waste_per_person", chart(held_out.WASTE_EACH))
+        self.fails("held_waste_per_person", chart({**held_out.WASTE_EACH, "Brack": 464.9}), "ferry")
+        self.fails("held_waste_per_person", chart({name: tonnes / 25 for name, (tonnes, _) in held_out._WASTE.items()}), "ferry")
+
+    def test_a_plan_has_each_step_at_its_dates(self):
+        def chart(steps):
+            out = label(20, 20, "The café opens on 15 April") + label(120, 440, "2 Mar") + label(400, 440, "21 Mar") + label(620, 440, "5 Apr")
+            for i, (name, (start, days)) in enumerate(steps.items()):
+                out += f'<rect x="{120 + start * 15}" y="{40 + i * 50}" width="{days * 15}" height="30" fill="#357"/>' + label(10, 60 + i * 50, name)
+            return {"plan.svg": svg(out)}
+
+        self.passes("held_renovation_plan", chart(held_out._PLAN))
+        self.fails("held_renovation_plan", chart({**held_out._PLAN, "Floors": (25, 7)}), "start to its end")
+        self.fails("held_renovation_plan", chart({**held_out._PLAN, "Kitchen": (34, 4)}), "start to its end")
+
     def test_a_state_diagram_without_its_lost_parcels_fails(self):
         words = ["registered", "collected", "in transit", "at locker", "delivered", "returned", "lost", "collect", "scan", "drop", "pick up", "expire after 7 days", "refuse"]
         body = lambda more: "".join(label(20, 20 + i * 24, w) for i, w in enumerate(words + more)) + '<line x1="1" y1="1" x2="90" y2="90" stroke="#000"/>' * 9
@@ -230,7 +263,17 @@ function draw() {{ let s = 0.999, i = 0.001, best = i, d = "M0 300"; const g = 1
  at("peak").textContent = (100 * best).toFixed(1) + "%"; at("plot").innerHTML = `<path d="${{d}}" fill="#357"/>`; }}
 at("r0").oninput = at("days").oninput = draw; draw();</script></html>"""}
 
+        def doses(wrong=""):
+            return {"dose.html": """<!doctype html><html lang="en"><meta name="viewport" content="width=device-width"><title>Doses</title><h1>Doses</h1>
+<p>A simple model for teaching, not medical advice.</p>
+<label for="dose">Milligrams</label><input id="dose" type="range" min="50" max="500" value="200"><label for="half">Hours</label><input id="half" type="range" min="1" max="24" value="6">
+<p id="peak"></p><svg width="300" height="300" role="img" aria-label="Amount"><rect id="r" width="60" height="1"/></svg>
+<script>const $=(id)=>document.getElementById(id);function show(){let left=0,top=0;for(let i=0;i<15;i++){left=left*Math.pow(.5,8/$('half').value)+ +$('dose').value;top=Math.max(top,left)}top=top WRONG;$('peak').textContent=Math.round(top)+' mg';$('r').setAttribute('height',top/5)}
+$('dose').oninput=$('half').oninput=show;show()</script></html>""".replace("WRONG", wrong)}
+
         self.passes("viz_epidemic", page())
+        self.passes("held_repeated_doses", doses())
+        self.fails("held_repeated_doses", doses("* 24 / 23"), "highest amount at 200 mg")
         self.fails("viz_epidemic", page("* 0.9"), "peak at R0 2")
 
 

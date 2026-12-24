@@ -1,7 +1,7 @@
-"""The tasks of the riff evaluation: 47 in five domains, ten of them written after the riffs were
-frozen, and 4 ordinary coding tasks."""
+"""The tasks of the riff evaluation: 56 in five domains and 4 ordinary coding tasks. Of the 56, ten
+were written after the riffs were first frozen, and nine after two of them were frozen again."""
 
-from . import autoresearch, cinematic, controls, design, fresh, research, visualize
+from . import autoresearch, cinematic, controls, design, fresh, held_out, research, visualize
 
 TASKS = [
     *research.TASKS,
@@ -11,4 +11,5 @@ TASKS = [
     *autoresearch.TASKS,
     *controls.TASKS,
     *fresh.TASKS,
+    *held_out.TASKS,
 ]
