@@ -43,6 +43,8 @@ class Report(unittest.TestCase):
         # 1,000 in and 1,000 out at 4 and 20 dollars a million.
         self.assertAlmostEqual(made["measures"]["design"]["cost"]["baseline"], 0.024)
         self.assertEqual(made["discovery"]["right"], 3)
+        # Seconds, tokens in, tokens out and dollars of the mean task, not only their ratios.
+        self.assertIn("| design | 15, 30 | 1,000, 1,000 | 1,000, 2,000 | 0.024, 0.044 |", report.markdown({"claude-opus-5-6": made}))
 
     def test_an_unknown_token_count_is_not_a_cost_of_zero(self):
         self.assertIsNone(report.cost("claude-opus-5-6", None))

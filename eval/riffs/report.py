@@ -165,6 +165,11 @@ def markdown(report: dict) -> str:
             c, q, s, k = m["correct"], m["quality"], m["seconds"], m["cost"]
             quality = f"{percent(q['baseline'])} | {percent(q['riffs'])} | {100 * q['delta']:+.0f} points ({100 * q['ci'][0]:+.0f} to {100 * q['ci'][1]:+.0f})" if q else " | | "
             lines.append(f"| {scope} | {c['tasks']} | {percent(c['baseline'])} | {percent(c['riffs'])} | {quality} | {s['ratio']:.2f}x ({s['ratio_ci'][0]:.2f} to {s['ratio_ci'][1]:.2f}) | {k['ratio']:.2f}x ({k['ratio_ci'][0]:.2f} to {k['ratio_ci'][1]:.2f}) |")
+        lines += ["", "The mean task, baseline and riffs. Input tokens include cached ones, which cost a tenth or less. A stopped run has no known tokens or cost and is left out.", "",
+                  "| Tasks | Seconds | Input tokens | Output tokens | Dollars |", "|---|---|---|---|---|"]
+        for scope, m in r["measures"].items():
+            pairs = [(m[key], shape) for key, shape in (("seconds", "{:.0f}"), ("input", "{:,.0f}"), ("output", "{:,.0f}"), ("cost", "{:.3f}"))]
+            lines.append(f"| {scope} | " + " | ".join(f"{shape.format(v['baseline'])}, {shape.format(v['riffs'])}" if v else "" for v, shape in pairs) + " |")
         for judge, scopes in r["judged"].items():
             lines += ["", f"Blind comparison by {judge}:", "", "| Tasks | Riffs better | Baseline better | Tie | Sign test |", "|---|---|---|---|---|"]
             lines += [f"| {scope} | {b['riffs']} | {b['baseline']} | {b['tie']} | p = {b['sign_test_p']:.3f} |" for scope, b in scopes.items()]
