@@ -739,7 +739,13 @@ impl Agent {
                             on_update(Update::Notice("The model edited its own context."));
                         }
                         None => {
-                            self.append_message(&message).await?;
+                            // The next request carries the results, unless a question the person
+                            // closed ends the turn, which can first wait long for helpers.
+                            if question_closed {
+                                self.append_message(&message).await?;
+                            } else {
+                                self.append_message_for_request(&message).await?;
+                            }
                             self.messages.push(message);
                         }
                     }
