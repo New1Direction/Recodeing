@@ -129,9 +129,9 @@ void SessionState::fold(Json record) {
   } else if (type.is("used")) {
     requests += record["requests"].count().value_or(0);
     tokens += record["tokens"].count().value_or(0);
-    std::optional<u64> spent = record["cost_micro_usd"].count();
-    cost += spent.value_or(0);
-    cost_known &= spent.has_value();
+    cost += record["cost_micro_usd"].count().value_or(0);
+    spend_exact &= record["exact"].boolean(true);
+    cost_bounded &= record["bounded"].boolean(true);
   } else if (type.is("end")) {
     if (turns.empty()) return;
     Turn &turn = turns.back();

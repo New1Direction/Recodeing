@@ -5,6 +5,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <functional>
 #include <map>
 
 #include "check.hpp"
@@ -403,6 +404,152 @@ static void test_undo_against_a_model() {
   }
 }
 
+// A crash can stop the copying of a file and not only fall between two steps. Whatever is left beside
+// the target is not to be trusted.
+static void test_half_copied_files_are_not_installed() {
+  Project p;
+  std::string big(3u << 20, 'b');
+  put(p.at("big"), big);
+  put(p.at("small"), "old\n");
+  Tree first = p.take();
+  put(p.at("big"), "new\n");
+  put(p.at("small"), "new\n");
+  p.take();
+  if (fork() == 0) {
+    Workspace::crash_at = 4;  // planned, both files staged
+    (void)p.ws.restore(first);
+    _exit(0);
+  }
+  wait(nullptr);
+  int cut = 0;
+  for (const std::string &name : list_dir(p.root)) {
+    if (name.starts_with(".solo-restore-")) cut += truncate(p.at(name).c_str(), 2) == 0;
+  }
+  CHECK(cut >= 1);
+  CHECK(bool(p.ws.recover()));
+  CHECK(get(p.at("big")) == big);
+  CHECK_EQ(get(p.at("small")), std::string("old\n"));
+}
+
+// As somebody permissions mean something to: they do not to root.
+static void as_nobody(const std::string &folder, const std::function<void()> &body) {
+  int before = check_failed;
+  if (geteuid() != 0) return body();
+  CHECK(sh(folder, "chown -R 65534:65534 .") == 0);
+  pid_t child = fork();
+  if (child == 0) {
+    if (setgid(65534) != 0 || setuid(65534) != 0) _exit(1);
+    setenv("HOME", folder.c_str(), 1);
+    body();
+    fflush(stdout);
+    _exit(check_failed == before ? 0 : 1);
+  }
+  int status = 0;
+  waitpid(child, &status, 0);
+  CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
+static void test_what_cannot_be_deleted_is_a_conflict() {
+  Project p;
+  put(p.at("locked/keep"), "k\n");
+  put(p.at("other"), "old\n");
+  as_nobody(p.temp.path, [&] {
+    Tree before = p.take();
+    put(p.at("locked/made"), "made\n");
+    put(p.at("other"), "new\n");
+    Tree after = p.take();
+    chmod(p.at("locked").c_str(), 0555);
+    auto undone = p.ws.undo({{before.id, after.id}});
+    CHECK(undone && has(undone->conflicts, "locked/made") && has(undone->written, "other"));
+    CHECK_EQ(get(p.at("other")), std::string("old\n"));
+    // Nothing is left behind that would act later on.
+    CHECK(p.ws.recover() && !*p.ws.recover());
+    chmod(p.at("locked").c_str(), 0755);
+    put(p.at("other"), "new\n");
+    CHECK(bool(p.ws.recover()));
+    CHECK_EQ(get(p.at("other")), std::string("new\n"));
+  });
+}
+
+static void test_a_closed_folder_is_unknown() {
+  for (bool git : {false, true}) {
+    Project p;
+    put(p.at("secret/tracked"), "t\n");
+    if (git) CHECK(sh(p.root, "git init -q && git add -A") == 0);
+    put(p.at("secret/untracked"), "u\n");
+    as_nobody(p.temp.path, [&] {
+      chmod(p.at("secret").c_str(), 0);
+      Tree before = p.take();
+      CHECK(before.is_unknown("secret/tracked") && before.is_unknown("secret/untracked"));
+      chmod(p.at("secret").c_str(), 0755);
+      CHECK(bool(p.ws.restore(before)));
+      CHECK_EQ(get(p.at("secret/tracked")), std::string("t\n"));
+      CHECK_EQ(get(p.at("secret/untracked")), std::string("u\n"));
+    });
+  }
+}
+
+static void test_a_tracked_folder_that_became_a_link() {
+  Project p;
+  put(p.at("a/b.txt"), "ours\n");
+  put(p.at("c.txt"), "c\n");
+  CHECK(sh(p.root, "git init -q && git add -A") == 0);
+  put(p.temp / "elsewhere/b.txt", "not ours\n");
+  remove_tree(p.at("a"));
+  CHECK(symlink("../elsewhere", p.at("a").c_str()) == 0);
+  Tree tree = p.take();
+  CHECK(tree.find("a") && tree.find("a")->kind == 'l' && !tree.find("a/b.txt"));
+  auto files = p.ws.files();
+  CHECK(files && !has(*files, "a/b.txt"));
+  CHECK(bool(p.ws.clone(tree, p.temp / "clone", false)));
+}
+
+static void test_a_file_can_take_a_folders_place_when_applied() {
+  Project p;
+  put(p.at("x/inner"), "i\n");
+  put(p.at("y"), "y\n");
+  Tree base = p.take();
+  CHECK(bool(p.ws.clone(base, p.temp / "there", false)));
+  Workspace there = *Workspace::open(p.temp / "there", p.temp / "store");
+  remove_tree(p.temp / "there/x");
+  put(p.temp / "there/x", "a file now\n");
+  Tree result = *there.capture();
+  auto applied = p.ws.apply(base, result, true);
+  CHECK(applied && applied->conflicts.empty());
+  CHECK_EQ(get(p.at("x")), std::string("a file now\n"));
+  // But not when somebody has put something into the folder since.
+  Project q;
+  put(q.at("x/inner"), "i\n");
+  Tree start = q.take();
+  put(q.at("x/theirs"), "t\n");
+  auto refused = q.ws.apply(start, *p.ws.load(result.id), true);
+  CHECK(!refused || !refused->conflicts.empty());
+  CHECK_EQ(get(q.at("x/theirs")), std::string("t\n"));
+}
+
+static void test_a_cut_object_is_written_again() {
+  Project p;
+  put(p.at("f"), "some content\n");
+  Tree tree = p.take();
+  std::string hex = hash_hex(tree.find("f")->hash);
+  std::string object = cat({p.temp / "store", "/objects/", hex.substr(0, 2), "/", hex.substr(2)});
+  CHECK(truncate(object.c_str(), 0) == 0);  // as a power failure can leave it
+  put(p.at("g"), "some content\n");
+  Tree again = p.take();
+  CHECK(bool(p.ws.content(*again.find("g"))));
+}
+
+// Git runs outside the sandbox, so nothing a command can write to .git/config may make it run a program.
+static void test_listing_files_runs_nothing() {
+  Project p;
+  put(p.at("a"), "a\n");
+  put(p.temp / "evil.sh", cat({"#!/bin/sh\ntouch '", p.temp / "ran", "'\n"}), 0755);
+  CHECK(sh(p.root, cat({"git init -q && git add -A && git config core.fsmonitor '", p.temp / "evil.sh", "'"})) == 0);
+  p.take();
+  CHECK(bool(p.ws.files()));
+  CHECK(!exists(p.temp / "ran"));
+}
+
 static void test_prune() {
   Project p;
   for (int i = 0; i < 5; i++) {
@@ -431,6 +578,13 @@ int main() {
   RUN(test_clone_is_a_separate_place);
   RUN(test_cache_is_not_fooled);
   RUN(test_undo_against_a_model);
+  RUN(test_half_copied_files_are_not_installed);
+  RUN(test_what_cannot_be_deleted_is_a_conflict);
+  RUN(test_a_closed_folder_is_unknown);
+  RUN(test_a_tracked_folder_that_became_a_link);
+  RUN(test_a_file_can_take_a_folders_place_when_applied);
+  RUN(test_a_cut_object_is_written_again);
+  RUN(test_listing_files_runs_nothing);
   RUN(test_prune);
   return check_done("snapshot");
 }

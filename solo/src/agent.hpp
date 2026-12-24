@@ -107,7 +107,7 @@ class Agent : public std::enable_shared_from_this<Agent> {
   Task<ModelOutcome> ask(TurnWork &turn);
   Task<Unit> run_calls(TurnWork &turn, std::vector<Call> calls);
   Task<ToolResult> run_call(TurnWork &turn, Call call);
-  Task<bool> approve(TurnWork &turn, const Call &call, std::string why);
+  Task<bool> approve(const Call &call, std::vector<std::string> subjects, std::string why);
   Task<ToolResult> command_tool(TurnWork &turn, Json args);
   ToolResult status_tool(Json args);
   ToolResult wake_tool(Json args);
@@ -125,6 +125,7 @@ class Agent : public std::enable_shared_from_this<Agent> {
   std::string system_prompt() const;
   HookContext hook_context(const TurnWork *turn) const;
   Status not_busy() const;
+  void release();
 
   AgentOptions options_;
   Emit emit_;

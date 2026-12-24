@@ -50,6 +50,10 @@ Result<SwarmSpec> SwarmSpec::read(Json json, const Settings &defaults) {
   size_t count = spec.split ? spec.tasks.size() : static_cast<size_t>(spec.agents);
   if (spec.settings.budget.requests == 0) spec.settings.budget.requests = 60;
   if (spec.budget.requests == 0) spec.budget.requests = count * spec.settings.budget.requests;
+  // Members run commands without asking, which the sandbox and a copy of their own make bearable.
+  // Without the sandbox that has to be said in so many words.
+  if (!spec.settings.booth && spec.settings.gate != GateMode::free)
+    return fail("no_sandbox", {"a swarm runs commands without asking; with the sandbox off, set `gate` to free as well to allow that"});
   spec.settings.snapshots = spec.settings.github = false;
   spec.settings.gate = GateMode::free;
   spec.settings.verify.clear();
@@ -101,7 +105,7 @@ Task<Result<std::shared_ptr<Swarm>>> Swarm::start(SwarmSpec spec, Emit emit) {
   swarm->budget_ = std::make_shared<Budget>(s.budget);
   swarm->slots_ = std::make_shared<Semaphore>(s.concurrency > 0 ? s.concurrency : static_cast<int>(tasks.size()));
   swarm->command_slots_ = std::make_shared<Semaphore>(std::max(2, cpu_count()));
-  loop().spawn(swarm->run());
+  loop().spawn(held(swarm, swarm->run()));
   co_return swarm;
 }
 
@@ -329,7 +333,8 @@ Result<Workspace> Swarm::fresh_place(const Tree &result, const std::string &plac
     }
     std::sort(allowed.entries.begin(), allowed.entries.end(), [](const Entry &a, const Entry &b) { return a.path < b.path; });
   }
-  SOLO_CHECK(ws.apply(tree_, allowed, true));
+  SOLO_TRY(applied, ws.apply(tree_, allowed, true));
+  if (!applied.conflicts.empty()) return fail("conflict", {"the change to ", applied.conflicts[0], " cannot be put into a fresh copy"});
   return ws;
 }
 

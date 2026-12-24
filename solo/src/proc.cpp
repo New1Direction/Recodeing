@@ -110,6 +110,8 @@ Task<Captured> capture(std::vector<std::string> argv, std::string cwd, Cancel *c
   Command command;
   command.argv = std::move(argv);
   command.env = full_env();
+  // These run outside the sandbox in a folder whose .git/config a command could have changed.
+  for (const char *fixed : {"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.fsmonitor", "GIT_CONFIG_VALUE_0=false"}) command.env.emplace_back(fixed);
   command.cwd = std::move(cwd);
   command.timeout_ms = timeout_ms;
   OnOutput keep = [&result, limit](bool is_stderr, sv bytes) {

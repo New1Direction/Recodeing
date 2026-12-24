@@ -107,15 +107,29 @@ std::string file_state(const std::string &path) {
   return cat({unum(static_cast<u64>(info.st_ino)), ".", num(info.st_size), ".", num(at.tv_sec), ".", num(at.tv_nsec)});
 }
 
+#ifdef __linux__
+static std::string folder_identity(const std::string &folder) {
+  struct stat info{};
+  if (stat(folder.c_str(), &info) != 0) return {};
+  return cat({unum(static_cast<u64>(info.st_dev)), ".", unum(static_cast<u64>(info.st_ino))});
+}
+#endif
+
 Task<bool> file_changed(std::string path, std::string known_state, Cancel *cancel) {
   // The folder is watched as well as the file: editors replace a file rather than write to it.
   std::string folder(dir_name(path));
 #ifdef __linux__
-  LoopFd watch(inotify_init1(IN_CLOEXEC | IN_NONBLOCK));
-  if (watch) {
-    constexpr u32 events = IN_CLOSE_WRITE | IN_MOVED_TO | IN_MOVED_FROM | IN_CREATE | IN_DELETE | IN_ATTRIB;
-    inotify_add_watch(watch.get(), folder.c_str(), events);
-  }
+  LoopFd watch;
+  std::string watched;
+  // Anew when the folder itself was moved away or replaced: the old watch goes with the old folder.
+  auto follow = [&] {
+    std::string now = folder_identity(folder);
+    if (now == watched) return;
+    watch = LoopFd(inotify_init1(IN_CLOEXEC | IN_NONBLOCK));
+    constexpr u32 events = IN_CLOSE_WRITE | IN_MOVED_TO | IN_MOVED_FROM | IN_CREATE | IN_DELETE | IN_ATTRIB | IN_MOVE_SELF | IN_DELETE_SELF;
+    watched = watch && inotify_add_watch(watch.get(), folder.c_str(), events) >= 0 ? now : std::string();
+  };
+  follow();
 #else
   LoopFd watch(kqueue());
   Fd folder_fd(::open(folder.c_str(), O_EVTONLY | O_CLOEXEC)), file_fd;
@@ -138,20 +152,24 @@ Task<bool> file_changed(std::string path, std::string known_state, Cancel *cance
       co_return true;
     }
     // Without a watch (too many of them, or the folder is not there yet) look now and then.
+#ifdef __linux__
+    bool watching = !watched.empty();
+#else
     bool watching = watch && exists(folder);
+#endif
     Woke woke = watching ? co_await loop().readable(watch.get(), 0, cancel) : co_await loop().sleep(5000, cancel);
     if (woke == Woke::cancelled) co_return false;
 #ifdef __linux__
     char buffer[4096];
     while (watching && ::read(watch.get(), buffer, sizeof buffer) > 0) {
     }
-    if (!watching && watch) inotify_add_watch(watch.get(), folder.c_str(), IN_CLOSE_WRITE | IN_MOVED_TO | IN_MOVED_FROM | IN_CREATE | IN_DELETE | IN_ATTRIB);
+    follow();
 #else
     struct kevent events[4];
     timespec now{};
     while (watching && kevent(watch.get(), nullptr, 0, events, 4, &now) > 0) {
     }
-    if (!folder_fd) folder_fd = Fd(::open(folder.c_str(), O_EVTONLY | O_CLOEXEC));
+    folder_fd = Fd(::open(folder.c_str(), O_EVTONLY | O_CLOEXEC));
     follow();
 #endif
   }

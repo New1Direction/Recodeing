@@ -16,6 +16,7 @@ Engine::Engine(bool interactive) : interactive_(interactive) {
 void Engine::emit(sv type, sv members) {
   u64 seq = ++seq_;
   std::string line = cat({"{\"event\":\"", type, "\",\"seq\":", unum(seq), ",\"at\":", unum(wall_ms()), members.empty() ? "" : ",", members, "}"});
+  json_one_line(line);
   auto shared = std::make_shared<const std::string>(std::move(line));
   // What a line really takes: most are short, and the allocations around one are not free.
   constexpr size_t kOverhead = 96;
@@ -99,7 +100,9 @@ Task<std::string> Engine::handle(std::string line) {
     out.key("error").obj().kv("code", result.error().code).kv("message", result.error().message).end();
   }
   out.end();
-  co_return out.take();
+  std::string line_out = out.take();
+  json_one_line(line_out);
+  co_return line_out;
 }
 
 Task<Unit> Engine::close() {
@@ -380,6 +383,7 @@ Task<Answer> do_models(Engine &engine, Json params) {
 
 Task<Answer> do_hooks(Engine &engine, Json params) {
   SOLO_CO_TRY(agent, engine.agent(params));
+  agent->hooks().load(agent->workspace().root());  // as the files are now
   if (std::string id = params["id"].str(); !id.empty()) {
     if (Status trusted = agent->hooks().trust(id, params["trust"].boolean(true)); !trusted) co_return trusted.error();
   }

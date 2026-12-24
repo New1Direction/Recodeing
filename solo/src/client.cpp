@@ -19,7 +19,7 @@ Status Budget::room(const Hold &hold) const {
     return fail("budget_tokens", {"the next request could pass the limit of ", unum(limits_.tokens), " tokens (",
                                   unum(tokens_), " used)"});
   if (limits_.cost_micro_usd != 0) {
-    if (!cost_known_) return fail("budget_cost_unknown", {"part of the spend is unknown, so a spend ceiling cannot be kept"});
+    if (!bounded_) return fail("budget_cost_unknown", {"part of the spend is unknown, so a spend ceiling cannot be kept"});
     if (!hold.cost) return fail("budget_cost_unknown", {"this model has no known price, so a spend ceiling cannot be kept"});
     if (cost_ + held_cost_ + *hold.cost > limits_.cost_micro_usd)
       return fail("budget_cost", {"the next request could pass the spend ceiling of $",
@@ -45,20 +45,22 @@ void Budget::settle(const Hold &hold, std::optional<u64> tokens, std::optional<u
     b->held_cost_ -= std::min(b->held_cost_, hold.cost.value_or(0));
     b->tokens_ += tokens.value_or(hold.tokens);
     b->cost_ += cost.value_or(hold.cost.value_or(0));
-    // With a hold there is still an upper bound to count; without one nothing is known.
-    if (!cost && !hold.cost) b->cost_known_ = false;
+    b->exact_ &= tokens.has_value();
+    b->bounded_ &= cost.has_value() || hold.cost.has_value();
   }
 }
 
-void Budget::restore(u64 requests, u64 tokens, std::optional<u64> cost) {
+void Budget::restore(u64 requests, u64 tokens, u64 cost, bool exact, bool bounded) {
   requests_ += requests;
   tokens_ += tokens;
-  cost_ += cost.value_or(0);
-  cost_known_ &= cost.has_value();
+  cost_ += cost;
+  exact_ &= exact;
+  bounded_ &= bounded;
 }
 
 void Budget::describe(Out &out) const {
-  out.obj().kv("requests", requests_).kv("tokens", tokens_).kv("cost_micro_usd", cost());
+  out.obj().kv("requests", requests_).kv("tokens", exact_ ? std::optional<u64>(tokens_) : std::nullopt).kv("cost_micro_usd", cost());
+  if (!exact_) out.kv("tokens_at_most", tokens_).kv("cost_at_most_micro_usd", bounded_ ? std::optional<u64>(cost_) : std::nullopt);
   out.key("limits").obj().kv("requests", limits_.requests).kv("tokens", limits_.tokens);
   out.kv("cost_micro_usd", limits_.cost_micro_usd).kv("wall_ms", limits_.wall_ms).end().end();
 }
@@ -207,8 +209,6 @@ Task<ModelOutcome> ask_model(ModelRequest request, std::shared_ptr<Budget> budge
   };
   Budget::Hold hold{request.input_bound + request.max_output,
                     worst_cost_micro_usd(model, request.input_bound, request.max_output)};
-  bool spent_known = true;
-  u64 spent = 0;
   for (int retries = 0;;) {
     while (mono_ms() < limits.blocked_until) {
       if (co_await loop().sleep_until(limits.blocked_until, cancel) == Woke::cancelled)
@@ -234,9 +234,10 @@ Task<ModelOutcome> ask_model(ModelRequest request, std::shared_ptr<Budget> budge
     if (!reply.complete) cost = tokens = std::nullopt;  // counts from half a reply are not the bill
     if (unbilled) cost = tokens = 0;
     budget->settle(hold, tokens, cost);
-    spent_known &= cost.has_value();
-    spent += cost.value_or(0);
-    out.cost = spent_known ? std::optional<u64>(spent) : std::nullopt;
+    out.tokens += tokens.value_or(hold.tokens);
+    out.cost += cost.value_or(hold.cost.value_or(0));
+    out.exact &= tokens.has_value();
+    out.cost_bounded &= cost.has_value() || hold.cost.has_value();
     if (out.first_text_ms == 0 && attempt.first_text != 0) out.first_text_ms = attempt.first_text - started;
 
     if (answered && reply.complete && reply.error.empty()) {

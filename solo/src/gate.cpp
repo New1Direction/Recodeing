@@ -45,7 +45,8 @@ std::vector<std::vector<std::string>> simple_commands(sv line) {
       quote = c;
       in_word = true;
     } else if (c == '\\' && i + 1 < line.size()) {
-      word += line[++i];
+      if (line[++i] == '\n') continue;  // the line goes on
+      word += line[i];
       in_word = true;
     } else if (sv(";&|()\n`{}").find(c) != sv::npos) {
       end_word();
@@ -67,7 +68,7 @@ bool pushes(sv command) {
     for (size_t i = 0; i < words.size(); i++) {
       sv name = base_name(words[i]);
       // `sh -c "git push"` is one word with another command line in it.
-      if (words[i].find(' ') != std::string::npos && words[i].size() < command.size() && pushes(words[i])) return true;
+      if (words[i].find_first_of(" \t\n") != std::string::npos && words[i].size() < command.size() && pushes(words[i])) return true;
       if (name != "git" && name != "gh" && name != "hub") continue;
       size_t at = i + 1;
       while (at < words.size() && words[at].starts_with('-')) {
@@ -75,8 +76,9 @@ bool pushes(sv command) {
         at += has_value ? 2 : 1;
       }
       if (at >= words.size()) continue;
-      if (name != "gh" && (words[at] == "push" || words[at] == "send-pack" || words[at] == "send-email")) return true;
-      if (name == "gh" && at + 1 < words.size() && words[at] == "pr" && words[at + 1] == "merge") return true;
+      sv verb = words[at], next = at + 1 < words.size() ? sv(words[at + 1]) : sv();
+      if (name != "gh" && (verb == "push" || verb == "send-pack" || verb == "send-email" || (verb == "subtree" && next == "push"))) return true;
+      if (name == "gh" && ((verb == "pr" && (next == "merge" || next == "create")) || (verb == "release" && next == "create"))) return true;
     }
   }
   return false;
@@ -122,6 +124,19 @@ std::vector<sv> tool_aliases(sv tool) {
 
 static std::string trust_file() { return cat({data_home(), "/hook-trust"}); }
 
+std::string Hooks::id_of(const Hook &hook) const {
+  std::string content = cat({hook.file, "\n", hook.event, "\n", hook.matcher, "\n", hook.command});
+  if (hook.from_project) {
+    for (const std::vector<std::string> &words : simple_commands(hook.command)) {
+      for (const std::string &word : words) {
+        std::string path = word.starts_with('/') ? word : cat({workspace_, "/", word});
+        if (auto file = read_file(path, 4u << 20)) content += cat({"\n", word, "=", sha256_hex(*file)});
+      }
+    }
+  }
+  return sha256_hex(content).substr(0, 12);
+}
+
 void Hooks::load_file(const std::string &path, bool from_project) {
   auto text = read_file(path, 1u << 20);
   if (!text) return;
@@ -138,7 +153,7 @@ void Hooks::load_file(const std::string &path, bool from_project) {
         hook.file = path;
         hook.timeout_ms = json["timeout"].count().value_or(60) * 1000;
         hook.from_project = from_project;
-        hook.id = sha256_hex(cat({path, "\n", event, "\n", hook.matcher, "\n", hook.command})).substr(0, 12);
+        hook.id = id_of(hook);
         hook.trusted = !from_project || std::find(trusted_.begin(), trusted_.end(), hook.id) != trusted_.end();
         hooks_.push_back(std::move(hook));
       });
@@ -149,6 +164,7 @@ void Hooks::load_file(const std::string &path, bool from_project) {
 void Hooks::load(const std::string &workspace) {
   hooks_.clear();
   trusted_.clear();
+  workspace_ = workspace;
   if (auto text = read_file(trust_file())) {
     sv rest = *text, line;
     while (next_line(rest, line)) trusted_.emplace_back(trim(line));
@@ -200,6 +216,10 @@ Task<HookResult> Hooks::run(sv event, sv tool, std::string fields, HookContext c
     if (hook.trusted && hook.event == event && matches(hook, tool)) chosen.push_back(hook);
   }
   for (const Hook &hook : chosen) {
+    if (id_of(hook) != hook.id) {
+      result.failures.push_back(cat({"the hook `", hook.command, "` was not run: a file it names has changed since you trusted it; see /hooks"}));
+      continue;
+    }
     Out input;
     input.obj().kv("hook_event_name", event).kv("session_id", context.session).kv("turn_id", context.turn);
     input.kv("cwd", context.workspace).kv("transcript_path", context.transcript).kv("model", context.model);

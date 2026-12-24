@@ -174,14 +174,31 @@ void Fd::reset() {
   fd_ = -1;
 }
 
-Error sys_error(sv what, int err) { return {"io", cat({what, ": ", strerror(err)})}; }
+Error sys_error(sv what, int err) { return {err == ENOSPC || err == EDQUOT ? "disk_full" : "io", cat({what, ": ", strerror(err)})}; }
 Error fail(sv code, std::initializer_list<sv> message) { return {std::string(code), cat(message)}; }
 
-Result<std::string> read_file(const std::string &path, size_t limit) {
-  Fd fd(::open(path.c_str(), O_RDONLY | O_CLOEXEC));
+Fd open_parent(const std::string &root, sv relative, bool create) {
+  Fd folder(::open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+  while (folder) {
+    size_t slash = relative.find('/');
+    if (slash == sv::npos) break;
+    std::string name(relative.substr(0, slash));
+    relative.remove_prefix(slash + 1);
+    int next = openat(folder.get(), name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (next < 0 && errno == ENOENT && create && (mkdirat(folder.get(), name.c_str(), 0755) == 0 || errno == EEXIST))
+      next = openat(folder.get(), name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int err = errno;
+    folder = Fd(next);
+    errno = err;
+  }
+  return folder;
+}
+
+Result<std::string> read_file(const std::string &path, size_t limit, bool follow_link) {
+  Fd fd(::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | (follow_link ? 0 : O_NOFOLLOW)));
   struct stat info{};
   if (!fd || fstat(fd.get(), &info) != 0) return sys_error(cat({"cannot read ", path}), errno);
-  if (S_ISDIR(info.st_mode)) return sys_error(cat({"cannot read ", path}), EISDIR);
+  if (!S_ISREG(info.st_mode)) return fail("not_a_file", {"cannot read ", path, ": it is not a regular file"});
   std::string out;
   size_t expected = info.st_size > 0 ? static_cast<size_t>(info.st_size) : 0;
   if (expected > limit) return fail("too_large", {path, " is larger than ", unum(limit), " bytes"});

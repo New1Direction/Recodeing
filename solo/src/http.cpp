@@ -1,5 +1,6 @@
 #include "http.hpp"
 
+#include <arpa/inet.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -48,7 +49,11 @@ bool parse_url(sv text, Url &out) {
   return !out.host.empty() && parse_u64(out.port, port) && port > 0 && port < 65536;
 }
 
-bool is_loopback(sv host) { return host == "localhost" || host == "::1" || host.starts_with("127."); }
+bool is_loopback(sv host) {
+  if (host == "localhost" || host == "::1") return true;
+  in_addr address{};  // "127.example.com" is a name like any other
+  return inet_pton(AF_INET, std::string(host).c_str(), &address) == 1 && (ntohl(address.s_addr) >> 24) == 127;
+}
 
 // --- reply ----------------------------------------------------------------------------------------
 

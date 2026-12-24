@@ -47,10 +47,6 @@ Status Agent::connect_model() {
   SOLO_TRY(connection, connect(s.service));
   if (s.model.empty() && connection.service->model != nullptr) s.model = connection.service->model;
   if (s.model.empty()) return fail("no_model", {"choose a model for ", s.service, "; /models lists them"});
-  Url url;
-  if (!parse_url(connection.base_url, url)) return fail("bad_url", {"the address of ", s.service, " is not a usable URL"});
-  if (!url.tls && !connection.key.empty() && !is_loopback(url.host))
-    return fail("insecure_url", {"refusing to send a key over plain http to ", url.host});
   connection_ = std::move(connection);
   return ok();
 }
@@ -59,14 +55,16 @@ Status Agent::open_workspace() {
   SOLO_TRY(ws, Workspace::open(state_.workspace, state_.store));
   // A restore that a crash cut short is finished before anything looks at the files.
   auto recovered = ws.recover();
-  if (!recovered) return recovered.error();
-  if (*recovered) notice("finished a file restore that had been interrupted");
+  if (!recovered) notice(cat({"a file restore that had been interrupted is still unfinished: ", recovered.error().message}));
+  if (recovered && *recovered) notice("finished a file restore that had been interrupted");
   workspace_ = std::move(ws);
   return ok();
 }
 
-static std::string read_guidance(const std::string &path) {
-  auto text = read_file(path, 256 << 10);
+// A project's file is taken only when it is one: a link could lead to anything on this machine, and
+// what it leads to would be sent to the model. The person's own may well be a link.
+static std::string read_guidance(const std::string &path, bool own) {
+  auto text = read_file(path, 256 << 10, own);
   if (!text || trim(*text).empty()) return {};
   std::string shown = redact(to_utf8(*text));
   if (shown.size() > (32 << 10)) shown = cat({sv(shown).substr(0, utf8_floor(shown, 32 << 10)), "\n[cut]"});
@@ -95,12 +93,12 @@ std::string Agent::system_prompt() const {
     text += "Long commands go in the background. To wait for a command, a file, a time or CI, use wake_when or a "
             "background command and end your turn: you are woken by a message. Never sleep or poll.\n";
   }
-  text += read_guidance(cat({config_home(), "/AGENTS.md"}));
+  text += read_guidance(cat({config_home(), "/AGENTS.md"}), true);
   // From the repository's top folder down to this one.
   std::vector<std::string> folders{state_.workspace};
   while (!exists(cat({folders.back(), "/.git"})) && folders.back() != "/") folders.emplace_back(dir_name(folders.back()));
   if (folders.back() == "/") folders.resize(1);
-  for (size_t i = folders.size(); i-- > 0;) text += read_guidance(cat({folders[i], "/AGENTS.md"}));
+  for (size_t i = folders.size(); i-- > 0;) text += read_guidance(cat({folders[i], "/AGENTS.md"}), false);
   if (!options_.instructions.empty()) text += cat({"\n\n", options_.instructions});
   return text += hook_text_;
 }
@@ -219,11 +217,12 @@ Task<Result<std::shared_ptr<Agent>>> Agent::resume(std::string id, Emit emit, st
 Task<Unit> Agent::begin() {
   auto self = shared_from_this();
   budget_ = std::make_shared<Budget>(state_.settings.budget, options_.budget);
-  budget_->restore(state_.requests, state_.tokens, state_.cost_known ? std::optional<u64>(state_.cost) : std::nullopt);
+  budget_->restore(state_.requests, state_.tokens, state_.cost, state_.spend_exact, state_.cost_bounded);
   verify_left_ = state_.settings.verify_rounds;
+  // The person's rules and hooks hold for the members of a swarm as well.
+  gate_.rules = config_rules();
+  hooks_.load(state_.workspace);
   if (!options_.swarm_member) {
-    gate_.rules = config_rules();
-    hooks_.load(state_.workspace);
     size_t waiting = static_cast<size_t>(std::count_if(hooks_.all().begin(), hooks_.all().end(), [](const Hook &h) { return !h.trusted; }));
     if (waiting > 0) notice(cat({unum(waiting), " project hooks wait for your trust; see /hooks"}));
     if (hooks_.any("SessionStart")) {
@@ -311,8 +310,19 @@ Status Agent::send(std::string text, bool now, std::string origin) {
     return ok();
   }
   running_ = true;
-  loop().spawn(run());
+  loop().spawn(held(shared_from_this(), run()));
   return ok();
+}
+
+// After something that kept turns from starting: what arrived meanwhile starts one now.
+void Agent::release() {
+  running_ = false;
+  if (!inbox_.empty() && !closing_) {
+    running_ = true;
+    loop().spawn(held(shared_from_this(), run()));
+  } else {
+    idle_.notify_all();
+  }
 }
 
 void Agent::cancel() {
@@ -372,8 +382,7 @@ Task<Result<std::string>> Agent::rewind(u64 n, bool files, bool exact) {
     Result<Restored> done = fail("no_snapshot", {"turn ", missing, " has no snapshot, so its files cannot be taken back; `chat` goes back without them"});
     if (missing.empty()) done = co_await loop().offload(std::move(work));
     if (!done) {
-      running_ = false;
-      idle_.notify_all();
+      release();
       co_return done.error();
     }
     restored = std::move(*done);
@@ -385,8 +394,7 @@ Task<Result<std::string>> Agent::rewind(u64 n, bool files, bool exact) {
   if (written) written = co_await journal_.sync();
   if (written) written = load();
   ledger_.clear();
-  running_ = false;
-  idle_.notify_all();
+  release();
   if (!written) co_return written.error();
   co_return restored_json(restored, dropped);
 }
@@ -407,13 +415,14 @@ Task<Result<std::string>> Agent::fork(u64 n, std::string folder) {
     return ws.clone(*tree, folder, booth);
   };
   auto cloned = co_await loop().offload(std::move(work));
-  running_ = false;
-  idle_.notify_all();
-  if (!cloned) co_return cloned.error();
+  if (!cloned) {
+    release();
+    co_return cloned.error();
+  }
 
   // The new session's journal is this one's, under a new name, taken back to where it branches.
   std::string home = cat({sessions_home(), "/", id});
-  if (Status made = make_dirs(cat({home, "/out"})); !made) co_return made.error();
+  Status copied = make_dirs(cat({home, "/out"}));
   char *real = realpath(folder.c_str(), nullptr);
   Out first;
   first.obj().kv("t", "session").kv("v", "recode-solo-journal@v1").kv("id", id).kv("created", iso_time(wall_ms()));
@@ -422,9 +431,12 @@ Task<Result<std::string>> Agent::fork(u64 n, std::string folder) {
   first.key("settings").obj();
   state_.settings.write(first);
   first.end().end();
-  auto journal = Journal::create(cat({home, "/journal.jsonl"}), first.text());
-  if (!journal) co_return journal.error();
-  Status copied = Journal::read(journal_.path(), [&](Json line) {
+  Result<Journal> journal = copied ? Journal::create(cat({home, "/journal.jsonl"}), first.text()) : Result<Journal>(copied.error());
+  if (!journal) {
+    release();
+    co_return journal.error();
+  }
+  copied = Journal::read(journal_.path(), [&](Json line) {
     sv type = line["t"].plain();
     // What was spent and waited for stays with the original.
     if (type == "session" || type == "used" || type == "wake") return true;
@@ -436,6 +448,7 @@ Task<Result<std::string>> Agent::fork(u64 n, std::string folder) {
     copied = journal->append(back.text());
   }
   if (copied) copied = co_await journal->sync();
+  release();
   if (!copied) co_return copied.error();
   Out out;
   out.obj().kv("id", id).kv("workspace", folder).kv("files", cloned->files).kv("shared_blocks", cloned->shared).end();
@@ -452,8 +465,7 @@ Task<Result<std::string>> Agent::restore(std::string snapshot, std::vector<std::
   };
   auto done = co_await loop().offload(std::move(work));
   ledger_.clear();
-  running_ = false;
-  idle_.notify_all();
+  release();
   if (!done) co_return done.error();
   co_return restored_json(*done, "");
 }

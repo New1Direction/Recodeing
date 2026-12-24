@@ -93,7 +93,7 @@ Task<Unit> Agent::run_turn(Message first) {
     turn->before_taken = true;
   } else {
     if (state_.settings.snapshots) {
-      loop().spawn(take_before(turn));
+      loop().spawn(held(shared_from_this(), take_before(turn)));
     } else {
       turn->before_taken = true;
     }
@@ -145,7 +145,7 @@ Task<std::string> Agent::rounds(TurnWork &turn) {
 
     ModelReply &reply = outcome.reply;
     reply.text = to_utf8(reply.text);
-    if (reply.text.empty() && reply.calls.empty()) {
+    if (trim(reply.text).empty() && reply.calls.empty()) {
       if (reply.stop == Stop::refusal) co_return turn.error = "the model declined to answer", "refused";
       if (reply.stop == Stop::length) co_return turn.error = "the reply was cut off before it said anything", "length";
       co_return "done";  // nothing to keep: an empty message would be refused when sent back
@@ -257,25 +257,26 @@ Task<ModelOutcome> Agent::ask(TurnWork &turn) {
   turn.requests += outcome.attempts;
   turn.resent += outcome.resent;
   turn.model = state_.settings.model;
-  const Usage &usage = outcome.reply.usage;
-  bool counted = outcome.kind == ModelOutcome::Kind::ok && usage.prompt() && usage.output;
-  turn.tokens_known &= counted || outcome.kind != ModelOutcome::Kind::ok;
-  if (outcome.resent > 0 || outcome.kind == ModelOutcome::Kind::unknown) turn.tokens_known = false;
+  // Counts from a reply that did not end are not the bill, so they are not shown as if they were.
+  Usage usage;
+  if (outcome.kind == ModelOutcome::Kind::ok) usage = outcome.reply.usage;
+  turn.tokens_known &= outcome.exact;
   turn.input += usage.input.value_or(0);
   turn.output += usage.output.value_or(0);
   turn.cache_read += usage.cache_read.value_or(0);
   turn.cache_write += usage.cache_write.value_or(0);
-  turn.cost += outcome.cost.value_or(0);
-  turn.cost_known &= outcome.cost.has_value() || outcome.attempts == 0;
+  std::optional<u64> cost = outcome.exact && outcome.cost_bounded ? std::optional<u64>(outcome.cost) : std::nullopt;
+  turn.cost += outcome.cost;
+  turn.cost_known &= cost.has_value();
   if (!turn.first_text_ms && outcome.first_text_ms != 0) turn.first_text_ms = mono_ms() - turn.started - outcome.total_ms + outcome.first_text_ms;
   if (outcome.attempts > 0) {
     Out used;
     used.obj().kv("t", "used").kv("requests", outcome.attempts);
-    used.kv("tokens", usage.prompt().value_or(0) + usage.output.value_or(0)).kv("cost_micro_usd", outcome.cost).end();
+    used.kv("tokens", outcome.tokens).kv("cost_micro_usd", outcome.cost).kv("exact", outcome.exact).kv("bounded", outcome.cost_bounded).end();
     if (Status written = record(used); !written) notice(written.error().message);
     Out out;
     out.kv("input", usage.input).kv("output", usage.output).kv("cache_read", usage.cache_read).kv("cache_write", usage.cache_write);
-    out.kv("cost_micro_usd", outcome.cost).kv("ms", outcome.total_ms);
+    out.kv("cost_micro_usd", cost).kv("ms", outcome.total_ms);
     emit("usage", out);
   }
   co_return outcome;
@@ -356,7 +357,14 @@ Task<ToolResult> Agent::run_call(TurnWork &turn, Call call) {
     co_return tool_error("The arguments were not a JSON object. Send the call again.");
   Json args = *parsed;
   Effect effect = tool->effect;
-  std::string subject = call_subject(call.name, args);
+  // Everything the call names is judged, and the strictest answer counts.
+  std::vector<std::string> subjects = call_subjects(call.name, args, workspace_->root());
+  Verdict verdict = gate_.check(call.name, effect, subjects[0]);
+  for (size_t i = 1; i < subjects.size() && verdict.kind != Verdict::Kind::reject; i++) {
+    Verdict one = gate_.check(call.name, effect, subjects[i]);
+    if (static_cast<int>(one.kind) > static_cast<int>(verdict.kind)) verdict = one;
+  }
+  if (verdict.kind == Verdict::Kind::reject) co_return tool_error(cat({"Not allowed: ", verdict.reason, "."}));
 
   bool allowed = false;
   if (hooks_.any("PreToolUse")) {
@@ -367,16 +375,7 @@ Task<ToolResult> Agent::run_call(TurnWork &turn, Call call) {
     if (hook.blocked) co_return tool_error(cat({"Blocked by a hook: ", hook.reason}));
     allowed = hook.allowed;
   }
-  Verdict verdict = gate_.check(call.name, effect, subject);
-  // Every file a patch names is judged, not only the first.
-  if (verdict.kind == Verdict::Kind::allow && call.name == "patch") {
-    args["edits"].each([&](Json edit) {
-      Verdict one = gate_.check(call.name, effect, edit["path"].str());
-      if (static_cast<int>(one.kind) > static_cast<int>(verdict.kind)) verdict = one;
-    });
-  }
-  if (verdict.kind == Verdict::Kind::reject) co_return tool_error(cat({"Not allowed: ", verdict.reason, "."}));
-  if (verdict.kind == Verdict::Kind::ask && !allowed && !co_await approve(turn, call, verdict.reason))
+  if (verdict.kind == Verdict::Kind::ask && !allowed && !co_await approve(call, subjects, verdict.reason))
     co_return tool_error("The person did not allow this. Do not try to reach the same end another way; ask or go on without it.");
 
   if (effect != Effect::read) {
@@ -408,8 +407,8 @@ Task<ToolResult> Agent::run_call(TurnWork &turn, Call call) {
     submitted_ = std::string(args.raw());
     result.text = "submitted";
   } else {
-    std::function<ToolResult()> work = [name = call.name, text = call.args, ws = *workspace_, ledger = ledger_] {
-      return run_file_tool(name, Json(text), ws, ledger);
+    std::function<ToolResult()> work = [name = call.name, text = call.args, ws = *workspace_, ledger = ledger_, gate = gate_] {
+      return run_file_tool(name, Json(text), ws, ledger, gate);
     };
     result = co_await loop().offload(std::move(work));
   }
@@ -426,7 +425,7 @@ Task<ToolResult> Agent::run_call(TurnWork &turn, Call call) {
   co_return result;
 }
 
-Task<bool> Agent::approve(TurnWork &, const Call &call, std::string why) {
+Task<bool> Agent::approve(const Call &call, std::vector<std::string> subjects, std::string why) {
   if (!options_.interactive) {
     notice(cat({"nobody can be asked, so ", call.name, " was refused (", why, ")"}));
     co_return false;
@@ -434,8 +433,8 @@ Task<bool> Agent::approve(TurnWork &, const Call &call, std::string why) {
   auto approval = std::make_shared<Approval>();
   std::string id = make_id("ask");
   approvals_[id] = approval;
-  auto args = json_parse(call.args);
-  std::string subject = args ? call_subject(call.name, *args) : std::string();
+  std::string subject;
+  for (const std::string &one : subjects) subject += cat({subject.empty() ? "" : ", ", one});
   Out out;
   out.kv("id", id).kv("name", call.name).kv("subject", clip(subject, 4000)).kv("why", why).kraw("args", call.args.size() < 20000 ? call.args : "{}");
   emit("approval", out);
@@ -444,7 +443,9 @@ Task<bool> Agent::approve(TurnWork &, const Call &call, std::string why) {
   }
   approvals_.erase(id);
   bool allow = approval->allow.value_or(false);
-  if (allow && approval->remember) gate_.remembered.push_back(cat({call.name, "\n", subject}));
+  if (allow && approval->remember) {
+    for (const std::string &one : subjects) gate_.remembered.push_back(cat({call.name, "\n", one}));
+  }
   Out done;
   done.kv("id", id).kv("allow", allow);
   emit("approval.done", done);
@@ -656,7 +657,7 @@ Task<Unit> Agent::finish_turn(TurnWork &turn, std::string status) {
   emit("turn.end", out);
   if (s.github && !options_.swarm_member) {
     tasks_++;
-    loop().spawn(github_status());
+    loop().spawn(held(shared_from_this(), github_status()));
   }
   turn_cancel_.reset();
   co_return Unit{};

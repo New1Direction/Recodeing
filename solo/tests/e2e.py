@@ -17,11 +17,12 @@ import harness  # noqa: E402
 def main():
     harness.BINARY = os.path.abspath(sys.argv[1])
     import e2e_agent
+    import e2e_guard
     import e2e_swarm
     import e2e_terminal
     wanted = sys.argv[2:]
-    tests = [(name, fn) for module in (e2e_agent, e2e_swarm, e2e_terminal) for name, fn in vars(module).items()
-             if name.startswith("test_") and (not wanted or any(w in name for w in wanted))]
+    tests = [(name, fn) for module in (e2e_agent, e2e_guard, e2e_swarm, e2e_terminal) for name, fn in vars(module).items()
+             if name.startswith("test_") and fn.__module__ == module.__name__ and (not wanted or any(w in name for w in wanted))]
     failed = []
 
     def run(test):

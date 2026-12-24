@@ -11,6 +11,10 @@
 #include "json.hpp"
 #include "snapshot_internal.hpp"
 
+extern "C" {
+#include "sha256.h"
+}
+
 namespace solo {
 
 int Workspace::crash_at = 0;
@@ -19,40 +23,49 @@ namespace {
 void maybe_crash() {
   if (Workspace::crash_at != 0 && --Workspace::crash_at == 0) _exit(99);
 }
-
-// Whether a folder on the way to `path` is a symlink: writing there would leave the project.
-bool parent_is_link(const std::string &root, sv path) {
-  for (size_t slash = path.find('/'); slash != sv::npos; slash = path.find('/', slash + 1)) {
-    struct stat info{};
-    if (lstat(cat({root, "/", path.substr(0, slash)}).c_str(), &info) != 0) return false;
-    if (S_ISLNK(info.st_mode)) return true;
-  }
-  return false;
-}
 }  // namespace
 
+// The hash of an open file, read in pieces.
+static bool hash_file(int fd, Hash &hash) {
+  std::vector<char> buffer(65536);
+  rcn_sha256_ctx sha;
+  rcn_sha256_init(&sha);
+  for (ssize_t got; (got = ::read(fd, buffer.data(), buffer.size())) != 0;) {
+    if (got < 0 && errno == EINTR) continue;
+    if (got < 0) return false;
+    rcn_sha256_update(&sha, reinterpret_cast<const u8 *>(buffer.data()), static_cast<size_t>(got));
+  }
+  rcn_sha256_final(&sha, hash.data());
+  return true;
+}
+
 Workspace::Now Workspace::look(const std::string &path) const {
-  std::string full = cat({root_, "/", path});
   Now now;
+  Fd folder = open_parent(root_, path, false);
+  if (!folder) {
+    // Nothing of ours is behind a link or below a file, but only "not there" means free to create.
+    now.absent = errno == ENOENT || (errno == ENOTDIR && !parent_is_link(root_, path));
+    return now;
+  }
+  std::string name(base_name(path));
   struct stat info{};
-  if (lstat(full.c_str(), &info) != 0) {
-    now.absent = errno == ENOENT || errno == ENOTDIR;
+  if (fstatat(folder.get(), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0) {
+    now.absent = errno == ENOENT;
     return now;
   }
   now.absent = S_ISDIR(info.st_mode);  // a folder in its place: the file itself is absent
   Entry entry;
   if (S_ISLNK(info.st_mode)) {
     std::string target(4096, 0);
-    ssize_t size = readlink(full.c_str(), target.data(), target.size());
+    ssize_t size = readlinkat(folder.get(), name.c_str(), target.data(), target.size());
     if (size < 0) return now;
     entry.kind = 'l';
     entry.mode = 0777;
     entry.hash = hash_of(sv(target).substr(0, static_cast<size_t>(size)));
-  } else if (S_ISREG(info.st_mode)) {
-    auto data = read_file(full, kMaxFile);
-    if (!data) return now;
+  } else if (S_ISREG(info.st_mode) && static_cast<u64>(info.st_size) <= kMaxFile) {
+    Fd fd(openat(folder.get(), name.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+    if (!fd || !hash_file(fd.get(), entry.hash)) return now;
     entry.mode = info.st_mode & 0777;
-    entry.hash = hash_of(*data);
   } else {
     return now;
   }
@@ -179,20 +192,20 @@ Status Workspace::run(std::vector<Op> ops, const std::string &safety, Restored &
     if (op.to && op.to->kind == 'f') temps.push_back(temp_name(root_, op.path, id));
   }
   if (!temps.empty()) make_durable(temps);
-  if (auto finished = finish_plan(); !finished) return finished.error();
+  if (auto finished = finish_plan(true); !finished) return finished.error();
   return ok();
 }
 
 Result<bool> Workspace::recover() {
   if (!exists(journal_)) return false;
   Lock lock(store_);
-  return finish_plan();
+  return finish_plan(false);
 }
 
 // The second half of every restore, whether the first half ran a moment ago or before a crash.
 // Doing any step twice is harmless, and a file that is neither as the plan found it nor as the
 // plan wants it is newer work than ours: it is left alone.
-Result<bool> Workspace::finish_plan() {
+Result<bool> Workspace::finish_plan(bool fresh) {
   if (!exists(journal_)) return false;
   auto text = read_file(journal_);
   if (!text) return text.error();
@@ -213,37 +226,48 @@ Result<bool> Workspace::finish_plan() {
   if (damaged) return fail("bad_restore_plan", {"an unfinished restore plan is damaged"});
 
   std::vector<std::string> folders{root_};
+  Error full;  // the disk, that is: the one trouble that waiting can cure
   // Deletions come first, and folders they leave empty go with them, so that a file can take the
-  // place of a folder and the other way round.
+  // place of a folder and the other way round. What cannot be deleted or replaced - a read-only
+  // folder, another owner - is left and reported as a conflict: a plan that waited for it would
+  // hold up everything after it, and act long after anybody expects it to.
   for (const Op &op : ops) {
-    if (op.to || parent_is_link(root_, op.path) || !look(op.path).is(op.from)) continue;
-    std::string full = cat({root_, "/", op.path});
-    if (unlink(full.c_str()) != 0 && errno != ENOENT) return sys_error(cat({"cannot delete ", op.path}), errno);
-    folders.emplace_back(dir_name(full));
+    if (op.to || !look(op.path).is(op.from)) continue;
+    Fd folder = open_parent(root_, op.path, false);
+    if (!folder || unlinkat(folder.get(), std::string(base_name(op.path)).c_str(), 0) != 0) continue;
+    folders.emplace_back(dir_name(cat({root_, "/", op.path})));
     maybe_crash();
   }
   for (const Op &op : ops) {
-    if (op.to) continue;
+    if (op.to || parent_is_link(root_, op.path)) continue;
     std::string folder(dir_name(cat({root_, "/", op.path})));
     while (folder.size() > root_.size() && rmdir(folder.c_str()) == 0) folder = dir_name(folder);
   }
   for (const Op &op : ops) {
     if (!op.to) continue;
-    std::string full = cat({root_, "/", op.path}), temp = temp_name(root_, op.path, id);
+    std::string temp = temp_name(root_, op.path, id);
     Now now = look(op.path);
-    if (now.is(op.to) || parent_is_link(root_, op.path) || !now.is(op.from)) {
+    if (now.is(op.to) || !now.is(op.from)) {
       unlink(temp.c_str());
       continue;
     }
-    if (!exists(temp)) SOLO_CHECK(stage(op, temp));
-    if (Status made = make_dirs(std::string(dir_name(full)), 0755);
-        !made || rename(temp.c_str(), full.c_str()) != 0) {
-      unlink(temp.c_str());  // something unknown is in the way; reported as a conflict
+    // A crash can have stopped the copying itself, so what an earlier run left is not trusted.
+    if (!fresh) {
+      if (Status staged = stage(op, temp); !staged) {
+        unlink(temp.c_str());
+        if (staged.error().code == "disk_full") full = staged.error();
+        continue;
+      }
+    }
+    Fd folder = open_parent(root_, op.path, true);
+    if (!folder || renameat(AT_FDCWD, temp.c_str(), folder.get(), std::string(base_name(op.path)).c_str()) != 0) {
+      unlink(temp.c_str());
       continue;
     }
-    folders.emplace_back(dir_name(full));
+    folders.emplace_back(dir_name(cat({root_, "/", op.path})));
     maybe_crash();
   }
+  if (!full.code.empty()) return full;  // the plan stays, and is tried again
   std::sort(folders.begin(), folders.end());
   folders.erase(std::unique(folders.begin(), folders.end()), folders.end());
   for (const std::string &folder : folders) sync_dir(folder);
@@ -338,12 +362,26 @@ Result<Restored> Workspace::apply(const Tree &from, const Tree &to, bool all_or_
   SOLO_TRY(now, capture());
   Restored result;
   std::vector<Op> ops;
+  // Whether a folder is there only until this change: everything in it is deleted by it.
+  auto goes_away = [&](const std::string &path) {
+    if (!is_dir(cat({root_, "/", path}))) return false;
+    std::string inside = path + "/";
+    for (const std::string &unknown : now.unknown) {
+      if (unknown.starts_with(inside)) return false;
+    }
+    for (const Entry &entry : now.entries) {
+      if (!entry.path.starts_with(inside)) continue;
+      const Entry *before = from.find(entry.path);
+      if (before == nullptr || !before->same(entry) || to.find(entry.path) != nullptr) return false;
+    }
+    return true;
+  };
   each_difference(from, to, [&](const Entry *x, const Entry *y) {
     const std::string &path = x != nullptr ? x->path : y->path;
     if ((x == nullptr && from.is_unknown(path)) || (y == nullptr && to.is_unknown(path))) return;
     const Entry *current = now.find(path);
     if (current == nullptr ? y == nullptr : y != nullptr && current->same(*y)) return;  // already so
-    bool expected = current == nullptr ? x == nullptr && !exists(cat({root_, "/", path}))
+    bool expected = current == nullptr ? x == nullptr && (!exists(cat({root_, "/", path})) || goes_away(path))
                                        : x != nullptr && current->same(*x);
     if (!expected) {
       result.conflicts.push_back(path);

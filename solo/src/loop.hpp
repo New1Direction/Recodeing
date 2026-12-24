@@ -15,6 +15,7 @@
 #include <coroutine>
 #include <functional>
 #include <map>
+#include <memory>
 
 #include "base.hpp"
 
@@ -221,6 +222,15 @@ class Loop {
   bool stopping_ = false;
   u64 wakeups_ = 0;
 };
+
+// Keeps an object alive until a coroutine of its own has ended. A coroutine starts only when the loop
+// gets to it, so a pointer taken in its first line can come too late.
+template <class T>
+Task<Unit> held(std::shared_ptr<T> owner, Task<Unit> task) {
+  (void)co_await task;
+  (void)owner;
+  co_return Unit{};
+}
 
 // The one loop of the process.
 Loop &loop();

@@ -50,7 +50,7 @@ def test_race_is_decided_by_checks_and_benchmark():
         # gamma is fastest but wrong; delta edited the test, which was put back; beta beats alpha.
         assert done["winner"] == 2, done
         assert [by[n]["passed"] for n in (1, 2, 3, 4)] == [True, True, False, False]
-        assert by[2]["bench"] == 10 and by[6]["same_as"] == 2 or by[2]["same_as"] == 6
+        assert by[2]["bench"] == 10 and (by[6].get("same_as") == 2 or by[2].get("same_as") == 6)  # whichever came first
         assert sum(m.get("same_as", 0) != 0 for m in done["members"]) == 4  # equal results are judged once
         assert place.read("app.py") == FILES["app.py"]  # nothing has reached the project
         applied = solo.ask("swarm.apply")

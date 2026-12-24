@@ -323,10 +323,11 @@ def test_idle_session_does_not_wake():
         time.sleep(2.5)  # worker threads leave after two seconds
         before = solo.ask("stats")["loop_wakeups"]
         ticks = lambda: open(f"/proc/{solo.process.pid}/stat").read().split()[13:15]  # noqa: E731
-        cpu = ticks()
+        linux = os.path.exists("/proc/self/stat")
+        cpu = ticks() if linux else None
         time.sleep(3)
         assert solo.ask("stats")["loop_wakeups"] - before <= 2, "an idle session woke up"
-        if os.path.exists("/proc/self/stat"):
+        if linux:
             assert ticks() == cpu
             assert len(os.listdir(f"/proc/{solo.process.pid}/task")) == 1
     model.close()

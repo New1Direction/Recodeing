@@ -343,7 +343,10 @@ static void test_budget() {
   CHECK(bool(two.admit({100, 600})));
   CHECK_EQ(top->requests(), 2);
   two.settle({100, 600}, std::nullopt, std::nullopt);  // unknown use counts as all of the hold
-  CHECK_EQ(*top->cost(), 700);
+  CHECK(!top->cost());  // so the total is no longer known,
+  Status full = one.admit({1, 301});
+  CHECK(!full && full.error().code == "budget_cost");  // but the ceiling still counts the most it can be: 700
+  CHECK(bool(one.admit({1, 300})));
   CHECK(!one.admit({100, std::nullopt}));  // no price, no ceiling
   Budget few(BudgetLimits{1, 0, 0, 0});
   CHECK(bool(few.admit({})));

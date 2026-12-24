@@ -116,7 +116,13 @@ Error sys_error(sv what, int err);
 Error fail(sv code, std::initializer_list<sv> message);
 
 constexpr size_t kNoLimit = SIZE_MAX;
-Result<std::string> read_file(const std::string &path, size_t limit = kNoLimit);
+// Regular files only: a pipe or a device could keep the reader waiting for ever.
+Result<std::string> read_file(const std::string &path, size_t limit = kNoLimit, bool follow_link = true);
+// Opens the folder that holds `relative`, below `root`, following no link on the way. With `create`,
+// folders that are missing are made. What is then done with the descriptor happens in that very
+// folder, whatever becomes of the path meanwhile. On failure errno says why; ELOOP or ENOTDIR for a
+// link or a file in the way.
+Fd open_parent(const std::string &root, sv relative, bool create);
 bool write_all(int fd, sv data);
 // Replaces `path` in one step: a temporary file beside it, fsync, rename, fsync of the folder.
 Status write_file_atomic(const std::string &path, sv data, u32 mode = 0600);

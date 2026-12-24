@@ -66,6 +66,10 @@ Result<Json> json_parse(sv text);
 // Appends `text` as a JSON string with its quotes. `text` must be UTF-8.
 void json_quote(std::string &out, sv text);
 
+// JSON that came from elsewhere may be spread over lines. Line ends cannot stand inside its strings,
+// so blanks in their place change nothing, and it fits a file or a protocol of one record a line.
+void json_one_line(std::string &json);
+
 // Writes JSON and keeps track of the commas.
 //   Out o; o.obj().kv("a", 1).key("b").arr().val("x").end().end();
 class Out {

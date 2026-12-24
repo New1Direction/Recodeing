@@ -95,8 +95,9 @@ class Workspace {
 
   // Makes the folder equal to `target`, except what is unknown. `only`: just these paths.
   Result<Restored> restore(const Tree &target, const std::vector<std::string> *only = nullptr);
-  // Takes back what the turns did, newest first, and nothing else. Where a file is not as the
-  // turn left it, somebody changed it since: it stays, and is reported.
+  // Takes back what happened during the turns, newest first. Where a file is not as the turn left
+  // it, somebody changed it since: it stays, and is reported. An edit made while a turn ran cannot
+  // be told from the turn's own.
   Result<Restored> undo(const std::vector<TurnSpan> &turns);
   // Brings the changes between two trees into this folder; a file that is not as `from` has it
   // is a conflict. With `all_or_nothing` a conflict stops everything before it starts.
@@ -125,11 +126,12 @@ class Workspace {
   std::string object_path(const Hash &hash) const;
   Status list_paths(std::vector<std::string> &paths, std::vector<std::string> &unknown) const;
   Status store_file(int fd, u64 size, Hash &hash) const;
-  std::vector<Cached> load_index(u64 &written) const;
-  void save_index(const std::vector<Cached> &entries, u64 started) const;
+  std::vector<Cached> load_index(u64 &written, std::string &last) const;
+  void save_index(const std::vector<Cached> &entries, u64 started, sv note) const;
   Status write_tree(Tree &tree) const;
   Status run(std::vector<Op> ops, const std::string &safety, Restored &result);
-  Result<bool> finish_plan();  // with the lock held
+  // With the lock held. `fresh`: the files put beside the targets were made by this very call.
+  Result<bool> finish_plan(bool fresh);
   Status stage(const Op &op, const std::string &temp) const;
   // What is at a path at this moment.
   struct Now {

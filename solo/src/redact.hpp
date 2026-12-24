@@ -9,11 +9,15 @@
 namespace solo {
 
 std::string redact(sv text);
+// The same with every line still a line of its own, also those of a private key, so that numbers of
+// lines stay true.
+std::string redact_lines(sv text);
 
 // Redacts a stream in pieces. A secret cut in half by the end of a chunk is not recognisable, so
 // an unfinished line waits for the rest of it, and a private key waits for its end.
 class Redactor {
  public:
+  explicit Redactor(bool keep_lines = false) : keep_lines_(keep_lines) {}
   // Appends what is safe to show to `out`.
   void feed(sv bytes, std::string &out);
   void finish(std::string &out);
@@ -22,6 +26,7 @@ class Redactor {
   void line(sv text, std::string &out);
   std::string held_;
   bool in_key_ = false;
+  bool keep_lines_;
 };
 
 // Keeps the first and last bytes of a stream that may be any length.

@@ -41,7 +41,7 @@ Task<ToolResult> Agent::command_tool(TurnWork &turn, Json args) {
       co_return tool_error(written.error().message);
     }
     tasks_++;
-    loop().spawn(background(running, std::move(*argv), cwd, timeout));
+    loop().spawn(held(shared_from_this(), background(running, std::move(*argv), cwd, timeout)));
     turn.commands.push_back({id, text, {}, true, 0});
     co_return ToolResult{cat({"started in the background as ", id, "\nA message will arrive when it ends. Read its output so far with command_status."}), false, {}};
   }
@@ -132,7 +132,7 @@ Task<Unit> Agent::background(std::shared_ptr<RunningCommand> running, std::vecto
                            "` printed the line you waited for; it goes on running:\n", found, "\n</wake>"}), "wake"});
     if (!running_ && state_.wake_turns < state_.settings.max_wakes) {
       running_ = true;
-      loop().spawn(run());
+      loop().spawn(held(shared_from_this(), run()));
     }
   };
   Exit exit = co_await run_command(std::move(command), std::move(on_output), &running->cancel, [running](i64 pid) { running->pid = pid; });
@@ -259,7 +259,7 @@ void Agent::start_wake(const Wake &wake) {
   auto cancel = std::make_shared<Cancel>(life_.get());
   watching_[wake.id] = cancel;
   tasks_++;
-  loop().spawn(watch(wake, cancel));
+  loop().spawn(held(shared_from_this(), watch(wake, cancel)));
 }
 
 // After a restart: what was waited for is waited for again, and what cannot be is said.

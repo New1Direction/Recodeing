@@ -31,18 +31,19 @@ class Budget {
   };
   // Takes room for the most a request can use. The error says which limit has no room.
   Status admit(const Hold &hold);
-  // Replaces the hold with what was used. Unknown use keeps the whole hold as spent, and makes
-  // the known total a lower bound.
+  // Replaces the hold with what was used. When that is unknown the whole hold counts as spent: the
+  // ceiling still holds, and the total is from then on "at most", no longer exact.
   void settle(const Hold &hold, std::optional<u64> tokens, std::optional<u64> cost);
 
   void set_limits(Limits limits) { limits_ = limits; }
   const Limits &limits() const { return limits_; }
   u64 requests() const { return requests_; }
-  u64 tokens() const { return tokens_; }
-  std::optional<u64> cost() const { return cost_known_ ? std::optional<u64>(cost_) : std::nullopt; }
+  u64 tokens() const { return tokens_; }  // at most, when !exact()
+  bool exact() const { return exact_; }
+  std::optional<u64> cost() const { return exact_ && bounded_ ? std::optional<u64>(cost_) : std::nullopt; }
   void describe(Out &out) const;
   // Counts what an earlier process of the same session already used.
-  void restore(u64 requests, u64 tokens, std::optional<u64> cost);
+  void restore(u64 requests, u64 tokens, u64 cost, bool exact, bool bounded);
 
  private:
   Status room(const Hold &hold) const;
@@ -51,7 +52,8 @@ class Budget {
   u64 started_;
   u64 requests_ = 0, tokens_ = 0, cost_ = 0;
   u64 held_tokens_ = 0, held_cost_ = 0;
-  bool cost_known_ = true;
+  bool exact_ = true;    // the totals are what was used, not the most that can have been
+  bool bounded_ = true;  // cost_ is at least an upper bound
 };
 
 struct ModelRequest {
@@ -83,7 +85,10 @@ struct ModelOutcome {
   int attempts = 0;
   int resent = 0;  // times an unknown outcome was asked for again
   u64 first_text_ms = 0, total_ms = 0;
-  std::optional<u64> cost;
+  // What all attempts used, for the budget and the journal. With `exact` false it is the most they
+  // can have used; `cost_bounded` false means the model has no price.
+  u64 tokens = 0, cost = 0;
+  bool exact = true, cost_bounded = true;
   std::string code() const;
 };
 

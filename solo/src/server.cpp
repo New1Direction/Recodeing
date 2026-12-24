@@ -107,7 +107,7 @@ struct Client : std::enable_shared_from_this<Client> {
         std::string line = buffer.substr(from, end - from);
         if (trim(line).empty()) continue;
         pending++;
-        loop().spawn(answer(std::move(line)));
+        loop().spawn(held(shared_from_this(), answer(std::move(line))));
       }
       buffer.erase(0, from);
       if (buffer.size() > kMaxLine) break;
@@ -127,7 +127,7 @@ Task<int> serve_stdio(Engine &engine) {
   fcntl(1, F_SETFL, out_flags | O_NONBLOCK);
   auto client = std::make_shared<Client>(engine, 0, 1);
   int token = engine.listen([client](const std::shared_ptr<const std::string> &line) { client->push(line, true); });
-  loop().spawn(client->write_loop());
+  loop().spawn(held(client, client->write_loop()));
   loop().spawn([](Engine &engine, std::shared_ptr<Client> client) -> Task<Unit> {
     while (!engine.quitting) (void)co_await loop().wait(engine.quit);
     client->cancel.fire();
@@ -215,7 +215,7 @@ Task<int> serve_socket(Engine &engine, std::string path) {
       LoopFd write_side(dup(raw));  // reading and writing are waited for separately
       auto client = std::make_shared<Client>(engine, fd.get(), write_side.get());
       int token = engine.listen([client](const std::shared_ptr<const std::string> &line) { client->push(line, true); });
-      loop().spawn(client->read_loop());
+      loop().spawn(held(client, client->read_loop()));
       (void)co_await client->write_loop();
       engine.unlisten(token);
       while (!client->input_over || client->pending > 0) (void)co_await loop().wait(client->changed);

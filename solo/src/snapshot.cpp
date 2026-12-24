@@ -14,13 +14,13 @@
 
 #include "json.hpp"
 #include "loop.hpp"
+#include "proc.hpp"
 #include "recode_engine.h"
 #include "recode_native.h"
 extern "C" {
 #include "sha256.h"
 }
 
-extern char **environ;
 
 namespace solo {
 
@@ -39,16 +39,17 @@ i64 ctime_ns(const struct stat &s) { return stat_ns(s.st_ctim); }
 #endif
 
 // Runs git and returns its stdout. For the worker threads, so it blocks.
-Result<std::string> git(const std::string &folder, std::vector<const char *> args) {
-  args.insert(args.begin(), {"git", "-C", folder.c_str()});
+Result<std::string> git(const std::string &folder, std::vector<const char *> args, std::vector<std::string> *closed) {
+  // This git runs outside the sandbox, and a command in the sandbox can write .git/config. The one
+  // setting there that makes listing files run a program is overruled, and there is nothing in the
+  // environment worth taking either.
+  args.insert(args.begin(), {"git", "-c", "core.fsmonitor=false", "-C", folder.c_str()});
   args.push_back(nullptr);
-  // Set on top of the environment: never take a lock just to refresh the user's index, and never
-  // look at a repository some variable names instead of this one.
-  std::vector<std::string> env_text;
-  for (char **entry = environ; *entry != nullptr; entry++) {
-    if (!sv(*entry).starts_with("GIT_")) env_text.emplace_back(*entry);
-  }
+  std::vector<std::string> env_text = command_env();
+  // Never take a lock just to refresh the person's index. Messages in English, to be read below.
   env_text.emplace_back("GIT_OPTIONAL_LOCKS=0");
+  std::erase_if(env_text, [](const std::string &entry) { return entry.starts_with("LC_ALL=") || entry.starts_with("LANG="); });
+  env_text.emplace_back("LC_ALL=C");
   std::vector<const char *> envp;
   for (const std::string &entry : env_text) envp.push_back(entry.c_str());
   envp.push_back(nullptr);
@@ -63,13 +64,27 @@ Result<std::string> git(const std::string &folder, std::vector<const char *> arg
   std::string out;
   std::vector<u8> buffer(65536);
   rcn_pump_event event{};
+  std::string warnings;
   while (rcn_proc_pump(proc, -1, buffer.data(), buffer.size(), &event) == RCN_OK && event.kind != RCN_EV_EXIT) {
-    if (event.kind == RCN_EV_STDOUT) out.append(reinterpret_cast<char *>(buffer.data()), event.len);
+    sv bytes(reinterpret_cast<char *>(buffer.data()), event.len);
+    if (event.kind == RCN_EV_STDOUT) out += bytes;
+    if (event.kind == RCN_EV_STDERR && warnings.size() < (1u << 20)) warnings += bytes;
+  }
+  // A folder git may not read is left out of its list with only a warning. It is not empty for that.
+  sv rest = warnings, line;
+  while (next_line(rest, line)) {
+    constexpr sv kClosed = "could not open directory '";
+    size_t from = line.find(kClosed);
+    size_t to = line.rfind('\'');
+    if (from == sv::npos || to <= from + kClosed.size()) continue;
+    std::string path(line.substr(from + kClosed.size(), to - from - kClosed.size()));
+    if (!path.ends_with('/')) path += '/';
+    if (closed != nullptr) closed->push_back(std::move(path));
   }
   rcn_exit_info info{};
   bool good = rcn_proc_exit_info(proc, &info) == RCN_OK && info.exited != 0 && info.exit_code == 0;
   rcn_proc_free(proc);
-  if (!good) return fail("git_failed", {"git ", args[3], " failed"});
+  if (!good) return fail("git_failed", {"git ", args[5], " failed"});
   return out;
 }
 
@@ -188,13 +203,15 @@ Status Workspace::list_paths(std::vector<std::string> &paths, std::vector<std::s
     // Two questions at once: which files count, and which are being ignored.
     Result<std::string> ignored = std::string();
     std::thread other([&] {
-      ignored = git(root_, {"ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"});
+      ignored = git(root_, {"ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"}, nullptr);
     });
-    Result<std::string> listed = git(root_, {"ls-files", "-z", "--cached", "--others", "--exclude-standard"});
+    std::vector<std::string> closed;
+    Result<std::string> listed = git(root_, {"ls-files", "-z", "--cached", "--others", "--exclude-standard"}, &closed);
     other.join();
     if (listed && ignored) {
       split_nul(*listed, paths);
       split_nul(*ignored, unknown);
+      unknown.insert(unknown.end(), closed.begin(), closed.end());
       if (paths.size() > kMaxFiles) return fail("too_many_files", {"more than ", unum(kMaxFiles), " files"});
       return ok();
     }
@@ -212,7 +229,15 @@ Result<std::vector<std::string>> Workspace::files() const {
   SOLO_CHECK(list_paths(paths, unknown));
   std::sort(paths.begin(), paths.end());
   paths.erase(std::unique(paths.begin(), paths.end()), paths.end());
-  std::erase_if(paths, [](const std::string &path) { return path.ends_with('/') || path.starts_with(kTemp); });
+  std::string folder = "/";
+  bool linked = false;
+  std::erase_if(paths, [&](const std::string &path) {
+    if (sv parent = dir_name(path); parent != folder) {
+      folder = parent;
+      linked = parent_is_link(root_, path);
+    }
+    return linked || path.ends_with('/') || path.starts_with(kTemp);
+  });
   return paths;
 }
 
@@ -227,7 +252,10 @@ struct Workspace::Cached {
 };
 
 namespace {
-constexpr char kIndexMagic[8] = {'s', 'o', 'l', 'o', 'i', 'd', 'x', '1'};
+constexpr char kIndexMagic[8] = {'s', 'o', 'l', 'o', 'i', 'd', 'x', '2'};
+// The tree these files made, and a hash of what was unknown then. In the same file as the rest, so
+// that a crash cannot leave the one without the other.
+constexpr size_t kTreeNote = 26 + 64;
 struct IndexRow {
   i64 mtime, ctime;
   u64 inode, size;
@@ -238,13 +266,15 @@ struct IndexRow {
 };
 }  // namespace
 
-std::vector<Workspace::Cached> Workspace::load_index(u64 &written) const {
+std::vector<Workspace::Cached> Workspace::load_index(u64 &written, std::string &last) const {
   std::vector<Cached> out;
   auto file = read_file(index_);
   written = 0;
-  if (!file || file->size() < 16 || memcmp(file->data(), kIndexMagic, 8) != 0) return out;
+  constexpr size_t kHeader = 16 + kTreeNote;
+  if (!file || file->size() < kHeader || memcmp(file->data(), kIndexMagic, 8) != 0) return out;
   memcpy(&written, file->data() + 8, 8);
-  sv rest = sv(*file).substr(16);
+  last = file->substr(16, kTreeNote);
+  sv rest = sv(*file).substr(kHeader);
   while (rest.size() >= sizeof(IndexRow)) {
     IndexRow row;
     memcpy(&row, rest.data(), sizeof row);
@@ -264,9 +294,10 @@ std::vector<Workspace::Cached> Workspace::load_index(u64 &written) const {
   return out;
 }
 
-void Workspace::save_index(const std::vector<Cached> &entries, u64 started) const {
+void Workspace::save_index(const std::vector<Cached> &entries, u64 started, sv note) const {
   std::string text(kIndexMagic, 8);
   text.append(reinterpret_cast<const char *>(&started), 8);
+  text.append(note);
   for (const Cached &cached : entries) {
     IndexRow row{};
     row.mtime = cached.mtime;
@@ -285,6 +316,13 @@ void Workspace::save_index(const std::vector<Cached> &entries, u64 started) cons
   Fd fd(::open(temp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
   bool good = fd && write_all(fd.get(), text);
   if (!good || rename(temp.c_str(), index_.c_str()) != 0) unlink(temp.c_str());
+}
+
+// Whether a file is there with this size. An object cut short by a power failure is not, and is
+// then written again.
+static bool has_size(const std::string &path, u64 size) {
+  struct stat info{};
+  return lstat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode) && static_cast<u64>(info.st_size) == size;
 }
 
 // --- taking a snapshot ----------------------------------------------------------------------------
@@ -314,7 +352,7 @@ Status Workspace::store_file(int fd, u64 size, Hash &hash) const {
     }
     sv data = sv(buffer).substr(0, used);
     hash = hash_of(data);
-    if (exists(object_path(hash))) return ok();
+    if (has_size(object_path(hash), used)) return ok();
     Fd out(::open(temp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
     if (!out || !write_all(out.get(), data)) {
       int err = errno;
@@ -349,7 +387,8 @@ Result<Tree> Workspace::capture() {
   std::sort(paths.begin(), paths.end());
   paths.erase(std::unique(paths.begin(), paths.end()), paths.end());
   u64 written = 0, started = wall_ms();
-  std::vector<Cached> old = load_index(written);
+  std::string last;
+  std::vector<Cached> old = load_index(written, last);
 
   std::vector<Cached> found(paths.size());
   std::vector<size_t> to_read;
@@ -357,10 +396,26 @@ Result<Tree> Workspace::capture() {
   std::vector<u8> state(paths.size(), gone);
   std::vector<struct stat> infos(paths.size());
   std::vector<u8> there(paths.size());
+  enum There : u8 { absent, present, closed };
   constexpr size_t kBatch = 256;
   in_parallel(paths.size() / kBatch + 1, [&](size_t batch) {
-    for (size_t i = batch * kBatch; i < std::min(paths.size(), (batch + 1) * kBatch); i++)
-      there[i] = lstat(cat({root_, "/", paths[i]}).c_str(), &infos[i]) == 0;
+    // Neighbours mostly share a folder, so each folder is looked at about once.
+    std::string folder = "/";
+    bool linked = false;
+    for (size_t i = batch * kBatch; i < std::min(paths.size(), (batch + 1) * kBatch); i++) {
+      sv parent = dir_name(paths[i]);
+      if (parent != folder) {
+        folder = parent;
+        linked = parent_is_link(root_, paths[i]);
+      }
+      // Behind a link there may be a file of that name, but it is not this project's.
+      if (linked) continue;
+      if (lstat(cat({root_, "/", paths[i]}).c_str(), &infos[i]) == 0) {
+        there[i] = present;
+      } else if (errno != ENOENT && errno != ENOTDIR) {
+        there[i] = closed;  // it may well be there
+      }
+    }
   });
   size_t old_at = 0;
   for (size_t i = 0; i < paths.size(); i++) {
@@ -373,7 +428,11 @@ Result<Tree> Workspace::capture() {
       state[i] = skipped;
       continue;
     }
-    if (there[i] == 0) continue;
+    if (there[i] == absent) continue;
+    if (there[i] == closed) {
+      state[i] = skipped;
+      continue;
+    }
     bool file = S_ISREG(info.st_mode), link = S_ISLNK(info.st_mode);
     if ((!file && !link) || static_cast<u64>(info.st_size) > kMaxFile) {
       state[i] = skipped;
@@ -414,7 +473,7 @@ Result<Tree> Workspace::capture() {
       entry.hash = hash_of(target);
       std::string object = object_path(entry.hash);
       mkdir(std::string(dir_name(object)).c_str(), 0700);
-      if (!exists(object)) (void)write_file_atomic(object, target);
+      if (!has_size(object, target.size())) (void)write_file_atomic(object, target);
       return;
     }
     Fd fd(::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
@@ -448,16 +507,13 @@ Result<Tree> Workspace::capture() {
     unknown_hash = sha256_hex(joined);
   }
   bool same = to_read.empty() && kept.size() == old.size();
-  auto last = same ? read_file(cat({index_, ".tree"})) : Result<std::string>(Error{});
-  if (last && last->size() == 26 + 64 && sv(*last).substr(26) == unknown_hash && exists(cat({store_, "/trees/", sv(*last).substr(0, 26)}))) {
-    tree.id = last->substr(0, 26);
+  if (same && last.size() == kTreeNote && sv(last).substr(26) == unknown_hash && exists(cat({store_, "/trees/", sv(last).substr(0, 26)}))) {
+    tree.id = last.substr(0, 26);
     utimensat(AT_FDCWD, cat({store_, "/trees/", tree.id}).c_str(), nullptr, 0);  // still in use, for prune()
     return tree;
   }
   SOLO_CHECK(write_tree(tree));
-  if (!same) save_index(kept, started);
-  Fd note(::open(cat({index_, ".tree"}).c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600));
-  if (note) write_all(note.get(), cat({tree.id, unknown_hash}));
+  save_index(kept, same ? written : started, cat({tree.id, unknown_hash}));
   return tree;
 }
 
@@ -473,7 +529,7 @@ Status Workspace::write_tree(Tree &tree) const {
   for (const std::string &path : tree.unknown) text += cat({"? ", path, sv("\0", 1)});
   tree.id = "s_" + sha256_hex(text).substr(0, 24);
   std::string path = cat({store_, "/trees/", tree.id});
-  if (exists(path)) return utimensat(AT_FDCWD, path.c_str(), nullptr, 0), ok();
+  if (has_size(path, text.size())) return utimensat(AT_FDCWD, path.c_str(), nullptr, 0), ok();
   std::string temp = cat({store_, "/trees/.", make_id("t")});
   Fd fd(::open(temp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
   if (!fd || !write_all(fd.get(), text) || rename(temp.c_str(), path.c_str()) != 0) {

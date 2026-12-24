@@ -8,7 +8,11 @@ no limit on connections that a thousand agents would reach.
 import asyncio
 import json
 import threading
+import logging
 import traceback
+
+
+logging.getLogger("asyncio").setLevel(logging.CRITICAL)  # a client that hangs up is part of the tests
 
 
 class Say:

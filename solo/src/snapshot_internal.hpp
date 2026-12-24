@@ -3,6 +3,7 @@
 
 #include <fcntl.h>
 #include <sys/file.h>
+#include <sys/stat.h>
 
 #include <algorithm>
 #include <atomic>
@@ -75,6 +76,16 @@ void each_difference(const Tree &from, const Tree &to, Fn fn) {
     fn(x, y);
   }
 }
+// Whether a folder on the way to `path` is a symlink: writing there would leave the project.
+inline bool parent_is_link(const std::string &root, sv path) {
+  for (size_t slash = path.find('/'); slash != sv::npos; slash = path.find('/', slash + 1)) {
+    struct stat info{};
+    if (lstat(cat({root, "/", path.substr(0, slash)}).c_str(), &info) != 0) return false;
+    if (S_ISLNK(info.st_mode)) return true;
+  }
+  return false;
+}
+
 // Calls fn(i) for each i below `count`, on several threads when there is enough to do.
 template <class Fn>
 void in_parallel(size_t count, Fn fn) {

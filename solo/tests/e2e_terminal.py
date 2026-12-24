@@ -47,7 +47,15 @@ class Screen:
         self.seen = ""
 
     def end(self):
-        code = self.process.wait(15)
+        # Somebody has to read what it still writes, as a terminal would.
+        end = time.monotonic() + 15
+        while self.process.poll() is None and time.monotonic() < end:
+            if select.select([self.master], [], [], 0.05)[0]:
+                try:
+                    os.read(self.master, 65536)
+                except OSError:
+                    break
+        code = self.process.wait(5)
         after = termios.tcgetattr(self.slave)
         os.close(self.slave)
         os.close(self.master)

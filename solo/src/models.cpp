@@ -1,5 +1,6 @@
 #include <algorithm>
 
+#include "http.hpp"
 #include "provider.hpp"
 
 namespace solo {
@@ -87,6 +88,10 @@ Result<Connection> connect(sv service_name) {
   if (out.base_url.ends_with("/chat/completions")) out.base_url.resize(out.base_url.size() - 17);
   if (out.key.empty() && !service->key_optional)
     return fail("no_key", {service_name, " needs a key: set ", service->key_env[0]});
+  Url url;
+  if (!parse_url(out.base_url, url)) return fail("bad_url", {"the address of ", service_name, " is not a usable URL"});
+  if (!url.tls && !out.key.empty() && !is_loopback(url.host))
+    return fail("insecure_url", {"refusing to send a key over plain http to ", url.host});
   for (char c : out.key) {
     if (static_cast<u8>(c) <= 0x20) return fail("bad_key", {"the key for ", service_name, " holds a space or a line end"});
   }

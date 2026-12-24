@@ -1,5 +1,6 @@
 #include "tools.hpp"
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -12,6 +13,7 @@
 
 #include "recode_engine.h"
 #include "recode_native.h"
+#include "redact.hpp"
 
 namespace solo {
 
@@ -124,6 +126,10 @@ Result<Opened> open_text(const std::string &root, const std::string &path) {
   return out;
 }
 
+bool readable(const Gate &gate, const std::string &path) {
+  return !is_guarded(path) && gate.check("read_file", Effect::read, path).kind == Verdict::Kind::allow;
+}
+
 ToolResult read_tool(Json args, const Workspace &ws) {
   auto path = inside(ws.root(), args["path"].str());
   if (!path) return tool_error(path.error().message);
@@ -133,7 +139,9 @@ ToolResult read_tool(Json args, const Workspace &ws) {
   i64 limit = std::clamp<i64>(args["limit"].integer(400), 1, 2000);
   ToolResult result;
   result.seen.emplace_back(*path, sha256_hex(file->text));
-  sv rest = file->text, line;
+  // Before it is cut into pages: a page from the middle of a private key looks like any text.
+  std::string shown = redact_lines(file->text);
+  sv rest = shown, line;
   i64 number = 0, last = 0;
   bool full = false;
   while (next_line(rest, line)) {
@@ -164,16 +172,24 @@ ToolResult list_tool(Json args, const Workspace &ws) {
   std::string given = args["path"].str(".");
   auto path = given == "." || given.empty() ? Result<std::string>(std::string()) : inside(ws.root(), given);
   if (!path) return tool_error(path.error().message);
-  std::string folder = path->empty() ? ws.root() : cat({ws.root(), "/", *path});
-  struct stat info{};
-  if (lstat(folder.c_str(), &info) != 0 || !S_ISDIR(info.st_mode)) return tool_error(cat({given, " is not a folder"}));
-  std::vector<std::string> names = list_dir(folder);
+  // "x/." has its parent "x" opened, and no link is followed on the way there.
+  Fd folder = open_parent(ws.root(), path->empty() ? std::string(".") : cat({*path, "/."}), false);
+  if (!folder) return tool_error(cat({given, " is not a folder of the project"}));
+  std::vector<std::string> names;
+  if (DIR *dir = fdopendir(dup(folder.get()))) {
+    while (dirent *entry = readdir(dir)) {
+      sv name = entry->d_name;
+      if (name != "." && name != "..") names.emplace_back(name);
+    }
+    closedir(dir);
+  }
   std::sort(names.begin(), names.end());
+  struct stat info{};
   ToolResult result;
   size_t shown = 0;
   for (const std::string &name : names) {
     if (result.text.size() > kMaxOutput / 2) break;
-    bool known = lstat(cat({folder, "/", name}).c_str(), &info) == 0;
+    bool known = fstatat(folder.get(), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) == 0;
     result.text += cat({to_utf8(name), known && S_ISDIR(info.st_mode) ? "/" : known && S_ISLNK(info.st_mode) ? " (link)" : "", "\n"});
     shown++;
   }
@@ -211,12 +227,14 @@ struct Filter {
   }
 };
 
-ToolResult find_tool_run(Json args, const Workspace &ws) {
+ToolResult find_tool_run(Json args, const Workspace &ws, const Gate &gate) {
   Filter filter(ws.root(), Json(), args["glob"]);
   if (!filter.problem.empty()) return tool_error(filter.problem);
   auto files = ws.files();
   if (!files) return tool_error(files.error().message);
-  std::erase_if(*files, [&](const std::string &path) { return !filter(path); });
+  std::erase_if(*files, [&](const std::string &path) {
+    return !filter(path) || gate.check("find_files", Effect::read, path).kind != Verdict::Kind::allow;
+  });
   std::string query = args["query"].str();
   size_t limit = static_cast<size_t>(std::clamp<i64>(args["limit"].integer(100), 1, 1000));
   size_t offset = static_cast<size_t>(std::max<i64>(0, args["offset"].integer(0)));
@@ -248,7 +266,7 @@ struct Hit {
   std::string text;
 };
 
-ToolResult search_tool(Json args, const Workspace &ws) {
+ToolResult search_tool(Json args, const Workspace &ws, const Gate &gate) {
   Filter filter(ws.root(), args["path"], args["glob"]);
   if (!filter.problem.empty()) return tool_error(filter.problem);
   std::string pattern = args["pattern"].str();
@@ -264,7 +282,9 @@ ToolResult search_tool(Json args, const Workspace &ws) {
   }
   auto files = ws.files();
   if (!files) return rce_regex_free(regex), tool_error(files.error().message);
-  std::erase_if(*files, [&](const std::string &path) { return !filter(path) || is_guarded(path); });
+  std::erase_if(*files, [&](const std::string &path) {
+    return !filter(path) || !readable(gate, path) || gate.check("search_code", Effect::read, path).kind != Verdict::Kind::allow;
+  });
 
   // Every match is counted, but only so many are kept, or one pattern in one generated file
   // could fill the memory.
@@ -288,8 +308,10 @@ ToolResult search_tool(Json args, const Workspace &ws) {
         skipped++;
         continue;
       }
+      if (sv(*data).substr(0, 8192).find('\0') != sv::npos) continue;
+      // One line of a private key looks like any text, so those files are searched without it.
+      if (data->find("PRIVATE KEY-----") != std::string::npos) *data = redact_lines(*data);
       sv text = *data;
-      if (text.substr(0, 8192).find('\0') != sv::npos) continue;
       size_t at = 0, counted = 0;
       u64 line = 1;
       while (at < text.size()) {
@@ -371,10 +393,11 @@ bool uses_crlf(sv text) {
   return true;
 }
 
-std::string with_crlf(sv text) {
+// `before`: the character in the file in front of where the text goes.
+std::string with_crlf(sv text, char before) {
   std::string out;
   for (size_t i = 0; i < text.size(); i++) {
-    if (text[i] == '\n' && (i == 0 || text[i - 1] != '\r')) out += '\r';
+    if (text[i] == '\n' && (i == 0 ? before : text[i - 1]) != '\r') out += '\r';
     out += text[i];
   }
   return out;
@@ -417,7 +440,6 @@ std::string locate(const std::string &path, sv text, Json edit, std::vector<Repl
   }
   if (matches > 1 && !all)
     return cat({path, ": `old_text` occurs ", unum(matches), " times (lines ", lines, "); add context or set replace_all"});
-  if (crlf) new_text = with_crlf(new_text);
   i64 rung = found["rung"].integer();
   if (std::string indent = found["indent_delta"].str(); rung == RCE_LOCATE_INDENT && !indent.empty()) {
     std::string shifted;
@@ -433,7 +455,7 @@ std::string locate(const std::string &path, sv text, Json edit, std::vector<Repl
   }
   found["matches"].each([&](Json match) {
     size_t start = static_cast<size_t>(match["start"].integer()), end = static_cast<size_t>(match["end"].integer());
-    std::string put = new_text;
+    std::string put = crlf ? with_crlf(new_text, start == 0 ? '\0' : text[start - 1]) : new_text;
     // Looser matches cover whole lines; keep the last line's end as it was unless the model's
     // text brings its own.
     if (rung > 0 && end > start && text[end - 1] == '\n' && !put.ends_with('\n') && !put.empty()) put += crlf ? "\r\n" : "\n";
@@ -442,25 +464,79 @@ std::string locate(const std::string &path, sv text, Json edit, std::vector<Repl
   return {};
 }
 
+// The content of a file at this moment, or null when there is none.
+Result<std::optional<std::string>> content_now(int folder, const std::string &name) {
+  Fd fd(openat(folder, name.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+  if (!fd && errno == ENOENT) return std::optional<std::string>();
+  struct stat info{};
+  if (!fd || fstat(fd.get(), &info) != 0 || !S_ISREG(info.st_mode)) return fail("not_a_file", {name, " is no longer a plain file"});
+  std::string text(static_cast<size_t>(info.st_size) + 1, 0);
+  size_t used = 0;
+  for (ssize_t got; (got = ::read(fd.get(), text.data() + used, text.size() - used)) != 0;) {
+    if (got < 0 && errno == EINTR) continue;
+    if (got < 0) return sys_error(cat({"cannot read ", name}), errno);
+    used += static_cast<size_t>(got);
+    if (used == text.size()) text.resize(used * 2);
+  }
+  text.resize(used);
+  return std::optional<std::string>(std::move(text));
+}
+
+// Puts one file in its place in one step, in the folder that was opened without following a link.
+// Just before that step the file is looked at again: a save somebody made in the meantime wins.
 Status write_one(const std::string &root, const Pending &file) {
-  std::string full = cat({root, "/", file.path});
-  for (size_t slash = file.path.find('/'); slash != std::string::npos; slash = file.path.find('/', slash + 1)) {
-    struct stat info{};
-    if (lstat(cat({root, "/", sv(file.path).substr(0, slash)}).c_str(), &info) == 0 && !S_ISDIR(info.st_mode))
-      return fail("not_a_folder", {sv(file.path).substr(0, slash), " is not a folder"});
+  Fd folder = open_parent(root, file.path, file.after.has_value());
+  if (!folder) return sys_error(cat({"cannot open the folder of ", file.path}), errno);
+  std::string name(base_name(file.path)), temp;
+  auto drop_temp = [&] {
+    if (!temp.empty()) unlinkat(folder.get(), temp.c_str(), 0);
+  };
+  if (file.after) {
+    temp = cat({".", name.substr(0, 100), ".", make_id("tmp")});
+    Fd out(openat(folder.get(), temp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600));
+    if (!out) return temp.clear(), sys_error(cat({"cannot write ", file.path}), errno);
+    if (!write_all(out.get(), *file.after) || fchmod(out.get(), static_cast<mode_t>(file.mode)) != 0 || fsync(out.get()) != 0) {
+      int err = errno;
+      drop_temp();
+      return sys_error(cat({"cannot write ", file.path}), err);
+    }
   }
+  auto now = content_now(folder.get(), name);
+  if (!now || *now != file.before) {
+    drop_temp();
+    return fail("changed", {file.path, " changed at this very moment; read it again"});
+  }
+  int failed = 0;
   if (!file.after) {
-    if (unlink(full.c_str()) != 0) return sys_error(cat({"cannot delete ", file.path}), errno);
-    return ok();
+    failed = unlinkat(folder.get(), name.c_str(), 0);
+  } else if (file.before) {
+    failed = renameat(folder.get(), temp.c_str(), folder.get(), name.c_str());
+  } else {
+    // A link fails when something has appeared there; a rename would replace it.
+    failed = linkat(folder.get(), temp.c_str(), folder.get(), name.c_str(), 0);
+    if (failed != 0 && errno != EEXIST) failed = renameat(folder.get(), temp.c_str(), folder.get(), name.c_str());
   }
-  SOLO_CHECK(make_dirs(std::string(dir_name(full)), 0755));
-  return write_file_atomic(full, *file.after, file.mode);
+  int err = errno;
+  drop_temp();
+  if (failed != 0) return sys_error(cat({"cannot change ", file.path}), err);
+  fsync(folder.get());
+  return ok();
+}
+
+size_t markers(sv text) {
+  size_t count = 0;
+  for (size_t at = text.find("[REDACTED:"); at != sv::npos; at = text.find("[REDACTED:", at + 1)) count++;
+  return count;
 }
 
 ToolResult commit(std::vector<Pending> files, const Workspace &ws, const Ledger &ledger) {
   for (const Pending &file : files) {
     if (auto problem = stale(file, ledger)) return tool_error(*problem);
     if (file.after && file.after->size() > kMaxFile) return tool_error(cat({file.path, " would be larger than 8 MiB"}));
+    // What the model was shown in place of a credential must not take the credential's place.
+    if (file.after && markers(*file.after) > (file.before ? markers(*file.before) : 0))
+      return tool_error(cat({file.path, ": the new text holds a [REDACTED:...] marker, which stands for a credential you were not shown. "
+                                        "Writing it would destroy the real one. Change only the parts around it, with patch."}));
   }
   ToolResult result;
   for (size_t i = 0; i < files.size(); i++) {
@@ -627,23 +703,28 @@ bool is_guarded(sv path) {
   return false;
 }
 
-std::string call_subject(sv name, Json args) {
-  if (name == "execute_command") return args["command"].str();
-  if (name == "patch") {
-    std::string first = args["edits"].is_array() ? std::string() : args["path"].str();
-    args["edits"].each([&](Json edit) {
-      if (first.empty()) first = edit["path"].str();
-    });
-    return first;
+std::vector<std::string> call_subjects(sv name, Json args, const std::string &root) {
+  if (name == "execute_command") return {args["command"].str()};
+  std::vector<std::string> out;
+  auto add = [&](Json path) {
+    std::string given = path.str();
+    auto straight = inside(root, given);
+    out.push_back(straight ? *straight : given);
+  };
+  if (name == "patch" && args["edits"].is_array()) {
+    args["edits"].each([&](Json edit) { add(edit["path"]); });
+  } else {
+    add(args["path"]);
   }
-  return args["path"].str();
+  if (out.empty()) out.emplace_back();
+  return out;
 }
 
-ToolResult run_file_tool(sv name, Json args, const Workspace &ws, const Ledger &ledger) {
+ToolResult run_file_tool(sv name, Json args, const Workspace &ws, const Ledger &ledger, const Gate &gate) {
   if (name == "read_file") return read_tool(args, ws);
   if (name == "list_files") return list_tool(args, ws);
-  if (name == "find_files") return find_tool_run(args, ws);
-  if (name == "search_code") return search_tool(args, ws);
+  if (name == "find_files") return find_tool_run(args, ws, gate);
+  if (name == "search_code") return search_tool(args, ws, gate);
   if (name == "write_file") return write_tool(args, ws, ledger);
   if (name == "patch") return patch_tool(args, ws, ledger);
   return tool_error(cat({"there is no tool named ", name}));

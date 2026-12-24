@@ -194,7 +194,10 @@ void Redactor::line(sv text, std::string &out) {
     if (in_key_) {
       size_t dash = text.find("-----END");
       size_t end = dash == sv::npos ? sv::npos : text.find(kKeyEnd, dash);
-      if (end == sv::npos) return;  // still inside; nothing of it is shown
+      if (end == sv::npos) {  // still inside; nothing of it is shown
+        if (keep_lines_ && text.ends_with('\n')) out += '\n';
+        return;
+      }
       in_key_ = false;
       text.remove_prefix(end + kKeyEnd.size());
       continue;
@@ -206,6 +209,10 @@ void Redactor::line(sv text, std::string &out) {
     out += "[REDACTED:private_key_block]";
     in_key_ = true;
     text.remove_prefix(at + key_begin(text, at));
+    if (keep_lines_ && text == "\n") {
+      out += text;
+      return;
+    }
   }
 }
 
@@ -241,14 +248,15 @@ void Redactor::finish(std::string &out) {
   held_.clear();
 }
 
-std::string redact(sv text) {
+static std::string redact_with(Redactor redactor, sv text) {
   std::string out;
   out.reserve(text.size());
-  Redactor redactor;
   redactor.feed(text, out);
   redactor.finish(out);
   return out;
 }
+std::string redact(sv text) { return redact_with(Redactor(), text); }
+std::string redact_lines(sv text) { return redact_with(Redactor(true), text); }
 
 void HeadTail::feed(sv bytes) {
   total_ += bytes.size();

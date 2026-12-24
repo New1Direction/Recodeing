@@ -99,7 +99,8 @@ static void test_the_gate() {
   CHECK(kind("execute_command", Effect::command, "npm publish --tag a/b") == Kind::reject);
   CHECK(kind("patch", Effect::edit, "migrations/1.sql") == Kind::ask);
   for (sv line : {sv("git push"), sv("git -C x push"), sv("cd a && git push origin main"), sv("true; /usr/bin/git push"), sv("sh -c 'git push -f'"),
-                  sv("echo $(git push)"), sv("git -c a=b push"), sv("g\\it push"), sv("\"git\" push"), sv("gh pr merge 3"), sv("env X=1 git push")})
+                  sv("echo $(git push)"), sv("git -c a=b push"), sv("g\\it push"), sv("\"git\" push"), sv("gh pr merge 3"), sv("env X=1 git push"), sv("git \\\npush"),
+                  sv("sh -c \"git\tpush\""), sv("git subtree push --prefix a b c"), sv("gh pr create --fill")})
     CHECK(pushes(line));
   for (sv line : {sv("git stash"), sv("echo git push-notes"), sv("git log --grep=push"), sv("git commit -m push"), sv("npm run push")}) CHECK(!pushes(line));
 }

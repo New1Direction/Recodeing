@@ -592,7 +592,7 @@ Task<int> run_terminal(Port &port, std::string open, std::string first_text) {
   terminal.erase();
   if (terminal.raw_mode) {
     terminal.put("\x1b[?2004l");
-    tcsetattr(0, TCSADRAIN, &terminal.before);
+    tcsetattr(0, TCSANOW, &terminal.before);  // not after a drain, which waits for a terminal that is gone
   }
   if (!terminal.session.empty()) printf("to go on: recode-solo --resume %s\n", terminal.session.c_str());
   fflush(stdout);

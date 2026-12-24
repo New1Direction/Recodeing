@@ -350,6 +350,12 @@ void json_quote(std::string &out, sv text) {
   out += '"';
 }
 
+void json_one_line(std::string &json) {
+  for (char &c : json) {
+    if (c == '\n' || c == '\r') c = ' ';
+  }
+}
+
 void Out::comma() {
   if (!first_) out_ += ',';
   first_ = false;

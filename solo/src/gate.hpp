@@ -48,10 +48,12 @@ bool pushes(sv command);
 // "command":"...","timeout":60}]}]}}. The event arrives as JSON on stdin. Exit code 2 blocks with
 // the reason on stderr; exit code 0 may print a decision as JSON.
 //
-// A project's hooks are programs somebody else may have written, so they run only once trusted,
-// and changing one makes it untrusted again.
+// A project's hooks are programs somebody else may have written, so they run only once trusted.
+// They run outside the sandbox, so what is trusted is not only the command but also the content of
+// each project file it names: a model that edits scripts/check.sh must not get it run. What such a
+// script calls in turn is not covered.
 struct Hook {
-  std::string id;     // names its content: file, event, matcher, command
+  std::string id;     // names its content: file, event, matcher, command, files the command names
   std::string event;  // SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, Stop
   std::string matcher, command, file;
   u64 timeout_ms = 60000;
@@ -82,6 +84,8 @@ class Hooks {
 
  private:
   void load_file(const std::string &path, bool from_project);
+  std::string id_of(const Hook &hook) const;
+  std::string workspace_;
   std::vector<Hook> hooks_;
   std::vector<std::string> trusted_;
 };

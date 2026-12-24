@@ -68,7 +68,7 @@ struct SessionState {
   std::vector<Call> open_calls;    // of the last assistant item, until their round is closed
   std::map<std::string, std::string> results;  // of the open round: id -> JSON
   u64 requests = 0, tokens = 0, cost = 0;
-  bool cost_known = true;
+  bool spend_exact = true, cost_bounded = true;  // see Budget
   int wake_turns = 0;
   bool store_items = true;   // off while an agent runs: it keeps the wire form instead
   bool folded_past = false;  // a rewind went back behind a compaction; see fold_journal

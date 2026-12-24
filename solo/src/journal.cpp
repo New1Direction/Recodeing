@@ -62,7 +62,9 @@ Status Journal::read(const std::string &path, const std::function<bool(Json)> &o
 }
 
 Status Journal::append(sv record) {
-  std::string line = cat({record, "\n"});
+  std::string line(record);
+  json_one_line(line);
+  line += '\n';
   if (!write_all(fd_.get(), line)) {
     int err = errno;
     // A full disk may have taken half of it; the next line must not continue a broken one.
