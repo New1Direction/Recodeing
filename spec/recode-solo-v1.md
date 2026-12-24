@@ -92,7 +92,9 @@ What a turn did, from what solo saw and not from what the model says. It is save
  "memory":{"rss_kib":4100,"peak_rss_kib":4412,"commands_peak_kib":61000},"github":{"pr":12,"checks":{"passed":3,"failed":0,"pending":1}}}
 ```
 
-A figure nobody observed is null or marked `"known":false`, never 0.
+A figure nobody observed is null or marked `"known":false`, never 0. A `budget` whose total is not known to the
+token, because a reply broke off before its count, has `"tokens":null` with `tokens_at_most` and
+`cost_at_most_micro_usd` beside it. The limits are held against those.
 
 ## A swarm
 
@@ -106,6 +108,10 @@ A figure nobody observed is null or marked `"known":false`, never 0.
 | `research`, `knowledge` | A question one read-only agent answers first, and text, both given to all |
 | `settings`, `budget` | Of each agent, and of all together |
 | `concurrency`, `keep` | Agents alive at once (all), and whether their copies are kept |
+
+Members run commands without asking. The person's rules and hooks hold for them as for any session, and what
+a rule would ask about is refused, since nobody is there to answer. With the sandbox turned off
+(`"booth":false`) a swarm starts only if `gate` is `free` as well, else it fails with `no_sandbox`.
 
 ## Compatibility
 

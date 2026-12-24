@@ -99,6 +99,9 @@ project until `apply`, which refuses when a file it would change has moved on.
 With `"mode": "split"` and `tasks`, each agent has its own task, and the results are joined one by one. One that
 clashes with an earlier one, or breaks the checks together with it, is left out and named.
 
+Agents run commands without asking you, in the sandbox and in their own copy. Your rules and hooks hold for them
+too. With the sandbox off, a swarm starts only when `gate` is set to `free` as well.
+
 One budget holds for all of them. An agent cannot start another, equal tasks run once, equal results are
 checked once, and when the provider says "too many requests" to one, all slow down.
 
@@ -110,7 +113,8 @@ protocol, so there is nothing it can do that a program cannot. Each turn ends wi
 commands and tests with their results, tokens, cost, time, memory, model and snapshots.
 
 Hooks use the file format of Codex and Claude Code, in `hooks.json` in the configuration folder or in the
-project's `.recode/` or `.codex/`. A project's hooks run only after you trust them with `/hooks`.
+project's `.recode/` or `.codex/`. A project's hooks run only after you trust them with `/hooks`, and again
+after the hook, or a project file its command names, has changed.
 
 ## Compared
 
@@ -118,10 +122,38 @@ The same scripted model, project and permissions for all three. This measures th
 says nothing about how well a task is solved; that needs real models, and has not been measured.
 
 <!-- bench -->
+| | recode-solo | microcodex | recode (Rust) |
+| --- | ---: | ---: | ---: |
+| Program, stripped | 0.86 MB | 0.80 MB | 46.7 MB |
+| Start (`--version`) | 1.48 ms | 0.52 ms | 6.21 ms |
+| Start with nothing cached | 3.66 ms | 3.42 ms | 26.7 ms |
+| One question answered, start to end | 12 ms | 221 ms | 56.8 ms |
+| Peak memory of that | 4.18 MB | 4.40 MB | 25 MB |
+| Each command the model runs | 6.24 ms (4.68 ms without the sandbox) | 59.5 ms (has no sandbox) | 20.9 ms |
+| CPU for each streamed piece | 1.75 µs | 1.74 µs | 75.1 µs |
+| Peak memory of a 50,000-piece reply | 5.66 MB | 4.31 MB | 29.2 MB |
+| Idle session: resident memory | 2.93 MB | 0.72 MB | 25.7 MB |
+| Idle session: its own memory | 0.21 MB | 0.09 MB | 5.46 MB |
+| Idle session: wake-ups a second | 0 | 4 | 0 |
+| Idle after https: resident memory | 12.4 MB | 0.77 MB | – |
+| Idle after https: its own memory | 1.80 MB | 0.08 MB | – |
+| Memory gained from turn 10 to 150 | 1.67 MB | 0.54 MB | 25.3 MB |
+| Conversations that open after a kill | 20 of 20 | 20 of 20 | 3 of 20 |
+| 8 agents at once: time, memory | 0.12 s, 1.54 MB | 0.43 s, 1.20 MB | 0.42 s, 64.1 MB |
+| 128 agents at once: time, memory | 0.28 s, 5.35 MB | 0.72 s, 9.00 MB | – |
+| 1,024 agents at once: time, memory | 1.17 s, 33.4 MB | – | – |
+| 10,000 files: first snapshot | 297 ms | 36.2 ms | – |
+| … with nothing new | 26.5 ms | 34.2 ms | – |
+| … with 1,000 changed | 71.3 ms | 168 ms | – |
+| … putting 1,000 back | 580 ms | 162 ms | – |
+
+Measured on 2026-12-24: Intel(R) Xeon(R) Processor @ 2.80GHz, 4 cores, Linux-6.18.44-fc-v5705-x86_64-with-glibc2.39. Medians; the spread is in [`linux-x86_64.json`](../solo/bench/results/linux-x86_64.json).
 <!-- /bench -->
 
 How to read it:
 
+- **"–" is not measured.** `recode` has no command for that snapshot. The others need a process for each agent, and
+  were not tried beyond 32 (`recode`) and 128 (microcodex); `recode` was not tried over https.
 - **microcodex is smaller in memory and starts sooner.** It is linked into one static file. Solo loads the
   system's C library, and for https the system's libcurl, which on Linux brings in about 30 more libraries.
   Nearly all of that is library pages the system can drop and shares between programs; "its own memory" is what
@@ -129,7 +161,10 @@ How to read it:
 - **Its commands cost 50 ms more** because it looks for the end of a command every 50 ms.
 - **Git takes a first snapshot faster**, since it need not read files it has already committed, and puts files
   back faster, since it does not wait for the disk or check for newer work first.
-- **"Its git commands"** are those microcodex runs for a snapshot, timed from a shell; it has no command for it.
+- **For snapshots, the microcodex column** is the git commands it runs for one, timed from a shell. It has no
+  command of its own for that.
+- **Other systems:** the Apple Silicon build is 1.55 MB and the Linux ARM64 build 1.22 MB, both with the C++
+  library linked in and built without link-time optimisation.
 
 To repeat it, on an Apple Silicon Mac too:
 
@@ -168,6 +203,9 @@ background is in [the design note](design/2026-12-24-solo.md).
   and so does one made between a crash and the next start.
 - Empty folders, ownership, extended attributes and hard links are not part of a snapshot, and it is not
   tamper-proof: a command with the sandbox off can change the store.
+- A command that a crash left behind is found by its process. If only something it started is still running,
+  that is not found and goes on.
+- Trust in a project's hook does not cover files that the hook's script calls in turn.
 - The sandbox has [the limits it has in `recode`](SAFETY.md). On Linux it cannot hide files from a command or
   protect `.git/hooks`.
 - A swarm is not resumed after a crash; its agents' conversations and what was finished are kept.

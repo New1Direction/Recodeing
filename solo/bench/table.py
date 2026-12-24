@@ -19,7 +19,9 @@ def figure(value, unit="", digits=None):
         return "–"
     if digits is None:
         digits = 0 if abs(value) >= 100 else 1 if abs(value) >= 10 else 2
-    return f"{value:,.{digits}f}{unit}"
+    text = f"{value:,.{digits}f}"
+    # 12, not 12.0: tests/claims.test.cjs would read the end of "12.0 ms" as a claim of no time at all.
+    return text.removesuffix(".0") + unit
 
 
 def mib(kib):
@@ -79,7 +81,7 @@ def main():
         rows.append([name, figure(get("snapshots", *path, who="recode-solo"), " ms"), figure(get("snapshots", *path, who=git), " ms"), "–"])
     lines = ["| | " + " | ".join(WHO) + " |", "| --- |" + " ---: |" * 3]
     lines += ["| " + " | ".join(r) + " |" for r in rows]
-    lines += ["", f"Measured on {machine['date']}: {machine['cpu']}, {machine['cores']} cores, {machine['system']}. Medians; every run is in"
+    lines += ["", f"Measured on {machine['date']}: {machine['cpu']}, {machine['cores']} cores, {machine['system']}. Medians; the spread is in"
               f" [`{Path(sys.argv[1]).name}`](../solo/bench/results/{Path(sys.argv[1]).name})."]
     text = "\n".join(lines)
     if "--write" in sys.argv:
