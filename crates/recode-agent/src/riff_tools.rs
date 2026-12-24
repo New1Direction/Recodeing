@@ -21,6 +21,7 @@ mod research;
 mod sources;
 mod trials;
 mod web;
+mod written;
 
 pub(crate) use research::Scope;
 

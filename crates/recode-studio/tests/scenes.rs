@@ -81,6 +81,51 @@ fn unsafe_or_unreadable_scenes_are_refused_with_the_reason() {
 }
 
 #[test]
+fn the_world_stays_behind_the_scenes_and_a_new_place_wipes_in() {
+    let mut value = story();
+    value["bar"] = json!({"name": "Kestrel", "action": {"label": "Buy", "href": "#price"}});
+    value["world"] = json!([
+        {"src": "hill.svg", "alt": "A hill", "depth": "back", "poses": [{"x": 0}, {"x": -8}]},
+        {"src": "night.svg", "poses": [{"opacity": 0}, {"opacity": 1}, {"opacity": 0}]}]);
+    let apart = json!({"id": "studio", "heading": "In the studio", "world": false,
+        "layers": [{"src": "b.png", "alt": "A desk"}]});
+    value["scenes"].as_array_mut().unwrap().push(apart);
+    let page = draw(value.clone()).unwrap();
+    assert_eq!(page.images, ["hill.svg", "night.svg", "a.png", "b.png"]);
+    for part in [
+        // Two poses are the ends of one journey; one pose for each scene is its own place there.
+        "data-poses=\"0 0 1 0 1|-4 0 1 0 1|-8 0 1 0 1\"",
+        "data-poses=\"0 0 1 0 0|0 0 1 0 1|0 0 1 0 0\"",
+        "class=\"scene left clear\" id=\"price\"",
+        "class=\"scene left wipe\" id=\"studio\"",
+        "<header class=\"bar\"><a class=\"name\" href=\"#intro\">Kestrel</a>",
+    ] {
+        assert!(page.html.contains(part), "{part}\n{}", page.html);
+    }
+    // Without scripts each scene of the world has its pictures, and the hidden one is left out.
+    assert_eq!(page.html.matches("class=\"still ").count(), 3);
+    assert_eq!(page.html.matches("alt=\"A hill\"").count(), 2);
+
+    value["world"][1]["poses"] = json!([{}, {}, {}, {}]);
+    assert!(
+        draw(value.clone())
+            .unwrap_err()
+            .contains("4 poses for 3 scenes")
+    );
+    value["world"][1]["poses"] = json!([{"scale": 9}]);
+    assert!(draw(value.clone()).unwrap_err().contains("out of range"));
+    value["world"][1] = json!({"src": "../../etc/x:y"});
+    assert!(
+        draw(value.clone())
+            .unwrap_err()
+            .contains("relative image path")
+    );
+    value["world"] = json!([]);
+    value["bar"]["action"]["href"] = json!("#nowhere");
+    assert!(draw(value).unwrap_err().contains("leads nowhere"));
+}
+
+#[test]
 fn text_cannot_break_out_of_the_page() {
     let mut value = story();
     value["scenes"][0]["heading"] = json!("<script>alert(1)</script>");

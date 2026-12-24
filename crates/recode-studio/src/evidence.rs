@@ -13,12 +13,15 @@
 //! and PDFs is not read.
 
 mod numbers;
+mod report;
 
 use recode_core::Coded;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+use numbers::{Amount, amounts_in};
 pub use numbers::{calculate, numbers_in};
+pub use report::{Document, check_written};
 
 pub const MAX_CLAIMS: usize = 200;
 /// Percentages and unit conversions need no source.
@@ -117,6 +120,10 @@ pub struct Evidence {
 pub struct Verdict {
     pub quotes_found: usize,
     pub quotes_total: usize,
+    /// Sums written out in a report that work out.
+    pub sums: usize,
+    /// Numbers in a report that a source or a sum has.
+    pub numbers: usize,
     /// Must be fixed before the report can be trusted.
     pub problems: Vec<String>,
     pub notes: Vec<String>,
@@ -239,8 +246,31 @@ pub fn check(
             .map(|source| source.kind)
     };
     let mut known: Vec<f64> = Vec::new();
+    let read: BTreeMap<&str, Vec<Amount>> = texts
+        .iter()
+        .map(|(id, text)| (id.as_str(), amounts_in(text, true)))
+        .collect();
     for claim in &evidence.claims {
         let name = &claim.id;
+        // A number may stand elsewhere in a source the claim quotes, in a table for instance.
+        let in_sources = |value: f64, text: &str| {
+            let wanted = amounts_in(text, false)
+                .into_iter()
+                .find(|one| close(one.value, value))
+                .unwrap_or(Amount::plain(value));
+            claim
+                .support
+                .iter()
+                .chain(&claim.against)
+                .filter_map(|quote| read.get(quote.source.as_str()))
+                .flatten()
+                // A percentage and a count that share their digits are not the same thing.
+                .any(|one| {
+                    let percent = wanted.scale == 0.01;
+                    let alike = !percent || one.scale == 0.01 || close(one.value, value * 0.01);
+                    alike && wanted.agrees(one)
+                })
+        };
         let mut good: BTreeSet<&str> = BTreeSet::new();
         let mut quoted: Vec<f64> = Vec::new();
         for (quote, supports) in claim
@@ -281,10 +311,11 @@ pub fn check(
                     own.extend(result.stated);
                     for used in result.inputs {
                         if !quoted.iter().any(|value| close(*value, used))
+                            && !in_sources(used, "")
                             && !small_whole(used)
                             && !CONSTANTS.contains(&used)
                         {
-                            verdict.problems.push(format!("{name}: the calculation uses {used}, which is in none of the claim's quotes"));
+                            verdict.problems.push(format!("{name}: the calculation uses {used}, which is in none of the claim's sources"));
                         }
                     }
                 }
@@ -292,17 +323,21 @@ pub fn check(
             }
         }
         for number in numbers_in(&claim.text) {
-            if !own.iter().any(|value| close(*value, number)) && !small_whole(number) {
+            if !own.iter().any(|value| close(*value, number))
+                && !small_whole(number)
+                && !in_sources(number, &claim.text)
+            {
                 verdict.problems.push(format!(
-                    "{name}: says {number}, which is in none of its quotes and not calculated"
+                    "{name}: says {number}, which is in none of its sources and not calculated"
                 ));
             }
         }
         if let Some(value) = claim.value
             && !own.iter().any(|one| close(*one, value))
+            && !in_sources(value, "")
         {
             verdict.problems.push(format!(
-                "{name}: `value` {value} is in none of its quotes and not calculated"
+                "{name}: `value` {value} is in none of its sources and not calculated"
             ));
         }
         if claim.support.is_empty() {
@@ -356,7 +391,7 @@ pub fn check(
         }
     }
     if let Some(report) = report {
-        check_report(evidence, report, &known, &mut verdict);
+        check_report(evidence, texts, report, &known, &mut verdict);
     }
     Ok(verdict)
 }
@@ -385,108 +420,79 @@ fn small_whole(value: f64) -> bool {
     value.fract() == 0.0 && (0.0..=12.0).contains(&value)
 }
 
-/// The ids inside `[S1]` or `[S1, S2]`, when every part is a known source.
-fn cited<'a>(line: &'a str, ids: &BTreeSet<&str>) -> (Vec<&'a str>, Vec<&'a str>) {
-    let (mut good, mut unknown) = (Vec::new(), Vec::new());
-    for part in line.split('[').skip(1) {
-        let Some((inside, after)) = part.split_once(']') else {
-            continue;
-        };
-        if after.starts_with('(') {
-            continue;
-        }
-        for id in inside.split([',', ';']).map(str::trim) {
-            if ids.contains(id) {
-                good.push(id);
-            } else if id.len() <= 4
+/// `[S4]` where there is no source S4.
+fn unknown_ids<'a>(report: &'a str, ids: &BTreeSet<&str>) -> BTreeSet<&'a str> {
+    report
+        .split('[')
+        .skip(1)
+        .filter_map(|part| part.split_once(']'))
+        .filter(|(_, after)| !after.starts_with('('))
+        .flat_map(|(inside, _)| inside.split([',', ';']).map(str::trim))
+        .filter(|id| {
+            (2..=4).contains(&id.len())
                 && id.starts_with('S')
                 && id[1..].chars().all(|c| c.is_ascii_digit())
-                && id.len() > 1
-            {
-                unknown.push(id);
-            }
-        }
-    }
-    (good, unknown)
+                && !ids.contains(id)
+        })
+        .collect()
 }
 
-fn check_report(evidence: &Evidence, report: &str, known: &[f64], verdict: &mut Verdict) {
-    let ids: BTreeSet<&str> = evidence
+/// The report against the same sources, with the results of the claims known.
+fn check_report(
+    evidence: &Evidence,
+    texts: &BTreeMap<String, String>,
+    report: &str,
+    known: &[f64],
+    verdict: &mut Verdict,
+) {
+    let documents: Vec<Document> = evidence
         .sources
         .iter()
-        .map(|source| source.id.as_str())
+        .filter_map(|source| {
+            let id = &source.id;
+            Some(Document {
+                name: if source.file.is_empty() {
+                    source.url.clone()
+                } else {
+                    source.file.clone()
+                },
+                text: texts.get(id)?.clone(),
+                also: vec![
+                    source.title.clone(),
+                    source.url.clone(),
+                    format!("[{id}]"),
+                    format!("[{id},"),
+                    format!(", {id},"),
+                    format!(", {id}]"),
+                ],
+            })
+        })
         .collect();
-    let mut used = BTreeSet::new();
-    let mut strange = Vec::new();
-    let mut bare = Vec::new();
-    let mut in_sources = false;
-    let mut in_code = false;
-    for line in report.lines() {
-        if line.trim_start().starts_with("```") {
-            in_code = !in_code;
-        }
-        if line.starts_with('#') {
-            let title = line.trim_start_matches('#').trim().to_ascii_lowercase();
-            in_sources = ["sources", "references", "bibliography"]
-                .iter()
-                .any(|word| title.starts_with(word));
-        }
-        if in_code || in_sources || line.starts_with('#') {
-            continue;
-        }
-        let (good, unknown) = cited(line, &ids);
-        for id in unknown {
-            verdict
-                .problems
-                .push(format!("the report cites [{id}], which is not a source"));
-        }
-        let mut without = line.to_string();
-        for id in &ids {
-            without = without.replace(id, "");
-        }
-        let numbers: Vec<f64> = numbers_in(&without)
-            .into_iter()
-            .filter(|value| !small_whole(*value))
-            .collect();
-        strange.extend(
-            numbers
-                .iter()
-                .filter(|value| !known.iter().any(|one| close(*one, **value)))
-                .copied(),
-        );
-        if !numbers.is_empty() && good.is_empty() && !line.trim_start().starts_with('|') {
-            bare.push(line.trim().chars().take(90).collect::<String>());
-        }
-        used.extend(good);
-    }
-    if !strange.is_empty() {
-        let list: Vec<String> = strange.iter().take(12).map(f64::to_string).collect();
-        verdict.problems.push(format!(
-            "the report has numbers that no claim supports: {}",
-            list.join(", ")
-        ));
-    }
-    if !bare.is_empty() {
-        verdict.notes.push(format!(
-            "{} lines with numbers carry no citation, such as \"{}\"",
-            bare.len(),
-            bare[0]
-        ));
-    }
-    if used.is_empty() {
-        verdict.problems.push("the report cites no source".into());
-    }
-    let unused: Vec<&str> = ids.difference(&used).copied().collect();
-    if !unused.is_empty() && !used.is_empty() {
+    let written = report::check_knowing(report, &documents, known);
+    verdict.problems.extend(written.problems);
+    verdict.notes.extend(written.notes);
+    verdict.quotes_found += written.quotes_found;
+    verdict.quotes_total += written.quotes_total;
+    verdict.sums += written.sums;
+    verdict.numbers += written.numbers;
+    let ids: BTreeSet<&str> = evidence.sources.iter().map(|one| one.id.as_str()).collect();
+    for id in unknown_ids(report, &ids) {
         verdict
-            .notes
-            .push(format!("listed and never cited: {}", unused.join(", ")));
+            .problems
+            .push(format!("the report cites [{id}], which is not a source"));
     }
     let low = report.to_ascii_lowercase();
     if !evidence.open.is_empty()
-        && !["unresolved", "open question", "not settled", "could not"]
-            .iter()
-            .any(|word| low.contains(word))
+        && ![
+            "unresolved",
+            "open question",
+            "not settled",
+            "unsettled",
+            "could not",
+            "unknown",
+        ]
+        .iter()
+        .any(|word| low.contains(word))
     {
         verdict.problems.push(
             "there are open points in the evidence and the report does not mention them".into(),
@@ -594,11 +600,14 @@ mod tests {
     #[test]
     fn the_report_may_say_only_what_was_found() {
         let verdict = run(sample(), Some("It is 73% faster [S1] and [S7] agrees."));
-        assert!(verdict.problems.iter().any(|p| p.contains("73")));
+        assert!(verdict.notes.iter().any(|p| p.contains("73")));
         assert!(verdict.problems.iter().any(|p| p.contains("[S7]")));
         let mut open = sample();
         open["open"] = json!(["cost"]);
-        let verdict = run(open, Some("Latency fell 25% [S1]."));
+        let verdict = run(sample(), Some("# R\nIt serves more people now."));
+        assert!(verdict.problems.iter().any(|p| p.contains("names none")));
+        let verdict = run(open, Some("Latency fell 25% (a.txt), says the Trial."));
+        assert_eq!(verdict.problems.len(), 1, "{verdict:?}");
         assert!(verdict.problems.iter().any(|p| p.contains("open points")));
     }
 

@@ -1,4 +1,4 @@
-//! `check_sources`: whether the evidence says what the answer says.
+//! `check_sources` with claims: whether the evidence says what the answer says.
 
 use super::{Channels, Done, RiffTool, Stop, blocking_work, failed, parse};
 use crate::*;
@@ -41,6 +41,9 @@ impl Agent {
         ask: &mut impl FnMut(&Question) -> Answer,
         cancel: Option<&CancellationToken>,
     ) -> Done {
+        if call.input.get("claims").is_none() {
+            return self.check_written(tool, call, channels, ask, cancel).await;
+        }
         let input = split(&call.input)?;
         let mut facts = CallFacts::default();
         let project_file = |named: &str| {

@@ -25,7 +25,10 @@ Improve one number, honestly. `run_trial` measures, decides, keeps or undoes, an
 - Look at the record first (`status`) when a study already exists, and do not repeat what was tried.
 - Stop at the goal, when the budget is spent, or when the last several well-chosen ideas gave nothing. Then say what limits further gains.
 
-Report: start, finish, how each was measured, what worked and why, what did not, and what you would try next.
+- Wait for every command. Do not leave one running and end your turn: nothing wakes you when it finishes. A measurement that takes minutes needs a smaller sample or a longer time-out.
+- Finish while there is time. A good result that is written down beats a better one that is not.
+
+Report: start, finish, how each was measured, what worked and why, what did not, and what you would try next. If the task asks for a report file, write it from what `finish` returned, with those numbers.
 
 Sections to load when needed: `measuring` (noise, timing, repeats), `ideas` (what to try when stuck).
 

@@ -2,12 +2,14 @@
 
 use super::scale::with_unit;
 use super::{Chart, ChartError, ChartSpec, Kind, Mark, Paint};
-use crate::svg::{Canvas, TextStyle, num, text_width, wrap};
+use crate::svg::{Canvas, TextStyle, escape, num, text_width, wrap};
 use std::fmt::Write as _;
 
 pub(super) const MARGIN: f64 = 24.0;
-pub(super) const LABEL: f64 = 12.0;
-pub(super) const BODY: f64 = 13.0;
+pub(super) const LABEL: f64 = 13.0;
+pub(super) const BODY: f64 = 14.0;
+/// How far above the plot the name of the value axis stands: clear of the top tick label.
+pub(super) const TITLE_GAP: f64 = 18.0;
 
 pub(super) struct Frame<'a> {
     pub(super) canvas: Canvas,
@@ -34,14 +36,14 @@ impl<'a> Frame<'a> {
             anchor: "start",
         };
         let mut y = MARGIN + 4.0;
-        for line in wrap(&spec.title, 20.0, inner) {
-            y += 16.0;
-            canvas.text(MARGIN, y, style(20.0, theme.ink, 650), &line);
-            y += 9.0;
+        for line in wrap(&spec.title, 22.0, inner) {
+            y += 18.0;
+            canvas.text(MARGIN, y, style(22.0, theme.ink, 650), &line);
+            y += 10.0;
         }
-        for line in wrap(&spec.subtitle, 14.0, inner) {
+        for line in wrap(&spec.subtitle, 15.0, inner) {
             y += 12.0;
-            canvas.text(MARGIN, y, style(14.0, theme.muted, 400), &line);
+            canvas.text(MARGIN, y, style(15.0, theme.muted, 400), &line);
             y += 7.0;
         }
         if legend {
@@ -70,7 +72,7 @@ impl<'a> Frame<'a> {
         if !spec.source.trim().is_empty() {
             footer.extend(wrap(&format!("Source: {}", spec.source), LABEL, inner));
         }
-        let mut line_y = spec.height - MARGIN + 6.0 - (footer.len() as f64 - 1.0) * 16.0;
+        let mut line_y = spec.height - MARGIN + 6.0 - (footer.len() as f64 - 1.0) * 18.0;
         let bottom = if footer.is_empty() {
             spec.height - MARGIN
         } else {
@@ -78,9 +80,9 @@ impl<'a> Frame<'a> {
         };
         for line in &footer {
             canvas.text(MARGIN, line_y, style(LABEL, theme.muted, 400), line);
-            line_y += 16.0;
+            line_y += 18.0;
         }
-        let top = y + 30.0;
+        let top = y + 38.0;
         if bottom - top < 120.0 {
             return Err(ChartError::Spec(format!(
                 "the title, legend and notes leave {} px for the plot; raise `height` or shorten them",
@@ -114,6 +116,22 @@ impl<'a> Frame<'a> {
             anchor,
         };
         self.canvas.text(x, y, style, text);
+    }
+
+    /// A label drawn over lines or points, with a rim of the ground colour so it stays readable.
+    pub(super) fn over(&mut self, x: f64, y: f64, anchor: &str, fill: &str, text: &str) {
+        self.over_markup(x, y, anchor, fill, &escape(text));
+    }
+
+    /// The same for text that is already markup.
+    pub(super) fn over_markup(&mut self, x: f64, y: f64, anchor: &str, fill: &str, inner: &str) {
+        self.canvas.raw(&format!(
+            r#"<text x="{}" y="{}" font-size="{}" fill="{fill}" font-weight="600" text-anchor="{anchor}" stroke="{}" stroke-width="4" stroke-linejoin="round" paint-order="stroke">{inner}</text>"#,
+            num(x),
+            num(y),
+            num(LABEL),
+            self.paint.theme.ground
+        ));
     }
 
     pub(super) fn finish(
@@ -308,6 +326,22 @@ pub(super) fn thin(places: &[f64], names: &[String]) -> Vec<(f64, String)> {
         }
     }
     out
+}
+
+/// Every second, third or later label, at the same distance from each other.
+pub(super) fn thin_evenly(places: &[f64], names: &[String]) -> Vec<(f64, String)> {
+    let half = |at: usize| text_width(&names[at], LABEL) / 2.0;
+    let fits = |step: usize| {
+        (0..places.len())
+            .step_by(step)
+            .skip(1)
+            .all(|at| places[at] - places[at - step] >= half(at) + half(at - step) + 12.0)
+    };
+    let step = (1..=places.len()).find(|step| fits(*step)).unwrap_or(1);
+    (0..places.len())
+        .step_by(step)
+        .map(|at| (places[at], names[at].clone()))
+        .collect()
 }
 
 pub(super) fn dashed(canvas: &mut Canvas, a: (f64, f64), b: (f64, f64), stroke: &str) {

@@ -1,9 +1,11 @@
 //! Lines and scatter plots.
 
+use super::fit::Line;
 use super::frame::{
-    BODY, Frame, LABEL, MARGIN, axis_title, color_of, dashed, extent, interval, marker, thin,
+    BODY, Frame, LABEL, MARGIN, TITLE_GAP, axis_title, color_of, dashed, extent, interval, marker,
+    thin,
 };
-use super::scale::{Scale, date_days, show, ticks, with_unit};
+use super::scale::{Scale, date_days, date_label, decimals, show, show_to, ticks, with_unit};
 use super::{Chart, ChartError, ChartSpec, Kind, Mark, Paint, ScaleKind, readback};
 use crate::svg::{TextStyle, num, text_width};
 use std::fmt::Write as _;
@@ -12,7 +14,34 @@ use std::fmt::Write as _;
 struct Across {
     places: Vec<Vec<f64>>,
     ticks: Vec<(f64, String)>,
-    numeric: bool,
+    /// The year under the first date of each year.
+    years: Vec<(f64, String)>,
+    /// The scale of a numeric x axis.
+    numeric: Option<Scale>,
+}
+
+/// Places along an axis and what is written there.
+type Ticks = Vec<(f64, String)>;
+
+/// `Mar` instead of `2024-03`, with the year once below.
+fn date_ticks(places: &[f64], names: &[String]) -> (Ticks, Ticks) {
+    let labels: Vec<_> = names.iter().filter_map(|name| date_label(name)).collect();
+    if labels.len() != names.len() {
+        return (thin(places, names), Vec::new());
+    }
+    let short: Vec<String> = labels.iter().map(|label| label.0.clone()).collect();
+    let ticks = thin(places, &short);
+    let mut years: Vec<(f64, String)> = Vec::new();
+    for (x, _) in &ticks {
+        let year = places
+            .iter()
+            .position(|place| place == x)
+            .map_or("", |at| labels[at].1.as_str());
+        if !year.is_empty() && years.last().is_none_or(|(_, last)| last != year) {
+            years.push((*x, year.to_string()));
+        }
+    }
+    (ticks, years)
 }
 
 fn across(spec: &ChartSpec, left: f64, right: f64) -> Across {
@@ -27,10 +56,12 @@ fn across(spec: &ChartSpec, left: f64, right: f64) -> Across {
             .max(lo + 1.0);
         let scale = Scale::new(ScaleKind::Linear, lo, hi, left, right);
         let places: Vec<f64> = days.iter().map(|day| scale.place(*day)).collect();
+        let (ticks, years) = date_ticks(&places, &spec.categories);
         return Across {
-            ticks: thin(&places, &spec.categories),
+            ticks,
+            years,
             places: vec![places; spec.series.len()],
-            numeric: false,
+            numeric: None,
         };
     }
     if own_x {
@@ -43,19 +74,38 @@ fn across(spec: &ChartSpec, left: f64, right: f64) -> Across {
             all().fold(f64::INFINITY, f64::min),
             all().fold(f64::NEG_INFINITY, f64::max),
         );
-        let (lo, hi, values) = ticks(spec.x.scale, ends, (spec.x.min, spec.x.max), false, 7.0);
-        let scale = Scale::new(spec.x.scale, lo, hi, left, right);
+        // A line stops at its last point, and few measured places are better marks than round
+        // numbers between them.
+        let mut measured: Vec<f64> = all().collect();
+        measured.sort_by(f64::total_cmp);
+        measured.dedup();
+        let line = spec.kind == Kind::Line;
+        let fixed = if line {
+            (
+                spec.x.min.or(Some(ends.0)),
+                spec.x.max.or(Some(ends.1)).filter(|_| ends.1 > ends.0),
+            )
+        } else {
+            (spec.x.min, spec.x.max)
+        };
+        let (lo, hi, mut values) = ticks(spec.x.scale, ends, fixed, false, 7.0);
+        if line && measured.len() <= 12 {
+            values = measured;
+        }
+        // Room for a point that lies on an end of the axis.
+        let scale = Scale::new(spec.x.scale, lo, hi, left + 6.0, right - 8.0);
         return Across {
             places: spec
                 .series
                 .iter()
                 .map(|series| series.x.iter().map(|x| scale.place(*x)).collect())
                 .collect(),
-            ticks: values
-                .iter()
-                .map(|value| (scale.place(*value), show(*value)))
-                .collect(),
-            numeric: true,
+            ticks: thin(
+                &values.iter().map(|v| scale.place(*v)).collect::<Vec<_>>(),
+                &values.iter().map(|v| show(*v)).collect::<Vec<_>>(),
+            ),
+            years: Vec::new(),
+            numeric: Some(scale),
         };
     }
     let count = spec.categories.len();
@@ -67,8 +117,9 @@ fn across(spec: &ChartSpec, left: f64, right: f64) -> Across {
     let places: Vec<f64> = (0..count).map(|index| left + step * index as f64).collect();
     Across {
         ticks: thin(&places, &spec.categories),
+        years: Vec::new(),
         places: vec![places; spec.series.len()],
-        numeric: false,
+        numeric: None,
     }
 }
 
@@ -105,7 +156,13 @@ pub(super) fn points(spec: &ChartSpec, paint: &Paint) -> Result<Chart, ChartErro
             value
         }
     };
-    let end_width = if line {
+    // With few points a reader wants the numbers, not a guess from the grid.
+    let known = spec.series[0].values.iter().flatten().count();
+    let room = (spec.width - 2.0 * MARGIN) / spec.categories.len().max(1) as f64;
+    let numbers = line && !several && known <= 16 && room >= 44.0 && spec.series[0].low.is_empty();
+    let end_width = if numbers {
+        text_width(&show(hi), LABEL) / 2.0 + 4.0
+    } else if line {
         (0..spec.series.len())
             .map(|index| text_width(&end_text(index), BODY))
             .fold(0.0, f64::max)
@@ -117,9 +174,17 @@ pub(super) fn points(spec: &ChartSpec, paint: &Paint) -> Result<Chart, ChartErro
     let left = MARGIN + tick_width + 14.0;
     let right = spec.width - MARGIN - end_width;
     let x_title = axis_title(&spec.x);
-    let base = frame.bottom - if x_title.is_empty() { 22.0 } else { 42.0 };
+    let dated = !spec.categories.is_empty()
+        && spec
+            .categories
+            .iter()
+            .all(|name| date_label(name).is_some_and(|(_, year)| !year.is_empty()));
+    let base = frame.bottom
+        - if x_title.is_empty() { 22.0 } else { 44.0 }
+        - if dated { 16.0 } else { 0.0 };
     let top = frame.top;
-    let scale = Scale::new(spec.y.scale, lo, hi, base, top);
+    let inset = if line { 0.0 } else { 8.0 };
+    let scale = Scale::new(spec.y.scale, lo, hi, base - inset, top);
     for value in &tick_values {
         let y = scale.place(*value);
         frame
@@ -129,20 +194,44 @@ pub(super) fn points(spec: &ChartSpec, paint: &Paint) -> Result<Chart, ChartErro
     }
     let title = axis_title(&spec.y);
     if !title.is_empty() {
-        frame.label(MARGIN, top - 12.0, "start", &title);
+        frame.label(MARGIN, top - TITLE_GAP, "start", &title);
     }
     let across = across(spec, left, right);
     for (x, text) in &across.ticks {
         frame
             .canvas
             .line((*x, base), (*x, base + 5.0), theme.muted, 1.0);
-        frame.label(*x, base + 18.0, "middle", text);
+        frame.label(*x, base + 19.0, "middle", text);
+        if across.numeric.is_some() && !line {
+            frame
+                .canvas
+                .line((*x, top), (*x, base), theme.hairline, 1.0);
+        }
+    }
+    for (x, year) in &across.years {
+        frame.label(*x, base + 35.0, "middle", year);
+    }
+    if line && across.numeric.is_none() {
+        unknown(&mut frame, spec, &across.places[0], &scale);
     }
     frame
         .canvas
         .line((left - 6.0, base), (right, base), theme.muted, 1.0);
     if !x_title.is_empty() {
         frame.label((left + right) / 2.0, frame.bottom - 2.0, "middle", &x_title);
+    }
+    let mut fits = Vec::new();
+    if let (Some(kind), Some(over)) = (spec.fit, &across.numeric) {
+        for (index, series) in spec.series.iter().enumerate() {
+            let fit = Line::through(series, kind)?;
+            fit.draw(
+                &mut frame,
+                series,
+                (over, &scale),
+                color_of(spec, paint, index, ""),
+            );
+            fits.push(fit);
+        }
     }
     let mut marks: Vec<Mark> = Vec::new();
     let mut missing = 0usize;
@@ -215,7 +304,15 @@ pub(super) fn points(spec: &ChartSpec, paint: &Paint) -> Result<Chart, ChartErro
             let radius = if line { 3.25 } else { 4.5 };
             if !line || series.values.len() <= 40 {
                 let shape = marker(index, cx, cy, radius, color, spec.kind);
-                let see = if line { "" } else { r#" fill-opacity="0.82""# };
+                let see = if line {
+                    String::new()
+                } else {
+                    // A rim of the ground colour keeps points that overlap apart.
+                    format!(
+                        r#" fill-opacity="0.85" stroke="{}" stroke-width="1""#,
+                        theme.ground
+                    )
+                };
                 frame
                     .canvas
                     .raw(&format!(r#"<g data-mark="{id}"{see}>{shape}</g>"#));
@@ -242,7 +339,23 @@ pub(super) fn points(spec: &ChartSpec, paint: &Paint) -> Result<Chart, ChartErro
             }
         }
     }
-    if line {
+    for (index, fit) in fits.iter().enumerate() {
+        let name = if several {
+            spec.series[index].name.as_str()
+        } else {
+            ""
+        };
+        let color = color_of(spec, paint, index, "").to_string();
+        fit.label(
+            &mut frame,
+            &marks,
+            (left, right, top, base),
+            (index, name, &color),
+        );
+    }
+    if numbers {
+        values_beside(&mut frame, &marks);
+    } else if line {
         end_labels(&mut frame, ends, (top, base), right, &end_text);
     }
     for reference in &spec.reference_lines {
@@ -257,7 +370,7 @@ pub(super) fn points(spec: &ChartSpec, paint: &Paint) -> Result<Chart, ChartErro
     if spec.y.scale == ScaleKind::Linear && lo > 0.0 {
         warnings.push(format!("the value axis starts at {}, not zero", show(lo)));
     }
-    if !across.numeric && line && spec.categories.len() > across.ticks.len() {
+    if across.numeric.is_none() && line && spec.categories.len() > across.ticks.len() {
         warnings.push(format!(
             "{} of {} x labels fit",
             across.ticks.len(),
@@ -265,7 +378,78 @@ pub(super) fn points(spec: &ChartSpec, paint: &Paint) -> Result<Chart, ChartErro
         ));
     }
     let error = readback::error(&marks, &scale, |mark| mark.cy, |mark| mark.at);
-    Ok(frame.finish(marks, error, warnings))
+    let mut chart = frame.finish(marks, error, warnings);
+    for (series, fit) in spec.series.iter().zip(&fits) {
+        let (equation, basis) = fit.words();
+        let _ = write!(
+            chart.description,
+            " Fit{}{}: {equation} ({basis}).",
+            if series.name.is_empty() { "" } else { " " },
+            series.name
+        );
+    }
+    Ok(chart)
+}
+
+/// Says "no data" where no series has a value, so a gap is not taken for a drawing fault.
+fn unknown(frame: &mut Frame<'_>, spec: &ChartSpec, places: &[f64], scale: &Scale) {
+    let mut order: Vec<usize> = (0..places.len()).collect();
+    order.sort_by(|a, b| places[*a].total_cmp(&places[*b]));
+    let known: Vec<(f64, f64)> = order
+        .into_iter()
+        .filter_map(|at| {
+            let values: Vec<f64> = spec
+                .series
+                .iter()
+                .filter_map(|series| series.values.get(at).copied().flatten())
+                .collect();
+            let mean = values.iter().sum::<f64>() / values.len() as f64;
+            (!values.is_empty()).then_some((places[at], mean))
+        })
+        .collect();
+    let gap = places.iter().any(|place| {
+        !known.iter().any(|(x, _)| x == place)
+            && known.first().is_some_and(|(x, _)| x < place)
+            && known.last().is_some_and(|(x, _)| x > place)
+    });
+    if !gap {
+        return;
+    }
+    for pair in known.windows(2) {
+        let ((from, before), (to, after)) = (pair[0], pair[1]);
+        let holds = places.iter().any(|place| *place > from && *place < to);
+        if holds && to - from >= text_width("No data", LABEL) + 24.0 {
+            let y = (scale.place(before) + scale.place(after)) / 2.0;
+            frame.label((from + to) / 2.0, y + 4.0, "middle", "No data");
+        }
+    }
+}
+
+/// The value at each point of a single line, on the side the line leaves free.
+fn values_beside(frame: &mut Frame<'_>, marks: &[Mark]) {
+    let ink = frame.paint.theme.ink;
+    let places = decimals(marks.iter().map(|mark| &mark.value));
+    for (at, mark) in marks.iter().enumerate() {
+        let slope = |other: Option<&Mark>| {
+            other.map(|other| (other.cy - mark.cy) / (other.cx - mark.cx).max(1.0))
+        };
+        let before = at.checked_sub(1).and_then(|at| marks.get(at));
+        let rise = before.map(|other| (mark.cy - other.cy) / (mark.cx - other.cx).max(1.0));
+        let next = slope(marks.get(at + 1));
+        // On a slope the label stands to the side the line falls away from.
+        let lean = match (rise, next) {
+            (Some(a), Some(b)) => (a + b) / 2.0,
+            (Some(only), None) | (None, Some(only)) => only,
+            (None, None) => 0.0,
+        };
+        let valley = matches!((rise, next), (Some(a), Some(b)) if a > 0.0 && b < 0.0);
+        let (x, y) = if valley {
+            (mark.cx, mark.cy + 21.0)
+        } else {
+            (mark.cx + (lean * 18.0).clamp(-16.0, 16.0), mark.cy - 10.0)
+        };
+        frame.over(x, y, "middle", ink, &show_to(mark.value, places));
+    }
 }
 
 fn path_of<'a>(places: impl Iterator<Item = &'a (f64, f64)>) -> String {

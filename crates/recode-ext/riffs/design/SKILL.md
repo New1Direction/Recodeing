@@ -16,7 +16,7 @@ Make something a good designer would sign, then prove it works by looking at it 
 2. **Keep what exists.** If the project has a design system, tokens, fonts or components, use them. A new direction is for new work.
 3. **Choose a direction** you can say in one sentence that would not fit another subject. Take color, type and layout from the subject's own world: its materials, tools, documents, places. See the rules below.
 4. **Build it** semantic HTML first, with every state people will meet: hover, focus, disabled, loading, empty, error, long text.
-5. **Look at it.** Call `check_page` on the finished file. Fix every error and warning, look at the pictures yourself, fix what looks wrong, and check again. Two or three rounds are normal; stop when a round finds nothing worth changing. `verify_ui` is for clicking through a flow, not for a second look.
+5. **Look at it.** Call `check_page` on the finished file. It shows desktop and phone, and measures contrast, sizes, names, focus and overflow. In one edit, fix every error and warning and what looks wrong to you, then check once more. A third round is for a page that still has a real fault. This replaces `verify_ui`; use that only to click through a flow or to see a state behind a click.
 
 ## Direction
 
@@ -25,6 +25,7 @@ Make something a good designer would sign, then prove it works by looking at it 
 - Tools, dashboards, documentation and news start with their content, not a hero. A marketing page may have a hero if it shows the product or the subject itself.
 - No decoration pretending to be information: no small label above every heading, no `01 / 02 / 03` unless order matters, no pills, fake status dots, version tags or "scroll" hints.
 - Group with space and alignment before lines, lines before boxes. Never put a card in a card.
+- Say a thing once. A headline that repeats the first row of the table under it makes the page longer, not stronger.
 - Vary the rhythm of sections. If every section has the same shape, the page has no argument.
 
 ## Type and color

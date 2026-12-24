@@ -100,22 +100,41 @@ pub fn ticks(
     (lo, hi, values)
 }
 
-fn log_ticks(lo: f64, hi: f64, fixed: (Option<f64>, Option<f64>)) -> (f64, f64, Vec<f64>) {
-    let low_power = lo.log10().floor();
-    let mut high_power = hi.log10().ceil();
-    if high_power <= low_power {
-        high_power = low_power + 1.0;
+/// The nearest of 1, 2 and 5 times a power of ten that is not above `value`, or not below it.
+fn round_log(value: f64, up: bool) -> f64 {
+    let power = 10f64.powf(value.log10().floor());
+    let steps = [1.0, 2.0, 5.0, 10.0].map(|step| step * power);
+    if up {
+        steps
+            .into_iter()
+            .find(|end| *end >= value * (1.0 - 1e-9))
+            .unwrap_or(10.0 * power)
+    } else {
+        steps
+            .into_iter()
+            .rev()
+            .find(|end| *end <= value * (1.0 + 1e-9))
+            .unwrap_or(power)
     }
-    let decades = high_power - low_power;
+}
+
+/// The axis ends near the data, not at the next power of ten: most of a decade may be empty.
+fn log_ticks(lo: f64, hi: f64, fixed: (Option<f64>, Option<f64>)) -> (f64, f64, Vec<f64>) {
+    let low_end = fixed.0.unwrap_or_else(|| round_log(lo, false));
+    let mut high_end = fixed.1.unwrap_or_else(|| round_log(hi, true));
+    if high_end < low_end * 5.0 && fixed.1.is_none() {
+        high_end = round_log(low_end * 5.0, true);
+    }
+    let low_power = low_end.log10().floor();
+    let high_power = high_end.log10().ceil();
+    let decades = high_end.log10() - low_end.log10();
     let steps: &[f64] = if decades <= 1.0 {
         &[1.0, 2.0, 5.0]
-    } else if decades <= 3.0 {
+    } else if decades < 2.5 {
         &[1.0, 3.0]
     } else {
         &[1.0]
     };
-    let low_end = fixed.0.unwrap_or(10f64.powf(low_power));
-    let high_end = fixed.1.unwrap_or(10f64.powf(high_power));
     let mut values = Vec::new();
     let mut power = low_power;
     while power <= high_power {
@@ -177,9 +196,38 @@ pub fn show(value: f64) -> String {
     }
 }
 
+/// How many decimals the values of one chart need, so that `36` beside `41.5` reads `36.0`.
+pub fn decimals<'a>(values: impl Iterator<Item = &'a f64>) -> usize {
+    values
+        .map(|value| {
+            show(*value)
+                .split_once('.')
+                .map_or(0, |(_, part)| part.len())
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// [`show`] with zeros added up to `decimals`.
+pub fn show_to(value: f64, decimals: usize) -> String {
+    let mut text = show(value);
+    let has = text.split_once('.').map_or(0, |(_, part)| part.len());
+    if decimals > has && decimals <= 3 && !text.contains('e') {
+        if has == 0 {
+            text.push('.');
+        }
+        text.push_str(&"0".repeat(decimals - has));
+    }
+    text
+}
+
 /// A value with its unit: `%` and `x` follow directly, currency signs go first, words get a space.
 pub fn with_unit(value: f64, unit: &str) -> String {
-    let shown = show(value);
+    beside_unit(show(value), unit)
+}
+
+/// A number already written out, with its unit.
+pub fn beside_unit(shown: String, unit: &str) -> String {
     match unit.trim() {
         "" => shown,
         "%" | "x" | "°" => format!("{shown}{}", unit.trim()),
@@ -215,6 +263,24 @@ pub fn date_days(text: &str) -> Option<f64> {
     Some(days as f64)
 }
 
+/// A date as a reader wants it beside others: `Mar` or `5 Mar`, and its year.
+pub fn date_label(text: &str) -> Option<(String, String)> {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    date_days(text)?;
+    let mut parts = text.trim().split('-');
+    let year = parts.next()?.to_string();
+    let Some(month) = parts.next() else {
+        return Some((year, String::new()));
+    };
+    let month = MONTHS.get(month.parse::<usize>().ok()?.checked_sub(1)?)?;
+    Some(match parts.next() {
+        Some(day) => (format!("{} {month}", day.trim_start_matches('0')), year),
+        None => (month.to_string(), year),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,8 +296,11 @@ mod tests {
         let (_, _, values) = ticks(ScaleKind::Linear, (5.0, 5.0), (None, None), false, 5.0);
         assert!(values.len() >= 2);
         let (lo, hi, values) = ticks(ScaleKind::Log, (3.0, 4200.0), (None, None), false, 5.0);
-        assert_eq!((lo, hi), (1.0, 10_000.0));
-        assert_eq!(values, vec![1.0, 10.0, 100.0, 1000.0, 10_000.0]);
+        assert_eq!((lo, hi), (2.0, 5000.0));
+        assert_eq!(values, vec![10.0, 100.0, 1000.0]);
+        let (lo, hi, values) = ticks(ScaleKind::Log, (3.0, 4.0), (None, None), false, 5.0);
+        assert_eq!((lo, hi), (2.0, 10.0));
+        assert_eq!(values, vec![2.0, 5.0, 10.0]);
     }
 
     #[test]
@@ -256,6 +325,11 @@ mod tests {
         assert_eq!(show(1999.96), "2,000");
         assert_eq!(show(1.005), "1.005");
         assert_eq!(with_unit(12.0, "ms"), "12 ms");
+        assert_eq!(decimals([36.0, 41.5, 2.0].iter()), 1);
+        assert_eq!(
+            (show_to(36.0, 1), show_to(41.5, 1)),
+            ("36.0".into(), "41.5".into())
+        );
         assert_eq!(with_unit(-3.0, "$"), "-$3");
         assert_eq!(with_unit(41.0, "%"), "41%");
     }
@@ -268,6 +342,11 @@ mod tests {
         assert_eq!(gap("2020", "2021"), 366.0);
         assert_eq!(date_days("2024-13"), None);
         assert_eq!(date_days("Q1"), None);
+        let label = |text: &str| date_label(text).unwrap();
+        assert_eq!(label("2024-03"), ("Mar".into(), "2024".into()));
+        assert_eq!(label("2024-03-05"), ("5 Mar".into(), "2024".into()));
+        assert_eq!(label("2024"), ("2024".into(), String::new()));
+        assert_eq!(date_label("Mar"), None);
     }
 
     #[test]

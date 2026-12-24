@@ -1,13 +1,11 @@
-**check_sources** checks claims against the sources: that each quote is really there, that sums are right, and that conflicts are settled.
+**check_sources** checks a finished answer against its sources. Give it the answer; it finds the rest.
 
 ```json
-{"question": "...", "sources": [{"id": "audit", "title": "2024 audit", "file": "docs/audit.md", "kind": "primary", "published": "2024-03-11"}],
- "claims": [{"id": "c1", "text": "Energy use fell 21%", "support": [{"source": "audit", "quote": "used 412 MWh, against 522 MWh in 2022"}],
-   "calculation": "(522 - 412) / 522 * 100 = 21.07", "topic": "energy change", "value": 21, "confidence": "high",
-   "against": [], "resolution": ""}], "open": []}
+{"report": "answer.md", "sources": ["sources/"]}
 ```
 
-- A source has `file` (in the project) or `url` (read earlier with `fetch_page`). `kind`: `primary` or `secondary`.
-- `quote`: the exact words, long enough to be found only once. Only claims the answer rests on need an entry; a handful is normal.
-- Claims about the same quantity share a `topic`; if their `value` differs, give `against` and `resolution`.
-- `report`: the finished text, or the path of a file, to list numbers in it that nothing backs. `save`: a path to keep the evidence as JSON.
+- `report`: the path of the file, or the text itself. `sources`: files, folders, or addresses read with `fetch_page`. Without it, the files and links the report names.
+- It looks up every quotation of four words or more, and tells you the closest text when the words differ or come from another file than the sentence says. It works out every sum written as `(522 - 412) / 522 = 21.1%`. It lists numbers that no source has, files that are not there, and corrections you did not mention.
+- `fix` lines are errors. `note` lines are things to look at once: leave them when you know why.
+
+With many sources, `claims` can be checked instead of a report: the `parallel` section of `/research` shows how.

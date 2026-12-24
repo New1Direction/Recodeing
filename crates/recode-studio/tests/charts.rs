@@ -176,3 +176,67 @@ fn csv_data_fills_the_spec() {
     assert_eq!(drawn.marks.len(), 3);
     assert_eq!(chart.series[1].values, [Some(7.0), None]);
 }
+
+#[test]
+fn a_fit_is_computed_drawn_and_written_on_the_chart() {
+    let x: Vec<f64> = (1..=20).map(f64::from).collect();
+    let y: Vec<f64> = x.iter().map(|x| 3.0 * x.powf(0.5)).collect();
+    let mut value = json!({"kind": "scatter", "title": "t", "source": "s", "fit": "power",
+        "x": {"label": "Hours", "scale": "log"}, "y": {"label": "Wear", "scale": "log"},
+        "series": [{"x": x, "values": y}]});
+    let chart = render(&spec(value.clone())).unwrap();
+    assert!(chart.svg.contains(r#"data-fit="0.5""#));
+    assert!(
+        chart
+            .description
+            .contains("y = 3 × x^0.5 (R² = 1.000, n = 20"),
+        "{}",
+        chart.description
+    );
+    value["kind"] = json!("line");
+    assert!(
+        render(&spec(value))
+            .unwrap_err()
+            .to_string()
+            .contains("`fit` needs")
+    );
+}
+
+#[test]
+fn few_points_carry_their_values_and_months_their_names() {
+    let chart = render(&spec(
+        json!({"kind": "line", "title": "t", "source": "s", "y": {"label": "Level", "min": 0},
+        "categories": ["2023-11", "2023-12", "2024-01", "2024-02", "2024-03"],
+        "series": [{"values": [12, 13.5, null, null, 9]}]}),
+    ))
+    .unwrap();
+    for text in [
+        "Nov", "2023", "Jan", "2024", "12.0", "13.5", "9.0", "No data",
+    ] {
+        assert!(chart.svg.contains(&format!(">{text}</text>")), "{text}");
+    }
+    assert!(!chart.svg.contains(">2023-11<"));
+}
+
+#[test]
+fn a_large_heatmap_leaves_the_numbers_to_the_colours() {
+    let map = |columns: usize| {
+        let names: Vec<String> = (0..columns).map(|at| format!("h{at}")).collect();
+        let values: Vec<usize> = (0..columns).map(|at| 1000 + at).collect();
+        json!({"kind": "heatmap", "title": "t", "source": "s", "y": {"label": "Calls"}, "split_before": ["Sat"],
+            "categories": names,
+            "series": [{"name": "Fri", "values": values}, {"name": "Sat", "values": values}]})
+    };
+    let small = render(&spec(map(4))).unwrap().svg;
+    assert!(small.contains(">1,003</text>"));
+    let large = render(&spec(map(24))).unwrap().svg;
+    assert!(!large.contains(">1,003</text>"));
+    let mut wrong = map(4);
+    wrong["split_before"] = json!(["Sunday"]);
+    assert!(
+        render(&spec(wrong))
+            .unwrap_err()
+            .to_string()
+            .contains("Sunday")
+    );
+}

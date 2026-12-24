@@ -15,6 +15,7 @@
 //! categories and 2,000 points a series. Dates are read as `YYYY`, `YYYY-MM` or `YYYY-MM-DD`.
 
 mod bands;
+mod fit;
 mod frame;
 mod heatmap;
 mod html;
@@ -73,6 +74,15 @@ pub enum ScaleKind {
     #[default]
     Linear,
     Log,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fit {
+    /// `y = a + b x`.
+    Linear,
+    /// `y = a x^b`, fitted on the logarithms of both.
+    Power,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -179,6 +189,12 @@ pub struct ChartSpec {
     pub horizontal: Option<bool>,
     #[serde(default)]
     pub bins: Option<u32>,
+    /// A least-squares line through a scatter plot, computed here and written on the chart.
+    #[serde(default)]
+    pub fit: Option<Fit>,
+    /// Rows or columns of a heatmap that start a new group, such as the first day of a weekend.
+    #[serde(default)]
+    pub split_before: Vec<String>,
     #[serde(default = "default_width")]
     pub width: f64,
     #[serde(default = "default_height")]
@@ -449,6 +465,17 @@ fn check(spec: &ChartSpec) -> Result<Vec<String>, ChartError> {
     if clipped > 0 && spec.kind != Kind::StackedBar && spec.kind != Kind::Histogram {
         return data_error(format!(
             "{clipped} values fall outside `y.min` to `y.max` and would be cut off"
+        ));
+    }
+    if spec.fit.is_some() && spec.kind != Kind::Scatter {
+        return spec_error("`fit` needs `kind` `scatter`".into());
+    }
+    if let Some(unknown) = spec.split_before.iter().find(|name| {
+        spec.kind != Kind::Heatmap
+            || !(spec.categories.contains(name) || spec.series.iter().any(|s| s.name == **name))
+    }) {
+        return spec_error(format!(
+            "`split_before` names `{unknown}`, which is not a row or column of a heatmap"
         ));
     }
     let intervals = spec.series.iter().any(|series| !series.low.is_empty());

@@ -406,6 +406,69 @@ async fn pages_are_read_only_when_allowed_and_kept_for_checking() {
     );
 }
 
+#[tokio::test]
+async fn a_report_is_checked_against_the_files_it_names() {
+    let s = setup();
+    let write = |name: &str, text: &str| {
+        let path = s.project.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "sources/audit_2024.md",
+        "The site used 412 MWh in 2024, against 522 MWh in 2022.",
+    );
+    write(
+        "sources/letter.txt",
+        "The 2022 figure in the audit needed a correction.",
+    );
+    write(
+        "answer.md",
+        "Use fell by a fifth: (522 - 412) / 522 = 21.1% (audit_2024.md). It says \"the site used 412 MWh in 2024\".",
+    );
+    write(
+        "wrong.md",
+        "It says \"the site used 312 MWh in 2024\" (audit_2024.md, page_9.pdf).",
+    );
+    let mut run = s.with_riffs(
+        vec![
+            tool("check_sources", json!({"report": "answer.md"})),
+            tool(
+                "check_sources",
+                json!({"report": "answer.md", "sources": ["sources"]}),
+            ),
+            tool("check_sources", json!({"report": "wrong.md"})),
+            tool("check_sources", json!({"report": "none.md"})),
+            tool(
+                "check_sources",
+                json!({"report": "answer.md", "sources": ["../elsewhere"]}),
+            ),
+            text("ok"),
+        ],
+        |_| {},
+    );
+    run.turn("hello").await;
+    let r = run.results();
+    assert!(
+        r[0].contains("Holds up: 1 of 1 quotations found, 1 sums right") && !r[0].contains("- "),
+        "{}",
+        r[0]
+    );
+    assert!(
+        r[1].contains("Holds up")
+            && r[1].contains("sources/letter.txt has the word \"correction\""),
+        "{}",
+        r[1]
+    );
+    assert!(
+        r[2].contains("Needs work") && r[2].contains("Closest text") && r[2].contains("page_9.pdf"),
+        "{}",
+        r[2]
+    );
+    assert!(r[3].contains("is not a file here"), "{}", r[3]);
+    assert!(r[4].contains("../elsewhere"), "{}", r[4]);
+}
+
 /// Needs a browser that starts as this user: name one in RECODE_CHROME_BIN.
 #[tokio::test]
 async fn a_page_is_drawn_measured_and_judged() {

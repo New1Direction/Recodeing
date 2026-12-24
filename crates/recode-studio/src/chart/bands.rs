@@ -1,7 +1,9 @@
 //! Bars, stacked bars, dots and histograms.
 
-use super::frame::{Frame, LABEL, MARGIN, axis_title, color_of, dashed, extent, interval, marker};
-use super::scale::{Scale, show, ticks, with_unit};
+use super::frame::{
+    Frame, LABEL, MARGIN, TITLE_GAP, axis_title, color_of, dashed, extent, interval, marker,
+};
+use super::scale::{Scale, beside_unit, decimals, show, show_to, ticks, with_unit};
 use super::{Chart, ChartError, ChartSpec, Kind, Mark, Paint, ScaleKind, readback};
 use crate::svg::{TextStyle, num, text_width, wrap};
 
@@ -73,7 +75,7 @@ pub(super) fn bands(spec: &ChartSpec, paint: &Paint) -> Result<Chart, ChartError
     if !title.is_empty() {
         frame.label(
             if flat { left } else { MARGIN },
-            top - 12.0,
+            top - TITLE_GAP,
             "start",
             &title,
         );
@@ -115,6 +117,11 @@ pub(super) fn bands(spec: &ChartSpec, paint: &Paint) -> Result<Chart, ChartError
         .iter()
         .flat_map(|series| series.values.iter().flatten())
         .count();
+    let places = decimals(
+        spec.series
+            .iter()
+            .flat_map(|one| one.values.iter().flatten()),
+    );
     let mut marks = Vec::new();
     let mut missing = 0usize;
     for (at, name) in spec.categories.iter().enumerate() {
@@ -211,7 +218,7 @@ pub(super) fn bands(spec: &ChartSpec, paint: &Paint) -> Result<Chart, ChartError
                 }
             }
             // The number itself, where it fits without touching its neighbour.
-            let text = with_unit(value, &spec.y.unit);
+            let text = beside_unit(show_to(value, places), &spec.y.unit);
             let wide = text_width(&text, LABEL);
             let past = high.map_or(end, |high| scale.place(high));
             if stacked {
@@ -259,7 +266,7 @@ pub(super) fn bands(spec: &ChartSpec, paint: &Paint) -> Result<Chart, ChartError
             });
         }
         if stacked && spec.series.len() > 1 && drawn <= 60 {
-            let text = with_unit(total, &spec.y.unit);
+            let text = beside_unit(show_to(total, places), &spec.y.unit);
             let end = scale.place(total);
             if flat {
                 frame.value_text(end + 8.0, middle + 4.0, "start", theme.ink, &text);
@@ -286,7 +293,7 @@ pub(super) fn bands(spec: &ChartSpec, paint: &Paint) -> Result<Chart, ChartError
         };
         dashed(&mut frame.canvas, a, b, theme.ink);
         if flat {
-            frame.value_text(at, top - 12.0, "middle", theme.ink, &reference.label);
+            frame.value_text(at, top - 5.0, "middle", theme.ink, &reference.label);
         } else {
             frame.value_text(right, at - 6.0, "end", theme.ink, &reference.label);
         }

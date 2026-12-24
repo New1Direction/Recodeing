@@ -7,4 +7,4 @@ Work out why before choosing:
 3. **One repeats the other.** Three articles quoting one release are one source. Go to the one they came from.
 4. **They truly disagree.** Prefer direct measurement over estimate, the party with the data over a commentator, a described method over none, and note who has an interest. If that does not settle it, give the range and say it is unsettled.
 
-In `check_sources`, give rival claims the same `topic`, put the losing quote under `against`, and write the reason in `resolution`. In the answer, say in one sentence which figure you used and why.
+In the answer, say in one sentence which figure you used, which you did not, and why.

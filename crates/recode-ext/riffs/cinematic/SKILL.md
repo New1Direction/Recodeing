@@ -14,19 +14,18 @@ metadata:
 A scroll story is a short film the reader controls. It must be worth the scroll, exact at every point, and still a good page with motion turned off.
 
 1. **Find the story.** Four to six scenes, each with one thought: what it is, what is different, the proof, how it feels to use, what to do next. If the product has only two things to say, build an ordinary page.
-2. **Plan the pictures** (section `images`): for each scene, what is far, what is the subject, what is near. Pictures carry no text; words are real HTML.
-3. **Make the pictures** with `make_image`. It uses Gemini when a key is set and draws SVG plates when not, and says which.
-4. **Assemble** with `make_scene` (section `scenes`). It writes one HTML file in which every position is a pure function of scroll, so scrolling back is exact. Start from it even if you will add your own styling; do not write a scroll engine by hand.
-5. **Look at it** with `check_page` and `"stops": "auto"`, desktop and phone. At each stop: is the text readable over the picture, is the subject where it should be, does this scene differ from the one before? Fix, look once more, and stop. The tool already guarantees reduced motion, no script, print, links and exact scrolling back; do not test those again.
+2. **Find the one thing that runs through it**: a place seen from dawn to night, an object that opens, a descent, a journey. It is the `world`: pictures that stay behind the scenes and travel with one camera. Scenes then add only what changes. A row of separate pictures is a slide show.
+3. **Make the pictures** (section `images`), all of them in one step. `make_image` uses Gemini when a key is set and draws plain plates when not; draw the subject itself as an SVG file with its real shape.
+4. **Assemble** with `make_scene` (section `scenes`) as soon as every scene has a picture, even a rough one. Now there is a complete page; everything after this makes it better. Do not write a scroll engine, a 3D renderer or a picture generator, and do not install one.
+5. **Look at it** with `check_page` and `"stops": "auto"`, desktop and phone. At each stop: does it have one clear focus, is the text large and readable, does this scene differ from the one before? Improve the weakest picture or two, look once more, and stop. The tool already guarantees reduced motion, no script, print, links and exact scrolling back; do not test those again.
 
 ## Always
 
-- One subject across the scenes, so it reads as one film. One light direction, one palette.
+- One subject across the scenes, one light direction, one palette. The light may change with the story; the drawing style may not.
 - Move the camera a little: 4 to 12% of the view for the far layer, more for the near one. Never move text as much as pictures.
-- At most three layers per scene and six large pictures on screen at any time.
-- Text sits on calm parts of the picture, contrast at least 4.5:1 at every stop, not only at rest.
-- Reduced motion, no script and print show every scene as a still, in order. The tool does this; keep it when you edit.
-- The call to act is reachable early, not only at the end. Never take over the scroll wheel.
+- At most six large pictures on screen at any time.
+- Pictures carry no text; words are real HTML. They sit on calm parts of the picture, contrast at least 4.5:1 at every stop.
+- The call to act is reachable from the first screen (`bar`), not only at the end. Never take over the scroll wheel.
 - After the story, plain sections for what people came to look up: price, sizes, dates.
 
 {{tool:make_scene}}

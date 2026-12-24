@@ -11,19 +11,23 @@
 //! members instead, and a warning says so. Text widths are estimated (see [`crate::svg`]).
 
 mod layout;
+mod parts;
 mod sequence;
 
 use crate::chart::ThemeName;
 use crate::svg::{Canvas, FONT, TextStyle, escape, num, wrap};
+use parts::{Legend, draw_node, measure, tip};
 use recode_core::Coded;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
 pub const MAX_NODES: usize = 60;
 pub const MAX_EDGES: usize = 120;
-const LABEL_SIZE: f64 = 14.0;
-const DETAIL_SIZE: f64 = 12.0;
+const LABEL_SIZE: f64 = 15.0;
+const DETAIL_SIZE: f64 = 13.0;
+const TITLE_SIZE: f64 = 20.0;
+const NOTE_SIZE: f64 = 13.0;
 /// A wider drawing is unreadable where most people meet it, in a page column.
 const WIDEST: f64 = 1400.0;
 
@@ -55,13 +59,16 @@ pub enum Direction {
     Down,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+/// What a box is. Each kind has its own outline and colour, and a key names those in use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Shape {
     #[default]
     Process,
-    /// A database, file or queue.
+    /// A database or file.
     Store,
+    /// A queue, topic or stream.
+    Queue,
     /// Something outside the system.
     External,
     Decision,
@@ -107,10 +114,17 @@ pub struct Edge {
     pub label: String,
     #[serde(default)]
     pub style: LineStyle,
+    /// When in the story this happens. Links that happen side by side share a number.
+    #[serde(default)]
+    pub step: Option<u32>,
+    /// In a sequence, the `id` of the group whose band this message is in.
+    #[serde(default)]
+    pub group: String,
     #[serde(default, rename = "ref")]
     pub source_ref: String,
 }
 
+/// A frame around boxes, or in a sequence a band behind messages that follow each other.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Group {
@@ -132,8 +146,31 @@ pub struct DiagramSpec {
     pub groups: Vec<Group>,
     #[serde(default)]
     pub note: String,
+    /// Words for the key, by shape or by `solid` and `dashed`.
+    #[serde(default)]
+    pub legend: BTreeMap<String, String>,
     #[serde(default)]
     pub theme: ThemeName,
+}
+
+impl DiagramSpec {
+    /// The label of a link as it is drawn: with its number, if it has one. The messages of a
+    /// sequence are numbered in order unless their labels already are.
+    fn label(&self, at: usize) -> String {
+        let edge = &self.edges[at];
+        let digits = |edge: &Edge| {
+            edge.label
+                .trim()
+                .starts_with(|ch: char| ch.is_ascii_digit())
+        };
+        let counted = self.kind == DiagramKind::Sequence
+            && self.edges.len() > 2
+            && !self.edges.iter().any(digits);
+        match edge.step.or(counted.then_some(at as u32 + 1)) {
+            Some(step) => format!("{step}. {}", edge.label.trim()).trim_end().into(),
+            None => edge.label.trim().into(),
+        }
+    }
 }
 
 /// A drawn diagram and what the layout found.
@@ -260,7 +297,25 @@ fn check(spec: &DiagramSpec) -> Result<HashMap<&str, usize>, DiagramError> {
             ));
         }
     }
+    if let Some(unknown) = spec
+        .legend
+        .keys()
+        .find(|key| !parts::LEGEND_KEYS.contains(&key.as_str()))
+    {
+        return fail(format!(
+            "`legend` has `{unknown}`; it can name {}",
+            parts::LEGEND_KEYS.join(", ")
+        ));
+    }
     for edge in &spec.edges {
+        if !edge.group.is_empty() {
+            if spec.kind == DiagramKind::Flow {
+                return fail("only the links of a sequence can be in a `group`".into());
+            }
+            if !spec.groups.iter().any(|group| group.id == edge.group) {
+                return fail(format!("a message is in an unknown group `{}`", edge.group));
+            }
+        }
         for end in [&edge.from, &edge.to] {
             if !index.contains_key(end.as_str()) {
                 return fail(format!(
@@ -273,65 +328,47 @@ fn check(spec: &DiagramSpec) -> Result<HashMap<&str, usize>, DiagramError> {
     Ok(index)
 }
 
-/// The text lines of a box and the size they need.
-struct Sized {
-    label: Vec<String>,
-    detail: Vec<String>,
-    w: f64,
-    h: f64,
-}
-
-fn measure(node: &Node) -> Sized {
-    let label = wrap(&node.label, LABEL_SIZE, 180.0);
-    let detail = wrap(&node.detail, DETAIL_SIZE, 190.0);
-    let wide = label
-        .iter()
-        .map(|line| crate::svg::text_width(line, LABEL_SIZE) * 1.04)
-        .chain(
-            detail
-                .iter()
-                .map(|line| crate::svg::text_width(line, DETAIL_SIZE)),
-        )
-        .fold(0.0, f64::max);
-    let (extra_w, extra_h) = match node.shape {
-        Shape::Decision => (64.0, 24.0),
-        Shape::Store => (32.0, 30.0),
-        Shape::Terminal => (40.0, 20.0),
-        _ => (32.0, 22.0),
-    };
-    Sized {
-        w: (wide + extra_w).max(88.0),
-        h: label.len() as f64 * 18.0 + detail.len() as f64 * 15.0 + extra_h,
-        label,
-        detail,
-    }
-}
-
 fn flow(spec: &DiagramSpec, index: &HashMap<&str, usize>) -> Result<Diagram, DiagramError> {
     let theme = spec.theme.theme();
-    let boxes: Vec<Sized> = spec.nodes.iter().map(measure).collect();
+    let boxes: Vec<_> = spec.nodes.iter().map(measure).collect();
     let group_of: Vec<Option<usize>> = spec
         .nodes
         .iter()
         .map(|node| spec.groups.iter().position(|group| group.id == node.group))
         .collect();
+    let labels: Vec<String> = (0..spec.edges.len()).map(|at| spec.label(at)).collect();
     let links: Vec<layout::Link> = spec
         .edges
         .iter()
-        .map(|edge| layout::Link {
+        .zip(&labels)
+        .map(|(edge, label)| layout::Link {
             from: index[edge.from.as_str()],
             to: index[edge.to.as_str()],
-            label: (!edge.label.trim().is_empty()).then(|| {
-                let lines = wrap(&edge.label, DETAIL_SIZE, 150.0);
+            label: (!label.is_empty()).then(|| {
+                let lines = wrap(label, DETAIL_SIZE, 160.0);
                 let wide = lines
                     .iter()
                     .map(|line| crate::svg::text_width(line, DETAIL_SIZE))
                     .fold(0.0, f64::max);
-                (wide + 12.0, lines.len() as f64 * 15.0 + 6.0)
+                (wide + 12.0, lines.len() as f64 * 16.0 + 6.0)
             }),
         })
         .collect();
-    let sizes: Vec<(f64, f64)> = boxes.iter().map(|one| (one.w, one.h)).collect();
+    let sizes: Vec<(f64, f64)> = boxes
+        .iter()
+        .enumerate()
+        .map(|(at, one)| {
+            // Links that share a side need room to be told apart.
+            let count = |end: fn(&layout::Link) -> usize| {
+                links.iter().filter(|link| end(link) == at).count() as f64
+            };
+            let side = count(|link| link.from).max(count(|link| link.to)) * 16.0 + 24.0;
+            match spec.direction {
+                Direction::Right => (one.w, one.h.max(side)),
+                Direction::Down => (one.w.max(side), one.h),
+            }
+        })
+        .collect();
     let placed = layout::place(&sizes, &links, &group_of, spec.direction);
     let mut warnings = Vec::new();
 
@@ -363,7 +400,7 @@ fn flow(spec: &DiagramSpec, index: &HashMap<&str, usize>) -> Result<Diagram, Dia
         let right = edge(&|r| r.x + r.w / 2.0, true) + 14.0;
         let top = edge(&|r| r.y - r.h / 2.0, false) - 32.0;
         let bottom = edge(&|r| r.y + r.h / 2.0, true) + 14.0;
-        let wide = (crate::svg::text_width(&group.label, 12.0) + 28.0).max(right - left);
+        let wide = (crate::svg::text_width(&group.label, NOTE_SIZE) + 28.0).max(right - left);
         let frame = Rect {
             x: left + wide / 2.0,
             y: (top + bottom) / 2.0,
@@ -417,16 +454,18 @@ fn flow(spec: &DiagramSpec, index: &HashMap<&str, usize>) -> Result<Diagram, Dia
         }
     }
     let margin = 28.0;
-    let title_w = crate::svg::text_width(&spec.title, 18.0).min(640.0);
+    let title_w = crate::svg::text_width(&spec.title, TITLE_SIZE).min(700.0);
     let width = (ends.2 - ends.0).max(title_w) + margin * 2.0;
-    let title = wrap(&spec.title, 18.0, width - margin * 2.0);
-    let notes = wrap(&spec.note, 12.0, width - margin * 2.0);
-    let head = 20.0 + title.len() as f64 * 24.0 + 16.0;
-    let foot = if notes.is_empty() {
-        0.0
-    } else {
-        16.0 + notes.len() as f64 * 16.0
-    };
+    let title = wrap(&spec.title, TITLE_SIZE, width - margin * 2.0);
+    let notes = wrap(&spec.note, NOTE_SIZE, width - margin * 2.0);
+    let legend = Legend::new(spec, width - margin * 2.0);
+    let head = 20.0 + title.len() as f64 * 26.0 + 16.0;
+    let foot = legend.height()
+        + if notes.is_empty() {
+            0.0
+        } else {
+            16.0 + notes.len() as f64 * 18.0
+        };
     let height = head + (ends.3 - ends.1) + margin + foot;
     let shift = (
         margin - ends.0 + ((width - margin * 2.0) - (ends.2 - ends.0)).max(0.0) / 2.0,
@@ -434,10 +473,7 @@ fn flow(spec: &DiagramSpec, index: &HashMap<&str, usize>) -> Result<Diagram, Dia
     );
 
     let mut canvas = Canvas::default();
-    canvas.raw(&format!(
-        r#"<defs><marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0.8L9.5 5L0 9.2Z" fill="{}"/></marker></defs>"#,
-        theme.muted
-    ));
+    tip(&mut canvas, theme);
     let text = |size, fill, weight, anchor| TextStyle {
         size,
         fill,
@@ -447,8 +483,8 @@ fn flow(spec: &DiagramSpec, index: &HashMap<&str, usize>) -> Result<Diagram, Dia
     for (row, line) in title.iter().enumerate() {
         canvas.text(
             margin,
-            38.0 + row as f64 * 24.0,
-            text(18.0, theme.ink, 650, "start"),
+            40.0 + row as f64 * 26.0,
+            text(TITLE_SIZE, theme.ink, 650, "start"),
             line,
         );
     }
@@ -463,12 +499,6 @@ fn flow(spec: &DiagramSpec, index: &HashMap<&str, usize>) -> Result<Diagram, Dia
             num(frame.x - frame.w / 2.0), num(frame.y - frame.h / 2.0), num(frame.w), num(frame.h),
             theme.wash, theme.hairline
         ));
-        canvas.text(
-            frame.x - frame.w / 2.0 + 14.0,
-            frame.y - frame.h / 2.0 + 20.0,
-            text(12.0, theme.muted, 600, "start"),
-            &spec.groups[*at].label,
-        );
     }
     for (at, (path, edge)) in placed.paths.iter().zip(&spec.edges).enumerate() {
         let dash = if edge.style == LineStyle::Dashed {
@@ -478,12 +508,12 @@ fn flow(spec: &DiagramSpec, index: &HashMap<&str, usize>) -> Result<Diagram, Dia
         };
         canvas.raw(&format!(
             r#"<path data-edge="{at}" data-from="{}" data-to="{}" d="{}" fill="none" stroke="{}" stroke-width="1.5"{dash} marker-end="url(#tip)"/>"#,
-            index[edge.from.as_str()], index[edge.to.as_str()], path.d(), theme.muted
+            index[edge.from.as_str()], index[edge.to.as_str()], path.d(), theme.ink
         ));
     }
     for (at, (path, edge)) in placed.paths.iter().zip(&spec.edges).enumerate() {
         let Some(label) = &path.label else { continue };
-        let lines = wrap(&edge.label, DETAIL_SIZE, 150.0);
+        let lines = wrap(&labels[at], DETAIL_SIZE, 160.0);
         let on_frame = frames.iter().any(|(_, frame)| frame.overlaps(label));
         let behind = if on_frame { theme.wash } else { theme.ground };
         canvas.raw(&format!(
@@ -492,15 +522,42 @@ fn flow(spec: &DiagramSpec, index: &HashMap<&str, usize>) -> Result<Diagram, Dia
             num(label.x - label.w / 2.0), num(label.y - label.h / 2.0), num(label.w), num(label.h), behind
         ));
         for (row, line) in lines.iter().enumerate() {
-            let y = label.y - label.h / 2.0 + 14.0 + row as f64 * 15.0;
+            let y = label.y - label.h / 2.0 + 15.0 + row as f64 * 16.0;
             canvas.text(
                 label.x,
                 y,
-                text(DETAIL_SIZE, theme.muted, 400, "middle"),
+                text(DETAIL_SIZE, theme.ink, 400, "middle"),
                 line,
             );
         }
         canvas.raw("</g>");
+    }
+    for (at, frame) in &frames {
+        // On the side where no link comes in, and with a rim for the case that both have one.
+        let name = &spec.groups[*at].label;
+        let wide = crate::svg::text_width(name, NOTE_SIZE) * 1.06;
+        let top = frame.y - frame.h / 2.0;
+        let left = frame.x - frame.w / 2.0 + 14.0;
+        let right = frame.x + frame.w / 2.0 - 14.0 - wide;
+        let crossed = |x: f64| {
+            placed.paths.iter().flat_map(|path| &path.points).any(|p| {
+                (x - 8.0..x + wide + 8.0).contains(&p.0) && (top..top + 34.0).contains(&p.1)
+            })
+        };
+        let x = if crossed(left) && !crossed(right) {
+            right
+        } else {
+            left
+        };
+        canvas.raw(&format!(
+            r#"<text x="{}" y="{}" font-size="{}" fill="{}" font-weight="600" stroke="{}" stroke-width="5" stroke-linejoin="round" paint-order="stroke">{}</text>"#,
+            num(x),
+            num(top + 20.0),
+            num(NOTE_SIZE),
+            theme.muted,
+            theme.wash,
+            escape(name)
+        ));
     }
     for (at, node) in spec.nodes.iter().enumerate() {
         let tag = group_of[at].filter(|group| tagged.contains(group));
@@ -515,9 +572,10 @@ fn flow(spec: &DiagramSpec, index: &HashMap<&str, usize>) -> Result<Diagram, Dia
         );
     }
     canvas.raw("</g>");
+    legend.draw(&mut canvas, theme, margin, height - margin - foot + 22.0);
     for (row, line) in notes.iter().enumerate() {
-        let y = height - margin + 8.0 - (notes.len() - 1 - row) as f64 * 16.0;
-        canvas.text(margin, y, text(12.0, theme.muted, 400, "start"), line);
+        let y = height - margin + 8.0 - (notes.len() - 1 - row) as f64 * 18.0;
+        canvas.text(margin, y, text(NOTE_SIZE, theme.muted, 400, "start"), line);
     }
     if placed.crossings > 0 {
         warnings.push(format!("{} pairs of links cross", placed.crossings));
@@ -567,106 +625,4 @@ fn describe(spec: &DiagramSpec) -> String {
         text.push('.');
     }
     text
-}
-
-fn draw_node(
-    canvas: &mut Canvas,
-    spec: &DiagramSpec,
-    at: usize,
-    node: &Node,
-    size: &Sized,
-    rect: &Rect,
-    tag: Option<usize>,
-) {
-    let theme = spec.theme.theme();
-    let (x, y, w, h) = (rect.x - rect.w / 2.0, rect.y - rect.h / 2.0, rect.w, rect.h);
-    let stroke = if node.emphasis {
-        theme.series[0]
-    } else {
-        theme.ink
-    };
-    let line = if node.emphasis { 2.5 } else { 1.25 };
-    let paint = format!(
-        r#"class="edge-of" fill="{}" stroke="{stroke}" stroke-width="{line}""#,
-        theme.ground
-    );
-    canvas.raw(&format!(
-        r#"<g data-node="{at}" tabindex="0" role="img" aria-label="{}">"#,
-        escape(format!("{} {}", node.label, node.detail).trim())
-    ));
-    let shape = match node.shape {
-        Shape::Process => format!(
-            r#"<rect x="{}" y="{}" width="{}" height="{}" rx="4" {paint}/>"#,
-            num(x),
-            num(y),
-            num(w),
-            num(h)
-        ),
-        Shape::External => format!(
-            r#"<rect x="{}" y="{}" width="{}" height="{}" rx="4" stroke-dasharray="5 4" {paint}/>"#,
-            num(x),
-            num(y),
-            num(w),
-            num(h)
-        ),
-        Shape::Terminal => format!(
-            r#"<rect x="{}" y="{}" width="{}" height="{}" rx="{}" {paint}/>"#,
-            num(x),
-            num(y),
-            num(w),
-            num(h),
-            num(h / 2.0)
-        ),
-        Shape::Decision => format!(
-            r#"<path d="M{} {}L{} {}L{} {}L{} {}L{} {}L{} {}Z" {paint}/>"#,
-            num(x),
-            num(rect.y),
-            num(x + 22.0),
-            num(y),
-            num(x + w - 22.0),
-            num(y),
-            num(x + w),
-            num(rect.y),
-            num(x + w - 22.0),
-            num(y + h),
-            num(x + 22.0),
-            num(y + h)
-        ),
-        Shape::Store => format!(
-            r#"<path d="M{x0} {t}A{rx} 6 0 0 1 {x1} {t}V{b}A{rx} 6 0 0 1 {x0} {b}Z" {paint}/><path d="M{x0} {t}A{rx} 6 0 0 0 {x1} {t}" fill="none" stroke="{stroke}" stroke-width="{line}"/>"#,
-            x0 = num(x),
-            x1 = num(x + w),
-            t = num(y + 6.0),
-            b = num(y + h - 6.0),
-            rx = num(w / 2.0)
-        ),
-    };
-    canvas.raw(&shape);
-    let tall = size.label.len() as f64 * 18.0 + size.detail.len() as f64 * 15.0;
-    let drop = if node.shape == Shape::Store { 4.0 } else { 0.0 };
-    let mut line_y = rect.y - tall / 2.0 + 13.5 + drop;
-    let style = |size, fill, weight| TextStyle {
-        size,
-        fill,
-        weight,
-        anchor: "middle",
-    };
-    for line in &size.label {
-        canvas.text(rect.x, line_y, style(LABEL_SIZE, theme.ink, 600), line);
-        line_y += 18.0;
-    }
-    line_y -= 2.0;
-    for line in &size.detail {
-        canvas.text(rect.x, line_y, style(DETAIL_SIZE, theme.muted, 400), line);
-        line_y += 15.0;
-    }
-    if let Some(group) = tag {
-        canvas.text(
-            rect.x,
-            y - 5.0,
-            style(11.0, theme.muted, 600),
-            &spec.groups[group].label,
-        );
-    }
-    canvas.raw("</g>");
 }

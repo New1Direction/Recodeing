@@ -4,7 +4,7 @@
 | --- | --- |
 | How much, across categories | `bar` (sorted, unless the order means something); `dot` when zero is far away or there are many |
 | How it changes over an ordered scale | `line`; add `low` and `high` for a band |
-| How two amounts relate | `scatter` |
+| How two amounts relate | `scatter`, with `fit` when the title is about the relation |
 | How values are spread | `histogram`; `dot` with `low` and `high` to compare groups |
 | Two categories by one amount | `heatmap` |
 

@@ -11,6 +11,9 @@ use super::{Direction, Rect};
 use crate::svg::num;
 use std::fmt::Write as _;
 
+/// The straight end of a link, under its arrow head.
+const LEAD: f64 = 11.0;
+
 pub(super) struct Link {
     pub from: usize,
     pub to: usize,
@@ -56,7 +59,19 @@ impl Path {
         };
         let _ = write!(out, "M{} {}", num(first.0), num(first.1));
         let mut last = *first;
+        let end = self.points[self.points.len() - 1];
         for point in rest {
+            // The arrow head needs a straight stretch to point along.
+            let mut point = *point;
+            if point == end {
+                if self.down {
+                    point.1 -=
+                        LEAD.min((point.1 - last.1).abs() / 3.0) * (point.1 - last.1).signum();
+                } else {
+                    point.0 -=
+                        LEAD.min((point.0 - last.0).abs() / 3.0) * (point.0 - last.0).signum();
+                }
+            }
             let straight = if self.down {
                 (point.0 - last.0).abs() < 0.5
             } else {
@@ -89,8 +104,9 @@ impl Path {
                     num(point.1)
                 );
             }
-            last = *point;
+            last = point;
         }
+        let _ = write!(out, "L{} {}", num(end.0), num(end.1));
         out
     }
 }
@@ -174,7 +190,7 @@ pub(super) fn place(
         .flat_map(|chain| chain.windows(2).map(|pair| (pair[0], pair[1])))
         .collect();
     let (rows, crossings) = order(&slots, &pairs);
-    let centres = solve(&slots, &pairs, &rows);
+    let mut centres = solve(&slots, &pairs, &rows);
 
     // Layer positions along the flow.
     let thickness: Vec<f64> = rows
@@ -190,7 +206,7 @@ pub(super) fn place(
     let mut at = 0.0;
     for (index, thick) in thickness.iter().enumerate() {
         starts.push(at);
-        let gap = if grouped { 40.0 } else { 32.0 };
+        let gap = if grouped { 46.0 } else { 38.0 };
         at += thick
             + if index % 2 == 0 && *thick == 0.0 {
                 0.0
@@ -222,6 +238,7 @@ pub(super) fn place(
         })
         .collect();
     let ports = ports(&chains, &centres, &slots, count);
+    align(&mut centres, &chains, &ports, &slots, &rows);
     let paths = links
         .iter()
         .enumerate()
@@ -236,6 +253,10 @@ pub(super) fn place(
             for (step, slot) in chain.iter().enumerate() {
                 let layer = slots[*slot].layer;
                 let (band_start, band_end) = (starts[layer], starts[layer] + thickness[layer]);
+                if layer % 2 == 1 && thickness[layer] == 0.0 {
+                    // Nothing stands in this layer, so one curve can cross it.
+                    continue;
+                }
                 let half = slots[*slot].along / 2.0;
                 let across = line[step];
                 if step > 0 {
@@ -497,22 +518,71 @@ fn order(slots: &[Slot], pairs: &[(usize, usize)]) -> (Vec<Vec<usize>>, usize) {
     (best.1, best.0)
 }
 
+/// How far apart the centres of two neighbours in a layer must be.
+fn least_gap(slots: &[Slot], a: usize, b: usize) -> f64 {
+    let base = if slots[a].real && slots[b].real {
+        32.0
+    } else {
+        18.0
+    };
+    let apart = if slots[a].group == slots[b].group {
+        0.0
+    } else {
+        34.0
+    };
+    (slots[a].across + slots[b].across) / 2.0 + base + apart
+}
+
+/// Move labels and passing points in line with the box they lead to, or else the one they come
+/// from, where their neighbours leave room: one bend instead of two.
+fn align(
+    centres: &mut [f64],
+    chains: &[Vec<usize>],
+    ports: &[(f64, f64)],
+    slots: &[Slot],
+    rows: &[Vec<usize>],
+) {
+    let mut place = vec![0usize; slots.len()];
+    for row in rows {
+        for (index, slot) in row.iter().enumerate() {
+            place[*slot] = index;
+        }
+    }
+    let fits = |centres: &[f64], slot: usize, to: f64| {
+        let row = &rows[slots[slot].layer];
+        let at = place[slot];
+        let before = at.checked_sub(1).map(|at| row[at]);
+        let after = row.get(at + 1).copied();
+        before.is_none_or(|b| to - centres[b] >= least_gap(slots, b, slot) - 0.01)
+            && after.is_none_or(|a| centres[a] - to >= least_gap(slots, slot, a) - 0.01)
+    };
+    for (chain, port) in chains.iter().zip(ports) {
+        let last = chain.len() - 1;
+        for step in (1..last).rev() {
+            let onward = if step + 1 == last {
+                port.1
+            } else {
+                centres[chain[step + 1]]
+            };
+            let back = if step == 1 {
+                port.0
+            } else {
+                centres[chain[step - 1]]
+            };
+            if let Some(to) = [onward, back]
+                .into_iter()
+                .find(|to| fits(centres, chain[step], *to))
+            {
+                centres[chain[step]] = to;
+            }
+        }
+    }
+}
+
 /// Centres across each layer: every layer in turn moves to the average of its neighbours, as far
 /// as its order and gaps allow.
 fn solve(slots: &[Slot], pairs: &[(usize, usize)], rows: &[Vec<usize>]) -> Vec<f64> {
-    let gap = |a: usize, b: usize| {
-        let base = if slots[a].real && slots[b].real {
-            32.0
-        } else {
-            18.0
-        };
-        let apart = if slots[a].group == slots[b].group {
-            0.0
-        } else {
-            34.0
-        };
-        (slots[a].across + slots[b].across) / 2.0 + base + apart
-    };
+    let gap = |a: usize, b: usize| least_gap(slots, a, b);
     let mut centres = vec![0.0; slots.len()];
     for row in rows {
         let mut at = 0.0;
