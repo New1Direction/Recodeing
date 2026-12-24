@@ -20,7 +20,7 @@ impl Agent {
         }
         let bin = verify_ui::find_headless_browser()?;
         let address = format!("file://{}", path.display());
-        let data = tokio::time::timeout(PATIENCE, shot(&bin, &address, width, height))
+        let data = tokio::time::timeout(PATIENCE, shot(&bin, &self.root, &address, width, height))
             .await
             .ok()?
             .ok()?;
@@ -33,11 +33,18 @@ impl Agent {
     }
 }
 
-async fn shot(bin: &Path, address: &str, width: f64, height: f64) -> Result<String, String> {
+async fn shot(
+    bin: &Path,
+    project: &Path,
+    address: &str,
+    width: f64,
+    height: f64,
+) -> Result<String, String> {
     let scale = (WIDTH / width).min(WIDTH / height).min(1.0);
     let (wide, tall) = (width.ceil() as u32, height.ceil() as u32);
     let mut browser = Browser::open(bin, wide, tall).await?;
     browser.ws.set_view(wide, tall, false, 1.0).await;
+    browser.ws.keep_files_in(project).await?;
     browser.ws.go(address).await?;
     let made = browser
         .ws

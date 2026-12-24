@@ -84,6 +84,7 @@ struct Look {
 
 /// What to look at in one view.
 struct Asked<'a> {
+    project: &'a Path,
     address: &'a str,
     stops: &'a [f64],
     /// The page takes `?p=`, as pages from `make_scene` do.
@@ -153,6 +154,7 @@ impl Agent {
             return self.check_source(file.as_deref(), &shown).await;
         };
         let asked = Asked {
+            project: &self.root,
             address: &address,
             stops: &stops,
             held,
@@ -281,8 +283,9 @@ async fn look(bin: &Path, view: &View, asked: &Asked<'_>) -> Result<Look, String
     let mut out = Look::default();
     ws.set_view(view.width, view.height, view.narrow, 1.0).await;
     // Pages that show things only once scrolled to them get the chance to.
+    ws.keep_files_in(asked.project).await?;
     ws.go(asked.address).await?;
-    tokio::time::sleep(asked.wait).await;
+    ws.wait(asked.wait).await;
     if asked.drawing {
         let broken = ws
             .eval_js("document.querySelector('parsererror')?.textContent.slice(0, 200) || ''")
@@ -387,7 +390,7 @@ async fn pictures(
                 if ready.as_str() == Some("true") {
                     break;
                 }
-                tokio::time::sleep(Duration::from_millis(50)).await;
+                ws.wait(Duration::from_millis(50)).await;
             }
         } else {
             ws.eval_js(&format!(

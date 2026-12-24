@@ -10,7 +10,8 @@
 //!
 //! - A person's approval shows a call of up to 16 KiB. A longer one is refused in `ask` mode, as
 //!   with every other tool.
-//! - `check_page` runs a browser outside the command sandbox, as `verify_ui` does.
+//! - `check_page` runs a browser outside the command sandbox, as `verify_ui` does. A page can load
+//!   files only from the project, but it can load anything from the network.
 
 mod draw;
 mod page;

@@ -452,3 +452,53 @@ async fn a_page_is_drawn_measured_and_judged() {
         assert!(results[3].contains(rule), "{rule}: {}", results[3]);
     }
 }
+
+/// The browser runs outside the command sandbox, so a page must not be a way to read other files.
+#[tokio::test]
+async fn a_page_cannot_show_files_from_outside_the_project_or_secrets_in_it() {
+    if std::env::var_os("RECODE_CHROME_BIN").is_none() {
+        eprintln!("skipped: RECODE_CHROME_BIN is not set");
+        return;
+    }
+    let s = setup();
+    let outside = tempfile::tempdir().unwrap();
+    let key = outside.path().join("key.txt");
+    fs::write(&key, "private").unwrap();
+    fs::write(s.project.join(".env"), "TOKEN=private").unwrap();
+    fs::write(s.project.join("notes.txt"), "public").unwrap();
+    std::os::unix::fs::symlink(&key, s.project.join("linked.txt")).unwrap();
+    let frame = |id: &str, from: &str| format!("<iframe id={id} title={id} src='{from}'></iframe>");
+    let frames = [
+        frame("a", &format!("file://{}", key.display())),
+        frame("b", ".env"),
+        frame("c", "linked.txt"),
+        frame("d", "notes.txt"),
+    ]
+    .concat();
+    fs::write(
+        s.project.join("frames.html"),
+        format!("<!doctype html><html lang=en><head><title>Frames</title></head><body><main><h1>Frames</h1>{frames}</main></body></html>"),
+    )
+    .unwrap();
+    let mut run = s.with_riffs(
+        vec![
+            tool(
+                "check_page",
+                json!({"page": "frames.html", "views": ["desktop"]}),
+            ),
+            text("ok"),
+        ],
+        |_| {},
+    );
+    run.turn("hello").await;
+    let result = &run.results()[0];
+    for refused in ["key.txt", ".env", "linked.txt"] {
+        assert!(
+            result
+                .lines()
+                .any(|line| line.contains("not opened") && line.contains(refused)),
+            "{refused}: {result}"
+        );
+    }
+    assert!(!result.contains("notes.txt"), "{result}");
+}

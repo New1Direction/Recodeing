@@ -172,3 +172,82 @@ fn paths_outside_the_project_are_refused_even_from_the_record() {
         assert!(Lab::start(root, "t", plan).is_err());
     }
 }
+
+/// A command of the study could plant a link; the copies the program makes must not follow it.
+#[cfg(unix)]
+#[test]
+fn a_planted_link_is_refused_in_both_directions() {
+    use std::os::unix::fs::symlink;
+    let outside = tempfile::tempdir().unwrap();
+    let key = outside.path().join("id_key");
+    fs::write(&key, "private").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "v1").unwrap();
+    let mut plan = plan();
+    plan.files = vec!["a.py".into()];
+    let lab = Lab::start(root, "s", plan.clone()).unwrap();
+    lab.save_files("best").unwrap();
+    lab.save().unwrap();
+    let kept = root.join(".recode/experiments/s/best/a.py");
+
+    // Reading: the key must not reach the project.
+    fs::remove_file(&kept).unwrap();
+    symlink(&key, &kept).unwrap();
+    assert!(lab.restore_files("best").is_err());
+    assert_eq!(fs::read_to_string(root.join("a.py")).unwrap(), "v1");
+    fs::remove_file(&kept).unwrap();
+    fs::hard_link(&key, &kept).unwrap();
+    assert!(lab.restore_files("best").is_err());
+
+    // Writing: the project must not reach the key.
+    fs::remove_file(&kept).unwrap();
+    symlink(&key, &kept).unwrap();
+    assert!(lab.save_files("best").is_err());
+    fs::remove_file(&kept).unwrap();
+    let new = root.join(".recode/experiments/s/.study.json.study-new");
+    symlink(&key, &new).unwrap();
+    lab.save().unwrap();
+    assert_eq!(fs::read_to_string(&key).unwrap(), "private");
+
+    // The study's folder itself.
+    symlink(outside.path(), root.join(".recode/experiments/t")).unwrap();
+    assert!(Lab::start(root, "t", plan).is_err());
+}
+
+#[test]
+fn a_record_asking_for_endless_repeats_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "v1").unwrap();
+    let mut plan = plan();
+    plan.files = vec!["a.py".into()];
+    Lab::start(root, "s", plan).unwrap().save().unwrap();
+    let record = root.join(".recode/experiments/s/study.json");
+    let text = fs::read_to_string(&record).unwrap();
+    let endless = text.replace("\"repeats\": 3", "\"repeats\": 3000000000");
+    assert_ne!(text, endless);
+    fs::write(&record, endless).unwrap();
+    assert!(Lab::open(root, "s").is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_stays_a_program_when_it_is_put_back() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("a.sh"), "v1").unwrap();
+    fs::set_permissions(root.join("a.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    let mut plan = plan();
+    plan.files = vec!["a.sh".into()];
+    let lab = Lab::start(root, "s", plan).unwrap();
+    lab.save_files("best").unwrap();
+    fs::write(root.join("a.sh"), "v2").unwrap();
+    lab.restore_files("best").unwrap();
+    let mode = fs::metadata(root.join("a.sh"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o755);
+}

@@ -8,7 +8,7 @@
 use base64::Engine;
 use serde_json::{Value, json};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -116,10 +116,90 @@ impl LoopbackWs {
             if state.as_ref().and_then(Value::as_str) == Some("complete") {
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            self.wait(Duration::from_millis(100)).await;
         }
-        tokio::time::sleep(Duration::from_millis(120)).await;
+        self.wait(Duration::from_millis(120)).await;
         Ok(())
+    }
+
+    /// From now on the page can load files only from `project`, and there none whose name says it
+    /// holds a secret. The browser runs outside the command sandbox, so without this a page could
+    /// frame a key file and have it photographed for the model.
+    pub(crate) async fn keep_files_in(&mut self, project: &Path) -> Result<(), String> {
+        let project = project
+            .canonicalize()
+            .map_err(|error| format!("cannot find the project folder: {error}"))?;
+        self.project = Some(project);
+        self.call(
+            "Fetch.enable",
+            json!({"patterns": [{"urlPattern": "file://*"}]}),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Lets the page run for `time`, answering what it asks for meanwhile.
+    pub(crate) async fn wait(&mut self, time: Duration) {
+        let end = tokio::time::Instant::now() + time;
+        while let Ok(Ok(raw)) = tokio::time::timeout_at(end, self.recv_text()).await {
+            if let Ok(message) = serde_json::from_str::<Value>(&raw)
+                && self.take_event(&message).await.is_err()
+            {
+                break;
+            }
+        }
+        // Reading can stop early, when the browser is gone.
+        tokio::time::sleep_until(end).await;
+    }
+
+    async fn take_event(&mut self, message: &Value) -> Result<(), String> {
+        if message["method"] == "Fetch.requestPaused" {
+            return self.answer_file_request(&message["params"]).await;
+        }
+        self.record_event(message);
+        Ok(())
+    }
+
+    async fn answer_file_request(&mut self, asked: &Value) -> Result<(), String> {
+        let address = asked["request"]["url"].as_str().unwrap_or_default();
+        let allowed = self
+            .project
+            .as_deref()
+            .is_some_and(|project| may_load(project, address));
+        let mut params = json!({"requestId": asked["requestId"]});
+        let method = if allowed {
+            "Fetch.continueRequest"
+        } else {
+            params["errorReason"] = "AccessDenied".into();
+            if self.runtime_errors.len() < 16 {
+                self.runtime_errors.push(format!(
+                    "not opened, because only this project's own files may be: {}",
+                    first_line(address)
+                ));
+            }
+            "Fetch.failRequest"
+        };
+        let id = self.next_id;
+        self.next_id += 1;
+        self.send_text(&json!({"id": id, "method": method, "params": params}).to_string())
+            .await
+    }
+}
+
+/// Whether a page may load the file at `address`.
+fn may_load(project: &Path, address: &str) -> bool {
+    let Some(path) = url::Url::parse(address)
+        .ok()
+        .and_then(|url| url.to_file_path().ok())
+    else {
+        return false;
+    };
+    match path.canonicalize() {
+        Ok(real) => real
+            .strip_prefix(project)
+            .is_ok_and(|inside| !recode_core::paths::sensitive_project_path(inside)),
+        // Nothing is there, and the browser says so in its own words.
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
     }
 }
 
@@ -129,6 +209,8 @@ pub(crate) struct LoopbackWs {
     read_buf: Vec<u8>,
     next_id: u64,
     pub(crate) runtime_errors: Vec<String>,
+    /// Set by [`LoopbackWs::keep_files_in`].
+    project: Option<PathBuf>,
 }
 
 impl LoopbackWs {
@@ -183,6 +265,7 @@ impl LoopbackWs {
             read_buf: leftover,
             next_id: 1,
             runtime_errors: Vec::new(),
+            project: None,
         })
     }
 
@@ -368,7 +451,7 @@ impl LoopbackWs {
                     }
                     return Ok(parsed.get("result").cloned().unwrap_or(Value::Null));
                 }
-                self.record_event(&parsed);
+                self.take_event(&parsed).await?;
             }
         };
         tokio::time::timeout(CDP_CMD_TIMEOUT, fut)

@@ -11,8 +11,10 @@ use recode_studio::trial::{
 };
 use serde::Deserialize;
 use serde_json::json;
+use std::collections::BTreeSet;
 
 const COMMAND_TIMEOUT_MS: u64 = 10 * 60 * 1000;
+const MAX_NAMED: usize = 12;
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -50,6 +52,28 @@ struct Desk<'a, F> {
     channels: Channels<'a>,
     ask: &'a mut F,
     cancel: Option<&'a CancellationToken>,
+    /// Files the commands changed, when the person's settings ask for that report.
+    changed: BTreeSet<String>,
+}
+
+impl<F> Desk<'_, F> {
+    /// Adds what the commands changed to a result, as `execute_command` does.
+    fn report(&self, mut text: String) -> String {
+        if !self.changed.is_empty() {
+            let named: Vec<&String> = self.changed.iter().take(MAX_NAMED).collect();
+            let more = self.changed.len() - named.len();
+            text.push_str(&format!(
+                "\nFiles the study's commands changed: {}{}.\n",
+                list(named.into_iter()),
+                if more > 0 {
+                    format!(" and {more} more")
+                } else {
+                    String::new()
+                }
+            ));
+        }
+        text
+    }
 }
 
 fn wrong(error: TrialError) -> Stop {
@@ -114,6 +138,7 @@ impl Agent {
             channels,
             ask,
             cancel,
+            changed: BTreeSet::new(),
         };
         match input.action {
             Action::Status => Ok(ToolOutput::ok(lab.summary())),
@@ -184,7 +209,8 @@ impl Agent {
         if values.len() > 1 && values.windows(2).all(|pair| pair[0] == pair[1]) {
             text.push_str("The number did not vary between repeats, so later studies like this one can use \"repeats\": 1.\n");
         }
-        Ok(ToolOutput::ok(text).with_data(json!({"action": "start", "values": values})))
+        Ok(ToolOutput::ok(desk.report(text))
+            .with_data(json!({"action": "start", "values": values})))
     }
 
     async fn try_change<F: FnMut(&Question) -> Answer>(
@@ -282,7 +308,7 @@ impl Agent {
             spread(&values),
             lab.summary()
         );
-        Ok(ToolOutput::ok(text).with_data(json!({
+        Ok(ToolOutput::ok(desk.report(text)).with_data(json!({
             "action": "try", "trial": used + 1,
             "outcome": format!("{outcome:?}").to_lowercase(), "values": values,
         })))
@@ -343,7 +369,7 @@ impl Agent {
         lab.save().map_err(wrong)?;
         text.push('\n');
         text.push_str(&lab.summary());
-        Ok(ToolOutput::ok(text).with_data(data))
+        Ok(ToolOutput::ok(desk.report(text)).with_data(data))
     }
 
     /// Measures the first and the best version again: half of the first, all of the best, the
@@ -465,12 +491,13 @@ impl Agent {
             };
             return Err(Stop::Say(Box::new(output)));
         };
-        options.skip_shell_change_report = true;
         let outputs = tokio::task::spawn_blocking(move || {
             let mut outputs = Vec::new();
             for _ in 0..times {
                 let output = prepared.run_with(&root, &options);
                 let stop = output.is_error;
+                // The command is the same every time, and looking at the whole project is slow.
+                options.skip_shell_change_report = true;
                 outputs.push(output);
                 if stop {
                     break;
@@ -483,6 +510,11 @@ impl Agent {
         let mut runs = Vec::new();
         for output in outputs {
             let output = require_known_tool_outcome(output, "execute_command")?;
+            for kind in ["added", "modified", "deleted"] {
+                let names = output.data["changed_files"][kind].as_array();
+                let names = names.into_iter().flatten().filter_map(|name| name.as_str());
+                desk.changed.extend(names.map(str::to_string));
+            }
             let text = output.text();
             let stdout = text
                 .split_once("--- stdout ---\n")

@@ -11,15 +11,17 @@
 //!
 //! Only the files a study lists are put back. The rank test needs five repeats to call a small
 //! difference real; with fewer, a change must be better in every repeat. A number can improve for
-//! the wrong reason: guards and a separate final check are how a study protects itself.
+//! the wrong reason: guards and a separate final check are how a study protects itself. A listed
+//! file may hold at most 4 MiB and may not be a link.
 
 use recode_core::Coded;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
+
+mod plain;
 
 pub const VERSION: &str = "recode-study@v1";
 const MAX_FILES: usize = 60;
@@ -108,6 +110,22 @@ pub struct Plan {
 
 fn twenty() -> usize {
     20
+}
+
+impl Plan {
+    fn within_limits(&self) -> Result<(), TrialError> {
+        let bad = |text: String| Err(TrialError::Study(text));
+        if self.files.is_empty() || self.files.len() + self.locked.len() > MAX_FILES {
+            return bad(format!("name 1 to {MAX_FILES} files"));
+        }
+        if !(1..=12).contains(&self.metric.repeats) || !(1..=200).contains(&self.max_trials) {
+            return bad("`repeats` is 1 to 12 and `max_trials` 1 to 200".into());
+        }
+        if !(0.0..1.0).contains(&self.metric.least_effect) {
+            return bad("`least_effect` is a share from 0 to 1, such as 0.02".into());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -333,22 +351,17 @@ fn inside(root: &Path, relative: &str) -> Result<PathBuf, TrialError> {
         )));
     }
     let full = root.join(path);
-    // A link could lead a restore outside the project.
-    let mut walked = root.to_path_buf();
-    for part in path.components() {
-        walked.push(part);
-        if fs::symlink_metadata(&walked).is_ok_and(|meta| meta.file_type().is_symlink()) {
-            return Err(TrialError::Study(format!(
-                "`{relative}` goes through a link"
-            )));
-        }
-    }
+    plain::no_links(root, &full)?;
     Ok(full)
+}
+
+fn digest(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
 }
 
 fn hash(path: &Path) -> Result<String, TrialError> {
     match fs::read(path) {
-        Ok(bytes) => Ok(hex::encode(Sha256::digest(bytes))),
+        Ok(bytes) => Ok(digest(&bytes)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok("missing".into()),
         Err(error) => Err(io(path)(error)),
     }
@@ -383,19 +396,12 @@ impl Lab {
                 "a study named `{name}` exists; go on with it or choose another name"
             )));
         }
+        plain::no_links(root, &dir)?;
         let bad = |text: String| Err(TrialError::Study(text));
         if plan.goal.trim().is_empty() || plan.metric.command.trim().is_empty() {
             return bad("`goal` and `metric.command` are both needed".into());
         }
-        if plan.files.is_empty() || plan.files.len() + plan.locked.len() > MAX_FILES {
-            return bad(format!("name 1 to {MAX_FILES} files"));
-        }
-        if !(1..=12).contains(&plan.metric.repeats) || !(1..=200).contains(&plan.max_trials) {
-            return bad("`repeats` is 1 to 12 and `max_trials` 1 to 200".into());
-        }
-        if !(0.0..1.0).contains(&plan.metric.least_effect) {
-            return bad("`least_effect` is a share from 0 to 1, such as 0.02".into());
-        }
+        plan.within_limits()?;
         // Files the commands name are part of the measurement, so they are locked too.
         let commands = [&plan.metric.command, &plan.final_check];
         for word in commands
@@ -448,14 +454,9 @@ impl Lab {
     pub fn open(root: &Path, name: &str) -> Result<Self, TrialError> {
         let dir = Self::folder(root, name)?;
         let path = dir.join("study.json");
-        let text = fs::read_to_string(&path).map_err(|error| {
-            if error.kind() == std::io::ErrorKind::NotFound {
-                TrialError::Refused(format!("there is no study named `{name}`"))
-            } else {
-                io(&path)(error)
-            }
-        })?;
-        let study: Study = serde_json::from_str(&text)
+        let record = plain::read(root, &path)?
+            .ok_or_else(|| TrialError::Refused(format!("there is no study named `{name}`")))?;
+        let study: Study = serde_json::from_slice(&record.bytes)
             .map_err(|error| TrialError::Study(format!("{}: {error}", path.display())))?;
         if study.version != VERSION || study.name != name {
             return Err(TrialError::Study(format!(
@@ -463,7 +464,8 @@ impl Lab {
                 path.display()
             )));
         }
-        // The record is a file anyone could have changed, so its paths are checked again.
+        // The record is a file anyone could have changed, so all of it is checked again.
+        study.plan.within_limits()?;
         for file in study.plan.files.iter().chain(study.locked.keys()) {
             inside(root, file)?;
         }
@@ -499,7 +501,11 @@ impl Lab {
             .plan
             .files
             .iter()
-            .map(|file| Ok((file.clone(), hash(&inside(&self.root, file)?)?)))
+            .map(|file| {
+                let found = plain::read(&self.root, &inside(&self.root, file)?)?;
+                let hash = found.map_or("missing".into(), |found| digest(&found.bytes));
+                Ok((file.clone(), hash))
+            })
             .collect()
     }
 
@@ -516,15 +522,7 @@ impl Lab {
     pub fn save_files(&self, which: &str) -> Result<(), TrialError> {
         let target = self.snapshot(which);
         for file in &self.study.plan.files {
-            let (from, to) = (inside(&self.root, file)?, target.join(file));
-            if from.is_file() {
-                if let Some(parent) = to.parent() {
-                    fs::create_dir_all(parent).map_err(io(parent))?;
-                }
-                fs::copy(&from, &to).map_err(io(&from))?;
-            } else if to.exists() {
-                fs::remove_file(&to).map_err(io(&to))?;
-            }
+            self.copy(&inside(&self.root, file)?, &target.join(file))?;
         }
         Ok(())
     }
@@ -533,37 +531,37 @@ impl Lab {
     pub fn restore_files(&self, which: &str) -> Result<(), TrialError> {
         let source = self.snapshot(which);
         for file in &self.study.plan.files {
-            let (from, to) = (source.join(file), inside(&self.root, file)?);
-            if from.is_file() {
-                if let Some(parent) = to.parent() {
-                    fs::create_dir_all(parent).map_err(io(parent))?;
-                }
-                fs::copy(&from, &to).map_err(io(&to))?;
-            } else if to.is_file() {
-                // It did not exist in that state.
-                fs::remove_file(&to).map_err(io(&to))?;
-            }
+            self.copy(&source.join(file), &inside(&self.root, file)?)?;
         }
         Ok(())
     }
 
-    /// Adds a trial and writes the record through a temporary file, so a crash leaves the old or
-    /// the new one.
+    /// Makes `to` what `from` is. A file that did not exist in that state is removed.
+    fn copy(&self, from: &Path, to: &Path) -> Result<(), TrialError> {
+        match plain::read(&self.root, from)? {
+            Some(found) => plain::write(&self.root, to, &found.bytes, Some(found.permissions)),
+            None => {
+                plain::no_links(&self.root, to)?;
+                plain::remove(to)
+            }
+        }
+    }
+
+    /// Adds a trial and writes the record.
     pub fn record(&mut self, trial: Trial) -> Result<(), TrialError> {
         self.study.trials.push(trial);
         self.save()
     }
 
     pub fn save(&self) -> Result<(), TrialError> {
-        fs::create_dir_all(&self.dir).map_err(io(&self.dir))?;
-        let (path, temporary) = (self.dir.join("study.json"), self.dir.join("study.json.new"));
         let text = serde_json::to_string_pretty(&self.study)
             .map_err(|error| TrialError::Study(error.to_string()))?;
-        let mut file = fs::File::create(&temporary).map_err(io(&temporary))?;
-        file.write_all(text.as_bytes())
-            .and_then(|()| file.sync_all())
-            .map_err(io(&temporary))?;
-        fs::rename(&temporary, &path).map_err(io(&path))
+        plain::write(
+            &self.root,
+            &self.dir.join("study.json"),
+            text.as_bytes(),
+            None,
+        )
     }
 
     /// A short account: the best so far and every idea with what became of it.
