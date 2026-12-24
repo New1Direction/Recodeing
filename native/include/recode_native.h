@@ -176,6 +176,15 @@ typedef struct rcn_pump_event {
  * One thread at a time per handle; the functions below marked "any thread" may run concurrently. */
 rcn_status rcn_proc_pump(rcn_proc *proc, int32_t max_wait_ms, uint8_t *buf, size_t cap, rcn_pump_event *event);
 
+/* For a host with an event loop of its own: a descriptor that becomes readable when the pump has
+ * something to do, and how long the host may sleep before the pump has to run its own timers.
+ * *fd is owned by the handle; do not read or close it. It stays the same for the life of the
+ * handle. *timeout_ms is -1 when no timer is pending, and 0 when the pump should run now. Call the
+ * pump with max_wait_ms 0 until it reports RCN_EV_NONE, then ask again, because each pump can change
+ * the answer. A wake-up may find nothing to do. Belongs to the pumping thread. Returns
+ * RCN_E_UNSUPPORTED on a system with neither kqueue nor epoll. */
+rcn_status rcn_proc_wait_fd(rcn_proc *proc, int32_t *fd, int64_t *timeout_ms);
+
 /* Write to the child's stdin (RCN_STDIN_PIPE or pty). *written may be short. RCN_E_CLOSED once the
  * child has closed its end; never raises SIGPIPE in the caller. Any thread. */
 rcn_status rcn_proc_write(rcn_proc *proc, const uint8_t *data, size_t len, size_t *written);

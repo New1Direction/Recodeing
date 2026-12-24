@@ -436,6 +436,7 @@ static void collect_exit(rcn_proc *p, int ready, uint64_t now) {
   if (!p->exit_announced && pr_mux_reports_exit(&p->mux)) return;
   try_reap(p, now);
   if (!p->reaped) return;
+  pr_mux_forget_child(&p->mux);
   p->exit_announced = false;
   p->drain_deadline = add_ms(now, DRAIN_WINDOW_MS);
 }
@@ -590,6 +591,17 @@ rcn_status rcn_proc_pump(rcn_proc *p, int32_t max_wait_ms, uint8_t *buf, size_t 
     }
     if (now >= until) return RCN_OK;
   }
+}
+
+rcn_status rcn_proc_wait_fd(rcn_proc *p, int32_t *fd, int64_t *timeout_ms) {
+  if (p == NULL || fd == NULL || timeout_ms == NULL) return RCN_E_INVAL;
+  *fd = -1;
+  *timeout_ms = 0;
+  int set = pr_mux_wait_fd(&p->mux);
+  if (set < 0) return errno == ENOSYS ? RCN_E_UNSUPPORTED : rcn_fail_sys(errno);
+  *fd = set;
+  if (!p->finished) *timeout_ms = sleep_budget(p, rcn_now_ms(), UINT64_MAX);
+  return RCN_OK;
 }
 
 /* ------------------------------------------------------------------------------------------------
