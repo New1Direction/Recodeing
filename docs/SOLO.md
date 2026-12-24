@@ -14,8 +14,8 @@ cd your-project && /path/to/recodeing/solo/build/recode-solo
 It needs a C++20 compiler and `make`, and links nothing but the system's C library. A local server needs no
 key: `recode-solo --provider local --model qwen3:8b` (`RECODE_LOCAL_CHAT_URL` says where it is).
 
-**Status:** new on 24 December 2026. Tested against a scripted model on Linux, and never yet against a real
-provider: no key was at hand. Its macOS build is checked by the `solo` workflow.
+**Status:** new on 24 December 2026. Tested against a scripted model on Linux and on macOS 15 on Apple Silicon,
+and never yet against a real provider: no key was at hand.
 
 ## Using it
 
@@ -164,10 +164,39 @@ How to read it:
   back faster, since it does not wait for the disk or check for newer work first.
 - **For snapshots, the microcodex column** is the git commands it runs for one, timed from a shell. It has no
   command of its own for that.
-- **Other systems:** the Apple Silicon build is 1.55 MB and the Linux ARM64 build 1.22 MB, both with the C++
-  library linked in and built without link-time optimisation.
+- **Built from Linux for other systems** (`make macos-arm64`, `make linux-arm64`) it is 1.55 MB and 1.22 MB, with
+  the C++ library linked in and without link-time optimisation.
 
-To repeat it, on an Apple Silicon Mac too:
+On Apple Silicon only solo itself has been measured, on a virtual M1 with three cores that GitHub lends for
+tests. Read the memory as a Mac's and the times as that machine's. There solo keeps the 10 MB target with https
+in use too.
+
+<!-- bench mac -->
+| | recode-solo |
+| --- | ---: |
+| Program, stripped | 0.88 MB |
+| Start (`--version`) | 2.72 ms |
+| One question answered, start to end | 31.4 ms |
+| Peak memory of that | 4.52 MB |
+| Each command the model runs | 18 ms (5.04 ms without the sandbox) |
+| CPU for each streamed piece | 3.94 µs |
+| Peak memory of a 50,000-piece reply | 7.31 MB |
+| Idle session: resident memory | 2.92 MB |
+| Idle after https: resident memory | 8.36 MB |
+| Memory gained from turn 10 to 150 | 2.02 MB |
+| Conversations that open after a kill | 20 of 20 |
+| 8 agents at once: time, memory | 0.15 s, 3.20 MB |
+| 128 agents at once: time, memory | 0.21 s, 7.53 MB |
+| 1,024 agents at once: time, memory | 1.35 s, 38.8 MB |
+| 10,000 files: first snapshot | 1,705 ms |
+| … with nothing new | 41.2 ms |
+| … with 1,000 changed | 154 ms |
+| … putting 1,000 back | 705 ms |
+
+Measured on 2026-12-24: Apple M1 (Virtual), 3 cores, macOS-15.8.3-arm64-arm-64bit-Mach-O. Medians; the spread is in [`macos-arm64-github-runner.json`](../solo/bench/results/macos-arm64-github-runner.json).
+<!-- /bench mac -->
+
+Nothing has been measured on an M4. To do that, with all three programs:
 
 ```sh
 git clone --recurse-submodules https://github.com/paoloanzn/microcodex && make -C microcodex

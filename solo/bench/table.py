@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Prints the comparison table of docs/SOLO.md from the JSON bench.py wrote. `--write` puts it between
-the markers there, so that no figure in the guide is typed by hand.
+the markers there, `--write=mac` between the second pair, so that no figure in the guide is typed by hand.
 
-    bench/table.py bench/results/NAME.json [--write]
+    bench/table.py bench/results/NAME.json [--write | --write=mac]
 """
 
 import json
@@ -10,7 +10,6 @@ import sys
 from pathlib import Path
 
 GUIDE = Path(__file__).resolve().parents[2] / "docs/SOLO.md"
-BEGIN, END = "<!-- bench -->", "<!-- /bench -->"
 WHO = ["recode-solo", "microcodex", "recode (Rust)"]
 
 
@@ -79,15 +78,19 @@ def main():
     for name, *path in (("10,000 files: first snapshot", "first_ms"), ("… with nothing new", "unchanged_ms", "median"),
                         ("… with 1,000 changed", "thousand_changed_ms"), ("… putting 1,000 back", "restore_thousand_ms")):
         rows.append([name, figure(get("snapshots", *path, who="recode-solo"), " ms"), figure(get("snapshots", *path, who=git), " ms"), "–"])
-    lines = ["| | " + " | ".join(WHO) + " |", "| --- |" + " ---: |" * 3]
+    # Programs and rows that this machine measured nothing of are left out.
+    shown = [0] + [i for i, who in enumerate(WHO, 1) if any(who in by_program for by_program in results.values())]
+    rows = [[r[i] for i in shown] for r in rows if any(r[i][0] != "–" for i in shown[1:])]
+    lines = ["| | " + " | ".join(WHO[i - 1] for i in shown[1:]) + " |", "| --- |" + " ---: |" * (len(shown) - 1)]
     lines += ["| " + " | ".join(r) + " |" for r in rows]
     lines += ["", f"Measured on {machine['date']}: {machine['cpu']}, {machine['cores']} cores, {machine['system']}. Medians; the spread is in"
               f" [`{Path(sys.argv[1]).name}`](../solo/bench/results/{Path(sys.argv[1]).name})."]
     text = "\n".join(lines)
-    if "--write" in sys.argv:
-        guide = GUIDE.read_text(encoding="utf-8")
-        head, rest = guide.split(BEGIN, 1)
-        GUIDE.write_text(head + BEGIN + "\n" + text + "\n" + END + rest.split(END, 1)[1], encoding="utf-8")
+    where = {"--write": "bench", "--write=mac": "bench mac"}.get(sys.argv[-1])
+    if where:
+        begin, end = f"<!-- {where} -->", f"<!-- /{where} -->"
+        head, rest = GUIDE.read_text(encoding="utf-8").split(begin, 1)
+        GUIDE.write_text(head + begin + "\n" + text + "\n" + end + rest.split(end, 1)[1], encoding="utf-8")
     else:
         print(text)
 
