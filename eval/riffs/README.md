@@ -62,6 +62,10 @@ byte, what the commit before riffs sends with what this one sends with riffs off
 - **The baseline is not the older program**, although its requests are the same. The older one
   hangs in `verify_ui` with the Chromium used here, a bug fixed on the way, and it would have lost
   for that reason. The first run was stopped when this showed, before any grade was read.
+- **Runs do not see each other.** As root on Linux each run has its own `/tmp`, its own list of
+  processes, and no sight of this repository or of other runs. A second run was stopped, again
+  before any grade was read, because `/tmp` was shared and the machine was overloaded. Runs still
+  share the network, so two that serve a page on the same port could meet.
 - **Both arms** get the same words, files, model, effort, permission mode and time limit, and an
   empty home folder. The two runs of a pair start together, so load touches both.
 - **Correct** means every `must` check of a task holds: hidden tests, facts from the sources, bar

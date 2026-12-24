@@ -9,6 +9,10 @@ program instead. Both arms get the same words, files, model, effort, permission 
 home of their own. The two runs of a pair happen at the same time, so load on
 the machine or the service touches both. A finished trial is never repeated: run the same
 command again to go on after a stop. Work folders hold nothing that says which arm made them.
+
+As root on Linux each run gets its own view of the disk and of the running programs: it sees its
+own folder as /srv, an empty /tmp, and neither this repository (which holds the graders) nor other
+runs. Elsewhere runs share these, which `trials.jsonl` records as `"private": false`.
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -34,6 +39,30 @@ ARMS = ("baseline", "riffs")
 # Never handed to a run: a picture key would make the arms differ by more than the riffs.
 HIDDEN = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "AXE_PATH")
 LOCK = threading.Lock()
+REPOSITORY = Path(__file__).resolve().parents[2]
+# Arguments: the run's folder, the program, the browser or "", how many folders to hide, those
+# folders, then the command. The shell stays as the first process, so it collects the others.
+PRIVATE = """set -e
+folder=$1; program=$2; browser=$3; hide=$4; shift 4
+mount --bind "$folder" /srv
+mount --bind "$program" /srv/bin/recode
+if [ -n "$browser" ]; then mount --bind "$browser" /srv/bin/browser; fi
+while [ "$hide" -gt 0 ]; do mount --bind /srv/empty "$1"; shift; hide=$((hide - 1)); done
+mount --bind /srv/tmp /var/tmp
+mount --bind /srv/tmp /tmp
+cd /srv/project
+set +e
+"$@"
+exit $?
+"""
+UNSHARE = ["unshare", "--mount", "--pid", "--fork", "--kill-child", "--mount-proc"]
+
+
+def can_be_private() -> bool:
+    if sys.platform != "linux" or os.geteuid() != 0:
+        return False
+    test = [*UNSHARE, "sh", "-c", "mount --bind /srv /srv"]
+    return subprocess.run(test, capture_output=True, check=False).returncode == 0
 
 
 def folder(out: Path, arm: str, task: str, repeat: int, model: str) -> Path:
@@ -95,13 +124,25 @@ def read_traces(home: Path) -> dict:
 def trial(args: argparse.Namespace, task, arm: str, repeat: int) -> None:
     root = folder(args.out, arm, task.id, repeat, args.model)
     prepare(root, task.files)
-    program = [str(args.program)]
+    binary, switch = args.program, []
     if arm == "baseline":
-        program = [str(args.baseline)] if args.baseline else [str(args.program), "--builtin-riffs", "off"]
-    command = [*program, "--provider", args.provider, "--model", args.model, "--effort", args.effort,
+        binary, switch = (args.baseline, []) if args.baseline else (args.program, ["--builtin-riffs", "off"])
+    seen = Path("/srv") if args.private else root
+    command = ["/srv/bin/recode" if args.private else str(binary), *switch, "--provider", args.provider, "--model", args.model, "--effort", args.effort,
                "--gate", "workspace", "--booth", "off", "--stream-json", "-p", task.prompt]
     env = {k: v for k, v in os.environ.items() if k not in HIDDEN}
-    env.update(HOME=str(root / "home"), RECODE_HOME=str(root / "home" / "recode"))
+    env.update(HOME=str(seen / "home"), RECODE_HOME=str(seen / "home" / "recode"))
+    if args.private:
+        for name in ("bin", "empty", "tmp"):
+            (root / name).mkdir()
+        (root / "tmp").chmod(0o1777)
+        browser = env.get("RECODE_CHROME_BIN", "")
+        for name in ("recode", "browser"):
+            (root / "bin" / name).touch()
+        if browser:
+            env["RECODE_CHROME_BIN"] = "/srv/bin/browser"
+        hidden = [str(path) for path in args.hide if path.is_dir()]
+        command = [*UNSHARE, "sh", "-c", PRIVATE, "run", str(root), str(binary), browser, str(len(hidden)), *hidden, *command]
     started = time.time()
     timed_out = False
     with open(root / "stream.jsonl", "wb") as stream, open(root / "errors.txt", "wb") as errors:
@@ -111,16 +152,17 @@ def trial(args: argparse.Namespace, task, arm: str, repeat: int) -> None:
             child.wait(task.timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
-        # Servers the run left behind end with it.
+        # Servers the run left behind end with it. `unshare` takes its whole family along.
         try:
-            os.killpg(child.pid, signal.SIGTERM)
+            os.killpg(child.pid, signal.SIGKILL if args.private else signal.SIGTERM)
         except ProcessLookupError:
             pass
         child.wait(20)
+    shutil.rmtree(root / "tmp", ignore_errors=True)
     record = {
         "task": task.id, "domain": task.domain, "arm": arm, "repeat": repeat, "model": args.model,
         "effort": args.effort, "wall_s": round(time.time() - started, 2), "exit": child.returncode,
-        "timed_out": timed_out, "folder": root.name, "started": int(started),
+        "timed_out": timed_out, "private": args.private, "folder": root.name, "started": int(started),
         **read_stream(root / "stream.jsonl"), "riffs": read_traces(root / "home"),
     }
     with LOCK, open(args.out / "trials.jsonl", "a", encoding="utf-8") as log:
@@ -139,17 +181,25 @@ def main() -> None:
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--pairs", type=int, default=3, help="pairs that run at the same time")
     parser.add_argument("--tasks", nargs="*", help="task ids or domains; all when absent")
+    parser.add_argument("--hide", type=Path, action="append", default=[REPOSITORY], help="one more folder a run must not see")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     args.out = args.out.resolve()
     args.program = args.program.resolve()
     args.baseline = args.baseline and args.baseline.resolve()
+    args.private = can_be_private()
     args.out.mkdir(parents=True, exist_ok=True)
     log = args.out / "trials.jsonl"
     done = {(t["model"], t["task"], t["repeat"], t["arm"]) for t in map(json.loads, log.read_text().splitlines())} if log.exists() else set()
-    # Long tasks first, so that the last minutes are not one task alone.
     chosen = [t for t in TASKS if not args.tasks or t.id in args.tasks or t.domain in args.tasks]
-    chosen.sort(key=lambda t: ("cinematic", "design", "visualize", "autoresearch", "research", "control").index(t.domain))
+    # Each domain is spread over the whole run, so that tasks that draw pictures do not all run at once.
+    size = Counter(t.domain for t in chosen)
+    nth: Counter = Counter()
+    place = {}
+    for task in chosen:
+        nth[task.domain] += 1
+        place[task.id] = (nth[task.domain] - 0.5) / size[task.domain]
+    chosen.sort(key=lambda t: (place[t.id], t.id))
 
     def pair(item) -> None:
         task, repeat = item
