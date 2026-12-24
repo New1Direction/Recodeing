@@ -19,6 +19,9 @@ This document is the map. The two C headers and the `recode-core` crate are the 
 Within Recodeing's local crates, `recode-ffi` is the boundary to C and C++. The imported runtime
 retains pre-existing `unsafe` OS calls; new unsafe code belongs in `recode-ffi`.
 
+`solo/` is a second program beside the ones above: [`recode-solo`](SOLO.md), a complete agent in C++20 that links
+`native/` and `engine/` and none of the crates. It is an exception to the table's division of labour.
+
 ## Crates
 
 Arrows point at what a crate may depend on. Nothing depends upward.

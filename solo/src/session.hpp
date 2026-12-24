@@ -42,6 +42,7 @@ struct Turn {
   std::string text;     // how it began, shortened
   std::string receipt;  // JSON
   bool inexact = false;  // `after` was taken late, after a crash
+  bool effects = false;  // something that could change files was begun
 };
 
 struct Wake {

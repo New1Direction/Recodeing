@@ -166,6 +166,7 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 | Portal | **Preview link** | A private HTTPS link to a dev server port on your cloud host, with tap to comment. Cloud mode only (`recode cloud serve`); the URL path stays `/portal/`. | partial |
 | (no Amp equivalent) | **Field** | An isolated Chrome in the dashboard, with Take Over and per-site permissions, that you and WebMCP agents in the dashboard's browser can drive; the agent in a take has no browser tools yet. | partial |
 | Desktop (remote screen) | none | | not planned |
+| (no Amp equivalent) | **Solo** (`recode-solo`) | A second, native agent in one small program: snapshots, waiting and many agents in one process. See [SOLO.md](SOLO.md). | partial |
 | Runner (`amp --no-tui`) | **Deck** (`recode deck`) | A machine that waits for takes from the Control Room and plays them. | planned |
 | Box (always-on app host) | **Always-on app** | A small web app kept running on your cloud server and changed by chat. Cloud mode only; the URL path stays `/box/`. | partial |
 | macOS Satellite | **Build Mac** | A Mac connected over Tailscale that runs macOS and iOS builds. Cloud mode only. | partial |

@@ -118,6 +118,7 @@ void SessionState::fold(Json record) {
     add_item(std::string(item.raw()));
   } else if (type.is("call")) {
     started[record["id"].str()] = record["name"].str();
+    if (!turns.empty()) turns.back().effects = true;
   } else if (type.is("result")) {
     results[record["id"].str()] = record["result"].raw();
   } else if (type.is("round")) {

@@ -139,6 +139,14 @@ Status Agent::load() {
     add_wire(digest.text(), true);
   }
   for (const std::string &item : state_.items) add_wire(item, plain);
+  // How the last turn went is asked for after a restart as well.
+  last_status_ = state_.turns.empty() ? std::string() : state_.turns.back().status;
+  last_text_.clear();
+  for (size_t i = state_.items.size(); i-- > 0 && last_text_.empty();) {
+    Json item(state_.items[i]);
+    if (item["role"].is("user")) break;
+    if (item["role"].is("assistant")) last_text_ = item["text"].str();
+  }
   state_.items = {};
   state_.store_items = false;
   measured_items_ = 0;
@@ -346,18 +354,23 @@ Task<Result<std::string>> Agent::rewind(u64 n, bool files, bool exact) {
   Restored restored;
   if (files || exact) {
     std::vector<TurnSpan> spans;
-    std::string target = state_.turns[n - 1].before;
+    std::string target = state_.turns[n - 1].before, missing;
     for (size_t i = n - 1; i < state_.turns.size(); i++) {
       const Turn &turn = state_.turns[i];
-      if (!turn.before.empty() && !turn.after.empty()) spans.push_back({turn.before, turn.after});
+      if (!turn.before.empty() && !turn.after.empty()) {
+        spans.push_back({turn.before, turn.after});
+      } else if (turn.effects) {
+        missing = unum(turn.n);  // it did something, and there is no telling what
+      }
     }
+    if (exact && target.empty()) missing = unum(n);
     std::function<Result<Restored>()> work = [ws = *workspace_, spans, target, exact]() mutable -> Result<Restored> {
       if (!exact) return ws.undo(spans);
       SOLO_TRY(tree, ws.load(target));
       return ws.restore(tree);
     };
-    auto done = target.empty() ? Result<Restored>(fail("no_snapshot", {"turn ", unum(n), " has no snapshot"}))
-                               : co_await loop().offload(std::move(work));
+    Result<Restored> done = fail("no_snapshot", {"turn ", missing, " has no snapshot, so its files cannot be taken back; `chat` goes back without them"});
+    if (missing.empty()) done = co_await loop().offload(std::move(work));
     if (!done) {
       running_ = false;
       idle_.notify_all();

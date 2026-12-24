@@ -85,8 +85,9 @@ def test_tools_and_receipt():
 def test_files_are_guarded():
     asks = [call("patch", edits=[{"path": "a.txt", "old_text": "one", "new_text": "two"}]),  # not read yet
             call("read_file", path="../outside.txt"), call("read_file", path=".env"), call("read_file", path="link"),
-            call("write_file", path=".git/config", content="x"), call("read_file", path="/etc/passwd"),
-            call("write_file", path="linked/x", content="x"), call("read_file", path="a.txt")]
+            call("write_file", path=".GIT/config", content="x"), call("read_file", path="/etc/passwd"),
+            call("write_file", path="linked/x", content="x"), call("read_file", path="a.txt"),
+            call("write_file", path="sub/.git/hooks/pre-commit", content="x"), call("read_file", path="sub/../.ENV")]
 
     def answer(body, n):
         if n == 0:
@@ -95,6 +96,7 @@ def test_files_are_guarded():
             got = results(body)
             for at in range(7):
                 assert got[f"call_0_{at}"].get("is_error"), (at, got[f"call_0_{at}"])
+            assert got["call_0_8"].get("is_error") and got["call_0_9"].get("is_error")
             assert "read a.txt before" in got["call_0_0"]["content"]
             assert "hunter2" not in json.dumps(body)
             place.write("a.txt", "one changed by the person\n")
@@ -642,3 +644,45 @@ def test_models_and_sessions_are_listed():
         listed = solo.ask("session.list")
         assert listed[0]["text"] == "remember me" and listed[0]["turns"] == 1 and listed[0]["open"]
     model.close()
+
+
+def test_killed_again_and_again():
+    """Killed at random moments, four times per session. Whatever the moment: the session opens, no command
+    runs twice, the provider is never sent a call without its result, and going back leaves nothing."""
+    import random
+
+    def session(seed):
+        chance = random.Random(seed)
+
+        def answer(body, n):
+            messages = body["messages"]
+            for at, message in enumerate(messages):
+                calls = [p["id"] for p in message["content"] if p.get("type") == "tool_use"]
+                if calls:
+                    assert [p.get("tool_use_id") for p in messages[at + 1]["content"]] == calls
+            done = sum(p.get("type") == "tool_use" for m in messages for p in m["content"])
+            if done >= 12:
+                return Say("finished")
+            return Say("w", [call("execute_command", command=f"echo {n} >> log.txt; sleep 0.0{chance.randrange(5)}"), call("read_file", path="a.txt"),
+                             call("write_file", path=f"n{done}.txt", content="x")], gap=0.003)
+
+        with Model(answer) as model, Place(model, {"a.txt": "a\n", "mine.txt": "mine\n"}) as place:
+            solo = place.serve()
+            id = solo.open(settings={"gate": "free"})["session"]
+            solo.ask("turn.send", text="go")
+            for _ in range(4):
+                time.sleep(chance.uniform(0, 0.25))
+                solo.kill()
+                solo = place.serve()
+                solo.open(resume=id)
+            if solo.ask("turn.list"):  # else it was killed before the message was on disk
+                done = solo.ask("turn.wait")
+                assert (done["status"], done["text"]) == ("done", "finished"), (seed, done)
+                lines = place.read("log.txt").split()
+                assert len(lines) == len(set(lines)), (seed, lines)
+                assert solo.ask("rewind", turn=1)["conflicts"] == []
+                assert sorted(f for f in os.listdir(place.project) if f != ".git") == ["a.txt", "mine.txt"], seed
+            solo.close()
+
+    for seed in range(8):
+        session(seed)

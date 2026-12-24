@@ -54,7 +54,7 @@ inline bool safe_path(sv path) {
   for (size_t at = 0; at <= path.size();) {
     size_t end = std::min(path.find('/', at), path.size());
     sv part = path.substr(at, end - at);
-    if (part.empty() || part == "." || part == ".." || part == ".git") return false;
+    if (part.empty() || part == "." || part == ".." || ieq(part, ".git")) return false;
     at = end + 1;
   }
   return path.find('\0') == sv::npos;

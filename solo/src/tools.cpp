@@ -605,7 +605,10 @@ Result<std::string> inside(const std::string &root, sv path) {
     parts.push_back(part);
   }
   if (parts.empty()) return fail("bad_path", {"the path names the project itself"});
-  if (parts[0] == ".git") return fail("guarded", {"git's own files are not opened by the tools; use git"});
+  // At any depth, for repositories inside this one, and in any case: to macOS ".GIT" is ".git".
+  for (sv part : parts) {
+    if (ieq(part, ".git")) return fail("guarded", {"git's own files are not opened by the tools; use git"});
+  }
   std::string out(parts[0]);
   for (size_t i = 1; i < parts.size(); i++) out += cat({"/", parts[i]});
   return out;
