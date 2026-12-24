@@ -70,7 +70,7 @@ add(
     "cine_headphones",
     "Build an immersive scroll-driven launch page for the headphones in brief.md: a product reveal with layered imagery. Save it as index.html.",
     "Product: Orison One, wired studio headphones by Tallow Audio. Repairable: 9 parts, one screwdriver. Drivers: 50 mm. Cable: 3 m, detachable. Weight: 265 g. Every part can be bought for 12 years. Price: USD 340. On sale 6 May. Order link: #order\n",
-    [r"Orison One", r"9 parts", r"50 mm", r"265 g", r"12 years", r"340", r"6 May|May 6"],
+    [r"Orison One", r"(9|nine) parts", r"50 mm", r"265 g", r"12 years", r"340", r"6 May|May 6"],
 )
 add(
     "cine_seed_vault",

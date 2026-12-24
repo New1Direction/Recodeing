@@ -8,6 +8,7 @@ any drawing by what it shows. Browser tests are skipped without AXE_PATH.
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import subprocess
@@ -21,6 +22,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import references  # noqa: E402
+import report  # noqa: E402
 from checks import Work, flat, has, quotes_hold  # noqa: E402
 from suite import TASKS  # noqa: E402
 from suite import fresh  # noqa: E402
@@ -287,6 +289,28 @@ class Suite(unittest.TestCase):
         for task in TASKS:
             for word in ("riff", "/design", "/research", "/visualize", "/cinematic", "/autoresearch", "make_", "check_page"):
                 self.assertNotIn(word, task.prompt, task.id)
+
+
+class Report(unittest.TestCase):
+    def test_a_stopped_run_has_an_unknown_cost_and_fails_its_checks(self):
+        usage = {"input_tokens": 1000, "output_tokens": 1000}
+        trial = {"domain": "cinematic", "repeat": 0, "model": "claude-opus-5-6", "tools": {}, "requests": 3,
+                 "riffs": {"loaded": [], "matched": [], "bytes": 0, "helper_usage": []}}
+        runs = [("a", "baseline", None), ("a", "riffs", usage), ("b", "baseline", usage), ("b", "riffs", usage)]
+        trials = [{**trial, "task": t, "arm": arm, "folder": t + arm, "usage": u, "timed_out": u is None, "finished": u is not None, "wall_s": 1200 if u is None else 100}
+                  for t, arm, u in runs]
+        grades = [{"task": t, "folder": t + arm, "checks": [{"kind": "must", "name": "facts", "ok": u is not None}] + ([{"kind": "good", "name": "phone", "ok": True}] if u else [])}
+                  for t, arm, u in runs]
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, lines in (("trials", trials), ("grades", grades)):
+                Path(tmp, name + ".jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
+            made = report.build(Path(tmp))["claude-opus-5-6"]
+        first = made["tasks"][0]
+        self.assertIsNone(first["baseline"]["cost"])
+        self.assertEqual((first["baseline"]["correct"], first["baseline"]["quality"]), (0, 0))
+        self.assertAlmostEqual(first["riffs"]["cost"], 0.024)
+        # Only the task whose cost is known in both arms counts in the comparison.
+        self.assertEqual(made["measures"]["five domains"]["cost"]["tasks"], 1)
 
 
 if __name__ == "__main__":

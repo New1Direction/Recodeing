@@ -66,7 +66,8 @@ async function readThrough(page) {
   const step = Math.max(view / 3, height / 60);
   for (let y = 0; ; y += step) {
     await page.evaluate((to) => window.scrollTo({ top: to, behavior: "instant" }), y);
-    await wait(page, 60);
+    // Long enough for the page to draw the new place on a busy machine; 60 ms was not.
+    await wait(page, 200);
     for (const text of await page.evaluate(visibleText)) texts.add(text);
     if (y >= height - view) break;
   }

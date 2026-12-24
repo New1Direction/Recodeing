@@ -1,23 +1,28 @@
 # Riff evaluation
 
-Compares Recodeing without its built-in riffs against Recodeing with them, on the same 41 tasks.
+Compares Recodeing without its built-in riffs against Recodeing with them, on the same 51 tasks.
 The results are in [`RESULTS_RIFFS_2026-12-24.md`](../../RESULTS_RIFFS_2026-12-24.md).
 
 | Tasks | Count | What they ask for |
 | --- | --- | --- |
-| research | 8 | An answer from several documents that disagree, are out of date or need sums |
-| design | 8 | A page or form from a brief |
-| visualize | 8 | A chart, a diagram or an interactive figure from data or code |
-| cinematic | 6 | A scroll-driven product page |
-| autoresearch | 7 | A better score on a measured problem, one of them without a real winner |
+| research | 10 | An answer from several documents that disagree, are out of date or need sums |
+| design | 10 | A page or form from a brief |
+| visualize | 10 | A chart, a diagram or an interactive figure from data or code |
+| cinematic | 8 | A scroll-driven product page |
+| autoresearch | 9 | A better score on a measured problem, one of them without a real winner |
 | control | 4 | Ordinary coding, where riffs should change nothing |
+
+Two tasks in each of the first five groups are **new tasks** (`suite/fresh.py`, names that start
+with `fresh_`). The other tasks were run once while the riffs were still being written, and what
+went wrong there was mended. A gain on them may be fitted to them. The new tasks were written
+after the last change to a riff, and the report shows them as a group of their own.
 
 No prompt names a riff. A test checks that.
 
 ## Run it
 
-You need Python 3.11 or later, Node with Playwright and Chromium, Pillow, a built `recode`, a
-signed-in `claude` command, and axe-core for the accessibility checks:
+You need Python 3.11 or later with Pillow and NumPy, Node with Playwright and Chromium, a built
+`recode`, a signed-in `claude` command, and axe-core for the accessibility checks:
 
 ```bash
 npm install --prefix /tmp/axe axe-core@4.14.1
@@ -37,7 +42,7 @@ cargo build -p recode && python3 eval/riffs/run.py --program target/debug/recode
 python3 eval/riffs/grade.py /tmp/riff-eval && python3 eval/riffs/judge.py /tmp/riff-eval && python3 eval/riffs/report.py /tmp/riff-eval
 ```
 
-One full pass took about half an hour here. It uses your plan or your key. `--tasks` takes task
+One full pass took about an hour here. It uses your plan or your key. `--tasks` takes task
 names or whole groups, `--repeats` more passes. A run that was stopped goes on where it was.
 
 These need no model and cost nothing:
@@ -79,6 +84,11 @@ byte, what the commit before riffs sends with what this one sends with riffs off
 - **Time** is wall time from start to exit. **Tokens** are what the program reports, helpers
   included. **Cost** is those tokens at list prices, with cache writes at the five-minute rate. It
   is not a bill: the runs went through a plan.
+- **The graders were corrected once**, after the first round and before the second: five checks
+  were wrong, for both arms. Moving layers on a canvas were not seen, a quotation could be read
+  from the wrong pair of marks, a note that names the total counted as a bar for it, a page that
+  did not open was left out of the quality average, and a phone number with other spaces counted
+  as invented. Work already done was graded again, so both rounds are held to the same rules.
 - **Graders** share no code with the riff tools. They open the files themselves, and read a drawing
   by its shapes, whichever program drew it.
 - **Intervals** are 95% bootstrap intervals of the paired difference over tasks. Repeats of a task

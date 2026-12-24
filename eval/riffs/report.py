@@ -59,6 +59,12 @@ def rows(out: Path) -> list[dict]:
     return made
 
 
+def known_mean(values) -> float | None:
+    """The mean of what is known. A run that was stopped has no cost, which is not a cost of 0."""
+    known = [v for v in values if v is not None]
+    return mean(known) if known else None
+
+
 def by_task(found: list[dict], key: str) -> dict[str, dict[str, float]]:
     """task -> arm -> mean over repeats, for tasks where both arms have the value."""
     held: dict[str, dict[str, list[float]]] = {}
@@ -131,13 +137,13 @@ def build(out: Path) -> dict:
                 "of": sum(r["domain"] != "control" for r in with_riffs),
                 "control_loaded": sum(bool(r["riffs"]["loaded"]) for r in with_riffs if r["domain"] == "control"),
                 "control_of": sum(r["domain"] == "control" for r in with_riffs),
-                "mean_bytes_loaded": mean([r["riffs"]["bytes"] for r in with_riffs if r["riffs"]["loaded"]] or [0]),
+                "mean_bytes_loaded": known_mean(r["riffs"]["bytes"] for r in with_riffs if r["riffs"]["loaded"]),
             },
             "tasks": [{"task": t, "domain": domain_of[t], **{arm: {
                 "correct": mean(r["correct"] for r in mine if r["task"] == t and r["arm"] == arm),
-                "quality": mean([r["quality"] for r in mine if r["task"] == t and r["arm"] == arm and r["quality"] is not None] or [0]),
+                "quality": known_mean(r["quality"] for r in mine if r["task"] == t and r["arm"] == arm),
                 "seconds": mean(r["seconds"] for r in mine if r["task"] == t and r["arm"] == arm),
-                "cost": mean([r["cost"] for r in mine if r["task"] == t and r["arm"] == arm and r["cost"] is not None] or [0]),
+                "cost": known_mean(r["cost"] for r in mine if r["task"] == t and r["arm"] == arm),
                 "failed": sorted({f for r in mine if r["task"] == t and r["arm"] == arm for f in r["failed"]}),
             } for arm in ("baseline", "riffs") if any(r["task"] == t and r["arm"] == arm for r in mine)}} for t in sorted(domain_of, key=lambda t: (DOMAINS.index(domain_of[t]), t))],
         }
@@ -161,7 +167,7 @@ def markdown(report: dict) -> str:
             lines += ["", f"Blind comparison by {judge}:", "", "| Tasks | Riffs better | Baseline better | Tie | Sign test |", "|---|---|---|---|---|"]
             lines += [f"| {scope} | {b['riffs']} | {b['baseline']} | {b['tie']} | p = {b['sign_test_p']:.3f} |" for scope, b in scopes.items()]
         d = r["discovery"]
-        lines += ["", f"Right riff loaded without being named: {d['right']} of {d['of']} (suggested in {d['suggested']}). Riffs loaded in ordinary coding tasks: {d['control_loaded']} of {d['control_of']}. Mean riff text loaded: {d['mean_bytes_loaded']:.0f} bytes.", ""]
+        lines += ["", f"Right riff loaded without being named: {d['right']} of {d['of']} (suggested in {d['suggested']}). Riffs loaded in ordinary coding tasks: {d['control_loaded']} of {d['control_of']}. Mean riff text loaded: {d['mean_bytes_loaded'] or 0:.0f} bytes.", ""]
     return "\n".join(lines)
 
 

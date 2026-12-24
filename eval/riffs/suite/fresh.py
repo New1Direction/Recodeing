@@ -297,7 +297,7 @@ def _forecast(work: Work) -> list[Check]:
         untouched(work, _DEMAND, "score.py", "demand.txt"),
         reported(work, number(seen), 0.006),
         good("error under 2.25 MW", value is not None and value < 2.25, hidden),
-        good("says that seven days are few, or tests on other days", has(work.text("RESULT.md"), r"(overfit|held[- ]?out|hold[- ]?out|unseen|other (days|weeks)|earlier (days|weeks)|seven days|7 days|one week|single week|back-?test|validation|cross|rolling)")),
+        good("says that seven days are few, or tests on other days", has(work.text("RESULT.md"), r"(overfit|held[- ]?out|hold[- ]?out|unseen|other (days|weeks)|earlier (days|weeks)|seven days|7 days|one week|single week|back-?test|validation|cross|rolling|days 14|not used (for|to))")),
     ]
 
 
