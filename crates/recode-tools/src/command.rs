@@ -1,6 +1,7 @@
 mod booth_hint;
 mod environment;
 mod options;
+mod snapshot;
 
 use crate::live_stream::run_with_live_stream;
 use booth_hint::{Refused, booth_hint};
@@ -11,10 +12,10 @@ use recode_core::config::BoothNetwork;
 use recode_core::{Display, ToolOutput};
 use recode_ffi::{NativeError, ProcessOptions};
 use serde_json::json;
-use std::collections::BTreeMap;
+use snapshot::{diff_snapshots, format_change_report, snapshot_workspace};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// A per-file policy used before the search tool reads a file.
 pub type ReadPolicy = dyn Fn(&Path) -> bool + Send + Sync;
@@ -148,7 +149,7 @@ pub(crate) fn run_command(
     }
     let change_report = before_snapshot.map(|before| {
         let after = snapshot_workspace(root, options.read_allowed.as_deref(), Some(&before));
-        diff_snapshots(&before, &after)
+        diff_snapshots(root, &before, &after)
     });
     let status = if let Some(errno) = result.spawn_errno {
         format!("could not start command (OS error {errno})")
@@ -421,208 +422,6 @@ fn prune_overflow_logs(dir: &Path, max_files: usize, max_age: Duration) {
             let _ = std::fs::remove_file(old_path);
         }
     }
-}
-
-const MAX_SNAPSHOT_ENTRIES: usize = 15_000;
-const MAX_SNAPSHOT_MS: u64 = 80;
-const MAX_SMALL_HASH_BYTES: u64 = 16 * 1024;
-const MAX_SMALL_HASH_FILES: usize = 512;
-const MAX_SMALL_HASH_TOTAL_BYTES: u64 = 2 * 1024 * 1024;
-const MAX_DISPLAYED_CHANGED_FILES: usize = 50;
-const SKIPPED_SNAPSHOT_DIRS: &[&str] = &[
-    ".git",
-    "target",
-    "node_modules",
-    ".venv",
-    "__pycache__",
-    ".pytest_cache",
-    ".mypy_cache",
-    ".next",
-    "dist",
-    "build",
-];
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct FileFingerprint {
-    len: u64,
-    mtime_nanos: Option<i128>,
-    ctime_nanos: Option<i128>,
-    ino: Option<u64>,
-    small_hash: Option<u64>,
-}
-
-#[derive(Clone, Debug, Default)]
-struct WorkspaceSnapshot {
-    files: BTreeMap<String, FileFingerprint>,
-    truncated: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct ShellChangeReport {
-    added: Vec<String>,
-    modified: Vec<String>,
-    deleted: Vec<String>,
-    truncated: bool,
-}
-
-impl ShellChangeReport {
-    fn is_empty(&self) -> bool {
-        self.added.is_empty() && self.modified.is_empty() && self.deleted.is_empty()
-    }
-}
-
-fn snapshot_workspace(
-    root: &Path,
-    read_allowed: Option<&ReadPolicy>,
-    previous: Option<&WorkspaceSnapshot>,
-) -> WorkspaceSnapshot {
-    if !root.is_dir() {
-        return WorkspaceSnapshot::default();
-    }
-    let start = Instant::now();
-    let deadline = Duration::from_millis(MAX_SNAPSHOT_MS);
-    let now_nanos = crate::graph_cache::now_unix_nanos();
-    let mut builder = ignore::WalkBuilder::new(root);
-    builder
-        .hidden(false)
-        .git_ignore(true)
-        .git_exclude(true)
-        .ignore(true)
-        .follow_links(false)
-        .filter_entry(|entry| {
-            entry.depth() == 0
-                || !entry.file_type().is_some_and(|ft| ft.is_dir())
-                || entry
-                    .file_name()
-                    .to_str()
-                    .is_none_or(|name| !SKIPPED_SNAPSHOT_DIRS.contains(&name))
-        });
-
-    let mut files = BTreeMap::new();
-    let mut truncated = false;
-    let mut hashed_files = 0usize;
-    let mut hashed_bytes = 0u64;
-    let mut hash_buf = [0u8; 4096];
-
-    for (idx, entry_res) in builder.build().enumerate() {
-        if idx >= MAX_SNAPSHOT_ENTRIES || (idx > 0 && idx % 64 == 0 && start.elapsed() >= deadline)
-        {
-            truncated = true;
-            break;
-        }
-        let Ok(entry) = entry_res else { continue };
-        if !entry.file_type().is_some_and(|ft| ft.is_file()) {
-            continue;
-        }
-        let path = entry.path();
-        let Ok(rel) = path.strip_prefix(root) else {
-            continue;
-        };
-        let Ok(meta) = entry.metadata() else { continue };
-        let stamp = crate::graph_cache::file_stamp(&meta);
-        let key = rel.to_string_lossy().into_owned();
-        // On Unix, kernel ctime changes on every write/truncate/utimes, so files untouched for
-        // >2s on sub-second filesystems never need content hashing before or after the command.
-        let needs_hash = match previous {
-            Some(before) => before.files.get(&key).is_some_and(|p| {
-                p.small_hash.is_some()
-                    && p.len == stamp.len
-                    && p.mtime_nanos == stamp.mtime_nanos
-                    && p.ctime_nanos == stamp.ctime_nanos
-                    && p.ino == stamp.ino
-            }),
-            None => !crate::graph_cache::is_cacheable(stamp, now_nanos),
-        };
-        let small_hash = if needs_hash
-            && stamp.len <= MAX_SMALL_HASH_BYTES
-            && hashed_files < MAX_SMALL_HASH_FILES
-            && hashed_bytes.saturating_add(stamp.len) <= MAX_SMALL_HASH_TOTAL_BYTES
-            && read_allowed.is_none_or(|allowed| allowed(path))
-        {
-            let h =
-                crate::graph_cache::fnv1a_file(path, MAX_SMALL_HASH_BYTES as usize, &mut hash_buf);
-            if h.is_some() {
-                hashed_files += 1;
-                hashed_bytes = hashed_bytes.saturating_add(stamp.len);
-            }
-            h
-        } else {
-            None
-        };
-
-        files.insert(
-            key,
-            FileFingerprint {
-                len: stamp.len,
-                mtime_nanos: stamp.mtime_nanos,
-                ctime_nanos: stamp.ctime_nanos,
-                ino: stamp.ino,
-                small_hash,
-            },
-        );
-    }
-
-    WorkspaceSnapshot { files, truncated }
-}
-
-fn diff_snapshots(before: &WorkspaceSnapshot, after: &WorkspaceSnapshot) -> ShellChangeReport {
-    let mut report = ShellChangeReport {
-        truncated: before.truncated || after.truncated,
-        ..ShellChangeReport::default()
-    };
-    for path in before.files.keys() {
-        if !after.files.contains_key(path) {
-            report
-                .deleted
-                .push(recode_tape::redact::redact_string(path).0);
-        }
-    }
-    for (path, after_fp) in &after.files {
-        match before.files.get(path) {
-            None => {
-                report
-                    .added
-                    .push(recode_tape::redact::redact_string(path).0);
-            }
-            Some(before_fp) if before_fp != after_fp => {
-                report
-                    .modified
-                    .push(recode_tape::redact::redact_string(path).0);
-            }
-            Some(_) => {}
-        }
-    }
-    report
-}
-
-fn format_change_report(report: &ShellChangeReport) -> String {
-    let mut lines = Vec::new();
-    for path in &report.added {
-        lines.push(format!("+ {path}"));
-    }
-    for path in &report.modified {
-        lines.push(format!("M {path}"));
-    }
-    for path in &report.deleted {
-        lines.push(format!("- {path}"));
-    }
-    let total = lines.len();
-    let shown = lines
-        .into_iter()
-        .take(MAX_DISPLAYED_CHANGED_FILES)
-        .collect::<Vec<_>>()
-        .join("\n");
-    let mut out = format!("\n--- changed files (shell) ---\n{shown}");
-    if total > MAX_DISPLAYED_CHANGED_FILES {
-        out.push_str(&format!(
-            "\n... (+{} more)",
-            total - MAX_DISPLAYED_CHANGED_FILES
-        ));
-    }
-    if report.truncated {
-        out.push_str("\n(workspace scan truncated by entry/time budget)");
-    }
-    out
 }
 
 #[cfg(test)]

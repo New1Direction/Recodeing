@@ -1,11 +1,12 @@
+mod scan;
+
 use crate::command::ExecutionOptions;
-use crate::redact_complete_output;
+use crate::parallel::{map_in_order, threads};
 use ignore::WalkBuilder;
 use ignore::overrides::OverrideBuilder;
 use recode_core::ToolOutput;
+use scan::{Entry, Found, Scan};
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
-use std::io::Read;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -15,6 +16,12 @@ const DEADLINE: Duration = Duration::from_secs(20);
 const MAX_LINE: usize = 2_000;
 const MAX_SCAN_LINE: usize = 16_384;
 const MAX_OUTPUT_BYTES: usize = 24 * 1024;
+/// Entries are searched in batches, small ones first: a search that fills its result limit in
+/// the first files does not read far past them.
+const FIRST_BATCH: usize = 32;
+const LAST_BATCH: usize = 512;
+/// Fewer files than this are not worth another thread.
+const FILES_PER_THREAD: usize = 24;
 
 /// Parameters for bounded project search.
 pub(crate) struct SearchOptions {
@@ -102,13 +109,15 @@ fn search_inner(
     if !path.exists() {
         return Err("search path does not exist".into());
     }
-    let regex = recode_ffi::Regex::new(
-        &search.pattern,
-        search.literal,
-        search.case_insensitive,
-        search.word,
-    )
-    .map_err(|error| error.to_string())?;
+    let compile = || {
+        recode_ffi::Regex::new(
+            &search.pattern,
+            search.literal,
+            search.case_insensitive,
+            search.word,
+        )
+        .map_err(|error| error.to_string())
+    };
     let project = recode_ffi::open_directory(root)
         .map_err(|_| "cannot open the project directory without following links")?;
     let mut walk = WalkBuilder::new(path);
@@ -131,205 +140,53 @@ fn search_inner(
         );
     }
     let start = Instant::now();
-    let mut seen = 0;
-    let mut skipped = 0;
-    let mut unsafe_to_search = 0;
-    let mut changed_line_numbers = 0;
-    let mut long_lines = 0;
-    let mut depth_limited = false;
-    let mut results = Vec::new();
-    let mut result_bytes = 0usize;
-    let mut stopped = None;
-    let mut matches_per_file: BTreeMap<String, usize> = BTreeMap::new();
-    'files: for item in walk.build() {
-        if start.elapsed() >= DEADLINE {
-            stopped = Some("the 20-second limit");
+    let scan = Scan {
+        search,
+        root,
+        project: &project,
+        read_allowed: options.read_allowed.as_deref(),
+        start,
+    };
+    let mut found = Found::new(search.limit);
+    // Each thread has its own compiled pattern, so none waits for another's working memory.
+    let mut regex = compile()?;
+    let mut more = Vec::new();
+    let mut walk = walk.build();
+    let mut batch = FIRST_BATCH;
+    while found.stopped.is_none() {
+        let entries: Vec<Entry> = walk.by_ref().take(batch).map(Entry::of).collect();
+        if entries.is_empty() {
             break;
         }
-        let entry = match item {
-            Ok(entry) => entry,
-            Err(_) => {
-                skipped += 1;
-                continue;
-            }
-        };
-        let kind = entry.file_type();
-        if kind.as_ref().is_some_and(|kind| kind.is_dir()) {
-            if entry.depth() == 32 {
-                depth_limited = true;
-            }
-            continue;
+        while more.len() + 1 < threads() && entries.len() / FILES_PER_THREAD > more.len() + 1 {
+            more.push(compile()?);
         }
-        if options
-            .read_allowed
-            .as_ref()
-            .is_some_and(|allowed| !allowed(entry.path()))
-        {
-            continue;
-        }
-        if !kind.is_some_and(|kind| kind.is_file()) {
-            skipped += 1;
-            continue;
-        }
-        seen += 1;
-        if seen > MAX_FILES {
-            stopped = Some("the 100000-file limit");
-            break;
-        }
-        let relative = entry
-            .path()
-            .strip_prefix(root)
-            .map_err(|_| "search found a path outside the project")?;
-        let Some(relative_text) = relative.to_str() else {
-            skipped += 1;
-            continue;
-        };
-        if !recode_tape::redact::scan(&Value::String(relative_text.to_owned())).is_empty() {
-            skipped += 1;
-            continue;
-        }
-        let display_path = crate::encode_display_text(relative_text)?;
-        let mut bytes = Vec::new();
-        let file = match crate::files::open_relative_file(&project, relative) {
-            Ok(file) => file,
-            Err(_) => {
-                skipped += 1;
-                continue;
-            }
-        };
-        if file.metadata().map_or(true, |metadata| {
-            !metadata.is_file() || metadata.len() > MAX_FILE_BYTES
-        }) {
-            skipped += 1;
-            continue;
-        }
-        if file
-            .take(MAX_FILE_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .is_err()
-            || bytes.len() as u64 > MAX_FILE_BYTES
-            || bytes.contains(&0)
-        {
-            skipped += 1;
-            continue;
-        }
-        let original = match String::from_utf8(bytes) {
-            Ok(text) => text,
-            Err(_) => {
-                skipped += 1;
-                continue;
-            }
-        };
-        // Fast pre-match scan on raw lines before incurring full-file secret redaction overhead on
-        // tens of thousands of non-matching files in large repositories. Any file with a candidate
-        // match still undergoes full redaction before emitting output.
-        let mut raw_candidate_hit = false;
-        for raw_line in original.lines() {
-            if start.elapsed() >= DEADLINE {
-                stopped = Some("the 20-second limit");
-                break 'files;
-            }
-            let scan_raw = if raw_line.len() > MAX_SCAN_LINE {
-                let mut end = MAX_SCAN_LINE;
-                while !raw_line.is_char_boundary(end) {
-                    end -= 1;
-                }
-                &raw_line[..end]
-            } else {
-                raw_line
-            };
-            if regex
-                .find(scan_raw.as_bytes(), 0)
-                .map_err(|error| error.to_string())?
-                .is_some()
-            {
-                raw_candidate_hit = true;
+        let outcomes = map_in_order(
+            &entries,
+            &mut regex,
+            &mut more,
+            FILES_PER_THREAD,
+            |regex, entry| scan.entry(regex, entry),
+        );
+        for outcome in outcomes {
+            found.add(outcome?);
+            if found.stopped.is_some() {
                 break;
             }
         }
-        if !raw_candidate_hit {
-            continue;
-        }
-        // Redact the entire file before matching or truncating. A snippet can start in the
-        // middle of a private key, or contain only part of a credential at a line boundary.
-        let text = match redact_complete_output(&original) {
-            Ok(text) => text,
-            Err(_) => {
-                unsafe_to_search += 1;
-                continue;
-            }
-        };
-        if text.bytes().filter(|byte| *byte == b'\n').count()
-            != original.bytes().filter(|byte| *byte == b'\n').count()
-        {
-            changed_line_numbers += 1;
-            continue;
-        }
-        for (line_number, (line, original_line)) in text.lines().zip(original.lines()).enumerate() {
-            if start.elapsed() >= DEADLINE {
-                stopped = Some("the 20-second limit");
-                break 'files;
-            }
-            let scan_line = if line.len() > MAX_SCAN_LINE {
-                long_lines += 1;
-                let mut end = MAX_SCAN_LINE;
-                while !line.is_char_boundary(end) {
-                    end -= 1;
-                }
-                &line[..end]
-            } else {
-                line
-            };
-            if let Some((offset, _)) = regex
-                .find(scan_line.as_bytes(), 0)
-                .map_err(|error| error.to_string())?
-            {
-                if results.len() == search.limit {
-                    stopped = Some("the result limit");
-                    break 'files;
-                }
-                if search.files_only {
-                    let record = display_path.clone();
-                    if result_bytes + record.len() + 1 > MAX_OUTPUT_BYTES - 1024 {
-                        stopped = Some("the 24 KiB output limit");
-                        break 'files;
-                    }
-                    *matches_per_file.entry(display_path.clone()).or_insert(0) += 1;
-                    result_bytes += record.len() + 1;
-                    results.push(record);
-                    break;
-                }
-                let cut = line
-                    .char_indices()
-                    .map(|(index, _)| index)
-                    .take_while(|index| *index <= MAX_LINE)
-                    .last()
-                    .unwrap_or(0);
-                let (shown, marker) = if line.len() > MAX_LINE {
-                    (&line[..cut], " [line truncated]")
-                } else {
-                    (line, "")
-                };
-                let location = if line == original_line {
-                    format!("{}:{}:{}", display_path, line_number + 1, offset + 1)
-                } else {
-                    format!(
-                        "{}:{}: [column unavailable after redaction]",
-                        display_path,
-                        line_number + 1
-                    )
-                };
-                let record = format!("{location}: {}{marker}", crate::encode_display_text(shown)?);
-                if result_bytes + record.len() + 1 > MAX_OUTPUT_BYTES - 1024 {
-                    stopped = Some("the 24 KiB output limit");
-                    break 'files;
-                }
-                *matches_per_file.entry(display_path.clone()).or_insert(0) += 1;
-                result_bytes += record.len() + 1;
-                results.push(record);
-            }
-        }
+        batch = (batch * 2).min(LAST_BATCH);
     }
+    let Found {
+        mut results,
+        matches_per_file,
+        skipped,
+        unsafe_to_search,
+        changed_line_numbers,
+        long_lines,
+        depth_limited,
+        stopped,
+        ..
+    } = found;
     if results.is_empty() {
         results.push("no matches".into());
     }
