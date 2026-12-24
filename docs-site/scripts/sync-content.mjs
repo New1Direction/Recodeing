@@ -40,6 +40,7 @@ const pages = [
   ['MEMORY_AND_VAULT.md', 'memory-and-vault', 'Memory, receipts & Trace Vault', 'Local Markdown memory, RL receipts, compaction, and redacted dataset archives.'],
   ['GETTING_STARTED.md', 'getting-started', 'Offline demo & build from source', 'Try a scripted offline session without an AI account or compile Recodeing from source.'],
   ['ARCHITECTURE.md', 'architecture', 'Architecture', 'How the Rust, C, and C++ workspace crates fit together.'],
+  ['RIFFS.md', 'riffs', 'Built-in skills', 'Research, design, charts, scroll stories and experiments, with tools that check the result.'],
   ['TOOLS.md', 'tools', 'Tool contracts', 'Built-in tools and their exact runtime contracts.'],
   ['KERNEL.md', 'kernel', 'The decision kernel', 'Kani-verified no_std rules behind Recodeing gates, budgets, and handoffs.'],
   ['OVERVIEW.md', 'overview', 'Recodeing and its swarm', 'How read-only scouts, isolated builders, and reviewers coordinate on a task.'],

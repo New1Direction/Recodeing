@@ -46,6 +46,22 @@ Without `--full-auto`, Recodeing asks before each edit and command, and commands
 
 These limits are the command line's. The Mac app's newer features keep fewer of them: see [Also in this repository](#also-in-this-repository).
 
+### Built-in skills
+
+```sh
+recode -p "/research which of these three queues loses messages on restart? cite the source"
+```
+
+| Skill | What it does |
+| --- | --- |
+| `/research` | Reads in parallel and keeps a claim only if the program finds its quote in the source |
+| `/design` | Builds pages and opens them at desktop and phone size to look at them and measure them |
+| `/visualize` | Draws charts and diagrams from your data, so the marks match the numbers |
+| `/cinematic` | Builds layered scroll stories, with pictures from Gemini if you have a key and drawn ones if not |
+| `/autoresearch` | Runs experiments against a score and keeps only what beats the noise |
+
+You can also just ask: a request that fits one is matched to it. Until one is used, all five together add about 1,000 characters to a request. Turn them off with `"riffs": {"builtin": false}`. How they work, and where they fall short, is in [Built-in skills](docs/RIFFS.md).
+
 ### Unplugged
 
 ```sh
@@ -262,8 +278,8 @@ Browse the [documentation site](https://new1direction.github.io/Recodeing/docs/)
 | --- | --- |
 | **Start here** | [Quickstart](docs/TRY_IT.md) · [Use a Claude plan](docs/CLAUDE_AGENT.md) · [Use a ChatGPT plan](docs/CHATGPT_PLAN.md) · [Use a Gemini plan](docs/GEMINI_AGENT.md) · [Recodeing, explained](docs/EXPLAINED.md) · [FAQ](docs/FAQ.md) · [Changelog (v1.28.0)](CHANGELOG.md) |
 | **Safety and reference** | [Safety and boundaries](docs/SAFETY.md) · [What a taken-over model can do](docs/SAFETY_SUITE.md) · [Decision kernel](docs/KERNEL.md) · [CLI reference](docs/REFERENCE.md) · [Architecture](docs/ARCHITECTURE.md) · [Tool contracts](docs/TOOLS.md) · [Unplugged mode](docs/UNPLUGGED.md) · [Memory and Trace Vault](docs/MEMORY_AND_VAULT.md) |
-| **Working with it** | [Swarm guide](docs/SWARM_GUIDE.md) · [Team limits and proof PRs](docs/TEAM_AND_PROOF.md) · [Background Bots](docs/BOTS.md) · [MCP guide](docs/MCP_GUIDE.md) · [ACP editors (Zed and T3 Code)](docs/ACP.md) · [Mac app and dashboard](docs/DASHBOARD.md) · [Themes and mods](docs/THEMES_AND_MODS.md) |
-| **Benchmarks** | [`recode bench` method and limits](docs/BENCHMARKS.md) · [20 December comparison with Claude Code](RESULTS_2026-12-20.md) |
+| **Working with it** | [Built-in skills](docs/RIFFS.md) · [Swarm guide](docs/SWARM_GUIDE.md) · [Team limits and proof PRs](docs/TEAM_AND_PROOF.md) · [Background Bots](docs/BOTS.md) · [MCP guide](docs/MCP_GUIDE.md) · [ACP editors (Zed and T3 Code)](docs/ACP.md) · [Mac app and dashboard](docs/DASHBOARD.md) · [Themes and mods](docs/THEMES_AND_MODS.md) |
+| **Benchmarks** | [`recode bench` method and limits](docs/BENCHMARKS.md) · [20 December comparison with Claude Code](RESULTS_2026-12-20.md) · [Built-in skills, with and without](RESULTS_RIFFS_2026-12-24.md) |
 | **Newer features** | [App Studio, remote agents and phone](docs/STUDIO_AND_CLOUD.md) · [Self-hosted cloud server](docs/CLOUD.md) · [Instant sandbox (Wasm Linux)](docs/SANDBOX.md) · [Offline demo and build from source](docs/GETTING_STARTED.md) · [Docs hub](docs/README.md) |
 
 Run the docs portal locally from [`docs-site/`](docs-site/README.md).

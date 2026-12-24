@@ -104,8 +104,6 @@ const UNSUPPORTED_GUARANTEES = [
 const UNBUILT_TOOLS = [
   "command_status",
   "stop_command",
-  "fetch_page",
-  "search_web",
   "inspect_media",
   "second_ear",
 ];
