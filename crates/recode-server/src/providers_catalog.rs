@@ -2,6 +2,8 @@
 
 pub(super) fn built_in_catalog() -> Vec<(&'static str, &'static str, &'static str)> {
     vec![
+        ("anthropic", "claude-opus-5-6", "Claude Opus 5.6"),
+        ("anthropic", "claude-sonnet-5-6", "Claude Sonnet 5.6"),
         ("anthropic", "claude-opus-5-5", "Claude Opus 5.5"),
         ("anthropic", "claude-sonnet-5-5", "Claude Sonnet 5.5"),
         ("anthropic", "claude-haiku-5-5", "Claude Haiku 5.5"),
