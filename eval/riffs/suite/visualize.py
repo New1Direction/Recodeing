@@ -31,7 +31,8 @@ def _boot(work: Work) -> list[Check]:
     return out + [
         must("bars are in proportion to the true times", bars_match(seen, list(_BOOT.values()))),
         must("every device is named", all(has(words, name) for name in _BOOT)),
-        must("the total is not a bar", not has(words, r"\btotal\b")),
+        # A note may say that the total was left out; a label may not name it.
+        must("the total is not a bar", not any(re.match(r"\s*total\b.{0,12}$", line, re.IGNORECASE) for line in words.split("\n"))),
         good("the unit is written", has(words, r"(\bms\b|millisecond|\bs\b|second)")),
         good("the title states a finding", has(words, r"(display|lock|slow|fast|longest|quick|times)")),
         *legible(seen),

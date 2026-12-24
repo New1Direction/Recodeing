@@ -186,6 +186,24 @@ async function kindScroll(browser, job) {
     layers = Math.max(layers, motions.size);
   }
   out.layers = layers;
+  // Layers inside a canvas are not elements, so they are found in pictures (see motion.py): `a` and
+  // `b` at one place, to know what moves by itself, and `c` a little further down.
+  out.flows = await page.evaluate(() =>
+    [...document.querySelectorAll("canvas")].some((c) => c.getBoundingClientRect().width > innerWidth / 3)) ? 8 : 0;
+  if (out.flows) {
+    const hide = await page.addStyleTag({ content:
+      "body *:not(canvas):not(img):not(svg):not(svg *):not(video){color:transparent!important;text-shadow:none!important;border-color:transparent!important;box-shadow:none!important;background-color:transparent!important;-webkit-text-fill-color:transparent!important}" });
+    for (let at = 0; at < out.flows; at++) {
+      const y = (range * (at + 0.3)) / out.flows;
+      await to(y, 500);
+      await page.screenshot({ path: path.join(job.out, `flow${at}a.png`) });
+      await wait(page, 250);
+      await page.screenshot({ path: path.join(job.out, `flow${at}b.png`) });
+      await to(y + 240, 500);
+      await page.screenshot({ path: path.join(job.out, `flow${at}c.png`) });
+    }
+    await hide.evaluate((node) => node.remove());
+  }
   for (const [index, stop] of (job.stops || [0, 0.2, 0.4, 0.6, 0.8, 1]).entries()) {
     await to(range * stop, 450);
     await page.screenshot({ path: path.join(job.out, `stop${index}.png`) });

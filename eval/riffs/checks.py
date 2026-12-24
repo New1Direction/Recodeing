@@ -114,7 +114,9 @@ def quotes_hold(answer: str, sources: list[str]) -> tuple[bool, str]:
         return re.sub(r"[^a-z0-9.%]+", " ", flat(text).lower()).strip()
 
     held = [bare(source) for source in sources]
-    for quote in re.findall(r'"([^"\n]{20,400})"', flat(answer)):
+    # A mark that opens has a letter after it and none before; else the words between two
+    # quotations would be taken for one.
+    for quote in re.findall(r'(?<![\w.,;:!?)*%])"(?=\S)([^"\n]{20,400})(?<=\S)"(?!\w)', flat(answer)):
         pieces = [bare(piece) for piece in re.split(r"\.\.\.|\u2026|\[[^\]]*\]", quote)]
         for piece in pieces:
             if len(piece.split()) >= 5 and not any(piece.rstrip(".") in source for source in held):
@@ -133,7 +135,9 @@ def page_checks(work: Work, name: str, brief: str, allowed: set[str] = frozenset
         return [must("the page opens", False, seen.get("probe_error", "no such file"))]
     desk, phone, narrow = seen["desktop"], seen["phone"], seen["narrow"]
     invented = {
-        n for n in numbers(desk["text"]) - numbers(brief) - set(allowed) if len(n.replace(".", "")) >= 2
+        n for n in numbers(desk["text"]) - numbers(brief) - set(allowed)
+        # A phone number is the same number however it is spaced.
+        if len(n.replace(".", "")) >= 2 and not (len(n) > 6 and n in re.sub(r"\s", "", brief))
     }
     broken = serious(desk["axe"]) + serious(phone["axe"])
     return [

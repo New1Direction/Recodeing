@@ -39,6 +39,9 @@ def cost(model: str, usage: dict | None) -> float | None:
 
 def rows(out: Path) -> list[dict]:
     grades = {g["folder"]: g["checks"] for g in map(json.loads, (out / "grades.jsonl").read_text().splitlines())}
+    # Good checks a task has when its result opens. A result that does not open meets none of them,
+    # and leaving it out of the average would flatter the arm that failed.
+    has_good = {g["task"] for g in map(json.loads, (out / "grades.jsonl").read_text().splitlines()) if any(c["kind"] == "good" for c in g["checks"])}
     made = []
     for t in map(json.loads, (out / "trials.jsonl").read_text().splitlines()):
         checks = grades[t["folder"]]
@@ -48,7 +51,7 @@ def rows(out: Path) -> list[dict]:
         tokens_in = None if usage.get("input_tokens") is None else sum(usage.get(k) or 0 for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
         made.append({
             **{k: t[k] for k in ("task", "domain", "arm", "repeat", "model", "folder", "timed_out", "finished", "tools", "riffs", "requests")},
-            "correct": float(all(need)), "facts": mean(need), "quality": mean(nice) if nice else None,
+            "correct": float(all(need)), "facts": mean(need), "quality": mean(nice) if nice else 0.0 if t["task"] in has_good else None,
             "failed": [c["name"] for c in checks if not c["ok"]],
             "seconds": t["wall_s"], "output": usage.get("output_tokens"), "input": tokens_in,
             "helpers": len(t["riffs"]["helper_usage"]), "cost": cost(t["model"], usage),

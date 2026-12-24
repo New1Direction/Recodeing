@@ -278,11 +278,16 @@ mod tests {
     fn a_trace_reads_in_order_and_unknown_is_not_zero() {
         let text = "{\"v\":\"x\",\"at_ms\":1000,\"take\":\"t\",\"event\":\"loaded\",\"part\":\"design\",\"bytes\":2048}\n{\"at_ms\":3500,\"event\":\"tool\",\"tool\":\"make_chart\",\"ms\":null}\nbroken\n";
         let shown = show_trace(text);
-        assert!(
-            shown.contains("0.0s  loaded   bytes=2048  part=design"),
-            "{shown}"
-        );
-        assert!(shown.contains("2.5s  tool     ms=unknown"), "{shown}");
+        // The order of the fields depends on how serde_json was built.
+        for part in [
+            "0.0s  loaded ",
+            "bytes=2048",
+            "part=design",
+            "2.5s  tool ",
+            "ms=unknown",
+        ] {
+            assert!(shown.contains(part), "{part}: {shown}");
+        }
         assert!(
             shown.contains(
                 "2 KiB of riff text loaded, 1 riff tool calls, 1 lines could not be read"

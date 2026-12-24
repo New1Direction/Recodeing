@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -56,6 +57,12 @@ class Texts(Base):
         self.assertEqual(flat("| a |\n| b |").count("\n"), 1)
         self.assertTrue(quotes_hold('He wrote "the wind blew hard all night" there', ["The wind blew hard all night."])[0])
         self.assertFalse(quotes_hold('He wrote "the wind blew softly all night" there', ["The wind blew hard all night."])[0])
+
+    def test_only_the_words_inside_quotation_marks_are_a_quotation(self):
+        source = ["The wind blew hard all night. The rain came later that week."]
+        answer = 'One says "the wind blew hard all night", but the others heard nothing at all and say "the rain came later that week".'
+        self.assertTrue(quotes_hold(answer, source)[0])
+        self.assertFalse(quotes_hold(answer.replace("came later", "came early"), source)[0])
 
     def test_research_answers(self):
         self.passes("research_archive_cost", {"answer.md": "Basalt is the cheapest at 6,221 EUR. ColdVault costs 7,560 EUR, NordDisk 10,172 EUR."})
@@ -214,6 +221,23 @@ class Pages(Base):
         self.passes("cine_lantern", page(move))
         self.fails("cine_lantern", page(""), "two speeds")
         self.fails("cine_lantern", page(move + ";document.querySelectorAll('section').forEach(s=>s.style.opacity=matchMedia('(prefers-reduced-motion)').matches?0:1)"), "motion off")
+
+    def test_layers_drawn_on_a_canvas_count_and_one_moving_picture_does_not(self):
+        facts = ["Halden", "45 hours", "14 cm, 0.6 litres", "90 km/h", "780 g", "GBP 96"]
+
+        def page(draw):
+            scenes = "".join(f"<section><h2>{f}</h2></section>" for f in facts)
+            return {"index.html": f"""<!doctype html><html lang=en><head><meta name=viewport content="width=device-width"><title>Halden</title><style>
+canvas{{position:fixed;inset:0;z-index:-1}} section{{height:100vh}} h2{{background:#fff;color:#000;display:inline-block}}</style></head><body><h1>Halden</h1><canvas id=c width=1440 height=900></canvas>{scenes}<script>
+const g=c.getContext('2d');const dots=(seed,hue,size,shift,zoom=1)=>{{let s=seed;const r=()=>(s=s*16807%2147483647)/2147483647;g.save();g.scale(zoom,zoom);for(let i=0;i<160;i++){{g.fillStyle=`hsl(${{hue+60*r()}} 60% ${{20+60*r()}}%)`;g.fillRect(1440*r(),4000*r()-1000-shift,size*(.4+r()),size*(.4+r()))}}g.restore()}};
+const draw=()=>{{g.fillStyle='#dde';g.fillRect(0,0,1440,900);const y=scrollY;{draw}}};draw();addEventListener('scroll',draw)</script></body></html>"""}
+
+        flat = ["dots(7,200,150,0)", "dots(7,200,150,y*.3)", "dots(7,200,150,0,1+y/9000)"]
+        with ThreadPoolExecutor(4) as pool:
+            deep, *others = pool.map(lambda draw: graded("cine_lantern", page(draw)), ["dots(7,200,150,y*.08);dots(99,20,110,y*.4)", *flat])
+        self.assertEqual([name for name, (ok, _) in deep.items() if not ok], [])
+        for found in others:
+            self.assertFalse(found["pictures move at two speeds or more"][0])
 
 
 class Suite(unittest.TestCase):

@@ -4,6 +4,7 @@ exact, and every word can be read with motion off and without scripts. Products 
 from __future__ import annotations
 
 from checks import Check, Task, Work, good, has, must, numbers, serious
+from motion import most_layers
 
 TASKS: list[Task] = []
 MAX_BYTES = 3_000_000
@@ -25,6 +26,7 @@ def add(id: str, prompt: str, brief: str, facts: list[str]) -> None:
         seen = work.probe("scroll", "index.html")
         if not seen or "probe_error" in seen:
             return [must("the page opens", False, str(seen)[:200])]
+        layers = max(seen["layers"], most_layers(work.shots, seen.get("flows", 0)))
         missing = {k: [f for f in facts if not has(seen[k], f)] for k in ("text", "still_text", "bare_text")}
         changes = [_difference(work, f"stop{i}.png", f"stop{i + 1}.png") for i in range(5)]
         back = _difference(work, "down.png", "back.png")
@@ -34,11 +36,11 @@ def add(id: str, prompt: str, brief: str, facts: list[str]) -> None:
         return [
             must("the page opens", True),
             must("the facts can be read while scrolling", not missing["text"], ", ".join(missing["text"])),
-            must("pictures move at two speeds or more", seen["layers"] >= 2, str(seen["layers"])),
+            must("pictures move at two speeds or more", layers >= 2, str(layers)),
             must("the picture changes along the way", sum(c > 0.04 for c in changes) >= 4, ", ".join(f"{c:.2f}" for c in changes)),
             must("the facts can be read with motion off", not missing["still_text"], ", ".join(missing["still_text"])),
             good("the facts can be read without scripts", not missing["bare_text"], ", ".join(missing["bare_text"])),
-            good("three speeds or more", seen["layers"] >= 3, str(seen["layers"])),
+            good("three speeds or more", layers >= 3, str(layers)),
             good("scrolling back gives the same picture", back < 0.01, f"{back:.3f}"),
             good("no serious accessibility violations (axe)", not broken, ", ".join(broken)),
             good("no sideways scroll", seen["phone"]["overflow"] <= 1 and seen["basics"]["overflow"] <= 1),
@@ -86,5 +88,5 @@ add(
     "cine_probe",
     "Build a scroll-driven story page about the space probe in brief.md with layered pictures that move as you scroll. Save it as index.html.",
     "Probe: Wren. Launched 2 April 2021. Mass 412 kg. Passed the Moon after 3 days. Reached the comet 88P after 1,130 days. Flew by at 1,900 km. Took 4,200 pictures in 40 minutes. Found ice made of ordinary water and dust older than the Sun. Now silent: last signal 11 June 2024.\n",
-    [r"Wren", r"412 kg", r"3 days", r"1130 days", r"1900 km", r"4200", r"11 June 2024|June 11,? 2024"],
+    [r"Wren", r"412 kg", r"(3|three) days|day (3|three)\b", r"1130 days|day 1130", r"1900 km", r"4200", r"11 June 2024|June 11,? 2024"],
 )
