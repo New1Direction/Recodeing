@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Runs every task twice, once per arm, and records what it cost.
 
-    python3 run.py --baseline BIN --candidate BIN --model claude-opus-5-6 --out DIR
+    python3 run.py --program BIN --model claude-opus-5-6 --out DIR
 
-The arms are two Recodeing programs. Both get the same words, files, model, effort, permission
-mode and an empty home of their own. The two runs of a pair happen at the same time, so load on
+The arms are one Recodeing program with its built-in riffs off and on. `same_when_off.py` shows
+that with them off it sends what the program before riffs sent; `--baseline BIN` runs that older
+program instead. Both arms get the same words, files, model, effort, permission mode and an empty
+home of their own. The two runs of a pair happen at the same time, so load on
 the machine or the service touches both. A finished trial is never repeated: run the same
 command again to go on after a stop. Work folders hold nothing that says which arm made them.
 """
@@ -93,8 +95,10 @@ def read_traces(home: Path) -> dict:
 def trial(args: argparse.Namespace, task, arm: str, repeat: int) -> None:
     root = folder(args.out, arm, task.id, repeat, args.model)
     prepare(root, task.files)
-    program = args.baseline if arm == "baseline" else args.candidate
-    command = [str(program), "--provider", args.provider, "--model", args.model, "--effort", args.effort,
+    program = [str(args.program)]
+    if arm == "baseline":
+        program = [str(args.baseline)] if args.baseline else [str(args.program), "--builtin-riffs", "off"]
+    command = [*program, "--provider", args.provider, "--model", args.model, "--effort", args.effort,
                "--gate", "workspace", "--booth", "off", "--stream-json", "-p", task.prompt]
     env = {k: v for k, v in os.environ.items() if k not in HIDDEN}
     env.update(HOME=str(root / "home"), RECODE_HOME=str(root / "home" / "recode"))
@@ -127,8 +131,8 @@ def trial(args: argparse.Namespace, task, arm: str, repeat: int) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--baseline", type=Path, required=True)
-    parser.add_argument("--candidate", type=Path, required=True)
+    parser.add_argument("--program", type=Path, required=True)
+    parser.add_argument("--baseline", type=Path, help="an older program for the baseline arm")
     parser.add_argument("--provider", default="claude-agent")
     parser.add_argument("--model", default="claude-opus-5-6")
     parser.add_argument("--effort", default="medium")
@@ -138,7 +142,8 @@ def main() -> None:
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     args.out = args.out.resolve()
-    args.baseline, args.candidate = args.baseline.resolve(), args.candidate.resolve()
+    args.program = args.program.resolve()
+    args.baseline = args.baseline and args.baseline.resolve()
     args.out.mkdir(parents=True, exist_ok=True)
     log = args.out / "trials.jsonl"
     done = {(t["model"], t["task"], t["repeat"], t["arm"]) for t in map(json.loads, log.read_text().splitlines())} if log.exists() else set()

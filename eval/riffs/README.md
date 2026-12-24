@@ -27,14 +27,10 @@ npm install --prefix /tmp/axe axe-core@4.14.1
 export AXE_PATH=/tmp/axe/node_modules/axe-core/axe.min.js
 ```
 
-The baseline is the commit before riffs existed:
+The baseline is the same program with `--builtin-riffs off`:
 
 ```bash
-git worktree add /tmp/recode-before 86a2ae3 && cargo build --manifest-path /tmp/recode-before/Cargo.toml -p recode
-```
-
-```bash
-cargo build -p recode && python3 eval/riffs/run.py --baseline /tmp/recode-before/target/debug/recode --candidate target/debug/recode --model claude-opus-5-6 --out /tmp/riff-eval
+cargo build -p recode && python3 eval/riffs/run.py --program target/debug/recode --model claude-opus-5-6 --out /tmp/riff-eval
 ```
 
 ```bash
@@ -44,21 +40,28 @@ python3 eval/riffs/grade.py /tmp/riff-eval && python3 eval/riffs/judge.py /tmp/r
 One full pass took about half an hour here. It uses your plan or your key. `--tasks` takes task
 names or whole groups, `--repeats` more passes. A run that was stopped goes on where it was.
 
-These two need no model and cost nothing:
+These need no model and cost nothing:
 
 ```bash
 cd eval/riffs && python3 -m unittest test_suite test_report
 ```
 
 ```bash
+git worktree add /tmp/recode-before 86a2ae3 && cargo build --manifest-path /tmp/recode-before/Cargo.toml -p recode
+```
+
+```bash
 python3 eval/riffs/same_when_off.py --baseline /tmp/recode-before/target/debug/recode --candidate target/debug/recode
 ```
 
-The first tests the graders with good answers and planted mistakes. The second compares requests
-byte for byte with riffs off.
+The first tests the graders with good answers and planted mistakes. The last compares, byte for
+byte, what the commit before riffs sends with what this one sends with riffs off.
 
 ## How it measures
 
+- **The baseline is not the older program**, although its requests are the same. The older one
+  hangs in `verify_ui` with the Chromium used here, a bug fixed on the way, and it would have lost
+  for that reason. The first run was stopped when this showed, before any grade was read.
 - **Both arms** get the same words, files, model, effort, permission mode and time limit, and an
   empty home folder. The two runs of a pair start together, so load touches both.
 - **Correct** means every `must` check of a task holds: hidden tests, facts from the sources, bar
