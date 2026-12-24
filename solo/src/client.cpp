@@ -162,7 +162,7 @@ Task<Attempt> attempt_once(const ModelRequest &request, const std::function<void
   http_request.headers = provider.headers(request.connection->key);
   http_request.headers.emplace_back("Content-Type: application/json");
   http_request.headers.emplace_back("Accept: text/event-stream");
-  http_request.body.push_back(request.head);
+  http_request.body.push_back(*request.head);
   for (size_t i = 0; i < request.items.size(); i++) {
     if (i != 0) http_request.body.push_back(",");
     http_request.body.push_back(*request.items[i]);

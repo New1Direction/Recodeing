@@ -30,7 +30,8 @@ else
 SIZE += $(LTO)
 endif
 # Solo's own code throws nothing. The engine catches at its C boundary, so it keeps exceptions.
-SOLO_FLAGS := -std=c++20 $(SIZE) $(WARN) -fno-exceptions -fno-rtti $(INCLUDES)
+VERSION := $(shell sed -n "s/^version = \"\(.*\)\"/\1/p" ../Cargo.toml | head -1)
+SOLO_FLAGS := -DSOLO_VERSION=\"$(VERSION)\" -std=c++20 $(SIZE) $(WARN) -fno-exceptions -fno-rtti $(INCLUDES)
 ENGINE_FLAGS := -std=c++20 $(SIZE) $(WARN) -fno-rtti $(INCLUDES)
 C_FLAGS := -std=c11 $(SIZE) $(WARN) -Wno-deprecated-declarations -D_GNU_SOURCE -D_DARWIN_C_SOURCE $(INCLUDES)
 

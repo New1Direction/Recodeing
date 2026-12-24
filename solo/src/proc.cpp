@@ -120,27 +120,37 @@ Task<Captured> capture(std::vector<std::string> argv, std::string cwd, Cancel *c
   co_return result;
 }
 
-static bool holds_secret(sv name) {
-  if (name.starts_with("DYLD_") || name == "LD_PRELOAD" || name.starts_with("RECODE_")) return true;
-  std::string upper(name);
-  for (char &c : upper) c = c >= 'a' && c <= 'z' ? static_cast<char>(c - 32) : c;
-  for (sv part : {sv("API_KEY"), sv("APIKEY"), sv("_TOKEN"), sv("SECRET"), sv("PASSWORD"), sv("PASSWD"),
-                  sv("PRIVATE_KEY"), sv("ACCESS_KEY"), sv("CREDENTIAL")}) {
-    if (upper.find(part) != std::string::npos) return true;
-  }
-  return upper == "TOKEN" || upper == "SSH_AUTH_SOCK";
+static std::vector<std::string> &extra_env() {
+  static auto *names = new std::vector<std::string>;
+  return *names;
+}
+void allow_env(std::string name) { extra_env().push_back(std::move(name)); }
+
+// A list of what may pass, not of what may not: DATABASE_URL holds a password too, and no list of
+// suspicious names would have it.
+static bool may_pass(sv name) {
+  for (sv known : {sv("PATH"), sv("HOME"), sv("USER"), sv("LOGNAME"), sv("SHELL"), sv("LANG"), sv("TZ"), sv("TMPDIR"),
+                   sv("http_proxy"), sv("https_proxy"), sv("no_proxy"), sv("HTTP_PROXY"), sv("HTTPS_PROXY"), sv("NO_PROXY"),
+                   sv("CARGO_HOME"), sv("RUSTUP_HOME"), sv("GOPATH"), sv("GOROOT"), sv("GOCACHE"), sv("JAVA_HOME"),
+                   sv("VIRTUAL_ENV"), sv("NVM_DIR"), sv("SDKROOT"), sv("DEVELOPER_DIR"), sv("CC"), sv("CXX")})
+    if (name == known) return true;
+  for (const std::string &extra : extra_env())
+    if (name == extra) return true;
+  return name.starts_with("LC_") || name.starts_with("XDG_");
 }
 
-static std::vector<std::string> build_env(bool with_secrets) {
+static std::vector<std::string> build_env(bool whole) {
   std::vector<std::string> out;
   for (char **entry = environ; *entry != nullptr; entry++) {
     sv name = sv(*entry).substr(0, sv(*entry).find('='));
-    if (!with_secrets && holds_secret(name)) continue;
-    if (name == "PAGER" || name == "GIT_PAGER" || name == "NO_COLOR" || name == "TERM" || name == "GIT_TERMINAL_PROMPT")
+    if (!whole && !may_pass(name)) continue;
+    if (name == "PAGER" || name == "GIT_PAGER" || name == "NO_COLOR" || name == "TERM" || name == "GIT_TERMINAL_PROMPT" ||
+        name == "EDITOR" || name == "GIT_EDITOR")
       continue;
     out.emplace_back(*entry);
   }
-  for (const char *fixed : {"PAGER=cat", "GIT_PAGER=cat", "NO_COLOR=1", "TERM=dumb", "GIT_TERMINAL_PROMPT=0"})
+  for (const char *fixed : {"PAGER=cat", "GIT_PAGER=cat", "NO_COLOR=1", "TERM=dumb", "GIT_TERMINAL_PROMPT=0", "EDITOR=true",
+                            "GIT_EDITOR=true", "RECODE_AGENT=recode-solo"})
     out.emplace_back(fixed);
   return out;
 }

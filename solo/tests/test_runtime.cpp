@@ -321,10 +321,13 @@ static void test_processes() {
 static void test_command_env_holds_no_keys() {
   setenv("MY_API_KEY", "k", 1);
   setenv("GITHUB_TOKEN", "t", 1);
+  setenv("DATABASE_URL", "postgres://me:pw@db/x", 1);
   setenv("PLAIN_SETTING", "v", 1);
+  allow_env("PLAIN_SETTING");
   bool plain = false;
   for (const std::string &entry : command_env()) {
     CHECK(!entry.starts_with("MY_API_KEY=") && !entry.starts_with("GITHUB_TOKEN="));
+    CHECK(!entry.starts_with("DATABASE_URL="));
     plain |= entry == "PLAIN_SETTING=v";
   }
   CHECK(plain);

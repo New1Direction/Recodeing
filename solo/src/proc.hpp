@@ -42,9 +42,10 @@ struct Captured {
 Task<Captured> capture(std::vector<std::string> argv, std::string cwd, Cancel *cancel, u64 timeout_ms = 30000,
                        size_t limit = 4u << 20);
 
-// This process's environment without the variables that hold credentials, and set up for a
-// command nobody watches: no pager, no prompt, no colour.
+// The environment for a model's command: only variables known to be harmless, and set up for a
+// command nobody watches - no pager, no prompt, no colour. allow_env adds a name to the list.
 std::vector<std::string> command_env();
+void allow_env(std::string name);
 // The same with credentials left in, for programs of ours that need them, such as gh.
 std::vector<std::string> full_env();
 

@@ -56,7 +56,8 @@ class Budget {
 
 struct ModelRequest {
   const Connection *connection;
-  std::string head, tail;
+  std::shared_ptr<const std::string> head;
+  std::string tail;
   std::vector<std::shared_ptr<const std::string>> items;  // wire text, joined with commas
   std::string model;
   u64 max_output = 0;

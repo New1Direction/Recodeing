@@ -1,0 +1,168 @@
+// One agent: a session, its workspace, and the loop that lets a model work in it.
+//
+// An agent runs one turn at a time. A turn starts from a message - the person's, a wake-up's, a
+// failed check's - and goes round: ask the model, run the tools it calls, ask again, until it
+// answers without a call. Messages that arrive meanwhile are read between rounds. Everything it
+// does is said through `emit`, which is how the terminal, the server and a swarm all see it.
+#pragma once
+
+#include <deque>
+#include <memory>
+
+#include "commands.hpp"
+#include "session.hpp"
+#include "snapshot.hpp"
+#include "tools.hpp"
+
+namespace solo {
+
+struct Message {
+  std::string text;
+  std::string origin;  // user, wake, verify, recovery, swarm
+};
+
+struct AgentOptions {
+  std::string workspace;
+  Settings settings;
+  // Everything below is for swarms and forks.
+  std::string session_home;  // default: sessions_home()
+  std::string store;         // snapshot store to share; default: the workspace's own
+  std::shared_ptr<Budget> budget;
+  std::vector<std::shared_ptr<const std::string>> shared_items;  // wire text in front of the conversation, one copy for all
+  std::string instructions;  // added to the system prompt
+  bool swarm_member = false;  // fewer tools, no sync to disk, ends with submit_result
+  // Gives the agent a folder of its own the first time it wants to change something. Until then it
+  // reads the shared one.
+  std::function<Task<Result<Workspace>>()> own_workspace;
+  bool interactive = true;  // somebody can answer an approval; without, asking means no
+  std::shared_ptr<Semaphore> command_slots;  // limits commands running at once across agents
+};
+
+class Agent : public std::enable_shared_from_this<Agent> {
+ public:
+  // type and members of a JSON object, for example ("text", "\"text\":\"hi\"").
+  using Emit = std::function<void(sv type, sv members)>;
+
+  static Task<Result<std::shared_ptr<Agent>>> create(AgentOptions options, Emit emit);
+  // `changes`: settings that differ from what the session had; an object or empty.
+  static Task<Result<std::shared_ptr<Agent>>> resume(std::string id, Emit emit, std::string changes, bool interactive);
+  ~Agent();
+
+  // Starts a turn, or reaches the running one at its next round. With `now` the running request
+  // or command is cut short so that the message is read at once.
+  Status send(std::string text, bool now = false, std::string origin = "user");
+  void cancel();             // ends the turn
+  Task<Unit> close();        // ends everything and waits for it
+  Task<Unit> until_idle();
+  bool busy() const { return running_; }
+  Status answer(sv approval, bool allow, bool remember);
+
+  // Going back. All refuse while a turn runs.
+  // Forgets turn `n` and later ones; with `files` also takes back what they did to files, and
+  // with `exact` makes the folder just as it was before turn n, whoever changed it.
+  Task<Result<std::string>> rewind(u64 n, bool files, bool exact);
+  // A new session that goes on from before turn `n` (0 = from now), in a folder of its own.
+  Task<Result<std::string>> fork(u64 n, std::string folder);
+  Task<Result<std::string>> restore(std::string snapshot, std::vector<std::string> paths);
+  // From one snapshot to another; empty `to` = the folder now, empty `from` = the last turn's start.
+  Task<Result<std::string>> diff(std::string from, std::string to, std::string path);
+  Task<Result<std::string>> snapshot();
+
+  Status set(Json changes);
+  Status stop_command(sv id);
+  Status add_wake(Wake wake);
+  Status cancel_wake(sv id);
+
+  void describe(Out &out) const;       // the session as one object
+  void describe_turns(Out &out) const;  // an array
+  void describe_waiting(Out &out) const;  // background commands and wakes, an array
+  std::string last_receipt() const;
+  std::vector<std::string> receipts() const;
+
+  const std::string &id() const { return state_.id; }
+  const Workspace &workspace() const { return *workspace_; }
+  const Settings &settings() const { return state_.settings; }
+  Hooks &hooks() { return hooks_; }
+  Budget &budget() { return *budget_; }
+  const std::string &submitted() const { return submitted_; }
+  const std::string &last_text() const { return last_text_; }
+  const std::string &last_status() const { return last_status_; }
+  size_t history_bytes() const;
+
+ private:
+  struct TurnWork;
+  explicit Agent(AgentOptions options, Emit emit);
+  Status connect_model();
+  Status load();  // folds the journal and renders it for the provider
+  void add_wire(sv item, bool plain);
+  Status open_workspace();
+  Task<Unit> begin();  // after create or resume: hooks, wakes, recovery
+  Status record(const Out &out);  // journal, then the same fold a restart would do
+  void emit(sv type, const Out &members);
+  void notice(sv text);
+
+  Task<Unit> run();
+  Task<Unit> run_turn(Message first);
+  Task<std::string> rounds(TurnWork &turn);  // the status the turn ended with
+  Task<ModelOutcome> ask(TurnWork &turn);
+  Task<Unit> run_calls(TurnWork &turn, std::vector<Call> calls);
+  Task<ToolResult> run_call(TurnWork &turn, Call call);
+  Task<bool> approve(TurnWork &turn, const Call &call, std::string why);
+  Task<ToolResult> command_tool(TurnWork &turn, Json args);
+  ToolResult status_tool(Json args);
+  ToolResult wake_tool(Json args);
+  Task<Status> own_place();
+  Task<Unit> background(std::shared_ptr<RunningCommand> running, std::vector<std::string> argv, std::string cwd, u64 timeout_ms);
+  Task<Unit> watch(Wake wake, std::shared_ptr<Cancel> cancel);
+  Task<Unit> take_before(std::shared_ptr<TurnWork> turn);
+  Task<Unit> finish_turn(TurnWork &turn, std::string status);
+  Task<Unit> run_checks(TurnWork &turn, bool changed);
+  Task<Unit> github_status();
+  Task<bool> compact();
+  void arm_wakes();
+  void start_wake(const Wake &wake);
+  void deliver(const std::string &wake_id, std::string text);  // a wake-up fired
+  std::string system_prompt() const;
+  HookContext hook_context(const TurnWork *turn) const;
+  Status not_busy() const;
+
+  AgentOptions options_;
+  Emit emit_;
+  SessionState state_;
+  Journal journal_;
+  std::string folder_;  // of the session: journal, command output
+  std::optional<Workspace> workspace_;
+  bool owns_place_ = true;
+  std::optional<Connection> connection_;
+  Shape shape_;
+  std::shared_ptr<const std::string> head_;  // shared by all agents whose fixed part is the same
+  std::string tail_;
+  std::string hook_text_;  // what a SessionStart hook had to say
+  std::vector<std::shared_ptr<const std::string>> wire_;
+  u64 wire_bytes_ = 0;
+  u64 measured_tokens_ = 0;  // what the provider counted for the first measured_items_ items
+  size_t measured_items_ = 0;
+  Gate gate_;
+  Hooks hooks_;
+  std::shared_ptr<Budget> budget_;
+  Ledger ledger_;
+
+  std::deque<Message> inbox_;
+  bool running_ = false, closing_ = false, interrupt_ = false;
+  std::unique_ptr<Cancel> life_, turn_cancel_, step_cancel_;
+  WaitList idle_;
+  std::map<std::string, std::shared_ptr<RunningCommand>> commands_;
+  std::map<std::string, std::shared_ptr<Cancel>> watching_;
+  int tasks_ = 0;  // coroutines that still hold this
+  WaitList tasks_done_;
+  struct Approval {
+    WaitList answered;
+    std::optional<bool> allow;
+    bool remember = false;
+  };
+  std::map<std::string, std::shared_ptr<Approval>> approvals_;
+  std::string submitted_, last_text_, last_status_, github_;
+  int verify_left_ = 0;
+};
+
+}  // namespace solo

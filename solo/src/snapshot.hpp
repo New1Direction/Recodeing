@@ -84,6 +84,8 @@ class Workspace {
   const std::string &store() const { return store_; }
 
   Result<Tree> capture();
+  // The files a snapshot would look at, sorted; ignored ones are left out.
+  Result<std::vector<std::string>> files() const;
   Result<Tree> load(sv id) const;
   Result<std::string> content(const Entry &entry) const;
 

@@ -1,8 +1,7 @@
-#include "snapshot.hpp"
+#include "snapshot_internal.hpp"
 
 #include <dirent.h>
 #include <fcntl.h>
-#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -25,13 +24,9 @@ extern char **environ;
 
 namespace solo {
 
-int Workspace::crash_at = 0;
-
 namespace {
 
-constexpr u64 kMaxFile = 64u << 20;     // larger files are unknown
 constexpr size_t kMaxFiles = 200000;
-constexpr sv kTemp = ".solo-restore-";    // names of files being put back
 constexpr size_t kReadWhole = 1u << 20;  // up to here a file is hashed before it is stored
 
 i64 stat_ns(const timespec &t) { return static_cast<i64>(t.tv_sec) * 1000000000 + t.tv_nsec; }
@@ -42,26 +37,6 @@ i64 ctime_ns(const struct stat &s) { return stat_ns(s.st_ctimespec); }
 i64 mtime_ns(const struct stat &s) { return stat_ns(s.st_mtim); }
 i64 ctime_ns(const struct stat &s) { return stat_ns(s.st_ctim); }
 #endif
-
-Hash hash_of(sv data) {
-  Hash hash;
-  rcn_sha256(reinterpret_cast<const u8 *>(data.data()), data.size(), hash.data());
-  return hash;
-}
-
-bool from_hex(sv text, Hash &hash) {
-  if (text.size() != 64) return false;
-  for (size_t i = 0; i < 32; i++) {
-    int value = 0;
-    for (char c : {text[2 * i], text[2 * i + 1]}) {
-      int digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
-      if (digit < 0) return false;
-      value = value * 16 + digit;
-    }
-    hash[i] = static_cast<u8>(value);
-  }
-  return true;
-}
 
 // Runs git and returns its stdout. For the worker threads, so it blocks.
 Result<std::string> git(const std::string &folder, std::vector<const char *> args) {
@@ -105,43 +80,6 @@ void split_nul(sv text, std::vector<std::string> &out) {
     if (end == sv::npos) return;
     text.remove_prefix(end + 1);
   }
-}
-
-// Holds the store for one process at a time.
-class Lock {
- public:
-  explicit Lock(const std::string &store) : fd_(::open(cat({store, "/lock"}).c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600)) {
-    if (fd_) flock(fd_.get(), LOCK_EX);
-  }
-
- private:
-  Fd fd_;
-};
-
-void maybe_crash() {
-  if (Workspace::crash_at != 0 && --Workspace::crash_at == 0) _exit(99);
-}
-
-// A name that nothing outside the project can be reached by.
-bool safe_path(sv path) {
-  if (path.empty() || path.front() == '/' || path.back() == '/') return false;
-  for (size_t at = 0; at <= path.size();) {
-    size_t end = std::min(path.find('/', at), path.size());
-    sv part = path.substr(at, end - at);
-    if (part.empty() || part == "." || part == ".." || part == ".git") return false;
-    at = end + 1;
-  }
-  return path.find('\0') == sv::npos;
-}
-
-// Whether a folder on the way to `path` is a symlink: writing there would leave the project.
-bool parent_is_link(const std::string &root, sv path) {
-  for (size_t slash = path.find('/'); slash != sv::npos; slash = path.find('/', slash + 1)) {
-    struct stat info{};
-    if (lstat(cat({root, "/", path.substr(0, slash)}).c_str(), &info) != 0) return false;
-    if (S_ISLNK(info.st_mode)) return true;
-  }
-  return false;
 }
 
 template <class Fn>
@@ -280,6 +218,15 @@ Status Workspace::list_paths(std::vector<std::string> &paths, std::vector<std::s
   if (!walk(root_, "", 0, paths, unknown))
     return fail("too_many_files", {"more than ", unum(kMaxFiles), " files; open a smaller folder"});
   return ok();
+}
+
+Result<std::vector<std::string>> Workspace::files() const {
+  std::vector<std::string> paths, unknown;
+  SOLO_CHECK(list_paths(paths, unknown));
+  std::sort(paths.begin(), paths.end());
+  paths.erase(std::unique(paths.begin(), paths.end()), paths.end());
+  std::erase_if(paths, [](const std::string &path) { return path.ends_with('/') || path.starts_with(kTemp); });
+  return paths;
 }
 
 // --- the stat cache -------------------------------------------------------------------------------
@@ -566,21 +513,6 @@ Result<std::string> Workspace::content(const Entry &entry) const {
 // --- comparing ------------------------------------------------------------------------------------
 
 namespace {
-template <class Fn>
-void each_difference(const Tree &from, const Tree &to, Fn fn) {
-  size_t a = 0, b = 0;
-  while (a < from.entries.size() || b < to.entries.size()) {
-    const Entry *x = a < from.entries.size() ? &from.entries[a] : nullptr;
-    const Entry *y = b < to.entries.size() ? &to.entries[b] : nullptr;
-    int order = x == nullptr ? 1 : y == nullptr ? -1 : x->path.compare(y->path);
-    if (order < 0) y = nullptr;
-    if (order > 0) x = nullptr;
-    a += x != nullptr;
-    b += y != nullptr;
-    if (x != nullptr && y != nullptr && x->same(*y)) continue;
-    fn(x, y);
-  }
-}
 bool looks_binary(sv data) { return data.substr(0, 8192).find('\0') != sv::npos; }
 }  // namespace
 
@@ -671,297 +603,6 @@ Result<u64> Workspace::prune(size_t keep) {
     }
   }
   return freed;
-}
-
-// --- putting files back ---------------------------------------------------------------------------
-
-bool Workspace::is_now(const std::string &path, const std::optional<Entry> &expected) const {
-  std::string full = cat({root_, "/", path});
-  struct stat info{};
-  if (lstat(full.c_str(), &info) != 0) return !expected && (errno == ENOENT || errno == ENOTDIR);
-  if (!expected) return S_ISDIR(info.st_mode);  // a folder in its place: the file itself is absent
-  if (expected->kind == 'l') {
-    std::string target(4096, 0);
-    ssize_t size = S_ISLNK(info.st_mode) ? readlink(full.c_str(), target.data(), target.size()) : -1;
-    return size >= 0 && hash_of(sv(target).substr(0, static_cast<size_t>(size))) == expected->hash;
-  }
-  if (!S_ISREG(info.st_mode) || (info.st_mode & 0777) != expected->mode ||
-      static_cast<u64>(info.st_size) != expected->size)
-    return false;
-  auto data = read_file(full, kMaxFile);
-  return data && hash_of(*data) == expected->hash;
-}
-
-Status Workspace::stage(const Op &op, const std::string &temp) const {
-  std::string object = object_path(op.to->hash);
-  unlink(temp.c_str());
-  if (op.to->kind == 'l') {
-    SOLO_TRY(target, content(*op.to));
-    if (symlink(target.c_str(), temp.c_str()) != 0) return sys_error(cat({"cannot restore ", op.path}), errno);
-    return ok();
-  }
-  bool shared = false;
-  if (!clone_file(object, temp, op.to->mode, &shared)) return sys_error(cat({"cannot restore ", op.path}), errno);
-  Fd fd(::open(temp.c_str(), O_RDONLY | O_CLOEXEC));
-  if (fd) fsync(fd.get());
-  return ok();
-}
-
-namespace {
-void entry_json(Out &out, sv key, const std::optional<Entry> &entry) {
-  if (!entry) return void(out.key(key).null());
-  out.key(key).obj().kv("kind", sv(&entry->kind, 1)).kv("mode", entry->mode).kv("size", entry->size);
-  out.kv("hash", hash_hex(entry->hash)).end();
-}
-bool entry_from(Json json, const std::string &path, std::optional<Entry> &out) {
-  if (json.is_null()) return true;
-  Entry entry;
-  entry.path = path;
-  entry.kind = json["kind"].is("l") ? 'l' : 'f';
-  entry.mode = static_cast<u32>(json["mode"].integer());
-  entry.size = static_cast<u64>(json["size"].integer());
-  if (!from_hex(json["hash"].str(), entry.hash)) return false;
-  out = std::move(entry);
-  return true;
-}
-// Paths may hold bytes that are not UTF-8, which JSON cannot carry; the plan keeps them in hex.
-std::string to_hex(sv bytes) {
-  std::string out(bytes.size() * 2 + 1, 0);
-  rcn_hex(reinterpret_cast<const u8 *>(bytes.data()), bytes.size(), out.data());
-  out.pop_back();
-  return out;
-}
-std::string from_hex_text(sv text) {
-  std::string out;
-  for (size_t i = 0; i + 1 < text.size(); i += 2) {
-    auto digit = [](char c) { return c <= '9' ? c - '0' : c - 'a' + 10; };
-    out += static_cast<char>(digit(text[i]) * 16 + digit(text[i + 1]));
-  }
-  return out;
-}
-// In the project's top folder, not beside the target: that is the same file system, and the
-// target's own folder may not exist until something in its place has been deleted.
-std::string temp_name(const std::string &root, const std::string &path, sv id) {
-  return cat({root, "/", kTemp, id, "-", sha256_hex(path).substr(0, 16)});
-}
-}  // namespace
-
-Status Workspace::run(std::vector<Op> ops, const std::string &safety, Restored &result) {
-  result.safety = safety;
-  if (ops.empty()) return ok();
-  // Everything that can go wrong with the contents goes wrong here, before anything is touched.
-  // The state being left is made durable too: it is what a second thought goes back to.
-  for (const Op &op : ops) {
-    for (const std::optional<Entry> *side : {&op.from, &op.to}) {
-      if (!*side) continue;
-      SOLO_TRY(data, content(**side));
-      (void)data;
-      Fd fd(::open(object_path((*side)->hash).c_str(), O_RDONLY | O_CLOEXEC));
-      if (fd) fsync(fd.get());
-    }
-  }
-  std::string id = make_id("r");
-  Out plan;
-  plan.obj().kv("v", "solo-restore@v1").kv("id", id).kv("safety", safety).key("ops").arr();
-  for (const Op &op : ops) {
-    plan.obj().kv("path", to_hex(op.path));
-    entry_json(plan, "from", op.from);
-    entry_json(plan, "to", op.to);
-    plan.end();
-  }
-  plan.end().end();
-  maybe_crash();
-  SOLO_CHECK(write_file_atomic(journal_, plan.text()));
-  maybe_crash();
-  for (const Op &op : ops) {
-    if (!op.to) continue;
-    if (Status staged = stage(op, temp_name(root_, op.path, id)); !staged) {
-      // Nothing has been replaced yet, so stepping back is only tidying up.
-      for (const Op &each : ops) unlink(temp_name(root_, each.path, id).c_str());
-      unlink(journal_.c_str());
-      return staged;
-    }
-    maybe_crash();
-  }
-  if (auto finished = finish_plan(); !finished) return finished.error();
-  return ok();
-}
-
-Result<bool> Workspace::recover() {
-  if (!exists(journal_)) return false;
-  Lock lock(store_);
-  return finish_plan();
-}
-
-// The second half of every restore, whether the first half ran a moment ago or before a crash.
-// Doing any step twice is harmless, and a file that is neither as the plan found it nor as the
-// plan wants it is newer work than ours: it is left alone.
-Result<bool> Workspace::finish_plan() {
-  if (!exists(journal_)) return false;
-  auto text = read_file(journal_);
-  if (!text) return text.error();
-  auto plan = json_parse(*text);
-  if (!plan || !(*plan)["v"].is("solo-restore@v1")) {
-    // It is written in one step, so this is not our half-finished file. Keep it for a person.
-    rename(journal_.c_str(), cat({journal_, ".unreadable"}).c_str());
-    return fail("bad_restore_plan", {"an unfinished restore plan could not be read; it was set aside"});
-  }
-  std::string id = (*plan)["id"].str();
-  std::vector<Op> ops;
-  bool damaged = false;
-  (*plan)["ops"].each([&](Json json) {
-    Op &op = ops.emplace_back();
-    op.path = from_hex_text(json["path"].str());
-    damaged |= !safe_path(op.path) || !entry_from(json["from"], op.path, op.from) || !entry_from(json["to"], op.path, op.to);
-  });
-  if (damaged) return fail("bad_restore_plan", {"an unfinished restore plan is damaged"});
-
-  std::vector<std::string> folders{root_};
-  // Deletions come first, and folders they leave empty go with them, so that a file can take the
-  // place of a folder and the other way round.
-  for (const Op &op : ops) {
-    if (op.to || parent_is_link(root_, op.path) || !is_now(op.path, op.from)) continue;
-    std::string full = cat({root_, "/", op.path});
-    if (unlink(full.c_str()) != 0 && errno != ENOENT) return sys_error(cat({"cannot delete ", op.path}), errno);
-    folders.emplace_back(dir_name(full));
-    maybe_crash();
-  }
-  for (const Op &op : ops) {
-    if (op.to) continue;
-    std::string folder(dir_name(cat({root_, "/", op.path})));
-    while (folder.size() > root_.size() && rmdir(folder.c_str()) == 0) folder = dir_name(folder);
-  }
-  for (const Op &op : ops) {
-    if (!op.to) continue;
-    std::string full = cat({root_, "/", op.path}), temp = temp_name(root_, op.path, id);
-    if (is_now(op.path, op.to) || parent_is_link(root_, op.path) || !is_now(op.path, op.from)) {
-      unlink(temp.c_str());
-      continue;
-    }
-    if (!exists(temp)) SOLO_CHECK(stage(op, temp));
-    if (Status made = make_dirs(std::string(dir_name(full)), 0755);
-        !made || rename(temp.c_str(), full.c_str()) != 0) {
-      unlink(temp.c_str());  // something unknown is in the way; reported as a conflict
-      continue;
-    }
-    folders.emplace_back(dir_name(full));
-    maybe_crash();
-  }
-  std::sort(folders.begin(), folders.end());
-  folders.erase(std::unique(folders.begin(), folders.end()), folders.end());
-  for (const std::string &folder : folders) sync_dir(folder);
-  maybe_crash();
-  unlink(journal_.c_str());
-  sync_dir(store_);
-  return true;
-}
-
-// After run(): what really is there now decides what is reported.
-static void report(const std::vector<Op> &ops, const std::function<bool(const Op &)> &reached, Restored &result) {
-  for (const Op &op : ops) {
-    if (std::find(result.conflicts.begin(), result.conflicts.end(), op.path) != result.conflicts.end()) continue;
-    (!reached(op) ? result.conflicts : op.to ? result.written : result.deleted).push_back(op.path);
-  }
-}
-
-Result<Restored> Workspace::restore(const Tree &target, const std::vector<std::string> *only) {
-  SOLO_CHECK(recover());
-  SOLO_TRY(now, capture());
-  Restored result;
-  std::vector<Op> ops;
-  each_difference(now, target, [&](const Entry *x, const Entry *y) {
-    const std::string &path = x != nullptr ? x->path : y->path;
-    if (only != nullptr && std::find(only->begin(), only->end(), path) == only->end()) return;
-    if (y == nullptr && target.is_unknown(path)) return;  // it may have been there all along
-    if (x == nullptr && now.is_unknown(path) && exists(cat({root_, "/", path}))) {
-      result.conflicts.push_back(path);
-      return;
-    }
-    ops.push_back({path, x != nullptr ? std::optional(*x) : std::nullopt, y != nullptr ? std::optional(*y) : std::nullopt});
-  });
-  Lock lock(store_);
-  SOLO_CHECK(run(ops, now.id, result));
-  report(ops, [&](const Op &op) { return is_now(op.path, op.to); }, result);
-  return result;
-}
-
-Result<Restored> Workspace::undo(const std::vector<TurnSpan> &turns) {
-  SOLO_CHECK(recover());
-  SOLO_TRY(now, capture());
-  Restored result;
-  struct State {
-    std::optional<Entry> first, at;
-    bool stuck = false;
-  };
-  std::map<std::string, State> files;
-  auto same = [](const std::optional<Entry> &a, const Entry *b) {
-    return a.has_value() == (b != nullptr) && (b == nullptr || a->same(*b));
-  };
-  for (size_t i = turns.size(); i-- > 0;) {
-    if (turns[i].before == turns[i].after) continue;
-    SOLO_TRY(before, load(turns[i].before));
-    SOLO_TRY(after, load(turns[i].after));
-    each_difference(before, after, [&](const Entry *x, const Entry *y) {
-      const std::string &path = x != nullptr ? x->path : y->path;
-      if ((x == nullptr && before.is_unknown(path)) || (y == nullptr && after.is_unknown(path))) return;
-      auto [it, fresh] = files.try_emplace(path);
-      State &state = it->second;
-      if (fresh) {
-        const Entry *current = now.find(path);
-        if (current != nullptr) state.first = state.at = *current;
-        if (current == nullptr && now.is_unknown(path)) state.stuck = true;
-      }
-      // Undo a change only while it is the top one. A newer edit of the person's stays, with
-      // everything under it.
-      if (state.stuck) return;
-      if (!same(state.at, y)) return void(state.stuck = true);
-      state.at = x != nullptr ? std::optional(*x) : std::nullopt;
-    });
-  }
-  std::vector<Op> ops;
-  for (auto &[path, state] : files) {
-    if (state.stuck) result.conflicts.push_back(path);
-    if (same(state.first, state.at ? &*state.at : nullptr)) continue;
-    ops.push_back({path, state.first, state.at});
-  }
-  std::vector<std::string> stuck = result.conflicts;
-  Lock lock(store_);
-  result.conflicts.clear();
-  SOLO_CHECK(run(ops, now.id, result));
-  report(ops, [&](const Op &op) { return is_now(op.path, op.to); }, result);
-  for (std::string &path : stuck) {
-    if (std::find(result.conflicts.begin(), result.conflicts.end(), path) == result.conflicts.end())
-      result.conflicts.push_back(std::move(path));
-  }
-  return result;
-}
-
-Result<Restored> Workspace::apply(const Tree &from, const Tree &to, bool all_or_nothing) {
-  SOLO_CHECK(recover());
-  SOLO_TRY(now, capture());
-  Restored result;
-  std::vector<Op> ops;
-  each_difference(from, to, [&](const Entry *x, const Entry *y) {
-    const std::string &path = x != nullptr ? x->path : y->path;
-    if ((x == nullptr && from.is_unknown(path)) || (y == nullptr && to.is_unknown(path))) return;
-    const Entry *current = now.find(path);
-    if (current == nullptr ? y == nullptr : y != nullptr && current->same(*y)) return;  // already so
-    bool expected = current == nullptr ? x == nullptr && !exists(cat({root_, "/", path}))
-                                       : x != nullptr && current->same(*x);
-    if (!expected) {
-      result.conflicts.push_back(path);
-      return;
-    }
-    ops.push_back({path, x != nullptr ? std::optional(*x) : std::nullopt, y != nullptr ? std::optional(*y) : std::nullopt});
-  });
-  if (all_or_nothing && !result.conflicts.empty()) {
-    result.safety = now.id;
-    return result;
-  }
-  Lock lock(store_);
-  SOLO_CHECK(run(ops, now.id, result));
-  report(ops, [&](const Op &op) { return is_now(op.path, op.to); }, result);
-  return result;
 }
 
 }  // namespace solo
