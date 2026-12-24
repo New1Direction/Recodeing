@@ -17,7 +17,7 @@ A scroll story is a short film the reader controls. It must be worth the scroll,
 2. **Plan the pictures** (section `images`): for each scene, what is far, what is the subject, what is near. Pictures carry no text; words are real HTML.
 3. **Make the pictures** with `make_image`. It uses Gemini when a key is set and draws SVG plates when not, and says which.
 4. **Assemble** with `make_scene` (section `scenes`). It writes one HTML file in which every position is a pure function of scroll, so scrolling back is exact. Start from it even if you will add your own styling; do not write a scroll engine by hand.
-5. **Look at it** with `check_page` and `"stops": "auto"`, desktop and phone. At each stop: is the text readable over the picture, is the subject where it should be, does this scene differ from the one before?
+5. **Look at it** with `check_page` and `"stops": "auto"`, desktop and phone. At each stop: is the text readable over the picture, is the subject where it should be, does this scene differ from the one before? Fix, look once more, and stop. The tool already guarantees reduced motion, no script, print, links and exact scrolling back; do not test those again.
 
 ## Always
 

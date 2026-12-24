@@ -106,7 +106,11 @@ impl LoopbackWs {
 
     /// Opens `url` and waits a few seconds for it to load.
     pub(crate) async fn go(&mut self, url: &str) -> Result<(), String> {
-        self.call("Page.navigate", json!({ "url": url })).await?;
+        let answer = self.call("Page.navigate", json!({ "url": url })).await?;
+        // Otherwise the browser's own error page would be measured in its place.
+        if let Some(error) = answer["errorText"].as_str().filter(|text| !text.is_empty()) {
+            return Err(format!("cannot open {url}: {error}"));
+        }
         for _ in 0..30 {
             let state = self.eval_js("document.readyState").await.ok();
             if state.as_ref().and_then(Value::as_str) == Some("complete") {

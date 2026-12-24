@@ -6,6 +6,8 @@
 
 **Words.** A heading of up to six words and one or two sentences per scene. Change `place` between scenes so the eye travels, but keep text off the subject: use `left` or `right` with `focus` moving the subject to the other side. On phones the text sits at the bottom, so give `focus_narrow` a subject in the upper half.
 
+**Frame.** Fill it. The subject takes 50 to 80% of the height and its middle sits near the middle of the screen, on a wide desktop as well as a phone. If a third of the picture is empty counter, sky or floor, come closer. Vary the distance between scenes: wide, close, detail.
+
 **Pace.** `length` 1.2 to 1.6 for most scenes, 2 for the one with most to see. Above six scenes, people stop.
 
 **Look.** Take ground, ink and accent from the product itself. A scene may have its own `ground` and `ink`; let neighbours be related so the change feels like light, not like a new site.

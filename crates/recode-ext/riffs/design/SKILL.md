@@ -16,7 +16,7 @@ Make something a good designer would sign, then prove it works by looking at it 
 2. **Keep what exists.** If the project has a design system, tokens, fonts or components, use them. A new direction is for new work.
 3. **Choose a direction** you can say in one sentence that would not fit another subject. Take color, type and layout from the subject's own world: its materials, tools, documents, places. See the rules below.
 4. **Build it** semantic HTML first, with every state people will meet: hover, focus, disabled, loading, empty, error, long text.
-5. **Look at it.** Call `check_page` on the finished file. Fix every error and warning, look at the pictures yourself, fix what looks wrong, and check again. Two or three rounds are normal; stop when a round finds nothing worth changing.
+5. **Look at it.** Call `check_page` on the finished file. Fix every error and warning, look at the pictures yourself, fix what looks wrong, and check again. Two or three rounds are normal; stop when a round finds nothing worth changing. `verify_ui` is for clicking through a flow, not for a second look.
 
 ## Direction
 

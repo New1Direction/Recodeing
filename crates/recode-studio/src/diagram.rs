@@ -24,6 +24,8 @@ pub const MAX_NODES: usize = 60;
 pub const MAX_EDGES: usize = 120;
 const LABEL_SIZE: f64 = 14.0;
 const DETAIL_SIZE: f64 = 12.0;
+/// A wider drawing is unreadable where most people meet it, in a page column.
+const WIDEST: f64 = 1400.0;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("the diagram is not valid: {0}")]
@@ -519,6 +521,12 @@ fn flow(spec: &DiagramSpec, index: &HashMap<&str, usize>) -> Result<Diagram, Dia
     }
     if placed.crossings > 0 {
         warnings.push(format!("{} pairs of links cross", placed.crossings));
+    }
+    if width > WIDEST {
+        warnings.push(format!(
+            "{width:.0} wide: in a column of 1000 its labels shrink to {:.0} px. Try `direction` down, fewer boxes in a row, or shorter labels",
+            LABEL_SIZE * 1000.0 / width
+        ));
     }
     Ok(Diagram {
         svg: canvas.finish(width, height, theme.ground, &spec.title, &describe(spec)),

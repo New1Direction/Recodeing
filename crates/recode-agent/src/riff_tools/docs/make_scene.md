@@ -8,7 +8,7 @@
     "layers": [{"src": "art/room.svg", "depth": "back", "from": {"scale": 1.06}, "to": {"scale": 1}},
                {"src": "art/lamp.svg", "alt": "The lamp, open", "depth": "middle", "fit": "contain", "focus": [70, 50], "focus_narrow": [50, 30], "from": {"y": 4}, "to": {"y": 0}}],
     "facts": [{"value": "11 mm", "label": "folded"}], "actions": [{"label": "Order the lamp", "href": "#order"}]}],
-  "sections": [{"heading": "Price and sizes", "body": "...", "facts": [], "actions": []}], "footer": "..."}}
+  "sections": [{"id": "order", "heading": "Price and sizes", "body": "...", "facts": [], "actions": []}], "footer": "..."}}
 ```
 
 - Picture paths are relative to the page. `depth`: `back`, `middle`, `front`. A pose has `x`, `y` (percent of the screen), `scale`, `rotate`, `opacity`.

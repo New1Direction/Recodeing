@@ -430,6 +430,7 @@ async fn a_page_is_drawn_measured_and_judged() {
             tool("make_image", json!({"out": "a.svg", "prompt": "dusk"})),
             tool("check_page", json!({"page": "story.html", "stops": "auto"})),
             tool("check_page", json!({"page": "bad.html"})),
+            tool("check_page", json!({"page": "http://localhost:1/"})),
             text("ok"),
         ],
         |_| {},
@@ -441,6 +442,11 @@ async fn a_page_is_drawn_measured_and_judged() {
         results[2].contains("story.html: 0 errors"),
         "{}",
         results[2]
+    );
+    assert!(
+        results[4].contains("cannot open"),
+        "not the browser's error page: {}",
+        results[4]
     );
     for rule in ["contrast", "overflow", "alt", "[desktop", "phone]"] {
         assert!(results[3].contains(rule), "{rule}: {}", results[3]);

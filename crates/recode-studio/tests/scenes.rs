@@ -8,7 +8,7 @@ fn story() -> Value {
         "scenes": [
             {"id": "intro", "heading": "Hear the whole valley", "layers": [{"src": "a.png", "alt": "The recorder", "depth": "middle"}], "actions": [{"label": "Buy", "href": "#price"}]},
             {"id": "price", "heading": "$240", "length": 1.0, "layers": [{"src": "a.png", "alt": "", "depth": "back"}]}],
-        "sections": [{"heading": "Specifications", "body": "One.\n\nTwo."}]})
+        "sections": [{"id": "specs", "heading": "Specifications", "body": "One.\n\nTwo."}]})
 }
 
 fn draw(value: Value) -> Result<recode_studio::scene::ScenePage, String> {
@@ -29,6 +29,7 @@ fn the_page_is_one_file_that_names_its_images_and_stops() {
         "Skip the story",
         "alt=\"The recorder\"",
         "<p>Two.</p>",
+        "<section class=\"plain\" id=\"specs\">",
     ] {
         assert!(page.html.contains(part), "{part}");
     }
@@ -56,6 +57,8 @@ fn unsafe_or_unreadable_scenes_are_refused_with_the_reason() {
         "leads nowhere",
     );
     refuse(&|v| v["scenes"][1]["id"] = json!("intro"), "own `id`");
+    refuse(&|v| v["sections"][0]["id"] = json!("intro"), "own `id`");
+    refuse(&|v| v["sections"][0]["id"] = json!("a b\">"), "own `id`");
     refuse(&|v| v["scenes"][1]["ink"] = json!("#222222"), "contrast");
     refuse(
         &|v| v["look"]["body_font"] = json!("x;}body{display:none"),

@@ -167,6 +167,9 @@ pub struct Scene {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Section {
+    /// Where a link on the page may lead.
+    #[serde(default)]
+    pub id: String,
     pub heading: String,
     #[serde(default)]
     pub body: String,
@@ -267,7 +270,11 @@ pub fn render(spec: &SceneSpec) -> Result<ScenePage, SceneError> {
     for section in &spec.sections {
         let _ = write!(
             after,
-            "<section class=\"plain\">\n<h2>{}</h2>\n",
+            "<section class=\"plain\"{}>\n<h2>{}</h2>\n",
+            match section.id.as_str() {
+                "" => String::new(),
+                id => format!(" id=\"{}\"", escape(id)),
+            },
             escape(&section.heading)
         );
         paragraphs(&mut after, &section.body);
@@ -509,6 +516,13 @@ fn write_actions(out: &mut String, actions: &[Action]) {
     out.push_str("</p>\n");
 }
 
+fn is_id(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 /// Links a page may carry: into itself, relative, and web or mail addresses.
 fn safe_link(href: &str) -> bool {
     let href = href.trim();
@@ -590,12 +604,7 @@ fn check(spec: &SceneSpec, warnings: &mut Vec<String>) -> Result<Colors, SceneEr
     let mut ids: Vec<&str> = vec!["track", "after"];
     for (at, scene) in spec.scenes.iter().enumerate() {
         let name = format!("scene {}", at + 1);
-        let plain = !scene.id.is_empty()
-            && scene
-                .id
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-        if !plain || ids.contains(&scene.id.as_str()) {
+        if !is_id(&scene.id) || ids.contains(&scene.id.as_str()) {
             return fail(format!(
                 "{name} needs its own `id` of letters, digits and dashes"
             ));
@@ -665,6 +674,17 @@ fn check(spec: &SceneSpec, warnings: &mut Vec<String>) -> Result<Colors, SceneEr
         }
         if scene.layers.is_empty() {
             warnings.push(format!("{name} has no picture"));
+        }
+    }
+    for section in &spec.sections {
+        if !section.id.is_empty() {
+            if !is_id(&section.id) || ids.contains(&section.id.as_str()) {
+                return fail(format!(
+                    "section `{}` needs its own `id` of letters, digits and dashes",
+                    section.heading
+                ));
+            }
+            ids.push(&section.id);
         }
     }
     let actions = spec
