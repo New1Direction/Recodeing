@@ -33,6 +33,7 @@ secrets.json
 # Standalone C and C++ test builds
 /native/build/
 /engine/build/
+/bench/loop-latency/build/
 crates/recode-server/ui/node_modules/
 /dist-web/
 /.cache/
