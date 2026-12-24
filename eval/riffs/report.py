@@ -96,7 +96,7 @@ def judged(out: Path, model: str, domain_of: dict[str, str]) -> dict:
     for j in map(json.loads, path.read_text().splitlines()) if path.exists() else []:
         if j["model"] != model:
             continue
-        for scope in ("all", domain_of[j["task"]]):
+        for scope in ("all", domain_of[j["task"]], *(["new tasks"] if j["task"].startswith("fresh_") else [])):
             box = result.setdefault(j["judge"], {}).setdefault(scope, {"riffs": 0, "baseline": 0, "tie": 0, "same_twice": 0, "scores": {}})
             box[j["winner"]] += 1
             if len(j["rounds"]) == 2:
@@ -118,7 +118,7 @@ def build(out: Path) -> dict:
     for model in sorted({r["model"] for r in found}):
         mine = [r for r in found if r["model"] == model]
         domain_of = {r["task"]: r["domain"] for r in mine}
-        scopes = {"five domains": [r for r in mine if r["domain"] != "control"], **{d: [r for r in mine if r["domain"] == d] for d in DOMAINS}}
+        scopes = {"five domains": [r for r in mine if r["domain"] != "control"], "new tasks": [r for r in mine if r["task"].startswith("fresh_")], **{d: [r for r in mine if r["domain"] == d] for d in DOMAINS}}
         keys = ("correct", "facts", "quality", "seconds", "output", "input", "cost")
         with_riffs = [r for r in mine if r["arm"] == "riffs"]
         report[model] = {

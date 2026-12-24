@@ -25,7 +25,7 @@ def write(out: Path, arms: dict[str, list[tuple[str, bool, float]]]) -> None:
             trials.append({"task": task, "domain": "design", "arm": arm, "repeat": i, "model": "claude-opus-5-6", "folder": folder, "timed_out": False,
                            "finished": True, "tools": {}, "riffs": {"matched": [], "loaded": ["design"] if arm == "riffs" else [], "bytes": 9, "helper_usage": []},
                            "requests": 1, "wall_s": seconds, "usage": usage})
-            grades.append({"folder": folder, "checks": [{"name": "a", "ok": ok, "kind": "must"}, {"name": "b", "ok": arm == "riffs", "kind": "good"}]})
+            grades.append({"folder": folder, "task": task, "checks": [{"name": "a", "ok": ok, "kind": "must"}, {"name": "b", "ok": arm == "riffs", "kind": "good"}]})
     (out / "trials.jsonl").write_text("".join(json.dumps(t) + "\n" for t in trials))
     (out / "grades.jsonl").write_text("".join(json.dumps(g) + "\n" for g in grades))
 
@@ -46,6 +46,16 @@ class Report(unittest.TestCase):
 
     def test_an_unknown_token_count_is_not_a_cost_of_zero(self):
         self.assertIsNone(report.cost("claude-opus-5-6", None))
+
+    def test_a_page_that_does_not_open_scores_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            write(out, {"baseline": [("x", True, 10)], "riffs": [("x", True, 10)]})
+            lines = [json.loads(line) for line in (out / "grades.jsonl").read_text().splitlines()]
+            lines[1]["checks"] = [{"name": "a", "ok": False, "kind": "must"}]
+            (out / "grades.jsonl").write_text("".join(json.dumps(g) + "\n" for g in lines))
+            quality = report.build(out)["claude-opus-5-6"]["measures"]["design"]["quality"]
+        self.assertEqual((quality["tasks"], quality["riffs"]), (1, 0.0))
 
     def test_the_sign_test(self):
         self.assertAlmostEqual(report.sign_test(5, 0), 0.0625)

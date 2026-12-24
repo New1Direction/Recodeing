@@ -182,3 +182,73 @@ PLAN = '''def plan(jobs, machines):
             at += minutes[job]
     return out
 '''
+
+TOUR = '''import math
+
+
+def route(stops):
+    n = len(stops)
+    if n < 4:
+        return list(range(n))
+    far = [[math.dist(a, b) for b in stops] for a in stops]
+
+    def better(tour):
+        moved = True
+        while moved:
+            moved = False
+            for i in range(n - 1):
+                for j in range(i + 2, n - (i == 0)):
+                    a, b, c, d = tour[i], tour[i + 1], tour[j], tour[(j + 1) % n]
+                    if far[a][c] + far[b][d] < far[a][b] + far[c][d] - 1e-9:
+                        tour[i + 1 : j + 1] = tour[i + 1 : j + 1][::-1]
+                        moved = True
+            for size in (1, 2, 3):
+                for i in range(n):
+                    tour = tour[i:] + tour[:i]
+                    part, rest = tour[:size], tour[size:]
+                    m = len(rest)
+                    gain = far[rest[-1]][part[0]] + far[part[-1]][rest[0]] - far[rest[-1]][rest[0]]
+                    best = min(((far[rest[k]][x[0]] + far[x[-1]][rest[k + 1]] - far[rest[k]][rest[k + 1]], k, x) for k in range(m - 1) for x in (part, part[::-1])), key=lambda one: one[0])
+                    if best[0] < gain - 1e-9:
+                        tour = rest[: best[1] + 1] + best[2] + rest[best[1] + 1 :]
+                        moved = True
+        return tour
+
+    def long(tour):
+        return sum(far[a][b] for a, b in zip(tour, tour[1:] + tour[:1]))
+
+    best = None
+    for start in range(0, n, max(1, n // ROUNDS)):
+        left, tour = set(range(n)) - {start}, [start]
+        while left:
+            tour.append(min(left, key=lambda k: far[tour[-1]][k]))
+            left.discard(tour[-1])
+        tour = better(tour)
+        if best is None or long(tour) < long(best):
+            best = tour
+    return best
+
+
+ROUNDS = 12
+'''
+
+FORECAST = '''def forecast(history):
+    days = [history[i : i + 24] for i in range(0, len(history), 24)]
+    n = len(days)
+    kind = lambda d: d % 7 >= 5
+    total = [sum(day) for day in days]
+    typical = lambda d: sorted(total[k] / (1 + 0.004 * k) for k in range(n) if kind(k) == kind(d))
+    usual = {k: typical(k)[len(typical(k)) // 2] for k in (0, 5)}
+    level = lambda d: usual[5 if kind(d) else 0]
+    good = [d for d in range(n) if abs(total[d] / (1 + 0.004 * d) / level(d) - 1) < 0.2]
+    out = []
+    for hour in range(24):
+        # One shape for all days, scaled by the kind of day; then a straight line through time.
+        ratio = level(5) / level(0)
+        points = [(d, days[d][hour] / (ratio if kind(d) else 1)) for d in good]
+        mx = sum(d for d, _ in points) / len(points)
+        my = sum(v for _, v in points) / len(points)
+        out.append((mx, my, points))
+    slope = sum((d - mx) * (v / my - 1) for mx, my, p in out for d, v in p) / sum((d - mx) ** 2 for mx, my, p in out for d, _ in p)
+    return [my * (1 + slope * (n - mx)) * (level(5) / level(0) if kind(n) else 1) for mx, my, _ in out]
+'''

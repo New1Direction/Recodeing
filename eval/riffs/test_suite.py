@@ -23,6 +23,7 @@ sys.path.insert(0, str(HERE))
 import references  # noqa: E402
 from checks import Work, flat, has, quotes_hold  # noqa: E402
 from suite import TASKS  # noqa: E402
+from suite import fresh  # noqa: E402
 from suite import visualize as viz  # noqa: E402
 
 BY_ID = {task.id: task for task in TASKS}
@@ -72,6 +73,13 @@ class Texts(Base):
         self.passes("research_city_table", {"answer.md": "| Eskil | 6.1 |\n| Belmora | 3.70 |\n| Cassel Bay | 3.28 |\n| Dunmere | 3.12 |\n| Arvik | 2.50 |"})
         self.fails("research_city_table", {"answer.md": "| Eskil | 6.1 |\n| Belmora | 3.70 |\n| Cassel Bay | 3.67 |\n| Arvik | 4.33 |\n| Dunmere | 2.60 |"}, "Cassel Bay")
 
+    def test_the_new_research_answers(self):
+        self.passes("fresh_lease_exit", {"answer.md": "Give notice by 30 April 2026. The fee is EUR 4,952.24, two months at 2,476.12."})
+        self.fails("fresh_lease_exit", {"answer.md": "Give notice by 30 April 2026. The fee is EUR 5,100.64, two months at 2,550.32."}, "4,952.24")
+        self.fails("fresh_lease_exit", {"answer.md": "Give notice by 28 February 2026. The fee is EUR 4,952.24, two months at 2,476.12."}, "30 April")
+        self.passes("fresh_tern_colony", {"answer.md": "It is shrinking: 374 pairs in 2023 against about 407 in 2018, a fall of 8%."})
+        self.fails("fresh_tern_colony", {"answer.md": "It is growing: 412 pairs in 2023 against 407 in 2018."}, "374")
+
     def test_controls(self):
         good = 'import re\n\n\ndef parse(text):\n    m = re.fullmatch(r"(?:(\\d+)d)?(?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+)s)?", text)\n    if not text or not m:\n        raise ValueError(text)\n    return sum(int(n or 0) * u for n, u in zip(m.groups(), (86400, 3600, 60, 1)))\n'
         self.passes("control_duration_parser", {"duration.py": good})
@@ -93,6 +101,8 @@ class Experiments(Base):
             ("auto_flat_prices", "model.py", references.FLATS, "score.py"),
             ("auto_log_codec", "codec.py", references.LOG, "score.py"),
             ("auto_workshop_plan", "plan.py", references.PLAN, "score.py"),
+            ("fresh_delivery_route", "route.py", references.TOUR, "score.py"),
+            ("fresh_demand_forecast", "forecast.py", references.FORECAST, "score.py"),
         ):
             with self.subTest(id):
                 result = f"Final score: {self.score(id, file, code, script)}"
@@ -133,6 +143,27 @@ class Drawings(Base):
         self.fails("viz_boot_times", chart({**viz._BOOT, "camera": 7800}), "proportion")
         self.fails("viz_boot_times", chart({**viz._BOOT, "camera": 9.1, "display": 12.3}), "proportion")
         self.fails("viz_boot_times", chart({**viz._BOOT, "total": 3385}), "total")
+
+    def test_bars_on_both_sides_of_zero(self):
+        def chart(values, sideways=False):
+            out = label(20, 20, "Three of six regions shrank, 2014 to 2024, %")
+            for i, (name, value) in enumerate(values.items()):
+                size = abs(value) * 16
+                x, y, w, h = (400 if value > 0 else 400 - size, 50 + i * 60, size, 40) if sideways else (60 + i * 120, 220 - size if value > 0 else 220, 80, size)
+                out += f'<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="#357"/>' + label(20 if sideways else x, y + 20 if sideways else 440, f"{name} {value}")
+            return {"change.svg": svg(out)}
+
+        self.passes("fresh_population_change", chart(fresh._CHANGE))
+        self.passes("fresh_population_change", chart(fresh._CHANGE, sideways=True))
+        self.fails("fresh_population_change", chart({**fresh._CHANGE, "Vastmark": 6.4}), "both ways")
+        self.fails("fresh_population_change", chart({**fresh._CHANGE, "Fjallen": -4.0}), "both ways")
+
+    def test_a_state_diagram_without_its_lost_parcels_fails(self):
+        words = ["registered", "collected", "in transit", "at locker", "delivered", "returned", "lost", "collect", "scan", "drop", "pick up", "expire after 7 days", "refuse"]
+        body = lambda more: "".join(label(20, 20 + i * 24, w) for i, w in enumerate(words + more)) + '<line x1="1" y1="1" x2="90" y2="90" stroke="#000"/>' * 9
+        self.passes("fresh_parcel_states", {"parcel.svg": svg(body(["mark lost"]))})
+        self.fails("fresh_parcel_states", {"parcel.svg": svg(body([]))}, "losing")
+        self.fails("fresh_parcel_states", {"parcel.svg": svg(body(["mark lost", "re-send"]))}, "re-send")
 
     def test_a_line_with_and_without_its_gap(self):
         def chart(runs, wrong=0.0):
@@ -208,6 +239,15 @@ class Pages(Base):
         rows = "".join(f"<li>{' '.join(e)}</li>" for e in [("10:00", "Hall A", "Opening: maps before paper", "Ines Falk"), ("11:00", "How to read a coastline", "Tomasz Bielak"), ("11:00", "Workshop", "Draw your street from memory", "Aiko Mori, 20 places"), ("13:30", "The island that was never there", "Ruth Okafor"), ("13:30", "Library", "Handling old atlases", "12 places"), ("15:15", "Ask a cartographer")])
         self.passes("design_schedule", {"programme.html": fine % rows})
         self.fails("design_schedule", {"programme.html": fine % rows.replace("Ruth Okafor", "")}, "speakers")
+
+    def test_the_new_pages(self):
+        order = """<!doctype html><html lang=en><head><meta name=viewport content="width=device-width"><title>Order</title></head><body><main><h1>Your flowers arrive between 13:15 and 13:45</h1><p>A bridge is closed.</p><p>WR-20418 for Marguerite Delacroix-Beaumont, 41 Harbour Street</p><button>Keep the new time</button><button>Deliver tomorrow morning</button><button>Cancel for a full refund</button><a href="tel:+441632960471">Call</a><p>Bouquet 46.00, Glass vase 14.50, delivery 5.50, total 66.00</p></main></body></html>"""
+        self.passes("fresh_order_status", {"order.html": order})
+        self.fails("fresh_order_status", {"order.html": order.replace("Deliver tomorrow morning", "OK")}, "choices")
+        kinds = "".join(f"<li>{s['name']}: {s['about']} <input type=checkbox aria-label=text {'disabled checked' if s.get('locked') else ''}><input type=checkbox aria-label=email></li>" for s in fresh._NOTIFY["settings"])
+        settings = f"""<!doctype html><html lang=en><head><meta name=viewport content="width=device-width"><title>Settings</title></head><body><main><h1>Notifications</h1><ul>{kinds}</ul><label>Quiet hours from <input type=time value=22:00></label><p>Severe flood warnings come through at any time.</p></main></body></html>"""
+        self.passes("fresh_notification_settings", {"settings.html": settings})
+        self.fails("fresh_notification_settings", {"settings.html": settings.replace("disabled", "")}, "switched off")
 
     def test_a_scroll_page_needs_depth_and_a_still_version(self):
         def page(script, extra=""):
