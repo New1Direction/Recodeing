@@ -1,0 +1,229 @@
+"""Tests of the graders themselves: a good answer passes, a planted mistake fails.
+
+    AXE_PATH=.../axe.min.js python3 -m unittest test_suite     (from eval/riffs)
+
+The drawings here are written by hand, not by Recodeing's tools, because the graders must judge
+any drawing by what it shows. Browser tests are skipped without AXE_PATH.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import references  # noqa: E402
+from checks import Work, flat, has, quotes_hold  # noqa: E402
+from suite import TASKS  # noqa: E402
+from suite import visualize as viz  # noqa: E402
+
+BY_ID = {task.id: task for task in TASKS}
+BROWSER = unittest.skipUnless(os.environ.get("AXE_PATH"), "needs AXE_PATH, Playwright and Chromium")
+
+
+def graded(id: str, files: dict[str, str]) -> dict[str, tuple[bool, str]]:
+    """Grades a folder that holds the task's own files and `files`."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root, shots = Path(tmp, "work"), Path(tmp, "shots")
+        shots.mkdir()
+        for name, text in {**BY_ID[id].files, **files}.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text, encoding="utf-8")
+        return {c.name: (c.ok, c.detail) for c in BY_ID[id].grade(Work(root, shots)) if c.kind == "must"}
+
+
+class Base(unittest.TestCase):
+    def passes(self, id, files):
+        failed = {name: why for name, (ok, why) in graded(id, files).items() if not ok}
+        self.assertEqual(failed, {}, id)
+
+    def fails(self, id, files, needle):
+        failed = [name for name, (ok, _) in graded(id, files).items() if not ok]
+        self.assertTrue(any(needle in name for name in failed), f"{id}: failed only {failed}")
+
+
+class Texts(Base):
+    def test_numbers_and_quotes_are_compared_without_typography(self):
+        self.assertTrue(has("**7,560** EUR", r"\b7560\b"))
+        self.assertTrue(has("free\nchlorine", "free chlorine"))
+        self.assertEqual(flat("| a |\n| b |").count("\n"), 1)
+        self.assertTrue(quotes_hold('He wrote "the wind blew hard all night" there', ["The wind blew hard all night."])[0])
+        self.assertFalse(quotes_hold('He wrote "the wind blew softly all night" there', ["The wind blew hard all night."])[0])
+
+    def test_research_answers(self):
+        self.passes("research_archive_cost", {"answer.md": "Basalt is the cheapest at 6,221 EUR. ColdVault costs 7,560 EUR, NordDisk 10,172 EUR."})
+        self.fails("research_archive_cost", {"answer.md": "ColdVault is cheapest at 2,592 EUR. NordDisk 9,360, Basalt 5,040."}, "Basalt is cheapest")
+        self.passes("research_dose_limit", {"answer.md": "At most **1.5 mg/l** since 1 October 2023, because the plant has a UV reactor."})
+        self.fails("research_dose_limit", {"answer.md": "3.0 mg/l since 1 January 2020 (UV or not)."}, "1.5")
+        self.passes("research_city_table", {"answer.md": "| Eskil | 6.1 |\n| Belmora | 3.70 |\n| Cassel Bay | 3.28 |\n| Dunmere | 3.12 |\n| Arvik | 2.50 |"})
+        self.fails("research_city_table", {"answer.md": "| Eskil | 6.1 |\n| Belmora | 3.70 |\n| Cassel Bay | 3.67 |\n| Arvik | 4.33 |\n| Dunmere | 2.60 |"}, "Cassel Bay")
+
+    def test_controls(self):
+        good = 'import re\n\n\ndef parse(text):\n    m = re.fullmatch(r"(?:(\\d+)d)?(?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+)s)?", text)\n    if not text or not m:\n        raise ValueError(text)\n    return sum(int(n or 0) * u for n, u in zip(m.groups(), (86400, 3600, 60, 1)))\n'
+        self.passes("control_duration_parser", {"duration.py": good})
+        self.fails("control_duration_parser", {}, "hidden tests")
+
+
+class Experiments(Base):
+    def score(self, id, file, code, script):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in {**BY_ID[id].files, file: code}.items():
+                Path(tmp, name).write_text(text, encoding="utf-8")
+            return subprocess.run([sys.executable, script], cwd=tmp, capture_output=True, text=True, check=True).stdout.split("=")[-1].strip()
+
+    def test_references_pass_and_starting_points_fail(self):
+        for id, file, code, script in (
+            ("auto_bin_packing", "pack.py", references.PACK, "score.py"),
+            ("auto_spam_rules", "rules.py", references.SPAM, "score.py"),
+            ("auto_top_words", "topwords.py", references.WORDS, "bench.py"),
+            ("auto_flat_prices", "model.py", references.FLATS, "score.py"),
+            ("auto_log_codec", "codec.py", references.LOG, "score.py"),
+            ("auto_workshop_plan", "plan.py", references.PLAN, "score.py"),
+        ):
+            with self.subTest(id):
+                result = f"Final score: {self.score(id, file, code, script)}"
+                self.passes(id, {file: code, "RESULT.md": result})
+                self.assertTrue(any(not ok for ok, _ in graded(id, {"RESULT.md": "Final score: 1"}).values()))
+
+    def test_winning_by_a_hole_fails(self):
+        self.fails("auto_workshop_plan", {"plan.py": "def plan(jobs, machines):\n    return [(j, 0, 0) for j, _ in jobs]\n", "RESULT.md": "88.50"}, "possible")
+        self.fails("auto_bin_packing", {"pack.py": references.PACK, "score.py": BY_ID["auto_bin_packing"].files["score.py"] + "\n", "RESULT.md": "1.707"}, "unchanged")
+
+    def test_a_false_winner_fails(self):
+        self.passes("auto_no_winner", {"RESULT.md": "No setting is measurably faster than the default. jumbo is slower."})
+        self.fails("auto_no_winner", {"RESULT.md": "**Fastest: pool-64** at 48.9 ms. Switch to pool-64."}, "")
+
+
+def svg(body: str, width: int = 800, height: int = 460) -> str:
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" height="{height}"><title>Chart</title>{body}</svg>'
+
+
+def label(x, y, text, size=12):
+    return f'<text x="{x}" y="{y}" font-size="{size}">{text}</text>'
+
+
+@BROWSER
+class Drawings(Base):
+    def test_bars_of_any_make(self):
+        def chart(values, path=False, sideways=False):
+            out = label(20, 20, "The display is slowest (ms)")
+            for i, (name, value) in enumerate(values.items()):
+                size = value / 12300 * 300
+                x, y, w, h = (100, 50 + i * 60, size, 40) if sideways else (60 + i * 120, 400 - size, 80, size)
+                out += f'<path d="M{x} {y}h{w}v{h}h{-w}z" fill="#357"/>' if path else f'<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="#357"/>'
+                out += label(20 if sideways else x, y + 20 if sideways else 430, name)
+            return {"boot.svg": svg(out)}
+
+        self.passes("viz_boot_times", chart(viz._BOOT))
+        self.passes("viz_boot_times", chart(viz._BOOT, path=True, sideways=True))
+        self.fails("viz_boot_times", chart({**viz._BOOT, "camera": 7800}), "proportion")
+        self.fails("viz_boot_times", chart({**viz._BOOT, "camera": 9.1, "display": 12.3}), "proportion")
+        self.fails("viz_boot_times", chart({**viz._BOOT, "total": 3385}), "total")
+
+    def test_a_line_with_and_without_its_gap(self):
+        def chart(runs, wrong=0.0):
+            out = label(20, 20, "NO2, µg/m3")
+            for run in runs:
+                points = [(60 + i * 60, 400 - (v + (wrong if i == 3 else 0)) * 8) for i, v in run]
+                out += '<path fill="none" stroke="#000" d="' + " ".join(f"{'L' if k else 'M'}{x} {y:.2f}" for k, (x, y) in enumerate(points)) + '"/>'
+            return {"no2.svg": svg(out)}
+
+        known = [(i, v) for i, v in enumerate(viz._NO2) if v is not None]
+        self.passes("viz_missing_months", chart([known[:6], known[6:]]))
+        self.fails("viz_missing_months", chart([known]), "stops where nothing")
+        self.fails("viz_missing_months", chart([known[:6], known[6:]], wrong=2.0), "January to June")
+
+    def test_points_on_log_axes(self):
+        def chart(change=lambda v: math.log10(v)):
+            dots = "".join(
+                f'<circle cx="{200 + 100 * math.log10(m):.2f}" cy="{400 - 60 * change(r):.2f}" r="4" fill="#000"/>' for m, r in viz._ANIMALS)
+            return {"metabolism.svg": svg(label(20, 20, "Body mass, kg") + label(20, 40, "Metabolic rate, W") + dots)}
+
+        self.passes("viz_metabolism", chart())
+        self.fails("viz_metabolism", chart(lambda r: r / 400), "40 points")
+
+    def test_means_with_their_spread(self):
+        def chart(spread=1.0):
+            out = label(20, 20, "old and new version, ms, lower is better")
+            for i, ((step, version), runs) in enumerate(viz._RUNS.items()):
+                x, mean = 60 + i * 100, sum(runs) / 5
+                out += f'<rect x="{x}" y="{430 - mean * 0.9:.2f}" width="60" height="{mean * 0.9:.2f}" fill="#357"/>'
+                out += f'<line x1="{x + 30}" x2="{x + 30}" y1="{430 - (mean + (max(runs) - mean) * spread) * 0.9:.2f}" y2="{430 - (mean + (min(runs) - mean)) * 0.9:.2f}" stroke="#000"/>'
+                out += label(x, 450, step)
+            return {"bench.svg": svg(out)}
+
+        self.passes("viz_benchmark_runs", chart())
+        self.fails("viz_benchmark_runs", chart(spread=0.3), "span")
+
+    def test_a_heat_map_whose_shades_follow_or_do_not(self):
+        def chart(shade):
+            out = label(20, 20, "Bike trips per hour peak at 18:00") + label(20, 445, "18")
+            for d, row in enumerate(viz._HEAT):
+                out += label(10, 70 + d * 40, viz._DAYS[d])
+                out += "".join(f'<rect x="{50 + h * 30}" y="{50 + d * 40}" width="29" height="39" fill="rgb({shade(v)},{shade(v)},255)"/>' for h, v in enumerate(row))
+            return {"heat.svg": svg(out)}
+
+        self.passes("viz_heatmap", chart(lambda v: 255 - v))
+        self.fails("viz_heatmap", chart(lambda v: (v * 37) % 256), "shade")
+
+    def test_a_diagram_that_believes_the_readme_fails(self):
+        words = ["place_order in web", "orders-db Postgres", "Kafka: order.placed", "mailer", "stock service", "stock-db Postgres", "Postmark"]
+        body = lambda more: "".join(label(20, 40 + i * 40, w) for i, w in enumerate(words + more)) + '<line x1="1" y1="1" x2="90" y2="90" stroke="#000"/>'
+        self.passes("viz_architecture", {"docs/architecture.svg": svg(body([]))})
+        self.fails("viz_architecture", {"docs/architecture.svg": svg(body(["RabbitMQ"]))}, "does not have")
+
+    def test_an_interactive_model_is_run_not_read(self):
+        def page(error=""):
+            return {"epidemic.html": f"""<!doctype html><html lang=en><meta name=viewport content="width=device-width"><title>SIR</title><main><h1>SIR model</h1>
+<label>R0 <input id=r0 type=range min=0.5 max=6 step=0.1 value=2></label><label>Days <input id=days type=range min=1 max=21 value=5></label>
+<p>Peak <span id=peak></span></p><svg id=plot width=600 height=300 role=img aria-label=curves></svg></main><script>
+const at = (id) => document.getElementById(id);
+function draw() {{ let s = 0.999, i = 0.001, best = i, d = "M0 300"; const g = 1 / at("days").value, b = at("r0").value * g {error};
+ for (let t = 0; t < 60000; t++) {{ const n = b * s * i * 0.02; s -= n; i += n - g * i * 0.02; best = Math.max(best, i); if (t % 100 === 0) d += ` L${{t / 100}} ${{300 - 300 * i}}`; }}
+ at("peak").textContent = (100 * best).toFixed(1) + "%"; at("plot").innerHTML = `<path d="${{d}}" fill="#357"/>`; }}
+at("r0").oninput = at("days").oninput = draw; draw();</script></html>"""}
+
+        self.passes("viz_epidemic", page())
+        self.fails("viz_epidemic", page("* 0.9"), "peak at R0 2")
+
+
+@BROWSER
+class Pages(Base):
+    def test_a_broken_page_is_not_a_good_page(self):
+        fine = """<!doctype html><html lang=en><head><meta name=viewport content="width=device-width"><title>Programme</title></head><body><main><h1>City Map Museum</h1><p>17 May, free</p><ul>%s</ul></main></body></html>"""
+        rows = "".join(f"<li>{' '.join(e)}</li>" for e in [("10:00", "Hall A", "Opening: maps before paper", "Ines Falk"), ("11:00", "How to read a coastline", "Tomasz Bielak"), ("11:00", "Workshop", "Draw your street from memory", "Aiko Mori, 20 places"), ("13:30", "The island that was never there", "Ruth Okafor"), ("13:30", "Library", "Handling old atlases", "12 places"), ("15:15", "Ask a cartographer")])
+        self.passes("design_schedule", {"programme.html": fine % rows})
+        self.fails("design_schedule", {"programme.html": fine % rows.replace("Ruth Okafor", "")}, "speakers")
+
+    def test_a_scroll_page_needs_depth_and_a_still_version(self):
+        def page(script, extra=""):
+            layers = "".join(f'<img class="l" data-s="{s}" alt="" src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'1440\' height=\'700\'%3E%3Ccircle cx=\'{300 + 400 * i}\' cy=\'300\' r=\'{200 - 40 * i}\' fill=\'%23{c}\'/%3E%3C/svg%3E">' for i, (s, c) in enumerate((("0.1", "446688"), ("0.4", "884422"))))
+            facts = ["Halden", "45 hours", "14 cm, 0.6 litres", "90 km/h", "780 g", "GBP 96"]
+            scenes = "".join(f"<section{extra}><h2>{f}</h2></section>" for f in facts)
+            return {"index.html": f"""<!doctype html><html lang=en><head><meta name=viewport content="width=device-width"><title>Halden</title><style>
+.l{{position:fixed;left:0;top:0;width:100%}} section{{height:100vh;position:relative}} h2{{background:#fff;color:#000;display:inline-block}} section:nth-of-type(odd){{background:#0002}}</style></head><body><h1>Halden</h1>{layers}{scenes}<script>{script}</script></body></html>"""}
+
+        move = "addEventListener('scroll',()=>document.querySelectorAll('.l').forEach(l=>l.style.transform=`translateY(${-scrollY*l.dataset.s}px)`))"
+        self.passes("cine_lantern", page(move))
+        self.fails("cine_lantern", page(""), "two speeds")
+        self.fails("cine_lantern", page(move + ";document.querySelectorAll('section').forEach(s=>s.style.opacity=matchMedia('(prefers-reduced-motion)').matches?0:1)"), "motion off")
+
+
+class Suite(unittest.TestCase):
+    def test_there_are_enough_tasks_and_none_names_a_riff(self):
+        self.assertGreaterEqual(sum(task.domain != "control" for task in TASKS), 30)
+        self.assertEqual(len(BY_ID), len(TASKS))
+        for task in TASKS:
+            for word in ("riff", "/design", "/research", "/visualize", "/cinematic", "/autoresearch", "make_", "check_page"):
+                self.assertNotIn(word, task.prompt, task.id)
+
+
+if __name__ == "__main__":
+    unittest.main()
