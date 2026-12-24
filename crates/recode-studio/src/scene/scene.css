@@ -2,10 +2,12 @@
 html{background:var(--ground);color:var(--ink);font:400 1.0625rem/1.55 var(--body);-webkit-text-size-adjust:100%}
 body{margin:0}
 h1,h2{margin:0;font-family:var(--display);font-weight:var(--weight);line-height:1.02;letter-spacing:-.02em;text-wrap:balance}
-h1{font-size:clamp(2.75rem,6.4vw,6.25rem)}
-h2{font-size:clamp(2.25rem,4.8vw,4.5rem)}
-h1.long{font-size:clamp(2.25rem,4.8vw,4.5rem)}
-h2.long{font-size:clamp(1.875rem,3.6vw,3.25rem)}
+h1{font-size:clamp(3rem,8vw,8rem)}
+h2{font-size:clamp(2.5rem,6vw,6rem)}
+.brief{font-size:clamp(4rem,14vw,14rem);line-height:.92;letter-spacing:-.03em;width:max-content;max-width:88vw}
+h2.brief{font-size:clamp(3.75rem,11vw,11rem)}
+h1.long{font-size:clamp(2.375rem,5.4vw,5.25rem)}
+h2.long{font-size:clamp(2rem,4.2vw,4rem)}
 p{margin:1rem 0 0;max-width:46ch;text-wrap:pretty}
 img{display:block;max-width:100%}
 .skip{position:fixed;left:1rem;top:1rem;z-index:9;padding:.625rem 1rem;background:var(--ground);color:var(--ink);transform:translateY(-200%)}

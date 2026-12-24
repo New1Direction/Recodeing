@@ -11,7 +11,13 @@ fn run() -> Result<(), String> {
     let text = std::fs::read_to_string(input).map_err(|error| error.to_string())?;
     let (made, notes) = match kind.as_str() {
         "chart" => {
-            let spec = serde_json::from_str(&text).map_err(|error| error.to_string())?;
+            let mut spec: recode_studio::chart::ChartSpec =
+                serde_json::from_str(&text).map_err(|error| error.to_string())?;
+            if let Some(data) = &spec.data {
+                let csv = std::fs::read_to_string(&data.csv).map_err(|error| error.to_string())?;
+                spec.fill_from_csv(&csv)
+                    .map_err(|error| error.to_string())?;
+            }
             let drawn = if output.ends_with(".html") {
                 recode_studio::chart::render_html(&spec)
             } else {

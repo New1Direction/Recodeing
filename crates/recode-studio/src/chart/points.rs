@@ -2,8 +2,8 @@
 
 use super::fit::Line;
 use super::frame::{
-    BODY, Frame, LABEL, MARGIN, TITLE_GAP, axis_title, color_of, dashed, extent, interval, marker,
-    thin,
+    BODY, Frame, LABEL, MARGIN, TITLE_GAP, against, axis_title, color_of, dashed, extent, interval,
+    marker, thin,
 };
 use super::scale::{Scale, date_days, date_label, decimals, show, show_to, ticks, with_unit};
 use super::{Chart, ChartError, ChartSpec, Kind, Mark, Paint, ScaleKind, readback};
@@ -93,7 +93,8 @@ fn across(spec: &ChartSpec, left: f64, right: f64) -> Across {
             values = measured;
         }
         // Room for a point that lies on an end of the axis.
-        let scale = Scale::new(spec.x.scale, lo, hi, left + 6.0, right - 8.0);
+        let room = if line { 6.0 } else { 12.0 };
+        let scale = Scale::new(spec.x.scale, lo, hi, left + room, right - room);
         return Across {
             places: spec
                 .series
@@ -183,8 +184,8 @@ pub(super) fn points(spec: &ChartSpec, paint: &Paint) -> Result<Chart, ChartErro
         - if x_title.is_empty() { 22.0 } else { 44.0 }
         - if dated { 16.0 } else { 0.0 };
     let top = frame.top;
-    let inset = if line { 0.0 } else { 8.0 };
-    let scale = Scale::new(spec.y.scale, lo, hi, base - inset, top);
+    let inset = if line { 0.0 } else { 10.0 };
+    let scale = Scale::new(spec.y.scale, lo, hi, base - inset, top + inset / 2.0);
     for value in &tick_values {
         let y = scale.place(*value);
         frame
@@ -224,12 +225,10 @@ pub(super) fn points(spec: &ChartSpec, paint: &Paint) -> Result<Chart, ChartErro
     if let (Some(kind), Some(over)) = (spec.fit, &across.numeric) {
         for (index, series) in spec.series.iter().enumerate() {
             let fit = Line::through(series, kind)?;
-            fit.draw(
-                &mut frame,
-                series,
-                (over, &scale),
-                color_of(spec, paint, index, ""),
-            );
+            if several {
+                let color = color_of(spec, paint, index, "");
+                fit.draw(&mut frame, series, (over, &scale), color);
+            }
             fits.push(fit);
         }
     }
@@ -339,22 +338,30 @@ pub(super) fn points(spec: &ChartSpec, paint: &Paint) -> Result<Chart, ChartErro
             }
         }
     }
+    // One line through one cloud: over the points and in a colour of its own, or they hide it.
+    if let ([fit], false, Some(over)) = (fits.as_slice(), several, &across.numeric) {
+        fit.draw(&mut frame, &spec.series[0], (over, &scale), against(paint));
+    }
     for (index, fit) in fits.iter().enumerate() {
         let name = if several {
             spec.series[index].name.as_str()
         } else {
             ""
         };
-        let color = color_of(spec, paint, index, "").to_string();
+        let color = if several {
+            color_of(spec, paint, index, "")
+        } else {
+            against(paint)
+        };
         fit.label(
             &mut frame,
             &marks,
             (left, right, top, base),
-            (index, name, &color),
+            (index, name, color),
         );
     }
     if numbers {
-        values_beside(&mut frame, &marks);
+        values_beside(&mut frame, &marks, left - 4.0);
     } else if line {
         end_labels(&mut frame, ends, (top, base), right, &end_text);
     }
@@ -425,8 +432,9 @@ fn unknown(frame: &mut Frame<'_>, spec: &ChartSpec, places: &[f64], scale: &Scal
     }
 }
 
-/// The value at each point of a single line, on the side the line leaves free.
-fn values_beside(frame: &mut Frame<'_>, marks: &[Mark]) {
+/// The value at each point of a single line, on the side the line leaves free and never over the
+/// numbers of the axis, which end at `from`.
+fn values_beside(frame: &mut Frame<'_>, marks: &[Mark], from: f64) {
     let ink = frame.paint.theme.ink;
     let places = decimals(marks.iter().map(|mark| &mark.value));
     for (at, mark) in marks.iter().enumerate() {
@@ -448,7 +456,9 @@ fn values_beside(frame: &mut Frame<'_>, marks: &[Mark]) {
         } else {
             (mark.cx + (lean * 18.0).clamp(-16.0, 16.0), mark.cy - 10.0)
         };
-        frame.over(x, y, "middle", ink, &show_to(mark.value, places));
+        let text = show_to(mark.value, places);
+        let x = x.max(from + text_width(&text, LABEL) / 2.0);
+        frame.over(x, y, "middle", ink, &text);
     }
 }
 

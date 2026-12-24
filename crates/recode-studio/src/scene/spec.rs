@@ -181,7 +181,7 @@ pub struct Scene {
     pub shade: Option<f64>,
     #[serde(default)]
     pub layers: Vec<Layer>,
-    /// Up to four short figures shown under the text.
+    /// Up to four short figures shown under the text; up to six in the last scene.
     #[serde(default)]
     pub facts: Vec<Fact>,
     #[serde(default)]
@@ -210,11 +210,22 @@ pub struct Look {
     pub ground: String,
     pub ink: String,
     pub accent: String,
-    /// CSS font lists. Name fonts the reader has; nothing is downloaded.
+    /// CSS font lists. A name is a font the reader has or one of `fonts`; nothing is downloaded.
     pub display_font: String,
     pub body_font: String,
     /// 100 to 900.
     pub display_weight: Option<u32>,
+    /// Font files that go with the page.
+    pub fonts: Vec<Font>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Font {
+    /// The name to use in `display_font` or `body_font`.
+    pub name: String,
+    /// A `.woff2`, `.woff`, `.ttf` or `.otf` file, relative to the page.
+    pub src: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]

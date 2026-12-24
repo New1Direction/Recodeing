@@ -96,6 +96,11 @@ fn built_in_riffs_are_complete_and_only_name_what_exists() {
                 riff.name
             );
         }
+        for name in ["claude-opus-5-6", "claude-haiku-5-5", "gemini-4-pro"] {
+            let notes = book.model_notes(riff, name).unwrap();
+            let named = notes.matches("{{section:").count();
+            assert_eq!(book.sections_for_model(riff, name).len(), named, "{notes}");
+        }
         // A section that the riff routes to must exist, or the route would be silently ignored.
         let routed = riff.metadata["recode-sections"].as_str().unwrap();
         for entry in routed.split('|') {
@@ -189,6 +194,15 @@ fn sections_on_disk_load_alone_and_stay_inside_a_project_riff() {
     assert_eq!(notes("anthropic/claude-opus-5-6"), "Exact.");
     assert_eq!(notes("claude-opus-4-8"), "Broad.");
     assert_eq!(notes("gpt-6"), "Anyone.");
+
+    // Notes for a model may bring in a section, and only one that exists.
+    world.file(
+        "rh/config/riffs/mine/sections/models.md",
+        "## claude-opus\n{{section:deep}}\n{{section:gone}}\nBroad.\n\n## *\n{{section:other}}\n",
+    );
+    let brought = |model| book.sections_for_model(riff, model);
+    assert_eq!(brought("claude-opus-5-6"), ["deep"]);
+    assert_eq!(brought("gpt-6"), ["other"]);
 
     #[cfg(unix)]
     {

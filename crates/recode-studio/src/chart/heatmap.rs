@@ -170,8 +170,11 @@ pub(super) fn heatmap(spec: &ChartSpec, paint: &Paint) -> Result<Chart, ChartErr
             cell.hex()
         ));
     }
-    key.retain(|value| scale.place(*value) < 0.86);
-    key.push(hi);
+    // Round numbers only, unless they leave the dark end unnamed.
+    key.retain(|value| scale.place(*value) <= 1.0);
+    if key.last().is_none_or(|last| scale.place(*last) < 0.8) {
+        key.push(hi);
+    }
     for value in key {
         frame.label(
             key_x + scale.place(value) * long,

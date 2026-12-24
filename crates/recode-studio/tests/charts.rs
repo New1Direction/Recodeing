@@ -240,3 +240,82 @@ fn a_large_heatmap_leaves_the_numbers_to_the_colours() {
             .contains("Sunday")
     );
 }
+
+#[test]
+fn losses_differ_from_gains_in_colour_and_sign() {
+    let mut value = json!({"kind": "bar", "title": "Three grew", "source": "s", "y": {"unit": "%"},
+        "categories": ["North", "East", "South"], "series": [{"values": [11.2, 0, -9.5]}]});
+    let svg = render(&spec(value.clone())).unwrap().svg;
+    assert!(svg.contains(">+11.2%<") && svg.contains(">−9.5%<") && svg.contains(">0.0%<"));
+    assert!(svg.contains("fill=\"#1f5fbf\"") && svg.contains("fill=\"#c2410c\""));
+    // An accent close to the usual colour for losses gets another one against it.
+    value["accent"] = json!("#b83b10");
+    let svg = render(&spec(value.clone())).unwrap().svg;
+    assert!(!svg.contains("#c2410c") && svg.contains("fill=\"#b83b10\""));
+    // All on one side: one colour and no signs.
+    value["series"][0]["values"] = json!([11.2, 1, 9.5]);
+    let svg = render(&spec(value)).unwrap().svg;
+    assert!(svg.contains(">11.2%<") && !svg.contains(">+"));
+}
+
+#[test]
+fn columns_stand_beside_the_bars_and_must_fit_them() {
+    let mut value = json!({"kind": "bar", "title": "Three grew", "source": "s", "y": {"unit": "%"},
+        "categories": ["North", "South"], "series": [{"values": [11.2, -9.5]}],
+        "columns": [{"name": "2014", "values": ["125,000", "40,000"]}, {"name": "2024", "values": ["139,000", "36,200"]}]});
+    let chart = render(&spec(value.clone())).unwrap();
+    for text in [">2014<", ">125,000<", ">36,200<"] {
+        assert!(chart.svg.contains(text), "{text}");
+    }
+    assert!(
+        chart
+            .marks
+            .iter()
+            .all(|mark| mark.cx < 960.0 - 24.0 - 140.0)
+    );
+    assert!(chart.readback_error < 1e-4);
+    let why = |value: &Value| render(&spec(value.clone())).unwrap_err().to_string();
+    value["columns"][0]["values"] = json!(["125,000"]);
+    assert!(why(&value).contains("`2014` has 1 entries for 2 categories"));
+    value["columns"] = json!([{"name": "n", "values": ["1", "2"]}]);
+    value["horizontal"] = json!(false);
+    assert!(why(&value).contains("beside lying bars"));
+}
+
+#[test]
+fn a_single_fit_line_is_seen_over_its_points() {
+    let points: Vec<f64> = (1..40).map(f64::from).collect();
+    let values: Vec<f64> = points.iter().map(|x| 2.0 * x + 1.0).collect();
+    let mut value = json!({"kind": "scatter", "title": "t", "source": "s", "fit": "linear",
+        "series": [{"name": "a", "x": points, "values": values}]});
+    let svg = render(&spec(value.clone())).unwrap().svg;
+    let line = svg.find("data-fit").unwrap();
+    assert!(
+        line > svg.rfind("data-mark").unwrap(),
+        "drawn over the points"
+    );
+    assert!(svg[line..].contains("stroke=\"#c2410c\""));
+    // Two clouds: each line has the colour of its own points.
+    let other = json!({"name": "b", "x": points, "values": points});
+    value["series"].as_array_mut().unwrap().push(other);
+    let svg = render(&spec(value)).unwrap().svg;
+    let after = &svg[svg.find("data-fit").unwrap()..];
+    assert!(after[..after.find("/>").unwrap()].contains("#1f5fbf"));
+}
+
+#[test]
+fn a_heatmap_key_has_round_numbers() {
+    let row = |name: &str, top: f64| json!({"name": name, "values": [0, 40, top]});
+    let key = |top: f64| {
+        let value = json!({"kind": "heatmap", "title": "t", "source": "s", "categories": ["a", "b", "c"],
+            "series": [row("x", 60.0), row("y", top)]});
+        render(&spec(value)).unwrap().svg
+    };
+    let svg = key(114.0);
+    let ends = &svg[svg.rfind("height=\"13\"").unwrap()..];
+    assert!(ends.contains(">100<") && !ends.contains(">114<"), "{ends}");
+    // Without a round number near the dark end, the highest value names it.
+    let svg = key(148.0);
+    let ends = &svg[svg.rfind("height=\"13\"").unwrap()..];
+    assert!(ends.contains(">148<"), "{ends}");
+}

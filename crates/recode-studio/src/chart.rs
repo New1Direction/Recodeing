@@ -134,6 +134,14 @@ pub struct Reference {
     pub label: String,
 }
 
+/// A column of text beside the bars, one entry per category.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Column {
+    pub name: String,
+    pub values: Vec<String>,
+}
+
 /// Where to read the data from instead of writing it in the spec.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
@@ -192,6 +200,10 @@ pub struct ChartSpec {
     /// A least-squares line through a scatter plot, computed here and written on the chart.
     #[serde(default)]
     pub fit: Option<Fit>,
+    /// Up to three columns of text to the right of lying bars or dots: counts, sample sizes, the
+    /// values before and after.
+    #[serde(default)]
+    pub columns: Vec<Column>,
     /// Rows or columns of a heatmap that start a new group, such as the first day of a weekend.
     #[serde(default)]
     pub split_before: Vec<String>,
@@ -356,6 +368,26 @@ fn check(spec: &ChartSpec) -> Result<Vec<String>, ChartError> {
             "{} categories are too many to label; show at most {MAX_CATEGORIES}",
             spec.categories.len()
         ));
+    }
+    if !spec.columns.is_empty() {
+        let beside = matches!(spec.kind, Kind::Bar | Kind::StackedBar | Kind::Dot);
+        if !beside || spec.horizontal == Some(false) || spec.columns.len() > 3 {
+            return spec_error(
+                "`columns` go beside lying bars or dots (`horizontal: true`), at most 3".into(),
+            );
+        }
+        if let Some(short) = spec
+            .columns
+            .iter()
+            .find(|column| column.values.len() != spec.categories.len())
+        {
+            return data_error(format!(
+                "column `{}` has {} entries for {} categories",
+                short.name,
+                short.values.len(),
+                spec.categories.len()
+            ));
+        }
     }
     for series in &spec.series {
         let name = &series.name;

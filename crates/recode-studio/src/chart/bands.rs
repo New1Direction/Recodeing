@@ -1,10 +1,11 @@
 //! Bars, stacked bars, dots and histograms.
 
 use super::frame::{
-    Frame, LABEL, MARGIN, TITLE_GAP, axis_title, color_of, dashed, extent, interval, marker,
+    Frame, LABEL, MARGIN, TITLE_GAP, against, axis_title, both_ways, color_of, dashed, extent,
+    interval, marker,
 };
 use super::scale::{Scale, beside_unit, decimals, show, show_to, ticks, with_unit};
-use super::{Chart, ChartError, ChartSpec, Kind, Mark, Paint, ScaleKind, readback};
+use super::{Chart, ChartError, ChartSpec, Column, Kind, Mark, Paint, ScaleKind, readback};
 use crate::svg::{TextStyle, num, text_width, wrap};
 
 /// Bars, stacked bars, dots and histograms: one band per category.
@@ -19,8 +20,19 @@ pub(super) fn bands(spec: &ChartSpec, paint: &Paint) -> Result<Chart, ChartError
         .fold(0.0, f64::max);
     let flat = spec.horizontal.unwrap_or_else(|| {
         let band = (spec.width - 110.0) / count as f64;
-        spec.kind == Kind::Dot || widest > band * 1.9 || count > 14
+        spec.kind == Kind::Dot || widest > band * 1.9 || count > 14 || !spec.columns.is_empty()
     });
+    let signed = both_ways(spec);
+    // A gain says so: its colour is not the only sign.
+    let written = |value: f64, places: usize| {
+        let text = beside_unit(show_to(value, places), &spec.y.unit);
+        match text.strip_prefix('-') {
+            _ if !signed => text,
+            Some(rest) => format!("−{rest}"),
+            None if value > 0.0 => format!("+{text}"),
+            None => text,
+        }
+    };
     let from_zero = spec.kind != Kind::Dot;
     let (lo, hi, tick_values) = ticks(
         spec.y.scale,
@@ -35,14 +47,27 @@ pub(super) fn bands(spec: &ChartSpec, paint: &Paint) -> Result<Chart, ChartError
         .map(|value| text_width(&show(*value), LABEL))
         .fold(0.0, f64::max);
     let last_label = text_width(&with_unit(hi, &spec.y.unit), LABEL);
+    let column_widths: Vec<f64> = spec.columns.iter().map(column_width).collect();
+    // Where the names end. A label left of a bar that reaches the end of the axis needs room too.
+    let names = MARGIN + widest.min(spec.width * 0.34) + 12.0;
     let (left, right) = if flat {
+        let before = if signed {
+            text_width(&with_unit(lo, &spec.y.unit), LABEL) + 18.0
+        } else {
+            0.0
+        };
         (
-            MARGIN + widest.min(spec.width * 0.34) + 12.0,
-            spec.width - MARGIN - last_label,
+            names + before,
+            spec.width - MARGIN - last_label - column_widths.iter().sum::<f64>(),
         )
     } else {
         (MARGIN + tick_width + 10.0, spec.width - MARGIN)
     };
+    if right - left < 120.0 {
+        return Err(ChartError::Spec(
+            "names and `columns` leave no room for the bars; shorten them or raise `width`".into(),
+        ));
+    }
     let x_title = axis_title(&spec.x);
     let below = if flat {
         22.0
@@ -59,7 +84,11 @@ pub(super) fn bands(spec: &ChartSpec, paint: &Paint) -> Result<Chart, ChartError
     let theme = paint.theme;
     for value in &tick_values {
         let at = scale.place(*value);
-        let text = show(*value);
+        let text = if signed {
+            show(*value).replace('-', "−")
+        } else {
+            show(*value)
+        };
         if flat {
             frame
                 .canvas
@@ -79,6 +108,11 @@ pub(super) fn bands(spec: &ChartSpec, paint: &Paint) -> Result<Chart, ChartError
             "start",
             &title,
         );
+    }
+    let mut edge = spec.width - MARGIN;
+    for (column, wide) in spec.columns.iter().zip(&column_widths).rev() {
+        frame.value_text(edge, top - TITLE_GAP, "end", theme.muted, &column.name);
+        edge -= wide;
     }
     let along = if flat { base - top } else { right - left };
     let band = along / count as f64;
@@ -128,11 +162,11 @@ pub(super) fn bands(spec: &ChartSpec, paint: &Paint) -> Result<Chart, ChartError
         let middle = start + band * (at as f64 + 0.5);
         if at % every == 0 {
             if flat {
-                let lines = wrap(name, LABEL, left - MARGIN - 10.0);
+                let lines = wrap(name, LABEL, names - MARGIN - 10.0);
                 let first = middle + 4.0 - (lines.len() as f64 - 1.0) * 7.0;
                 for (row, line) in lines.iter().enumerate() {
                     frame.canvas.text(
-                        left - 10.0,
+                        names - 10.0,
                         first + row as f64 * 14.0,
                         TextStyle {
                             size: LABEL,
@@ -152,6 +186,21 @@ pub(super) fn bands(spec: &ChartSpec, paint: &Paint) -> Result<Chart, ChartError
                 }
             }
         }
+        let mut edge = spec.width - MARGIN;
+        for (column, wide) in spec.columns.iter().zip(&column_widths).rev() {
+            frame.canvas.text(
+                edge,
+                middle + 4.0,
+                TextStyle {
+                    size: LABEL,
+                    fill: theme.ink,
+                    weight: 400,
+                    anchor: "end",
+                },
+                &column.values[at],
+            );
+            edge -= wide;
+        }
         let mut total = 0.0;
         for (index, series) in spec.series.iter().enumerate() {
             let Some(value) = series.values[at] else {
@@ -167,7 +216,11 @@ pub(super) fn bands(spec: &ChartSpec, paint: &Paint) -> Result<Chart, ChartError
                 }
                 continue;
             };
-            let color = color_of(spec, paint, index, name);
+            let color = if signed && value < 0.0 && spec.highlight.is_empty() {
+                against(paint)
+            } else {
+                color_of(spec, paint, index, name)
+            };
             let centre = if stacked {
                 middle
             } else {
@@ -218,7 +271,7 @@ pub(super) fn bands(spec: &ChartSpec, paint: &Paint) -> Result<Chart, ChartError
                 }
             }
             // The number itself, where it fits without touching its neighbour.
-            let text = beside_unit(show_to(value, places), &spec.y.unit);
+            let text = written(value, places);
             let wide = text_width(&text, LABEL);
             let past = high.map_or(end, |high| scale.place(high));
             if stacked {
@@ -315,6 +368,12 @@ pub(super) fn bands(spec: &ChartSpec, paint: &Paint) -> Result<Chart, ChartError
         readback::error(&marks, &scale, |mark| mark.cy, |mark| mark.at)
     };
     Ok(frame.finish(marks, error, warnings))
+}
+
+/// How much room a column takes, the space before it included.
+fn column_width(column: &Column) -> f64 {
+    let entries = column.values.iter().map(|text| text_width(text, LABEL));
+    entries.fold(text_width(&column.name, LABEL) * 1.09, f64::max) + 24.0
 }
 
 fn whisker(frame: &mut Frame<'_>, flat: bool, centre: f64, (a, b): (f64, f64)) {

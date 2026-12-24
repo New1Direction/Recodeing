@@ -110,12 +110,19 @@ async fn parts_load_once_and_bring_their_tools_with_them() {
             call("load_riff", json!({"name": "design", "sections": ["nope"]})),
             call("load_riff", json!({"name": "nope"})),
             call("load_riff", json!({})),
+            call("load_riff", json!({"name": "cinematic"})),
             text("ok"),
         ],
         |_| {},
     );
     run.turn("hello").await;
     let results = run.results();
+    // The notes for this model bring in the scene tool's section, not the guide for larger ones.
+    assert!(results[6].contains("<riff part=\"cinematic/scene-tool\" id="));
+    assert!(results[6].contains("<tool name=\"make_scene\">"));
+    assert!(results[6].contains("<riff part=\"cinematic/models\" id="));
+    assert!(!results[6].contains("cinematic/by-hand"), "{}", results[6]);
+    assert!(!results[6].contains("{{"), "{}", results[6]);
     assert!(results[0].contains("<riff part=\"visualize\" id="));
     assert!(results[0].contains("<tool name=\"make_chart\">"));
     assert!(!results[0].contains("{{tool:"), "{}", results[0]);

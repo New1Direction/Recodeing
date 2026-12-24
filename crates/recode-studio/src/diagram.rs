@@ -12,6 +12,7 @@
 
 mod layout;
 mod parts;
+mod positions;
 mod sequence;
 
 use crate::chart::ThemeName;
@@ -454,9 +455,16 @@ fn flow(spec: &DiagramSpec, index: &HashMap<&str, usize>) -> Result<Diagram, Dia
         }
     }
     let margin = 28.0;
-    let title_w = crate::svg::text_width(&spec.title, TITLE_SIZE).min(700.0);
-    let width = (ends.2 - ends.0).max(title_w) + margin * 2.0;
-    let title = wrap(&spec.title, TITLE_SIZE, width - margin * 2.0);
+    // Bold type runs wider than the estimate, which is for text of normal weight.
+    let title_w = (crate::svg::text_width(&spec.title, TITLE_SIZE) * 1.1).min(700.0);
+    let mut inner = (ends.2 - ends.0).max(title_w);
+    // A little more width keeps the key in one row.
+    let key = Legend::one_row(spec);
+    if key <= inner * 1.3 {
+        inner = inner.max(key);
+    }
+    let width = inner + margin * 2.0;
+    let title = wrap(&spec.title, TITLE_SIZE, (width - margin * 2.0) / 1.09);
     let notes = wrap(&spec.note, NOTE_SIZE, width - margin * 2.0);
     let legend = Legend::new(spec, width - margin * 2.0);
     let head = 20.0 + title.len() as f64 * 26.0 + 16.0;

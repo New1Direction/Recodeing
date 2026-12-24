@@ -15,7 +15,8 @@
 //!
 //! Sections are the Markdown files directly in the riff's `sections/` or `references/` folder,
 //! named without `.md`. The section `models` is special: only the part for the model in use is
-//! ever loaded ([`RiffBook::model_notes`]).
+//! ever loaded ([`RiffBook::model_notes`]). A line `{{section:name}}` in that part brings the section
+//! in for those models ([`RiffBook::sections_for_model`]).
 //!
 //! # Limits
 //!
@@ -234,6 +235,20 @@ impl RiffBook {
             };
         }
         Ok(None)
+    }
+
+    /// The sections that the notes for this model bring in, written `{{section:name}}`. This is how
+    /// a riff gives one model a tool and another a guide, without either paying for both.
+    pub fn sections_for_model(&self, riff: &Riff, model: &str) -> Vec<String> {
+        let notes = self.model_notes(riff, model).unwrap_or_default();
+        let known = self.sections(riff);
+        notes
+            .split("{{section:")
+            .skip(1)
+            .filter_map(|rest| rest.split_once("}}"))
+            .map(|(name, _)| name.trim().to_string())
+            .filter(|name| known.contains(name))
+            .collect()
     }
 
     /// The part of the riff's `models` section for this model: the one under the heading that is

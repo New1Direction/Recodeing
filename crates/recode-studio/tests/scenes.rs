@@ -24,7 +24,7 @@ fn the_page_is_one_file_that_names_its_images_and_stops() {
     assert_eq!(page.html, draw(story()).unwrap().html);
     for part in [
         "<h1>Hear",
-        "<h2>$240",
+        "<h2 class=\"brief\">$240",
         "prefers-reduced-motion",
         "Skip the story",
         "alt=\"The recorder\"",
@@ -78,6 +78,65 @@ fn unsafe_or_unreadable_scenes_are_refused_with_the_reason() {
         "make a story",
     );
     refuse(&|v| v["scenes"][0]["parallax"] = json!(1), "unknown field");
+    for src in [
+        "https://fonts.example/a.woff2",
+        "a.woff2\");}</style><script>.woff2",
+        "a.svg",
+    ] {
+        refuse(
+            &|v| v["look"]["fonts"] = json!([{"name": "Own", "src": src}]),
+            "not a font file",
+        );
+    }
+    refuse(
+        &|v| v["look"]["fonts"] = json!([{"name": "x\";}", "src": "a.woff2"}]),
+        "plain font name",
+    );
+    let six = json!({"value": "1", "label": "l"});
+    refuse(
+        &|v| v["scenes"][0]["facts"] = json!([six, six, six, six, six]),
+        "4 facts",
+    );
+}
+
+#[test]
+fn a_story_can_bring_its_font_and_end_in_its_last_scene() {
+    let mut value = story();
+    value["look"]["fonts"] = json!([{"name": "Archivo", "src": "fonts/archivo.woff2"}]);
+    value["look"]["display_font"] = json!("Archivo, sans-serif");
+    value["sections"] = json!([]);
+    let page = draw(value.clone()).unwrap();
+    assert_eq!(page.images, ["a.png", "fonts/archivo.woff2"]);
+    assert!(
+        page.html
+            .contains("@font-face{font-family:\"Archivo\";src:url(\"fonts/archivo.woff2\");")
+    );
+    assert!(
+        page.warnings
+            .iter()
+            .any(|text| text.contains("look something up"))
+    );
+    let fact = json!({"value": "240 g", "label": "weight"});
+    value["scenes"][1]["facts"] = json!([fact, fact, fact, fact, fact, fact]);
+    value["scenes"][1]["actions"] = json!([{"label": "Buy", "href": "#intro"}]);
+    let page = draw(value.clone()).unwrap();
+    assert!(
+        !page
+            .warnings
+            .iter()
+            .any(|text| text.contains("look something up"))
+    );
+
+    // A short name or figure is set like a poster, a sentence is not.
+    value["scenes"][0]["heading"] = json!("Kestrel One");
+    assert!(
+        draw(value.clone())
+            .unwrap()
+            .html
+            .contains("<h1 class=\"brief\">Kestrel One")
+    );
+    value["scenes"][0]["heading"] = json!("Hear the valley");
+    assert!(draw(value).unwrap().html.contains("<h1>Hear the valley"));
 }
 
 #[test]

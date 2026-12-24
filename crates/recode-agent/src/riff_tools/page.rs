@@ -137,7 +137,7 @@ impl Agent {
             Some(Stops::Named(name)) if name == "auto" => match known {
                 Some(stops) => (stops, true),
                 // Made earlier or by hand: even steps through the page.
-                None => (vec![0.0, 0.25, 0.5, 0.75, 1.0], false),
+                None => ((0..8).map(|at| f64::from(at) / 7.0).collect(), false),
             },
             Some(Stops::Named(name)) => {
                 return Err(Stop::Input(format!(
@@ -307,6 +307,7 @@ async fn look(bin: &Path, view: &View, asked: &Asked<'_>) -> Result<Look, String
     }
     const SCROLL: &str = "(async () => { const step = innerHeight * 0.8; const end = Math.min(document.documentElement.scrollHeight, 40000); for (let y = 0; y < end; y += step) { scrollTo(0, y); await new Promise((go) => setTimeout(go, 40)); } scrollTo(0, 0); await new Promise((go) => setTimeout(go, 250)); return document.documentElement.scrollHeight; })()";
     let tall = ws.eval_js(SCROLL).await?.as_f64().unwrap_or(0.0);
+    let riding = ride(ws, view).await?;
     if asked.pictures {
         out.pictures = pictures(ws, view, asked, tall, &mut out.notes).await?;
     }
@@ -341,8 +342,32 @@ async fn look(bin: &Path, view: &View, asked: &Asked<'_>) -> Result<Look, String
         }
     }
     out.findings = audit::judge(&measures, pixels.as_ref(), view.narrow);
+    out.findings.extend(riding);
     out.errors.append(&mut ws.runtime_errors);
     Ok(out)
+}
+
+/// For a page whose picture stays put while people scroll: whether the words hold up all the way.
+async fn ride(ws: &mut crate::browser::LoopbackWs, view: &View) -> Result<Vec<Finding>, String> {
+    let pinned = ws.eval_js(audit::ride::PINNED).await?;
+    let pinned = pinned.as_str().unwrap_or_default();
+    let Some(total) = audit::ride::points(pinned) else {
+        return Ok(Vec::new());
+    };
+    let mut points: Vec<audit::ride::Point> = Vec::new();
+    for from in (0..total).step_by(audit::ride::PART) {
+        let part = ws.eval_js(&audit::ride::part(from, total)).await?;
+        let mut part = serde_json::from_str(part.as_str().unwrap_or_default())
+            .map_err(|error| format!("the ride down the page could not be read: {error}"))?;
+        points.append(&mut part);
+    }
+    let (screens, _): (f64, bool) = serde_json::from_str(pinned).unwrap_or_default();
+    Ok(audit::ride::judge(
+        &points,
+        screens,
+        f64::from(view.width),
+        f64::from(view.height),
+    ))
 }
 
 async fn tall_enough(ws: &mut crate::browser::LoopbackWs) -> f64 {

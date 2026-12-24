@@ -22,6 +22,8 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+pub mod ride;
+
 /// Evaluates to a JSON string that [`Measures`] reads.
 pub const MEASURE: &str = include_str!("audit/measure.js");
 /// Makes text transparent before the picture for [`pixels`].

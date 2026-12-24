@@ -3,17 +3,15 @@
 ```json
 {"out": "site/index.html", "spec": {
   "title": "Tern lamp", "description": "A lamp that folds flat.",
-  "look": {"ground": "#e9e4da", "ink": "#1c1a17", "accent": "#b4441f", "display_font": "...", "body_font": "...", "display_weight": 600},
+  "look": {"ground": "#e9e4da", "ink": "#1c1a17", "accent": "#b4441f", "display_font": "Own, sans-serif", "body_font": "...", "display_weight": 700, "fonts": [{"name": "Own", "src": "fonts/own.woff2"}]},
   "bar": {"name": "Tern", "action": {"label": "Order the lamp", "href": "#order"}},
   "world": [{"src": "art/room-day.svg", "alt": "A desk by a window", "depth": "back", "poses": [{"scale": 1.05}, {}, {"scale": 1.15, "x": -4}]},
             {"src": "art/night.svg", "poses": [{"opacity": 0}, {"opacity": 0}, {}]}],
   "scenes": [
     {"id": "open", "heading": "Folds flat", "body": "...", "place": "left", "length": 1.4,
-     "layers": [{"src": "art/lamp.svg", "alt": "The lamp, open", "fit": "contain", "focus": [80, 50], "focus_narrow": [50, 30], "to": {"y": -4}}],
-     "facts": [{"value": "11 mm", "label": "folded"}]},
+     "layers": [{"src": "art/lamp.svg", "alt": "The lamp, open", "fit": "contain", "focus": [80, 50], "focus_narrow": [50, 30], "to": {"y": -4}}]},
     {"id": "hinge", "heading": "One hinge", "place": "top_right", "world": false, "ground": "#1c1a17", "ink": "#ffffff", "layers": [{"src": "art/hinge.svg", "alt": "The hinge"}]},
-    {"id": "night", "heading": "Warm at night", "place": "bottom_left", "ground": "#14110d", "ink": "#ffffff"}],
-  "sections": [{"id": "order", "heading": "Price and sizes", "body": "...", "facts": [], "actions": []}], "footer": "..."}}
+    {"id": "order", "heading": "€140", "place": "left", "ground": "#14110d", "ink": "#ffffff", "facts": [{"value": "11 mm", "label": "folded"}], "actions": [{"label": "Order", "href": "/order"}]}], "footer": "..."}}
 ```
 
 - `world`: up to 8 pictures behind all scenes. `poses`: one for each scene, or two for the start and end of the story. A scene with `"world": false` covers it.

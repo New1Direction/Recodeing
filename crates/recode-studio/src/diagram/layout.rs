@@ -7,6 +7,7 @@
 //!
 //! Inside this file `along` is the direction layers follow and `across` runs within a layer.
 
+use super::positions::{align, ports, solve};
 use super::{Direction, Rect};
 use crate::svg::num;
 use std::fmt::Write as _;
@@ -118,12 +119,12 @@ pub(super) struct Placed {
 }
 
 /// A place in a layer: a real box, a label, or the point where a long link passes.
-struct Slot {
-    layer: usize,
-    across: f64,
-    along: f64,
-    group: Option<usize>,
-    real: bool,
+pub(super) struct Slot {
+    pub(super) layer: usize,
+    pub(super) across: f64,
+    pub(super) along: f64,
+    pub(super) group: Option<usize>,
+    pub(super) real: bool,
 }
 
 pub(super) fn place(
@@ -145,6 +146,7 @@ pub(super) fn place(
         }
     };
     let layers = layer(count, links, &ends);
+    let main = main_path(count, links.len(), &layers, &ends);
     // Even layers hold boxes, odd ones hold labels, so every label sits between two layers.
     let mut slots: Vec<Slot> = (0..count)
         .map(|node| {
@@ -185,12 +187,17 @@ pub(super) fn place(
         }
         chains.push(chain);
     }
-    let pairs: Vec<(usize, usize)> = chains
-        .iter()
-        .flat_map(|chain| chain.windows(2).map(|pair| (pair[0], pair[1])))
-        .collect();
+    let steps = |on_main: bool| {
+        chains
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| !on_main || main[*at])
+            .flat_map(|(_, chain)| chain.windows(2).map(|pair| (pair[0], pair[1])))
+            .collect::<Vec<(usize, usize)>>()
+    };
+    let pairs = steps(false);
     let (rows, crossings) = order(&slots, &pairs);
-    let mut centres = solve(&slots, &pairs, &rows);
+    let mut centres = solve(&slots, &pairs, &steps(true), &rows);
 
     // Layer positions along the flow.
     let thickness: Vec<f64> = rows
@@ -237,7 +244,7 @@ pub(super) fn place(
             }
         })
         .collect();
-    let ports = ports(&chains, &centres, &slots, count);
+    let ports = ports(&chains, &main, &centres, &slots, count);
     align(&mut centres, &chains, &ports, &slots, &rows);
     let paths = links
         .iter()
@@ -416,6 +423,38 @@ fn layer(count: usize, links: &[Link], ends: &impl Fn(usize) -> (usize, usize)) 
     layers
 }
 
+/// The links of the longest walk from layer to layer, the first listed where several are equally
+/// long. Drawn straight, it is the line a reader follows. A walk of fewer than three links is not
+/// singled out.
+fn main_path(
+    count: usize,
+    links: usize,
+    layers: &[usize],
+    ends: &impl Fn(usize) -> (usize, usize),
+) -> Vec<bool> {
+    let mut nodes: Vec<usize> = (0..count).collect();
+    nodes.sort_by_key(|node| (std::cmp::Reverse(layers[*node]), *node));
+    // For each box: how many links the longest walk from it has, and its first link.
+    let mut best: Vec<(usize, Option<usize>)> = vec![(0, None); count];
+    for node in &nodes {
+        for at in 0..links {
+            let (top, bottom) = ends(at);
+            if top == *node && layers[bottom] == layers[top] + 1 && best[bottom].0 + 1 > best[top].0
+            {
+                best[top] = (best[bottom].0 + 1, Some(at));
+            }
+        }
+    }
+    let mut main = vec![false; links];
+    let start = (0..count).max_by_key(|node| (best[*node].0, std::cmp::Reverse(*node)));
+    let mut walk = start.filter(|node| best[*node].0 >= 3);
+    while let Some(at) = walk.and_then(|node| best[node].1) {
+        main[at] = true;
+        walk = Some(ends(at).1);
+    }
+    main
+}
+
 fn count_crossings(slots: &[Slot], pairs: &[(usize, usize)], place: &[usize]) -> usize {
     let mut by_layer: std::collections::BTreeMap<usize, Vec<(usize, usize)>> = Default::default();
     for (a, b) in pairs {
@@ -518,210 +557,9 @@ fn order(slots: &[Slot], pairs: &[(usize, usize)]) -> (Vec<Vec<usize>>, usize) {
     (best.1, best.0)
 }
 
-/// How far apart the centres of two neighbours in a layer must be.
-fn least_gap(slots: &[Slot], a: usize, b: usize) -> f64 {
-    let base = if slots[a].real && slots[b].real {
-        32.0
-    } else {
-        18.0
-    };
-    let apart = if slots[a].group == slots[b].group {
-        0.0
-    } else {
-        34.0
-    };
-    (slots[a].across + slots[b].across) / 2.0 + base + apart
-}
-
-/// Move labels and passing points in line with the box they lead to, or else the one they come
-/// from, where their neighbours leave room: one bend instead of two.
-fn align(
-    centres: &mut [f64],
-    chains: &[Vec<usize>],
-    ports: &[(f64, f64)],
-    slots: &[Slot],
-    rows: &[Vec<usize>],
-) {
-    let mut place = vec![0usize; slots.len()];
-    for row in rows {
-        for (index, slot) in row.iter().enumerate() {
-            place[*slot] = index;
-        }
-    }
-    let fits = |centres: &[f64], slot: usize, to: f64| {
-        let row = &rows[slots[slot].layer];
-        let at = place[slot];
-        let before = at.checked_sub(1).map(|at| row[at]);
-        let after = row.get(at + 1).copied();
-        before.is_none_or(|b| to - centres[b] >= least_gap(slots, b, slot) - 0.01)
-            && after.is_none_or(|a| centres[a] - to >= least_gap(slots, slot, a) - 0.01)
-    };
-    for (chain, port) in chains.iter().zip(ports) {
-        let last = chain.len() - 1;
-        for step in (1..last).rev() {
-            let onward = if step + 1 == last {
-                port.1
-            } else {
-                centres[chain[step + 1]]
-            };
-            let back = if step == 1 {
-                port.0
-            } else {
-                centres[chain[step - 1]]
-            };
-            if let Some(to) = [onward, back]
-                .into_iter()
-                .find(|to| fits(centres, chain[step], *to))
-            {
-                centres[chain[step]] = to;
-            }
-        }
-    }
-}
-
-/// Centres across each layer: every layer in turn moves to the average of its neighbours, as far
-/// as its order and gaps allow.
-fn solve(slots: &[Slot], pairs: &[(usize, usize)], rows: &[Vec<usize>]) -> Vec<f64> {
-    let gap = |a: usize, b: usize| least_gap(slots, a, b);
-    let mut centres = vec![0.0; slots.len()];
-    for row in rows {
-        let mut at = 0.0;
-        for (index, slot) in row.iter().enumerate() {
-            if index > 0 {
-                at += gap(row[index - 1], *slot);
-            }
-            centres[*slot] = at;
-        }
-        let shift = at / 2.0;
-        for slot in row {
-            centres[*slot] -= shift;
-        }
-    }
-    for round in 0..40 {
-        let walk: Vec<usize> = if round % 2 == 0 {
-            (0..rows.len()).collect()
-        } else {
-            (0..rows.len()).rev().collect()
-        };
-        for layer in walk {
-            let row = &rows[layer];
-            let wanted: Vec<(f64, f64)> = row
-                .iter()
-                .map(|slot| {
-                    let mut sum = 0.0;
-                    let mut weight = 0.0;
-                    for (a, b) in pairs {
-                        let other = if a == slot {
-                            *b
-                        } else if b == slot {
-                            *a
-                        } else {
-                            continue;
-                        };
-                        // A pull between two passing points matters most: it keeps long links straight.
-                        let pull = if slots[*slot].real || slots[other].real {
-                            1.0
-                        } else {
-                            4.0
-                        };
-                        sum += centres[other] * pull;
-                        weight += pull;
-                    }
-                    if weight > 0.0 {
-                        (sum / weight, weight)
-                    } else {
-                        (centres[*slot], 0.05)
-                    }
-                })
-                .collect();
-            let mut offsets = vec![0.0; row.len()];
-            for index in 1..row.len() {
-                offsets[index] = offsets[index - 1] + gap(row[index - 1], row[index]);
-            }
-            for (slot, value) in row.iter().zip(isotonic(&wanted, &offsets)) {
-                centres[*slot] = value;
-            }
-        }
-    }
-    centres
-}
-
-/// The positions closest to `wanted` (value, weight) that keep at least the given offsets apart:
-/// pool adjacent violators.
-fn isotonic(wanted: &[(f64, f64)], offsets: &[f64]) -> Vec<f64> {
-    let mut pools: Vec<(f64, f64, usize)> = Vec::new();
-    for ((value, weight), offset) in wanted.iter().zip(offsets) {
-        let mut pool = (value - offset, *weight, 1usize);
-        while let Some(last) = pools.last().copied() {
-            if last.0 <= pool.0 {
-                break;
-            }
-            pools.pop();
-            let weight = last.1 + pool.1;
-            pool = (
-                (last.0 * last.1 + pool.0 * pool.1) / weight,
-                weight,
-                last.2 + pool.2,
-            );
-        }
-        pools.push(pool);
-    }
-    pools
-        .iter()
-        .flat_map(|(value, _, size)| std::iter::repeat_n(*value, *size))
-        .zip(offsets)
-        .map(|(value, offset)| value + offset)
-        .collect()
-}
-
-/// Where each link leaves and enters its boxes: spread along the side in the order of the other
-/// ends, so links that share a box do not share a point.
-fn ports(chains: &[Vec<usize>], centres: &[f64], slots: &[Slot], count: usize) -> Vec<(f64, f64)> {
-    let mut out = vec![(0.0, 0.0); chains.len()];
-    for node in 0..count {
-        for leaving in [true, false] {
-            let mut ends: Vec<(f64, usize)> = chains
-                .iter()
-                .enumerate()
-                .filter(|(_, chain)| chain.len() > 1)
-                .filter_map(|(at, chain)| {
-                    let last = chain.len() - 1;
-                    if leaving && chain[0] == node {
-                        Some((centres[chain[1]], at))
-                    } else if !leaving && chain[last] == node {
-                        Some((centres[chain[last - 1]], at))
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            ends.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-            let room = (slots[node].across - 28.0).max(8.0);
-            let step = (room / ends.len().max(1) as f64).min(26.0);
-            let shift = (ends.len() as f64 - 1.0) / 2.0;
-            for (index, (_, at)) in ends.iter().enumerate() {
-                let place = centres[node] + (index as f64 - shift) * step;
-                if leaving {
-                    out[*at].0 = place;
-                } else {
-                    out[*at].1 = place;
-                }
-            }
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn isotonic_positions_keep_order_and_gaps_and_move_least() {
-        let wanted = [(10.0, 1.0), (0.0, 1.0), (50.0, 1.0)];
-        let placed = isotonic(&wanted, &[0.0, 20.0, 40.0]);
-        assert_eq!(placed, vec![-5.0, 15.0, 50.0]);
-    }
 
     #[test]
     fn a_cycle_is_opened_by_turning_one_link() {

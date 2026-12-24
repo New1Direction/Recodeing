@@ -126,3 +126,52 @@ fn messages_are_numbered_and_a_band_marks_those_that_belong_together() {
     party["nodes"][0]["group"] = json!("g");
     assert!(draw(party).unwrap_err().contains("not parties"));
 }
+
+#[test]
+fn the_longest_way_through_is_drawn_as_one_straight_line() {
+    let node = |id: &str| json!({"id": id, "label": id});
+    let edge = |from: &str, to: &str, label: &str| json!({"from": from, "to": to, "label": label});
+    let nodes = ["new", "taken", "moving", "waiting", "given", "lost", "back"].map(node);
+    let made = draw(json!({"title": "States of a parcel", "direction": "down", "nodes": nodes,
+        "edges": [edge("new", "taken", "take"), edge("taken", "moving", "scan"), edge("moving", "waiting", "drop"),
+            edge("waiting", "given", "pick up"), edge("taken", "lost", "lose"), edge("moving", "lost", "lose"),
+            edge("moving", "back", "refuse"), edge("waiting", "back", "run out")]}))
+    .unwrap();
+    // Every part of the first four links has the same x.
+    for at in 0..4 {
+        let start = made.svg.find(&format!("data-edge=\"{at}\"")).unwrap();
+        let path = &made.svg[start..];
+        let d = path
+            .split(" d=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap();
+        let numbers: Vec<f64> = d
+            .split(|ch: char| !(ch.is_ascii_digit() || ch == '.' || ch == '-'))
+            .filter_map(|text| text.parse().ok())
+            .collect();
+        assert!(
+            numbers
+                .iter()
+                .step_by(2)
+                .all(|x| (x - numbers[0]).abs() < 0.1),
+            "link {at}: {d}"
+        );
+    }
+}
+
+#[test]
+fn a_long_title_stays_inside_the_drawing() {
+    let mut value = chain(2, "down");
+    value["title"] = json!("A parcel can end three ways: delivered, returned or lost");
+    let made = draw(value).unwrap();
+    let title = "A parcel can end three ways: delivered, returned or lost";
+    let before = &made.svg[..made.svg.rfind(title).unwrap()];
+    let size = before.rsplit("font-size=\"").next().unwrap();
+    let size: f64 = size.split('"').next().unwrap().parse().unwrap();
+    // Bold letters are about a tenth wider than the estimate.
+    let estimate = recode_studio::svg::text_width(title, size) * 1.1;
+    assert!(made.width >= estimate + 56.0 - 0.1, "{}", made.width);
+}

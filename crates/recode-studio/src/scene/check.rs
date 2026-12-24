@@ -102,6 +102,24 @@ pub(super) fn check(spec: &SceneSpec, warnings: &mut Vec<String>) -> Result<Colo
             return fail(format!("`{font}` is not a plain list of font names"));
         }
     }
+    for font in &look.fonts {
+        let kind = font.src.rsplit('.').next().unwrap_or_default();
+        // Plain letters only: the path stands in the style sheet.
+        let plain = |c: char| c.is_ascii_alphanumeric() || " -_./".contains(c);
+        if !safe_image(&font.src)
+            || !font.src.chars().all(plain)
+            || !["woff2", "woff", "ttf", "otf"].contains(&kind)
+        {
+            return fail(format!(
+                "`{}` is not a font file given by a path relative to the page",
+                font.src
+            ));
+        }
+        let plain = |c: char| c.is_alphanumeric() || " -_".contains(c);
+        if font.name.is_empty() || !font.name.chars().all(plain) {
+            return fail(format!("`{}` is not a plain font name", font.name));
+        }
+    }
     if look
         .display_weight
         .is_some_and(|weight| !(100..=900).contains(&weight))
@@ -147,9 +165,10 @@ pub(super) fn check(spec: &SceneSpec, warnings: &mut Vec<String>) -> Result<Colo
                 "{name} has too much text for a stage: 90 characters of heading and 420 of body fit. Use `sections` for the rest"
             ));
         }
-        if scene.layers.len() > 4 || scene.facts.len() > 4 || scene.actions.len() > 2 {
+        let facts = if at + 1 == spec.scenes.len() { 6 } else { 4 };
+        if scene.layers.len() > 4 || scene.facts.len() > facts || scene.actions.len() > 2 {
             return fail(format!(
-                "{name}: at most 4 layers, 4 facts and 2 actions fit"
+                "{name}: at most 4 layers, {facts} facts and 2 actions fit"
             ));
         }
         if !scene
@@ -234,8 +253,15 @@ pub(super) fn check(spec: &SceneSpec, warnings: &mut Vec<String>) -> Result<Colo
             return fail(format!("`#{target}` leads nowhere on the page"));
         }
     }
-    if spec.sections.is_empty() {
-        warnings.push("no `sections` after the story: readers who skip it find nothing".into());
+    let ends_with_facts = spec
+        .scenes
+        .last()
+        .is_some_and(|scene| !scene.facts.is_empty() && !scene.actions.is_empty());
+    if spec.sections.is_empty() && !ends_with_facts {
+        warnings.push(
+            "the last scene has no `facts` with `actions` and there are no `sections`: people who came to look something up find nothing"
+                .into(),
+        );
     }
     Ok(Colors {
         ground,

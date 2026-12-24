@@ -31,9 +31,10 @@
   const held = asked.has("p") ? clamp(Number(asked.get("p")) || 0) : null;
   const pointer = { x: 0, y: 0 };
   // How much of a scene is spent handing over to the next one, at its end.
-  const HAND = 0.14;
+  const HAND = 0.1;
   // And how much its words take to come and to go. They are gone before the next scene shows.
-  const WORDS = 0.1;
+  // Short, because whoever stops scrolling in the middle of it cannot read them.
+  const WORDS = 0.04;
 
   function place(layer, [x, y, scale, turn, opacity], reach) {
     layer.style.transform =
@@ -56,7 +57,15 @@
     const at = keys.findIndex(([when]) => when > p);
     const [to, from] = [keys.at(at), keys[Math.max((at < 0 ? keys.length : at) - 1, 0)]];
     const q = to[0] > from[0] ? smooth(clamp((p - from[0]) / (to[0] - from[0]))) : 0;
-    for (const { layer, poses, reach } of world) place(layer, between(poses[from[1]], poses[to[1]], q), reach);
+    // Pictures change over while one scene hands over to the next. Were they to fade for as long as
+    // the camera moves, two seasons would lie on each other for most of the way.
+    const change = to[1] === from[1] + 1 ? smooth(arrived(to[1], p)) : q;
+    for (const { layer, poses, reach } of world) {
+      const [a, b] = [poses[from[1]], poses[to[1]]];
+      const pose = between(a, b, q);
+      pose[4] = a[4] + (b[4] - a[4]) * change;
+      place(layer, pose, reach);
+    }
   }
 
   // How far a scene has come in, 0 to 1. It is all there when its own stretch begins.

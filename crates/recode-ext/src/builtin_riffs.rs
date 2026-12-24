@@ -35,7 +35,7 @@ macro_rules! riff {
 /// Every built-in riff, sorted by name.
 pub const BUILTIN_RIFFS: &[BuiltinRiff] = &[
     riff!("autoresearch": "ideas", "measuring", "models"),
-    riff!("cinematic": "images", "models", "scenes"),
+    riff!("cinematic": "by-hand", "images", "models", "scene-tool"),
     riff!("design": "checks", "direction", "models", "motion", "type"),
     riff!("research": "conflicts", "models", "parallel", "report"),
     riff!("visualize": "charts", "diagrams", "interactive", "models"),

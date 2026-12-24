@@ -1,8 +1,13 @@
-## claude-opus-5-6, claude-opus-5-5, claude-fable
-Write the scene list first. Write all pictures as SVG files in one command, then call `make_scene` once with everything. Detail that nobody sees at a glance is not worth drawing: light, silhouette and scale carry the picture. After that change single values with `set`.
+## claude-opus-5-6, claude-opus-5-5, claude-fable, claude-sonnet-5-6
+{{section:by-hand}}
+Write this page yourself, by hand. `make_scene` exists for a quick draft; its pages look plainer than what you can make.
 
 ## claude-haiku
-Use four scenes, a world of two pictures and one subject per scene. Use `set` to change single values.
+{{section:scene-tool}}
+{{section:images}}
+Use `make_scene`. Four or five scenes, a world of two pictures and one subject per scene. Use `set` to change single values.
 
 ## *
-Write the scene list first. Make all pictures in one go, call `make_scene` once with everything, then use `set` for single changes.
+{{section:scene-tool}}
+{{section:images}}
+Use `make_scene`. Write the scene list first, make all pictures in one go, call the tool once with everything, then use `set` for single changes.

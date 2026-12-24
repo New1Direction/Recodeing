@@ -260,6 +260,14 @@ impl Legend {
         Self { items }
     }
 
+    /// How wide the key would be in one row.
+    pub(super) fn one_row(spec: &DiagramSpec) -> f64 {
+        let key = Self::new(spec, f64::INFINITY);
+        key.items.last().map_or(0.0, |(_, words, x, _)| {
+            x + SIGN + 8.0 + text_width(words, NOTE_SIZE)
+        })
+    }
+
     pub(super) fn height(&self) -> f64 {
         self.items
             .last()

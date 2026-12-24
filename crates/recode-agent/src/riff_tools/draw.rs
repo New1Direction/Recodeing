@@ -303,7 +303,7 @@ fn draw_scene(spec: &Value) -> Result<Drawing, String> {
     Ok(Drawing {
         text: made.html,
         about: format!(
-            "{} scenes, {} pictures. Look at it with check_page and \"stops\": \"auto\".",
+            "{} scenes, {} pictures and fonts. Look at it with check_page and \"stops\": \"auto\".",
             spec.scenes.len(),
             made.images.len()
         ),

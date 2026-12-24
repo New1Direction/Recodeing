@@ -482,6 +482,11 @@ async fn a_page_is_drawn_measured_and_judged() {
         "<!doctype html><html lang=en><head><meta name=viewport content='width=device-width'><title>Bad</title></head><body><main><h1 style='color:#ccc;background:#fff'>Pale heading</h1><div style='width:900px'>wide</div><img src=none.png><button></button></main></body></html>",
     )
     .unwrap();
+    fs::write(
+        s.project.join("ride.html"),
+        "<!doctype html><html lang=en><head><meta name=viewport content='width=device-width'><title>Ride</title></head><body><main style='height:600vh'><section style='position:sticky;top:0;height:100vh'><h1 style='opacity:.4'>Faint all the way</h1></section></main></body></html>",
+    )
+    .unwrap();
     let mut run = s.with_riffs(
         vec![
             tool(
@@ -494,6 +499,10 @@ async fn a_page_is_drawn_measured_and_judged() {
             tool("check_page", json!({"page": "story.html", "stops": "auto"})),
             tool("check_page", json!({"page": "bad.html"})),
             tool("check_page", json!({"page": "http://localhost:1/"})),
+            tool(
+                "check_page",
+                json!({"page": "ride.html", "stops": "auto", "views": ["desktop"]}),
+            ),
             text("ok"),
         ],
         |_| {},
@@ -501,6 +510,13 @@ async fn a_page_is_drawn_measured_and_judged() {
     run.turn("hello").await;
     let results = run.results();
     assert!(results[0].contains("does not exist yet"), "{}", results[0]);
+    // The story is ridden through too, and its words stand clear all the way.
+    assert!(!results[2].contains("half_faded"), "{}", results[2]);
+    assert!(
+        results[5].contains("no_words") || results[5].contains("half_faded"),
+        "{}",
+        results[5]
+    );
     assert!(
         results[2].contains("story.html: 0 errors"),
         "{}",

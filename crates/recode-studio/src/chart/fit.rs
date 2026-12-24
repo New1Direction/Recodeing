@@ -99,7 +99,7 @@ impl Line {
         )
     }
 
-    /// The line under the points, drawn no further than the data.
+    /// The line, drawn no further than the data.
     pub(super) fn draw(
         &self,
         frame: &mut Frame<'_>,

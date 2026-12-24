@@ -36,7 +36,8 @@ impl<'a> Frame<'a> {
             anchor: "start",
         };
         let mut y = MARGIN + 4.0;
-        for line in wrap(&spec.title, 22.0, inner) {
+        // Bold type runs wider than the estimate, which is for text of normal weight.
+        for line in wrap(&spec.title, 22.0, inner / 1.09) {
             y += 18.0;
             canvas.text(MARGIN, y, style(22.0, theme.ink, 650), &line);
             y += 10.0;
@@ -187,6 +188,40 @@ pub(super) fn color_of<'a>(
         &paint.series[0]
     } else {
         paint.theme.quiet
+    }
+}
+
+/// Whether the bars go both ways from zero, so that losses get a colour of their own.
+pub(super) fn both_ways(spec: &ChartSpec) -> bool {
+    let has = |side: fn(&f64) -> bool| {
+        spec.series
+            .iter()
+            .any(|one| one.values.iter().flatten().any(side))
+    };
+    spec.kind == Kind::Bar
+        && spec.series.len() == 1
+        && has(|value| *value > 0.0)
+        && has(|value| *value < 0.0)
+}
+
+/// The series colour that differs most from the first one: for what stands against it.
+pub(super) fn against(paint: &Paint) -> &str {
+    let parts = |text: &str| {
+        let color = crate::color::Rgba::parse(text).unwrap_or(crate::color::Rgba::solid(0, 0, 0));
+        [color.r, color.g, color.b].map(f64::from)
+    };
+    let first = parts(&paint.series[0]);
+    let far = |text: &String| -> f64 {
+        let other = parts(text);
+        (0..3).map(|at| (first[at] - other[at]).powi(2)).sum()
+    };
+    // The second colour is made to go with the first; the others are for when it is too close.
+    match paint.series.get(1) {
+        Some(second) if far(second) > 14_000.0 => second,
+        _ => paint.series[1..]
+            .iter()
+            .max_by(|a, b| far(a).total_cmp(&far(b)))
+            .map_or(paint.theme.ink, String::as_str),
     }
 }
 

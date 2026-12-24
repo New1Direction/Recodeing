@@ -88,8 +88,14 @@ pub(crate) fn assemble(
             known.join(", ")
         ));
     };
+    let mut sections = ask.sections.clone();
+    for section in book.sections_for_model(riff, &ask.model) {
+        if !sections.contains(&section) {
+            sections.push(section);
+        }
+    }
     let plan = book
-        .plan(&ask.name, &ask.sections, ask.reach)
+        .plan(&ask.name, &sections, ask.reach)
         .map_err(|error| error.to_string())?;
     let mut tools: HashSet<String> = seen.clone();
     let mut out = Assembled {
@@ -168,12 +174,22 @@ fn add_model_notes(book: &RiffBook, ask: &Load, seen: &HashSet<String>, out: &mu
     let Some(notes) = book.model_notes(riff, &ask.model) else {
         return;
     };
+    // A line that only brings in a section has done its work.
+    let notes = notes
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("{{section:"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let notes = notes.trim();
+    if notes.is_empty() {
+        return;
+    }
     let (part, id) = (
         PartName {
             riff: ask.name.clone(),
             section: Some("models".into()),
         },
-        short_hash(&notes),
+        short_hash(notes),
     );
     if seen.contains(&format!("id:{id}")) {
         return;

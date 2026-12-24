@@ -20,8 +20,8 @@
 //!
 //! # Limits
 //!
-//! Layers are flat pictures moved by CSS transforms, not a 3D scene. Fonts are the reader's own:
-//! nothing is downloaded. Whether text is readable over a picture is measured by the page check,
+//! Layers are flat pictures moved by CSS transforms, not a 3D scene. Fonts are the reader's own or
+//! files next to the page: nothing is downloaded. Whether text is readable over a picture is measured by the page check,
 //! not here.
 
 use crate::color::Rgba;
@@ -52,7 +52,7 @@ impl Coded for SceneError {
 #[derive(Clone, Debug)]
 pub struct ScenePage {
     pub html: String,
-    /// Every image the page names, once each, in order.
+    /// Every picture and font file the page names, once each, in order.
     pub images: Vec<String>,
     /// Progress values, one in the middle of each scene, for screenshots.
     pub stops: Vec<f64>,
@@ -61,6 +61,9 @@ pub struct ScenePage {
 
 /// Headings above this many characters are set smaller.
 const LONG_HEADING: usize = 30;
+/// A name or a figure of up to this many characters, none of its words above the second number, is
+/// set as large as a poster.
+const BRIEF_HEADING: (usize, usize) = (14, 8);
 const DEFAULT_FONT: &str = "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
 
 pub fn render(spec: &SceneSpec) -> Result<ScenePage, SceneError> {
@@ -132,13 +135,22 @@ pub fn render(spec: &SceneSpec) -> Result<ScenePage, SceneError> {
         spec.look.display_weight.unwrap_or(650),
         num(total)
     );
+    let mut faces = String::new();
+    for font in &spec.look.fonts {
+        let _ = writeln!(
+            faces,
+            "@font-face{{font-family:\"{}\";src:url(\"{}\");font-weight:100 900;font-display:swap}}",
+            font.name, font.src
+        );
+        images.push(font.src.clone());
+    }
     let html = format!(
         concat!(
             "<!doctype html>\n<html lang=\"{lang}\">\n<head>\n<meta charset=\"utf-8\">\n",
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n",
             "<title>{title}</title>\n<meta name=\"description\" content=\"{description}\">\n",
             "<meta name=\"theme-color\" content=\"{ground}\">\n",
-            "<style>\n:root{{{vars}}}\n{style}</style>\n</head>\n<body{pointer}>\n",
+            "<style>\n{faces}:root{{{vars}}}\n{style}</style>\n</head>\n<body{pointer}>\n",
             "<a class=\"skip\" href=\"#after\">Skip the story</a>\n<main>\n",
             "<div class=\"track\" id=\"track\">\n<div class=\"stage\">\n{body}</div>\n</div>\n",
             "<div id=\"after\" tabindex=\"-1\">\n{after}</div>\n</main>\n{footer}",
@@ -148,6 +160,7 @@ pub fn render(spec: &SceneSpec) -> Result<ScenePage, SceneError> {
         title = escape(&spec.title),
         description = escape(&spec.description),
         ground = colors.ground,
+        faces = faces,
         vars = vars,
         style = include_str!("scene/scene.css"),
         pointer = if spec.pointer { " data-pointer" } else { "" },
@@ -267,10 +280,12 @@ fn write_scene(
     let _ = write!(
         out,
         "</div>\n<div class=\"words\">\n<{level}{}>{}</{level}>\n",
-        if scene.heading.chars().count() > LONG_HEADING {
-            " class=\"long\""
-        } else {
-            ""
+        match scene.heading.chars().count() {
+            long if long > LONG_HEADING => " class=\"long\"",
+            brief
+                if brief <= BRIEF_HEADING.0 && longest_word(&scene.heading) <= BRIEF_HEADING.1 =>
+                " class=\"brief\"",
+            _ => "",
         },
         escape(&scene.heading)
     );
@@ -278,6 +293,11 @@ fn write_scene(
     write_facts(out, &scene.facts);
     write_actions(out, &scene.actions);
     out.push_str("</div>\n</section>\n");
+}
+
+fn longest_word(text: &str) -> usize {
+    let words = text.split_whitespace().map(|word| word.chars().count());
+    words.max().unwrap_or(0)
 }
 
 fn classes(depth: Depth, fit: Fit) -> String {
