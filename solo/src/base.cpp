@@ -301,12 +301,18 @@ std::string data_home() { return home_for("data", "XDG_DATA_HOME", "/.local/shar
 std::string config_home() { return home_for("config", "XDG_CONFIG_HOME", "/.config"); }
 
 u64 peak_rss_kib() {
-  rusage usage{};
-  if (getrusage(RUSAGE_SELF, &usage) != 0) return 0;
 #ifdef __APPLE__
-  return static_cast<u64>(usage.ru_maxrss) / 1024;  // bytes there
+  rusage usage{};
+  return getrusage(RUSAGE_SELF, &usage) == 0 ? static_cast<u64>(usage.ru_maxrss) / 1024 : 0;  // bytes there
 #else
-  return static_cast<u64>(usage.ru_maxrss);
+  // Not getrusage: its figure is carried over exec, so it would be that of whoever started us.
+  Fd fd(::open("/proc/self/status", O_RDONLY | O_CLOEXEC));
+  char buf[4096];
+  ssize_t got = fd ? ::read(fd.get(), buf, sizeof buf - 1) : 0;
+  if (got <= 0) return 0;
+  buf[got] = 0;
+  const char *line = strstr(buf, "VmHWM:");
+  return line != nullptr ? strtoull(line + 6, nullptr, 10) : 0;
 #endif
 }
 

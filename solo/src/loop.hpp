@@ -190,7 +190,7 @@ class Loop {
   std::function<void(int)> on_signal;
   void watch_signals();
 
-  u64 wakeups() const { return wakeups_; }  // times the kernel woke the loop
+  u64 wakeups() const { return wakeups_; }  // times the loop slept and was woken
 
  private:
   friend class Waiter;

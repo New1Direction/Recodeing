@@ -509,12 +509,10 @@ void count_tests(sv output, Check &check) {
     std::optional<u64> total;
     for (sv word : words) {
       for (size_t at = output.find(word); at != sv::npos; at = output.find(word, at + 1)) {
-        size_t end = at;
-        while (end > 0 && output[end - 1] == ' ') end--;
-        size_t begin = end;
+        size_t begin = at;
         while (begin > 0 && output[begin - 1] >= '0' && output[begin - 1] <= '9') begin--;
         u64 count = 0;
-        if (end != at && parse_u64(output.substr(begin, end - begin), count)) total = total.value_or(0) + count;
+        if (parse_u64(output.substr(begin, at - begin), count)) total = total.value_or(0) + count;
       }
     }
     return total;

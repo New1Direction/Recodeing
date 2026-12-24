@@ -227,7 +227,7 @@ void Loop::poll(i64 timeout_ms) {
 #ifdef __linux__
   epoll_event events[kBatch];
   int count = epoll_wait(kernel_, events, kBatch, static_cast<int>(std::min<i64>(timeout_ms, INT32_MAX)));
-  wakeups_++;
+  wakeups_ += timeout_ms != 0;
   for (int i = 0; i < count; i++) {
     u32 got = events[i].events;
     bool broken = (got & (EPOLLHUP | EPOLLERR)) != 0;
@@ -240,7 +240,7 @@ void Loop::poll(i64 timeout_ms) {
   struct kevent events[kBatch];
   timespec limit{static_cast<time_t>(timeout_ms / 1000), static_cast<long>(timeout_ms % 1000) * 1000000L};
   int count = kevent(kernel_, nullptr, 0, events, kBatch, timeout_ms < 0 ? nullptr : &limit);
-  wakeups_++;
+  wakeups_ += timeout_ms != 0;
   for (int i = 0; i < count; i++)
     on_event(static_cast<int>(events[i].ident), events[i].filter == EVFILT_READ ? 1 : 2);
 #endif
