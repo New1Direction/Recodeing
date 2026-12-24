@@ -1,0 +1,103 @@
+#include <algorithm>
+
+#include "provider.hpp"
+
+namespace solo {
+
+static constexpr ModelInfo kModels[] = {
+#include "models_table.inc"
+};
+
+const ModelInfo *model_info(sv id) {
+  for (const ModelInfo &model : kModels) {
+    if (id == model.id) return &model;
+  }
+  return nullptr;
+}
+
+std::optional<u64> Usage::prompt() const {
+  if (!input) return std::nullopt;
+  return *input + cache_read.value_or(0) + cache_write.value_or(0);
+}
+
+static const Price &price_for(const ModelInfo &model, u64 prompt) {
+  if (model.long_from != 0 && prompt > model.long_from) return model.long_price;
+  if (model.change_at != 0 && wall_ms() / 1000 >= model.change_at) return model.new_price;
+  return model.price;
+}
+
+// Rounded up, so that many small requests cannot add up to something unseen.
+static u64 part(u64 tokens, u64 rate) {
+  return static_cast<u64>((static_cast<unsigned __int128>(tokens) * rate + 999999) / 1000000);
+}
+
+std::optional<u64> cost_micro_usd(const ModelInfo *model, const Usage &usage) {
+  std::optional<u64> prompt = usage.prompt();
+  if (model == nullptr || !prompt || !usage.output) return std::nullopt;
+  const Price &price = price_for(*model, *prompt);
+  return part(*usage.input, price.input) + part(*usage.output, price.output) +
+         part(usage.cache_read.value_or(0), price.cache_read) + part(usage.cache_write.value_or(0), price.cache_write);
+}
+
+std::optional<u64> worst_cost_micro_usd(const ModelInfo *model, u64 input_tokens, u64 output_tokens) {
+  if (model == nullptr) return std::nullopt;
+  const Price &price = price_for(*model, input_tokens);
+  return part(input_tokens, std::max(price.input, price.cache_write)) + part(output_tokens, price.output);
+}
+
+const std::vector<Service> &services() {
+  static const auto *list = new std::vector<Service>{
+      {"anthropic", anthropic_messages, "https://api.anthropic.com", "ANTHROPIC_BASE_URL",
+       {"ANTHROPIC_API_KEY", nullptr}, "claude-opus-5-5", false},
+      {"openai", openai_responses, "https://api.openai.com", "OPENAI_BASE_URL",
+       {"OPENAI_API_KEY", nullptr}, "gpt-6-sol", false},
+      {"gemini", openai_chat, "https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_BASE_URL",
+       {"GEMINI_API_KEY", "GOOGLE_API_KEY"}, "gemini-4-neon", false},
+      {"openrouter", openai_chat, "https://openrouter.ai/api/v1", "OPENROUTER_BASE_URL",
+       {"OPENROUTER_API_KEY", nullptr}, nullptr, false},
+      {"deepseek", openai_chat, "https://api.deepseek.com/v1", "DEEPSEEK_BASE_URL",
+       {"DEEPSEEK_API_KEY", nullptr}, nullptr, false},
+      {"local", openai_chat, "http://127.0.0.1:11434/v1", "RECODE_LOCAL_CHAT_URL",
+       {"LOCAL_API_KEY", nullptr}, nullptr, true},
+  };
+  return *list;
+}
+
+const Service *find_service(sv name) {
+  for (const Service &service : services()) {
+    if (name == service.name) return &service;
+  }
+  return nullptr;
+}
+
+static std::string key_of(const Service &service) {
+  for (const char *name : service.key_env) {
+    if (name == nullptr) continue;
+    if (std::string key = env(name); !key.empty()) return key;
+  }
+  return {};
+}
+
+Result<Connection> connect(sv service_name) {
+  const Service *service = find_service(service_name);
+  if (service == nullptr) return fail("unknown_provider", {"there is no provider named ", service_name});
+  Connection out{service, env(service->url_env), key_of(*service)};
+  if (out.base_url.empty()) out.base_url = service->base_url;
+  while (out.base_url.ends_with('/')) out.base_url.pop_back();
+  if (out.base_url.ends_with("/chat/completions")) out.base_url.resize(out.base_url.size() - 17);
+  if (out.key.empty() && !service->key_optional)
+    return fail("no_key", {service_name, " needs a key: set ", service->key_env[0]});
+  for (char c : out.key) {
+    if (static_cast<u8>(c) <= 0x20) return fail("bad_key", {"the key for ", service_name, " holds a space or a line end"});
+  }
+  return out;
+}
+
+std::string default_service() {
+  for (const Service &service : services()) {
+    if (!service.key_optional && !key_of(service).empty()) return service.name;
+  }
+  return "local";
+}
+
+}  // namespace solo
