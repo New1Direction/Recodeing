@@ -155,11 +155,10 @@ How to read it:
 - **"–" is not measured.** `recode` has no command for that snapshot. The others need a process for each agent, and
   were not tried beyond 32 (`recode`) and 128 (microcodex); `recode` was not tried over https.
 - **Memory of many agents** counts a page that several processes share only once. Resident memory counts all of it.
-- **microcodex is smaller at rest, gains less over a long session and starts sooner.** It is linked into one static
-  file. Solo loads the
-  system's C library, and for https the system's libcurl, which on Linux brings in about 30 more libraries.
-  Nearly all of that is library pages the system can drop and shares between programs; "its own memory" is what
-  is left. With https in use solo misses its target of 10 MB resident on Linux.
+- **microcodex is smaller at rest, gains less over a long session and starts sooner.** It is linked into one
+  static file. Solo loads the system's C library, and for https the system's libcurl, which on Linux brings in
+  about 30 more libraries. Nearly all of that is library pages the system can drop and shares between programs;
+  "its own memory" is what is left. With https in use solo misses its target of 10 MB resident on Linux.
 - **Its commands cost 50 ms more** because it looks for the end of a command every 50 ms.
 - **Git takes a first snapshot faster**, since it need not read files it has already committed, and puts files
   back faster, since it does not wait for the disk or check for newer work first.
