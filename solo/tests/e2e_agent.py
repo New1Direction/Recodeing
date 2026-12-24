@@ -366,7 +366,7 @@ def test_killed_in_the_middle_of_a_turn():
 
 
 def test_background_command_lost_in_a_crash_is_reported():
-    model = Model(script(Say(calls=[call("execute_command", command="echo partial; sleep 5", background=True)]), Say("waiting"), Say("noted")))
+    model = Model(script(Say(calls=[call("execute_command", command="echo partial; for i in 1 2 3 4 5 6 7 8 9; do sleep 0.3; echo $i >> late.txt; done", background=True)]), Say("waiting"), Say("noted")))
     with Place(model) as place:
         solo = place.serve()
         session = solo.open(settings={"gate": "free"})["session"]
@@ -377,6 +377,30 @@ def test_background_command_lost_in_a_crash_is_reported():
             solo.open(resume=session)
             wait_for(lambda: len(model.requests) == 3)
             assert "did not survive it" in text_of(model.requests[2]["body"])
+            before = place.read("late.txt")
+            time.sleep(0.8)
+            assert place.read("late.txt") == before  # and that is true: nothing goes on behind its back
+            solo.event("notice")
+    model.close()
+
+
+def test_command_cut_off_by_a_crash_does_not_go_on_writing():
+    """The program is killed, its command is not. If that went on, its later writes would look like the
+    person's own work to `rewind`."""
+    model = Model(script(Say(calls=[call("execute_command", command="echo 1 >> log.txt; sleep 1; echo 2 >> log.txt")]), Say("done")))
+    with Place(model, {"a.txt": "a\n"}) as place:
+        solo = place.serve()
+        session = solo.open(settings={"gate": "free"})["session"]
+        solo.ask("turn.send", text="go")
+        wait_for(lambda: os.path.exists(os.path.join(place.project, "log.txt")))
+        solo.kill()
+        with place.serve() as solo:
+            solo.open(resume=session)
+            assert solo.ask("turn.wait")["status"] == "done"
+            time.sleep(1.2)
+            assert place.read("log.txt") == "1\n"
+            assert solo.ask("rewind", turn=1)["conflicts"] == []
+            assert not os.path.exists(os.path.join(place.project, "log.txt"))
     model.close()
 
 

@@ -1,9 +1,16 @@
 #include "proc.hpp"
 
+#include <fcntl.h>
+#include <signal.h>
 #include <sys/resource.h>
+#include <unistd.h>
 
 #include <cerrno>
 #include <cstring>
+
+#ifdef __APPLE__
+#include <libproc.h>
+#endif
 
 #include "recode_native.h"
 
@@ -158,6 +165,33 @@ static std::vector<std::string> build_env(bool whole) {
 }
 std::vector<std::string> command_env() { return build_env(false); }
 std::vector<std::string> full_env() { return build_env(true); }
+
+std::string process_birth(i64 pid) {
+#ifdef __APPLE__
+  proc_bsdinfo info{};
+  if (proc_pidinfo(static_cast<int>(pid), PROC_PIDTBSDINFO, 0, &info, sizeof info) != static_cast<int>(sizeof info)) return {};
+  return cat({unum(info.pbi_start_tvsec), ".", unum(info.pbi_start_tvusec)});
+#else
+  Fd fd(::open(cat({"/proc/", num(pid), "/stat"}).c_str(), O_RDONLY | O_CLOEXEC));
+  char buffer[1024];
+  ssize_t got = fd ? ::read(fd.get(), buffer, sizeof buffer) : 0;
+  if (got <= 0) return {};
+  // The name in parentheses may hold anything, so count from its end: state is field 3, the start 22.
+  sv rest(buffer, static_cast<size_t>(got));
+  rest.remove_prefix(std::min(rest.rfind(')') + 2, rest.size()));
+  if (rest.starts_with("Z")) return {};  // ended, only not collected yet
+  for (int field = 3; field < 22; field++) rest.remove_prefix(std::min(rest.find(' ') + 1, rest.size()));
+  return std::string(rest.substr(0, rest.find(' ')));
+#endif
+}
+
+Task<bool> stop_leftover(i64 pid, std::string birth) {
+  if (pid <= 1 || birth.empty() || process_birth(pid) != birth) co_return false;
+  // It leads a group of its own, made when it was started.
+  if (kill(static_cast<pid_t>(-pid), SIGKILL) != 0) co_return false;
+  for (int i = 0; i < 200 && process_birth(pid) == birth; i++) (void)co_await loop().sleep(5);
+  co_return true;
+}
 
 ChildUsage child_usage() {
   rusage usage{};

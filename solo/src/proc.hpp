@@ -49,6 +49,13 @@ void allow_env(std::string name);
 // The same with credentials left in, for programs of ours that need them, such as gh.
 std::vector<std::string> full_env();
 
+// When a process began, as the system counts it; empty when there is none with that number. Together
+// with the number it names one process for good, since numbers are used again.
+std::string process_birth(i64 pid);
+// Kills what a command of an earlier run of this program has left running: its whole group, if the
+// process is still the one that was noted. Waits until it is gone. Returns whether there was one.
+Task<bool> stop_leftover(i64 pid, std::string birth);
+
 // Seconds of CPU used by finished children, and the largest resident size of any one, in KiB.
 struct ChildUsage {
   u64 cpu_ms = 0;

@@ -120,6 +120,10 @@ class Agent : public std::enable_shared_from_this<Agent> {
   Task<Unit> github_status();
   Task<bool> compact();
   void arm_wakes();
+  // Notes which process a command is, for a start after a crash to find what is left of it.
+  std::function<void(i64)> note_process(const std::string &id) const;
+  void forget_process(const std::string &id) const;
+  Task<int> stop_leftovers();
   void start_wake(const Wake &wake);
   void deliver(const std::string &wake_id, std::string text);  // a wake-up fired
   std::string system_prompt() const;

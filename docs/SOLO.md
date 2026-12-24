@@ -75,7 +75,8 @@ ends, when a line it waits for appears, when a file changes, at a time, or when 
 workflow run finish (through `gh`). `/ps` shows what it waits for. Waiting costs no CPU: nothing polls.
 
 All of it survives a restart. After a crash the interrupted turn is closed with what is known of each call,
-nothing is run a second time, and the agent is told to look and go on (`recover: false` turns that off).
+nothing is run a second time, and the agent is told to look and go on (`recover: false` turns that off). A
+command the dead program left running is stopped first, so that it cannot go on changing files.
 
 A model request is sent again only when the provider certainly did no work: the connection failed, or it
 answered 429 or 5xx. A stream that breaks off is asked for once more, counted as paid for, and the receipt says

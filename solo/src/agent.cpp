@@ -241,6 +241,7 @@ Task<Unit> Agent::begin() {
   // A turn without an end was cut off by a crash. Say what is known of it, never run anything of
   // it again, and go on from there.
   bool interrupted = !state_.turns.empty() && state_.turns.back().status.empty();
+  if (int left = co_await stop_leftovers(); left > 0) notice(cat({"stopped ", num(left), " commands that an earlier run had left behind"}));
   if (interrupted) {
     size_t lost = state_.started.size();
     for (const auto &[call, name] : state_.results) lost -= state_.started.count(call);

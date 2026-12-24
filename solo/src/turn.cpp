@@ -551,7 +551,8 @@ Task<Unit> Agent::run_checks(TurnWork &turn, bool changed) {
       Out told;
       told.kv("command", line);
       emit("check.start", told);
-      exit = co_await run_command(std::move(command), std::move(on_output), turn_cancel_.get());
+      exit = co_await run_command(std::move(command), std::move(on_output), turn_cancel_.get(), note_process("check"));
+      forget_process("check");
     }
     safe.clear();
     redactor.finish(safe);

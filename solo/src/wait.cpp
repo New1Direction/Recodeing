@@ -1,9 +1,37 @@
 // Commands and wake-ups: what an agent starts and is later told about.
+#include <fcntl.h>
+#include <unistd.h>
+
 #include <algorithm>
 
 #include "turn.hpp"
 
 namespace solo {
+
+std::function<void(i64)> Agent::note_process(const std::string &id) const {
+  return [path = cat({folder_, "/out/", id, ".pid"})](i64 pid) {
+    Fd fd(::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600));
+    if (fd) write_all(fd.get(), cat({num(pid), " ", process_birth(pid)}));
+  };
+}
+void Agent::forget_process(const std::string &id) const { unlink(cat({folder_, "/out/", id, ".pid"}).c_str()); }
+
+// A command does not end with the program that started it when that is killed. Left alone it would go
+// on changing files under the next turn.
+Task<int> Agent::stop_leftovers() {
+  int stopped = 0;
+  for (const std::string &name : list_dir(cat({folder_, "/out"}))) {
+    if (!name.ends_with(".pid")) continue;
+    std::string path = cat({folder_, "/out/", name});
+    auto note = read_file(path, 200);
+    unlink(path.c_str());
+    size_t space = note ? note->find(' ') : std::string::npos;
+    u64 pid = 0;
+    if (space == std::string::npos || !parse_u64(sv(*note).substr(0, space), pid)) continue;
+    stopped += co_await stop_leftover(static_cast<i64>(pid), note->substr(space + 1));
+  }
+  co_return stopped;
+}
 
 Task<ToolResult> Agent::command_tool(TurnWork &turn, Json args) {
   std::string text = args["command"].str();
@@ -64,7 +92,8 @@ Task<ToolResult> Agent::command_tool(TurnWork &turn, Json args) {
   command.env = command_env();
   command.cwd = cwd;
   command.timeout_ms = timeout;
-  Exit exit = co_await run_command(std::move(command), std::move(on_output), step_cancel_.get());
+  Exit exit = co_await run_command(std::move(command), std::move(on_output), step_cancel_.get(), note_process(id));
+  forget_process(id);
   if (options_.command_slots) options_.command_slots->release();
   safe.clear();
   redactor.finish(safe);
@@ -135,7 +164,11 @@ Task<Unit> Agent::background(std::shared_ptr<RunningCommand> running, std::vecto
       loop().spawn(held(shared_from_this(), run()));
     }
   };
-  Exit exit = co_await run_command(std::move(command), std::move(on_output), &running->cancel, [running](i64 pid) { running->pid = pid; });
+  Exit exit = co_await run_command(std::move(command), std::move(on_output), &running->cancel, [running, note = note_process(running->id)](i64 pid) {
+    running->pid = pid;
+    note(pid);
+  });
+  forget_process(running->id);
   safe.clear();
   redactor.finish(safe);
   file.feed(safe);
