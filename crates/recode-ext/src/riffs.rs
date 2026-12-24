@@ -63,6 +63,8 @@ use std::fmt;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+pub use crate::riff_source::RiffSource;
+
 /// How many directories below a search root a riff may sit.
 pub const MAX_NESTING: usize = 5;
 /// The longest riff name.
@@ -73,57 +75,6 @@ const MAX_RIFF_FILE_BYTES: u64 = 1024 * 1024;
 const MAX_LISTED_FILES: usize = 200;
 const FILE_WALK_DEPTH: usize = 6;
 const FILE_WALK_ENTRIES: usize = 5_000;
-
-/// Which search location a riff was found in. Earlier variants win a name clash, so every one of
-/// the person's own locations wins over every project location.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum RiffSource {
-    /// The user's riffs in the config directory.
-    User,
-    /// `~/.agents/skills`.
-    UserAgents,
-    /// `~/.claude/skills`.
-    UserClaude,
-    /// A directory named in the `riff_dirs` setting.
-    Extra,
-    /// `<project>/.recode/riffs`.
-    Project,
-    /// `<project>/.agents/skills`.
-    ProjectAgents,
-    /// `<project>/.claude/skills`.
-    ProjectClaude,
-}
-
-impl RiffSource {
-    /// The name used in listings: `project`, `project-agents`, `project-claude`, `user`,
-    /// `user-agents`, `user-claude` or `extra`.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            RiffSource::Project => "project",
-            RiffSource::ProjectAgents => "project-agents",
-            RiffSource::ProjectClaude => "project-claude",
-            RiffSource::User => "user",
-            RiffSource::UserAgents => "user-agents",
-            RiffSource::UserClaude => "user-claude",
-            RiffSource::Extra => "extra",
-        }
-    }
-
-    /// Whether the riff came with the project rather than from the user's own directories.
-    pub fn is_project(self) -> bool {
-        matches!(
-            self,
-            RiffSource::Project | RiffSource::ProjectAgents | RiffSource::ProjectClaude
-        )
-    }
-}
-
-impl fmt::Display for RiffSource {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
 
 /// One riff, as found on disk. Holds the front matter only; the body is read by [`load`].
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -582,7 +533,18 @@ fn parse(
             ));
         }
     };
-    let Some(split) = frontmatter::split(&text) else {
+    parse_text(&text, dir, file, source, warnings)
+}
+
+/// The riff in `text`, the content of a `SKILL.md`.
+pub(crate) fn parse_text(
+    text: &str,
+    dir: &Path,
+    file: &Path,
+    source: RiffSource,
+    warnings: &mut Vec<Warning>,
+) -> Result<Riff, Warning> {
+    let Some(split) = frontmatter::split(text) else {
         return Err(skipped(
             "riff_no_front_matter",
             file,
@@ -833,6 +795,22 @@ impl LoadedRiff {
     }
 }
 
+/// The body with `{baseDir}` and `$ARGUMENTS` filled in, as [`load`] describes.
+pub(crate) fn fill_body(body: &str, dir: &Path, arguments: Option<&str>) -> String {
+    let arguments = arguments.map(str::trim).unwrap_or("");
+    let mut body = body
+        .trim_start_matches(['\r', '\n'])
+        .trim_end()
+        .replace("{baseDir}", &dir.display().to_string());
+    if body.contains("$ARGUMENTS") {
+        body = body.replace("$ARGUMENTS", arguments);
+    } else if !arguments.is_empty() {
+        body.push_str("\n\nArguments: ");
+        body.push_str(arguments);
+    }
+    body
+}
+
 /// Read a riff's body and list its bundled files.
 ///
 /// - `{baseDir}` in the body becomes the riff's directory.
@@ -871,18 +849,7 @@ pub fn load(riff: &Riff, arguments: Option<&str>) -> Result<LoadedRiff, RiffErro
         });
     };
 
-    let arguments = arguments.map(str::trim).unwrap_or("");
-    let mut body = split
-        .body
-        .trim_start_matches(['\r', '\n'])
-        .trim_end()
-        .replace("{baseDir}", &riff.dir.display().to_string());
-    if body.contains("$ARGUMENTS") {
-        body = body.replace("$ARGUMENTS", arguments);
-    } else if !arguments.is_empty() {
-        body.push_str("\n\nArguments: ");
-        body.push_str(arguments);
-    }
+    let body = fill_body(split.body, &riff.dir, arguments);
 
     let own_file = riff.file.file_name();
     let walk = fsutil::walk_files(&riff.dir, FILE_WALK_DEPTH, FILE_WALK_ENTRIES, &|name| {
