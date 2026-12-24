@@ -13,7 +13,7 @@
 1005 crates/recode-core/src/theme.rs
 1549 crates/recode-ext/src/charts.rs
 929 crates/recode-ext/src/jsonc.rs
-999 crates/recode-ext/src/riffs.rs
+966 crates/recode-ext/src/riffs.rs
 1117 crates/recode-ext/src/settings.rs
 1156 crates/recode-ext/tests/charts.rs
 883 crates/recode-ext/tests/riffs.rs
@@ -31,7 +31,7 @@
 871 crates/recode-line/tests/common/mod.rs
 1373 crates/recode-line/tests/review.rs
 2508 crates/recode-llm/src/anthropic.rs
-884 crates/recode-llm/src/caps.rs
+835 crates/recode-llm/src/caps.rs
 897 crates/recode-llm/src/chatgpt/oauth.rs
 1015 crates/recode-llm/src/claude_agent/provider.rs
 1008 crates/recode-llm/src/http.rs
@@ -71,7 +71,7 @@
 1057 crates/recode-store/tests/suite/reel.rs
 1409 crates/recode-store/tests/suite/review.rs
 854 crates/recode-tools/src/command.rs
-1154 crates/recode-tools/src/files.rs
+1129 crates/recode-tools/src/files.rs
 2819 crates/recode-tools/src/files/patch.rs
 843 crates/recode-tools/src/graph.rs
 1161 crates/recode-tools/src/sandbox.rs
@@ -82,7 +82,7 @@
 1442 crates/recode-tui/src/state.rs
 932 crates/recode/src/evaluation.rs
 1879 crates/recode/src/line.rs
-4962 crates/recode/src/main.rs
+4949 crates/recode/src/main.rs
 1099 crates/recode/tests/capabilities.rs
 4676 crates/recode/tests/cli.rs
 1014 crates/recode/tests/evaluation_cli.rs

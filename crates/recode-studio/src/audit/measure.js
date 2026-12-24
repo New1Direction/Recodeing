@@ -1,7 +1,9 @@
 // Measures the page it runs in and returns what it found as plain data. It judges nothing: the
 // limits are in audit.rs. Defines window.__recode for the steps after it.
 (() => {
-  const view = { width: innerWidth, height: innerHeight };
+  // A phone zooms out to fit a page that is too wide, and then `innerWidth` grows with it.
+  const layoutWidth = Math.min(innerWidth, document.documentElement.clientWidth || innerWidth);
+  const view = { width: layoutWidth, height: Math.round((innerHeight * layoutWidth) / innerWidth) };
   const px = (value) => parseFloat(value) || 0;
   const clip = (text, size = 60) => {
     const flat = (text || "").replace(/\s+/g, " ").trim();

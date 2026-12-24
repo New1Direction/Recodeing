@@ -600,8 +600,13 @@ impl Lab {
                 Outcome::Discarded => "discarded",
                 Outcome::Broken => "broken",
             };
+            let change = if trial.change.is_empty() {
+                String::new()
+            } else {
+                format!("{} | ", trial.change)
+            };
             out += &format!(
-                "{}. {outcome}: {} [{}]\n",
+                "{}. {outcome}: {change}{} [{}]\n",
                 trial.number, trial.hypothesis, trial.reason
             );
         }

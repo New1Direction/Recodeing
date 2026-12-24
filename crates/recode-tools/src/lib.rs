@@ -30,6 +30,7 @@ pub use files::{
     PATCH_REVIEW_FORMAT, PreparedCall, detect_valid_image, hash_file_for_patch, prepare,
     prepare_with_direct_patch, specs,
 };
+pub use files::{project_file, read_bytes, write_bytes};
 pub use graph::{CodeGraph, GraphEdge, GraphNode, build_code_graph};
 pub use impact::{ImpactReport, SymbolLocation, analyze_impact};
 pub use vm::{VmConfig, VmError, run_vm_check};

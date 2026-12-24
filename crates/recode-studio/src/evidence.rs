@@ -171,6 +171,12 @@ fn contains(source: &str, quote: &str) -> bool {
     })
 }
 
+/// Whether the text of a source has the exact words of a quote, apart from spacing, case and
+/// punctuation marks that differ between copies.
+pub fn has_quote(source: &str, quote: &str) -> bool {
+    contains(&plain(source), quote)
+}
+
 /// The stretch of the source most like a quote that was not found, to help correct it.
 fn nearest(source: &str, quote: &str) -> Option<String> {
     let quote = plain(quote);

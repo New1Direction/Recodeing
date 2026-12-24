@@ -20,6 +20,7 @@ impl Agent {
     ) -> Result<Option<(u64, u64)>, AgentError> {
         let (on_update, on_observation, on_progress, channels, mut steering) = callbacks;
         let InteractionChannels { choices, approvals } = channels;
+        let typed = riff_engine::typed_text(&prompt);
         let (prompt, mention_paths) = if matches!(self.profile, AgentProfile::Normal) {
             let expanded =
                 mentions::expand_prompt_mentions(self.root.clone(), self.guarded.clone(), prompt)
@@ -39,7 +40,7 @@ impl Agent {
         }
         // A riff named after a slash is loaded first, so a riff that cannot be used stops the turn
         // with nothing saved or sent.
-        let riff = self.prepare_riff_command(&cleaned_blocks).await?;
+        let riff = self.prepare_riffs(&cleaned_blocks, &typed).await?;
         let message = Message::user_blocks(cleaned_blocks);
         self.append_message(&message).await?;
         on_observation(TurnObservation::UserMessage(&message));
@@ -146,7 +147,7 @@ impl Agent {
             }
             request.max_output_tokens = self.capped_output(match &self.budget {
                 Some(budget) => budget.output_per_request()?,
-                None => 8192,
+                None => self.unbudgeted_output(),
             });
             request.tools = tools.specs.clone();
             if let Ok(hydrated) = self.hydrated_mcp_tools.lock()

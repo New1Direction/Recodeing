@@ -15,6 +15,7 @@ recode-core.workspace = true
 recode-kernel.workspace = true
 recode-llm.workspace = true
 recode-tape.workspace = true
+recode-studio.workspace = true
 recode-store.workspace = true
 recode-gate.workspace = true
 recode-ext.workspace = true

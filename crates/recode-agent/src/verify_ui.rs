@@ -110,7 +110,7 @@ pub(crate) fn verify_ui_spec() -> ToolSpec {
     )
 }
 
-fn find_headless_browser() -> Option<PathBuf> {
+pub(crate) fn find_headless_browser() -> Option<PathBuf> {
     if let Some(env_bin) = std::env::var_os("RECODE_CHROME_BIN").map(PathBuf::from)
         && env_bin.is_file()
     {
