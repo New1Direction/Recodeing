@@ -1,0 +1,88 @@
+//! Scroll scenes: what is refused, and what the page always contains.
+
+use recode_studio::scene::{SceneSpec, render};
+use serde_json::{Value, json};
+
+fn story() -> Value {
+    json!({"title": "Kestrel", "description": "A field recorder.", "look": {"ground": "#101418", "ink": "#f4f6f8", "accent": "#ffb000"},
+        "scenes": [
+            {"id": "intro", "heading": "Hear the whole valley", "layers": [{"src": "a.png", "alt": "The recorder", "depth": "middle"}], "actions": [{"label": "Buy", "href": "#price"}]},
+            {"id": "price", "heading": "$240", "length": 1.0, "layers": [{"src": "a.png", "alt": "", "depth": "back"}]}],
+        "sections": [{"heading": "Specifications", "body": "One.\n\nTwo."}]})
+}
+
+fn draw(value: Value) -> Result<recode_studio::scene::ScenePage, String> {
+    let spec: SceneSpec = serde_json::from_value(value).map_err(|error| error.to_string())?;
+    render(&spec).map_err(|error| error.to_string())
+}
+
+#[test]
+fn the_page_is_one_file_that_names_its_images_and_stops() {
+    let page = draw(story()).unwrap();
+    assert_eq!(page.images, ["a.png"]);
+    assert_eq!(page.stops, [0.3, 0.8]);
+    assert_eq!(page.html, draw(story()).unwrap().html);
+    for part in [
+        "<h1>Hear",
+        "<h2>$240",
+        "prefers-reduced-motion",
+        "Skip the story",
+        "alt=\"The recorder\"",
+        "<p>Two.</p>",
+    ] {
+        assert!(page.html.contains(part), "{part}");
+    }
+    assert!(!page.html.contains("http://") && !page.html.contains("https://"));
+}
+
+#[test]
+fn unsafe_or_unreadable_scenes_are_refused_with_the_reason() {
+    let refuse = |change: &dyn Fn(&mut Value), needle: &str| {
+        let mut value = story();
+        change(&mut value);
+        let error = draw(value).unwrap_err();
+        assert!(error.contains(needle), "{error}");
+    };
+    refuse(
+        &|v| v["scenes"][0]["layers"][0]["src"] = json!("https://cdn.example/a.png"),
+        "relative image path",
+    );
+    refuse(
+        &|v| v["scenes"][0]["actions"][0]["href"] = json!("javascript:alert(1)"),
+        "not a link",
+    );
+    refuse(
+        &|v| v["scenes"][0]["actions"][0]["href"] = json!("#nowhere"),
+        "leads nowhere",
+    );
+    refuse(&|v| v["scenes"][1]["id"] = json!("intro"), "own `id`");
+    refuse(&|v| v["scenes"][1]["ink"] = json!("#222222"), "contrast");
+    refuse(
+        &|v| v["look"]["body_font"] = json!("x;}body{display:none"),
+        "font names",
+    );
+    refuse(&|v| v["look"]["accent"] = json!("red;}"), "not a colour");
+    refuse(
+        &|v| v["scenes"][0]["layers"][0]["from"] = json!({"scale": 40}),
+        "out of range",
+    );
+    refuse(
+        &|v| v["scenes"][0]["body"] = json!("x".repeat(500)),
+        "too much text",
+    );
+    refuse(
+        &|v| v["scenes"].as_array_mut().unwrap().truncate(1),
+        "make a story",
+    );
+    refuse(&|v| v["scenes"][0]["parallax"] = json!(1), "unknown field");
+}
+
+#[test]
+fn text_cannot_break_out_of_the_page() {
+    let mut value = story();
+    value["scenes"][0]["heading"] = json!("<script>alert(1)</script>");
+    value["scenes"][0]["layers"][0]["alt"] = json!("\" onerror=\"alert(1)");
+    let html = draw(value).unwrap().html;
+    assert_eq!(html.matches("<script>").count(), 1);
+    assert!(!html.contains("\" onerror=\""));
+}

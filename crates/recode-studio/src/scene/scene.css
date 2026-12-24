@@ -1,0 +1,60 @@
+*{box-sizing:border-box}
+html{background:var(--ground);color:var(--ink);font:400 1.0625rem/1.55 var(--body);-webkit-text-size-adjust:100%}
+body{margin:0}
+h1,h2{margin:0;font-family:var(--display);font-weight:var(--weight);line-height:1.08;letter-spacing:-.015em;text-wrap:balance}
+h1{font-size:clamp(2.25rem,5.2vw,4.5rem)}
+h2{font-size:clamp(1.875rem,3.8vw,3.25rem)}
+p{margin:1rem 0 0;max-width:46ch;text-wrap:pretty}
+img{display:block;max-width:100%}
+.skip{position:fixed;left:1rem;top:1rem;z-index:9;padding:.625rem 1rem;background:var(--ground);color:var(--ink);transform:translateY(-200%)}
+.skip:focus{transform:none}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+#after:focus{outline:none}
+.actions{display:flex;flex-wrap:wrap;gap:.75rem;margin-top:1.5rem}
+.actions a{display:inline-flex;align-items:center;min-height:2.75rem;padding:.5rem 1.25rem;border-radius:.375rem;font-weight:600;text-decoration:none;transition:opacity 160ms ease-out}
+.actions a:hover{opacity:.86}
+.main{background:var(--accent);color:var(--on-accent)}
+.other{color:inherit;box-shadow:inset 0 0 0 1.5px currentColor}
+.facts{display:flex;flex-wrap:wrap;gap:1.25rem 2.25rem;margin:1.5rem 0 0}
+.facts div{display:flex;flex-direction:column-reverse}
+.facts dt{font-size:.9375rem}
+.facts dd{margin:0;font:var(--weight) clamp(1.5rem,2.6vw,2.125rem)/1.15 var(--display);font-variant-numeric:tabular-nums}
+.plain{max-width:68rem;margin:0 auto;padding:clamp(3rem,8vw,6.5rem) clamp(1.25rem,5vw,4rem)}
+.plain+.plain{padding-top:0}
+footer{max-width:68rem;margin:0 auto;padding:2rem clamp(1.25rem,5vw,4rem) 3rem;font-size:.9375rem}
+
+/* The still form: scenes one after another. This is the page without scripts or motion. */
+.scene{position:relative;display:grid;align-items:center;min-height:100vh;min-height:100svh;overflow:hidden;background:var(--ground);color:var(--ink);isolation:isolate}
+.layers{position:absolute;inset:0;z-index:-2}
+.layer{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:var(--focus)}
+.layer.contain{inset:6%;width:88%;height:88%;object-fit:contain}
+.words{width:min(100%,38rem);padding:clamp(1.25rem,5vw,4rem)}
+/* The shade lies between pictures and text, from the side the text is on. */
+.scene::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(to right,var(--shade,transparent) 24%,transparent 64%)}
+.right::before{background:linear-gradient(to left,var(--shade,transparent) 24%,transparent 64%)}
+.center::before{background:var(--shade,transparent)}
+.bottom::before{background:linear-gradient(to top,var(--shade,transparent) 26%,transparent 68%)}
+.right .words{justify-self:end}
+.center .words{justify-self:center;text-align:center}
+.center .words p{margin-inline:auto}
+.center .actions,.center .facts{justify-content:center}
+.bottom{align-items:end}
+.bottom .words{width:min(100%,52rem)}
+
+/* The moving form, switched on by the script. */
+.moving .track{height:calc(var(--screens)*100vh);height:calc(var(--screens)*100svh)}
+.moving .stage{position:sticky;top:0;height:100vh;height:100svh;overflow:hidden;background:var(--ground)}
+.moving .scene{position:absolute;inset:0;min-height:0;opacity:0;pointer-events:none}
+.moving .scene.on{pointer-events:auto}
+.moving .layers{visibility:hidden}
+.moving .painted .layers{visibility:visible}
+.moving .painted .layer,.moving .painted .words{will-change:transform,opacity}
+
+@media (max-width:47.99rem){
+.layer{object-position:var(--focus-narrow)}
+.scene,.right,.center,.bottom{align-items:end}
+.words,.right .words,.bottom .words{width:100%;padding:3rem 1.25rem 2.25rem}
+.scene::before,.right::before,.bottom::before{background:linear-gradient(to top,var(--shade,transparent) 34%,transparent 62%)}
+.layer.contain{inset:4% 4% 46%;width:92%;height:50%}
+}
+@media print{.scene{min-height:0;break-inside:avoid}}

@@ -1,0 +1,178 @@
+//! Charts drawn from specs: what the picture says, what is refused, and that it is repeatable.
+
+use recode_studio::chart::{ChartSpec, render, render_html};
+use serde_json::{Value, json};
+
+fn spec(value: Value) -> ChartSpec {
+    serde_json::from_value(value).unwrap()
+}
+
+fn latency() -> Value {
+    json!({
+        "kind": "bar", "title": "Version 3 answers faster", "source": "bench run 12",
+        "y": {"label": "Latency", "unit": "ms"},
+        "categories": ["p50", "p95", "p99"],
+        "series": [
+            {"name": "v2", "values": [120, 480, null]},
+            {"name": "v3", "values": [90, 300.5, 610]}
+        ]
+    })
+}
+
+#[test]
+fn every_kind_draws_each_known_value_where_the_axis_says_it_is() {
+    let line = json!({"kind": "line", "title": "t", "source": "s", "y": {"label": "Load"},
+        "categories": ["2024-01-01", "2024-01-02", "2024-03-01"],
+        "series": [{"name": "a", "values": [1, 5, 3], "low": [0, 4, 2], "high": [2, 6, 4]}], "note": "95% CI"});
+    let scatter = json!({"kind": "scatter", "title": "t", "x": {"scale": "log"}, "y": {"scale": "log"},
+        "series": [{"name": "a", "x": [1, 10, 4000], "values": [3, 70, 9000]}]});
+    let dot = json!({"kind": "dot", "title": "t", "categories": ["m1", "m2"], "y": {"min": 60, "max": 90},
+        "series": [{"values": [71.2, 84.9], "low": [70, 83], "high": [73, 86]}]});
+    let stacked = json!({"kind": "stacked_bar", "title": "t", "categories": ["x", "y"],
+        "series": [{"name": "a", "values": [1, 2]}, {"name": "b", "values": [3, 4]}]});
+    let histogram = json!({"kind": "histogram", "title": "t",
+        "series": [{"values": [1, 2, 2, 3, 3, 3, 4, 4, 5, 9]}]});
+    for (value, count) in [
+        (latency(), 5),
+        (line, 3),
+        (scatter, 3),
+        (dot, 2),
+        (stacked, 4),
+        (histogram, 0),
+    ] {
+        let kind = value["kind"].clone();
+        let chart = render(&spec(value)).unwrap();
+        if count > 0 {
+            assert_eq!(chart.marks.len(), count, "{kind}");
+        } else {
+            let total: f64 = chart.marks.iter().map(|mark| mark.value).sum();
+            assert_eq!(total, 10.0, "every value is in exactly one bin");
+        }
+        assert!(
+            chart.readback_error < 1e-4,
+            "{kind}: {}",
+            chart.readback_error
+        );
+        assert!(chart.svg.starts_with("<svg") && chart.svg.contains("<title"));
+    }
+}
+
+#[test]
+fn a_missing_value_is_a_gap_and_is_said_so() {
+    let chart = render(&spec(latency())).unwrap();
+    assert!(chart.marks.iter().all(|mark| mark.value > 0.0));
+    assert!(chart.svg.contains("no data"));
+    assert!(chart.warnings.iter().any(|w| w.contains("1 missing")));
+    let line = json!({"kind": "line", "title": "t", "categories": ["a", "b", "c", "d", "e"],
+        "series": [{"values": [1, 2, null, 4, 5]}]});
+    let chart = render(&spec(line)).unwrap();
+    assert_eq!(chart.svg.matches("data-line=\"0\"").count(), 2);
+}
+
+#[test]
+fn uneven_dates_are_spaced_by_time() {
+    let line = json!({"kind": "line", "title": "t", "categories": ["2024-01-01", "2024-01-11", "2024-03-01"],
+        "series": [{"values": [1, 2, 3]}]});
+    let marks = render(&spec(line)).unwrap().marks;
+    let (first, second) = (marks[1].cx - marks[0].cx, marks[2].cx - marks[1].cx);
+    assert!((second / first - 5.0).abs() < 0.01, "50 days against 10");
+}
+
+#[test]
+fn misleading_or_broken_specs_are_refused_with_the_reason() {
+    let refuse = |change: &dyn Fn(&mut Value), needle: &str| {
+        let mut value = latency();
+        change(&mut value);
+        let error = render(&spec(value)).unwrap_err().to_string();
+        assert!(error.contains(needle), "{error}");
+    };
+    refuse(&|v| v["y"]["min"] = json!(50), "starts at zero");
+    refuse(&|v| v["y"]["scale"] = json!("log"), "log axis");
+    refuse(
+        &|v| v["series"][0]["values"] = json!([1, 2]),
+        "2 values for 3 categories",
+    );
+    refuse(&|v| v["title"] = json!(" "), "title");
+    refuse(
+        &|v| v["highlight"] = json!("v9"),
+        "neither a series nor a category",
+    );
+    refuse(&|v| v["accent"] = json!("#fafafa"), "contrast");
+    refuse(&|v| v["y"]["max"] = json!(400), "cut off");
+    refuse(
+        &|v| {
+            v["series"] = json!(
+                (0..9)
+                    .map(|i| json!({"name": format!("s{i}"), "values": [1,2,3]}))
+                    .collect::<Vec<_>>()
+            )
+        },
+        "cannot be told apart",
+    );
+    refuse(
+        &|v| {
+            v["series"][1]["low"] = json!([95, 1, 1]);
+            v["series"][1]["high"] = json!([99, 999, 999]);
+        },
+        "outside its interval",
+    );
+    assert!(serde_json::from_value::<ChartSpec>(json!({"kind": "pie", "title": "t"})).is_err());
+    assert!(
+        serde_json::from_value::<ChartSpec>(json!({"kind": "bar", "title": "t", "y2": {}}))
+            .is_err()
+    );
+}
+
+#[test]
+fn labels_do_not_run_into_each_other() {
+    let names: Vec<String> = (0..6).map(|i| format!("series number {i}")).collect();
+    let series: Vec<Value> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| json!({"name": name, "values": [i, 10.0 + i as f64 * 0.01]}))
+        .collect();
+    let chart = render(&spec(
+        json!({"kind": "line", "title": "t", "categories": ["a", "b"], "series": series}),
+    ))
+    .unwrap();
+    let mut ys: Vec<f64> = chart
+        .svg
+        .lines()
+        .filter(|line| line.contains("series number"))
+        .filter_map(|line| line.split(" y=\"").nth(1)?.split('"').next()?.parse().ok())
+        .collect();
+    ys.sort_by(f64::total_cmp);
+    assert_eq!(ys.len(), 6);
+    assert!(
+        ys.windows(2).all(|pair| pair[1] - pair[0] >= 16.0),
+        "{ys:?}"
+    );
+}
+
+#[test]
+fn the_page_is_self_contained_repeatable_and_holds_the_numbers() {
+    let mut value = latency();
+    value["series"][0]["name"] = json!("</script><img src=x>");
+    let (page, _) = render_html(&spec(value.clone())).unwrap();
+    assert_eq!(page, render_html(&spec(value)).unwrap().0);
+    assert!(!page.contains("<img"));
+    assert!(!page.contains("src=\"http") && !page.contains("@import") && !page.contains("url("));
+    for number in ["120 ms", "300.5 ms", "610 ms", "no data"] {
+        assert!(page.contains(number), "{number}");
+    }
+    assert!(page.contains("<details>") && page.contains("aria-live"));
+}
+
+#[test]
+fn csv_data_fills_the_spec() {
+    let mut chart = spec(
+        json!({"kind": "line", "title": "t", "data": {"csv": "x.csv", "x": "day", "y": ["ms"], "group": "arm"}}),
+    );
+    assert!(render(&chart).is_err(), "data must be read first");
+    chart
+        .fill_from_csv("day,arm,ms\n2024-01-01,a,5\n2024-01-02,a,6\n2024-01-01,b,7\n")
+        .unwrap();
+    let drawn = render(&chart).unwrap();
+    assert_eq!(drawn.marks.len(), 3);
+    assert_eq!(chart.series[1].values, [Some(7.0), None]);
+}
