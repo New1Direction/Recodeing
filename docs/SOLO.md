@@ -138,7 +138,7 @@ says nothing about how well a task is solved; that needs real models, and has no
 | Idle after https: resident memory | 12.4 MB | 0.77 MB | – |
 | Idle after https: its own memory | 1.80 MB | 0.08 MB | – |
 | Memory gained from turn 10 to 150 | 1.67 MB | 0.54 MB | 25.3 MB |
-| Conversations that open after a kill | 20 of 20 | 20 of 20 | 3 of 20 |
+| Conversations that open after a kill | 20 of 20 | 20 of 20 | 4 of 20 |
 | 8 agents at once: time, memory | 0.12 s, 1.54 MB | 0.43 s, 1.20 MB | 0.42 s, 64.1 MB |
 | 128 agents at once: time, memory | 0.28 s, 5.35 MB | 0.72 s, 9.00 MB | – |
 | 1,024 agents at once: time, memory | 1.17 s, 33.4 MB | – | – |

@@ -375,12 +375,12 @@
    },
    "recode (Rust)": {
     "rounds": 20,
-    "killed_while_working": 17,
-    "resumed": 3,
+    "killed_while_working": 16,
+    "resumed": 4,
     "with_a_repeated_command": 0,
     "why_not": {
-     "Error: the last turn did not finish safely; start a new conversation": 4,
-     "Error: this conversation has an interrupted tool call with an unknown outcome; start a new conversation": 13
+     "Error: this conversation has an interrupted tool call with an unknown outcome; start a new conversation": 14,
+     "Error: the last turn did not finish safely; start a new conversation": 2
     }
    }
   },

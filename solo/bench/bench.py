@@ -399,12 +399,14 @@ def recovery(programs, rounds=20):
     result = {}
     chance = random.Random(7)
     moments = [chance.uniform(0.02, 0.6) for _ in range(rounds)]
+    again_text = "carry on, number 7421"  # words that no program puts there itself
     for p in programs:
         good = repeated = started = 0
         reasons = {}
 
         def answer(body, n):
-            if "go on" in json.dumps(body["input"][-1]):
+            # Anywhere, not only in the last item: a program may add its own after the person's.
+            if again_text in json.dumps(body["input"]):
                 return Say("resumed")
             done = outputs(body)
             return shell_say(body, f"echo {done} >> log.txt; sleep 0.05") if done < 5 else Say("finished")
@@ -412,6 +414,7 @@ def recovery(programs, rounds=20):
             for moment in moments:
                 with Place(p, files=3) as place:
                     env = p.env(place.home, model.port)
+                    model.requests.clear()
                     process = subprocess.Popen(p.once("work"), cwd=place.project, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
                     end = time.monotonic() + 10
                     while not model.requests and time.monotonic() < end:
@@ -421,9 +424,8 @@ def recovery(programs, rounds=20):
                         started += 1
                     process.kill()
                     process.wait()
-                    model.requests.clear()
                     try:
-                        again = subprocess.run(p.resume(place.home, "go on"), cwd=place.project, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+                        again = subprocess.run(p.resume(place.home, again_text), cwd=place.project, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
                         ok = again.returncode == 0 and "resumed" in again.stdout
                         why = (again.stderr.strip().splitlines() or ["no output"])[-1][:120]
                     except (StopIteration, IndexError, OSError):
