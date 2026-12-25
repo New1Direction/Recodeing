@@ -18,6 +18,7 @@ recode-kernel = { path = "crates/recode-kernel" }
 recode-ffi = { path = "crates/recode-ffi" }
 recode-llm = { path = "crates/recode-llm" }
 recode-tape = { path = "crates/recode-tape" }
+recode-studio = { path = "crates/recode-studio" }
 recode-store = { path = "crates/recode-store" }
 recode-gate = { path = "crates/recode-gate" }
 recode-ext = { path = "crates/recode-ext" }

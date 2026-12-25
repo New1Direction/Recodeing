@@ -29,7 +29,7 @@ mod sandbox;
 use helpers::{
     apply_model_switch, apply_redo_action, apply_undo_action, apply_until_spec, apply_web_teleport,
     collect_workspace_files, handle_bridge_envelope, open_resume_picker, resume_saved_take,
-    run_inline_shell, show_rewind_commits,
+    run_inline_shell, say_what_a_crash_left, show_rewind_commits,
 };
 use sandbox::handle_sandbox_action;
 
@@ -229,6 +229,7 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
     state.current_effort = agent.current_effort();
     state.set_workspace_files(collect_workspace_files(&workspace_root, 200));
     refresh_riffs(agent, &mut state).await;
+    say_what_a_crash_left(agent, &mut state);
 
     if let Some(ref cl_path) = config.checklist_path {
         let resolved = resolve_checklist_path(&workspace_root, cl_path);

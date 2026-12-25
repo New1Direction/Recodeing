@@ -418,14 +418,44 @@ Effect: `read_only`. Facts: `reads`.
 
 ### `load_riff`
 
-Available when the person starts a new conversation with `--skill` or uses `--discover-skills`
-and candidates are selected. `list_riffs` takes an
-empty object and lists selected names and descriptions. `load_riff` takes a selected `name` and
+Reads a riff (skill), or one section of it, into the conversation. Fields: `name` (a riff such as
+`design`, or a section such as `design/type`) and `arguments` (optional). Without a name it lists the
+riffs the model can use: the built-in ones and the person's own, never the project's. A part that
+is already in the conversation is not sent again. Effect: `read_only`. Riff text grants no
+permission. See [built-in riffs](RIFFS.md).
+
+With `--skill` or `--discover-skills`, the selected snapshots are offered too. `list_riffs` takes
+an empty object and lists their names and descriptions. `load_riff` with a selected `name`, which
+comes before a built-in riff of the same name, takes
 optional single-line `arguments` and returns the redacted snapshot. `{baseDir}` and `$ARGUMENTS`
 are expanded with a 64 KiB body limit. The content is untrusted and no bundled program or
 server is started. Both tools have `read_only` effect. See [selected skills](REFERENCE.md#selected-skills)
 for selection, resume and trust limits. The person can also run any riff themselves by typing
 `/name`; see [running a riff by name](REFERENCE.md#running-a-riff-by-name).
+
+### `use_riff_tool`
+
+Runs one of the tools that built-in riffs bring. Fields: `tool` (a name from the table below) and
+`input` (an object). A tool's own description reaches the model with the riff that needs it, so
+these names are not in the list of tools a request sends. The gate checks each call under the
+inner tool's name, effect and paths: a rule about `run_trial` matches it here too.
+
+| Tool | What it does | Effect |
+| --- | --- | --- |
+| `make_chart` | Draws a chart from a CSV or from values, as `.svg` or `.html`, and reads the marks back against the numbers. | `idempotent_effect` |
+| `make_diagram` | Lays out a flow or a sequence from boxes and links, and checks that each `path:line` it cites exists. | `idempotent_effect` |
+| `make_scene` | Compiles a list of scenes, and the pictures that stay behind them, into one scroll-driven HTML file. | `idempotent_effect` |
+| `make_image` | Makes one picture with Gemini when a key is set, or a drawn SVG plate. The result says which. | `non_idempotent_effect` |
+| `check_page` | Opens a project page or a loopback address in a browser at two sizes, measures it and returns pictures. | `non_idempotent_effect` |
+| `check_sources` | Checks a finished report against the files and pages it names: quotes, sums, numbers and unmentioned corrections. Or checks a list of claims. | `read_only` |
+| `research_parallel` | Sends up to five questions to helpers that read at the same time, and checks their quotes. | `read_only` |
+| `run_trial` | Starts, tries, reports or finishes a study. Its commands run as `execute_command`. | `non_idempotent_effect` |
+| `search_web` | Searches the web through the service in `web.search`. Only with `riffs.web`. | `idempotent_effect` |
+| `fetch_page` | Reads a public web page as text. Only with `riffs.web`. | `idempotent_effect` |
+
+Files are written as [`write_file`](#write_file) writes them. **Limits:** in `ask` mode a call
+longer than 16 KiB is refused, as with every tool. See [built-in riffs](RIFFS.md#limits) for the
+limits of each.
 
 ### `ask_choice`
 
@@ -562,14 +592,11 @@ No source registers a tool by any of these names. A model that calls one gets th
 
 | Tool | Feature |
 | --- | --- |
-| `make_image` | Sleeve: image generation. |
 | `dig_repos` | Digger: reading other repositories. `librarian_subagent`, in the table above, does this today. |
 | `set_loop` and friends | The sequencer. |
 | `find_tools` | Deferred tools for large MCP catalogs. `find_mcp_tools`, in the table above, does this today. |
 | `command_status` | Background commands: waiting for one and reading its new output. |
 | `stop_command` | Background commands: stopping one and everything it started. |
-| `fetch_page` | Fetching a URL and returning it as Markdown. |
-| `search_web` | Searching the web through a search service that Recodeing calls. |
 | `inspect_media` | Scope: looking at an image or a PDF. |
 | `second_ear` | Asking a second model for a plan, a review or a second opinion. |
 | `overdub` | Starting a helper agent with its own context. `delegate_investigation`, `delegate_investigations`, `delegate_edit` and `delegate_edits` start helpers today. |
@@ -585,8 +612,8 @@ What exists today where these would be:
   API carry the tool; the Gemini and chat-completions adapters refuse such a request, and the
   `claude-agent` and `gemini-agent` connections do not read the setting. The search services
   `web.search` can name (`brave`, `tavily`, `exa`, `searxng`), and `web.search_key_env`,
-  `web.search_url`, `web.allow_private_addresses` and `web.fetch_max_bytes`, are read from
-  settings, but no search or fetch uses them yet.
+  `web.search_url`, `web.allow_private_addresses` and `web.fetch_max_bytes`, are used by the riff
+  tools `search_web` and `fetch_page`, which are off until `riffs.web` is on.
 - **Second-model review.** With `--pair`, or with `--second-ear` and a second model set, a second
   model reviews the diff of a turn that changed files, once, before the turn is done. A review
   that asks for changes goes back to the lead model. The agent runs this step itself; it is not

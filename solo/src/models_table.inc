@@ -1,6 +1,8 @@
-// Written by tools/models.py from crates/recode-llm/src/caps.rs. Do not edit.
+// Written by tools/models.py from caps_claude.rs and caps.rs in crates/recode-llm/src. Do not edit.
 // {id, context, most output, price, long-prompt from, long price, change at, new price}
 {"claude-fable-5-2", 1000000, 128000, {8000000, 40000000, 200000, 10000000}, 0, {0, 0, 0, 0}, 0u, {0, 0, 0, 0}},
+{"claude-opus-5-6", 1000000, 128000, {4000000, 20000000, 200000, 5000000}, 0, {0, 0, 0, 0}, 0u, {0, 0, 0, 0}},
+{"claude-sonnet-5-6", 1000000, 128000, {2000000, 10000000, 100000, 2500000}, 0, {0, 0, 0, 0}, 0u, {0, 0, 0, 0}},
 {"claude-opus-5-5", 1000000, 128000, {4000000, 20000000, 200000, 5000000}, 0, {0, 0, 0, 0}, 0u, {0, 0, 0, 0}},
 {"claude-sonnet-5-5", 1000000, 128000, {2000000, 10000000, 100000, 2500000}, 0, {0, 0, 0, 0}, 0u, {0, 0, 0, 0}},
 {"claude-haiku-5-5", 1000000, 128000, {100000, 500000, 10000, 125000}, 100000, {500000, 2500000, 50000, 625000}, 0u, {0, 0, 0, 0}},

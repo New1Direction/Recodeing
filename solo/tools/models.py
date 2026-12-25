@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Writes src/models_table.inc from crates/recode-llm/src/caps.rs, the one place Recodeing keeps model
-limits and prices. `--check` fails when the file is out of date instead of writing it.
+"""Writes src/models_table.inc from the lists where Recodeing keeps model limits and prices, caps_claude.rs
+and caps.rs in crates/recode-llm/src. `--check` fails when the file is out of date instead of writing it.
 
-Limits: it reads the constructor calls in that file's MODELS list by their shape, so a new kind of
-row there needs a new rule here; an unknown row is an error, never skipped in silence. Image models
-are left out, and so are DeepSeek's, which live in another file.
+Limits: it reads the constructor calls in those MODELS lists by their shape, so a new kind of row there
+needs a new rule here. An unknown row is an error, and so is a maker with no row at all: its list may have
+moved to a file this does not read. Image models are left out, and so are DeepSeek's (caps_deepseek.rs).
 """
 
 import re
@@ -12,7 +12,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ROOT / "crates/recode-llm/src/caps.rs"
+SOURCES = [ROOT / "crates/recode-llm/src" / name for name in ("caps_claude.rs", "caps.rs")]
+MAKERS = ("anthropic", "openai", "gemini", "xai")
 TARGET = ROOT / "solo/src/models_table.inc"
 
 SHAPES = {  # maker: (context, most output)
@@ -82,15 +83,16 @@ def rows(source):
         elif maker == "xai":
             yield name, number(a[1]), 0, price(a[3]), 199_999, price(a[4]), 0, none
         else:
-            raise SystemExit(f"caps.rs has a kind of row this script does not know: {maker}")
+            raise SystemExit(f"the price lists have a kind of row this script does not know: {maker}")
 
 
-def render(source):
-    found = list(rows(source))
-    calls = len(re.findall(r"^    (?:anthropic|openai|gemini|xai)\(", source.split("pub const MODELS", 1)[1], re.M))
-    if len(found) != calls or not found:
-        raise SystemExit(f"read {len(found)} of {calls} rows")
-    lines = ["// Written by tools/models.py from crates/recode-llm/src/caps.rs. Do not edit.",
+def render(sources):
+    found = [row for source in sources for row in rows(source)]
+    lists = "".join(source.split("pub const MODELS", 1)[1] for source in sources)
+    calls = {maker: len(re.findall(rf"^    {maker}\(", lists, re.M)) for maker in MAKERS}
+    if len(found) != sum(calls.values()) or not all(calls.values()):
+        raise SystemExit(f"read {len(found)} rows, and the lists have {calls}")
+    lines = ["// Written by tools/models.py from caps_claude.rs and caps.rs in crates/recode-llm/src. Do not edit.",
              "// {id, context, most output, price, long-prompt from, long price, change at, new price}"]
     for name, context, most, base, at, long, when, new in found:
         group = lambda p: "{" + ", ".join(map(str, p)) + "}"
@@ -99,11 +101,11 @@ def render(source):
 
 
 def main():
-    text = render(SOURCE.read_text(encoding="utf-8"))
+    text = render([source.read_text(encoding="utf-8") for source in SOURCES])
     if sys.argv[1:] == ["--check"]:
         if TARGET.read_text(encoding="utf-8") != text:
             raise SystemExit("src/models_table.inc is out of date: run solo/tools/models.py")
-        print(f"models_table.inc matches caps.rs ({text.count(chr(10)) - 2} models)")
+        print(f"models_table.inc matches the price lists ({text.count(chr(10)) - 2} models)")
     else:
         TARGET.write_text(text, encoding="utf-8")
 

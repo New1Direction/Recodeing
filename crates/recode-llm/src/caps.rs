@@ -160,30 +160,6 @@ const DEC_2026: u64 = 1_796_083_200;
 /// 2027-01-01T00:00:00Z.
 const JAN_2027: u64 = 1_798_761_600;
 
-const fn anthropic(
-    id: &'static str,
-    brisk: bool,
-    base_price: Price,
-    long_prompt: Option<(u64, Price)>,
-) -> ModelInfo {
-    // 07 section 11: all four current models have a 1M window, 128K output, image and PDF input,
-    // tools, and efforts low to max.
-    ModelInfo {
-        id,
-        vendor: Vendor::Anthropic,
-        kind: ModelKind::Chat,
-        context_window: Some(1_000_000),
-        max_output_tokens: Some(128_000),
-        vision: true,
-        tools: true,
-        efforts: LOW_TO_MAX,
-        brisk,
-        base_price: Some(base_price),
-        long_prompt,
-        price_change: None,
-    }
-}
-
 const fn openai(
     id: &'static str,
     context_window: u64,
@@ -293,34 +269,8 @@ const fn image(
     }
 }
 
-/// Every model this build knows.
+/// The models this build knows, besides Claude (`caps_claude`) and DeepSeek (`caps_deepseek`).
 pub const MODELS: &[ModelInfo] = &[
-    // ---- Anthropic: $8/$40, $4/$20, $2/$10, $0.10/$0.50; cache read and 5-minute cache write
-    // as listed. Fast mode exists on Fable 5.2 and Opus 5.5 only.
-    anthropic(
-        "claude-fable-5-2",
-        true,
-        price(8_000_000, 40_000_000, 200_000, 10_000_000),
-        None,
-    ),
-    anthropic(
-        "claude-opus-5-5",
-        true,
-        price(4_000_000, 20_000_000, 200_000, 5_000_000),
-        None,
-    ),
-    anthropic(
-        "claude-sonnet-5-5",
-        false,
-        price(2_000_000, 10_000_000, 100_000, 2_500_000),
-        None,
-    ),
-    anthropic(
-        "claude-haiku-5-5",
-        false,
-        price(100_000, 500_000, 10_000, 125_000),
-        Some((100_000, price(500_000, 2_500_000, 50_000, 625_000))),
-    ),
     // ---- OpenAI
     openai(
         "gpt-6-astra",
@@ -542,6 +492,7 @@ pub fn lookup(model: &str) -> Option<&'static ModelInfo> {
     MODELS
         .iter()
         .find(|info| info.id == model)
+        .or_else(|| crate::caps_claude::lookup(model))
         .or_else(|| crate::caps_deepseek::lookup(model))
 }
 

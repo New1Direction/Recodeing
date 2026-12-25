@@ -64,6 +64,7 @@ mod permissions;
 mod press;
 mod project_files;
 mod proof_cli;
+mod riff_cli;
 mod setup_cli;
 mod sign_in;
 mod skill_inventory;
@@ -286,6 +287,8 @@ struct Args {
     /// Include a bounded text snapshot from a saved conversation in this project.
     #[arg(long, value_name = "TAKE_ID", conflicts_with_all = ["context_file", "resume", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
     context_take: Option<String>,
+    #[command(flatten)]
+    riff_flags: riff_cli::RiffFlags,
     /// Select a project-relative SKILL.md for a new conversation (repeat up to eight times).
     #[arg(long = "skill", value_name = "FILE", conflicts_with_all = ["resume", "swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
     skill_files: Vec<PathBuf>,
@@ -564,6 +567,8 @@ enum Command {
     Bench(bench_cli::BenchArgs),
     /// Serve the Agent Client Protocol on stdin and stdout, for editors such as Zed and T3 Code.
     Acp(acp::AcpArgs),
+    /// List and read riffs, see which one a request matches, and see what riffs did in a take.
+    Riffs(riff_cli::RiffsArgs),
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -1287,6 +1292,7 @@ async fn run_cli() -> Result<()> {
             Command::Ci(a) => ci_cli::run(a),
             Command::Proof(a) => proof_cli::run(a),
             Command::Bench(a) => bench_cli::run(a).await,
+            Command::Riffs(a) => riff_cli::run(a),
             Command::Acp(acp_args) => acp::run(acp_args).await,
         };
     }
@@ -2810,7 +2816,7 @@ async fn run_cli() -> Result<()> {
     }
     // `/name` in a message runs the riff with that name, from your folders or the project's.
     match Dirs::from_env() {
-        Ok(dirs) => agent.enable_riff_commands(dirs, settings.riff_dirs.clone()),
+        Ok(dirs) => riff_cli::enable(&mut agent, dirs, settings, &args.riff_flags),
         Err(error) => eprintln!("[riffs cannot be run by name: {error}]"),
     }
     if args.local_workers {
@@ -3197,7 +3203,7 @@ async fn run_cli() -> Result<()> {
                         eprintln!("{PROMPT_HELP}");
                         match agent.runnable_riffs().await {
                             Ok(riffs) if riffs.is_empty() => eprintln!("No riffs found."),
-                            Ok(riffs) => eprintln!("{}", riff_help(&riffs)),
+                            Ok(riffs) => eprintln!("{}", riff_cli::help(&riffs)),
                             Err(err) => eprintln!("[cannot list riffs: {}]", terminal_safe(&err.to_string())),
                         }
                         continue;
@@ -3417,25 +3423,6 @@ Commands, each on its own line:
   /name [arguments]  Run the riff (skill) with that name; /help lists them.
 Any other line is sent to the model as a prompt. A single word that starts with a slash and names
 no riff is treated as a mistyped command and is not sent; use /paste to send it as text.";
-
-/// The riffs `/help` lists: one line each, the name, its description and whether it came with
-/// the project.
-fn riff_help(riffs: &[recode_agent::RunnableRiff]) -> String {
-    let mut out = String::from("Riffs (run one with /name [arguments]):");
-    for riff in riffs {
-        let from = if riff.from_project {
-            " (this project)"
-        } else {
-            ""
-        };
-        out.push_str(&format!(
-            "\n  /{}  {}{from}",
-            riff.name,
-            terminal_safe(&riff.description)
-        ));
-    }
-    out
-}
 
 /// What one line typed at the interactive prompt asks for.
 #[derive(Debug, PartialEq, Eq)]

@@ -6,6 +6,7 @@
 //! | [`settings`] | Load the user file, the project file and flag overrides into [`recode_core::config::Settings`]; expand `${NAME}` references; write one setting back. |
 //! | [`charts`] | Guidance files (`AGENTS.md`): find them, follow their `@` mentions, and say which become active as files are read. |
 //! | [`riffs`] | Skills (`SKILL.md` directories): find them, list them, load one. |
+//! | [`riff_book`] | The riffs on disk and the built-in ones together: sections, composition, and which riffs fit a request. |
 //! | [`presets`] | Saved prompts: find them and fill in their arguments. |
 //! | [`sandboxes`] | Sandbox presets: built-in, yours and the project's, with what a project may not decide held back. |
 //! | [`toolbox`] | A project's toolbox scripts: find them and read their bytes, for a trust check before a run. |
@@ -27,10 +28,12 @@
 //!   nothing in them is executed here. What a project is allowed to turn on is decided by the
 //!   caller.
 
+pub mod builtin_riffs;
 pub mod charts;
 pub mod jsonc;
 pub mod mcp_catalog;
 pub mod presets;
+pub mod riff_book;
 pub mod riffs;
 pub mod sandboxes;
 pub mod secrets;
@@ -42,6 +45,7 @@ pub mod turn_undo;
 mod frontmatter;
 mod fsutil;
 mod guard;
+mod riff_source;
 mod warning;
 
 pub use warning::Warning;

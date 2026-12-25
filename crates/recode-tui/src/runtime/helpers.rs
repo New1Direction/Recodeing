@@ -57,10 +57,18 @@ pub(super) async fn open_resume_picker(agent: &Agent, state: &mut AppState) {
     }
 }
 
+/// Say at once, not with the next turn, what is not known of a turn that a crash cut off.
+pub(super) fn say_what_a_crash_left(agent: &mut Agent, state: &mut AppState) {
+    if let Some(notice) = agent.take_reopened_notice() {
+        state.push_notice(&notice, true);
+    }
+}
+
 pub(super) async fn resume_saved_take(agent: &mut Agent, state: &mut AppState, take_id: &str) {
     match agent.resume_saved_take(take_id).await {
         Ok((resolved_id, messages)) => {
             state.apply_resumed_take(resolved_id.as_str(), &messages);
+            say_what_a_crash_left(agent, state);
         }
         Err(err) => {
             state.push_notice(&format!("Could not resume `{take_id}`: {err}"), true);

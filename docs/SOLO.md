@@ -217,7 +217,7 @@ agent is a small frame and not a thread. Work that blocks goes to a few worker t
 | File in `solo/src` | Job |
 | --- | --- |
 | `loop` `proc` `http` `tls` `json` | The event loop, child processes, HTTP and server-sent events, https through the system's libcurl, JSON without a tree |
-| `providers` `client` `models` | Three wire formats as pure translators; budgets, retries and the shared rate limit; prices, generated from `caps.rs` |
+| `providers` `client` `models` | Three wire formats as pure translators; budgets, retries and the shared rate limit; prices, generated from the lists in `recode-llm` |
 | `snapshot` `restore` `clone` | Snapshots, putting them back, copies that share blocks |
 | `journal` `session` | The file a session is, and what it means: resuming, rewinding and shortening are the same fold over it |
 | `agent` `turn` `wait` `tools` `gate` `redact` | One agent: its turns, waits and tools, what may run, and credentials taken out |

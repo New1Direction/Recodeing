@@ -11,6 +11,7 @@ use crate::error::CoreError;
 use crate::event::Delivery;
 use crate::gain::{Effort, Gain};
 use crate::model::ModelRef;
+use crate::riff_config::RiffSettings;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -33,6 +34,7 @@ pub struct Settings {
     pub anthropic: AnthropicSettings,
     /// Named agent definitions. Key is the player's name.
     pub players: BTreeMap<String, Player>,
+    pub riffs: RiffSettings,
     /// Extra directories searched for riffs, after the built-in locations.
     pub riff_dirs: Vec<String>,
     /// Extra directories searched for rack tools.

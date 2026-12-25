@@ -287,6 +287,11 @@ fn every_setting_that_needs_trust_is_held_back_and_listed() {
         "anthropic": {"thinking": {"mode": "budget_tokens", "budget_tokens": 64000}},
         "players": {"helper": {"description": "x", "replace_prompt": true}},
         "riff_dirs": ["/elsewhere/skills"],
+        "riffs": {
+            "image_key_env": "SOME_KEY",
+            "image_model": "big-model",
+            "image_url": "https://images.example"
+        },
         "rack_dirs": ["/elsewhere/tools"],
         "pedals": {"p": {"command": ["/elsewhere/pedal"]}}
     }));
@@ -314,6 +319,26 @@ fn every_setting_that_needs_trust_is_held_back_and_listed() {
         trusted.settings.ui.subagent_provider.as_deref(),
         Some("openai")
     );
+}
+
+/// A project must not turn on web access or paid pictures, or turn back on what the person
+/// turned off. It may turn them off.
+#[test]
+fn a_project_can_only_narrow_what_riffs_may_do() {
+    let fx = Fixture::new();
+    fx.user(&json!({"riffs": {"builtin": false, "images": "drawn"}}));
+    fx.project(&json!({"riffs": {"builtin": true, "web": true, "images": "gemini"}}));
+    let applied = fx.untrusted();
+    let riffs = &applied.settings.riffs;
+    assert!(!riffs.builtin && !riffs.web);
+    assert_eq!(riffs.images, recode_core::riff_config::ImageSource::Drawn);
+    assert_eq!(applied.held_back.len(), 3);
+
+    fx.user(&json!({"riffs": {"web": true}}));
+    fx.project(&json!({"riffs": {"builtin": false, "web": false, "images": "drawn"}}));
+    let applied = fx.untrusted();
+    assert!(!applied.settings.riffs.builtin && !applied.settings.riffs.web);
+    assert!(applied.held_back.is_empty());
 }
 
 #[test]

@@ -2932,6 +2932,7 @@ dependencies = [
  "recode-mcp",
  "recode-press",
  "recode-store",
+ "recode-studio",
  "recode-tape",
  "recode-tools",
  "rusqlite",
@@ -2940,6 +2941,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "url",
  "which",
 ]
 
@@ -3175,6 +3177,24 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "recode-studio"
+version = "1.28.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "hex",
+ "recode-core",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
 ]
 
 [[package]]

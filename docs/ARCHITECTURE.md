@@ -35,7 +35,8 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `recode-tape` | `korg-ledger@v1` writer and verifier, content refs, `korg-redact@v1` | core, ffi |
 | `recode-store` | SQLite: takes, messages, runs, the reel, full-text search | core |
 | `recode-gate` | The pipeline every tool call crosses | core |
-| `recode-ext` | Settings files, charts, riffs, presets, pedals | core |
+| `recode-ext` | Settings files, charts, riffs (on disk and built in, with matching and composition), presets, pedals | core |
+| `recode-studio` | The engines behind the built-in riffs: charts, diagrams, scroll scenes, page measurements, evidence checks, experiments, image providers, web reading. Decides no permission | core |
 | `recode-mcp` | MCP client behind one small trait | core |
 | `recode-decider` | Optional adapter and offline evaluator for a local closed-choice server. Not wired into the agent or the `recode` binary; see its README for limits | core |
 | `recode-tools` | The built-in tools (`docs/TOOLS.md`) and rack tools | core, ffi, ext, tape |
@@ -125,6 +126,9 @@ paths also scan file contents for recognized credentials before writing their co
 | `recode-mcp-personal-review@v1` | `crates/recode/src/mcp.rs` | Optional binding of a personal server, project root, definition and startup timeout |
 | `recode-mcp-review@v1` | `crates/recode/src/mcp.rs` | Project- and definition-bound review ID required to record approval |
 | `recode-mcp-project-trust@v1` | `crates/recode-mcp/src/trust.rs` | Optional library trust for a canonical project directory and its filesystem identity; separate from server approval |
+| `recode-riff-trace@v1` | `crates/recode-agent/src/riff_engine/trace.rs` | What riffs did in a take, one JSON object per line: matched, loaded, tool, helper, routed. Names, sizes, times and counts only; not a transcript |
+| `recode-evidence@v1` | `crates/recode-studio/src/evidence.rs` | Claims, quotes and sources that `check_sources` can save; shows that quotes are in their sources, not that sources are right |
+| `recode-study@v1` | `crates/recode-studio/src/trial.rs` | A study in `.recode/experiments/<name>/study.json`: its plan and every trial |
 | `recode-project-file-trust@v1` | `crates/recode-mcp/src/trust.rs` | Review IDs for trust in one project file's exact bytes (toolbox scripts, sandbox presets), kept in the project trust file |
 | `recode-mcp-project-trust-inspection@v1`, `recode-mcp-project-trust-result@v1` | `crates/recode/src/mcp.rs` | Offline review and updates to scoped project MCP trust |
 | `recode-mcp-approval-result@v1` | `crates/recode/src/mcp.rs` | Offline result of recording a reviewed project-server approval |

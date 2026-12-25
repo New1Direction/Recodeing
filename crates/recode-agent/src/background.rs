@@ -5,7 +5,9 @@ use crate::AgentError;
 use crate::{TurnObservation, Update};
 use futures_util::FutureExt;
 use recode_core::Coded;
-use recode_core::{CancellationToken, Message, MessageKind, ToolOutput, ToolSpec};
+use recode_core::{
+    Block, CancellationToken, Message, MessageKind, Part, Role, ToolOutput, ToolSpec,
+};
 use serde_json::{Value, json};
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
@@ -233,6 +235,50 @@ fn report_message(id: &str, started: &Started, output: &ToolOutput) -> Result<Me
     Ok(Message::user(crate::clean_text(&text)?).with_kind(MessageKind::HelperReport))
 }
 
+/// How the answer to a call that started a background helper begins. The helper's id follows.
+const STARTED: &str = "Started background helper ";
+
+/// A note for each helper whose start is in the last turn of `messages` and whose report is not:
+/// the process they ran in died, so the report it promised will not arrive.
+pub(crate) fn notes_for_lost_helpers(messages: &[Message]) -> Vec<Message> {
+    // Ids begin again at `bg1` with every turn, so only the last turn counts.
+    let turn = messages
+        .iter()
+        .rposition(|message| {
+            matches!(message.meta.kind, MessageKind::Normal | MessageKind::LineUp)
+                && message.role == Role::User
+        })
+        .unwrap_or(0);
+    let mut lost: Vec<String> = Vec::new();
+    for message in &messages[turn..] {
+        for block in &message.blocks {
+            if let Block::ToolResult {
+                parts,
+                is_error: false,
+                ..
+            } = block
+                && let Some(Part::Text { text }) = parts.first()
+                && let Some(rest) = text.strip_prefix(STARTED)
+                && let Some((id, _)) = rest.split_once(' ')
+            {
+                lost.push(id.to_owned());
+            }
+        }
+        if message.meta.kind == MessageKind::HelperReport {
+            let text = message.text();
+            lost.retain(|id| !text.starts_with(&format!("Background helper {id} ")));
+        }
+    }
+    lost.iter()
+        .map(|id| {
+            Message::user(format!(
+                "Background helper {id} ended when Recodeing stopped. Its report will not arrive."
+            ))
+            .with_kind(MessageKind::HelperReport)
+        })
+        .collect()
+}
+
 const UNMETERED: &str = "background helpers are not available when this take has a spend ceiling: \
      a helper's requests could get your own next request refused. Run the helper without \
      background";
@@ -295,7 +341,7 @@ impl crate::Agent {
             .map_err(|_| AgentError::Session("background helper state is unavailable".into()))?
             .start(started, run.run(), cancel);
         let mut output = ToolOutput::ok(format!(
-            "Started background helper {id} ({kind}). Its report will be added to this \
+            "{STARTED}{id} ({kind}). Its report will be added to this \
              conversation when it finishes. If the turn ends first, the helper is stopped and \
              you will be told. Keep working; do not repeat its task."
         ));

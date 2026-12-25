@@ -141,7 +141,8 @@ pub struct StoreMonitorSnapshot {
     pub cost: CostSummarySnapshot,
     /// Count of currently running runs (`state = 'running'`).
     pub active_runs: u64,
-    /// Count of in-flight tool calls (`outcome IS NULL`).
+    /// Count of in-flight tool calls: no outcome yet, in a run that is running. One that a dead
+    /// process left without an outcome is not in flight.
     pub open_tool_calls: u64,
 }
 
@@ -167,7 +168,8 @@ pub fn monitor_snapshot(path: &Path, limit: usize) -> Result<Option<StoreMonitor
         |r| r.get(0),
     )?;
     let open_tool_calls: u64 = conn.query_row(
-        "SELECT COUNT(*) FROM tool_calls WHERE outcome IS NULL",
+        "SELECT COUNT(*) FROM tool_calls JOIN runs ON runs.id = tool_calls.run_id \
+         WHERE outcome IS NULL AND runs.state = 'running'",
         [],
         |r| r.get(0),
     )?;
@@ -379,8 +381,44 @@ pub fn monitor_snapshot(path: &Path, limit: usize) -> Result<Option<StoreMonitor
 #[cfg(test)]
 mod tests {
     use super::monitor_snapshot;
-    use crate::Store;
+    use crate::{NewTake, RunOutcome, Store, ToolIntent};
+    use recode_core::{Effect, Gain, ModelRef, RunId, StopReason};
     use rusqlite::Connection;
+
+    /// A process that dies during a tool call leaves the call without an outcome for good. That is
+    /// a record of not knowing, not of something running, and it does not hold up compaction once
+    /// a later run has finished.
+    #[test]
+    fn a_call_left_by_a_dead_process_is_neither_in_flight_nor_unsettled() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = dir.path().join("recode.db");
+        let model = ModelRef::new("mock", "m");
+        let new = NewTake::new("/w", "/w", Gain::Hot, model);
+        let in_flight = || monitor_snapshot(&db, 5).unwrap().unwrap().open_tool_calls;
+        let take = {
+            let doomed = Store::open(&db).unwrap();
+            let (take, run) = (doomed.create_take(&new).unwrap().id, RunId::new());
+            doomed.start_run(&take, &run).unwrap();
+            let intent = ToolIntent {
+                call_id: "c1".into(),
+                tool: "execute_command".into(),
+                input_hash: "h".into(),
+                effect: Effect::NonIdempotentEffect,
+            };
+            doomed.tool_intent(&run, &intent).unwrap();
+            assert_eq!(in_flight(), 1);
+            take
+        };
+        let store = Store::open(&db).unwrap();
+        assert_eq!(store.recover().unwrap().open_tool_calls.len(), 1);
+        assert_eq!(in_flight(), 0);
+        assert!(store.compaction_snapshot(&take).is_err());
+        let (run, stop) = (RunId::new(), StopReason::EndTurn);
+        store.start_run(&take, &run).unwrap();
+        store.end_run(&run, &RunOutcome::Finished { stop }).unwrap();
+        store.compaction_snapshot(&take).unwrap();
+        assert_eq!(store.open_tool_calls(Some(&take)).unwrap().len(), 1);
+    }
 
     #[test]
     fn missing_db_returns_none_without_creating_file() {

@@ -6,9 +6,9 @@ name: solo
 on:
   push:
     branches: [main, "claude/solo-**"]
-    paths: ["solo/**", "native/**", "engine/**", "crates/recode-llm/src/caps.rs", ".github/workflows/solo.yml"]
+    paths: ["solo/**", "native/**", "engine/**", "crates/recode-llm/src/caps*.rs", ".github/workflows/solo.yml"]
   pull_request:
-    paths: ["solo/**", "native/**", "engine/**", "crates/recode-llm/src/caps.rs", ".github/workflows/solo.yml"]
+    paths: ["solo/**", "native/**", "engine/**", "crates/recode-llm/src/caps*.rs", ".github/workflows/solo.yml"]
   workflow_dispatch:
 
 permissions:

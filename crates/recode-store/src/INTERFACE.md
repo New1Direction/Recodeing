@@ -66,6 +66,7 @@ gaps, allocated inside the INSERT under `BEGIN IMMEDIATE`.
 | `append_message_for_request(&take, &Message)` | The same, for a message the next request carries: it is on disk with that request's `sent` row, not before. Not for a message that may be followed by a long wait |
 | `append_message_indexed(&take, &Message, &IndexText)` | Same, with `IndexText::Default | None | Custom(text)` |
 | `append_messages(&take, &[Message])` | `Vec<StoredMessage>`, all or none |
+| `append_if_unchanged(&take, last_seq, &[Message])` | `bool`: appends all of them only if the newest message is still `last_seq` and no run of the take is running. For adding to a take whose run died |
 | `messages(&take)` | The whole history |
 | `recent_messages_bounded(&take, max_messages, max_bytes)` | A contiguous recent suffix, oldest first, plus an omission flag. Stored JSON byte lengths are checked before bodies are loaded; caller chooses practical bounds. |
 | `project_messages_after_bounded(&take, root, after_seq, max_messages, max_bytes)` | A forward page from an exactly matching visible project take, with a continuation flag. Visibility and message reads share one transaction; callers redact and filter message kinds. |
@@ -121,7 +122,9 @@ different names see each other) and writes its owner name on the runs and calls 
 (the process is gone): their `sent` calls become `lost` (cost unknown from then on), their runs
 become `interrupted`, the takes go to `Error`, and their open tool calls are returned with their
 effect class, still open. A live store's work is never touched. Call it at startup and before
-resuming a take. A completed call or result arriving for a `lost` call fails with `CallNotOpen`.
+resuming a take. An open call of an `interrupted` run may stay open for good: that is the record that
+nobody knows how it ended. It does not keep the take from being compacted once a later run has
+finished, and it is not counted as in flight. A completed call or result arriving for a `lost` call fails with `CallNotOpen`.
 A dead owner's open spend claims end too: its journaled ones are released, as their calls are now
 `lost`, and the rest are settled at an unknown cost (`unsettled_claims` counts them).
 

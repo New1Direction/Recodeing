@@ -264,10 +264,20 @@ filesystem attributes may be hidden from the check, and timestamps are not prese
 
 Conversations are saved to `~/.local/share/recode/recode.db` by default. `RECODE_HOME` moves the
 data under that directory. The command prints the take ID; use `--list-takes` to list saved takes
-and `--resume TAKE_ID` to continue a completed take from its original project with the same
-provider and model. `--no-save` keeps a conversation in memory. A failed or interrupted turn
-cannot be resumed automatically: start a new take and review any changes first.
-The list redacts recognized credential patterns, replaces terminal control characters, and
+and `--resume TAKE_ID` to continue a take from its original project with the same
+provider and model. `--no-save` keeps a conversation in memory.
+
+A take opens again when `recode` was killed or the machine went down in the middle of a turn. The
+model is told what is known of each tool call it was waiting for: it changed nothing, it finished
+but its output was not saved, or its outcome is unknown. You are told which tools may or may not have
+done something, so that you can review the project first. Nothing is run or sent again by itself.
+**Limits:** the output of the calls of the step that was cut off is lost, also of those that had
+finished. A command can outlive the `recode` that started it, and is not looked for or stopped. A
+lost model request counts as unknown cost, so a take under a spend ceiling stops at its next
+request. A turn that you stopped, or that failed while `recode` was running, still cannot be
+resumed: start a new take and review any changes first.
+
+`--list-takes` redacts recognized credential patterns, replaces terminal control characters, and
 shortens long fields; it may still reveal other private information in project paths.
 
 ## Running a riff by name
@@ -275,8 +285,10 @@ shortens long fields; it may still reveal other private information in project p
 Type `/name` or `/name arguments` as a message to run the riff (skill) called `name` for that
 turn. Riffs are looked for in your own folders first (`~/.config/recode/riffs`,
 `~/.agents/skills`, `~/.claude/skills`, then each `riff_dirs` entry), then in the project's
-(`.recode/riffs`, `.agents/skills`, `.claude/skills`), so a project riff never replaces one of
-yours with the same name; the notice says when that happened. Typing the name is the choice to
+(`.recode/riffs`, `.agents/skills`, `.claude/skills`), then among the [built-in
+riffs](#built-in-riffs), so a project riff never replaces one of yours with the same name; the
+notice says when that happened. A project riff named like a built-in one does replace it for a
+line you type, and the notice names its file. Typing the name is the choice to
 use it, so a project's riff needs no `--discover-skills`. Before the model is asked, a notice
 names the riff and its file.
 
@@ -295,6 +307,26 @@ matter are ignored. Credential-like text in a riff is redacted before it is sent
 own commands come first, so a riff named like one of them (such as `help`) can't be run by name
 there. Nothing a riff ships is run by this; running a bundled script is an ordinary command.
 Helpers and sub-agents don't run riffs by name.
+
+## Built-in riffs
+
+`/research`, `/design`, `/visualize`, `/cinematic` and `/autoresearch` come with Recodeing. The
+model is told when a request fits `/design`, `/visualize` or `/cinematic` and can load it itself.
+`/research` and `/autoresearch`, and any riff with `disable-model-invocation: true`, run only when you
+type the name; when a request fits one, Recodeing tells you. [Built-in riffs](RIFFS.md) describes
+them, their tools and their settings.
+
+| Command or flag | Does |
+| --- | --- |
+| `recode riffs list` | Every riff that can run here, where it comes from and its sections |
+| `recode riffs show design/type` | The text of a riff or a section |
+| `recode riffs match "REQUEST"` | Which riffs a request would be matched to, and on what phrase |
+| `recode riffs trace [TAKE]` | What riffs did in a take; the newest without a name |
+| `--builtin-riffs on` or `off` | Replaces `riffs.builtin` for this run |
+| `--riff-web on` or `off` | Replaces `riffs.web` for this run |
+
+Each `recode riffs` command takes `--json`. **Limits:** matching looks for words, not meaning, and
+a trace holds names, sizes, times and counts, not what was said.
 
 ## Selected skills
 
@@ -364,7 +396,7 @@ limited to 64 KiB, with 256 KiB total. Paths are limited to 4,096 bytes, 32 comp
 bytes per component. Each file must have bounded YAML front matter with a distinct
 `name`, a `description`, and a nonempty body. YAML is limited to 16 levels, 1,024 nodes and
 2,048 parser events; anchors, aliases and merge keys are refused.
-The agent does not discover skills unless `--discover-skills` is provided, install skills, read
+The agent does not discover a project's skills unless `--discover-skills` is provided, install skills, read
 bundled files, or start bundled programs or servers. Front matter accepts
 `name`, `description`, `license`, `compatibility` and descriptive `metadata`; other top-level
 fields, including `allowed-tools` and `model`, are refused. Of the front matter, only the name and
@@ -565,7 +597,7 @@ errors. Unlike the batch mode, live input is validated as it arrives; earlier tu
 have changed files when a later line is rejected. Exceeding the byte limit or an input read error
 reports an error and cancels the session. A cut can race with completion and does not roll back
 file changes or prove that a provider did no work. A started saved turn that was cut cannot be
-resumed automatically. One-shot and queued JSON sessions cannot answer permission questions.
+resumed. One-shot and queued JSON sessions cannot answer permission questions.
 The process does not authenticate whoever controls its stdin; a client should render review text
 as untrusted data. An approval covers the proposed input, not changes to files or the environment
 while the person is reviewing it. The gate is not a sandbox, and a command or external tool may
@@ -1065,7 +1097,7 @@ and descendants that leave a command's process group may survive. With the opt-i
 tool, the coordinator finishes its wait; a worker read that timed out may still be running. Ctrl-C
 at an idle prompt exits. At an approval prompt it exits before that tool starts; review earlier
 changes. This handling is not yet wired to evaluation, standalone worker batches, or swarm
-plan/apply commands. An interrupted conversation or swarm is not automatically resumed.
+plan/apply commands. A turn or swarm stopped this way is not resumed.
 
 ## Inspect MCP configuration
 
@@ -1220,9 +1252,9 @@ What an untrusted project file can do, key by key (`recode capabilities` lists t
 | Keys | Untrusted project file |
 | --- | --- |
 | `routing.connections`, `ui.verify_command`, `ui.external_cli_worker`, `ui.escalation_provider`, `ui.escalation_model`, `gate.mode`, `booth.mode`, `pedals` | Never applied, trusted or not. Pedals see and can change every tool call, so they load only from your own settings, never from a folder the model can write. |
-| `gate.hooks`, `gate.unguarded_files`, `booth.writable`, `booth.env_allow`, `tools.enable`, `web.search_key_env`, `web.search_url`, `tape.hmac_key_env`, `ui.subagent_provider`, `ui.subagent_model`, `ui.verify_max_retries`, `ui.decider_url`, `ui.custom_models`, `ui.keymap`, `gain`, `routing.channels`, `routing.needle`, `routing.on_refusal`, `anthropic.thinking`, `players`, `riff_dirs`, `rack_dirs` | Wait for trust; your value is used. |
+| `gate.hooks`, `gate.unguarded_files`, `booth.writable`, `booth.env_allow`, `tools.enable`, `web.search_key_env`, `web.search_url`, `tape.hmac_key_env`, `ui.subagent_provider`, `ui.subagent_model`, `ui.verify_max_retries`, `ui.decider_url`, `ui.custom_models`, `ui.keymap`, `gain`, `routing.channels`, `routing.needle`, `routing.on_refusal`, `anthropic.thinking`, `players`, `riff_dirs`, `rack_dirs`, `riffs.image_key_env`, `riffs.image_model`, `riffs.image_url` | Wait for trust; your value is used. |
 | `gate.rules` | `reject` rules apply ahead of yours (the project's message is dropped) and `ask` rules after yours. `allow` and `delegate` rules wait for trust. |
-| `gate.deny_secret_reads`, `gate.hide_credentials`, `gate.block_git_push`, `booth.report_shell_changes`, `booth.protect_git_dir`, `web.allow_private_addresses`, `tape.enabled`, `tape.redact`, `ui.verify_in_sandbox`, `gate.dev_allowlist`, `web.search` (`none`) | Applied only when it is the safer value, or the same as yours. |
+| `gate.deny_secret_reads`, `gate.hide_credentials`, `gate.block_git_push`, `booth.report_shell_changes`, `booth.protect_git_dir`, `web.allow_private_addresses`, `tape.enabled`, `tape.redact`, `ui.verify_in_sandbox`, `gate.dev_allowlist`, `riffs.builtin`, `riffs.web`, `web.search` (`none`), `riffs.images` (`drawn`) | Applied only when it is the safer value, or the same as yours. |
 | `booth.network` (`deny`, `loopback`, `allow`) | Applied only when it comes no later in that order than yours. |
 | `limits.*`, `tools.output_head_bytes`, `tools.output_tail_bytes`, `tools.read_max_bytes`, `web.fetch_max_bytes` | Applied only when it is no higher than yours. |
 | `gate.guarded_files`, `tools.disable` | Added to yours. |

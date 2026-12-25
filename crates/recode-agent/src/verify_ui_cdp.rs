@@ -7,6 +7,7 @@
 //! step-by-step Retina PNG proofs into `.recode/captures/`, and optionally stitches multi-step
 //! flows into an inline `.mp4` E2E clip via `ffmpeg` when installed.
 
+use crate::browser::{Browser, LoopbackWs};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -14,13 +15,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
 use tokio::process::Command;
 
 const MAX_STEPS: usize = 16;
-const CDP_CMD_TIMEOUT: Duration = Duration::from_secs(8);
-const MAX_WS_FRAME_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -48,291 +45,6 @@ pub(crate) struct CdpFlowOutcome {
     pub step_logs: Vec<String>,
 }
 
-struct LoopbackWs {
-    stream: TcpStream,
-    read_buf: Vec<u8>,
-    next_id: u64,
-    pub runtime_errors: Vec<String>,
-}
-
-impl LoopbackWs {
-    async fn connect(port: u16, ws_path: &str) -> Result<Self, String> {
-        let mut stream = TcpStream::connect(("127.0.0.1", port))
-            .await
-            .map_err(|e| format!("CDP TCP connect failed: {e}"))?;
-        let mut rand_key = [0u8; 16];
-        let _ = getrandom::fill(&mut rand_key);
-        let ws_key = base64::engine::general_purpose::STANDARD.encode(rand_key);
-        let req = format!(
-            "GET {ws_path} HTTP/1.1\r\n\
-             Host: 127.0.0.1:{port}\r\n\
-             Upgrade: websocket\r\n\
-             Connection: Upgrade\r\n\
-             Sec-WebSocket-Key: {ws_key}\r\n\
-             Sec-WebSocket-Version: 13\r\n\r\n"
-        );
-        stream
-            .write_all(req.as_bytes())
-            .await
-            .map_err(|e| format!("CDP handshake write failed: {e}"))?;
-
-        let mut buf = Vec::with_capacity(1024);
-        let mut tmp = [0u8; 512];
-        let header_end = loop {
-            let n = stream
-                .read(&mut tmp)
-                .await
-                .map_err(|e| format!("CDP handshake read failed: {e}"))?;
-            if n == 0 {
-                return Err("CDP closed before WebSocket upgrade".into());
-            }
-            buf.extend_from_slice(&tmp[..n]);
-            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                break pos + 4;
-            }
-            if buf.len() > 16 * 1024 {
-                return Err("CDP handshake header exceeded 16 KiB".into());
-            }
-        };
-        let head_str = String::from_utf8_lossy(&buf[..header_end]);
-        if !head_str.starts_with("HTTP/1.1 101") {
-            return Err(format!(
-                "CDP rejected WebSocket upgrade: {}",
-                head_str.lines().next().unwrap_or("unknown")
-            ));
-        }
-        let leftover = buf[header_end..].to_vec();
-        Ok(Self {
-            stream,
-            read_buf: leftover,
-            next_id: 1,
-            runtime_errors: Vec::new(),
-        })
-    }
-
-    async fn send_text(&mut self, text: &str) -> Result<(), String> {
-        let payload = text.as_bytes();
-        let mut mask = [0u8; 4];
-        let _ = getrandom::fill(&mut mask);
-        let mut frame = Vec::with_capacity(payload.len() + 14);
-        frame.push(0x81); // FIN + text frame
-        if payload.len() < 126 {
-            frame.push(0x80 | (payload.len() as u8));
-        } else if payload.len() <= u16::MAX as usize {
-            frame.push(0x80 | 126);
-            frame.extend_from_slice(&(payload.len() as u16).to_be_bytes());
-        } else {
-            frame.push(0x80 | 127);
-            frame.extend_from_slice(&(payload.len() as u64).to_be_bytes());
-        }
-        frame.extend_from_slice(&mask);
-        for (i, &b) in payload.iter().enumerate() {
-            frame.push(b ^ mask[i & 3]);
-        }
-        self.stream
-            .write_all(&frame)
-            .await
-            .map_err(|e| format!("CDP frame write failed: {e}"))
-    }
-
-    async fn ensure_bytes(&mut self, needed: usize) -> Result<(), String> {
-        let mut tmp = [0u8; 8192];
-        while self.read_buf.len() < needed {
-            let n = self
-                .stream
-                .read(&mut tmp)
-                .await
-                .map_err(|e| format!("CDP frame read failed: {e}"))?;
-            if n == 0 {
-                return Err("CDP socket closed unexpectedly".into());
-            }
-            self.read_buf.extend_from_slice(&tmp[..n]);
-        }
-        Ok(())
-    }
-
-    async fn recv_text(&mut self) -> Result<String, String> {
-        loop {
-            self.ensure_bytes(2).await?;
-            let b0 = self.read_buf[0];
-            let b1 = self.read_buf[1];
-            let opcode = b0 & 0x0F;
-            let masked = (b1 & 0x80) != 0;
-            let len_code = (b1 & 0x7F) as usize;
-            let mut offset = 2usize;
-            let payload_len = if len_code < 126 {
-                len_code
-            } else if len_code == 126 {
-                self.ensure_bytes(4).await?;
-                offset = 4;
-                u16::from_be_bytes([self.read_buf[2], self.read_buf[3]]) as usize
-            } else {
-                self.ensure_bytes(10).await?;
-                offset = 10;
-                let mut arr = [0u8; 8];
-                arr.copy_from_slice(&self.read_buf[2..10]);
-                usize::try_from(u64::from_be_bytes(arr))
-                    .map_err(|_| "CDP frame too large".to_owned())?
-            };
-            if payload_len > MAX_WS_FRAME_BYTES {
-                return Err("CDP frame exceeded 16 MiB cap".into());
-            }
-            let mask_bytes = if masked { 4 } else { 0 };
-            let total = offset + mask_bytes + payload_len;
-            self.ensure_bytes(total).await?;
-
-            let mut data = self.read_buf[offset + mask_bytes..total].to_vec();
-            if masked {
-                let m = [
-                    self.read_buf[offset],
-                    self.read_buf[offset + 1],
-                    self.read_buf[offset + 2],
-                    self.read_buf[offset + 3],
-                ];
-                for (i, byte) in data.iter_mut().enumerate() {
-                    *byte ^= m[i & 3];
-                }
-            }
-            self.read_buf.drain(..total);
-
-            match opcode {
-                0x1 => {
-                    return String::from_utf8(data)
-                        .map_err(|_| "CDP sent non-UTF8 text frame".to_owned());
-                }
-                0x8 => return Err("CDP closed WebSocket session".into()),
-                0x9 => {
-                    // Ping -> send masked Pong
-                    let mut pong = vec![0x8A, 0x80, 0, 0, 0, 0];
-                    if data.len() < 125 {
-                        pong[1] = 0x80 | (data.len() as u8);
-                        pong.extend_from_slice(&data);
-                    }
-                    let _ = self.stream.write_all(&pong).await;
-                }
-                _ => {}
-            }
-        }
-    }
-
-    fn record_event(&mut self, msg: &Value) {
-        if self.runtime_errors.len() >= 16 {
-            return;
-        }
-        let Some(method) = msg.get("method").and_then(Value::as_str) else {
-            return;
-        };
-        let params = msg.get("params").unwrap_or(&Value::Null);
-        match method {
-            "Runtime.exceptionThrown" => {
-                let text = params
-                    .pointer("/exceptionDetails/exception/description")
-                    .or_else(|| params.pointer("/exceptionDetails/text"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("Uncaught JS exception");
-                self.runtime_errors
-                    .push(format!("Uncaught exception: {}", first_line(text)));
-            }
-            "Runtime.consoleAPICalled"
-                if params.get("type").and_then(Value::as_str) == Some("error") =>
-            {
-                let joined = params
-                    .get("args")
-                    .and_then(Value::as_array)
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|a| {
-                                a.get("value")
-                                    .and_then(Value::as_str)
-                                    .or_else(|| a.get("description").and_then(Value::as_str))
-                            })
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    })
-                    .unwrap_or_default();
-                if !joined.trim().is_empty() {
-                    self.runtime_errors
-                        .push(format!("console.error: {}", first_line(&joined)));
-                }
-            }
-            "Network.responseReceived" => {
-                let status = params
-                    .pointer("/response/status")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(200);
-                if status >= 400 {
-                    let url = params
-                        .pointer("/response/url")
-                        .and_then(Value::as_str)
-                        .unwrap_or("");
-                    if !url.ends_with("favicon.ico") {
-                        self.runtime_errors
-                            .push(format!("HTTP {status} on {}", first_line(url)));
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    async fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
-        let id = self.next_id;
-        self.next_id += 1;
-        let payload = json!({ "id": id, "method": method, "params": params }).to_string();
-        self.send_text(&payload).await?;
-        let fut = async {
-            loop {
-                let raw = self.recv_text().await?;
-                let Ok(parsed) = serde_json::from_str::<Value>(&raw) else {
-                    continue;
-                };
-                if parsed.get("id").and_then(Value::as_u64) == Some(id) {
-                    if let Some(err) = parsed.get("error") {
-                        return Err(format!("CDP `{method}` error: {err}"));
-                    }
-                    return Ok(parsed.get("result").cloned().unwrap_or(Value::Null));
-                }
-                self.record_event(&parsed);
-            }
-        };
-        tokio::time::timeout(CDP_CMD_TIMEOUT, fut)
-            .await
-            .map_err(|_| format!("CDP `{method}` timed out"))?
-    }
-
-    async fn eval_js(&mut self, expression: &str) -> Result<Value, String> {
-        let res = self
-            .call(
-                "Runtime.evaluate",
-                json!({
-                    "expression": expression,
-                    "returnByValue": true,
-                    "awaitPromise": true,
-                }),
-            )
-            .await?;
-        if let Some(exc) = res.get("exceptionDetails") {
-            let desc = exc
-                .pointer("/exception/description")
-                .or_else(|| exc.get("text"))
-                .and_then(Value::as_str)
-                .unwrap_or("JS evaluation threw");
-            return Err(first_line(desc));
-        }
-        Ok(res.pointer("/result/value").cloned().unwrap_or(Value::Null))
-    }
-}
-
-fn first_line(s: &str) -> String {
-    s.lines()
-        .next()
-        .unwrap_or("")
-        .trim()
-        .chars()
-        .take(180)
-        .collect()
-}
-
 fn slug_label(raw: &str) -> String {
     let s: String = raw
         .chars()
@@ -351,36 +63,6 @@ fn slug_label(raw: &str) -> String {
     } else {
         trimmed.to_owned()
     }
-}
-
-async fn discover_page_ws_path(port: u16) -> Result<String, String> {
-    let mut stream = TcpStream::connect(("127.0.0.1", port))
-        .await
-        .map_err(|e| format!("CDP /json/list connect failed: {e}"))?;
-    let req =
-        format!("GET /json/list HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
-    stream
-        .write_all(req.as_bytes())
-        .await
-        .map_err(|e| format!("CDP /json/list write failed: {e}"))?;
-    let mut raw = Vec::new();
-    stream
-        .read_to_end(&mut raw)
-        .await
-        .map_err(|e| format!("CDP /json/list read failed: {e}"))?;
-    let text = String::from_utf8_lossy(&raw);
-    let body = text.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
-    let targets: Vec<Value> =
-        serde_json::from_str(body).map_err(|e| format!("CDP /json/list invalid JSON: {e}"))?;
-    for t in &targets {
-        if t.get("type").and_then(Value::as_str) == Some("page")
-            && let Some(ws_url) = t.get("webSocketDebuggerUrl").and_then(Value::as_str)
-            && let Some(idx) = ws_url.find("/devtools/")
-        {
-            return Ok(ws_url[idx..].to_owned());
-        }
-    }
-    Err("No debuggable page target found in headless Chromium".into())
 }
 
 async fn capture_png(
@@ -615,107 +297,29 @@ pub(crate) async fn execute_cdp_flow(
         ));
     }
     let _ = fs::create_dir_all(captures_dir);
-    let temp_profile = recode_tools::private_tempdir("recode-cdp-", None)
-        .map_err(|e| format!("temp profile failed: {e}"))?;
     let (width, height, is_mobile) = if viewport == "mobile" {
         (390, 844, true)
     } else {
         (1280, 800, false)
     };
-
-    let mut child = Command::new(browser_bin)
-        .args([
-            "--headless=new",
-            "--disable-gpu",
-            "--hide-scrollbars",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--remote-debugging-port=0",
-            "--remote-allow-origins=*",
-            &format!("--window-size={width},{height}"),
-            &format!("--user-data-dir={}", temp_profile.path().display()),
-            "about:blank",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| format!("Failed spawning headless browser: {e}"))?;
-
-    let port_file = temp_profile.path().join("DevToolsActivePort");
-    let mut cdp_port = None;
-    for _ in 0..40 {
-        if let Ok(raw) = fs::read_to_string(&port_file)
-            && let Some(first) = raw.lines().next()
-            && let Ok(p) = first.trim().parse::<u16>()
-        {
-            cdp_port = Some(p);
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(75)).await;
-    }
-    let Some(port) = cdp_port else {
-        let _ = child.start_kill();
-        return Err("Headless Chromium did not publish DevToolsActivePort".into());
-    };
-
-    let mut ws_path = Err("waiting for target".to_owned());
-    for _ in 0..15 {
-        ws_path = discover_page_ws_path(port).await;
-        if ws_path.is_ok() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(80)).await;
-    }
-    let ws_path = ws_path?;
-    let mut ws = LoopbackWs::connect(port, &ws_path).await?;
-
-    let _ = ws.call("Page.enable", json!({})).await;
-    let _ = ws.call("Runtime.enable", json!({})).await;
-    let _ = ws.call("Network.enable", json!({})).await;
-    let _ = ws
-        .call(
-            "Emulation.setDeviceMetricsOverride",
-            json!({
-                "width": width,
-                "height": height,
-                "deviceScaleFactor": 2,
-                "mobile": is_mobile,
-            }),
-        )
-        .await;
-
-    ws.call("Page.navigate", json!({ "url": target_url }))
-        .await?;
-    for _ in 0..30 {
-        if ws
-            .eval_js("document.readyState")
-            .await
-            .ok()
-            .as_ref()
-            .and_then(Value::as_str)
-            == Some("complete")
-        {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    tokio::time::sleep(Duration::from_millis(120)).await;
+    let mut browser = Browser::open(browser_bin, width, height).await?;
+    let ws = &mut browser.ws;
+    ws.set_view(width, height, is_mobile, 2.0).await;
+    ws.go(target_url).await?;
 
     let mut screenshots = Vec::new();
     let mut abs_frames = Vec::new();
     let mut step_logs = Vec::new();
 
     let init_name = format!("verify-step-0-initial-{ts}.png");
-    if let Ok(rel) = capture_png(&mut ws, captures_dir, &init_name).await {
+    if let Ok(rel) = capture_png(ws, captures_dir, &init_name).await {
         abs_frames.push(captures_dir.join(&init_name));
         screenshots.push(rel);
     }
 
     for (idx, step) in steps.iter().enumerate() {
         match run_single_step(
-            &mut ws,
+            ws,
             step,
             idx,
             ts,
@@ -734,7 +338,7 @@ pub(crate) async fn execute_cdp_flow(
     }
 
     let final_name = format!("verify-ui-{viewport}-{ts}.png");
-    if let Ok(rel) = capture_png(&mut ws, captures_dir, &final_name).await {
+    if let Ok(rel) = capture_png(ws, captures_dir, &final_name).await {
         abs_frames.push(captures_dir.join(&final_name));
         screenshots.push(rel);
     }
@@ -746,14 +350,15 @@ pub(crate) async fn execute_cdp_flow(
         .and_then(|v| v.as_str().map(str::to_owned))
         .unwrap_or_default();
 
-    let _ = child.start_kill();
+    let runtime_errors = std::mem::take(&mut ws.runtime_errors);
+    drop(browser);
     let video_capture = maybe_stitch_mp4(&abs_frames, captures_dir, ts).await;
 
     Ok(CdpFlowOutcome {
         dom_html,
         screenshots,
         video_capture,
-        runtime_errors: ws.runtime_errors,
+        runtime_errors,
         step_logs,
     })
 }

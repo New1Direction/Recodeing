@@ -92,6 +92,8 @@ pub(crate) fn discover_tui_models(
     if resolve_credential("ANTHROPIC_API_KEY").is_some()
         || resolve_credential("ANTHROPIC_AUTH_TOKEN").is_some()
     {
+        push("anthropic", "claude-opus-5-6", "Claude Opus 5.6");
+        push("anthropic", "claude-sonnet-5-6", "Claude Sonnet 5.6");
         push("anthropic", "claude-opus-5-5", "Claude Opus 5.5");
         push("anthropic", "claude-sonnet-5-5", "Claude Sonnet 5.5");
         push("anthropic", "claude-haiku-5-5", "Claude Haiku 5.5");

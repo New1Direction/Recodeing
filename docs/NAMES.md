@@ -29,7 +29,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 
 | Amp | Recodeing | In plain words | Status |
 | --- | --- | --- | --- |
-| Thread (`T-<uuid>`) | **Take** (`tk_<ulid>`) | A locally saved conversation; completed turns can be resumed, interrupted ones cannot yet. | partial |
+| Thread (`T-<uuid>`) | **Take** (`tk_<ulid>`) | A locally saved conversation; it can be resumed after a completed turn or a crash, not after a turn that failed or was stopped. | partial |
 | Thread feed, Activity | **Reel** | The CLI lists recent takes and searches saved takes; richer browsing is not yet wired. | partial |
 | Thread search DSL | **Reel search** | `--search-takes` searches indexed text and supports filters such as `label:`, `repo:` and `after:`; results omit snippets. | partial |
 | Thread title | **Take title** | `--rename-take ID --title TEXT` names a saved conversation; lists show its title. | partial |
@@ -115,10 +115,11 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 | (via `rg --files`) | `find_files` | Find project files by glob, optionally rank names by fuzzy query, and report bounded or incomplete results. | partial |
 | (via `ls`) | `list_files` | List one project directory; at most 1,000 entries. | partial |
 | — | `batch_read` | When enabled, batch local snapshot reads with per-call results; temporary copies are a gated effect. | partial |
-| `web_search` | `search_web` | Search the web. | planned |
-| `read_web_page` | `fetch_page` | Fetch a page as Markdown. | planned |
+| `web_search` | `search_web` | Search the web through the service in `web.search`. A riff tool, off until `riffs.web` is on. | partial |
+| `read_web_page` | `fetch_page` | Read a public page as text. A riff tool, off until `riffs.web` is on; no PDFs, no scripts. | partial |
 | `view_media` | `inspect_media` | Scope. | planned |
-| `painter` | `make_image` | Sleeve. | planned |
+| `painter` | `make_image` | Sleeve. A picture from Gemini when a key is set, or a drawn SVG plate. A riff tool. | partial |
+| `skill` | `load_riff`, `use_riff_tool` | Load a built-in or personal riff in pieces, and run the tools it brings: `make_chart`, `make_diagram`, `make_scene`, `check_page`, `check_sources`, `research_parallel`, `run_trial` and the three above. | partial |
 | `skill` | `list_riffs`, `load_riff` | List and load project skill snapshots selected by path or opt-in discovery. | partial |
 | `Task` | `delegate_investigation`, `delegate_investigations`, `delegate_edit`, `delegate_edits` | When enabled, ask bounded local helpers for read-only reports or separate editable-copy proposals using the same model and shared request budget. | partial |
 | `read_thread` | `playback_take` | Read bounded text pages from a visible same-project take after separate opt-in. | partial |
