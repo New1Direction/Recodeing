@@ -13,6 +13,7 @@
 #else
 #include <poll.h>
 #ifdef __linux__
+#include <sys/epoll.h>
 #include <sys/syscall.h>
 #endif
 #endif
@@ -97,6 +98,10 @@ bool pr_mux_reports_exit(const pr_mux *mux) {
   return true;
 }
 
+void pr_mux_forget_child(pr_mux *mux) { (void)mux; /* EV_CLEAR: reported once and gone */ }
+
+int pr_mux_wait_fd(pr_mux *mux) { return mux->kq; /* a kqueue can itself be watched */ }
+
 int pr_mux_watch_fd(pr_mux *mux, int fd, int ready_bit) {
   return change(mux, (uintptr_t)fd, EVFILT_READ, EV_ADD, 0, ready_bit);
 }
@@ -152,7 +157,7 @@ static int slot_of(int ready_bit) {
 }
 
 int pr_mux_open(pr_mux *mux) {
-  mux->wake_r = mux->wake_w = mux->pid_fd = -1;
+  mux->wake_r = mux->wake_w = mux->pid_fd = mux->set_fd = -1;
   for (int i = 0; i < WATCH_SLOTS; i++) mux->fds[i] = -1;
   if (pr_pipe(&mux->wake_r, &mux->wake_w) != 0) return -1;
   /* Non-blocking on both ends: a wake-up must never wait, and a full pipe already means "awake". */
@@ -168,6 +173,45 @@ int pr_mux_open(pr_mux *mux) {
 void pr_mux_close(pr_mux *mux) {
   pr_close(&mux->wake_r);
   pr_close(&mux->wake_w);
+  pr_close(&mux->pid_fd);
+  pr_close(&mux->set_fd);
+}
+
+/* Keep the epoll set, when there is one, equal to what pr_mux_wait polls. */
+static int set_change(pr_mux *mux, int fd, bool add) {
+#ifdef __linux__
+  if (mux->set_fd < 0 || fd < 0) return 0;
+  struct epoll_event ev = {.events = EPOLLIN};
+  return epoll_ctl(mux->set_fd, add ? EPOLL_CTL_ADD : EPOLL_CTL_DEL, fd, &ev);
+#else
+  (void)mux;
+  (void)fd;
+  (void)add;
+  return 0;
+#endif
+}
+
+int pr_mux_wait_fd(pr_mux *mux) {
+#ifdef __linux__
+  if (mux->set_fd >= 0) return mux->set_fd;
+  mux->set_fd = epoll_create1(EPOLL_CLOEXEC);
+  if (mux->set_fd < 0) return -1;
+  int failed = set_change(mux, mux->wake_r, true) != 0 || set_change(mux, mux->pid_fd, true) != 0;
+  for (int i = 0; i < WATCH_SLOTS && !failed; i++) failed = set_change(mux, mux->fds[i], true) != 0;
+  if (!failed) return mux->set_fd;
+  int err = errno;
+  pr_close(&mux->set_fd);
+  errno = err;
+  return -1;
+#else
+  (void)mux;
+  errno = ENOSYS;
+  return -1;
+#endif
+}
+
+void pr_mux_forget_child(pr_mux *mux) {
+  (void)set_change(mux, mux->pid_fd, false);
   pr_close(&mux->pid_fd);
 }
 
@@ -187,10 +231,13 @@ bool pr_mux_reports_exit(const pr_mux *mux) { return mux->pid_fd >= 0; }
 
 int pr_mux_watch_fd(pr_mux *mux, int fd, int ready_bit) {
   mux->fds[slot_of(ready_bit)] = fd;
-  return 0;
+  return set_change(mux, fd, true);
 }
 
-void pr_mux_forget_fd(pr_mux *mux, int ready_bit) { mux->fds[slot_of(ready_bit)] = -1; }
+void pr_mux_forget_fd(pr_mux *mux, int ready_bit) {
+  (void)set_change(mux, mux->fds[slot_of(ready_bit)], false);
+  mux->fds[slot_of(ready_bit)] = -1;
+}
 
 static void drain_wake(pr_mux *mux) {
   char sink[64];

@@ -1,0 +1,58 @@
+name: solo
+
+# recode-solo, the native C++20 agent in solo/: its own tests on Linux and on Apple Silicon. No key, no
+# model and no network: a scripted model answers. macOS runners cost more, so both jobs run only when
+# something solo is built from has changed.
+on:
+  push:
+    branches: [main, "claude/solo-**"]
+    paths: ["solo/**", "native/**", "engine/**", "crates/recode-llm/src/caps*.rs", ".github/workflows/solo.yml"]
+  pull_request:
+    paths: ["solo/**", "native/**", "engine/**", "crates/recode-llm/src/caps*.rs", ".github/workflows/solo.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux, os: ubuntu-24.04, make: "WERROR=1" }
+          - { name: linux-sanitizers, os: ubuntu-24.04, make: "WERROR=1 SAN=address,undefined" }
+          - { name: macos-arm64, os: macos-15, make: "WERROR=1" }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      ASAN_OPTIONS: detect_leaks=0
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Build
+        run: make -C solo -j4 ${{ matrix.make }} all unit-binaries
+      - name: Unit tests
+        run: make -C solo ${{ matrix.make }} table unit
+      - name: End-to-end tests
+        run: make -C solo ${{ matrix.make }} e2e
+      - name: Size and start-up
+        if: matrix.name != 'linux-sanitizers'
+        run: |
+          ls -l solo/build/recode-solo
+          python3 -I solo/bench/bench.py --solo solo/build/recode-solo --out solo-${{ matrix.name }}.json
+      - uses: actions/upload-artifact@v4
+        if: matrix.name != 'linux-sanitizers'
+        with:
+          name: solo-bench-${{ matrix.name }}
+          path: solo-${{ matrix.name }}.json

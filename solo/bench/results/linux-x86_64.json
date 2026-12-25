@@ -1,0 +1,507 @@
+{
+ "machine": {
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.80GHz",
+  "cores": 4,
+  "system": "Linux-6.18.44-fc-v5705-x86_64-with-glibc2.39",
+  "date": "2026-12-24"
+ },
+ "results": {
+  "size": {
+   "recode-solo": {
+    "bytes": 857152
+   },
+   "microcodex": {
+    "bytes": 804624
+   },
+   "recode (Rust)": {
+    "bytes": 46735768
+   }
+  },
+  "startup": {
+   "recode-solo": {
+    "warm_ms": {
+     "median": 1.476,
+     "min": 1.331,
+     "max": 2.079,
+     "n": 40
+    },
+    "cold_ms": {
+     "median": 3.66,
+     "min": 3.262,
+     "max": 4.161,
+     "n": 5
+    }
+   },
+   "microcodex": {
+    "warm_ms": {
+     "median": 0.516,
+     "min": 0.402,
+     "max": 0.871,
+     "n": 40
+    },
+    "cold_ms": {
+     "median": 3.42,
+     "min": 3.008,
+     "max": 3.761,
+     "n": 5
+    }
+   },
+   "recode (Rust)": {
+    "warm_ms": {
+     "median": 6.21,
+     "min": 5.471,
+     "max": 10.389,
+     "n": 40
+    },
+    "cold_ms": {
+     "median": 26.732,
+     "min": 24.878,
+     "max": 30.372,
+     "n": 5
+    }
+   }
+  },
+  "one_turn": {
+   "recode-solo": {
+    "ms": {
+     "median": 12.034,
+     "min": 11.1,
+     "max": 15.484,
+     "n": 9
+    },
+    "cpu_ms": {
+     "median": 17.482,
+     "min": 15.037,
+     "max": 19.65,
+     "n": 9
+    },
+    "peak_kib": {
+     "median": 4280,
+     "min": 4244,
+     "max": 4312,
+     "n": 9
+    },
+    "failed": 0
+   },
+   "recode-solo, no sandbox": {
+    "ms": {
+     "median": 11.578,
+     "min": 9.891,
+     "max": 15.321,
+     "n": 9
+    },
+    "cpu_ms": {
+     "median": 16.803,
+     "min": 15.215,
+     "max": 18.902,
+     "n": 9
+    },
+    "peak_kib": {
+     "median": 4284,
+     "min": 4228,
+     "max": 4348,
+     "n": 9
+    },
+    "failed": 0
+   },
+   "microcodex": {
+    "ms": {
+     "median": 220.544,
+     "min": 217.71,
+     "max": 269.349,
+     "n": 9
+    },
+    "cpu_ms": {
+     "median": 15.654,
+     "min": 14.612,
+     "max": 31.77,
+     "n": 9
+    },
+    "peak_kib": {
+     "median": 4508,
+     "min": 4408,
+     "max": 4536,
+     "n": 9
+    },
+    "failed": 0
+   },
+   "recode (Rust)": {
+    "ms": {
+     "median": 56.823,
+     "min": 45.156,
+     "max": 119.656,
+     "n": 9
+    },
+    "cpu_ms": {
+     "median": 46.54,
+     "min": 38.88,
+     "max": 81.512,
+     "n": 9
+    },
+    "peak_kib": {
+     "median": 25560,
+     "min": 25288,
+     "max": 25868,
+     "n": 9
+    },
+    "failed": 0
+   }
+  },
+  "commands": {
+   "recode-solo": {
+    "ms_per_command": {
+     "median": 6.24,
+     "min": 5.984,
+     "max": 8.941,
+     "n": 3
+    },
+    "cpu_ms_per_command": {
+     "median": 5.456,
+     "min": 5.246,
+     "max": 5.601,
+     "n": 3
+    },
+    "peak_kib": {
+     "median": 4284,
+     "min": 4228,
+     "max": 4348,
+     "n": 3
+    }
+   },
+   "recode-solo, no sandbox": {
+    "ms_per_command": {
+     "median": 4.68,
+     "min": 4.638,
+     "max": 5.061,
+     "n": 3
+    },
+    "cpu_ms_per_command": {
+     "median": 3.984,
+     "min": 3.726,
+     "max": 4.175,
+     "n": 3
+    },
+    "peak_kib": {
+     "median": 4288,
+     "min": 4244,
+     "max": 4348,
+     "n": 3
+    }
+   },
+   "microcodex": {
+    "ms_per_command": {
+     "median": 59.47,
+     "min": 59.119,
+     "max": 59.782,
+     "n": 3
+    },
+    "cpu_ms_per_command": {
+     "median": 3.56,
+     "min": 3.451,
+     "max": 3.603,
+     "n": 3
+    },
+    "peak_kib": {
+     "median": 4504,
+     "min": 4440,
+     "max": 4536,
+     "n": 3
+    }
+   },
+   "recode (Rust)": {
+    "ms_per_command": {
+     "median": 20.895,
+     "min": 20.076,
+     "max": 23.217,
+     "n": 3
+    },
+    "cpu_ms_per_command": {
+     "median": 16.437,
+     "min": 16.367,
+     "max": 16.843,
+     "n": 3
+    },
+    "peak_kib": {
+     "median": 27528,
+     "min": 27176,
+     "max": 28036,
+     "n": 3
+    }
+   }
+  },
+  "streaming": {
+   "recode-solo": {
+    "cpu_us_per_delta": 1.751,
+    "ms": {
+     "median": 99.363,
+     "min": 97.803,
+     "max": 125.811,
+     "n": 5
+    },
+    "peak_kib": {
+     "median": 5792,
+     "min": 5712,
+     "max": 5840,
+     "n": 5
+    },
+    "bytes": 3750270
+   },
+   "microcodex": {
+    "cpu_us_per_delta": 1.736,
+    "ms": {
+     "median": 308.478,
+     "min": 303.974,
+     "max": 361.184,
+     "n": 5
+    },
+    "peak_kib": {
+     "median": 4416,
+     "min": 4408,
+     "max": 4580,
+     "n": 5
+    },
+    "bytes": 3750270
+   },
+   "recode (Rust)": {
+    "cpu_us_per_delta": 75.13,
+    "ms": {
+     "median": 2839.646,
+     "min": 2816.1,
+     "max": 2995.883,
+     "n": 5
+    },
+    "peak_kib": {
+     "median": 29916,
+     "min": 29768,
+     "max": 30024,
+     "n": 5
+    },
+    "bytes": 3750270
+   }
+  },
+  "idle": {
+   "recode-solo": {
+    "rss_kib": 2996,
+    "own_kib": 220,
+    "wakeups_per_s": 0.0,
+    "cpu_ms_per_s": 0.0,
+    "threads": 1
+   },
+   "microcodex": {
+    "rss_kib": 736,
+    "own_kib": 96,
+    "wakeups_per_s": 4.0,
+    "cpu_ms_per_s": 0.0,
+    "threads": 1
+   },
+   "recode (Rust)": {
+    "rss_kib": 26352,
+    "own_kib": 5588,
+    "wakeups_per_s": 0.0,
+    "cpu_ms_per_s": 0.0,
+    "threads": 8
+   }
+  },
+  "growth": {
+   "recode-solo": {
+    "rss_kib_at_turn": {
+     "10": 3272,
+     "50": 4032,
+     "100": 4520,
+     "150": 4980
+    },
+    "grown_kib": 1708,
+    "ms_per_turn": 9.26
+   },
+   "microcodex": {
+    "rss_kib_at_turn": {
+     "10": 848,
+     "50": 1192,
+     "100": 948,
+     "150": 1396
+    },
+    "grown_kib": 548,
+    "ms_per_turn": 218.28
+   },
+   "recode (Rust)": {
+    "rss_kib_at_turn": {
+     "10": 27604,
+     "50": 34584,
+     "100": 41056,
+     "150": 53536
+    },
+    "grown_kib": 25932,
+    "ms_per_turn": 36.64
+   }
+  },
+  "snapshots": {
+   "recode-solo": {
+    "first_ms": 296.9,
+    "unchanged_ms": {
+     "median": 26.531,
+     "min": 24.315,
+     "max": 27.587,
+     "n": 7
+    },
+    "thousand_changed_ms": 71.3,
+    "restore_thousand_ms": 580.3
+   },
+   "microcodex (its git commands)": {
+    "first_ms": 36.2,
+    "unchanged_ms": {
+     "median": 34.229,
+     "min": 31.962,
+     "max": 36.334,
+     "n": 7
+    },
+    "thousand_changed_ms": 168.5,
+    "restore_thousand_ms": 161.5
+   }
+  },
+  "recovery": {
+   "recode-solo": {
+    "rounds": 20,
+    "killed_while_working": 13,
+    "resumed": 20,
+    "with_a_repeated_command": 0,
+    "why_not": {}
+   },
+   "microcodex": {
+    "rounds": 20,
+    "killed_while_working": 20,
+    "resumed": 20,
+    "with_a_repeated_command": 0,
+    "why_not": {}
+   },
+   "recode (Rust)": {
+    "rounds": 20,
+    "killed_while_working": 16,
+    "resumed": 4,
+    "with_a_repeated_command": 0,
+    "why_not": {
+     "Error: this conversation has an interrupted tool call with an unknown outcome; start a new conversation": 14,
+     "Error: the last turn did not finish safely; start a new conversation": 2
+    }
+   }
+  },
+  "crowd": {
+   "recode-solo": {
+    "1": {
+     "s": 0.119,
+     "peak_kib": 1364,
+     "kib_per_agent": 1364.0,
+     "all_finished": true
+    },
+    "8": {
+     "s": 0.124,
+     "peak_kib": 1575,
+     "kib_per_agent": 196.9,
+     "all_finished": true
+    },
+    "32": {
+     "s": 0.152,
+     "peak_kib": 2376,
+     "kib_per_agent": 74.2,
+     "all_finished": true
+    },
+    "128": {
+     "s": 0.277,
+     "peak_kib": 5483,
+     "kib_per_agent": 42.8,
+     "all_finished": true
+    },
+    "1024": {
+     "s": 1.174,
+     "peak_kib": 34183,
+     "kib_per_agent": 33.4,
+     "all_finished": true
+    }
+   },
+   "microcodex": {
+    "1": {
+     "s": 0.321,
+     "peak_kib": 720,
+     "kib_per_agent": 720.0,
+     "all_finished": true
+    },
+    "8": {
+     "s": 0.432,
+     "peak_kib": 1233,
+     "kib_per_agent": 154.1,
+     "all_finished": true
+    },
+    "32": {
+     "s": 0.449,
+     "peak_kib": 3061,
+     "kib_per_agent": 95.7,
+     "all_finished": true
+    },
+    "128": {
+     "s": 0.722,
+     "peak_kib": 9220,
+     "kib_per_agent": 72.0,
+     "all_finished": true
+    },
+    "1024": null
+   },
+   "recode (Rust)": {
+    "1": {
+     "s": 0.164,
+     "peak_kib": 24523,
+     "kib_per_agent": 24523.0,
+     "all_finished": true
+    },
+    "8": {
+     "s": 0.423,
+     "peak_kib": 65681,
+     "kib_per_agent": 8210.1,
+     "all_finished": true
+    },
+    "32": {
+     "s": 0.921,
+     "peak_kib": 192840,
+     "kib_per_agent": 6026.2,
+     "all_finished": true
+    },
+    "128": null,
+    "1024": null
+   }
+  },
+  "tls": {
+   "recode-solo": {
+    "peak_kib": {
+     "median": 12344,
+     "min": 11848,
+     "max": 12464,
+     "n": 5
+    },
+    "ms": {
+     "median": 21.137,
+     "min": 20.982,
+     "max": 49.53,
+     "n": 5
+    },
+    "failed": 0,
+    "idle_rss_kib": 12652,
+    "idle_own_kib": 1848
+   },
+   "microcodex": {
+    "peak_kib": {
+     "median": 4572,
+     "min": 4448,
+     "max": 4616,
+     "n": 5
+    },
+    "ms": {
+     "median": 224.189,
+     "min": 170.608,
+     "max": 225.621,
+     "n": 5
+    },
+    "failed": 0,
+    "idle_rss_kib": 788,
+    "idle_own_kib": 80
+   }
+  }
+ }
+}

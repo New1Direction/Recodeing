@@ -25,12 +25,15 @@ JAIL := $(wildcard src/jail*.c)
 TAPE := $(wildcard src/tape*.c) $(wildcard src/sha256*.c)
 FILES := $(wildcard src/files*.c)
 
-.PHONY: test test-proc test-jail test-tape test-files clean
-test: test-proc test-jail test-tape test-files
+.PHONY: test test-proc test-proc-loop test-jail test-tape test-files clean
+test: test-proc test-proc-loop test-jail test-tape test-files
 
 test-proc: $(BUILD)/test_proc $(BUILD)/test_spawn_cost
 	./$(BUILD)/test_proc
 	./$(BUILD)/test_spawn_cost
+
+test-proc-loop: $(BUILD)/test_proc_loop
+	./$(BUILD)/test_proc_loop
 
 test-jail: $(BUILD)/test_jail
 	./$(BUILD)/test_jail
@@ -44,6 +47,10 @@ test-files: $(BUILD)/test_files
 $(BUILD)/test_proc: tests/test_proc.c tests/proc_helpers.h $(PROC) $(COMMON) include/recode_native.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tests/test_proc.c $(PROC) $(COMMON) $(LDLIBS)
+
+$(BUILD)/test_proc_loop: tests/test_proc_loop.c $(PROC) $(COMMON) include/recode_native.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tests/test_proc_loop.c $(PROC) $(COMMON) $(LDLIBS)
 
 $(BUILD)/test_spawn_cost: tests/test_spawn_cost.c $(PROC) $(COMMON) include/recode_native.h
 	@mkdir -p $(BUILD)

@@ -92,6 +92,7 @@ typedef struct pr_mux {
 #else
   int wake_r, wake_w; /* a pipe other threads write to */
   int pid_fd;         /* Linux pidfd for the child; -1 when there is none */
+  int set_fd;         /* epoll set over the rest, for a host's own loop; -1 until it is asked for */
   int fds[3];         /* watched descriptors, indexed by the bit position of their PR_READY_ flag */
 #endif
 } pr_mux;
@@ -105,6 +106,14 @@ int pr_mux_watch_child(pr_mux *mux, pid_t pid);
 
 /* False when nothing will announce the child's exit and the caller has to look by itself. */
 bool pr_mux_reports_exit(const pr_mux *mux);
+
+/* The child has been reaped: stop watching for its exit. A pidfd stays readable for ever after the
+ * exit, so a wait that still included it would return at once, every time. */
+void pr_mux_forget_child(pr_mux *mux);
+
+/* One descriptor that is readable whenever pr_mux_wait would have something to report, or -1 with
+ * errno (ENOSYS where the system has no such thing). */
+int pr_mux_wait_fd(pr_mux *mux);
 
 /* Report `ready_bit` (one of OUT, ERR, STATUS) whenever fd is readable or at end of file. */
 int pr_mux_watch_fd(pr_mux *mux, int fd, int ready_bit);

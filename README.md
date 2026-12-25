@@ -255,6 +255,8 @@ recode bench --provider anthropic --model claude-sonnet-5-5 --suite all --unplug
 
 Recodeing **`v1.28.0`** also carries newer features built on the same agent: an app builder with a live preview (App Studio), remote agents (an agent on another machine for each task), Walk Away runs, phone pairing and shared rooms. The guide is [STUDIO_AND_CLOUD.md](docs/STUDIO_AND_CLOUD.md).
 
+[**Recodeing Solo**](docs/SOLO.md) (`solo/`) is a second agent in one small native C++20 program, built from source. It is new and has been tested only against a scripted model.
+
 **Limits:** these have had far less use and testing than the command line, and they keep fewer of the limits in the table at the top. Remote agents, Walk Away, phone pairing, shared rooms, jam links and preview links are off until you turn them on, on the dashboard's Labs page or with `RECODE_LABS=1`:
 
 - A remote agent does not enforce the spend ceiling: the setting is passed to it and nothing reads it.
