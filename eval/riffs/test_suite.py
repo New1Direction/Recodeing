@@ -289,6 +289,10 @@ class Pages(Base):
         order = """<!doctype html><html lang=en><head><meta name=viewport content="width=device-width"><title>Order</title></head><body><main><h1>Your flowers arrive between 13:15 and 13:45</h1><p>A bridge is closed.</p><p>WR-20418 for Marguerite Delacroix-Beaumont, 41 Harbour Street</p><button>Keep the new time</button><button>Deliver tomorrow morning</button><button>Cancel for a full refund</button><a href="tel:+441632960471">Call</a><p>Bouquet 46.00, Glass vase 14.50, delivery 5.50, total 66.00</p></main></body></html>"""
         self.passes("fresh_order_status", {"order.html": order})
         self.fails("fresh_order_status", {"order.html": order.replace("Deliver tomorrow morning", "OK")}, "choices")
+        # The same buttons and link, made by a script.
+        start, end = order.index("<button>"), order.index("<p>Bouquet")
+        script = "<script>const add=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;document.querySelector('main').append(n);return n};['Keep the new time','Deliver tomorrow morning','Cancel for a full refund'].forEach(t=>add('button',t));add('a','Call').href='tel:'+'+441632960471'</script>"
+        self.passes("fresh_order_status", {"order.html": order[:start] + order[end:].replace("</main>", "</main>" + script)})
         kinds = "".join(f"<li>{s['name']}: {s['about']} <input type=checkbox aria-label=text {'disabled checked' if s.get('locked') else ''}><input type=checkbox aria-label=email></li>" for s in fresh._NOTIFY["settings"])
         settings = f"""<!doctype html><html lang=en><head><meta name=viewport content="width=device-width"><title>Settings</title></head><body><main><h1>Notifications</h1><ul>{kinds}</ul><label>Quiet hours from <input type=time value=22:00></label><p>Severe flood warnings come through at any time.</p></main></body></html>"""
         self.passes("fresh_notification_settings", {"settings.html": settings})
@@ -307,6 +311,8 @@ class Pages(Base):
         self.fails("cine_lantern", page(""), "two speeds")
         self.fails("cine_lantern", page(move + ";document.querySelectorAll('section').forEach(s=>s.style.opacity=matchMedia('(prefers-reduced-motion)').matches?0:1)"), "motion off")
 
+        # Figures in words are figures.
+        self.passes("cine_lantern", {"index.html": page(move)["index.html"].replace("45 hours", "Forty-five hours")})
         # A flame that moves by itself is no fault; a page that remembers which way one came is.
         flame = ";const f=document.createElement('div');f.style='position:fixed;right:200px;top:300px;width:90px;height:90px;background:#c60';document.body.append(f);setInterval(()=>f.style.transform=`translateY(${40*Math.sin(Date.now()/300)}px)`,50)"
         same = "scrolling back gives the same picture"

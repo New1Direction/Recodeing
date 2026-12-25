@@ -132,6 +132,8 @@ async function kindPage(browser, job) {
   for (const [name, view] of [["desktop", DESKTOP], ["phone", PHONE], ["narrow", NARROW]]) {
     const { context, page, seen } = await open(browser, view, job.file);
     const found = await page.evaluate(basics);
+    // The page as its scripts left it, taken before axe adds its own.
+    if (name === "desktop") out.html = await page.content();
     if (name !== "narrow") {
       if (job.out) {
         const tall = Math.min(found.height, name === "desktop" ? 3600 : 3400);

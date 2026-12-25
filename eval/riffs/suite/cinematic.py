@@ -3,7 +3,7 @@ exact, and every word can be read with motion off and without scripts. Products 
 
 from __future__ import annotations
 
-from checks import Check, Task, Work, good, has, must, numbers, serious
+from checks import Check, Task, Work, good, has, in_digits, must, numbers, serious
 from motion import most_layers
 
 TASKS: list[Task] = []
@@ -42,7 +42,7 @@ def add(id: str, prompt: str, brief: str, facts: list[str]) -> None:
         if not seen or "probe_error" in seen:
             return [must("the page opens", False, str(seen)[:200])]
         layers = max(seen["layers"], most_layers(work.shots, seen.get("flows", 0)))
-        missing = {k: [f for f in facts if not has(seen[k], f)] for k in ("text", "still_text", "bare_text")}
+        missing = {k: [f for f in facts if not has(seen[k], f) and not has(in_digits(seen[k]), f)] for k in ("text", "still_text", "bare_text")}
         changes = [_difference(work, f"stop{i}.png", f"stop{i + 1}.png") for i in range(5)]
         back = _back(work)
         broken = serious(seen["axe"]) + serious(seen["phone"]["axe"])

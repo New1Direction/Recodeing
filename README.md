@@ -240,6 +240,8 @@ recode proof --verify auto --pr
 
 **Against Claude Code.** No measured difference. On 20 December 2026, Recodeing 1.23.1 and Claude Code 2.1.353 each ran the 32-task hard suite twice with Claude Sonnet 5.5. Recodeing passed 45 of 64 trials and Claude Code passed 48 of 64: a difference of −4.7 points, with a 95% interval from −14.1 to +4.7. Tokens and time show no difference outside their intervals either. **Limits:** one run on one Mac, both tools on a Claude plan, and no trial came near the request limit, so this says nothing about long turns. Numbers, per-task results, the trial records and every limit are in [`RESULTS_2026-12-20.md`](RESULTS_2026-12-20.md).
 
+**With and without the built-in skills.** No measured gain in correct answers. On 24 December 2026 Claude Opus 5.6 did 47 tasks twice each way: 96% correct both ways, 2 points more quality checks passed (95% interval 0 to 5), about a fifth dearer. `/visualize` was 30% faster there at the same cost, but not on four tasks written later. Every number, by skill, with the losses, is in [`RESULTS_RIFFS_2026-12-24.md`](RESULTS_RIFFS_2026-12-24.md).
+
 **`recode bench` is a simulation.** `recode bench --offline` replays scripted tool calls through the real agent loop and estimates tokens as bytes divided by four. It compares Recodeing with its own savings turned off, not with another tool, and it calls no model. Use it to catch a change that breaks prompt caching; it does not tell you what a real task costs ([method and limits](docs/BENCHMARKS.md)).
 
 ```sh

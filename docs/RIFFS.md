@@ -22,7 +22,7 @@ recode -p "/visualize the p99 numbers in bench/results.csv, one chart for the RE
 recode riffs match "make a landing page for our bakery"
 ```
 
-What they change, measured on 51 tasks with and without them, is in
+What they change, measured on 60 tasks with and without them, is in
 [the evaluation](../RESULTS_RIFFS_2026-12-24.md).
 
 ## What a request pays for

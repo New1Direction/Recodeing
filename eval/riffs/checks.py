@@ -44,8 +44,12 @@ class Work:
     root: Path
     shots: Path
     measures: dict = field(default_factory=dict)
+    # Pages as their scripts left them. A button that a script adds is a button.
+    live: dict[str, str] = field(default_factory=dict)
 
     def text(self, name: str) -> str:
+        if name in self.live:
+            return self.live[name]
         path = self.root / name
         return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
 
@@ -104,6 +108,18 @@ def has(text: str, *patterns: str) -> bool:
     return all(re.search(pattern, plain, re.IGNORECASE) for pattern in patterns)
 
 
+_ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
+_TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+_WORDS = {word: at for at, word in enumerate(_ONES)} | {word: 20 + 10 * at for at, word in enumerate(_TENS)}
+
+
+def in_digits(text: str) -> str:
+    """The text with numbers up to ninety-nine that are written as words in digits: "every fifteen
+    seconds" says 15 seconds."""
+    pattern = rf"\b(?:({'|'.join(_TENS)})[ -]({'|'.join(_ONES[1:10])})|({'|'.join(sorted(_WORDS, key=len, reverse=True))}))\b"
+    return re.sub(pattern, lambda m: str(_WORDS[m[1].lower()] + _WORDS[m[2].lower()] if m[1] else _WORDS[m[3].lower()]), text, flags=re.IGNORECASE)
+
+
 def numbers(text: str) -> set[str]:
     return {n.rstrip("0").rstrip(".") if "." in n else n for n in re.findall(r"\d+(?:\.\d+)?", flat(text))}
 
@@ -135,6 +151,7 @@ def page_checks(work: Work, name: str, brief: str, allowed: set[str] = frozenset
     if not seen or "probe_error" in seen:
         return [must("the page opens", False, seen.get("probe_error", "no such file"))]
     desk, phone, narrow = seen["desktop"], seen["phone"], seen["narrow"]
+    work.live[name] = seen["html"]
     invented = {
         n for n in numbers(desk["text"]) - numbers(brief) - set(allowed)
         # A phone number is the same number however it is spaced.
