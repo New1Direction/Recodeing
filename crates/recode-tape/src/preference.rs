@@ -47,8 +47,13 @@ pub struct CandidateTrace {
     pub diff_added: u64,
     #[serde(default)]
     pub diff_removed: u64,
+    /// A check ran on it and passed. Records from before `verify_skipped` can also say so of an
+    /// attempt that nothing checked.
     #[serde(default)]
     pub verify_ok: bool,
+    /// Nothing checked it, so nobody knows whether it works.
+    #[serde(default)]
+    pub verify_skipped: bool,
     #[serde(default)]
     pub verify_exit_code: Option<i32>,
     #[serde(default)]
@@ -59,6 +64,33 @@ pub struct CandidateTrace {
     pub output_excerpt: String,
     #[serde(default)]
     pub review_findings: Vec<ReviewFinding>,
+}
+
+impl CandidateTrace {
+    /// 0 if its check passed, 1 if nothing checked it, 2 if the check failed.
+    fn standing(&self) -> u8 {
+        match (self.verify_ok, self.verify_skipped) {
+            (true, _) => 0,
+            (false, true) => 1,
+            (false, false) => 2,
+        }
+    }
+
+    /// Whether checks say that this one works and the other does not. An attempt that nothing
+    /// checked neither wins nor loses this way.
+    pub fn is_proven_better_than(&self, other: &Self) -> bool {
+        (self.standing(), other.standing()) == (0, 2)
+    }
+
+    /// Whether a check ran on it and it did not pass.
+    pub fn failed_its_check(&self) -> bool {
+        self.standing() == 2
+    }
+
+    /// Whether the two did equally well in their checks.
+    pub fn stands_level_with(&self, other: &Self) -> bool {
+        self.standing() == other.standing()
+    }
 }
 
 /// Paired DPO / GRPO preference record linking a chosen verified trajectory against a rejected one.
@@ -412,7 +444,7 @@ pub fn audit_diff_hygiene(diff: &str, _changed_files: &[String]) -> Vec<ReviewFi
 /// Rank candidate trajectories best-first and return their original slice indices.
 ///
 /// Order:
-/// 1. `verify_ok == true` before `false`
+/// 1. A check that passed, before no check, before a check that failed
 /// 2. Critical findings (`"security"` / `"bug"`) ascending
 /// 3. Non-empty diff before empty no-op diff
 /// 4. Total findings ascending
@@ -428,7 +460,7 @@ pub fn rank_candidates(candidates: &[CandidateTrace]) -> Vec<usize> {
         let warnings = c.review_findings.len().saturating_sub(critical);
         let churn = c.diff_added.saturating_add(c.diff_removed);
         (
-            !c.verify_ok,
+            c.standing(),
             critical,
             !non_empty_diff,
             warnings,
@@ -476,6 +508,7 @@ pub fn sanitize_candidate_trace(candidate: &CandidateTrace) -> CandidateTrace {
         diff_added: candidate.diff_added,
         diff_removed: candidate.diff_removed,
         verify_ok: candidate.verify_ok,
+        verify_skipped: candidate.verify_skipped,
         verify_exit_code: candidate.verify_exit_code,
         verify_output: truncate_utf8_bytes(
             &redact_string(&candidate.verify_output).0,
@@ -565,6 +598,27 @@ mod tests {
             review_findings: findings,
             ..CandidateTrace::default()
         }
+    }
+
+    /// The smaller change nobody checked used to win over the larger one that passed.
+    #[test]
+    fn no_check_ranks_between_a_passed_and_a_failed_one() {
+        let failed = make_candidate("failed", false, 1, 1, vec![]);
+        let mut unchecked = make_candidate("unchecked", false, 2, 2, vec![]);
+        unchecked.verify_skipped = true;
+        let passed = make_candidate("passed", true, 900, 9000, vec![]);
+        let all = [failed.clone(), unchecked.clone(), passed.clone()];
+        assert_eq!(rank_candidates(&all), [2, 1, 0]);
+
+        assert!(passed.is_proven_better_than(&failed));
+        assert!(!passed.is_proven_better_than(&unchecked));
+        assert!(!unchecked.is_proven_better_than(&failed));
+        assert!(failed.failed_its_check() && !unchecked.failed_its_check());
+        assert!(sanitize_candidate_trace(&unchecked).verify_skipped);
+        // A record from before the field existed still loads.
+        let old: CandidateTrace =
+            serde_json::from_str(r#"{"label":"old","verify_ok":true}"#).unwrap();
+        assert!(old.verify_ok && !old.verify_skipped);
     }
 
     #[test]

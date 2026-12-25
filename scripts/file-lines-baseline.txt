@@ -56,7 +56,7 @@
 3477 crates/recode-server/src/swarm_runtime.rs
 1482 crates/recode-server/src/toolbox_api.rs
 2152 crates/recode-server/src/trace_vault_api.rs
-2646 crates/recode-server/src/worktree_api.rs
+2578 crates/recode-server/src/worktree_api.rs
 857 crates/recode-server/ui/bots.js
 13674 crates/recode-server/ui/dashboard.js
 894 crates/recode-server/ui/models-panel.js

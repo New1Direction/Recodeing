@@ -178,6 +178,7 @@ where
         .map(str::to_string)
         .or_else(|| detect_repo_verify_command(&wt_path, &diff_info.changed_files));
 
+    let verify_skipped = run_res.is_ok() && verify_cmd_opt.is_none();
     let (verify_ok, verify_exit_code, verify_output, output_excerpt, verify_cmd_used) =
         match run_res {
             Ok(agent_out) => {
@@ -187,9 +188,9 @@ where
                     (ok, code, vout, agent_out, vcmd.clone())
                 } else {
                     (
-                        true,
-                        Some(0),
-                        "No test command configured or auto-detected; diff hygiene passed."
+                        false,
+                        None,
+                        "No test command configured or auto-detected; nothing checked this."
                             .to_string(),
                         agent_out,
                         "auto(none)".to_string(),
@@ -215,6 +216,7 @@ where
         diff_added,
         diff_removed,
         verify_ok,
+        verify_skipped,
         verify_exit_code,
         verify_output,
         elapsed_ms,
@@ -248,10 +250,10 @@ fn build_escalation_prompt(
 }
 
 fn candidate_strictly_better(winner: &CandidateTrace, loser: &CandidateTrace) -> bool {
-    if winner.verify_ok && !loser.verify_ok {
+    if winner.is_proven_better_than(loser) {
         return true;
     }
-    if winner.verify_ok == loser.verify_ok {
+    if winner.stands_level_with(loser) {
         let w_crit = count_critical_findings(&winner.review_findings);
         let l_crit = count_critical_findings(&loser.review_findings);
         if w_crit < l_crit {
@@ -298,7 +300,8 @@ where
             )
             .await?;
 
-            let fast_clean = fast_arm.trace.verify_ok
+            // Without a check there is no failure to escalate, only a result for a person to judge.
+            let fast_clean = (fast_arm.trace.verify_ok || fast_arm.trace.verify_skipped)
                 && count_critical_findings(&fast_arm.trace.review_findings) == 0;
             if fast_clean {
                 (vec![fast_arm], false, "cascade_escalation")
@@ -671,6 +674,41 @@ mod tests {
         assert_eq!(pairs[0].source, "best_of_n");
         assert_eq!(pairs[0].chosen.label, "cand-surgical");
         assert_eq!(pairs[0].rejected.label, "cand-broken");
+    }
+
+    /// Without a check nothing is known: no made-up exit code, no early winner, no lesson recorded.
+    #[tokio::test]
+    async fn without_a_check_no_candidate_is_called_verified() {
+        let (repo, prefs) = (init_py_git_repo(), tempdir().unwrap());
+        let candidate = |label: &str| CandidateSpec {
+            label: label.to_string(),
+            provider: None,
+            model: None,
+            prompt_suffix: None,
+        };
+        let config = SolverConfig {
+            strategy: SolverStrategy::BestOfN {
+                candidates: vec![candidate("works"), candidate("breaks")],
+                max_parallel: 1,
+            },
+            verify_command: None,
+            verify_timeout_secs: 30,
+            preferences_dir: Some(prefs.path().to_path_buf()),
+            keep_winner_worktree: false,
+        };
+        let outcome = run_solver(repo.path(), "do it", config, |wt, spec, _| async move {
+            std::fs::write(wt.join("new.txt"), &spec.label).map_err(|e| e.to_string())?;
+            if spec.label == "works" {
+                Ok("done".to_string())
+            } else {
+                Err("gave up".to_string())
+            }
+        });
+        let outcome = outcome.await.unwrap();
+        let winner = &outcome.winner;
+        assert_eq!(winner.label, "works");
+        assert!(winner.verify_skipped && !winner.verify_ok);
+        assert_eq!((winner.verify_exit_code, outcome.pairs_recorded), (None, 0));
     }
 
     #[tokio::test]

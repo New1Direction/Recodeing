@@ -136,6 +136,8 @@ personal-data scrubbing are switches, on by default.
 
 ## Limits
 
+- **Older preference pairs can be wrong.** Up to version 1.29.0 a pair could hold, as the chosen one, an
+  attempt that no test had checked. Later pairs from best-of-N and cascade runs hold only one that passed against one that failed.
 - **Redaction finds patterns, not every secret.** A bare `PASSWORD=`, `TOKEN=` or `SECRET=`, a
   lowercase `password=`, Stripe `sk_live_`, GitLab `glpat-`, npm `npm_` and Hugging Face `hf_`
   tokens, a plain AWS secret key, Slack webhook URLs, `Authorization: Basic` and YAML `api_key:`

@@ -12851,7 +12851,7 @@ function renderThreadsUi(threads) {
         const parts = [];
         for (const a of attempts) {
           parts.push(
-            `${a.winner ? "★" : "·"} ${safe(a.label)} (${safe(a.model)}): ${a.verify_ok ? "pass" : "fail"} · +${a.diff_added}/-${a.diff_removed} · ${a.elapsed_ms}ms`,
+            `${a.winner ? "★" : "·"} ${safe(a.label)} (${safe(a.model)}): ${a.verify_ok && a.verify_exit_code != null ? "pass" : a.verify_ok || a.verify_skipped ? "not checked" : "fail"} · +${a.diff_added}/-${a.diff_removed} · ${a.elapsed_ms}ms`,
           );
         }
         for (const f of findings) {
