@@ -71,8 +71,7 @@ impl Agent {
         let facts = recode_core::CallFacts::default();
         let (can_ask, approvals) = gate_channels;
         let outcome = self
-            .gate
-            .check(
+            .check_call(
                 GateRequest::new(call, &check_spec, &facts)
                     .cwd(&self.root)
                     .can_ask(can_ask || approvals.is_some()),

@@ -153,7 +153,7 @@ Lower level: `rules::RuleSet::new(&[GateRule])`, `.first_match(..) -> Option<Rul
 | --- | --- |
 | `gate.user_prompt_submit(prompt, &HookScene)` | `HookOutcome` |
 | `gate.post_tool_use(&call, &output, &HookScene)` | `HookOutcome` |
-| `gate.stop(&HookScene)` | `HookOutcome` |
+| `gate.stop(again, &HookScene)` | `HookOutcome`. `again`: the agent only went on because of such a hook; hooks see it as `stop_hook_active` |
 
 `HookScene { caller, cwd, take }`, or `HookScene::main()`.
 `HookOutcome { block: Option<HookBlock { reason, command }>, context, updated_input, updated_by, warnings, records }`.

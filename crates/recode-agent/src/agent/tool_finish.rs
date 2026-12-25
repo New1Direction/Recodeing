@@ -49,6 +49,17 @@ impl Agent {
                 serde_json::json!({"tool": prev_tool, "reason": prev_reason}),
             );
         }
+        // The files the call showed the model are noted before hooks run: a file that a hook then
+        // changes counts as changed since the model saw it.
+        if !output.is_error {
+            let mut seen = Vec::new();
+            push_seen_paths_for_call(&call, &self.root, &mut seen);
+            self.record_read_paths(seen);
+        }
+        let from_hooks = self
+            .after_tool_hooks(&call, &output, on_update, cancel)
+            .await?;
+        output.parts.extend(from_hooks.clone());
         let output_hash = checked_hash(&output.parts)?;
         if let (Some(session), Some(run)) = (&self.session, run) {
             let result = ToolResult {
@@ -85,9 +96,6 @@ impl Agent {
             return Err(error);
         }
         if !output.is_error {
-            let mut seen = Vec::new();
-            push_seen_paths_for_call(&call, &self.root, &mut seen);
-            self.record_read_paths(seen);
             self.record_preview(&call, &output);
             if self.dedup_unchanged_reads
                 && call.name == "read_file"
@@ -103,7 +111,8 @@ impl Agent {
                 if let Some(sha) = sha
                     && let Ok(mut dedup) = self.read_dedup.lock()
                 {
-                    dedup.record_or_dedup(&self.root, &call, sha, &mut output);
+                    let replaced = dedup.record_or_dedup(&self.root, &call, sha, &mut output);
+                    output.parts.extend(from_hooks.filter(|_| replaced));
                 }
             }
         }
@@ -237,8 +246,7 @@ impl Agent {
             spec
         };
         let outcome = self
-            .gate
-            .check(
+            .check_call(
                 GateRequest::new(call, gate_spec, &facts)
                     .cwd(&self.root)
                     .can_ask(can_ask || approvals.is_some()),
@@ -258,6 +266,7 @@ impl Agent {
                 if scratch.is_none()
                     && let Some(refusal) = self.refusal_until_read(&prepared)
                 {
+                    self.call_runs(call, false);
                     return Ok(BuiltinPrepared::Finish(ToolOutput::error(refusal)));
                 }
                 let mut options = self.execution.clone();

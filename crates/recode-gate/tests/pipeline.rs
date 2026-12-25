@@ -1487,7 +1487,7 @@ async fn hooks_for_other_moments_in_the_turn() {
             "",
         ),
     );
-    let outcome = gate.stop(&scene).await;
+    let outcome = gate.stop(false, &scene).await;
     assert_eq!(
         outcome.block.unwrap().reason,
         "The tests are still failing."
@@ -1496,7 +1496,7 @@ async fn hooks_for_other_moments_in_the_turn() {
     // No hooks for an event: nothing runs and nothing is recorded.
     let quiet = world.mode("free");
     let before = world.runner.seen().len();
-    let outcome = quiet.stop(&HookScene::main()).await;
+    let outcome = quiet.stop(false, &HookScene::main()).await;
     assert!(outcome.records.is_empty() && outcome.block.is_none());
     assert_eq!(world.runner.seen().len(), before);
 }

@@ -47,7 +47,7 @@ use crate::command::{
 };
 use crate::error::{BlockCode, GateError};
 use crate::guarded::{GuardDirs, GuardedSet};
-use crate::hooks::{HookEvent, HookOutcome, HookRun, HookSet};
+use crate::hooks::{HookEvent, HookOutcome, HookRun, HookScene, HookSet};
 use crate::outside_sandbox::{self, Leaving, option_allow_outside_sandbox};
 use crate::paths::{
     NormalPath, default_case_insensitive, is_within, normalize, probe_case_insensitive,
@@ -227,28 +227,6 @@ impl<'a> GateRequest<'a> {
     pub fn refacts(mut self, refacts: &'a (dyn Fn(&Value) -> CallFacts + Send + Sync)) -> Self {
         self.refacts = Some(refacts);
         self
-    }
-}
-
-/// Who and where, for hooks that are not about a tool call being gated.
-#[derive(Clone, Copy, Debug)]
-pub struct HookScene<'a> {
-    /// The main agent or an overdub.
-    pub caller: Caller,
-    /// The turn's working directory.
-    pub cwd: Option<&'a Path>,
-    /// The take the hooks are running for.
-    pub take: Option<&'a TakeId>,
-}
-
-impl HookScene<'_> {
-    /// The main agent, with no working directory or take given.
-    pub fn main() -> HookScene<'static> {
-        HookScene {
-            caller: Caller::Main,
-            cwd: None,
-            take: None,
-        }
     }
 }
 
@@ -910,9 +888,11 @@ impl Gate {
         .await
     }
 
-    /// Run the `Stop` hooks when the agent is about to end its turn.
-    pub async fn stop(&self, scene: &HookScene<'_>) -> HookOutcome {
-        let payload = self.scene_payload(scene);
+    /// Run the `Stop` hooks when the agent is about to end its turn. `again` says that it only went
+    /// on because of such a hook; hooks see it as `stop_hook_active` and can let go.
+    pub async fn stop(&self, again: bool, scene: &HookScene<'_>) -> HookOutcome {
+        let mut payload = self.scene_payload(scene);
+        payload.insert("stop_hook_active".to_string(), Value::Bool(again));
         self.run_hooks(HookEvent::Stop, None, payload, scene, false)
             .await
     }

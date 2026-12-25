@@ -295,14 +295,14 @@ fn gate_presets_json() -> serde_json::Value {
                 "label": "Run cargo check before finish",
                 "event": "Stop",
                 "matcher": "",
-                "command": "cargo check --quiet"
+                "command": "cargo check --quiet || exit 2"
             },
             {
                 "id": "format-on-write",
                 "label": "Auto-format Rust after file edit",
                 "event": "PostToolUse",
                 "matcher": "write_file|patch",
-                "command": "rustfmt --check src/main.rs || true"
+                "command": "cargo fmt"
             }
         ],
         "rules": [
@@ -497,4 +497,35 @@ fn write_project_gate(
                 })
                 .map_err(|err| err.to_string())
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The hooks the dashboard offers do what their labels say: only status 2 sends the agent back,
+    /// with what the program wrote to standard error.
+    #[cfg(unix)]
+    #[test]
+    fn the_offered_hooks_say_no_when_their_program_fails() {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = tempfile::tempdir().unwrap();
+        let cargo = bin.path().join("cargo");
+        let presets = gate_presets_json();
+        for (status, expected) in [(0, 0), (101, 2)] {
+            let script = format!("#!/bin/sh\necho \"error in $1\" >&2\nexit {status}\n");
+            std::fs::write(&cargo, script).unwrap();
+            std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let stop = presets["hooks"][0]["command"].as_str().unwrap();
+            let output = std::process::Command::new("/bin/sh")
+                .args(["-c", stop])
+                .env("PATH", bin.path())
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(expected));
+            assert_eq!(output.stderr, b"error in check\n");
+        }
+        // It formats. With `--check` it would only complain, in words that are not JSON.
+        assert_eq!(presets["hooks"][1]["command"], "cargo fmt");
+    }
 }
