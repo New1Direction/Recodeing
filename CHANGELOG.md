@@ -2,7 +2,7 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
-## [Unreleased]
+## [1.29.0] - 2026-12-25
 
 ### Added
 - **Recodeing Solo: a second, native agent in one small C++20 program (`solo/`, `docs/SOLO.md`, `spec/recode-solo-v1.md`).** It shares `native/` and `engine/` with `recode` and changes nothing about it. Every turn is bracketed by snapshots, so `/rewind`, `/fork`, `/diff` and `/restore` work on files and conversation together, keep the edits a person made since, and finish after a crash. It waits for commands, files, times and CI without polling, survives a restart in the middle of a turn, runs up to 1,024 agents in one process with the winner chosen by checks and benchmarks, and offers everything through a versioned local protocol. Limits: tested against a scripted model only, never yet a real provider; no MCP, images, skills or plan sign-in; no release build.
