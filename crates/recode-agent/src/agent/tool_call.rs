@@ -140,6 +140,7 @@ impl Agent {
             answer = Answer::Unavailable;
         }
         let resolution = self.gate.resolve(&ticket, &answer);
+        self.call_runs(call, matches!(resolution.decision, Decision::Allow));
         if let Some(program) = &resolution.remembered_outside_sandbox {
             self.outside_sandbox.remember(&self.root, program);
         }
@@ -196,8 +197,7 @@ impl Agent {
         if let Some(tool) = external.and_then(|external| external.get(&call.name)) {
             let facts = recode_core::CallFacts::default();
             let outcome = self
-                .gate
-                .check(
+                .check_call(
                     GateRequest::new(call, spec, &facts)
                         .cwd(&self.root)
                         .can_ask(can_ask || approvals.is_some()),
@@ -344,8 +344,7 @@ impl Agent {
             };
             let facts = recode_core::CallFacts::default();
             let outcome = self
-                .gate
-                .check(
+                .check_call(
                     GateRequest::new(call, spec, &facts)
                         .cwd(&self.root)
                         .can_ask(can_ask || approvals.is_some()),

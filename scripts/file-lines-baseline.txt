@@ -1,6 +1,6 @@
 # Source files already over 800 lines, with their line counts. Checked by
 # scripts/file_lines.py: a listed file may not grow; lower a number with --update.
-1124 crates/recode-agent/src/delegate.rs
+1123 crates/recode-agent/src/delegate.rs
 1536 crates/recode-agent/src/eval.rs
 1663 crates/recode-agent/src/swarm.rs
 3008 crates/recode-agent/src/swarm/handoff.rs
@@ -20,7 +20,7 @@
 1339 crates/recode-ext/tests/settings.rs
 3220 crates/recode-gate/src/command.rs
 880 crates/recode-gate/src/command/tests.rs
-1980 crates/recode-gate/src/gate.rs
+1960 crates/recode-gate/src/gate.rs
 1357 crates/recode-gate/src/guarded.rs
 1836 crates/recode-gate/src/shell.rs
 1984 crates/recode-gate/tests/pipeline.rs
@@ -122,4 +122,4 @@
 1948 tests/e2e/tier1_f6_f13.test.mjs
 1266 tests/e2e/tier2_f14_f15.test.mjs
 1474 tests/e2e/tier2_f1_f5.test.mjs
-2104 tests/e2e/tier2_f6_f13.test.mjs
+2103 tests/e2e/tier2_f6_f13.test.mjs

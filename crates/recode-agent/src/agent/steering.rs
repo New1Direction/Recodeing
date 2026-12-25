@@ -45,6 +45,13 @@ impl Agent {
                     "steering input is empty or exceeds its byte limit".into(),
                 ));
             }
+            let added = match self.prompt_hooks(&blocks, on_update, cancel).await {
+                Err(AgentError::Hook(why)) => {
+                    on_update(Update::Notice(&AgentError::Hook(why).to_string()));
+                    continue;
+                }
+                added => added?,
+            };
             let (blocks, mention_paths) = if matches!(self.profile, AgentProfile::Normal) {
                 let expanded = mentions::expand_prompt_mentions(
                     self.root.clone(),
@@ -70,6 +77,8 @@ impl Agent {
             self.append_message(&message).await?;
             on_observation(TurnObservation::SteeringMessage(&message));
             self.messages.push(message);
+            self.pending_hook_context = added;
+            self.append_pending_context().await?;
             self.record_read_paths(mention_paths.iter().cloned());
             self.activate_nested_guidance(&mention_paths).await?;
             delivered += 1;

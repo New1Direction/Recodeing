@@ -54,14 +54,7 @@ impl Agent {
                 self.messages.push(message);
             }
         }
-        if let Some(guidance) = self.pending_guidance.take() {
-            // Guidance may have been committed by an untrusted project. Keep it at user-message
-            // authority instead of placing raw repository text in a provider's system role.
-            let mut message = Message::user(guidance);
-            message.meta.kind = recode_core::MessageKind::Harness;
-            self.append_message(&message).await?;
-            self.messages.push(message);
-        }
+        self.append_pending_context().await?;
         self.record_read_paths(mention_paths.iter().cloned());
         self.activate_nested_guidance(&mention_paths).await?;
         let mut tools = self.offered_tools_for_turn(cancel).await?;
@@ -393,7 +386,7 @@ impl Agent {
                             on_observation,
                         )
                         .await?;
-                        self.keep_rolling(&mut rolling, false, on_update, cancel)
+                        self.must_go_on(&mut rolling, false, on_update, cancel)
                             .await?;
                         return Ok(last_context);
                     }
@@ -459,7 +452,7 @@ impl Agent {
                             }
                         }
                         if self
-                            .keep_rolling(&mut rolling, true, on_update, cancel)
+                            .must_go_on(&mut rolling, true, on_update, cancel)
                             .await?
                         {
                             continue;

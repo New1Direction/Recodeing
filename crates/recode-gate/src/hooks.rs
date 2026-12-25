@@ -28,12 +28,14 @@
 
 use crate::error::{BlockCode, GateError, RunError};
 use crate::record::{GateRecord, RecordOutcome};
+use crate::rules::Caller;
 use crate::runner::{Invocation, ProgramRunner, RunOutput, RunRequest};
+use recode_core::TakeId;
 use recode_core::config::Hook;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The most characters kept from a hook's reason or context.
@@ -125,6 +127,28 @@ pub struct HookReply {
     pub updated_input: Option<Value>,
     /// What went wrong, when the hook's result could not be used in full.
     pub warning: Option<String>,
+}
+
+/// Who and where, for hooks that are not about a tool call being gated.
+#[derive(Clone, Copy, Debug)]
+pub struct HookScene<'a> {
+    /// The main agent or an overdub.
+    pub caller: Caller,
+    /// The turn's working directory.
+    pub cwd: Option<&'a Path>,
+    /// The take the hooks are running for.
+    pub take: Option<&'a TakeId>,
+}
+
+impl HookScene<'_> {
+    /// The main agent, with no working directory or take given.
+    pub fn main() -> HookScene<'static> {
+        HookScene {
+            caller: Caller::Main,
+            cwd: None,
+            take: None,
+        }
+    }
 }
 
 /// One round of hooks: which event, about which tool, and what the hooks are told.

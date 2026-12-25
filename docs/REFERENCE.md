@@ -281,6 +281,38 @@ resumed: start a new take and review any changes first.
 `--list-takes` redacts recognized credential patterns, replaces terminal control characters, and
 shortens long fields; it may still reveal other private information in project paths.
 
+## Hooks
+
+A hook is a program of yours that runs at a fixed point of a turn. It is set in `gate.hooks`:
+
+```json
+{"gate": {"hooks": [
+  {"event": "PostToolUse", "matcher": "write_file|patch", "command": "cargo fmt"},
+  {"event": "Stop", "command": "cargo test --quiet || exit 2", "timeout_ms": 300000}
+]}}
+```
+
+| Event | When | If it exits with status 2 |
+| --- | --- | --- |
+| `UserPromptSubmit` | You sent a message, also during a turn | The message is not sent, and you see why |
+| `PreToolUse` | A tool is about to run | It does not run, and the model is told why |
+| `PostToolUse` | A tool has run | The model is told why; nothing is undone |
+| `Stop` | The agent is about to end its turn | It goes on, with the reason as its instruction, at most 5 times in a turn |
+
+The command runs with `sh -c`, outside the sandbox, and reads a JSON object on standard input:
+`hook_event_name`, and `prompt`, `tool_name`, `tool_input`, `tool_response` or `stop_hook_active`
+where they apply. The reason is what it writes to standard error. With status 0 it can print
+`{"additionalContext": "…"}` to add text for the model. Any other status, a timeout (30 seconds
+unless `timeout_ms` says otherwise) or other output is a warning to you and blocks nothing.
+`matcher` is a regular expression for the whole tool name.
+
+**Limits:** `PostToolUse` runs only for calls that `PreToolUse` hooks see, so not for tools without a
+permission check, such as `load_riff`. A file that a hook changes has to be read again before the
+model can replace it whole. `Stop` hooks do not run when a turn is cancelled, fails or reaches a
+limit, or when you closed a question. Helpers and swarm workers run without hooks, except research
+helpers, which have `PreToolUse` and `PostToolUse`. A hook cannot approve a call or change its input.
+What a hook prints is redacted before the model sees it.
+
 ## Running a riff by name
 
 Type `/name` or `/name arguments` as a message to run the riff (skill) called `name` for that

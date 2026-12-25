@@ -175,8 +175,7 @@ impl Agent {
             check_spec.effect = Effect::ReadOnly;
         }
         let outcome = self
-            .gate
-            .check(
+            .check_call(
                 GateRequest::new(call, &check_spec, &recode_core::CallFacts::default())
                     .cwd(&self.root)
                     .can_ask(gate_channels.0 || gate_channels.1.is_some()),

@@ -3,6 +3,8 @@
 mod compact;
 mod finish;
 mod guidance;
+mod hooks;
+pub(crate) use hooks::CallNotes;
 mod refusal;
 mod reply;
 mod run_turn;
