@@ -177,7 +177,7 @@ impl Agent {
                 }
                 None => None,
             };
-            let request_hash = checked_request_hash(&request)?;
+            let request_hash = self.checked.check(&mut request)?;
             let call_id = if let (Some(session), Some(run)) = (&self.session, run) {
                 let start = ModelCallStart {
                     channel: Channel::Main,

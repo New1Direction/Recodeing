@@ -104,6 +104,30 @@ synced commit. The rule is that a commit is on disk before anything outside the 
 `crates/recode-store/tests/suite/durability.rs` plays power cuts by cutting the log at every
 1,000 bytes after the last sync, and opens what is left.
 
+### Long conversations
+
+Measured on 25 December 2026, against commit `e224755`. A model request carries the whole conversation. Before each
+one, Recodeing scanned all of it for credentials and hashed all of it, twice turned into JSON on the way, and searched it for
+riffs. So each request of a long turn cost more than the one before.
+
+A message is now scanned and hashed once. The next request's messages are compared with the ones that were checked, and
+everything from the first difference on is checked again (`crates/recode-agent/src/checked_history.rs`).
+The search for riffs looks for one character first (`riff_engine/load.rs`).
+
+Time from the end of one reply to the start of the next request, with one `read_file` of 6,000 bytes in
+between; median of 3 runs of 400 requests (`bench/loop-latency/growth.py`):
+
+| Request | Size of the request | Before (ms) | After (ms) |
+| --- | ---: | ---: | ---: |
+| 1 to 50 | 0.20 MB | 4.3 | 2.4 |
+| 101 to 150 | 0.87 MB | 11.1 | 4.0 |
+| 201 to 250 | 1.54 MB | 18.2 | 5.4 |
+| 351 to 400 | 2.54 MB | 28.8 | 7.8 |
+| CPU time of the whole run | | 6,550 | 2,020 |
+
+What still grows is copying the conversation into the request and writing it as JSON for the provider. A model takes
+seconds to answer, so in one conversation this is hardly felt. It counts where many agents share a machine.
+
 ## What was left alone, and why
 
 - **Most walks and starts were already right.** `find_files`, `search_code`, `symbols`, the graph
