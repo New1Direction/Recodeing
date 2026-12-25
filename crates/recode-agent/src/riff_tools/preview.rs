@@ -15,7 +15,7 @@ impl Agent {
     /// `None` when this model cannot see, there is no browser, or it failed: the drawing itself
     /// is not affected, and `check_page` says what is wrong with a browser.
     pub(super) async fn preview(&self, path: &Path, width: f64, height: f64) -> Option<Part> {
-        if !self.provider.caps(&self.model).vision || !(width > 0.0 && height > 0.0) {
+        if !(self.provider.caps(&self.model).vision && width > 0.0 && height > 0.0) {
             return None;
         }
         let bin = verify_ui::find_headless_browser()?;
