@@ -670,7 +670,13 @@ async fn the_providers_list_has_the_agreed_shape_and_gemini_connects_like_the_ot
         .collect();
     assert_eq!(
         catalog,
-        vec!["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
+        vec![
+            "claude-opus-5-6",
+            "claude-sonnet-5-6",
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5"
+        ]
     );
     assert!(
         body["models"]

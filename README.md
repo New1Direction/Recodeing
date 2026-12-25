@@ -46,6 +46,22 @@ Without `--full-auto`, Recodeing asks before each edit and command, and commands
 
 These limits are the command line's. The Mac app's newer features keep fewer of them: see [Also in this repository](#also-in-this-repository).
 
+### Built-in skills
+
+```sh
+recode -p "/research which of these three queues loses messages on restart? cite the source"
+```
+
+| Skill | What it does |
+| --- | --- |
+| `/research` | Reads in parallel and keeps a claim only if the program finds its quote in the source |
+| `/design` | Builds pages and opens them at desktop and phone size to look at them and measure them |
+| `/visualize` | Draws charts and diagrams from your data, so the marks match the numbers |
+| `/cinematic` | Builds layered scroll stories, with pictures from Gemini if you have a key and drawn ones if not |
+| `/autoresearch` | Runs experiments against a score and keeps only what beats the noise |
+
+For design, charts and scroll stories you can also just ask: a request that fits is matched. `/research` and `/autoresearch` cost more, so they run only when you type them; Recodeing tells you when a request fits. Until one is used, all five together add about 1,000 characters to a request. Turn them off with `"riffs": {"builtin": false}`. How they work, and where they fall short, is in [Built-in skills](docs/RIFFS.md).
+
 ### Unplugged
 
 ```sh
@@ -224,6 +240,8 @@ recode proof --verify auto --pr
 
 **Against Claude Code.** No measured difference. On 20 December 2026, Recodeing 1.23.1 and Claude Code 2.1.353 each ran the 32-task hard suite twice with Claude Sonnet 5.5. Recodeing passed 45 of 64 trials and Claude Code passed 48 of 64: a difference of −4.7 points, with a 95% interval from −14.1 to +4.7. Tokens and time show no difference outside their intervals either. **Limits:** one run on one Mac, both tools on a Claude plan, and no trial came near the request limit, so this says nothing about long turns. Numbers, per-task results, the trial records and every limit are in [`RESULTS_2026-12-20.md`](RESULTS_2026-12-20.md).
 
+**With and without the built-in skills.** No measured gain in correct answers. On 24 December 2026 Claude Opus 5.6 did 47 tasks twice each way: 96% correct both ways, 2 points more quality checks passed (95% interval 0 to 5), about a fifth dearer. `/visualize` was 30% faster there at the same cost, but not on four tasks written later. Every number, by skill, with the losses, is in [`RESULTS_RIFFS_2026-12-24.md`](RESULTS_RIFFS_2026-12-24.md).
+
 **`recode bench` is a simulation.** `recode bench --offline` replays scripted tool calls through the real agent loop and estimates tokens as bytes divided by four. It compares Recodeing with its own savings turned off, not with another tool, and it calls no model. Use it to catch a change that breaks prompt caching; it does not tell you what a real task costs ([method and limits](docs/BENCHMARKS.md)).
 
 ```sh
@@ -262,8 +280,8 @@ Browse the [documentation site](https://new1direction.github.io/Recodeing/docs/)
 | --- | --- |
 | **Start here** | [Quickstart](docs/TRY_IT.md) · [Use a Claude plan](docs/CLAUDE_AGENT.md) · [Use a ChatGPT plan](docs/CHATGPT_PLAN.md) · [Use a Gemini plan](docs/GEMINI_AGENT.md) · [Recodeing, explained](docs/EXPLAINED.md) · [FAQ](docs/FAQ.md) · [Changelog (v1.28.0)](CHANGELOG.md) |
 | **Safety and reference** | [Safety and boundaries](docs/SAFETY.md) · [What a taken-over model can do](docs/SAFETY_SUITE.md) · [Decision kernel](docs/KERNEL.md) · [CLI reference](docs/REFERENCE.md) · [Architecture](docs/ARCHITECTURE.md) · [Tool contracts](docs/TOOLS.md) · [Unplugged mode](docs/UNPLUGGED.md) · [Memory and Trace Vault](docs/MEMORY_AND_VAULT.md) |
-| **Working with it** | [Swarm guide](docs/SWARM_GUIDE.md) · [Team limits and proof PRs](docs/TEAM_AND_PROOF.md) · [Background Bots](docs/BOTS.md) · [MCP guide](docs/MCP_GUIDE.md) · [ACP editors (Zed and T3 Code)](docs/ACP.md) · [Mac app and dashboard](docs/DASHBOARD.md) · [Themes and mods](docs/THEMES_AND_MODS.md) |
-| **Benchmarks** | [`recode bench` method and limits](docs/BENCHMARKS.md) · [20 December comparison with Claude Code](RESULTS_2026-12-20.md) |
+| **Working with it** | [Built-in skills](docs/RIFFS.md) · [Swarm guide](docs/SWARM_GUIDE.md) · [Team limits and proof PRs](docs/TEAM_AND_PROOF.md) · [Background Bots](docs/BOTS.md) · [MCP guide](docs/MCP_GUIDE.md) · [ACP editors (Zed and T3 Code)](docs/ACP.md) · [Mac app and dashboard](docs/DASHBOARD.md) · [Themes and mods](docs/THEMES_AND_MODS.md) |
+| **Benchmarks** | [`recode bench` method and limits](docs/BENCHMARKS.md) · [20 December comparison with Claude Code](RESULTS_2026-12-20.md) · [Built-in skills, with and without](RESULTS_RIFFS_2026-12-24.md) |
 | **Newer features** | [App Studio, remote agents and phone](docs/STUDIO_AND_CLOUD.md) · [Self-hosted cloud server](docs/CLOUD.md) · [Instant sandbox (Wasm Linux)](docs/SANDBOX.md) · [Offline demo and build from source](docs/GETTING_STARTED.md) · [Docs hub](docs/README.md) |
 
 Run the docs portal locally from [`docs-site/`](docs-site/README.md).

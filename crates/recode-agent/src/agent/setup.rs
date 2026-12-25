@@ -76,6 +76,8 @@ impl Agent {
             guidance_checked: false,
             pending_guidance: None,
             riff_commands: None,
+            riff_engine: None,
+            research_scope: None,
             profile: AgentProfile::Normal,
             normal_turn_request_limit: MAX_REQUESTS_PER_TURN,
             request_cap: None,

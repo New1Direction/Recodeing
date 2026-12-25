@@ -13,11 +13,14 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 mod auto_verify;
+mod bytes;
 mod image_kind;
 mod patch;
 mod project_path;
 mod vm_exec;
 
+use bytes::write_file;
+pub use bytes::{project_file, read_bytes, write_bytes};
 pub use image_kind::detect_valid_image;
 use project_path::project_relative;
 
@@ -967,34 +970,6 @@ fn read_open_content(file: File, max_bytes: usize) -> Result<String, String> {
         return Err("binary files are not supported".into());
     }
     String::from_utf8(bytes).map_err(|_| "file is not UTF-8".into())
-}
-
-fn write_file(path: &Path, content: &str) -> Result<String, String> {
-    let parent = path.parent().ok_or("file has no parent directory")?;
-    fs::create_dir_all(parent)
-        .map_err(|error| format!("cannot create parent directory: {error}"))?;
-    let old_permissions = match fs::metadata(path) {
-        Ok(metadata) if metadata.is_file() => Some(metadata.permissions()),
-        Ok(_) => return Err("target is not a regular file".into()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(format!("cannot inspect target: {error}")),
-    };
-    let mut temp = tempfile::NamedTempFile::new_in(parent)
-        .map_err(|error| format!("cannot create temporary file: {error}"))?;
-    if let Some(permissions) = old_permissions {
-        temp.as_file()
-            .set_permissions(permissions)
-            .map_err(|error| format!("cannot preserve permissions: {error}"))?;
-    }
-    temp.write_all(content.as_bytes())
-        .map_err(|error| format!("cannot write temporary file: {error}"))?;
-    temp.persist(path)
-        .map_err(|error| format!("cannot replace target: {}", error.error))?;
-    Ok(format!(
-        "wrote {} bytes to {}",
-        content.len(),
-        path.display()
-    ))
 }
 
 fn reject_unsafe_target_metadata(metadata: &fs::Metadata, label: &str) -> Result<(), String> {

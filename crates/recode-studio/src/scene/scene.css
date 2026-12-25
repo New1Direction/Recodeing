@@ -1,0 +1,95 @@
+*{box-sizing:border-box}
+html{background:var(--ground);color:var(--ink);font:400 1.0625rem/1.55 var(--body);-webkit-text-size-adjust:100%}
+body{margin:0}
+h1,h2{margin:0;font-family:var(--display);font-weight:var(--weight);line-height:1.02;letter-spacing:-.02em;text-wrap:balance}
+h1{font-size:clamp(3rem,8vw,8rem)}
+h2{font-size:clamp(2.5rem,6vw,6rem)}
+.brief{font-size:clamp(4rem,14vw,14rem);line-height:.92;letter-spacing:-.03em;width:max-content;max-width:88vw}
+h2.brief{font-size:clamp(3.75rem,11vw,11rem)}
+h1.long{font-size:clamp(2.375rem,5.4vw,5.25rem)}
+h2.long{font-size:clamp(2rem,4.2vw,4rem)}
+p{margin:1rem 0 0;max-width:46ch;text-wrap:pretty}
+img{display:block;max-width:100%}
+.skip{position:fixed;left:1rem;top:1rem;z-index:9;padding:.625rem 1rem;background:var(--ground);color:var(--ink);transform:translateY(-200%)}
+.skip:focus{transform:none}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+#after:focus{outline:none}
+.actions{display:flex;flex-wrap:wrap;gap:.75rem;margin-top:1.5rem}
+.actions a{display:inline-flex;align-items:center;min-height:2.75rem;padding:.5rem 1.25rem;border-radius:.375rem;font-weight:600;text-decoration:none;transition:opacity 160ms ease-out}
+.actions a:hover{opacity:.86}
+.main{background:var(--accent);color:var(--on-accent)}
+.other{color:inherit;box-shadow:inset 0 0 0 1.5px currentColor}
+.facts{display:flex;flex-wrap:wrap;gap:1.25rem 2.25rem;margin:1.5rem 0 0}
+.facts div{display:flex;flex-direction:column-reverse}
+.facts dt{font-size:.9375rem}
+.facts dd{margin:0;font:var(--weight) clamp(1.75rem,3.2vw,3rem)/1.1 var(--display);font-variant-numeric:tabular-nums}
+/* After the story: what people look up, set as a sheet with the question on the left. */
+.plain{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);column-gap:clamp(1.5rem,5vw,5rem);max-width:90rem;margin:0 auto;padding:clamp(3.5rem,8vw,7rem) clamp(1.25rem,5vw,4rem)}
+.plain+.plain{padding-top:0}
+.plain h2{grid-row:1/span 9;font-size:clamp(2.25rem,4.4vw,4rem)}
+.plain>*{grid-column:2}
+.plain>h2{grid-column:1}
+.plain p{margin:0 0 1rem;font-size:1.1875rem}
+.plain .facts{display:block;margin:0 0 1rem}
+.plain .facts div{flex-direction:row;align-items:baseline;justify-content:space-between;gap:1.5rem;padding:.875rem 0;border-top:1px solid color-mix(in srgb,currentColor 28%,transparent)}
+.plain .facts div:last-child{border-bottom:1px solid color-mix(in srgb,currentColor 28%,transparent)}
+.plain .facts dt{font-size:1.0625rem}
+.plain .facts dd{font-size:clamp(1.375rem,2.2vw,1.875rem);text-align:right}
+.plain .actions{margin-top:.5rem}
+footer{max-width:90rem;margin:0 auto;padding:1.25rem clamp(1.25rem,5vw,4rem) 1.5rem;font-size:.9375rem}
+
+/* The still form: scenes one after another. This is the page without scripts or motion. */
+.track,.stage{position:relative}
+.world{display:none}
+.bar{position:absolute;inset:0 0 auto;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:1.25rem clamp(1.25rem,5vw,4rem)}
+.bar a{display:inline-flex;align-items:center;min-height:2.75rem;color:inherit;font-weight:600;text-decoration:none}
+.bar .name{font-family:var(--display);font-weight:var(--weight);font-size:1.1875rem}
+.bar .go{padding:0 1.125rem;border-radius:.375rem;background:var(--accent);color:var(--on-accent)}
+.scene{position:relative;display:grid;align-items:center;min-height:100vh;min-height:100svh;overflow:hidden;background:var(--ground);color:var(--ink);isolation:isolate}
+.layers{position:absolute;inset:0;z-index:-2}
+.layer{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:var(--focus)}
+.layer.contain{inset:6%;width:88%;height:88%;object-fit:contain}
+.words{width:min(100%,46rem);padding:clamp(1.25rem,5vw,4rem)}
+.words p{max-width:36ch;font-size:clamp(1.125rem,1.5vw,1.375rem)}
+/* The shade lies between pictures and text, from the side the text is on. */
+.scene::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(to right,var(--shade,transparent) 24%,transparent 64%)}
+.right::before{background:linear-gradient(to left,var(--shade,transparent) 24%,transparent 64%)}
+.center::before{background:var(--shade,transparent)}
+.bottom::before{background:linear-gradient(to top,var(--shade,transparent) 26%,transparent 68%)}
+.right .words{justify-self:end}
+.center .words{justify-self:center;text-align:center}
+.center .words p{margin-inline:auto}
+.center .actions,.center .facts{justify-content:center}
+.bottom{align-items:end}
+.bottom .words{width:min(100%,64rem)}
+.top{align-items:start}
+.top .words{padding-top:6.5rem}
+.low{align-items:end}
+
+/* The moving form, switched on by the script. */
+.moving .track{height:calc(var(--screens)*100vh);height:calc(var(--screens)*100svh)}
+.moving .stage{position:sticky;top:0;height:100vh;height:100svh;overflow:hidden;background:var(--ground)}
+.moving .world{display:block;position:absolute;inset:0}
+.moving .still{display:none}
+.moving .clear{background:none}
+.bar{color:var(--bar,var(--ink))}
+.moving .scene{position:absolute;inset:0;min-height:0;opacity:0;pointer-events:none}
+.moving .scene.on{pointer-events:auto}
+.moving .layers{visibility:hidden}
+.moving .painted .layers{visibility:visible}
+.moving .painted .layer,.moving .painted .words{will-change:transform,opacity}
+
+@media (max-width:47.99rem){
+.layer{object-position:var(--focus-narrow)}
+.scene,.right,.center,.bottom,.top{align-items:end}
+.top .words{padding-top:3rem}
+.words p{max-width:none}
+.words,.top .words,.right .words,.bottom .words{width:100%;padding:3rem 1.25rem 2.25rem}
+.front{-webkit-mask-image:linear-gradient(#000 42%,transparent 60%);mask-image:linear-gradient(#000 42%,transparent 60%)}
+.plain{display:block}
+.plain h2{margin-bottom:1.25rem}
+.bar{padding-block:.75rem}
+.scene::before,.right::before,.bottom::before{background:linear-gradient(to top,var(--shade,transparent) 34%,transparent 62%)}
+.layer.contain{inset:4% 4% 46%;width:92%;height:50%}
+}
+@media print{.scene{min-height:0;break-inside:avoid}}

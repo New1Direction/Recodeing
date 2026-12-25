@@ -32,6 +32,7 @@ pub mod ids;
 pub mod model;
 pub mod names;
 pub mod paths;
+pub mod riff_config;
 pub mod sandbox;
 pub mod theme;
 pub mod tool;

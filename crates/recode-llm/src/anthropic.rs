@@ -16,7 +16,7 @@
 //! | Effort | `output_config.effort`, clamped to what the model accepts (`none` and `minimal` become `low`). Left out when the request names none |
 //! | `Tempo::Brisk` | `speed: "fast"`, only on models that have a fast tier |
 //! | Output limit | `max_tokens`, capped at the model's maximum when it is known |
-//! | Refusal fallback | `fallbacks: "default"` plus its beta header, only when [`AnthropicOptions::refusal_fallback`] is on and the model has it (Fable 5.2, Opus 5.5, Sonnet 5.5) |
+//! | Refusal fallback | `fallbacks: "default"` plus its beta header, only when [`AnthropicOptions::refusal_fallback`] is on and the model has it (Fable 5.2, Opus and Sonnet 5.5 and 5.6) |
 //!
 //! `temperature`, `top_p`, `top_k` and `tool_choice` are never sent.
 //!
@@ -113,7 +113,7 @@ const OAUTH_TOKEN_PREFIX: &str = "sk-ant-oat";
 const AUTH_TOKEN_ENV: &str = "ANTHROPIC_AUTH_TOKEN";
 
 /// Models that accept `fallbacks: "default"` (07 section 10.3). Haiku 5.5 has no fallback.
-const FALLBACK_MODELS: &[&str] = &["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"];
+const FALLBACK_MODELS: &[&str] = &crate::caps_claude::WITH_FALLBACK;
 
 /// Thinking configuration for Anthropic Messages requests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

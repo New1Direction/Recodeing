@@ -315,7 +315,18 @@ impl Agent {
             );
         }
         if call.name == "load_riff" {
-            return Ok(self.skills.load(call));
+            return match self.riffs() {
+                Some(_) => self.call_load_riff(call).await,
+                None => Ok(self.skills.load(call)),
+            };
+        }
+        if matches!(call.name.as_str(), "search_web" | "fetch_page") {
+            return self.call_helper_web(call, cancel).await;
+        }
+        if call.name == "use_riff_tool" {
+            return self
+                .call_riff_tool(call, (can_ask, approvals), ask, cancel)
+                .await;
         }
         if matches!(call.name.as_str(), "recall_search" | "recall_read") {
             return self.handle_recall_tool(call, cancel).await;
