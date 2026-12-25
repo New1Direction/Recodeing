@@ -188,6 +188,9 @@ impl Agent {
                 names.join(", ")
             )));
         };
+        if self.helper_is_ruled_out(tool.name) {
+            return Ok(ToolOutput::error(crate::agent::NO_HELPERS));
+        }
         // Some models send the input as text.
         let input = match call.input.get("input") {
             Some(Value::String(text)) => serde_json::from_str(text).unwrap_or(Value::Null),

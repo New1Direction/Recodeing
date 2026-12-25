@@ -57,6 +57,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 mod pedals;
+mod positive;
 mod trust;
 pub use trust::{
     AppliedSettings, HeldBack, ProjectSettingsTrust, TRUSTED_PROJECT_SETTINGS,
@@ -527,37 +528,9 @@ fn channel_error(settings: &Settings, read: &[ReadLayer]) -> Option<SettingsErro
     })
 }
 
-/// Settings that must be at least 1, by path, with their values: the dashboard's answer limit and
-/// every route's output cap that is set.
-fn must_be_positive(settings: &Settings) -> Vec<(Vec<String>, u64)> {
-    let routes = settings
-        .gain
-        .modes
-        .iter()
-        .map(|(name, route)| ("gain", "modes", name, route))
-        .chain(
-            settings
-                .routing
-                .channels
-                .iter()
-                .map(|(name, route)| ("routing", "channels", name, route)),
-        );
-    let caps = routes.filter_map(|(section, table, name, route)| {
-        let cap = route.max_output_tokens?;
-        let path = [section, table, name.as_str(), "max_output_tokens"];
-        Some((path.map(str::to_string).to_vec(), u64::from(cap)))
-    });
-    std::iter::once((
-        vec!["limits".into(), "dashboard_ask_timeout_ms".into()],
-        settings.limits.dashboard_ask_timeout_ms,
-    ))
-    .chain(caps)
-    .collect()
-}
-
 /// The first setting that must be at least 1 and is 0.
 fn zero_error(settings: &Settings, read: &[ReadLayer]) -> Option<SettingsError> {
-    let (path, _) = must_be_positive(settings)
+    let (path, _) = positive::must_be_positive(settings)
         .into_iter()
         .find(|(_, value)| *value == 0)?;
     let segments: Vec<Seg> = path.iter().cloned().map(Seg::Key).collect();

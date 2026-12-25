@@ -2451,9 +2451,8 @@ async fn run_cli() -> Result<()> {
                             eprintln!("{notice}");
                         }
                     }
-                    if let Some(max_req) = wt_max_requests {
-                        agent.raise_turn_request_limit(max_req);
-                    }
+                    agent.set_limits(&settings_clone.limits);
+                    agent.raise_turn_request_limit(wt_max_requests);
                     if let Some(budget) = budget_clone {
                         agent.set_budget(budget);
                     }
@@ -2720,7 +2719,7 @@ async fn run_cli() -> Result<()> {
     if args.mock.is_none() || bounce_explicit {
         agent.set_bounce(settings.bounce.clone());
     }
-    agent.set_max_parallel_tools(usize::try_from(settings.limits.max_parallel_tools).unwrap_or(8));
+    agent.set_limits(&settings.limits);
     let effective_bounce_mode = match args.compact_mode {
         Some(CompactModeArg::Deterministic) => recode_core::config::BounceMode::Deterministic,
         Some(CompactModeArg::Llm) => recode_core::config::BounceMode::Llm,
@@ -2825,9 +2824,7 @@ async fn run_cli() -> Result<()> {
         );
         eprintln!("[local worker batches enabled; temporary snapshots, no remote workers]");
     }
-    if let Some(max_requests) = args.max_requests {
-        agent.raise_turn_request_limit(max_requests);
-    }
+    agent.raise_turn_request_limit(args.max_requests);
     let report_budget = args.max_requests.is_some()
         || args.output_per_request.is_some()
         || args.max_requested_output.is_some()

@@ -2010,6 +2010,26 @@ the turn. Text the declining model streamed before it declined stays on screen; 
 ACP keep their own models. A project's settings file sets `routing.on_refusal` only once you
 trust it.
 
+## Turn limits
+
+```json
+{ "limits": { "max_steps": 40, "max_identical_failures": 5, "max_overdub_depth": 0 } }
+```
+
+| Setting | What it does | When not set |
+| --- | --- | --- |
+| `max_steps` | A turn makes at most this many model requests. It holds against unplugged mode, keep rolling and `--max-requests`, and can be higher than the built-in limit | 100, which those raise |
+| `max_identical_failures` | A turn ends when the same tool call, with the same input, has failed this many times in a row | Never |
+| `max_overdub_depth` | `0`: no helpers. The model is not offered the tools that start one | Helpers can be started, and cannot start others |
+
+A limit ends the turn with a message that names it, and a one-shot run (`-x`) exits with an error. The
+conversation goes on with your next message. The first two must be at least 1. A project's settings can
+lower a limit, not raise it.
+
+**Limits:** these are limits of the main agent. A helper has a fixed request limit of its own, and `swarm`
+and `--eval` runs have theirs. A command that waits for something by failing until it is there also counts
+as failing. A turn at its limit in version 1.29.0 or earlier cannot be continued.
+
 ## Spend ceiling
 
 To stop a take once it has cost a set amount, put a ceiling in `settings.json`:
@@ -2152,7 +2172,8 @@ The meter reports fresh input, cache reads and writes, output, and reasoning cou
 only when every admitted call reported each count; otherwise it prints `unknown`. Reasoning may
 already be included in output. On a normal conversation, specifying any of these flags enables the shared
 limit for that CLI invocation. Normal turns allow up to 100 requests by default; an explicit
-`--max-requests` above 100 raises that per-turn ceiling to the chosen shared maximum. Lower limits
+`--max-requests` above 100 raises that per-turn ceiling to the chosen shared maximum, unless
+[`limits.max_steps`](#turn-limits) is set. Lower limits
 still stop the run at the chosen number, and swarm roles retain their separate eight-request limits.
 Budgets are not persisted across a resumed conversation or a new invocation; the
 [spend ceiling](#spend-ceiling) is the one exception. Long conversations can
