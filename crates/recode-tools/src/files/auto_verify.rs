@@ -32,9 +32,7 @@ fn extract_command_diagnostics(raw: &str) -> String {
     let mut lines = Vec::new();
     for part in body.split("\n--- stderr ---\n") {
         let trimmed = part.trim();
-        if !trimmed.is_empty()
-            && trimmed != "[output omitted because capture was incomplete before secret redaction]"
-        {
+        if !trimmed.is_empty() && trimmed != crate::command::OUTPUT_OMITTED {
             lines.push(trimmed);
         }
     }

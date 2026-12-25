@@ -1,5 +1,6 @@
 mod booth_hint;
 mod environment;
+mod kept;
 mod options;
 mod snapshot;
 
@@ -7,6 +8,8 @@ use crate::live_stream::run_with_live_stream;
 use booth_hint::{Refused, booth_hint};
 pub use environment::command_environment;
 use environment::command_environment_with;
+use kept::Kept;
+pub(crate) use kept::{OUTPUT_OMITTED, whole_or_omitted};
 pub use options::{Booth, ExecutionOptions};
 use recode_core::config::BoothNetwork;
 use recode_core::{Display, ToolOutput};
@@ -172,46 +175,35 @@ pub(crate) fn run_command(
         "unavailable" => "unconfined (sandbox unavailable; auto mode)\n",
         _ => "sandbox requested (command runs only if setup succeeds)\n",
     };
-    // Native capture retains a head and tail. If bytes were dropped or the process was
-    // interrupted, either stream can contain only part of a credential or private-key block.
-    // A redactor cannot reliably recognize that fragment, so do not return either stream.
-    let incomplete = result.stdout_dropped > 0
-        || result.stderr_dropped > 0
-        || result.timed_out
+    // Native capture retains a head and tail, and a command that was stopped can end anywhere.
+    // `kept` leaves out what stands beside such a cut, and redacts the rest BEFORE any trimming or
+    // overflow log write, so that partial fragments or saved logs can never expose credentials.
+    let stopped = result.timed_out
         || result.cancelled
         || result.signal.is_some()
         || result.spawn_errno.is_some()
         || result.exit_code.is_none();
-    let (stdout_text, stderr_text, trimmed_bytes, overflow_log) = if incomplete {
-        (
-            safe_captured_output(&result.stdout, true).to_string(),
-            safe_captured_output(&result.stderr, true).to_string(),
-            0usize,
-            None,
-        )
+    let incomplete = stopped || result.stdout_dropped > 0 || result.stderr_dropped > 0;
+    let (gap, dropped) = (result.stdout_gap.as_ref(), result.stdout_dropped);
+    let stdout = Kept::new(&result.stdout, gap, dropped, stopped);
+    let (gap, dropped) = (result.stderr_gap.as_ref(), result.stderr_dropped);
+    let stderr = Kept::new(&result.stderr, gap, dropped, stopped);
+    let limited = options.output_head_bytes.is_some() || options.output_tail_bytes.is_some();
+    let (stdout_text, stderr_text, trimmed_bytes, overflow_log) = if limited {
+        let head = options.output_head_bytes.unwrap_or(16 * 1024);
+        let tail = options.output_tail_bytes.unwrap_or(48 * 1024);
+        let needs_trim = stdout.is_longer_than(head, tail) || stderr.is_longer_than(head, tail);
+        let log_path = match options.overflow_log_dir.as_deref() {
+            Some(dir) if needs_trim => {
+                write_and_prune_overflow_log(dir, command, &stdout.text(), &stderr.text())
+            }
+            _ => None,
+        };
+        let (out, d1) = stdout.shortened(head, tail, log_path.as_deref());
+        let (err, d2) = stderr.shortened(head, tail, log_path.as_deref());
+        (out, err, d1.saturating_add(d2), log_path)
     } else {
-        // Redact both streams BEFORE any trimming or overflow log write so partial fragments or
-        // saved logs can never expose credentials.
-        let redacted_stdout = recode_tape::redact::redact_string(&result.stdout).0;
-        let redacted_stderr = recode_tape::redact::redact_string(&result.stderr).0;
-        if options.output_head_bytes.is_some() || options.output_tail_bytes.is_some() {
-            let head = options.output_head_bytes.unwrap_or(16 * 1024);
-            let tail = options.output_tail_bytes.unwrap_or(48 * 1024);
-            let cap = head.saturating_add(tail);
-            let needs_trim = redacted_stdout.len() > cap || redacted_stderr.len() > cap;
-            let log_path = if needs_trim {
-                options.overflow_log_dir.as_deref().and_then(|dir| {
-                    write_and_prune_overflow_log(dir, command, &redacted_stdout, &redacted_stderr)
-                })
-            } else {
-                None
-            };
-            let (out, d1) = trim_redacted_stream(&redacted_stdout, head, tail, log_path.as_deref());
-            let (err, d2) = trim_redacted_stream(&redacted_stderr, head, tail, log_path.as_deref());
-            (out, err, d1.saturating_add(d2), log_path)
-        } else {
-            (redacted_stdout, redacted_stderr, 0usize, None)
-        }
+        (stdout.text(), stderr.text(), 0usize, None)
     };
     let mut text =
         format!("{notice}{status}\n--- stdout ---\n{stdout_text}\n--- stderr ---\n{stderr_text}");
@@ -279,14 +271,6 @@ fn unreadable_requested(paths: &[PathBuf]) -> &[PathBuf] {
         paths
     } else {
         &[]
-    }
-}
-
-pub(crate) fn safe_captured_output(output: &str, incomplete: bool) -> &str {
-    if incomplete {
-        "[output omitted because capture was incomplete before secret redaction]"
-    } else {
-        output
     }
 }
 
