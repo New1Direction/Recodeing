@@ -2,9 +2,9 @@
 //
 // The rule: a request is sent again without asking only when the provider certainly did no work -
 // the connection was refused, or the answer was 429 or 5xx before any of the reply. A stream that
-// broke off is an unknown outcome. Asking a model again changes nothing on disk, so solo may do
-// that too, but it is limited, it is counted as a request that was paid for, and the receipt says
-// it happened. `resend_unknown` = 0 turns it off.
+// broke off is an unknown outcome, and ends the turn (AGENTS.md, rule 7). A person can allow it to be
+// asked for again, `resend_unknown` times: it changes nothing on disk, is counted as a request that
+// was paid for, and the receipt says it happened.
 #pragma once
 
 #include "provider.hpp"
@@ -65,7 +65,7 @@ struct ModelRequest {
   u64 max_output = 0;
   u64 input_bound = 0;  // the most tokens the input can count as
   int max_retries = 5;
-  int resend_unknown = 1;
+  int resend_unknown = 0;
 };
 
 struct ModelOutcome {
