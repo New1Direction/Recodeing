@@ -343,7 +343,7 @@ pub struct Recovery {
     /// Runs that were `running` in a process that is gone. They are `interrupted` now.
     pub interrupted_runs: Vec<RunRecord>,
     /// Tool calls of those runs that have an intent and no result. They are left open: resolve
-    /// each with [`Store::resolve_tool_call`] once you know what to do about it.
+    /// one with [`Store::resolve_tool_call`] only if you come to know how it ended.
     pub open_tool_calls: Vec<ToolCallRecord>,
     /// Spend claims of a process that is gone, for requests journaled nowhere else. They are
     /// settled at an unknown cost now, so their takes' spend is unknown.

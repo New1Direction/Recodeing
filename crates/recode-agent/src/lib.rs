@@ -47,6 +47,7 @@ mod riff_tools;
 pub use riff_command::RunnableRiff;
 pub use riff_engine::RiffOptions;
 mod librarian_subagent;
+mod reopen;
 mod scratch;
 mod search_subagent;
 mod second_ear;
@@ -411,6 +412,8 @@ pub struct Agent {
     guarded: Arc<GuardedSet>,
     messages: Vec<Message>,
     failed: bool,
+    /// What to tell the person about a conversation whose last turn a crash cut off.
+    reopened_notice: Option<String>,
     /// The take's overdub totals as last counted in the budget: requests other processes made
     /// for this take, such as the dashboard's Oracle. `None` until the first turn has counted
     /// what the take spent before this process.
