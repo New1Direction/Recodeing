@@ -5,7 +5,7 @@
 //! is left of it no longer looks like one to the redactor. So the text beside each cut is left out
 //! up to a place where no credential can be under way, and only the rest is redacted and shown.
 //!
-//! That place is the end of a line: apart from private keys, every rule of `korg-redact@v1`
+//! That place is the end of a line: apart from private keys, every rule of `recode-redact@v1`
 //! matches within one line. A private key spans many, so what follows a gap is checked for the
 //! rest of one.
 //!

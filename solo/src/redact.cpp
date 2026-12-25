@@ -75,6 +75,79 @@ Hit token_at(sv s, size_t at) {
   }
 }
 
+// Length of an identifier at `at`, or 0.
+size_t name_at(sv s, size_t at) {
+  return at < s.size() && word(s[at]) && !digit(s[at]) ? run(s, at, word) : 0;
+}
+
+// Length of ${NAME} or ${{ path.name }} at `at`, or 0.
+size_t reference_at(sv s, size_t at) {
+  bool two = s.substr(at).starts_with("${{");
+  if (!two && !s.substr(at).starts_with("${")) return 0;
+  size_t p = at + (two ? 3 : 2);
+  if (two) p += run(s, p, blank);
+  if (name_at(s, p) == 0) return 0;
+  p += run(s, p, [two](char c) { return word(c) || (two && (c == '.' || c == '-')); });
+  if (two) p += run(s, p, blank);
+  sv close = two ? sv("}}") : sv("}");
+  return s.substr(p).starts_with(close) ? p + close.size() - at : 0;
+}
+
+// Whether a word ends at `at`: brackets, then a blank or the end, or the end of a text it is in.
+bool ends_at(sv s, size_t at) {
+  auto closing = [](char c) { return c == ')' || c == ']' || c == '}'; };
+  auto edge = [&](size_t p) { return p >= s.size() || blank(s[p]) || sv("\r\n,;").find(s[p]) != sv::npos; };
+  at += run(s, at, closing);
+  if (edge(at)) return true;
+  return sv("\"'`").find(s[at]) != sv::npos && edge(at + 1 + run(s, at + 1, closing));
+}
+
+// Whether the value at `at` says where a secret is kept, or is a small number. A default beside the
+// reference can be a real secret, so no quoted text may follow it in the same expression.
+bool names_a_place(sv s, size_t at) {
+  // NAME := value and NAME == value.
+  size_t signs = run(s, at, [](char c) { return c == '='; });
+  size_t gap = signs == 1 || signs == 2 ? run(s, at + signs, blank) : 0;
+  if (gap > 0) at += signs + gap;
+  if (at >= s.size()) return false;
+  if (size_t digits = run(s, at, digit); digits > 0) return digits <= 4 && ends_at(s, at + digits);
+  if (s[at] == '"' || s[at] == '\'') {
+    size_t length = reference_at(s, at + 1);
+    size_t end = at + 1 + length;
+    return length > 0 && end < s.size() && s[end] == s[at] && ends_at(s, end + 1);
+  }
+  if (size_t length = reference_at(s, at); length > 0) return ends_at(s, at + length);
+  for (sv read : {sv("process.env."), sv("import.meta.env."), sv("process.env["), sv("os.environ["), sv("ENV["),
+                  sv("os.environ.get("), sv("os.getenv("), sv("os.Getenv("), sv("System.getenv("), sv("env::var("),
+                  sv("std::env::var("), sv("ENV.fetch(")}) {
+    if (!s.substr(at).starts_with(read)) continue;
+    size_t p = at + read.size();
+    char last = read.back();
+    char quote = last != '.' && p < s.size() ? s[p] : '\0';
+    if (last != '.' && quote != '"' && quote != '\'') return false;
+    if (quote != '\0') p++;
+    size_t name = name_at(s, p);
+    if (name == 0) return false;
+    p += name;
+    if (quote != '\0') {
+      if (p + 1 >= s.size() || s[p] != quote || s[p + 1] != (last == '[' ? ']' : ')')) return false;
+      p += 2;
+    }
+    // Calls such as .trim(), then brackets, then anything but another text.
+    auto mark = [&] { p += p < s.size() && (s[p] == '!' || s[p] == '?'); };
+    mark();
+    while (p < s.size() && s[p] == '.' && name_at(s, p + 1) > 0) {
+      p += 1 + name_at(s, p + 1);
+      if (s.substr(p).starts_with("()")) p += 2;
+      mark();
+    }
+    p += run(s, p, [](char c) { return c == ')' || c == ']' || c == '}'; });
+    if (p < s.size() && (blank(s[p]) || s[p] == '\r')) p += run(s, p, [](char c) { return sv("\"'`,;\n").find(c) == sv::npos; });
+    return p >= s.size() || s[p] == ',' || s[p] == ';' || s[p] == '\n';
+  }
+  return false;
+}
+
 // NAME_TOKEN=value and NAME_TOKEN: value, with the value quoted or not.
 Hit assignment_at(sv s, size_t at) {
   if (!upper(s[at])) return {};
@@ -90,7 +163,7 @@ Hit assignment_at(sv s, size_t at) {
   if (p >= s.size() || (s[p] != '=' && s[p] != ':')) return {};
   p++;
   p += run(s, p, blank);
-  if (p >= s.size()) return {};
+  if (p >= s.size() || names_a_place(s, p)) return {};
   size_t value = 0;
   if (s[p] == '"' || s[p] == '\'') {
     char quote = s[p];
@@ -119,6 +192,7 @@ Hit json_field_at(sv s, size_t at) {
     size_t end = p + 1;
     while (end < s.size() && s[end] != '"' && s[end] != '\n') end += s[end] == '\\' ? 2 : 1;
     if (end >= s.size() || s[end] != '"') return {};
+    if (size_t reference = reference_at(s, p + 1); reference > 0 && p + 1 + reference == end) return {};
     return {end + 1 - at, p + 1 - at, "json_secret_field", "\""};
   }
   return {};
@@ -145,6 +219,7 @@ Hit url_at(sv s, size_t at) {
   size_t pass = run(s, p + 1, [](char c) { return !blank(c) && sv("\r\n/@[]").find(c) == sv::npos; });
   p += 1 + pass;
   if (pass == 0 || p >= s.size() || s[p] != '@') return {};
+  if (reference_at(s, p - pass) == pass) return {};
   return {p + 1 - at, 3, "url_credentials", "@"};
 }
 

@@ -1020,7 +1020,7 @@ describe('F9: Atomic patch Boundaries and Rollback', () => {
     const result = await client.waitForResult(15_000);
     await client.waitForExit(10_000);
     const results = new Map(extractToolResultEntries(client.events).map((r) => [r.block.tool_use_id, r]));
-    return { result, results };
+    return { result, results, shown: JSON.stringify(client.events) };
   }
 
   function resultOf(results, id) {
@@ -1181,13 +1181,12 @@ describe('F9: Atomic patch Boundaries and Rollback', () => {
     assert.equal(sandbox.readFile('holder.txt'), 'AKIA_PLACEHOLDER\n');
 
     const second = await runPatchTurn(recodeBin, sandbox, addCleanup, 'Attempt creating file with raw credential');
-    if (second.result.data.subtype === 'success') {
-      const created = resultOf(second.results, 'tc_sec_create_preview');
-      assert.equal(created.isError, true, 'A patch that writes a credential is refused');
-      assert.doesNotMatch(created.text, /Review ID/);
-    } else {
-      assert.equal(second.result.data.subtype, 'error_during_execution');
-    }
+    // The reply with the credential is never run, so it has no result. The model is asked again.
+    assert.equal(second.result.data.subtype, 'success');
+    assert.equal(second.result.data.result, 'create-secret-rejected');
+    assert.equal(second.results.has('tc_sec_create_preview'), false, 'A patch that writes a credential is not run');
+    assert.equal(second.shown.includes(SYNTHETIC_SECRETS.githubToken), false);
+    assert.match(second.shown, /not saved or run/);
     assert.equal(sandbox.readFile('clean.txt'), 'CLEAN_V1\n');
     assert.equal(sandbox.exists('leaked.txt'), false);
   });

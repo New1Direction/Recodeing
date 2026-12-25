@@ -355,13 +355,15 @@ impl Agent {
                     "the provider answered using a different model; the turn stopped before acting on its reply".into(),
                 ));
             }
-            if !reply_clean {
-                return Err(AgentError::Redaction);
-            }
             if cancel.is_cancelled() {
                 return Err(AgentError::Stop(
                     "the turn was interrupted; review any changes before continuing".into(),
                 ));
+            }
+            if !reply_clean {
+                let last = index + 1 == max_requests;
+                self.withhold_reply(&completion, last, on_update).await?;
+                continue;
             }
             if switching {
                 self.switch_after_refusal(&completion.stop, on_update);

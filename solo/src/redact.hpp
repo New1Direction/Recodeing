@@ -1,7 +1,8 @@
 // Takes recognised credentials out of text before it is stored, hashed or sent to a model. The
-// shapes and rule names are those of korg-redact@v1 (crates/recode-tape/src/redact.rs), written as
-// a scanner instead of regexes. It recognises shapes, not secrets: a password that looks like a
-// word passes.
+// shapes and rule names are those of recode-redact@v1 (crates/recode-tape/src/redact.rs), written as
+// a scanner instead of regexes; crates/recode-tape/tests/recode-redact-v1.json is checked against
+// both. A value that only says where a secret is kept, such as ${NAME}, and a number of up to four
+// digits are left alone. It recognises shapes, not secrets: a password that looks like a word passes.
 #pragma once
 
 #include "base.hpp"

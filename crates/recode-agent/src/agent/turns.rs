@@ -295,6 +295,7 @@ impl Agent {
             ));
         }
         self.cancelled_cleanly = false;
+        self.withheld_replies = 0;
         // Before anything is recorded, so that a message a hook objects to leaves no trace.
         self.begin_hooks();
         self.pending_hook_context = self.prompt_hooks(&prompt, &mut on_update, &cancel).await?;

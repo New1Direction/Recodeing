@@ -699,17 +699,13 @@ fn withheld_model_content_still_reports_observed_usage_without_disclosing_it() {
     let temp = tempfile::tempdir().unwrap();
     let secret = "sk-abcdefghijklmnopqrstuvwxyz0123456789";
     let script = temp.path().join("script.json");
-    fs::write(
-        &script,
-        json!({"format":"recode-mock@v1", "steps":[
-            {"text":secret, "usage":{"input":21,"output":2}}
-        ]})
-        .to_string(),
-    )
-    .unwrap();
+    let step = json!({"text":secret, "usage":{"input":21,"output":2}});
+    let text = json!({"format":"recode-mock@v1", "steps":[step, step, step]}).to_string();
+    fs::write(&script, text).unwrap();
     let output = execute(temp.path(), temp.path(), &script, "Inspect");
     assert!(!output.status.success());
     assert!(!String::from_utf8_lossy(&output.stdout).contains(secret));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains(secret));
     let values = lines(&output);
     assert!(!values.iter().any(|line| line["type"] == "assistant"));
     let meter = values
@@ -717,7 +713,10 @@ fn withheld_model_content_still_reports_observed_usage_without_disclosing_it() {
         .find(|line| line["subtype"] == "meter")
         .unwrap();
     assert_eq!(meter["usage"]["input_tokens"], 21);
-    assert_eq!(values.last().unwrap()["usage"]["input_tokens"], 21);
+    // Every reply that was not used is counted.
+    let last = values.last().unwrap();
+    assert_eq!(last["usage"]["input_tokens"], 63);
+    assert_eq!(last["error_code"], "redaction_blocked");
 }
 
 #[test]

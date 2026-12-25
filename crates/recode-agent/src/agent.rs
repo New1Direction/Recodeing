@@ -13,5 +13,6 @@ mod steering;
 mod tool_call;
 mod tool_finish;
 mod turns;
+mod withheld;
 
 pub use refusal::OnRefusal;

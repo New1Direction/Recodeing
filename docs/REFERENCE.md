@@ -2871,10 +2871,11 @@ No live model was tested in this environment.
   whitespace or added-indentation differences. Ambiguous and overlapping matches are refused;
   replace-all remains exact. The returned diff is redacted and capped at 16 KiB. A replacement
   containing newlines is refused in a file with mixed line endings rather than guessing its style.
-- File tools block known credential paths, and `korg-redact@v1` removes recognized credential
+- File tools block known credential paths, and `recode-redact@v1` removes recognized credential
   shapes before sending or saving text. A shell command can still access files that the file tools
   block. No pattern-based redactor catches every secret. Responses are
-  buffered before display so they can be checked.
+  buffered before display so they can be checked. [What happens to a reply that holds such a
+  shape](SAFETY.md#when-text-looks-like-a-credential).
 - At the start of a conversation, the CLI loads user and ancestor `AGENTS.md` guidance (or its
   documented fallbacks), redacts recognized credentials, and keeps a snapshot when saving. A
   resumed conversation keeps its original snapshot; start a new one to pick up changes. `@`
