@@ -149,7 +149,7 @@ own window frame stays dark whatever the theme.
 | **Riffs (skills)** | `~/.config/recode/riffs/`, `~/.agents/skills/`, `~/.claude/skills/` and the folders in `riff_dirs` | `.recode/riffs/`, `.agents/skills/`, `.claude/skills/` | Folders with a `SKILL.md` (or `skill.md`). Type `/name` to run one in any front end ([how](REFERENCE.md#running-a-riff-by-name)). Your riff is kept over a project riff with the same name, with a notice. The dashboard's Mods list shows up to 24 and leaves out `riff_dirs` |
 | **Project instructions** | `~/.config/recode/AGENTS.md` | `AGENTS.md`, else `AGENT.md`, else `CLAUDE.md`, in each folder from the one you start in up to your home folder | Added to the model's instructions |
 | **Custom agent roles** | `players` in `~/.config/recode/settings.json` | `players` in `.recode/settings.json`, once you trust that file | Named helpers with their own description, model, effort, instructions and tool globs |
-| **Hooks** | `gate.hooks` in `~/.config/recode/settings.json` | `.recode/settings.json`, once you trust that file | Shell commands run on `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop`, on your machine, outside the sandbox |
+| **Hooks** | `gate.hooks` in `~/.config/recode/settings.json` | `.recode/settings.json`, once you trust that file | Shell commands run on `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop`, on your machine, outside the sandbox ([how](REFERENCE.md#hooks)) |
 | **Pedals** | `pedals` in `~/.config/recode/settings.json` | Never: a project cannot add pedals | `recode-pedal@v1` stdio plugins. A name is defined once: a second definition needs `"override": true`, or settings do not load. Planned: Recodeing reads the setting but does not start pedals yet |
 
 ## Limits

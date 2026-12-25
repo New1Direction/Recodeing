@@ -451,8 +451,7 @@ impl Agent {
             ..CallFacts::default()
         };
         let outcome = self
-            .gate
-            .check(
+            .check_call(
                 GateRequest::new(call, spec, &facts)
                     .cwd(&self.root)
                     .can_ask(can_ask || approvals.is_some()),

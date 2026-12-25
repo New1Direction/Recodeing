@@ -132,6 +132,8 @@ pub enum AgentError {
     Skill(String),
     #[error("cannot run the riff: {0}")]
     Riff(String),
+    #[error("the message was not sent: {0}")]
+    Hook(String),
     #[error("/mcp: {0}")]
     Mcp(String),
     #[error("model did not complete the turn: {0}")]
@@ -156,6 +158,7 @@ impl Coded for AgentError {
             Self::Redaction => "redaction_blocked",
             Self::Skill(_) => "skill_error",
             Self::Riff(_) => "riff_error",
+            Self::Hook(_) => "hook_blocked",
             Self::Mcp(_) => "mcp_error",
             Self::Stop(_) => "turn_incomplete",
             Self::Limit(_) => "turn_limit",
@@ -414,6 +417,12 @@ pub struct Agent {
     failed: bool,
     /// What to tell the person about a conversation whose last turn a crash cut off.
     reopened_notice: Option<String>,
+    /// What hooks said about calls that have no result yet, by call id.
+    call_notes: std::sync::Mutex<HashMap<String, agent::CallNotes>>,
+    /// How often `Stop` hooks have sent the agent back to work in this turn.
+    stop_blocks: u32,
+    /// What `UserPromptSubmit` hooks added to the message this turn begins with.
+    pending_hook_context: Option<Message>,
     /// The take's overdub totals as last counted in the budget: requests other processes made
     /// for this take, such as the dashboard's Oracle. `None` until the first turn has counted
     /// what the take spent before this process.

@@ -72,11 +72,11 @@ pub use command::{
 pub use error::{BlockCode, GateError, RunError};
 pub use gate::{
     AskKind, AskReason, AskTicket, DELEGATE_TIMEOUT, Decision, Gate, GateBuilder, GateEnv,
-    GateOutcome, GateRequest, HookScene, OPTION_ALLOW_COMMAND, OPTION_ALLOW_ONCE, OPTION_DENY,
-    Posture, Resolution, RuleVerdict, mode_name, option_allow_tool,
+    GateOutcome, GateRequest, OPTION_ALLOW_COMMAND, OPTION_ALLOW_ONCE, OPTION_DENY, Posture,
+    Resolution, RuleVerdict, mode_name, option_allow_tool,
 };
 pub use guarded::{GuardDirs, GuardHit, GuardedSet};
-pub use hooks::{HookBlock, HookEvent, HookOutcome, HookReply, HookRun, HookSet};
+pub use hooks::{HookBlock, HookEvent, HookOutcome, HookReply, HookRun, HookScene, HookSet};
 pub use outside_sandbox::{option_allow_outside_sandbox, outside_sandbox_option_program};
 pub use paths::NormalPath;
 pub use record::{GateRecord, RecordOutcome};

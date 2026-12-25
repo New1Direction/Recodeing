@@ -3,6 +3,21 @@
 use crate::*;
 
 impl Agent {
+    /// Add what goes with the person's message: the initial guidance, once, and what hooks added.
+    pub(crate) async fn append_pending_context(&mut self) -> Result<(), AgentError> {
+        let guidance = self.pending_guidance.take().map(|guidance| {
+            // Guidance may have been committed by an untrusted project. Keep it at user-message
+            // authority instead of placing raw repository text in a provider's system role.
+            Message::user(guidance).with_kind(recode_core::MessageKind::Harness)
+        });
+        let hooks = self.pending_hook_context.take();
+        for message in guidance.into_iter().chain(hooks) {
+            self.append_message(&message).await?;
+            self.messages.push(message);
+        }
+        Ok(())
+    }
+
     /// Load the initial user and ancestor guidance once, after attaching storage if used.
     /// Returns warnings for the front end. Existing snapshots are never rewritten on resume.
     /// Mentioned files, symlinked guidance files and subdirectory guidance are not loaded.

@@ -295,6 +295,9 @@ impl Agent {
             ));
         }
         self.cancelled_cleanly = false;
+        // Before anything is recorded, so that a message a hook objects to leaves no trace.
+        self.begin_hooks();
+        self.pending_hook_context = self.prompt_hooks(&prompt, &mut on_update, &cancel).await?;
         self.delegate_calls.store(0, Ordering::Relaxed);
         self.begin_background_turn(&mut on_update, &mut on_observation)
             .await?;
