@@ -8,7 +8,7 @@ The picture differs by skill:
 | --- | --- |
 | `/visualize` | On the ten tasks of round 2, 30% faster at the same cost, all correct. On four later unseen tasks no faster and 26% dearer. A blind judge saw no difference |
 | `/cinematic` | The first version made pages the judge liked less, 1 to 12. It was reworked. On five unseen tasks the judge preferred the new version 6 to 1, with 3 ties: promising, not proven (p = 0.125). The checks show no difference there |
-| `/design` | The judge preferred it 11 to 6 (p = 0.33). The checks show no gain, and it cost 30% more |
+| `/design` | The judge preferred it 11 to 6 (p = 0.33). The checks show no gain ([corrected](#correction-25-december-2026)), and it cost 30% more |
 | `/research` | No gain: Opus 5.6 answers these questions without it. It cost 33% more |
 | `/autoresearch` | No gain in results. It cost 61% more |
 | None of them | In ordinary coding tasks no skill was loaded, and nothing got slower or dearer |
@@ -129,9 +129,15 @@ Before the five after round 3, that round showed `/cinematic` at +17 points [+2,
 
 ## What failed
 
-- **Recodeing's own guard against secrets stopped three runs with skills** (`redaction_blocked`): two of the three runs of a sign-up form in rounds 1 and 2, and one headphone page in round 2. Something in the text looked like a credential to it. The guard is older than the skills and was left as it is. It stopped none of the plain runs, which may be chance. Such a run is graded on what it had written by then.
+- **Recodeing's own guard against secrets stopped three runs with skills** (`redaction_blocked`): two of the three runs of a sign-up form in rounds 1 and 2, and one headphone page in round 2. Such a run is graded on what it had written by then. See the correction below.
 - **Ten runs of round 2 and one of round 3 hit their time limit:** seven without the skills, four with them. They are graded on what they left behind.
 - **`/autoresearch` was slowest where a better answer was hardest to find.** It repeats measurements to tell a gain from noise. These tasks have little noise, so the care bought nothing.
+
+### Correction, 25 December 2026
+
+What stopped the sign-up forms was found after this report: the line `const MIN_PASSWORD = 10;`, which the guard took for a password. It was not chance. With four more runs each way, the guard stopped 5 of 7 forms made with the skill and none of 7 made without, because the skill's pages gave that limit a name.
+
+It also explains the lower `/design` score. Without the sign-up task, both sides pass 96% of the quality checks (difference 0, 95% interval −3 to +3) and all answers are correct. The tables above are as first published. The guard has been changed since ([when text looks like a credential](docs/SAFETY.md#when-text-looks-like-a-credential)). What stopped the headphone page was not found: two more runs finished.
 
 ## Limits
 

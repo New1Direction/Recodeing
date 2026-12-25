@@ -531,7 +531,7 @@ impl Default for WebSettings {
 pub struct TapeSettings {
     /// Record every take to a `korg-ledger@v1` journal.
     pub enabled: bool,
-    /// Replace secrets before anything is hashed or written (`korg-redact@v1`).
+    /// Replace secrets before anything is hashed or written (`recode-redact@v1`).
     pub redact: bool,
     /// Environment variable holding an HMAC key. With a key the chain is tamper-proof, not just
     /// tamper-evident.

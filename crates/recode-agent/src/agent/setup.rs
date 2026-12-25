@@ -42,6 +42,7 @@ impl Agent {
             pending_hook_context: None,
             overdubs_counted: None,
             cancelled_cleanly: false,
+            withheld_replies: 0,
             execution: recode_tools::ExecutionOptions::default(),
             outside_sandbox: crate::outside_sandbox::OutsideSandbox::default(),
             session: None,

@@ -1,6 +1,6 @@
 //! Reads and writes for `bots.db`. Every function takes a connection or transaction, so callers
 //! choose the transaction boundary. Text from people, models, repositories and tools is redacted
-//! with `korg-redact@v1` before it is stored.
+//! with `recode-redact@v1` before it is stored.
 
 pub mod artifacts;
 pub mod bots;

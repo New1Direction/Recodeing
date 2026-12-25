@@ -189,13 +189,14 @@ async fn helper_ids_start_again_each_turn() {
 }
 
 /// A helper's report is not cleaned again on its way to the front ends; it needs no second pass
-/// because a reply holding a secret stops the helper before any report exists.
+/// because a reply holding a secret is never used: the helper is asked again, and stops when it goes
+/// on, before any report exists.
 #[tokio::test]
 async fn a_helper_reply_with_a_secret_stops_without_showing_it() {
     let token = format!("ghp_{}", "a".repeat(36));
     let (fx, mut agent) = fixture(
         script(vec![start("Find the token"), MockStep::text("Done.")]),
-        vec![MockStep::text(format!("Evidence: the token is {token}."))],
+        vec![MockStep::text(format!("Evidence: the token is {token}.")); 3],
         budget(12),
     );
     agent.enable_background_helpers();
@@ -205,7 +206,7 @@ async fn a_helper_reply_with_a_secret_stops_without_showing_it() {
             "Look around",
             |update| match update {
                 Update::Notice(text) if text.starts_with("waiting for background helper") => {
-                    fx.release(1);
+                    fx.release(3);
                 }
                 Update::HelperReport { output, .. } => shown.push(output.text()),
                 _ => {}

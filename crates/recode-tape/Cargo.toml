@@ -1,6 +1,6 @@
 [package]
 name = "recode-tape"
-description = "The tape: a korg-ledger@v1 journal of everything a take did, with korg-redact@v1 redaction."
+description = "The tape: a korg-ledger@v1 journal of everything a take did, with recode-redact@v1 redaction."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

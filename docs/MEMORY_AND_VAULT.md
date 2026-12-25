@@ -32,7 +32,7 @@ The folder name is the project folder's name, up to 28 characters, then the firs
 a SHA-256 of its absolute path. Each message gets a header with the take and sequence number the
 model can read it back by, `### [take:<id>#<seq> YYYY-MM-DD HH:MMZ] <role>`. Writing the Markdown:
 
-- **redacts secrets** with `korg-redact@v1` in text, thinking, tool arguments, tool results, the
+- **redacts secrets** with `recode-redact@v1` in text, thinking, tool arguments, tool results, the
   title, the project root and the model name;
 - **trims**: tool output to 4,000 characters, thinking to 1,200 and tool arguments to 600; images
   and documents are left out, and so are Recodeing's own harness messages;

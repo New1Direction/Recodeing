@@ -199,7 +199,7 @@ newer build. A separate file keeps `recode.db` at its current schema version, so
 or going back to an older Recodeing never affects existing conversations. Worker files live in
 `<data>/bots/<bot>/tasks/<task>/` (worktree, logs, patch, verification output, result).
 
-Text is redacted with `korg-redact@v1` before it is stored.
+Text is redacted with `recode-redact@v1` before it is stored.
 
 ## Recovery
 

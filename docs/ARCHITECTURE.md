@@ -32,7 +32,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `recode-ffi` | Builds `native/` and `engine/`; safe wrappers | nothing internal |
 | `recode-kernel` | Decisions as pure functions: no `std`, no heap, no `unsafe`, no dependencies. So far the run budget ([KERNEL.md](KERNEL.md)) | nothing |
 | `recode-llm` | Provider adapters over raw HTTP (Anthropic, OpenAI Responses, Chat Completions, Gemini), ChatGPT plan sign-in (`chatgpt`), local Claude & Gemini CLI harnesses (`claude-agent`, `gemini-agent`), one provider setup for every front end (`connect`), SSE framing and repair, routing, mock provider | core |
-| `recode-tape` | `korg-ledger@v1` writer and verifier, content refs, `korg-redact@v1` | core, ffi |
+| `recode-tape` | `korg-ledger@v1` writer and verifier, content refs, `recode-redact@v1` | core, ffi |
 | `recode-store` | SQLite: takes, messages, runs, the reel, full-text search | core |
 | `recode-gate` | The pipeline every tool call crosses | core |
 | `recode-ext` | Settings files, charts, riffs (on disk and built in, with matching and composition), presets, pedals | core |
@@ -97,7 +97,7 @@ paths also scan file contents for recognized credentials before writing their co
 | Contract | Where it is defined | Used for |
 | --- | --- | --- |
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
-| `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
+| `recode-redact@v1` | `crates/recode-tape/src/redact.rs`, and the same rules in `solo/src/redact.cpp` | Redaction before hashing: `korg-redact@v1`, the korg repository's spec, except that a reference to a secret and a number of up to four digits are left alone |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
 | `recode-cli-capabilities@v56` | `crates/recode/src/line.rs` | Built-in dashboard, provider options, JSON, multi-file edits, steering, questions, skills, history, delegation, handoff and MCP capabilities; does not probe accounts, permissions or sandboxes |
 | `recode-chatgpt-auth@v1` | `crates/recode-llm/src/chatgpt/store.rs` | The ChatGPT plan sign-in file: host id, issued client id and tokens, owner-only; plain text, no keychain, not checked with OpenAI when read |

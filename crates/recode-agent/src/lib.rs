@@ -128,6 +128,11 @@ pub enum AgentError {
     Session(String),
     #[error("credential-like text could not be safely handled; the turn stopped")]
     Redaction,
+    /// The model kept writing something shaped like a credential. Says which shape.
+    #[error(
+        "the model's reply looked like it held a credential ({0}), so the turn stopped; nothing of that reply was saved or run"
+    )]
+    ReplyWithheld(String),
     #[error("cannot select skills: {0}")]
     Skill(String),
     #[error("cannot run the riff: {0}")]
@@ -157,7 +162,7 @@ impl Coded for AgentError {
             Self::Store(error) => error.code(),
             Self::Encoding(_) => "encoding_error",
             Self::Session(_) => "session_error",
-            Self::Redaction => "redaction_blocked",
+            Self::Redaction | Self::ReplyWithheld(_) => "redaction_blocked",
             Self::Skill(_) => "skill_error",
             Self::Riff(_) => "riff_error",
             Self::Hook(_) => "hook_blocked",
@@ -433,6 +438,8 @@ pub struct Agent {
     /// what the take spent before this process.
     overdubs_counted: Option<recode_store::Totals>,
     cancelled_cleanly: bool,
+    /// Replies of this turn that were not used because they looked like they held a credential.
+    withheld_replies: usize,
     execution: recode_tools::ExecutionOptions,
     /// The programs the person allowed to run outside the sandbox.
     outside_sandbox: outside_sandbox::OutsideSandbox,

@@ -3,7 +3,7 @@
 //! Ensures credentials split across multiple SSE delta chunks are never emitted unredacted, while
 //! flushing safe leading text immediately so streaming remains responsive.
 
-use recode_tape::redact::redact_string;
+use recode_tape::redact::{may_name_a_place, redact_string};
 
 const ENV_KEYWORDS: &[&str] = &[
     "API_KEY",
@@ -139,7 +139,7 @@ impl StreamRedactor {
 }
 
 /// Returns the byte index in `buf` before which all bytes are guaranteed not to participate in any
-/// still-incomplete or extendable `korg-redact@v1` secret match.
+/// still-incomplete or extendable `recode-redact@v1` secret match.
 fn hold_start(emitted_tail: &str, buf: &str) -> usize {
     let mut combined = String::with_capacity(emitted_tail.len() + buf.len());
     combined.push_str(emitted_tail);
@@ -325,6 +325,11 @@ fn find_active_env_value(line: &str) -> Option<usize> {
                 continue;
             }
             let val = &after_kw[pos..];
+            // What follows a reference decides whether it is one: a default beside it is a secret.
+            if may_name_a_place(&line[val_start..]) && !val.iter().any(|b| matches!(b, b',' | b';'))
+            {
+                return Some(val_start);
+            }
             if val[0] == b'"' || val[0] == b'\'' {
                 let quote = val[0];
                 if !val[1..].contains(&quote) {
@@ -457,7 +462,7 @@ mod tests {
         assert_eq!(emitted.concat(), payload);
     }
 
-    /// Every shape `korg-redact@v1` knows, in some surrounding text.
+    /// Every shape `recode-redact@v1` knows, in some surrounding text.
     const EVERY_SHAPE: &[&str] = &[
         "hello sk-ant-api03-TEST0123456789abcdefghij world",
         "or sk-or-v1-0123456789abcdef0123456789abcdef here",
@@ -475,6 +480,21 @@ mod tests {
         r#"{"api_key": "super-secret-value-1234"} ok"#,
         "key -----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA0123\nabcdef==\n-----END RSA PRIVATE KEY----- after",
         "cut -----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC",
+        "const DB_TOKEN = process.env.DB_TOKEN || \"hunter2\"; next",
+        "DB_PASSWORD = os.environ.get(\"DB_PASSWORD\", \"hunter2\")\nnext",
+        "DB_PASSWORD=${A}hunter2 next",
+        "MIN_PASSWORD = 10, DB_PASSWORD=12345 next",
+    ];
+
+    /// Values that are no secrets, which come out as they went in however they are cut.
+    const NO_SECRETS: &[&str] = &[
+        "const MIN_PASSWORD = 10; next",
+        "  GH_TOKEN: ${{ github.token }}\n  next",
+        "DB_PASSWORD = os.environ[\"DB_PASSWORD\"]\nnext",
+        "const DB_TOKEN = process.env.DB_TOKEN, x = 1",
+        "APP_SECRET := os.Getenv(\"APP_SECRET\")",
+        "{\"api_key\": \"${API_KEY}\"} next",
+        "postgres://app:${DB_PASSWORD}@db/app next",
     ];
 
     fn streamed(chunks: &[&str]) -> String {
@@ -486,9 +506,10 @@ mod tests {
 
     #[test]
     fn every_secret_shape_redacts_across_three_way_and_one_character_splits() {
-        for input in EVERY_SHAPE {
+        for input in EVERY_SHAPE.iter().chain(NO_SECRETS) {
             let (expected, _) = redact_string(input);
-            assert_ne!(&expected, input, "case must redact: {input}");
+            let secret = !NO_SECRETS.contains(input);
+            assert_eq!(&expected != input, secret, "case must redact: {input}");
             let bounds: Vec<usize> = (0..=input.len())
                 .filter(|&at| input.is_char_boundary(at))
                 .collect();

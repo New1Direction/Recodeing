@@ -156,6 +156,21 @@ static void test_redaction() {
   }
 }
 
+// The cases Rust's copy of these rules is checked against. The tests run in solo/.
+static void test_redaction_agrees_with_recode() {
+  auto file = read_file("../crates/recode-tape/tests/recode-redact-v1.json");
+  std::string text = file ? *file : "";
+  auto doc = json_parse(text);
+  CHECK(bool(doc));
+  int seen = 0;
+  if (doc) (*doc)["cases"].each([&](Json one) {
+    std::string input = one["input"].str();
+    CHECK_EQ(redact(input), one["output"].is_null() ? input : one["output"].str());
+    seen++;
+  });
+  CHECK(seen > 40);
+}
+
 static void test_head_and_tail() {
   HeadTail keep(10, 20);
   std::string all;
@@ -371,6 +386,7 @@ int main() {
   RUN(test_events_in_any_pieces);
   RUN(test_replies_in_any_pieces);
   RUN(test_redaction);
+  RUN(test_redaction_agrees_with_recode);
   RUN(test_head_and_tail);
   RUN(test_loop_timers_and_cancel);
   RUN(test_loop_pipes_and_offload);
