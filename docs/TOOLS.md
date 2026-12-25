@@ -567,7 +567,7 @@ and `list_riffs` have no heading of their own either, but they are described: th
 | `delegate_edit` | Ask one editable helper to propose a change in a filtered temporary project copy. |
 | `delegate_edits` | Ask two or three independent editable helpers to work concurrently on separate copies of the same filtered starting snapshot. |
 | `delete_file` | Delete an existing regular file inside the project without following symlinks or removing hard-linked, directory, or protected targets. |
-| `find_mcp_tools` | Search deferred MCP tools by keyword in name or description and activate matching tools for the next steps in this turn. |
+| `find_mcp_tools` | Search the MCP tools that are not listed here, by keyword in name or description. Returns their descriptions and inputs; call one with `use_mcp_tool`. |
 | `librarian_subagent` | Shallow-clone or reuse an external repository (e.g. `owner/repo` or `https://github.com/owner/repo`) in an isolated read-only cache and run a bounded subagent to inspect upstream source code, types, and patterns. |
 | `list_symbols` | Extract a compact symbol outline (fn, struct, enum, trait, impl, type, const, mod, class, interface, method) across Rust, TypeScript/JavaScript, Python, and Go project files without following symlinks. |
 | `move_file` | Move or rename a regular project file inside the project, creating missing destination parent directories safely and refusing symlinks, hard-linked files, directories, and protected targets. |
@@ -578,6 +578,7 @@ and `list_riffs` have no heading of their own either, but they are described: th
 | `record_lesson` | Persist a concise, verified project or toolchain lesson (e.g. required build flags, test commands, or invariant rules) so future turns and context compactions never repeat the mistake. |
 | `search_subagent` | Run a bounded read-only subagent directly on the project (no repo copy) to answer a broad code search question and return only concise conclusions with file paths and line numbers. |
 | `swarm` | Coordinate a live multi-agent Swarm visible in the Swarms panel: set `title`, update task `groups`/`task_title` (`tasks`), `add` specialized workers (`inherit`, `share` git worktree, or `branch`) or sharded batches (`tasks`/`n`), `post` `@mention` updates on the shared board, inspect `status`, list/switch `models`/`model`, attach visual `capture` screenshots, `wait` reactively for worker progress, or `kill` finished workers. For a picture or diagram made together, open one live `canvas` (`width`, `height`, `background`) before adding workers; members `draw` on it at the same time (`marks`, `erase`) and `look` at it (`region`). |
+| `use_mcp_tool` | Call an MCP tool that `find_mcp_tools` returned, with the input described there. |
 | `verify_ui` | Render and interactively verify a local web UI (project-relative `.html` path or `http://127.0.0.1:PORT` loopback URL) at desktop (`1280x800`), mobile (`390x844`), or `both` viewports. |
 | `vm_exec` | Run a shell command inside a clean, isolated Linux sandbox with a safe copy of the project at /work. |
 

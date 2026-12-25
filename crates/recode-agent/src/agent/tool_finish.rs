@@ -318,13 +318,8 @@ impl Agent {
                 }
             }
         }
-        if let Ok(mut hydrated) = self.hydrated_mcp_tools.lock() {
-            for spec in &matched {
-                hydrated.insert(spec.name.clone());
-            }
-        }
         if matched.is_empty() {
-            return ToolOutput::ok("No deferred MCP tools matched the query.");
+            return ToolOutput::ok("No other MCP tool matched the query.");
         }
         let payload: Vec<Value> = matched
             .iter()
@@ -337,7 +332,7 @@ impl Agent {
             })
             .collect();
         ToolOutput::ok(format!(
-            "Activated {} deferred MCP tool(s) for subsequent steps:\n{}",
+            "Found {} MCP tool(s). Call one with use_mcp_tool, giving its name as `tool` and its arguments as `input`:\n{}",
             matched.len(),
             serde_json::to_string_pretty(&payload).unwrap_or_default()
         ))

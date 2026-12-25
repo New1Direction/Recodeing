@@ -39,6 +39,11 @@ impl McpTool {
         &self.server
     }
 
+    /// Whether calling this tool would start its server first.
+    pub fn starts_server(&self) -> bool {
+        self.hub.starts_on_call(&self.server)
+    }
+
     /// The server's own name for the tool, before sanitizing.
     pub fn remote_name(&self) -> &str {
         &self.tool

@@ -487,7 +487,6 @@ pub struct Agent {
     /// The `review_id` of every patch preview this agent made. An apply by one of them needs no
     /// read of the files it replaces text in (`recode_tools` `files::patch::reads`).
     previewed_reviews: std::sync::Mutex<std::collections::HashSet<String>>,
-    hydrated_mcp_tools: std::sync::Mutex<std::collections::HashSet<String>>,
     notes: std::sync::Mutex<String>,
     checkpoints: std::sync::Mutex<checkpoint::CheckpointStore>,
     verify_before_done: bool,

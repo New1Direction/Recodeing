@@ -1,11 +1,17 @@
 //! Opt-in MCP tools for the agent loop. The caller owns and starts the hub.
+//!
+//! The first few tools are sent with every request. A larger catalog is held back: the model finds
+//! those tools with `find_mcp_tools` and calls them through `use_mcp_tool`. Both are always described in
+//! the same words, so finding a tool never changes the tool list, which comes first in a request, and the
+//! provider's prompt cache still holds. [`Snapshot::named`] turns such a call into a call of the tool
+//! itself before anything records, checks or shows it.
 
 use crate::{AgentError, require_clean};
 use async_trait::async_trait;
 use recode_core::config::Settings;
 use recode_core::{
-    Answer, Block, Channel, Effect, Host, HostError, OverdubReport, OverdubRequest, Question,
-    TakeOp, Tool, ToolProgress, ToolSource, ToolSpec,
+    Answer, Block, Channel, Effect, Host, HostError, Message, OverdubReport, OverdubRequest,
+    Question, TakeOp, Tool, ToolCall, ToolProgress, ToolSource, ToolSpec,
 };
 use recode_mcp::{Hub, McpError, McpTool};
 use serde_json::Value;
@@ -118,7 +124,7 @@ pub(super) struct Snapshot {
 pub(super) fn find_mcp_tools_spec() -> ToolSpec {
     ToolSpec::builtin(
         "find_mcp_tools",
-        "Search deferred MCP tools by keyword in name or description and activate matching tools for the next steps in this turn.",
+        "Search the MCP tools that are not listed here, by keyword in name or description. Returns their descriptions and inputs; call one with `use_mcp_tool`.",
         serde_json::json!({
             "type": "object",
             "properties": {
@@ -133,7 +139,68 @@ pub(super) fn find_mcp_tools_spec() -> ToolSpec {
     )
 }
 
+pub(super) fn use_mcp_tool_spec() -> ToolSpec {
+    ToolSpec::builtin(
+        "use_mcp_tool",
+        "Call an MCP tool that `find_mcp_tools` returned, with the input described there.",
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "tool": {"type": "string", "description": "The tool's full name, such as `mcp__server__tool`."},
+                "input": {"type": "object"}
+            },
+            "required": ["tool", "input"],
+            "additionalProperties": false
+        }),
+        Effect::NonIdempotentEffect,
+    )
+}
+
 impl Snapshot {
+    /// The calls a reply asks for, each as [`Snapshot::named`] gives it.
+    pub fn calls_in(&self, reply: &Message) -> Vec<ToolCall> {
+        let calls = reply.tool_calls().into_iter();
+        calls.map(|call| self.named(call)).collect()
+    }
+
+    /// The call to record, check and run for what the model asked: a `use_mcp_tool` call becomes a
+    /// call of the MCP tool it names. Only MCP tools are reached this way. Any other name leaves the
+    /// call as it is, and it is answered with an error.
+    fn named(&self, call: ToolCall) -> ToolCall {
+        if call.name != "use_mcp_tool" {
+            return call;
+        }
+        let Some(name) = call.input.get("tool").and_then(Value::as_str) else {
+            return call;
+        };
+        // An unknown name with this beginning may belong to a server that is turned off, and is
+        // answered as such.
+        let may_be_off = name.starts_with("mcp__") && recode_core::tool::valid_tool_name(name);
+        if !self.external.contains_key(name) && !may_be_off {
+            return call;
+        }
+        let input = match call.input.get("input") {
+            // Some models send the input as text.
+            Some(Value::String(text)) => {
+                serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.clone()))
+            }
+            Some(input) => input.clone(),
+            None => Value::Object(serde_json::Map::new()),
+        };
+        ToolCall {
+            name: name.to_string(),
+            input,
+            ..call
+        }
+    }
+
+    /// Whether running this call would start the tool's server.
+    pub fn starts_server(&self, call: &ToolCall) -> bool {
+        self.external
+            .get(&call.name)
+            .is_some_and(McpTool::starts_server)
+    }
+
     /// `off` names servers this conversation turned off: their tools are left out and their
     /// state is not checked.
     pub fn capture(
@@ -192,6 +259,7 @@ impl Snapshot {
         }
         if deferred_any && !names.contains("find_mcp_tools") {
             specs.push(find_mcp_tools_spec());
+            specs.push(use_mcp_tool_spec());
         }
         Ok(Self { specs, external })
     }

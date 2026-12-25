@@ -13,6 +13,7 @@
 //! | `awaiting-trust` | optional project MCP trust is missing or unreadable | record trust, then [`Hub::reload`] |
 //! | `awaiting-approval` | a project server nobody has approved, or whose definition changed | [`Hub::approve`] |
 //! | `stopped` | not started yet, or stopped on purpose | [`Hub::start`], [`Hub::reload`] |
+//! | `on-demand` | not started; the tools it listed last time are offered | a call to one of them, [`Hub::reload`] |
 //! | `starting` | connecting and listing tools | by itself |
 //! | `ready` | connected; its tools are offered | [`Hub::reload`], [`Hub::revoke`], a crash |
 //! | `needs-login` | a remote server answered `401` with a challenge | [`Hub::login`] |
@@ -47,6 +48,7 @@ use crate::expand::{EnvReader, process_env_with_lockbox};
 use crate::naming;
 use crate::oauth::{self, LoginOptions};
 use crate::rmcp_client::RmcpConnector;
+use crate::saved_tools::SavedTools;
 use crate::tool::McpTool;
 use crate::trust::ProjectTrust;
 use crate::util::{clip, lock};
@@ -63,6 +65,9 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::Instant;
+
+mod offer;
+mod on_demand;
 
 /// Startup deadline used when settings give none. Longer than the ten seconds the protocol probe
 /// may take against an old server that ignores it.
@@ -117,6 +122,8 @@ pub struct HubOptions {
     pub approvals: Approvals,
     /// Where OAuth logins are stored. `None` turns [`Hub::login`] off.
     pub tokens_dir: Option<PathBuf>,
+    /// Where tool lists are kept for next time. `None` keeps none, so every server starts at once.
+    pub saved_tools: Option<SavedTools>,
     /// Reads the environment for `${NAME}` in `env` and `headers`.
     pub env: EnvReader,
     /// How long one server may take to connect and list its tools.
@@ -148,6 +155,7 @@ impl HubOptions {
             project_root: project_root.into(),
             approvals: Approvals::new(dirs.mcp_approvals_file()),
             tokens_dir: Some(tokens_dir.clone()),
+            saved_tools: Some(SavedTools::new(dirs.cache.join("mcp-tools"))),
             env: process_env_with_lockbox(dirs.data.clone()),
             startup_timeout,
             call_timeout: DEFAULT_CALL_TIMEOUT,
@@ -217,6 +225,8 @@ pub enum ServerState {
     AwaitingApproval,
     /// Not running: never started, or stopped on purpose.
     Stopped,
+    /// Not started yet. The tools it listed last time are offered, and a call to one starts it.
+    OnDemand,
     /// Connecting and listing tools.
     Starting,
     /// Connected. Its tools are offered.
@@ -236,6 +246,7 @@ impl ServerState {
             ServerState::AwaitingTrust => "awaiting-trust",
             ServerState::AwaitingApproval => "awaiting-approval",
             ServerState::Stopped => "stopped",
+            ServerState::OnDemand => "on-demand",
             ServerState::Starting => "starting",
             ServerState::Ready => "ready",
             ServerState::NeedsLogin { .. } => "needs-login",
@@ -290,6 +301,8 @@ struct Slot {
     /// [`State::fresh_generation`] and are never used twice in one hub, not even by a server
     /// that was removed from settings and later added again under the same name.
     generation: u64,
+    /// The tool revision its saved tools were offered under, once a call started it.
+    offered_as: Option<u64>,
     /// Changes as soon as this connection announces a new tool list. A failed refresh keeps
     /// the old list for inspection, but its handles cannot be called until a refresh succeeds.
     tool_revision: u64,
@@ -320,6 +333,7 @@ impl Slot {
             last_exit: None,
             challenge: None,
             generation: 0,
+            offered_as: None,
             tool_revision: 0,
             tools_uncertain: false,
             close_pending: false,
@@ -331,6 +345,7 @@ impl Slot {
     /// Give the slot a new generation: whatever was in flight for the old one is now stale.
     fn renew(&mut self, generation: u64) {
         self.generation = generation;
+        self.offered_as = None;
         self.tool_revision = generation;
         self.tools_uncertain = false;
         self.close_pending = false;
@@ -636,7 +651,10 @@ impl Hub {
             }
             match preflight {
                 Preflight::Go { target, filter } => {
+                    let saved = slot.state == ServerState::OnDemand;
+                    let offered_as = saved.then_some(slot.tool_revision);
                     slot.renew(fresh);
+                    slot.offered_as = offered_as;
                     slot.state = ServerState::Starting;
                     slot.error = None;
                     slot.warnings.clear();
@@ -724,6 +742,8 @@ impl Hub {
                 } else if changed {
                     // The list that was just stored may already be out of date. List again.
                     self.relist(name, generation).await;
+                } else {
+                    self.save_tools(name).await;
                 }
             }
         }
@@ -837,7 +857,7 @@ impl Hub {
         let mut sources = Vec::new();
         for (server, slot) in state.slots.iter_mut() {
             slot.warnings.clear();
-            if slot.state != ServerState::Ready {
+            if !matches!(slot.state, ServerState::Ready | ServerState::OnDemand) {
                 continue;
             }
             for tool in &slot.listed {
@@ -975,6 +995,7 @@ impl Hub {
             };
             self.bump();
             if !again {
+                self.save_tools(name).await;
                 return;
             }
         }
@@ -1033,6 +1054,7 @@ impl Hub {
             if matches!(
                 slot.state,
                 ServerState::Ready
+                    | ServerState::OnDemand
                     | ServerState::Starting
                     | ServerState::Failed
                     | ServerState::NeedsLogin { .. }
@@ -1388,135 +1410,6 @@ impl Hub {
             .collect()
     }
 
-    /// Every MCP tool on offer as a callable [`McpTool`], sorted by name.
-    pub fn tools(&self) -> Vec<McpTool> {
-        self.tools_in(&lock(&self.inner.state))
-    }
-
-    /// Capture tools only when every configured server is ready or disabled and its tool list
-    /// is current, with no reported tool-list warnings. Project approval and configured project
-    /// trust are read again. This performs blocking filesystem I/O and must not be called on a
-    /// latency-sensitive async worker. A server may change after this returns; handles check
-    /// again before dispatch.
-    pub fn ready_tools(&self) -> Result<Vec<McpTool>, McpError> {
-        self.ready_tools_except(&std::collections::BTreeSet::new())
-    }
-
-    /// [`Hub::ready_tools`] without the servers named in `off`: their tools are left out and
-    /// their state is not checked, so a server that is not ready can be set aside for one
-    /// conversation. Nothing is stopped.
-    pub fn ready_tools_except(
-        &self,
-        off: &std::collections::BTreeSet<String>,
-    ) -> Result<Vec<McpTool>, McpError> {
-        let (projects, versions, tools) = {
-            let state = lock(&self.inner.state);
-            let on = |name: &String| !off.contains(name);
-            if let Some((name, _)) =
-                state
-                    .slots
-                    .iter()
-                    .filter(|(name, _)| on(name))
-                    .find(|(_, slot)| {
-                        !matches!(slot.state, ServerState::Ready | ServerState::Disabled)
-                            || (slot.state == ServerState::Ready
-                                && (slot.client.as_ref().is_none_or(|client| client.is_closed())
-                                    || slot.tools_uncertain
-                                    || slot.relisting
-                                    || slot.relist_again
-                                    || !slot.warnings.is_empty()))
-                    })
-            {
-                return Err(McpError::NotReady {
-                    server: name.clone(),
-                    state: "server or tool list is not ready".into(),
-                });
-            }
-            let projects = state
-                .slots
-                .iter()
-                .filter(|(name, slot)| {
-                    on(name) && slot.origin == Origin::Project && slot.state == ServerState::Ready
-                })
-                .map(|(name, slot)| (name.clone(), slot.def.clone()))
-                .collect::<Vec<_>>();
-            let versions = state
-                .slots
-                .iter()
-                .filter(|(name, _)| on(name))
-                .map(|(name, slot)| {
-                    (
-                        name.clone(),
-                        slot.state.clone(),
-                        slot.generation,
-                        slot.tool_revision,
-                    )
-                })
-                .collect::<Vec<_>>();
-            let tools: Vec<McpTool> = self
-                .tools_in(&state)
-                .into_iter()
-                .filter(|tool| !off.contains(tool.server()))
-                .collect();
-            (projects, versions, tools)
-        };
-        for (name, def) in &projects {
-            self.check_project_access(name, def)?;
-        }
-        let state = lock(&self.inner.state);
-        let on_now = state
-            .slots
-            .keys()
-            .filter(|name| !off.contains(*name))
-            .count();
-        if on_now != versions.len() {
-            return Err(McpError::NotReady {
-                server: "project".into(),
-                state: "server list changed during the project access check".into(),
-            });
-        }
-        for (name, previous_state, generation, revision) in &versions {
-            let current = state.slots.get(name).is_some_and(|slot| {
-                slot.state == *previous_state
-                    && slot.generation == *generation
-                    && slot.tool_revision == *revision
-                    && (slot.state == ServerState::Disabled
-                        || (slot
-                            .client
-                            .as_ref()
-                            .is_some_and(|client| !client.is_closed())
-                            && !slot.tools_uncertain
-                            && !slot.relisting
-                            && !slot.relist_again
-                            && slot.warnings.is_empty()))
-            });
-            if !current {
-                return Err(McpError::NotReady {
-                    server: name.clone(),
-                    state: "server changed during the project access check".into(),
-                });
-            }
-        }
-        Ok(tools)
-    }
-
-    fn tools_in(&self, state: &State) -> Vec<McpTool> {
-        state
-            .catalog
-            .entries
-            .iter()
-            .map(|entry| {
-                McpTool::new(
-                    self.clone(),
-                    entry.spec.clone(),
-                    &entry.server,
-                    &entry.tool,
-                    entry.revision,
-                )
-            })
-            .collect()
-    }
-
     /// Which server and which of its tools a public name stands for: the reverse of
     /// `mcp__<server>__<tool>`, exact even when the name was sanitized or suffixed.
     pub fn resolve(&self, public_name: &str) -> Option<(String, String)> {
@@ -1681,6 +1574,7 @@ impl Hub {
                 server: server.into(),
             });
         }
+        self.start_if_on_demand(server, cancel).await?;
         let hub = self.clone();
         let name = server.to_string();
         let worker =
@@ -1818,6 +1712,9 @@ impl Hub {
                 return convert::rejected_error_output(server, tool, &error);
             }
         };
+        if let Err(error) = self.start_if_on_demand(server, &cx.cancel).await {
+            return convert::rejected_error_output(server, tool, &error);
+        }
         // The model may only call what is on offer right now. A handle from an earlier tool
         // list, or a name that was guessed, must not reach a tool that `include_tools` leaves
         // out, that the server dropped, or that was left out as unusable.
@@ -1825,7 +1722,13 @@ impl Hub {
             Ok(current) => current,
             Err(error) => return convert::rejected_error_output(server, tool, &error),
         };
-        let expected = Some(expected.unwrap_or(current));
+        let expected = match expected {
+            Some(expected) => match self.offer_now(server, expected, current) {
+                Ok(expected) => Some(expected),
+                Err(error) => return convert::rejected_error_output(server, tool, &error),
+            },
+            None => Some(current),
+        };
         let options = CallOptions {
             cancel: Some(cx.cancel.clone()),
             asker: Some(Arc::new(HostAsker(cx.host.clone()))),

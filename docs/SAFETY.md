@@ -37,7 +37,8 @@ and `--gate free` have different rules; see the [reference](REFERENCE.md#try-it)
 The gate treats external tools as having unverified effects, regardless of their own read-only
 claims. By default, `ask` and `workspace` modes ask before those calls; configured rules or
 remembered approvals can allow them. `free` allows them; `bypass` skips the core checks but still
-runs hooks. `--mcp-server NAME` starts an explicitly selected personal server;
+runs hooks. `--mcp-server NAME` starts an explicitly selected personal server, at once or for the
+first allowed call of one of its tools;
 `--project-mcp-server NAME` requires MCP-only project trust and a separate approval of that
 server's definition. MCP server processes are not confined by the gate or the command
 booth, and can access resources available to the user.

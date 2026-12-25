@@ -149,7 +149,7 @@ impl Sandbox {
                 .into_iter()
                 .map(|(name, def)| (name.to_string(), def))
                 .collect::<BTreeMap<_, _>>(),
-            startup_timeout_secs: None,
+            ..McpSettings::default()
         };
         let dirs = self.dirs();
         let mut options = HubOptions::new(settings, &dirs, self.project())
