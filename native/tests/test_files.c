@@ -282,6 +282,11 @@ static void test_directory_handles_and_bounded_listing(void) {
   CHECK_EQ_INT(rcn_list_directory_prefix(dir, 20, 4096, &entries, &truncated), RCN_OK);
   CHECK_EQ_INT(truncated, 0);
   CHECK(has_entry(&entries, 'd', "docs"));
+  CHECK(has_entry(&entries, 'f', "plain"));
+  CHECK(has_entry(&entries, 'l', "link"));
+  CHECK(has_entry(&entries, 'o', "fifo"));
+  /* Links are not counted here, unless this filesystem lists no types. */
+  CHECK(has_entry(&entries, 'f', "hard") || has_entry(&entries, 'h', "hard"));
   rcn_buf_free(&entries);
   CHECK_EQ_INT(rcn_list_directory_prefix(dir, 5, 4096, &entries, &truncated), RCN_OK);
   CHECK_EQ_INT(truncated, 0); /* Exactly five entries is complete. */

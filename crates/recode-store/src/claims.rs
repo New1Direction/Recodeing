@@ -25,6 +25,7 @@
 //!   they were opened; an imported claim was opened when it was settled.
 
 use crate::error::StoreError;
+use crate::flush::Flush;
 use crate::store::{Result, Store};
 use crate::takes::require_take_exists;
 use recode_core::TakeId;
@@ -98,56 +99,69 @@ pub struct CeilingSpend {
 impl Store {
     /// Claim `claim`'s worst case against its take's ceiling, or say why it does not fit. Fails
     /// with [`StoreError::NoSuchTake`] when the take does not exist.
+    ///
+    /// The claim is on disk when this returns, except a `journaled` one, which reaches it with the
+    /// request's own row ([`Store::model_call_sent`]), before the request leaves.
     pub fn claim_spend(
         &self,
         claim: &SpendClaim,
     ) -> Result<std::result::Result<SpendClaimId, ClaimRefused>> {
         let now = self.now_ms();
-        self.write(|tx| {
-            require_take_exists(tx, &claim.take)?;
-            let spend = ceiling_spend_in(tx, &claim.take)?;
-            let Some(spent) = spend.spent_micro_usd else {
-                return Ok(Err(ClaimRefused::Unknown));
-            };
-            let used = spent.checked_add(spend.claimed_micro_usd);
-            let fits = used.is_some_and(|used| {
-                used < claim.ceiling_micro_usd
-                    && used
-                        .checked_add(claim.worst_case_micro_usd)
-                        .is_some_and(|total| total <= claim.ceiling_micro_usd)
-            });
-            if !fits {
-                return Ok(Err(ClaimRefused::Reached {
-                    ceiling_micro_usd: claim.ceiling_micro_usd,
-                    spent_micro_usd: spent,
-                    claimed_micro_usd: spend.claimed_micro_usd,
-                }));
-            }
-            let id: i64 = tx.query_row(
-                "INSERT INTO spend_claims (take_id, owner, journaled, worst_case_micro_usd, \
+        let flush = flush_for(claim.journaled);
+        self.write_flushed(
+            |_| Ok(flush),
+            |tx| {
+                require_take_exists(tx, &claim.take)?;
+                let spend = ceiling_spend_in(tx, &claim.take)?;
+                let Some(spent) = spend.spent_micro_usd else {
+                    return Ok(Err(ClaimRefused::Unknown));
+                };
+                let used = spent.checked_add(spend.claimed_micro_usd);
+                let fits = used.is_some_and(|used| {
+                    used < claim.ceiling_micro_usd
+                        && used
+                            .checked_add(claim.worst_case_micro_usd)
+                            .is_some_and(|total| total <= claim.ceiling_micro_usd)
+                });
+                if !fits {
+                    return Ok(Err(ClaimRefused::Reached {
+                        ceiling_micro_usd: claim.ceiling_micro_usd,
+                        spent_micro_usd: spent,
+                        claimed_micro_usd: spend.claimed_micro_usd,
+                    }));
+                }
+                let id: i64 = tx.query_row(
+                    "INSERT INTO spend_claims (take_id, owner, journaled, worst_case_micro_usd, \
                    state, opened_ms) \
                  VALUES (?1, ?2, ?3, ?4, 'open', ?5) RETURNING id",
-                params![
-                    claim.take.as_str(),
-                    self.owner(),
-                    claim.journaled,
-                    claim.worst_case_micro_usd,
-                    now
-                ],
-                |row| row.get(0),
-            )?;
-            Ok(Ok(SpendClaimId(id)))
-        })
+                    params![
+                        claim.take.as_str(),
+                        self.owner(),
+                        claim.journaled,
+                        claim.worst_case_micro_usd,
+                        now
+                    ],
+                    |row| row.get(0),
+                )?;
+                Ok(Ok(SpendClaimId(id)))
+            },
+        )
     }
 
     /// End an open claim that counts nothing more: its request was never sent, or it was
     /// journaled and its cost is in the take's totals now.
+    ///
+    /// The release of a journaled claim does not wait for the disk: should a power cut undo it,
+    /// recovery releases the claim again.
     pub fn release_claim(&self, id: SpendClaimId) -> Result<()> {
-        self.write(|tx| {
-            require_open(tx, id)?;
-            tx.execute("DELETE FROM spend_claims WHERE id = ?1", [id.0])?;
-            Ok(())
-        })
+        self.write_flushed(
+            |conn| Ok(flush_for(is_journaled(conn, id)?)),
+            |tx| {
+                require_open(tx, id)?;
+                tx.execute("DELETE FROM spend_claims WHERE id = ?1", [id.0])?;
+                Ok(())
+            },
+        )
     }
 
     /// End an open claim whose request is journaled nowhere else, keeping what it cost (`None`
@@ -199,6 +213,26 @@ impl Store {
             ceiling_spend_in(conn, take)
         })
     }
+}
+
+/// When the row of a claim has to be on disk. Recovery releases an open claim of a journaled
+/// request and settles any other at an unknown cost, so only the others can be missed.
+fn flush_for(journaled: bool) -> Flush {
+    if journaled {
+        Flush::WithNext
+    } else {
+        Flush::Now
+    }
+}
+
+/// Whether a claim's request is journaled as a model call. `false` for a claim that is not there.
+fn is_journaled(conn: &Connection, id: SpendClaimId) -> Result<bool> {
+    Ok(rusqlite::OptionalExtension::optional(conn.query_row(
+        "SELECT journaled FROM spend_claims WHERE id = ?1",
+        [id.0],
+        |row| row.get(0),
+    ))?
+    .unwrap_or(false))
 }
 
 fn require_open(tx: &Transaction<'_>, id: SpendClaimId) -> Result<()> {

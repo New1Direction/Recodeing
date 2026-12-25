@@ -63,6 +63,7 @@ gaps, allocated inside the INSERT under `BEGIN IMMEDIATE`.
 | Call | Returns |
 | --- | --- |
 | `append_message(&take, &Message)` | `StoredMessage { seq, message }`. Fills `meta.created_ms` when it is 0. Indexes `Message::text()`. `duplicate_message` if the take holds that id; `bad_message` if the id is not a message id |
+| `append_message_for_request(&take, &Message)` | The same, for a message the next request carries: it is on disk with that request's `sent` row, not before. Not for a message that may be followed by a long wait |
 | `append_message_indexed(&take, &Message, &IndexText)` | Same, with `IndexText::Default | None | Custom(text)` |
 | `append_messages(&take, &[Message])` | `Vec<StoredMessage>`, all or none |
 | `append_if_unchanged(&take, last_seq, &[Message])` | `bool`: appends all of them only if the newest message is still `last_seq` and no run of the take is running. For adding to a take whose run died |
@@ -233,7 +234,13 @@ position in the stored JSON. It never quotes the stored text.
 - Search has no stemming and does not segment scripts written without spaces.
 - No Remaster (importing other agents' transcripts); that needs a reader per foreign format.
 - Linux was not exercised: tests ran on macOS only. File locks use `std::fs::File::try_lock`.
-- Power loss on macOS: `synchronous=FULL` syncs every commit, but macOS only makes the drive
+- Three kinds of commit are not synced themselves but with the next one that is: the intent and the
+  result of a read-only tool call, a message appended with `append_message_for_request`, and the
+  claim of a journaled request with its release. The log is written in order, so a power cut or a
+  system crash takes only the newest of them, and a request or an effect that got out always has
+  its row. A crash of the process alone loses nothing. `commit_counts()` says how many of each
+  kind an open store has made.
+- Power loss on macOS: `synchronous=FULL` syncs every other commit, but macOS only makes the drive
   flush its own cache with `PRAGMA fullfsync`, which is not set (it slows every commit). A
   `sent` row survives a process or system crash; a power cut can still lose the last commits.
 - Hard links to the database file are not handled: each name gets its own `.owners` directory

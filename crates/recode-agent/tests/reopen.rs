@@ -180,7 +180,9 @@ async fn a_killed_turn_opens_again_and_every_call_says_what_is_known_of_it() {
     assert!(results[0].2.contains("finished"), "{}", results[0].2);
     assert!(results[1].2.contains("only reads"), "{}", results[1].2);
     assert!(results[2].2.contains("unknown"), "{}", results[2].2);
-    assert!(results[3].2.contains("did not run"), "{}", results[3].2);
+    // Not "did not run": the record of a read can be lost in a power cut, so nobody knows that.
+    assert!(results[3].2.contains("changed nothing"), "{}", results[3].2);
+    assert!(!results[3].2.contains("did not run"), "{}", results[3].2);
 
     // The person is told what may have happened: the command, not the read or the others.
     let told: Vec<_> = notices.iter().filter(|n| n.contains("last turn")).collect();

@@ -24,6 +24,7 @@
 //!   call while the call is still in flight makes that call look abandoned to other processes.
 
 use crate::error::{StoreError, corrupt, shown};
+use crate::flush::{flush_for, flush_for_call};
 use crate::messages::{IndexText, StoredMessage, append_in};
 use crate::store::{Result, Store};
 use crate::takes::{
@@ -373,7 +374,7 @@ fn effect_text(effect: Effect) -> Result<String> {
     }
 }
 
-fn parse_effect(text: &str) -> Result<Effect> {
+pub(crate) fn parse_effect(text: &str) -> Result<Effect> {
     serde_json::from_value(serde_json::Value::String(text.to_string()))
         .map_err(|_| corrupt("effect class", text))
 }
@@ -994,58 +995,67 @@ impl Store {
 
     /// Journal a tool call's intent. **Call this before the tool runs.** The run must be running,
     /// and a call id can be recorded once per run ([`StoreError::DuplicateToolCall`]).
+    ///
+    /// The intent of a tool that can change something is on disk when this returns. A read-only
+    /// call has no effect to account for after a crash, so its row reaches the disk with the next
+    /// synced commit.
     pub fn tool_intent(&self, run: &RunId, intent: &ToolIntent) -> Result<ToolCallRecord> {
         let now = self.now_ms();
         let effect = effect_text(intent.effect)?;
-        self.write(|tx| {
-            let record = require_running(tx, run)?;
-            let exists = tx
-                .query_row(
-                    "SELECT 1 FROM tool_calls WHERE run_id = ?1 AND call_id = ?2",
-                    params![run.as_str(), intent.call_id],
-                    |_| Ok(()),
-                )
-                .optional()?
-                .is_some();
-            if exists {
-                return Err(StoreError::DuplicateToolCall {
-                    run: run.to_string(),
-                    call_id: intent.call_id.clone(),
-                });
-            }
-            let seq: u64 = tx.query_row(
-                "INSERT INTO tool_calls (run_id, call_id, take_id, seq, tool, input_hash, \
+        let flush = flush_for(intent.effect);
+        self.write_flushed(
+            |_| Ok(flush),
+            |tx| {
+                let record = require_running(tx, run)?;
+                let exists = tx
+                    .query_row(
+                        "SELECT 1 FROM tool_calls WHERE run_id = ?1 AND call_id = ?2",
+                        params![run.as_str(), intent.call_id],
+                        |_| Ok(()),
+                    )
+                    .optional()?
+                    .is_some();
+                if exists {
+                    return Err(StoreError::DuplicateToolCall {
+                        run: run.to_string(),
+                        call_id: intent.call_id.clone(),
+                    });
+                }
+                let seq: u64 = tx.query_row(
+                    "INSERT INTO tool_calls (run_id, call_id, take_id, seq, tool, input_hash, \
                    effect, intent_ms) \
                  SELECT ?1, ?2, ?3, COALESCE(MAX(seq), 0) + 1, ?4, ?5, ?6, ?7 \
                  FROM tool_calls WHERE run_id = ?1 \
                  RETURNING seq",
-                params![
-                    run.as_str(),
-                    intent.call_id,
-                    record.take.as_str(),
-                    intent.tool,
-                    intent.input_hash,
-                    effect,
-                    now
-                ],
-                |row| row.get(0),
-            )?;
-            Ok(ToolCallRecord {
-                run: run.clone(),
-                take: record.take,
-                call_id: intent.call_id.clone(),
-                seq,
-                tool: intent.tool.clone(),
-                input_hash: intent.input_hash.clone(),
-                effect: intent.effect,
-                intent_ms: now,
-                end: None,
-            })
-        })
+                    params![
+                        run.as_str(),
+                        intent.call_id,
+                        record.take.as_str(),
+                        intent.tool,
+                        intent.input_hash,
+                        effect,
+                        now
+                    ],
+                    |row| row.get(0),
+                )?;
+                Ok(ToolCallRecord {
+                    run: run.clone(),
+                    take: record.take,
+                    call_id: intent.call_id.clone(),
+                    seq,
+                    tool: intent.tool.clone(),
+                    input_hash: intent.input_hash.clone(),
+                    effect: intent.effect,
+                    intent_ms: now,
+                    end: None,
+                })
+            },
+        )
     }
 
     /// Journal what a tool call returned. Fails with [`StoreError::CallNotOpen`] if the call
-    /// already has a result or a resolution.
+    /// already has a result or a resolution. On disk when this returns, except for a read-only
+    /// call: see [`Store::tool_intent`].
     pub fn tool_result(&self, run: &RunId, call_id: &str, result: &ToolResult) -> Result<()> {
         let now = self.now_ms();
         let outcome = if result.is_error {
@@ -1053,17 +1063,20 @@ impl Store {
         } else {
             ToolOutcome::Ok
         };
-        self.write(|tx| {
-            end_tool_call(
-                tx,
-                run,
-                call_id,
-                outcome,
-                result.output_hash.as_deref(),
-                result.duration_ms,
-                now,
-            )
-        })
+        self.write_flushed(
+            |conn| flush_for_call(conn, run, call_id),
+            |tx| {
+                end_tool_call(
+                    tx,
+                    run,
+                    call_id,
+                    outcome,
+                    result.output_hash.as_deref(),
+                    result.duration_ms,
+                    now,
+                )
+            },
+        )
     }
 
     /// Close a tool call that was interrupted before it had a result, saying what was decided.
@@ -1212,47 +1225,4 @@ impl Store {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn effects_use_the_core_wire_names() {
-        for effect in [
-            Effect::ReadOnly,
-            Effect::IdempotentEffect,
-            Effect::NonIdempotentEffect,
-        ] {
-            let text = effect_text(effect).unwrap();
-            assert_eq!(parse_effect(&text).unwrap(), effect);
-        }
-        assert_eq!(effect_text(Effect::ReadOnly).unwrap(), "read_only");
-        assert!(parse_effect("sometimes").is_err());
-    }
-
-    #[test]
-    fn stop_reasons_round_trip_as_json() {
-        let stop = StopReason::Refusal {
-            category: Some("cyber".into()),
-            explanation: None,
-        };
-        let text = stop_text(&stop).unwrap();
-        assert_eq!(parse_stop(Some(text)).unwrap(), Some(stop));
-        assert_eq!(parse_stop(None).unwrap(), None);
-        assert!(parse_stop(Some("not json".into())).is_err());
-    }
-
-    #[test]
-    fn a_failure_costs_nothing_only_when_the_provider_did_no_work() {
-        let limited = ModelCallFailure::from_error(&LlmError::RateLimited {
-            connection: "a".into(),
-            retry_after_ms: None,
-        });
-        assert_eq!(limited.code, "rate_limited");
-        assert!(limited.retryable);
-        assert_eq!(limited.cost_micro_usd, Some(0));
-
-        let cut_short = ModelCallFailure::from_error(&LlmError::Incomplete);
-        assert_eq!(cut_short.code, "outcome_unknown");
-        assert_eq!(cut_short.cost_micro_usd, None);
-    }
-}
+mod tests;

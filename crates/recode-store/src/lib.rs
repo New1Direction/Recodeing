@@ -9,6 +9,7 @@
 //! | `schema` | Numbered migrations and the schema version check |
 //! | `takes` | [`Take`] and everything you can set on one: title, tags, pin, shelve, hold, share, state |
 //! | `messages` | Append-only messages, bounce points, `context` versus `messages`, alt takes |
+//! | `flush` | Which commits are synced at once and which wait for the next one that is |
 //! | `journal` | Runs, model calls (`sent` then `completed`, `failed` or `lost`), tool calls, recovery |
 //! | `query` | The reel query language, parsed without touching the database |
 //! | `reel` | Listing and searching takes |
@@ -84,6 +85,7 @@ mod claims;
 mod compaction;
 mod error;
 mod export;
+mod flush;
 mod journal;
 mod kv;
 mod messages;
@@ -106,6 +108,7 @@ pub use compaction::{
 };
 pub use error::StoreError;
 pub use export::{EXPORT_FORMAT, ExportedMessage, ExportedTake, ImportMode, TakeExport};
+pub use flush::CommitCounts;
 pub use journal::{
     CallError, ModelCallDone, ModelCallFailure, ModelCallId, ModelCallRecord, ModelCallStart,
     ModelCallState, Recovery, Resolution, RunOutcome, RunRecord, RunState, ToolCallEnd,

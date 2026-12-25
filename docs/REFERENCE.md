@@ -268,8 +268,8 @@ and `--resume TAKE_ID` to continue a take from its original project with the sam
 provider and model. `--no-save` keeps a conversation in memory.
 
 A take opens again when `recode` was killed or the machine went down in the middle of a turn. The
-model is told what is known of each tool call it was waiting for: it never started, it finished but
-its output was not saved, or its outcome is unknown. You are told which tools may or may not have
+model is told what is known of each tool call it was waiting for: it changed nothing, it finished
+but its output was not saved, or its outcome is unknown. You are told which tools may or may not have
 done something, so that you can review the project first. Nothing is run or sent again by itself.
 **Limits:** the output of the calls of the step that was cut off is lost, also of those that had
 finished. A command can outlive the `recode` that started it, and is not looked for or stopped. A

@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -221,6 +222,19 @@ rcn_status rcn_open_child_directory(int32_t parent_fd, const char *name, int32_t
   return RCN_OK;
 }
 
+/* The type the directory itself gave for an entry, which costs no system call, or 0 when the entry
+ * has to be inspected: the filesystem does not say, or it is a regular file and the caller wants
+ * its links counted. */
+static uint8_t listed_type(const struct dirent *entry, bool count_links) {
+  switch (entry->d_type) {
+    case DT_DIR: return 'd';
+    case DT_LNK: return 'l';
+    case DT_REG: return count_links ? 0 : 'f';
+    case DT_UNKNOWN: return 0;
+    default: return 'o';
+  }
+}
+
 static rcn_status list_directory(int32_t dir_fd, uint32_t max_entries, size_t max_bytes,
                                  rcn_buf *out, int32_t *truncated) {
   if (out == NULL) return RCN_E_INVAL;
@@ -260,11 +274,14 @@ static rcn_status list_directory(int32_t dir_fd, uint32_t max_entries, size_t ma
       result = RCN_E_RANGE;
       break;
     }
+    uint8_t type = listed_type(entry, truncated == NULL);
     struct stat info;
-    uint8_t type = 'u';
-    if (fstatat(dir_fd, entry->d_name, &info, AT_SYMLINK_NOFOLLOW) == 0) {
-      type = S_ISDIR(info.st_mode) ? 'd' : S_ISREG(info.st_mode) ? (info.st_nlink == 1 ? 'f' : 'h') :
-             S_ISLNK(info.st_mode) ? 'l' : 'o';
+    if (type == 0) {
+      type = 'u';
+      if (fstatat(dir_fd, entry->d_name, &info, AT_SYMLINK_NOFOLLOW) == 0) {
+        type = S_ISDIR(info.st_mode) ? 'd' : S_ISREG(info.st_mode) ? (info.st_nlink == 1 ? 'f' : 'h') :
+               S_ISLNK(info.st_mode) ? 'l' : 'o';
+      }
     }
     if (rcn_buf_append_byte(out, type) != 0 ||
         rcn_buf_append(out, entry->d_name, length) != 0 ||

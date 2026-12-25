@@ -3,7 +3,6 @@ use crate::redact_complete_output;
 use ignore::WalkBuilder;
 use recode_core::ToolOutput;
 use serde_json::{Map, Value};
-use std::io::Read;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -530,24 +529,10 @@ fn list_symbols_inner(
                 continue;
             }
         };
-        if file
-            .metadata()
-            .map_or(true, |m| !m.is_file() || m.len() > MAX_FILE_BYTES)
-        {
+        let Some(bytes) = crate::read::read_text_bytes(file, MAX_FILE_BYTES) else {
             skipped += 1;
             continue;
-        }
-        let mut bytes = Vec::new();
-        if file
-            .take(MAX_FILE_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .is_err()
-            || bytes.len() as u64 > MAX_FILE_BYTES
-            || bytes.contains(&0)
-        {
-            skipped += 1;
-            continue;
-        }
+        };
         let Ok(original) = String::from_utf8(bytes) else {
             skipped += 1;
             continue;

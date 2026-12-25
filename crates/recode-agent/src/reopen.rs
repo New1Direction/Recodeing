@@ -51,11 +51,14 @@ pub(crate) fn close(db: &Store, take: &TakeId, run: &RunRecord) -> Result<String
     Ok(notice(&calls, request_lost))
 }
 
-/// The answer to one call. An intent is journaled before a tool runs, so a call without one never
-/// started.
+/// The answer to one call. The intent of a tool that can change something is on disk before the
+/// tool runs, so a call without one changed nothing. It is not said that the call never ran: the
+/// intent of a read is synced later, and a power cut can take it (`recode_store`'s `flush.rs`).
 fn what_is_known(call: Option<&ToolCallRecord>) -> &'static str {
     let Some(call) = call else {
-        return "This call did not run: Recodeing stopped before it started.";
+        return "There is no record that this call started, so it changed nothing. Recodeing stopped \
+                before it ran, or lost the record of a call that only reads. Make the call again if \
+                you still need it.";
     };
     let reads = call.effect == Effect::ReadOnly;
     match &call.end {
