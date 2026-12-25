@@ -64,7 +64,7 @@ impl Agent {
         }
         self.record_read_paths(mention_paths.iter().cloned());
         self.activate_nested_guidance(&mention_paths).await?;
-        let tools = self.offered_tools_for_turn(cancel).await?;
+        let mut tools = self.offered_tools_for_turn(cancel).await?;
         let runtime_run = run.cloned().unwrap_or_default();
         let max_requests = self.turn_request_limit();
         self.turn_requests_started = 0;
@@ -152,15 +152,6 @@ impl Agent {
                 None => self.unbudgeted_output(),
             });
             request.tools = tools.specs.clone();
-            if let Ok(hydrated) = self.hydrated_mcp_tools.lock()
-                && !hydrated.is_empty()
-            {
-                for spec in &mut request.tools {
-                    if spec.deferred && hydrated.contains(&spec.name) {
-                        spec.deferred = false;
-                    }
-                }
-            }
             request.effort = self.request_effort;
             if self.allow_followup_effort_shift
                 && let Some(effort) = self.mechanical_followup_effort(index)
@@ -388,7 +379,7 @@ impl Agent {
                     on_update(Update::Text(text));
                 }
             }
-            let calls = completion.message.tool_calls();
+            let calls = tools.calls_in(&completion.message);
             let stop = completion.stop;
             self.messages.push(completion.message);
             match stop {
@@ -643,6 +634,7 @@ impl Agent {
                             ));
                         }
                         let effect = self.record_tool_intent(run, &tools, &call).await?;
+                        let starts_server = tools.starts_server(&call);
                         let started = Instant::now();
                         on_update(Update::ToolCall(&call));
                         on_observation(TurnObservation::ToolStarted {
@@ -682,6 +674,13 @@ impl Agent {
                             )
                             .await?;
                         results.push(block);
+                        // The server that just started may list its tools differently than last
+                        // time. If the new list cannot be taken, calls to it say why.
+                        if starts_server
+                            && let Ok(current) = self.offered_tools_for_turn(cancel).await
+                        {
+                            tools = current;
+                        }
                     }
                     let step_paths = collect_tool_call_paths(&calls, &results, &self.root);
                     let result_bytes: usize = results

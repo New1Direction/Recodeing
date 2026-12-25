@@ -124,9 +124,42 @@ Set your provider key and pass `--provider` and `--model` if needed, as in
 [getting started](GETTING_STARTED.md#3-use-a-model). The review ID is optional for personal
 servers; when supplied, it binds the selection to the definition and working directory you
 inspected. It does not bind the executable's contents or the values of environment variables.
-The server starts before the model request. `--gate ask` asks about external tool calls in an
+The server starts before the first request, or [when one of its tools is first called](#when-a-server-starts). `--gate ask` asks about external tool calls in an
 interactive session, unless a rule or remembered approval allows them. A one-shot run cannot
 answer a prompt and refuses calls that need approval.
+
+## When a server starts
+
+The first time you use a server, it starts before the first request, because Recodeing has to ask it
+which tools it has. The answer is saved. In your next conversations its tools are offered from that
+list, and the server starts when one of them is first called. A server you select and do not use
+costs no waiting and runs nothing.
+
+- **Permission comes first.** The call goes through the gate, and only then does the server start. Trust
+  and approval of a project server are checked again at that moment.
+- **The tool must still be the same.** If the running server describes a tool differently than it was
+  offered, or no longer has it, the call is not sent. The model is told and sees the new description.
+- **A saved list counts for 24 hours**, for one project, and only for the exact definition it came from.
+  After that, or when you change the definition, the server starts at once and is asked again.
+
+`/mcp` shows such a server as `on-demand`. To start every selected server before the first request, as
+earlier versions did, set `start` in your settings:
+
+```json
+{ "mcp": { "start": "now" } }
+```
+
+Use that while you are writing a server: with a saved list, a tool you have just added is not offered
+until something starts the server. The lists are in `~/.cache/recode/mcp-tools`; deleting them is safe.
+
+## Many tools
+
+Up to 8 MCP tools, or 4 KB of descriptions, are sent with every request. The rest are held back. The model finds
+them with `find_mcp_tools` and calls them through `use_mcp_tool`. The gate, your rules, approval
+questions and the saved record all see the MCP tool itself, under its own name.
+
+The list of tools a request sends stays the same when a tool is found. It is the first part of a request, so the
+provider's prompt cache keeps working. What this saves is [measured here](../bench/mcp/README.md).
 
 ## Use a project server
 
@@ -236,8 +269,12 @@ any file that holds the gallery token. Links work only on this Mac.
 - A booth you required (`--booth required`, `--full-auto` or `booth.mode` in your settings file)
   cannot be combined with MCP server selection: the command booth cannot confine the server.
   Under the default booth, selected servers start with a notice that they are not confined;
-  commands the agent runs stay confined. The permission gate applies to tool calls, not server
-  startup.
+  commands the agent runs stay confined. The permission gate applies to tool calls. A server that starts
+  before the first request starts without a question; one that starts on a call starts after the gate allowed it.
+- A saved tool list was checked for credentials when it was saved, against the values its environment
+  had then. The list of the running server is checked against the current ones.
+- If a server cannot start when a tool is called, that call fails with the reason, and the next message
+  stops until you turn the server off with `/mcp off` or start a new conversation.
 - Tool output and descriptions are external data. A server can change behavior without notice,
   and a call that was already sent may have an unknown outcome. Recodeing does not automatically
   retry it. Redaction is limited and may miss secrets or encoded values.

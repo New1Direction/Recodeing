@@ -29,6 +29,13 @@ pub enum McpError {
     /// listing it, the tool was left out as unusable, or `include_tools` leaves it out.
     #[error("MCP server `{server}` does not offer a tool named `{tool}`")]
     ToolNotOffered { server: String, tool: String },
+    /// The tool was offered from the list its server gave last time, and the server, started for
+    /// this call, describes it differently now.
+    #[error(
+        "MCP server `{server}` was started for this call and describes `{tool}` differently than \
+         when it was offered, so the call was not sent; look at its current description first"
+    )]
+    ToolChanged { server: String, tool: String },
     /// The server exists but is not running.
     #[error("MCP server `{server}` is not running: {state}")]
     NotReady { server: String, state: String },
@@ -92,6 +99,7 @@ impl Coded for McpError {
             McpError::MissingEnv { .. } => "mcp_missing_env",
             McpError::UnknownServer(_) => "mcp_unknown_server",
             McpError::UnknownTool(_) | McpError::ToolNotOffered { .. } => "mcp_unknown_tool",
+            McpError::ToolChanged { .. } => "mcp_tool_changed",
             McpError::NotReady { .. } => "mcp_not_ready",
             McpError::StartFailed { .. } => "mcp_start_failed",
             McpError::StartTimeout { .. } => "mcp_start_timeout",

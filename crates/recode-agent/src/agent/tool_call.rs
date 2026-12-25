@@ -247,6 +247,12 @@ impl Agent {
         if call.name == "find_mcp_tools" {
             return Ok(self.handle_find_mcp_tools(call, tools));
         }
+        // A call that names an MCP tool was turned into a call of that tool before it got here.
+        if call.name == "use_mcp_tool" {
+            return Ok(ToolOutput::error(
+                "`tool` must be the full name of an MCP tool, such as `mcp__server__tool`; find_mcp_tools lists them",
+            ));
+        }
         if call.name == "batch_read" {
             return self
                 .call_batch_read(call, spec, (can_ask, approvals), ask, cancel)

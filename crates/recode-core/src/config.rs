@@ -469,6 +469,19 @@ pub struct McpSettings {
     pub servers: BTreeMap<String, McpServer>,
     /// Seconds to wait for a server to list its tools.
     pub startup_timeout_secs: Option<u64>,
+    /// When a selected server starts.
+    pub start: McpStart,
+}
+
+/// When a selected MCP server starts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpStart {
+    /// When one of its tools is first called, if its tools are known from the last day.
+    #[default]
+    OnDemand,
+    /// Before the first request.
+    Now,
 }
 
 /// Which service answers `search_web`.

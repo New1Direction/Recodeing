@@ -3355,11 +3355,11 @@ async fn start_mcp(
         .map_err(|_| anyhow::anyhow!("interrupt controller unavailable"))? = Some(hub.clone());
     if project {
         eprintln!(
-            "[starting {count} selected project MCP server(s); trust and approvals checked; servers are not sandboxed]"
+            "[using {count} selected project MCP server(s), each started now or when first called; trust and approvals checked; servers are not sandboxed]"
         );
     } else {
         eprintln!(
-            "[starting {count} selected personal MCP server(s); project settings are not loaded; servers are not sandboxed]"
+            "[using {count} selected personal MCP server(s), each started now or when first called; project settings are not loaded; servers are not sandboxed]"
         );
     }
     let startup_cancel = CancellationToken::new();
@@ -3368,7 +3368,7 @@ async fn start_mcp(
         .lock()
         .map_err(|_| anyhow::anyhow!("interrupt controller unavailable"))? =
         Some(startup_cancel.clone());
-    let start = hub.start();
+    let start = hub.start_as_set();
     tokio::pin!(start);
     let interrupted = tokio::select! {
         _ = &mut start => false,

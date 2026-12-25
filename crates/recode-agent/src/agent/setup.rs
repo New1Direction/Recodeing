@@ -64,7 +64,6 @@ impl Agent {
             dedup_unchanged_reads: true,
             allow_followup_effort_shift: false,
             previewed_reviews: std::sync::Mutex::new(std::collections::HashSet::new()),
-            hydrated_mcp_tools: std::sync::Mutex::new(std::collections::HashSet::new()),
             notes: std::sync::Mutex::new(String::new()),
             checkpoints: std::sync::Mutex::new(checkpoint::CheckpointStore::default()),
             verify_before_done: false,

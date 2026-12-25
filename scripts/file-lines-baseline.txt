@@ -42,7 +42,7 @@
 957 crates/recode-llm/src/sse.rs
 807 crates/recode-llm/tests/it/anthropic_stream.rs
 1008 crates/recode-mcp/src/convert.rs
-3607 crates/recode-mcp/src/hub.rs
+3510 crates/recode-mcp/src/hub.rs
 1407 crates/recode-mcp/src/rmcp_client.rs
 931 crates/recode-mcp/tests/http.rs
 2151 crates/recode-mcp/tests/stdio.rs

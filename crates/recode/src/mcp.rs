@@ -248,6 +248,7 @@ pub(super) fn selected_user_hub(
         McpSettings {
             servers: selected,
             startup_timeout_secs: timeout,
+            start: loaded.merged_untrusted().mcp.start,
         },
         dirs,
         root,
@@ -296,6 +297,7 @@ pub(super) fn selected_project_hub(dirs: &Dirs, root: &Path, names: &[String]) -
         McpSettings {
             servers: selected,
             startup_timeout_secs: timeout,
+            start: loaded.merged_untrusted().mcp.start,
         },
         dirs,
         root,
@@ -374,7 +376,10 @@ pub(super) fn failure_codes(hub: &Hub) -> String {
         if !status.warnings.is_empty() {
             codes.insert("mcp_tool_list_warning");
         }
-        if !matches!(status.state, ServerState::Ready | ServerState::Stopped) {
+        if !matches!(
+            status.state,
+            ServerState::Ready | ServerState::OnDemand | ServerState::Stopped
+        ) {
             codes.insert(status.state.as_str());
         }
     }
@@ -468,6 +473,7 @@ fn review<'a>(
             McpSettings {
                 servers,
                 startup_timeout_secs: loaded.merged_untrusted().mcp.startup_timeout_secs,
+                start: loaded.merged_untrusted().mcp.start,
             },
             dirs,
             root,

@@ -69,6 +69,7 @@ public; builder methods exist for the common ones.
 | `project_root` | given | Approvals are kept per project root; local servers start with it as working directory |
 | `approvals` | `Approvals::new(dirs.mcp_approvals_file())` | |
 | `tokens_dir` | `Some(dirs.data/mcp-logins)` | `None` turns logins off |
+| `saved_tools` | `Some(dirs.cache/mcp-tools)` | Tool lists kept for `start_on_demand`. `None` keeps none |
 | `env` | the process environment | Reader for `${NAME}` |
 | `startup_timeout` | `settings.startup_timeout_secs`, else 30 s | Connect plus first tool listing |
 | `call_timeout` | 120 s | One tool call, not counting time the person spends on a question the server asked |
@@ -85,9 +86,16 @@ public; builder methods exist for the common ones.
 `ServerStatus { name, origin, transport, state, error: Option<McpError>, tools, warnings,
 identity: Option<ServerIdentity>, stderr_tail, fingerprint, last_exit, deferred }`.
 
-`ServerState::as_str()` is stable: `disabled`, `awaiting-trust`, `awaiting-approval`, `stopped`, `starting`, `ready`,
+`ServerState::as_str()` is stable: `disabled`, `awaiting-trust`, `awaiting-approval`, `stopped`, `on-demand`, `starting`, `ready`,
 `needs-login`, `failed`. `NeedsLogin { authorization_url }` is `None` until `login` has started
 the flow, then the URL the person must open.
+
+`Hub::start` starts every server that may start. `Hub::start_on_demand` leaves a server in `on-demand`
+when its tools are known from a saved list (`saved_tools.rs`: at most 24 hours old, same project and
+fingerprint) and offers those tools; the first call starts it. `Hub::start_as_set` does what
+`McpSettings::start` says, `on_demand` by default. A call made against a saved definition is sent only
+if the running server gives exactly the same `ToolSpec`; otherwise it returns `mcp_tool_changed` and
+nothing is sent. A start that a call asked for is not cancelled with the call.
 
 `ServerIdentity { name, version, protocol_version, handshake, instructions }`. `handshake` is
 `true` for the older `initialize` revisions and `false` for the stateless `2026-07-28` revision.
@@ -109,7 +117,8 @@ the flow, then the URL the person must open.
 
 `McpTool` implements `recode_core::Tool`. `facts()` reports nothing, so the gate treats MCP calls
 as unknown. `McpTool::server()` and `McpTool::remote_name()` give the pair behind the name.
-Each handle is tied to the connection and tool list from which it was created. A restart, a
+Each handle is tied to the connection and tool list from which it was created, except that a handle from
+a saved list goes on working on the connection its first call started. A restart, a
 reported list change, a renamed public tool or a changed definition causes an old handle to
 return `mcp_not_ready` before dispatch; obtain a fresh list. If a refresh fails, the old list
 remains visible for inspection but its handles cannot be called until a refresh succeeds. Calls
