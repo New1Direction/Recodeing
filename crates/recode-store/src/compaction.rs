@@ -89,10 +89,14 @@ fn snapshot_in(conn: &Connection, take: &TakeId) -> Result<CompactionSnapshot> {
             })
         },
     )?;
+    // A call that a dead process left open stays open: its outcome is unknown for good. Once a later
+    // run has finished, the conversation has an answer to it and is as settled as any other.
     let unresolved: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM runs WHERE take_id = ?1 AND state = 'running') \
           OR EXISTS(SELECT 1 FROM model_calls WHERE take_id = ?1 AND state = 'sent') \
-          OR EXISTS(SELECT 1 FROM tool_calls WHERE take_id = ?1 AND outcome IS NULL)",
+          OR EXISTS(SELECT 1 FROM tool_calls JOIN runs ON runs.id = tool_calls.run_id \
+                    WHERE tool_calls.take_id = ?1 AND outcome IS NULL \
+                      AND runs.state != 'interrupted')",
         [take.as_str()],
         |row| row.get(0),
     )?;

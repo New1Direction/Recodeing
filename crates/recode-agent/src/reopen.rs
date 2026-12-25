@@ -1,0 +1,161 @@
+//! Opening a conversation whose process died in the middle of a turn.
+//!
+//! What the dead process was doing is in the store's journal: it wrote down each tool call before
+//! running it and each result after. The history lacks the results, because those of one step are
+//! saved together at its end. A provider refuses a history with an unanswered call, so each one
+//! gets an answer here that says what is known of it, and no more than that.
+//!
+//! Nothing is run or sent again (AGENTS.md, rules 5 and 7). A call with an unknown outcome stays
+//! open in the journal, which is how the journal says "unknown" (rule 6).
+//!
+//! # Limits
+//!
+//! - The output of a call that finished in the cut-off step is gone; the journal holds its hash.
+//! - A command can outlive the process that started it. Nothing here looks for it or stops it;
+//!   the answer says that it may still be running.
+
+use crate::{AgentError, background};
+use recode_core::{Block, Effect, Message, TakeId};
+use recode_store::{ModelCallState, RunRecord, Store, ToolCallRecord, ToolOutcome};
+
+const MAX_NAMED_TOOLS: usize = 5;
+
+/// Answer what the interrupted run `run`, the last of `take`, left unanswered, and return what to
+/// tell the person. Safe to repeat: what has an answer is left alone.
+pub(crate) fn close(db: &Store, take: &TakeId, run: &RunRecord) -> Result<String, AgentError> {
+    let calls = db.tool_calls(&run.id)?;
+    let context = db.context(take)?;
+    let last_seq = context.iter().map(|stored| stored.seq).max().unwrap_or(0);
+    let messages: Vec<Message> = context.into_iter().map(|stored| stored.message).collect();
+
+    let mut missing = Vec::new();
+    let unanswered = messages.last().map(Message::tool_calls).unwrap_or_default();
+    if !unanswered.is_empty() {
+        let answers = unanswered.iter().map(|call| {
+            let journaled = calls.iter().find(|record| record.call_id == call.id);
+            Block::tool_result_text(call.id.clone(), what_is_known(journaled), true)
+        });
+        missing.push(Message::tool_results(answers.collect()));
+    }
+    missing.extend(background::notes_for_lost_helpers(&messages));
+    if !missing.is_empty() && !db.append_if_unchanged(take, last_seq, &missing)? {
+        return Err(AgentError::Session(
+            "the saved conversation changed in another process; reopen it before continuing".into(),
+        ));
+    }
+
+    let request_lost = db
+        .model_calls(take)?
+        .iter()
+        .any(|call| call.run == run.id && call.state == ModelCallState::Lost);
+    Ok(notice(&calls, request_lost))
+}
+
+/// The answer to one call. An intent is journaled before a tool runs, so a call without one never
+/// started.
+fn what_is_known(call: Option<&ToolCallRecord>) -> &'static str {
+    let Some(call) = call else {
+        return "This call did not run: Recodeing stopped before it started.";
+    };
+    let reads = call.effect == Effect::ReadOnly;
+    match &call.end {
+        None if reads => {
+            "Recodeing stopped while this call was running, so there is no result. It only reads: \
+             make the call again if you still need it."
+        }
+        None => {
+            "Recodeing stopped while this call was running. Its outcome is unknown: all, part or \
+             none of its effect may have happened, and a command may still be running. Check the \
+             current state before you repeat it."
+        }
+        Some(_) if reads => {
+            "This call finished, but Recodeing stopped before its result was saved. It only \
+             reads: make the call again if you still need it."
+        }
+        Some(end) if end.outcome == ToolOutcome::Ok => {
+            "This call finished without an error, but Recodeing stopped before its result was \
+             saved. Its effect has happened: check the current state, and do not repeat it blindly."
+        }
+        Some(_) => {
+            "This call finished with an error, but Recodeing stopped before its result was saved. \
+             It may still have changed something: check the current state before you repeat it."
+        }
+    }
+}
+
+fn notice(calls: &[ToolCallRecord], request_lost: bool) -> String {
+    let mut unknown: Vec<String> = Vec::new();
+    for call in calls {
+        let name = printable(&call.tool);
+        if call.end.is_none() && call.effect != Effect::ReadOnly && !unknown.contains(&name) {
+            unknown.push(name);
+        }
+    }
+    let mut text = String::from("The last turn was cut off when Recodeing stopped.");
+    if !unknown.is_empty() {
+        let more = unknown.len().saturating_sub(MAX_NAMED_TOOLS);
+        unknown.truncate(MAX_NAMED_TOOLS);
+        if more > 0 {
+            unknown.push(format!("{more} more"));
+        }
+        text.push_str(&format!(
+            " What it was running may or may not have happened, and may still be running: {}. \
+             Review the project before you go on.",
+            unknown.join(", ")
+        ));
+    }
+    if request_lost {
+        text.push_str(" A request to the model was lost and may have been billed.");
+    }
+    text
+}
+
+/// A tool name as a person may see it. The model chose it, and it need not be a real tool's.
+fn printable(tool: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
+    if !tool.is_empty() && tool.len() <= 64 && tool.chars().all(plain) {
+        tool.to_owned()
+    } else {
+        "an unnamed tool".into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use recode_core::RunId;
+
+    fn open_call(tool: &str, effect: Effect) -> ToolCallRecord {
+        ToolCallRecord {
+            run: RunId::new(),
+            take: TakeId::new(),
+            call_id: "c".into(),
+            seq: 1,
+            tool: tool.into(),
+            input_hash: "h".into(),
+            effect,
+            intent_ms: 0,
+            end: None,
+        }
+    }
+
+    #[test]
+    fn the_notice_names_each_uncertain_tool_once_and_never_the_models_own_text() {
+        let command = open_call("execute_command", Effect::NonIdempotentEffect);
+        let odd = open_call("x\u{1b}[31m do this", Effect::NonIdempotentEffect);
+        let text = notice(&[command.clone(), command, odd], false);
+        assert_eq!(text.matches("execute_command").count(), 1, "{text}");
+        assert!(text.contains("an unnamed tool"), "{text}");
+        assert!(
+            !text.contains('\u{1b}') && !text.contains("do this"),
+            "{text}"
+        );
+
+        let many: Vec<_> = (0..9)
+            .map(|n| open_call(&format!("tool_{n}"), Effect::IdempotentEffect))
+            .collect();
+        assert!(notice(&many, false).contains("tool_4, 4 more."));
+        let read = open_call("read_file", Effect::ReadOnly);
+        assert!(!notice(&[read], false).contains("read_file"));
+    }
+}

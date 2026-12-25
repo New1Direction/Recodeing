@@ -2,7 +2,7 @@
 
 use crate::AgentError;
 use crate::budget::BudgetError;
-use recode_core::{Block, Gain, Message, ModelRef, Role, TakeId};
+use recode_core::{Block, Gain, Message, ModelRef, Role, RunId, TakeId};
 use recode_store::{NewTake, ReelPage, ReelQuery, RunRecord, RunState, Store};
 use recode_tape::redact::redact_string;
 use std::collections::HashMap;
@@ -51,17 +51,28 @@ where
         .map_err(|_| AgentError::Session("the database worker stopped unexpectedly".into()))?
 }
 
+/// A conversation ready to go on.
+pub(crate) struct Attached {
+    pub session: Session,
+    pub messages: Vec<Message>,
+    pub ends: CallEnds,
+    /// What to tell the person when the last turn was cut off by a crash.
+    pub notice: Option<String>,
+}
+
 pub(crate) async fn attach(
     store: Arc<Store>,
     root: &Path,
     model: ModelRef,
     resume: Option<String>,
-) -> Result<(Session, Vec<Message>, CallEnds), AgentError> {
+) -> Result<Attached, AgentError> {
     let root = root.to_string_lossy().into_owned();
     crate::require_clean(&serde_json::json!({"root":root,"model":model.to_string()}))?;
     let chosen_model = model.clone();
-    let (take, messages, ends) = blocking(store.clone(), move |db| {
+    let (take, messages, ends, notice) = blocking(store.clone(), move |db| {
+        // From here on `Running` means running: the runs of dead processes are `Interrupted`.
         db.recover()?;
+        let mut notice = None;
         let take = if let Some(id) = resume {
             let take = db.resolve_take(&id)?;
             if take.project_root != root {
@@ -69,11 +80,19 @@ pub(crate) async fn attach(
                     "a saved conversation must resume in its original project".into(),
                 ));
             }
-            if !db.open_tool_calls(Some(&take.id))?.is_empty() {
+            let runs = db.runs(&take.id)?;
+            if runs.iter().any(|run| run.state == RunState::Running) {
+                return Err(AgentError::Session("this conversation is at work in another process; wait for it or stop it there".into()));
+            }
+            let died = |id: &RunId| runs.iter().any(|run| run.id == *id && run.state == RunState::Interrupted);
+            if db.open_tool_calls(Some(&take.id))?.iter().any(|call| !died(&call.run)) {
                 return Err(AgentError::Session("this conversation has an interrupted tool call with an unknown outcome; start a new conversation".into()));
             }
-            if db.runs(&take.id)?.last().is_some_and(|run| !may_continue_after(run)) {
+            if runs.last().is_some_and(|run| !may_continue_after(run)) {
                 return Err(AgentError::Session("the last turn did not finish safely; start a new conversation".into()));
+            }
+            if let Some(run) = runs.last().filter(|run| run.state == RunState::Interrupted) {
+                notice = Some(crate::reopen::close(db, &take.id, run)?);
             }
             take
         } else {
@@ -82,21 +101,27 @@ pub(crate) async fn attach(
         let messages: Vec<Message> = db.context(&take.id)?.into_iter().map(|stored| stored.message).collect();
         for message in &messages { crate::require_clean(&serde_json::to_value(message)?)?; }
         let ends = call_ends(db, &take.id)?;
-        Ok((take.id, messages, ends))
+        Ok((take.id, messages, ends, notice))
     }).await?;
-    Ok((Session { store, take, model }, messages, ends))
+    Ok(Attached {
+        session: Session { store, take, model },
+        messages,
+        ends,
+        notice,
+    })
 }
 
 /// Whether a conversation can take another message after its last run: the run finished, was
-/// refused because the conversation changed first, or was stopped by a run limit before its next
-/// request. Tool calls with an unknown outcome are refused separately, before this is asked.
+/// refused because the conversation changed first, was stopped by a run limit before its next
+/// request, or its process died ([`crate::reopen`] then says what is not known). A turn that failed
+/// while the program was watching is refused: it stopped for a reason a person has to look at.
 fn may_continue_after(run: &RunRecord) -> bool {
     match run.state {
-        RunState::Finished => true,
+        RunState::Finished | RunState::Interrupted => true,
         RunState::Failed => run.error_code.as_deref().is_some_and(|code| {
             code == "history_changed" || BudgetError::stopped_before_sending(code)
         }),
-        RunState::Running | RunState::Interrupted => false,
+        RunState::Running => false,
     }
 }
 

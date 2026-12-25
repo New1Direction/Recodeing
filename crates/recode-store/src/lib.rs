@@ -90,6 +90,7 @@ mod messages;
 mod monitor;
 mod query;
 mod reel;
+mod reopen;
 mod schema;
 mod store;
 mod takes;

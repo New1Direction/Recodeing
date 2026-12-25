@@ -35,6 +35,7 @@ impl Agent {
             guarded,
             messages: Vec::new(),
             failed: false,
+            reopened_notice: None,
             overdubs_counted: None,
             cancelled_cleanly: false,
             execution: recode_tools::ExecutionOptions::default(),
@@ -523,7 +524,9 @@ impl Agent {
         Ok(())
     }
 
-    /// Create a saved take or resume a completed take. Call before sending any prompts.
+    /// Create a saved take or resume one. Call before sending any prompts. A take whose process
+    /// was killed in the middle of a turn opens too: [`Agent::take_reopened_notice`] says what is
+    /// not known of that turn, and nothing of it is run or sent again.
     pub async fn attach_store(
         &mut self,
         store: Arc<Store>,
@@ -542,7 +545,13 @@ impl Agent {
         let model = ModelRef::new(self.provider.connection(), &self.model);
         // A fresh take has spent nothing yet, so every overdub of it is counted in full.
         let fresh = resume.is_none();
-        let (session, messages, ends) = session::attach(store, &self.root, model, resume).await?;
+        let session::Attached {
+            session,
+            messages,
+            ends,
+            notice,
+        } = session::attach(store, &self.root, model, resume).await?;
+        self.reopened_notice = notice;
         if fresh {
             self.overdubs_counted = Some(recode_store::Totals::default());
         }
@@ -555,6 +564,12 @@ impl Agent {
             self.load_mcp_off().await?;
         }
         Ok(take)
+    }
+
+    /// What the person should know about the conversation just reopened, when a crash cut its last
+    /// turn off. Taking it is a promise to show it; left alone, the next turn says it.
+    pub fn take_reopened_notice(&mut self) -> Option<String> {
+        self.reopened_notice.take()
     }
 
     /// Control cache-safe insertion-time deduplication of unchanged `read_file` slices (default on).
@@ -601,8 +616,13 @@ impl Agent {
         };
         let store = Arc::clone(&existing.store);
         let model = ModelRef::new(self.provider.connection(), &self.model);
-        let (new_session, messages, ends) =
-            session::attach(store, &self.root, model, Some(take_id.to_owned())).await?;
+        let session::Attached {
+            session: new_session,
+            messages,
+            ends,
+            notice,
+        } = session::attach(store, &self.root, model, Some(take_id.to_owned())).await?;
+        self.reopened_notice = notice;
         let id = new_session.take.clone();
         self.forget_reads();
         let seen = extract_successful_read_paths(&messages, &ends, &self.root);

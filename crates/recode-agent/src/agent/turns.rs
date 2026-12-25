@@ -299,6 +299,9 @@ impl Agent {
         self.begin_background_turn(&mut on_update, &mut on_observation)
             .await?;
         self.count_spend_elsewhere().await?;
+        if let Some(notice) = self.reopened_notice.take() {
+            on_update(Update::Notice(&notice));
+        }
         let run = if let Some(session) = &self.session {
             let run = RunId::new();
             let take = session.take.clone();

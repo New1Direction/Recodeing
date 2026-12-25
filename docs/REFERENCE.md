@@ -264,10 +264,20 @@ filesystem attributes may be hidden from the check, and timestamps are not prese
 
 Conversations are saved to `~/.local/share/recode/recode.db` by default. `RECODE_HOME` moves the
 data under that directory. The command prints the take ID; use `--list-takes` to list saved takes
-and `--resume TAKE_ID` to continue a completed take from its original project with the same
-provider and model. `--no-save` keeps a conversation in memory. A failed or interrupted turn
-cannot be resumed automatically: start a new take and review any changes first.
-The list redacts recognized credential patterns, replaces terminal control characters, and
+and `--resume TAKE_ID` to continue a take from its original project with the same
+provider and model. `--no-save` keeps a conversation in memory.
+
+A take opens again when `recode` was killed or the machine went down in the middle of a turn. The
+model is told what is known of each tool call it was waiting for: it never started, it finished but
+its output was not saved, or its outcome is unknown. You are told which tools may or may not have
+done something, so that you can review the project first. Nothing is run or sent again by itself.
+**Limits:** the output of the calls of the step that was cut off is lost, also of those that had
+finished. A command can outlive the `recode` that started it, and is not looked for or stopped. A
+lost model request counts as unknown cost, so a take under a spend ceiling stops at its next
+request. A turn that you stopped, or that failed while `recode` was running, still cannot be
+resumed: start a new take and review any changes first.
+
+`--list-takes` redacts recognized credential patterns, replaces terminal control characters, and
 shortens long fields; it may still reveal other private information in project paths.
 
 ## Running a riff by name
@@ -565,7 +575,7 @@ errors. Unlike the batch mode, live input is validated as it arrives; earlier tu
 have changed files when a later line is rejected. Exceeding the byte limit or an input read error
 reports an error and cancels the session. A cut can race with completion and does not roll back
 file changes or prove that a provider did no work. A started saved turn that was cut cannot be
-resumed automatically. One-shot and queued JSON sessions cannot answer permission questions.
+resumed. One-shot and queued JSON sessions cannot answer permission questions.
 The process does not authenticate whoever controls its stdin; a client should render review text
 as untrusted data. An approval covers the proposed input, not changes to files or the environment
 while the person is reviewing it. The gate is not a sandbox, and a command or external tool may
@@ -1065,7 +1075,7 @@ and descendants that leave a command's process group may survive. With the opt-i
 tool, the coordinator finishes its wait; a worker read that timed out may still be running. Ctrl-C
 at an idle prompt exits. At an approval prompt it exits before that tool starts; review earlier
 changes. This handling is not yet wired to evaluation, standalone worker batches, or swarm
-plan/apply commands. An interrupted conversation or swarm is not automatically resumed.
+plan/apply commands. A turn or swarm stopped this way is not resumed.
 
 ## Inspect MCP configuration
 

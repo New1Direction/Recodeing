@@ -29,7 +29,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 
 | Amp | Recodeing | In plain words | Status |
 | --- | --- | --- | --- |
-| Thread (`T-<uuid>`) | **Take** (`tk_<ulid>`) | A locally saved conversation; completed turns can be resumed, interrupted ones cannot yet. | partial |
+| Thread (`T-<uuid>`) | **Take** (`tk_<ulid>`) | A locally saved conversation; it can be resumed after a completed turn or a crash, not after a turn that failed or was stopped. | partial |
 | Thread feed, Activity | **Reel** | The CLI lists recent takes and searches saved takes; richer browsing is not yet wired. | partial |
 | Thread search DSL | **Reel search** | `--search-takes` searches indexed text and supports filters such as `label:`, `repo:` and `after:`; results omit snippets. | partial |
 | Thread title | **Take title** | `--rename-take ID --title TEXT` names a saved conversation; lists show its title. | partial |
