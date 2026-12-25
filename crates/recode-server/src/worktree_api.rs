@@ -12,8 +12,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use recode_tape::preference::{
     CandidateTrace, PREFERENCE_SCHEMA, PreferencePair, ReviewFinding, append_preference_pair,
-    audit_diff_hygiene, count_critical_findings, detect_repo_verify_command, make_pair_id,
-    rank_candidates, repo_fingerprint_for, resolve_preferences_dir, truncate_utf8_bytes,
+    audit_diff_hygiene, count_critical_findings, make_pair_id, rank_candidates,
+    repo_fingerprint_for, resolve_preferences_dir, truncate_utf8_bytes,
 };
 use recode_tape::redact::redact_string;
 use serde::{Deserialize, Serialize};
@@ -33,7 +33,8 @@ const MAX_THREADS: usize = 24;
 const MAX_BATCH_TASKS: usize = 8;
 const MAX_OUTPUT_BYTES: usize = 16 * 1024;
 const TASK_TIMEOUT: Duration = Duration::from_secs(180);
-const VERIFY_TIMEOUT: Duration = Duration::from_secs(90);
+mod verify;
+use verify::{check_for, rejected_beside, run_verify_step};
 
 /// Summary of one solver candidate attempt inside a Verified Inbox thread.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -41,6 +42,8 @@ pub(crate) struct AttemptSummary {
     pub(crate) label: String,
     pub(crate) model: String,
     pub(crate) verify_ok: bool,
+    #[serde(default)]
+    pub(crate) verify_skipped: bool,
     pub(crate) verify_exit_code: Option<i32>,
     pub(crate) diff_files: u64,
     pub(crate) diff_added: u64,
@@ -428,90 +431,6 @@ fn update_thread_record(
     }
 }
 
-async fn run_verify_step(
-    dir: &Path,
-    explicit_cmd: Option<&str>,
-    changed_files: &[String],
-    cancel_notify: Option<&Notify>,
-) -> (String, Option<i32>, String, String) {
-    let cmd_opt = explicit_cmd
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| detect_repo_verify_command(dir, changed_files));
-    let Some(cmd_text) = cmd_opt else {
-        return (
-            "skipped".to_string(),
-            None,
-            "No verify command specified or auto-detected.".to_string(),
-            String::new(),
-        );
-    };
-
-    let mut cmd = Command::new("sh");
-    cmd.args(["-lc", &cmd_text])
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let Ok(child) = cmd.spawn() else {
-        return (
-            "failed".to_string(),
-            None,
-            format!("Failed to launch verify command `{cmd_text}`."),
-            cmd_text,
-        );
-    };
-
-    let res = if let Some(notify) = cancel_notify {
-        tokio::select! {
-            r = tokio::time::timeout(VERIFY_TIMEOUT, child.wait_with_output()) => Some(r),
-            _ = notify.notified() => None,
-        }
-    } else {
-        Some(tokio::time::timeout(VERIFY_TIMEOUT, child.wait_with_output()).await)
-    };
-
-    match res {
-        None => (
-            "failed".to_string(),
-            None,
-            "Verification cancelled.".to_string(),
-            cmd_text,
-        ),
-        Some(Ok(Ok(out))) => {
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            let combined = match (stdout.trim().is_empty(), stderr.trim().is_empty()) {
-                (false, false) => format!("{}\n{}", stdout.trim(), stderr.trim()),
-                (false, true) => stdout.trim().to_string(),
-                (true, false) => stderr.trim().to_string(),
-                (true, true) => "Command exited with no output.".to_string(),
-            };
-            let clean = bounded_tail(&combined, 8 * 1024);
-            let status = if out.status.success() {
-                "passed"
-            } else {
-                "failed"
-            };
-            (status.to_string(), out.status.code(), clean, cmd_text)
-        }
-        Some(Ok(Err(err))) => (
-            "failed".to_string(),
-            None,
-            format!("Verify process error: {err}"),
-            cmd_text,
-        ),
-        Some(Err(_)) => (
-            "failed".to_string(),
-            None,
-            format!("Verify timed out after {}s.", VERIFY_TIMEOUT.as_secs()),
-            cmd_text,
-        ),
-    }
-}
-
 struct WorkerExecConfig<'a> {
     exe: &'a Path,
     work_dir: &'a Path,
@@ -828,9 +747,15 @@ async fn run_isolated_candidate_arm(cfg: CandidateArmConfig) -> Result<ArmTempWo
         read_worktree_diff_detail(&arm_dir, Some(&base_commit)).await;
     let findings = audit_diff_hygiene(&diff, &changed_files);
     let (v_status, v_code, v_out, v_cmd_used) = if worker_ok {
+        let check = check_for(
+            verify_cmd.as_deref(),
+            &arm_dir,
+            &ctx_project,
+            &changed_files,
+        );
         run_verify_step(
             &arm_dir,
-            verify_cmd.as_deref(),
+            check.as_deref(),
             &changed_files,
             Some(&cancel_notify),
         )
@@ -843,7 +768,6 @@ async fn run_isolated_candidate_arm(cfg: CandidateArmConfig) -> Result<ArmTempWo
             verify_cmd.clone().unwrap_or_else(|| "worker".to_string()),
         )
     };
-    let verify_ok = worker_ok && v_status != "failed";
     let elapsed_ms = started.elapsed().as_millis() as u64;
 
     let trace = CandidateTrace {
@@ -854,7 +778,8 @@ async fn run_isolated_candidate_arm(cfg: CandidateArmConfig) -> Result<ArmTempWo
         changed_files,
         diff_added,
         diff_removed,
-        verify_ok,
+        verify_ok: v_status == "passed",
+        verify_skipped: v_status == "skipped",
         verify_exit_code: v_code,
         verify_output: v_out,
         elapsed_ms,
@@ -986,7 +911,7 @@ async fn run_thread_task(ctx: ThreadRunContext) {
                     for (ord, &l_idx) in order.iter().skip(1).enumerate().take(2) {
                         let w = &arms[winner_idx].trace;
                         let l = &arms[l_idx].trace;
-                        if w.verify_ok && !l.verify_ok {
+                        if w.is_proven_better_than(l) {
                             let pair = PreferencePair {
                                 schema: PREFERENCE_SCHEMA.to_string(),
                                 id: make_pair_id(&format!("{id}:bon:{ord}"), now + ord as u64),
@@ -1029,6 +954,7 @@ async fn run_thread_task(ctx: ThreadRunContext) {
                         label: a.label.clone(),
                         model: a.model_name.clone(),
                         verify_ok: a.trace.verify_ok,
+                        verify_skipped: a.trace.verify_skipped,
                         verify_exit_code: a.trace.verify_exit_code,
                         diff_files: a.trace.changed_files.len() as u64,
                         diff_added: a.trace.diff_added,
@@ -1111,9 +1037,15 @@ async fn run_thread_task(ctx: ThreadRunContext) {
             read_worktree_diff_detail(&work_dir, base_commit.as_deref()).await;
         let mut findings = audit_diff_hygiene(&diff, &changed_files);
         let (mut verify_status, verify_code, mut verify_output, verify_cmd_used) = if worker_ok {
+            let check = check_for(
+                verify_command.as_deref(),
+                &work_dir,
+                &project_root,
+                &changed_files,
+            );
             run_verify_step(
                 &work_dir,
-                verify_command.as_deref(),
+                check.as_deref(),
                 &changed_files,
                 Some(&cancel_notify),
             )
@@ -1142,7 +1074,8 @@ async fn run_thread_task(ctx: ThreadRunContext) {
             changed_files: changed_files.clone(),
             diff_added,
             diff_removed,
-            verify_ok: worker_ok && verify_status != "failed",
+            verify_ok: verify_status == "passed",
+            verify_skipped: verify_status == "skipped",
             verify_exit_code: verify_code,
             verify_output: verify_output.clone(),
             elapsed_ms: started_fast.elapsed().as_millis() as u64,
@@ -1209,8 +1142,7 @@ async fn run_thread_task(ctx: ThreadRunContext) {
                     final_output_tail = strong_arm.trace.output_excerpt.clone();
                 }
                 if let Some(ref pdir) = pref_dir
-                    && traces[winner_idx].verify_ok
-                    && !traces[1 - winner_idx].verify_ok
+                    && traces[winner_idx].is_proven_better_than(&traces[1 - winner_idx])
                 {
                     let now = now_ms();
                     let pair = PreferencePair {
@@ -1253,6 +1185,7 @@ async fn run_thread_task(ctx: ThreadRunContext) {
                 label: tr.label.clone(),
                 model: tr.model.clone().unwrap_or_else(|| "default".to_string()),
                 verify_ok: tr.verify_ok,
+                verify_skipped: tr.verify_skipped,
                 verify_exit_code: tr.verify_exit_code,
                 diff_files: tr.changed_files.len() as u64,
                 diff_added: tr.diff_added,
@@ -1923,6 +1856,7 @@ pub(crate) async fn merge_thread(
             diff_added: added,
             diff_removed: removed,
             verify_ok: thr.verify_status == "passed",
+            verify_skipped: thr.verify_status == "skipped",
             verify_exit_code: None,
             verify_output: thr.verify_output.clone(),
             elapsed_ms: now_ms().saturating_sub(thr.created_at_ms),
@@ -1934,10 +1868,7 @@ pub(crate) async fn merge_thread(
             .candidate_traces
             .lock()
             .ok()
-            .and_then(|g| {
-                g.get(&thr.id)
-                    .and_then(|v| v.iter().find(|c| !c.verify_ok).cloned())
-            })
+            .and_then(|g| rejected_beside(&chosen, g.get(&thr.id)?).cloned())
             .unwrap_or_else(|| CandidateTrace {
                 label: "baseline-unmodified".to_string(),
                 verify_ok: false,
@@ -2046,6 +1977,7 @@ pub(crate) async fn reject_thread(
             diff_added: added,
             diff_removed: removed,
             verify_ok: thr.verify_status == "passed",
+            verify_skipped: thr.verify_status == "skipped",
             verify_exit_code: None,
             verify_output: format!("{}\nRejection reason: {reject_reason}", thr.verify_output),
             elapsed_ms: now_ms().saturating_sub(thr.created_at_ms),
