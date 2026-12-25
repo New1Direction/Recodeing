@@ -52,7 +52,7 @@ story(
     "held_rain_jacket",
     "Make a cinematic product page for the rain jacket in brief.md, with a reveal of its layers while scrolling and scenery that has depth. Save it as index.html.",
     "Product: Dunlin, a rain jacket by Osprey Row. Three layers: outer nylon from old fishing nets, a membrane 0.02 mm thin, a knitted lining. Keeps out 20 m of water column. Weighs 310 g. Packs into its own pocket. 5 colours. Mended free for life. Price: EUR 260. In shops from 9 September. Order link: #order\n",
-    [r"Dunlin", r"(3|three) layers", r"0\.02 mm", r"20 m", r"310 g", r"(5|five) colou?rs", r"260", r"9 September|September 9"],
+    [r"Dunlin", r"(3|three)([ -]\w+)?[ -]layers?\b|layers:? (3|three)\b", r"0\.02 mm", r"20 m", r"310 g", r"(5|five)([ -]\w+)? colou?rs|colou?rs:? (5|five)\b", r"260", r"9 September|September 9"],
 )
 
 

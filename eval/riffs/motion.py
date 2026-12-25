@@ -13,6 +13,8 @@ BLOCK = 16
 DOWN, ACROSS = 66, 20
 # A block is found again when it differs by less than this part of its contrast.
 CLOSE = 0.25
+# Blocks with less contrast than this, in grey levels, hold nothing to follow. Hills in haze have 3 to 6.
+FAINT = 3
 
 
 def _load(path: Path) -> np.ndarray:
@@ -31,7 +33,7 @@ def _maps(still: np.ndarray, before: np.ndarray, after: np.ndarray) -> tuple[np.
         for x in range(0, wide - BLOCK + 1, BLOCK):
             block = before[y : y + BLOCK, x : x + BLOCK]
             contrast = block.std()
-            if contrast < 7 or np.abs(block - still[y : y + BLOCK, x : x + BLOCK]).mean() > 1.5:
+            if contrast < FAINT or np.abs(block - still[y : y + BLOCK, x : x + BLOCK]).mean() > 1.5:
                 continue
             area = framed[y : y + BLOCK + 2 * DOWN, x : x + BLOCK + 2 * ACROSS]
             views = np.lib.stride_tricks.sliding_window_view(area, (BLOCK, BLOCK))

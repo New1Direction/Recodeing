@@ -57,8 +57,10 @@ const visibleText = () => {
   return out;
 };
 
-async function readThrough(page) {
-  const texts = new Set();
+// What can be read on the way down. Texts seen together stay together: a figure that counts up is
+// next to its unit only where it stops.
+async function readThrough(page, scripts = true) {
+  const places = new Set();
   const { height, view } = await page.evaluate(() => ({
     height: document.documentElement.scrollHeight,
     view: innerHeight,
@@ -68,11 +70,16 @@ async function readThrough(page) {
     await page.evaluate((to) => window.scrollTo({ top: to, behavior: "instant" }), y);
     // Long enough for the page to draw the new place on a busy machine; 60 ms was not.
     await wait(page, 200);
-    for (const text of await page.evaluate(visibleText)) texts.add(text);
+    if (scripts) await drawn(page);
+    places.add((await page.evaluate(visibleText)).join("\n"));
     if (y >= height - view) break;
   }
-  return [...texts].join("\n");
+  return [...places].join("\n\n");
 }
+
+// Until the page has drawn twice, which a heavy page may need seconds for.
+const drawn = (page) =>
+  page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 
 async function axe(page) {
   await page.addScriptTag({ path: process.env.AXE_PATH });
@@ -169,6 +176,7 @@ async function kindScroll(browser, job) {
   const to = async (y, ms) => {
     await page.evaluate((at) => window.scrollTo({ top: at, behavior: "instant" }), y);
     await wait(page, ms);
+    await drawn(page);
   };
   out.basics = await page.evaluate(basics);
   const range = out.basics.height - DESKTOP.viewport.height;
@@ -214,6 +222,11 @@ async function kindScroll(browser, job) {
   await to(range, 300);
   await to(range * 0.45, 700);
   await page.screenshot({ path: path.join(job.out, "back.png") });
+  // The same place without scrolling, to know what moves by itself.
+  for (let at = 0; at < 4; at++) {
+    await wait(page, 600);
+    await page.screenshot({ path: path.join(job.out, `rest${at}.png`) });
+  }
   await to(0, 300);
   out.text = await readThrough(page);
   out.seen = seen;
@@ -223,7 +236,7 @@ async function kindScroll(browser, job) {
   out.still_text = await readThrough(still.page);
   await still.context.close();
   const bare = await open(browser, DESKTOP, job.file, { javaScriptEnabled: false });
-  out.bare_text = await readThrough(bare.page);
+  out.bare_text = await readThrough(bare.page, false);
   await bare.context.close();
   const phone = await open(browser, PHONE, job.file);
   const small = await phone.page.evaluate(basics);

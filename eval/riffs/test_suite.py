@@ -32,7 +32,7 @@ BY_ID = {task.id: task for task in TASKS}
 BROWSER = unittest.skipUnless(os.environ.get("AXE_PATH"), "needs AXE_PATH, Playwright and Chromium")
 
 
-def graded(id: str, files: dict[str, str]) -> dict[str, tuple[bool, str]]:
+def graded(id: str, files: dict[str, str], kind: str = "must") -> dict[str, tuple[bool, str]]:
     """Grades a folder that holds the task's own files and `files`."""
     with tempfile.TemporaryDirectory() as tmp:
         root, shots = Path(tmp, "work"), Path(tmp, "shots")
@@ -40,7 +40,7 @@ def graded(id: str, files: dict[str, str]) -> dict[str, tuple[bool, str]]:
         for name, text in {**BY_ID[id].files, **files}.items():
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             (root / name).write_text(text, encoding="utf-8")
-        return {c.name: (c.ok, c.detail) for c in BY_ID[id].grade(Work(root, shots)) if c.kind == "must"}
+        return {c.name: (c.ok, c.detail) for c in BY_ID[id].grade(Work(root, shots)) if c.kind == kind}
 
 
 class Base(unittest.TestCase):
@@ -307,6 +307,16 @@ class Pages(Base):
         self.fails("cine_lantern", page(""), "two speeds")
         self.fails("cine_lantern", page(move + ";document.querySelectorAll('section').forEach(s=>s.style.opacity=matchMedia('(prefers-reduced-motion)').matches?0:1)"), "motion off")
 
+        # A flame that moves by itself is no fault; a page that remembers which way one came is.
+        flame = ";const f=document.createElement('div');f.style='position:fixed;right:200px;top:300px;width:90px;height:90px;background:#c60';document.body.append(f);setInterval(()=>f.style.transform=`translateY(${40*Math.sin(Date.now()/300)}px)`,50)"
+        same = "scrolling back gives the same picture"
+        self.assertTrue(graded("cine_lantern", page(move + flame), "good")[same][0])
+        drift = ";let last=0,far=0;const d=document.querySelector('.l');addEventListener('scroll',()=>{far+=Math.max(0,scrollY-last);last=scrollY;d.style.marginLeft=far/20%300+'px'})"
+        self.assertFalse(graded("cine_lantern", page(move + drift), "good")[same][0])
+        # A figure that counts up beside its unit.
+        count = ";const h=document.querySelectorAll('h2')[1];h.innerHTML='<b>0</b> <i>hours</i>';addEventListener('scroll',()=>h.firstChild.textContent=Math.min(45,Math.round(scrollY/20)))"
+        self.passes("cine_lantern", page(move + count))
+
     def test_layers_drawn_on_a_canvas_count_and_one_moving_picture_does_not(self):
         facts = ["Halden", "45 hours", "14 cm, 0.6 litres", "90 km/h", "780 g", "GBP 96"]
 
@@ -317,10 +327,13 @@ canvas{{position:fixed;inset:0;z-index:-1}} section{{height:100vh}} h2{{backgrou
 const g=c.getContext('2d');const dots=(seed,hue,size,shift,zoom=1)=>{{let s=seed;const r=()=>(s=s*16807%2147483647)/2147483647;g.save();g.scale(zoom,zoom);for(let i=0;i<160;i++){{g.fillStyle=`hsl(${{hue+60*r()}} 60% ${{20+60*r()}}%)`;g.fillRect(1440*r(),4000*r()-1000-shift,size*(.4+r()),size*(.4+r()))}}g.restore()}};
 const draw=()=>{{g.fillStyle='#dde';g.fillRect(0,0,1440,900);const y=scrollY;{draw}}};draw();addEventListener('scroll',draw)</script></body></html>"""}
 
+        # Far hills in haze, a few grey levels from the sky behind them.
+        haze = "for(let i=0;i<40;i++){g.fillStyle=i%2?'#dcdce6':'#d4d4e2';g.fillRect(i*37,120+(i*53)%300-y*.05,30,26+(i*31)%60)}g.fillStyle='#223';for(let i=0;i<14;i++)g.fillRect(900+(i*47)%300,3000*((i*.37)%1)-y*.4,60,44+i*3)"
         flat = ["dots(7,200,150,0)", "dots(7,200,150,y*.3)", "dots(7,200,150,0,1+y/9000)"]
         with ThreadPoolExecutor(4) as pool:
-            deep, *others = pool.map(lambda draw: graded("cine_lantern", page(draw)), ["dots(7,200,150,y*.08);dots(99,20,110,y*.4)", *flat])
+            deep, hills, *others = pool.map(lambda draw: graded("cine_lantern", page(draw)), ["dots(7,200,150,y*.08);dots(99,20,110,y*.4)", haze, *flat])
         self.assertEqual([name for name, (ok, _) in deep.items() if not ok], [])
+        self.assertTrue(hills["pictures move at two speeds or more"][0])
         for found in others:
             self.assertFalse(found["pictures move at two speeds or more"][0])
 

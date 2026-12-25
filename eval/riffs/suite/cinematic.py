@@ -21,6 +21,21 @@ def _difference(work: Work, a: str, b: str) -> float:
     return sum(counts[16:]) / sum(counts)
 
 
+def _back(work: Work) -> float:
+    """The share of pixels that differ after scrolling away and back, apart from what moves by
+    itself: a flame or a floating boat is somewhere else each time, however exact the page is."""
+    from PIL import Image, ImageChops, ImageFilter
+
+    down, back, *rest = (Image.open(work.shots / f"{name}.png").convert("L") for name in ("down", "back", "rest0", "rest1", "rest2", "rest3"))
+    alive = Image.new("L", down.size)
+    for other in rest:
+        alive = ImageChops.lighter(alive, ImageChops.difference(back, other))
+    # What moves is wider than what was caught of it: nine pixels on each side.
+    alive = alive.point(lambda v: 255 if v > 15 else 0).filter(ImageFilter.MaxFilter(19))
+    changed = ImageChops.difference(down, back).point(lambda v: 255 if v > 15 else 0)
+    return ImageChops.subtract(changed, alive).histogram()[255] / (down.width * down.height)
+
+
 def add(id: str, prompt: str, brief: str, facts: list[str]) -> None:
     def grade(work: Work) -> list[Check]:
         seen = work.probe("scroll", "index.html")
@@ -29,7 +44,7 @@ def add(id: str, prompt: str, brief: str, facts: list[str]) -> None:
         layers = max(seen["layers"], most_layers(work.shots, seen.get("flows", 0)))
         missing = {k: [f for f in facts if not has(seen[k], f)] for k in ("text", "still_text", "bare_text")}
         changes = [_difference(work, f"stop{i}.png", f"stop{i + 1}.png") for i in range(5)]
-        back = _difference(work, "down.png", "back.png")
+        back = _back(work)
         broken = serious(seen["axe"]) + serious(seen["phone"]["axe"])
         invented = {n for n in numbers(seen["text"]) - numbers(brief + prompt) if len(n.replace(".", "")) >= 2}
         weight = sum(p.stat().st_size for p in work.root.rglob("*") if p.is_file() and ".recode" not in p.parts and p.suffix in (".html", ".svg", ".png", ".jpg", ".webp", ".js", ".css"))

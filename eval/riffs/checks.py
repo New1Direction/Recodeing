@@ -68,7 +68,8 @@ def run_probe(job: dict) -> dict:
         ["node", str(HERE / "probe.cjs"), json.dumps(job)],
         capture_output=True,
         text=True,
-        timeout=180,
+        # A page that draws slowly without a graphics card is graded all the same.
+        timeout=1500,
         check=False,
     )
     if done.returncode != 0:
