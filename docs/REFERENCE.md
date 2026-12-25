@@ -159,8 +159,9 @@ In regular agent turns, the proposed command and its result appear on stderr, to
 their reason, and file edits show a bounded diff. Whole-file writes show a short summary. Result
 previews are redacted and capped at 8 KiB; the model's answer remains on stdout. Inspect the file
 when a diff is redacted or shortened. If a command's output exceeded capture limits or was
-interrupted, its streams are omitted because partial credentials may not be recognizable. The
-known exit status is retained, and the command is not repeated automatically.
+interrupted, the unfinished lines beside each cut are left out, because a partial credential may not
+be recognizable ([TOOLS.md](TOOLS.md#execute_command)). The known exit status is retained, and the
+command is not repeated automatically.
 
 The normal agent and swarm builder can use `patch` to make up to 32 replacements across up to
 eight project files in one call; an entry can also create or delete a file. [TOOLS.md](TOOLS.md#patch)

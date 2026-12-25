@@ -253,7 +253,7 @@ pub(crate) fn run(
 
 fn completed_result(command: &str, code: i32, stdout: &str, dropped: u64) -> ToolOutput {
     let incomplete = dropped > 0;
-    let safe = crate::command::safe_captured_output(stdout, incomplete);
+    let safe = crate::command::whole_or_omitted(stdout, incomplete);
     let text = format!(
         "disposable VM (no host mount or network device)\nexit code {code}\n--- output ---\n{safe}"
     );

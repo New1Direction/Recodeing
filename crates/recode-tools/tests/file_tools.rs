@@ -159,7 +159,7 @@ fn truncated_command_output_does_not_expose_a_partial_secret() {
         assert!(!result.is_error, "command should exit successfully");
         assert!(result.data[field].as_u64().unwrap() > 0);
         assert!(!result.text().contains("ghp_0000"));
-        assert!(!result.text().contains("intact"));
+        assert!(result.text().contains("intact"));
         assert!(result.text().contains("output omitted"));
         assert_eq!(result.data["output_omitted"], true);
     }

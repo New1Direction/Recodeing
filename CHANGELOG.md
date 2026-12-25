@@ -2,6 +2,11 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **The output of a long or stopped command is no longer thrown away (`crates/recode-tools/src/command/kept.rs`).** When a command printed more than 64 KiB to one stream, timed out or was killed, the model got neither of its streams, so it could not see why a long build failed or what a hanging command was waiting for. That was done so that half a credential could not slip past redaction. Now the result shows the first 16 KiB and the last 48 KiB, or all that a stopped command had printed, and leaves out only the unfinished text beside each cut. A test cuts output at every byte around every kind of credential the redactor knows. Limits: a single line longer than what is kept is not shown; the middle of a long output is not kept anywhere; VM output is still omitted when it was cut.
+
 ## [1.29.0] - 2026-12-25
 
 ### Added
