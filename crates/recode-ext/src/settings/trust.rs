@@ -69,7 +69,8 @@ pub enum ProjectSettingsTrust {
 /// - `gain`, `routing.channels`, `routing.needle`, `anthropic.thinking`: which models are used
 ///   and how much they think;
 /// - `routing.on_refusal`: another model, which is sent the conversation when one declines;
-/// - `players`, `riff_dirs`, `rack_dirs`: agent instructions, skill folders and tool programs.
+/// - `players`, `riff_dirs`, `rack_dirs`: agent instructions, skill folders and tool programs;
+/// - `riffs.image_*`: the key, model and address image requests use.
 pub const TRUSTED_PROJECT_SETTINGS: &[&[&str]] = &[
     &["gate", "hooks"],
     &["gate", "unguarded_files"],
@@ -92,6 +93,9 @@ pub const TRUSTED_PROJECT_SETTINGS: &[&[&str]] = &[
     &["anthropic", "thinking"],
     &["players"],
     &["riff_dirs"],
+    &["riffs", "image_key_env"],
+    &["riffs", "image_model"],
+    &["riffs", "image_url"],
     &["rack_dirs"],
 ];
 
@@ -175,6 +179,9 @@ const STRICTER_ONLY: &[(&[&str], Stricter)] = &[
     (&["web", "search"], Stricter::IsText("none")),
     (&["web", "allow_private_addresses"], Stricter::Is(false)),
     (&["web", "fetch_max_bytes"], Stricter::AtMost),
+    (&["riffs", "builtin"], Stricter::Is(false)),
+    (&["riffs", "web"], Stricter::Is(false)),
+    (&["riffs", "images"], Stricter::IsText("drawn")),
     (&["tape", "enabled"], Stricter::Is(true)),
     (&["tape", "redact"], Stricter::Is(true)),
     (&["ui", "verify_in_sandbox"], Stricter::Is(true)),

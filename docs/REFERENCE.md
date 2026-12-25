@@ -275,8 +275,10 @@ shortens long fields; it may still reveal other private information in project p
 Type `/name` or `/name arguments` as a message to run the riff (skill) called `name` for that
 turn. Riffs are looked for in your own folders first (`~/.config/recode/riffs`,
 `~/.agents/skills`, `~/.claude/skills`, then each `riff_dirs` entry), then in the project's
-(`.recode/riffs`, `.agents/skills`, `.claude/skills`), so a project riff never replaces one of
-yours with the same name; the notice says when that happened. Typing the name is the choice to
+(`.recode/riffs`, `.agents/skills`, `.claude/skills`), then among the [built-in
+riffs](#built-in-riffs), so a project riff never replaces one of yours with the same name; the
+notice says when that happened. A project riff named like a built-in one does replace it for a
+line you type, and the notice names its file. Typing the name is the choice to
 use it, so a project's riff needs no `--discover-skills`. Before the model is asked, a notice
 names the riff and its file.
 
@@ -295,6 +297,26 @@ matter are ignored. Credential-like text in a riff is redacted before it is sent
 own commands come first, so a riff named like one of them (such as `help`) can't be run by name
 there. Nothing a riff ships is run by this; running a bundled script is an ordinary command.
 Helpers and sub-agents don't run riffs by name.
+
+## Built-in riffs
+
+`/research`, `/design`, `/visualize`, `/cinematic` and `/autoresearch` come with Recodeing. The
+model is told when a request fits `/design`, `/visualize` or `/cinematic` and can load it itself.
+`/research` and `/autoresearch`, and any riff with `disable-model-invocation: true`, run only when you
+type the name; when a request fits one, Recodeing tells you. [Built-in riffs](RIFFS.md) describes
+them, their tools and their settings.
+
+| Command or flag | Does |
+| --- | --- |
+| `recode riffs list` | Every riff that can run here, where it comes from and its sections |
+| `recode riffs show design/type` | The text of a riff or a section |
+| `recode riffs match "REQUEST"` | Which riffs a request would be matched to, and on what phrase |
+| `recode riffs trace [TAKE]` | What riffs did in a take; the newest without a name |
+| `--builtin-riffs on` or `off` | Replaces `riffs.builtin` for this run |
+| `--riff-web on` or `off` | Replaces `riffs.web` for this run |
+
+Each `recode riffs` command takes `--json`. **Limits:** matching looks for words, not meaning, and
+a trace holds names, sizes, times and counts, not what was said.
 
 ## Selected skills
 
@@ -364,7 +386,7 @@ limited to 64 KiB, with 256 KiB total. Paths are limited to 4,096 bytes, 32 comp
 bytes per component. Each file must have bounded YAML front matter with a distinct
 `name`, a `description`, and a nonempty body. YAML is limited to 16 levels, 1,024 nodes and
 2,048 parser events; anchors, aliases and merge keys are refused.
-The agent does not discover skills unless `--discover-skills` is provided, install skills, read
+The agent does not discover a project's skills unless `--discover-skills` is provided, install skills, read
 bundled files, or start bundled programs or servers. Front matter accepts
 `name`, `description`, `license`, `compatibility` and descriptive `metadata`; other top-level
 fields, including `allowed-tools` and `model`, are refused. Of the front matter, only the name and
@@ -1220,9 +1242,9 @@ What an untrusted project file can do, key by key (`recode capabilities` lists t
 | Keys | Untrusted project file |
 | --- | --- |
 | `routing.connections`, `ui.verify_command`, `ui.external_cli_worker`, `ui.escalation_provider`, `ui.escalation_model`, `gate.mode`, `booth.mode`, `pedals` | Never applied, trusted or not. Pedals see and can change every tool call, so they load only from your own settings, never from a folder the model can write. |
-| `gate.hooks`, `gate.unguarded_files`, `booth.writable`, `booth.env_allow`, `tools.enable`, `web.search_key_env`, `web.search_url`, `tape.hmac_key_env`, `ui.subagent_provider`, `ui.subagent_model`, `ui.verify_max_retries`, `ui.decider_url`, `ui.custom_models`, `ui.keymap`, `gain`, `routing.channels`, `routing.needle`, `routing.on_refusal`, `anthropic.thinking`, `players`, `riff_dirs`, `rack_dirs` | Wait for trust; your value is used. |
+| `gate.hooks`, `gate.unguarded_files`, `booth.writable`, `booth.env_allow`, `tools.enable`, `web.search_key_env`, `web.search_url`, `tape.hmac_key_env`, `ui.subagent_provider`, `ui.subagent_model`, `ui.verify_max_retries`, `ui.decider_url`, `ui.custom_models`, `ui.keymap`, `gain`, `routing.channels`, `routing.needle`, `routing.on_refusal`, `anthropic.thinking`, `players`, `riff_dirs`, `rack_dirs`, `riffs.image_key_env`, `riffs.image_model`, `riffs.image_url` | Wait for trust; your value is used. |
 | `gate.rules` | `reject` rules apply ahead of yours (the project's message is dropped) and `ask` rules after yours. `allow` and `delegate` rules wait for trust. |
-| `gate.deny_secret_reads`, `gate.hide_credentials`, `gate.block_git_push`, `booth.report_shell_changes`, `booth.protect_git_dir`, `web.allow_private_addresses`, `tape.enabled`, `tape.redact`, `ui.verify_in_sandbox`, `gate.dev_allowlist`, `web.search` (`none`) | Applied only when it is the safer value, or the same as yours. |
+| `gate.deny_secret_reads`, `gate.hide_credentials`, `gate.block_git_push`, `booth.report_shell_changes`, `booth.protect_git_dir`, `web.allow_private_addresses`, `tape.enabled`, `tape.redact`, `ui.verify_in_sandbox`, `gate.dev_allowlist`, `riffs.builtin`, `riffs.web`, `web.search` (`none`), `riffs.images` (`drawn`) | Applied only when it is the safer value, or the same as yours. |
 | `booth.network` (`deny`, `loopback`, `allow`) | Applied only when it comes no later in that order than yours. |
 | `limits.*`, `tools.output_head_bytes`, `tools.output_tail_bytes`, `tools.read_max_bytes`, `web.fetch_max_bytes` | Applied only when it is no higher than yours. |
 | `gate.guarded_files`, `tools.disable` | Added to yours. |

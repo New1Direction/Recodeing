@@ -209,7 +209,12 @@ async fn open(args: AcpArgs, cwd: PathBuf) -> Result<OpenedSession, OpenError> {
     configure(&mut agent, &args, &loaded, &perms, &root, &home)?;
     match dirs.clone() {
         Some(user_dirs) => {
-            agent.enable_riff_commands(user_dirs, loaded.settings().riff_dirs.clone());
+            super::riff_cli::enable(
+                &mut agent,
+                user_dirs,
+                &loaded.settings(),
+                &Default::default(),
+            );
         }
         None => eprintln!("[acp: riffs cannot be run by name: your user folders are not set]"),
     }

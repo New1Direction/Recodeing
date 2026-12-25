@@ -463,6 +463,7 @@ impl Agent {
                 tools.push(delegate::edit_batch_spec());
             }
         }
+        tools.extend(self.helper_web_specs());
         if matches!(self.profile, AgentProfile::Normal) {
             if self.offer_choices {
                 tools.push(ask_choice::spec());
@@ -477,9 +478,7 @@ impl Agent {
             if swarm_tool::is_available() {
                 tools.push(swarm_tool::spec());
             }
-            if !self.skills.is_empty() {
-                tools.extend(skills::specs());
-            }
+            tools.extend(self.riff_specs());
             if self.history_store.is_some() {
                 tools.push(history::spec());
                 if self.history_read_enabled {

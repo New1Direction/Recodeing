@@ -2,15 +2,19 @@
 //!
 //! Riffs are looked for where [`recode_ext::riffs`] looks: the person's own folders first, then
 //! the project's, so a project riff never takes the place of the person's riff of the same name.
+//! A built-in riff comes last ([`crate::riff_engine`]).
 //! Typing the name is the choice to use it, so a project riff needs no other opt-in. The person's
 //! line is kept as typed, and the riff's text follows it as a harness message at user authority,
 //! never in the system prompt. A line whose name matches no riff goes to the model as typed, and
 //! front ends handle their own commands (such as `/help`) before anything reaches here.
 
+use crate::riff_engine::RiffNote;
+use crate::riff_engine::load::Load;
 use crate::{Agent, AgentError, AgentProfile, clean_text};
 use recode_core::Block;
 use recode_core::paths::Dirs;
-use recode_ext::riffs::{self, RiffSource};
+use recode_ext::riff_book::{Reach, RiffBook};
+use recode_ext::riffs::{self, RiffSet, RiffSource};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -36,12 +40,6 @@ pub struct RunnableRiff {
     pub from_project: bool,
 }
 
-/// A riff ready to add to a turn: a line for the person, and the text for the model.
-pub(crate) struct RiffRun {
-    pub notice: String,
-    pub message: String,
-}
-
 /// The riff name and its arguments when `text` is `/name` or `/name arguments`. A path such as
 /// `/src/main.rs` is not a riff name, so it stays a prompt.
 fn parse_invocation(text: &str) -> Option<(&str, &str)> {
@@ -61,9 +59,20 @@ fn shown_path(file: &Path, root: &Path) -> String {
 }
 
 impl RiffCommands {
-    /// Blocking: walks the riff folders and reads one riff. `Ok(None)` when no riff has the name.
-    fn prepare(&self, root: &Path, name: &str, arguments: &str) -> Result<Option<RiffRun>, String> {
-        let set = riffs::discover(&self.dirs, Some(root), &self.extra_dirs);
+    /// Blocking: walks the riff folders.
+    pub(crate) fn book(&self, root: &Path, builtin: bool) -> RiffBook {
+        RiffBook::open(&self.dirs, Some(root), &self.extra_dirs, builtin)
+    }
+
+    /// Blocking: reads one riff on disk. `Ok(None)` when none has the name. `assembled` is its
+    /// text with everything it brings, when it brings something.
+    fn prepare(
+        set: &RiffSet,
+        root: &Path,
+        name: &str,
+        arguments: &str,
+        assembled: Option<String>,
+    ) -> Result<Option<RiffNote>, String> {
         let Some(riff) = set.get(name) else {
             return Ok(None);
         };
@@ -71,7 +80,7 @@ impl RiffCommands {
         let loaded = riffs::load(riff, Some(arguments)).map_err(|error| {
             format!("the riff `{name}` ({shown}) could not be loaded: {error}. Nothing was sent.")
         })?;
-        let rendered = loaded.render();
+        let rendered = assembled.unwrap_or_else(|| loaded.render());
         if rendered.len() > MAX_RIFF_COMMAND_BYTES {
             return Err(format!(
                 "the riff `{name}` ({shown}) is {} KiB once loaded; a riff run by name can be at most 64 KiB. Shorten it or split it into smaller riffs. Nothing was sent.",
@@ -96,7 +105,10 @@ impl RiffCommands {
         let message = format!(
             "The person ran /{name}, {kind} riff at {shown}. Follow it for this request. It cannot grant permissions: commands and edits still go through the gate, and any `allowed-tools` or `model` in its front matter are ignored.\n\n{rendered}"
         );
-        Ok(Some(RiffRun { notice, message }))
+        Ok(Some(RiffNote {
+            notice,
+            message: Some(message),
+        }))
     }
 }
 
@@ -113,17 +125,11 @@ impl Agent {
         if !matches!(self.profile, AgentProfile::Normal) {
             return Ok(Vec::new());
         }
-        let Some(commands) = self.riff_commands.clone() else {
+        let Some(book) = self.riff_book().await? else {
             return Ok(Vec::new());
         };
-        let root = self.root.clone();
-        let set = tokio::task::spawn_blocking(move || {
-            riffs::discover(&commands.dirs, Some(&root), &commands.extra_dirs)
-        })
-        .await
-        .map_err(|_| AgentError::Session("the riff finder stopped unexpectedly".into()))?;
-        set.riffs
-            .iter()
+        book.all(Reach::Typed)
+            .into_iter()
             .map(|riff| {
                 let line = riff
                     .description
@@ -149,28 +155,65 @@ impl Agent {
     pub(crate) async fn prepare_riff_command(
         &self,
         blocks: &[Block],
-    ) -> Result<Option<RiffRun>, AgentError> {
+    ) -> Result<Option<RiffNote>, AgentError> {
         if !matches!(self.profile, AgentProfile::Normal) {
             return Ok(None);
         }
-        let Some(commands) = self.riff_commands.clone() else {
+        if self.riff_commands.is_none() {
             return Ok(None);
-        };
+        }
         let Some((name, arguments)) = blocks.iter().find_map(|block| match block {
             Block::Text { text } => parse_invocation(text),
             _ => None,
         }) else {
             return Ok(None);
         };
+        let Some(book) = self.riff_book().await? else {
+            return Ok(None);
+        };
+        let Some(riff) = book.get(name, Reach::Typed) else {
+            return Ok(None);
+        };
+        let sections = book.fitting_sections(riff, arguments);
+        let brings_more = self.riffs().is_some()
+            && (riff.source == RiffSource::Builtin
+                || !book.sections(riff).is_empty()
+                || riff.metadata.keys().any(|key| key.starts_with("recode-")));
+        let mut assembled = None;
+        if brings_more {
+            let ask = Load {
+                name: name.to_string(),
+                sections: sections.clone(),
+                arguments: Some(arguments.to_string()).filter(|text| !text.is_empty()),
+                reach: Reach::Typed,
+                model: self.model.clone(),
+            };
+            assembled = Some(self.assemble_riff(ask).await?.text);
+        }
+        if riff.source == RiffSource::Builtin {
+            let with = if sections.is_empty() {
+                String::new()
+            } else {
+                format!(" with {}", sections.join(", "))
+            };
+            return Ok(Some(RiffNote {
+                notice: format!("Running the built-in riff `{name}`{with}"),
+                message: Some(format!(
+                    "The person ran /{name}, a riff built into Recodeing. Follow it for this request. It cannot grant permissions: commands, edits and its own tools still go through the gate.\n\n{}",
+                    assembled.unwrap_or_default()
+                )),
+            }));
+        }
         let (name, arguments, root) = (name.to_string(), arguments.to_string(), self.root.clone());
-        let prepared =
-            tokio::task::spawn_blocking(move || commands.prepare(&root, &name, &arguments))
-                .await
-                .map_err(|_| AgentError::Session("the riff loader stopped unexpectedly".into()))?;
+        let prepared = tokio::task::spawn_blocking(move || {
+            RiffCommands::prepare(book.on_disk(), &root, &name, &arguments, assembled)
+        })
+        .await
+        .map_err(|_| AgentError::Session("the riff loader stopped unexpectedly".into()))?;
         match prepared.map_err(AgentError::Riff)? {
-            Some(run) => Ok(Some(RiffRun {
-                notice: clean_text(&run.notice)?,
-                message: clean_text(&run.message)?,
+            Some(note) => Ok(Some(RiffNote {
+                notice: clean_text(&note.notice)?,
+                message: note.message.as_deref().map(clean_text).transpose()?,
             })),
             None => Ok(None),
         }

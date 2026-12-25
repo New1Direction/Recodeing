@@ -31,6 +31,7 @@
 
 pub mod anthropic;
 pub mod caps;
+mod caps_claude;
 mod caps_deepseek;
 pub mod chatgpt;
 pub mod claude_agent;

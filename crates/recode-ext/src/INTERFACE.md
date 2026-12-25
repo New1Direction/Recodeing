@@ -223,6 +223,26 @@ only. `load` reads the file again, fills `{baseDir}` and `$ARGUMENTS`, appends
 `RiffError`: `NotFound` (`riff_not_found`), `Io` (`riff_io`), `Malformed` (`riff_malformed`).
 The discovery and load types are `Serialize`, for `--json` listings.
 
+## `riff_book` and `builtin_riffs`
+
+```rust
+pub const BUILTIN_RIFFS: &[BuiltinRiff];                         // the folders under crates/recode-ext/riffs/
+pub enum Reach { Typed, Model, Used }                            // who asks; project riffs count only when typed
+pub fn typed_only(riff: &Riff) -> bool;                          // `disable-model-invocation: true`: not for `Model`
+impl RiffBook { pub fn open(dirs, project_root, extra_dirs, with_builtin: bool) -> Self;
+                pub fn get(&self, name, reach) -> Option<&Riff>;
+                pub fn all(&self, reach) -> Vec<&Riff>;
+                pub fn sections(&self, riff: &Riff) -> Vec<String>;
+                pub fn text(&self, part: &PartName, arguments: Option<&str>, reach) -> Result<String, RiffError>;
+                pub fn model_notes(&self, riff: &Riff, model: &str) -> Option<String>;
+                pub fn plan(&self, name, sections: &[String], reach) -> Result<LoadPlan, RiffError>; // with `recode-uses`
+                pub fn fitting(&self, request: &str, limit: usize) -> Vec<Fit>;
+                pub fn fitting_sections(&self, riff: &Riff, request: &str) -> Vec<String>; }
+```
+
+`fitting` looks for the phrases in `metadata.recode-triggers`; it calls no model. Order for
+`Typed`: the person's riffs, the project's, built in. For `Model`: the person's, built in.
+
 `parse_selected` reads no files. It accepts at most 64 KiB of UTF-8 text with valid, unambiguous
 YAML front matter, a valid name, a description up to 1024 bytes and a nonempty body. Nesting and
 parser events are limited to 2048, nodes to 1024 and depth to 16; anchors, aliases and merge keys

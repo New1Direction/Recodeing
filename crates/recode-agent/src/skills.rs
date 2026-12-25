@@ -40,6 +40,10 @@ impl Skills {
         self.entries.is_empty()
     }
 
+    pub(crate) fn has(&self, name: &str) -> bool {
+        self.entries.iter().any(|skill| skill.name == name)
+    }
+
     #[cfg(unix)]
     pub(crate) fn select(root: &Path, paths: &[PathBuf]) -> Result<Self, String> {
         use std::io::Read;

@@ -193,6 +193,9 @@ impl Agent {
                 "this path is not available to swarm roles",
             )));
         }
+        if let Some(refusal) = self.outside_research_scope(&facts) {
+            return Ok(BuiltinPrepared::Finish(ToolOutput::error(refusal)));
+        }
         if let Some(scope) = &self.swarm_write_scope {
             for target in &facts.writes {
                 let root = self.root.clone();
@@ -500,14 +503,19 @@ impl Agent {
                 .lock()
                 .is_ok_and(|previewed| previewed.contains(id))
         });
-        let unread = self.unread_paths(&required);
+        self.refusal_until_paths_read(&required)
+    }
+
+    /// Why these existing files may not be replaced yet, if they may not.
+    pub(crate) fn refusal_until_paths_read(&self, required: &[PathBuf]) -> Option<String> {
+        let unread = self.unread_paths(required);
         if !unread.is_empty() {
             return Some(format!(
                 "Read {} with read_file before editing or overwriting an existing file, then send the same call again; nothing was written.",
                 self.quoted_names(&unread)
             ));
         }
-        let changed = self.changed_since_read(&required);
+        let changed = self.changed_since_read(required);
         (!changed.is_empty()).then(|| {
             format!(
                 "Read {} again with read_file before overwriting or deleting it: it has changed since you read it. Keep what changed unless you were asked to remove it; nothing was written. If read_file can no longer read it, move it aside with a command first.",
