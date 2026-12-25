@@ -275,7 +275,7 @@ The plan report contains metadata, not source text or a dollar-cost estimate.
   `regex` crate in tests. Look-around and back-references are refused with a clear message.
 - **The booth is applied by a launcher.** `recode __jail ... -- cmd` is the same binary re-executed
   single-threaded; it confines itself, then execs the command. Nothing sandbox-related runs between
-  `fork` and `exec` of the multi-threaded parent.
+  the start of a child of the multi-threaded parent and its `exec`.
 - **Engine results cross the boundary as JSON.** Slower than raw structs, far harder to get wrong,
   and the result sets are small.
 - **MCP uses the official Rust SDK (`rmcp`) behind our own trait**, so the rest of the code never

@@ -1,6 +1,7 @@
 //! Messages added to a running turn: steering, the unplugged meter and the history append.
 
 use crate::*;
+use recode_store::StoredMessage;
 
 impl Agent {
     pub(crate) async fn append_steering(
@@ -134,12 +135,37 @@ impl Agent {
     }
 
     pub(crate) async fn append_message(&self, message: &Message) -> Result<(), AgentError> {
+        self.save_message(message, |db, take, message| {
+            db.append_message(take, message)
+        })
+        .await
+    }
+
+    /// Save a message the next request carries. It reaches the disk with that request's own row,
+    /// before the request leaves; until then only a power cut or a system crash can lose it.
+    pub(crate) async fn append_message_for_request(
+        &self,
+        message: &Message,
+    ) -> Result<(), AgentError> {
+        self.save_message(message, |db, take, message| {
+            db.append_message_for_request(take, message)
+        })
+        .await
+    }
+
+    async fn save_message(
+        &self,
+        message: &Message,
+        save: impl FnOnce(&Store, &TakeId, &Message) -> recode_store::Result<StoredMessage>
+        + Send
+        + 'static,
+    ) -> Result<(), AgentError> {
         require_clean(&serde_json::to_value(message)?)?;
         if let Some(session) = &self.session {
             let take = session.take.clone();
             let message = message.clone();
             blocking(session.store.clone(), move |db| {
-                db.append_message(&take, &message)?;
+                save(db, &take, &message)?;
                 Ok(())
             })
             .await?;

@@ -333,6 +333,10 @@ pub fn diff_unified_with_context(
 /// A compiled linear-time regular expression, owned by the text engine.
 pub struct Regex(NonNull<c_void>);
 
+// SAFETY: the engine ties a compiled expression to no thread: it holds no thread-local state, and
+// it may be used and freed on another thread than the one that compiled it (recode_engine.h).
+unsafe impl Send for Regex {}
+
 impl Regex {
     /// Compile with optional literal, ASCII/Latin-1 case folding and whole-word matching.
     pub fn new(

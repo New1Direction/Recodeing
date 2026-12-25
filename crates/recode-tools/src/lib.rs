@@ -18,6 +18,8 @@ mod graph;
 mod graph_cache;
 mod impact;
 pub mod live_stream;
+mod parallel;
+mod read;
 pub mod sandbox;
 mod search;
 mod symbols;

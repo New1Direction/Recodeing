@@ -150,25 +150,30 @@ pub(crate) fn walk_files(
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
+        // The type comes with the listing, so only a symlink needs a look at what it points to.
         let mut names: Vec<_> = entries
             .filter_map(Result::ok)
-            .map(|entry| entry.file_name())
+            .map(|entry| (entry.file_name(), entry.file_type().ok()))
             .collect();
-        names.sort();
+        names.sort_by(|left, right| left.0.cmp(&right.0));
         let mut subdirs = Vec::new();
-        for name in names {
+        for (name, listed) in names {
             seen_entries += 1;
             if seen_entries > max_entries {
                 truncated = true;
                 break 'walk;
             }
             let path = dir.join(&name);
-            let Ok(metadata) = std::fs::metadata(&path) else {
-                continue;
+            let kind = match listed {
+                Some(kind) if !kind.is_symlink() => kind,
+                _ => match std::fs::metadata(&path) {
+                    Ok(metadata) => metadata.file_type(),
+                    Err(_) => continue,
+                },
             };
-            if metadata.is_file() {
+            if kind.is_file() {
                 files.push(relative.join(&name));
-            } else if metadata.is_dir()
+            } else if kind.is_dir()
                 && depth < max_depth
                 && !skip_dir(&name.to_string_lossy())
                 && visited.insert(canonical(&path))

@@ -395,7 +395,9 @@ async fn run_check(
     cancel: &CancellationToken,
 ) -> Result<CheckRun, AgentError> {
     let started = Instant::now();
-    let mut cmd = tokio::process::Command::new("sh");
+    // The full path matters: with a changed environment and a bare name, Rust starts the child with
+    // fork, to look the name up in the child, and that copies the page tables of this process.
+    let mut cmd = tokio::process::Command::new("/bin/sh");
     // `exec 2>&1` first, so errors land in order with the output.
     cmd.arg("-c")
         .arg(format!("exec 2>&1\n{command}"))

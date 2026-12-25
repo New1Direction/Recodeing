@@ -16,6 +16,7 @@
 //!   abandoned to the next [`Store::recover`].
 
 use crate::error::StoreError;
+use crate::flush::{CommitCounts, Db, Flush};
 use crate::schema::{self, AppliedMigration};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::fs::{File, OpenOptions, TryLockError};
@@ -135,7 +136,7 @@ impl Drop for OwnerLock {
 /// Keep the same `Store` open for as long as the process drives takes: while it is open, other
 /// processes' [`Store::recover`] leaves its unfinished runs and model calls alone.
 pub struct Store {
-    conn: Mutex<Connection>,
+    db: Mutex<Db>,
     path: Option<PathBuf>,
     owner: String,
     lock: Option<OwnerLock>,
@@ -188,7 +189,7 @@ impl Store {
         let real = std::fs::canonicalize(path).map_err(|error| io_error(path, &error))?;
         let lock = OwnerLock::acquire(&real, &owner)?;
         Ok(Store {
-            conn: Mutex::new(conn),
+            db: Mutex::new(Db::new(conn)),
             path: Some(path.to_path_buf()),
             owner,
             lock: Some(lock),
@@ -203,7 +204,7 @@ impl Store {
         schema::prepare(&mut conn, ":memory:", system_clock())?;
         let owner = new_owner(&conn)?;
         Ok(Store {
-            conn: Mutex::new(conn),
+            db: Mutex::new(Db::new(conn)),
             path: None,
             owner,
             lock: None,
@@ -245,18 +246,23 @@ impl Store {
         (self.clock)()
     }
 
-    fn conn(&self) -> MutexGuard<'_, Connection> {
+    /// How many commits this open store has made so far, and how many of them were synced at once.
+    pub fn commit_counts(&self) -> CommitCounts {
+        self.db().commits
+    }
+
+    fn db(&self) -> MutexGuard<'_, Db> {
         // A poisoned mutex means a thread panicked while holding the connection. Its transaction
         // was rolled back as the stack unwound (rusqlite's `Transaction` does that on drop), so
         // the connection is idle again and safe to keep using.
-        self.conn.lock().unwrap_or_else(PoisonError::into_inner)
+        self.db.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Run `work` against one snapshot of the database. Statements inside all see the same data
     /// even while other processes write.
     pub(crate) fn read<T>(&self, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
-        let conn = self.conn();
-        let tx = conn.unchecked_transaction()?;
+        let db = self.db();
+        let tx = db.conn.unchecked_transaction()?;
         let value = work(&tx)?;
         tx.commit()?;
         Ok(value)
@@ -264,12 +270,31 @@ impl Store {
 
     /// Run `work` in one `BEGIN IMMEDIATE` transaction. The write lock is taken before the first
     /// statement, so nothing read inside can be stale by the time it is written. An error rolls
-    /// everything back.
+    /// everything back. The commit is on disk before this returns.
     pub(crate) fn write<T>(&self, work: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
-        let mut conn = self.conn();
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        self.write_flushed(|_| Ok(Flush::Now), work)
+    }
+
+    /// Like [`Store::write`], with `flush` choosing when the commit has to be on disk. It is asked
+    /// before the transaction opens, because the level cannot change inside one, so it may only
+    /// read what never changes once written, such as a tool call's effect.
+    pub(crate) fn write_flushed<T>(
+        &self,
+        flush: impl FnOnce(&Connection) -> Result<Flush>,
+        work: impl FnOnce(&Transaction<'_>) -> Result<T>,
+    ) -> Result<T> {
+        let mut db = self.db();
+        let flush = flush(&db.conn)?;
+        db.set_flush(flush)?;
+        let tx = db
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let value = work(&tx)?;
         tx.commit()?;
+        match flush {
+            Flush::Now => db.commits.synced += 1,
+            Flush::WithNext => db.commits.deferred += 1,
+        }
         Ok(value)
     }
 
@@ -288,8 +313,8 @@ impl Store {
 
 impl Drop for Store {
     fn drop(&mut self) {
-        let conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
-        let _ = conn.execute_batch("PRAGMA optimize;");
+        let db = self.db.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = db.conn.execute_batch("PRAGMA optimize;");
     }
 }
 

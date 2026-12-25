@@ -154,6 +154,8 @@ How to read it:
 
 - **"–" is not measured.** `recode` has no command for that snapshot. The others need a process for each agent, and
   were not tried beyond 32 (`recode`) and 128 (microcodex); `recode` was not tried over https.
+- **`recode` was built from commit `86a2ae3`,** before [the work on its own overhead](LOOP_LATENCY.md). It has not been
+  measured again since.
 - **Memory of many agents** counts a page that several processes share only once. Resident memory counts all of it.
 - **microcodex is smaller at rest, gains less over a long session and starts sooner.** It is linked into one
   static file. Solo loads the system's C library, and for https the system's libcurl, which on Linux brings in
