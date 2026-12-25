@@ -129,14 +129,16 @@ def build(out: Path) -> dict:
         scopes = {"five domains": [r for r in mine if r["domain"] != "control"], "new tasks": [r for r in mine if r["task"].startswith(NEW)], **{d: [r for r in mine if r["domain"] == d] for d in DOMAINS}}
         keys = ("correct", "facts", "quality", "seconds", "output", "input", "cost")
         with_riffs = [r for r in mine if r["arm"] == "riffs"]
+        # A riff whose name was typed was not found by the model.
+        to_find = [r for r in with_riffs if r["domain"] != "control" and not r.get("typed")]
         report[model] = {
             "trials": len(mine), "not_finished": [f"{r['task']} {r['arm']}" for r in mine if not r["finished"] or r["timed_out"]],
             "measures": {scope: {k: compare(part, k) for k in keys} for scope, part in scopes.items() if part},
             "judged": judged(out, model, domain_of),
             "discovery": {
-                "right": sum(r["domain"] in {p.split("/")[0] for p in r["riffs"]["loaded"]} for r in with_riffs if r["domain"] != "control"),
-                "suggested": sum(r["domain"] in r["riffs"]["matched"] for r in with_riffs if r["domain"] != "control"),
-                "of": sum(r["domain"] != "control" for r in with_riffs),
+                "right": sum(r["domain"] in {p.split("/")[0] for p in r["riffs"]["loaded"]} for r in to_find),
+                "suggested": sum(r["domain"] in r["riffs"]["matched"] for r in to_find),
+                "of": len(to_find),
                 "control_loaded": sum(bool(r["riffs"]["loaded"]) for r in with_riffs if r["domain"] == "control"),
                 "control_of": sum(r["domain"] == "control" for r in with_riffs),
                 "mean_bytes_loaded": known_mean(r["riffs"]["bytes"] for r in with_riffs if r["riffs"]["loaded"]),

@@ -227,7 +227,8 @@ The discovery and load types are `Serialize`, for `--json` listings.
 
 ```rust
 pub const BUILTIN_RIFFS: &[BuiltinRiff];                         // the folders under crates/recode-ext/riffs/
-pub enum Reach { Typed, Model }                                  // who asks; project riffs count only when typed
+pub enum Reach { Typed, Model, Used }                            // who asks; project riffs count only when typed
+pub fn typed_only(riff: &Riff) -> bool;                          // `disable-model-invocation: true`: not for `Model`
 impl RiffBook { pub fn open(dirs, project_root, extra_dirs, with_builtin: bool) -> Self;
                 pub fn get(&self, name, reach) -> Option<&Riff>;
                 pub fn all(&self, reach) -> Vec<&Riff>;

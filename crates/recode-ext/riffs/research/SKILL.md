@@ -3,6 +3,7 @@ name: research
 description: Answers a question from sources. Reads the primary sources, checks every quote and number against them, settles conflicts between them and writes a cited answer. For questions that need several documents or web pages compared; not for finding code in this project.
 argument-hint: "<question>"
 license: Apache-2.0
+disable-model-invocation: true
 metadata:
   recode-version: "1"
   recode-triggers: "!research; literature review; primary source; cite source; citation; cited; with source; according to + document; conflicting; evidence; compare + study; compare + report; what do + say about; fact check; due diligence; state of the art; synthesize; reconcile; which source; briefing; findings; -research_parallel"

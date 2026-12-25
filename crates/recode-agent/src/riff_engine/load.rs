@@ -77,6 +77,12 @@ pub(crate) fn assemble(
     web: bool,
 ) -> Result<Assembled, String> {
     let Some(riff) = book.get(&ask.name, ask.reach) else {
+        if book.get(&ask.name, Reach::Used).is_some() {
+            return Err(format!(
+                "`{name}` runs only when the person types /{name}. Go on without it.",
+                name = ask.name
+            ));
+        }
         let known: Vec<&str> = book
             .all(ask.reach)
             .iter()
@@ -104,7 +110,7 @@ pub(crate) fn assemble(
     };
     for part in &plan.parts {
         let first = part.riff == ask.name;
-        let reach = if first { ask.reach } else { Reach::Model };
+        let reach = if first { ask.reach } else { Reach::Used };
         let source = book
             .get(&part.riff, reach)
             .map_or(riff.source, |riff| riff.source);

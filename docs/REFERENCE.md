@@ -301,7 +301,9 @@ Helpers and sub-agents don't run riffs by name.
 ## Built-in riffs
 
 `/research`, `/design`, `/visualize`, `/cinematic` and `/autoresearch` come with Recodeing. The
-model is told when a request fits one and can load it itself. [Built-in riffs](RIFFS.md) describes
+model is told when a request fits `/design`, `/visualize` or `/cinematic` and can load it itself.
+`/research` and `/autoresearch`, and any riff with `disable-model-invocation: true`, run only when you
+type the name; when a request fits one, Recodeing tells you. [Built-in riffs](RIFFS.md) describes
 them, their tools and their settings.
 
 | Command or flag | Does |

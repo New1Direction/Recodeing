@@ -3,7 +3,7 @@
 
 use recode_core::paths::Dirs;
 use recode_ext::builtin_riffs::BUILTIN_RIFFS;
-use recode_ext::riff_book::{Fit, PartName, Reach, RiffBook};
+use recode_ext::riff_book::{Fit, PartName, Reach, RiffBook, typed_only};
 use recode_ext::riffs::RiffSource;
 use std::path::PathBuf;
 use tempfile::TempDir;
@@ -78,13 +78,13 @@ fn built_in_riffs_are_complete_and_only_name_what_exists() {
     let world = World::new();
     let book = world.book();
     let all: Vec<&str> = book
-        .all(Reach::Model)
+        .all(Reach::Used)
         .iter()
         .map(|r| r.name.as_str())
         .collect();
     let expected: Vec<&str> = BUILTIN_RIFFS.iter().map(|r| r.name).collect();
     assert_eq!(all, expected);
-    for riff in book.all(Reach::Model) {
+    for riff in book.all(Reach::Used) {
         assert_eq!(riff.source, RiffSource::Builtin);
         assert_eq!(riff.license.as_deref(), Some("Apache-2.0"));
         let sections = book.sections(riff);
@@ -107,10 +107,10 @@ fn built_in_riffs_are_complete_and_only_name_what_exists() {
             let name = entry.split(':').next().unwrap().trim().to_string();
             assert!(sections.contains(&name), "{} routes to {name}", riff.name);
         }
-        let plan = book.plan(&riff.name, &sections, Reach::Model).unwrap();
+        let plan = book.plan(&riff.name, &sections, Reach::Used).unwrap();
         assert_eq!(plan.missing, Vec::<String>::new());
         for part in &plan.parts {
-            let text = book.text(part, None, Reach::Model).unwrap();
+            let text = book.text(part, None, Reach::Used).unwrap();
             assert!(text.len() < 6_000, "{part} is {} bytes", text.len());
             assert!(
                 !text.contains("\u{2014}"),
@@ -142,6 +142,39 @@ fn a_project_riff_needs_its_name_typed_and_a_persons_riff_wins() {
     }
     let off = RiffBook::open(&world.dirs, None, &[], false);
     assert!(off.get("design", Reach::Typed).is_none());
+}
+
+/// `disable-model-invocation: true`, in the program's own riffs and in the person's.
+#[test]
+fn a_riff_only_the_person_may_start_is_out_of_the_models_reach() {
+    let world = World::new();
+    let key = "disable-model-invocation: true";
+    world.file(
+        "home/.agents/skills/visualize/SKILL.md",
+        &format!("---\nname: visualize\ndescription: mine\n{key}\n---\nMY CHARTS\n"),
+    );
+    world.own(
+        "digest",
+        "  recode-uses: \"research/conflicts\"\n",
+        "Weekly digest",
+    );
+    let book = world.book();
+    for name in ["research", "autoresearch", "visualize"] {
+        assert!(book.get(name, Reach::Model).is_none(), "{name}");
+        assert!(typed_only(book.get(name, Reach::Used).unwrap()), "{name}");
+        assert!(book.get(name, Reach::Typed).is_some(), "{name}");
+    }
+    // The built-in riff of that name does not step in for the person's own.
+    let own = book.text(&part("visualize", None), None, Reach::Typed);
+    assert!(own.unwrap().contains("MY CHARTS"));
+    let offered: Vec<&str> = book.all(Reach::Model).iter().map(|r| &*r.name).collect();
+    assert_eq!(offered, ["cinematic", "design", "digest"]);
+    // A riff may still bring in a part of it, and a request still fits it.
+    let plan = book.plan("digest", &[], Reach::Model).unwrap();
+    assert_eq!(names(&plan.parts), ["digest", "research/conflicts"]);
+    let fit = &book.fitting("Research this and cite sources", 1)[0];
+    assert!(fit.name == "research" && fit.typed_only);
+    assert!(!book.fitting("Design a landing page", 1)[0].typed_only);
 }
 
 #[test]

@@ -11,8 +11,13 @@ comes with five, each with tools behind it that do the parts a model gets wrong 
 | `/cinematic` | Scroll-driven product stories with layered pictures | Rides through the finished page and reports words that are half faded, cut off or on top of each other, and stretches with none. For models that build such a page poorly by hand, compiles it from a list of scenes |
 | `/autoresearch` | Improving one number a command can measure | Repeats the measurement, keeps a change only when it beats the noise, puts files back when not, remembers every trial |
 
-You do not have to type the name. "Draw a bar chart of `results.csv`" is matched to `visualize`,
-and the model decides whether to load it.
+For `/design`, `/visualize` and `/cinematic` you do not have to type the name. "Draw a bar chart
+of `results.csv`" is matched to `visualize`, and the model decides whether to load it.
+
+**`/research` and `/autoresearch` run only when you type the name.** They cost more and showed no
+measured gain on the largest model tried, and `/autoresearch` runs your commands again and again.
+When a request fits one, Recodeing tells you so once in a conversation. The model is not told, so
+the hint costs nothing.
 
 ```bash
 recode -p "/visualize the p99 numbers in bench/results.csv, one chart for the README"
@@ -50,6 +55,11 @@ Each riff lists phrases. A request is compared with them in the program, with no
 match adds one line to the request; it never loads the riff by itself. At most two riffs are
 suggested. `recode riffs match "..."` shows what would match and why, and `riffs.suggest = false`
 turns the suggestions off.
+
+A riff with `disable-model-invocation: true` in its front matter runs only when you type its name.
+`/research` and `/autoresearch` have it, and your own riffs can: other tools know the same key. The
+model cannot load such a riff, and is not told that a request fits it; you are. Once you have started it, the
+model can load its sections, also after a compaction. Another riff can still bring in a part of it.
 
 Riffs from your own folders (`~/.config/recode/riffs`, `~/.agents/skills`, `~/.claude/skills`)
 can be loaded by the model too, and one of yours takes the place of a built-in riff with the same
@@ -158,7 +168,7 @@ contents, commands or keys. `--json` prints the lines as they are.
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `riffs.builtin` | `true` | Offer the built-in riffs and their tools. Also `--builtin-riffs on` or `off` |
-| `riffs.suggest` | `true` | Tell the model when a request fits a riff |
+| `riffs.suggest` | `true` | Tell the model, or you, when a request fits a riff |
 | `riffs.web` | `false` | Offer `search_web` and `fetch_page`. Also `--riff-web on` or `off` |
 | `riffs.images` | `auto` | `auto`, `gemini` or `drawn` |
 | `riffs.image_key_env` | unset | Another variable that holds the image key |
@@ -221,6 +231,8 @@ the model to check itself, Recodeing checks. DemoLab has no counterpart to `/aut
 
 - Matching looks for words, not meaning. A request that says the same thing in other words gets no
   suggestion, although the model can still list the riffs and load one.
+- The hint for `/research` and `/autoresearch` goes to the person. In a script nobody may read it, so
+  type the name there.
 - A page without findings can still look poor, and `check_page` cannot tell whether an `alt` text
   is true.
 - A quote that is really in its source can be out of context, and a source can be wrong. Text in

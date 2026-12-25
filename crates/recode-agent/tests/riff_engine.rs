@@ -190,6 +190,64 @@ async fn a_riff_can_be_run_by_name_and_a_project_one_only_by_the_person() {
     assert!(run.results()[0].contains("no riff is called `house`"));
 }
 
+const STUDY: &str = "Tune the parameters in solver.py to maximize the score";
+
+#[tokio::test]
+async fn a_riff_only_the_person_may_start_is_told_to_them_and_not_to_the_model() {
+    let s = setup();
+    let mut off = s.with_riffs(vec![text("ok")], |options| options.settings.suggest = false);
+    off.turn(STUDY).await;
+    let mut run = s.with_riffs(
+        vec![
+            call("load_riff", json!({"name": "autoresearch"})),
+            call("load_riff", json!({"name": "research/conflicts"})),
+            call("load_riff", json!({})),
+            text("ok"),
+            text("ok"),
+        ],
+        |_| {},
+    );
+    let notices = run.turn(STUDY).await;
+    let hint = "begin the request with /autoresearch";
+    assert!(notices.iter().any(|n| n.contains(hint)), "{notices:?}");
+    // The hint costs nothing: the request is the one that is sent without suggestions.
+    let (plain, first) = (off.first_request(), run.first_request());
+    assert_eq!(all_text(&plain), all_text(&first));
+    let tools = serde_json::to_string(&first.tools).unwrap();
+    assert!(!tools.contains("research"), "{tools}");
+    // Once is enough.
+    let notices = run.turn("Tune the parameters again, maximize it").await;
+    assert!(!notices.iter().any(|n| n.contains(hint)), "{notices:?}");
+    let results = run.results();
+    assert!(results[0].contains("only when the person types /autoresearch"));
+    assert!(results[1].contains("only when the person types /research"));
+    assert!(results[2].contains("- design") && !results[2].contains("research"));
+}
+
+#[tokio::test]
+async fn a_riff_the_person_started_can_go_on_even_after_a_compaction() {
+    let s = setup();
+    let mut run = s.with_riffs(
+        vec![
+            text("ok"),
+            text("A summary of the work so far."),
+            call("load_riff", json!({"name": "autoresearch/measuring"})),
+            call("load_riff", json!({"name": "research"})),
+            text("ok"),
+        ],
+        |_| {},
+    );
+    run.turn("/autoresearch make solver.py score higher").await;
+    let cancel = recode_core::CancellationToken::new();
+    run.agent.handoff(None, &cancel).await.unwrap();
+    let notices = run.turn(STUDY).await;
+    assert!(!notices.iter().any(|n| n.contains("fits")), "{notices:?}");
+    let results = run.results();
+    assert!(results[0].contains("<riff part=\"autoresearch/measuring\" id="));
+    // Starting one does not open the other.
+    assert!(results[1].contains("only when the person types /research"));
+}
+
 #[tokio::test]
 async fn riff_tools_answer_to_the_gate_under_their_own_names() {
     let s = setup();

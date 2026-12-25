@@ -15,6 +15,8 @@ The picture differs by skill:
 
 On ten unseen tasks run once, Claude Sonnet 5.6 was no better with the skills (90% correct both ways) and 44% dearer. Claude Haiku 5.5 got 8 instead of 7 of 10 right and was 69% dearer, which for Haiku is $0.016 instead of $0.008 a task.
 
+**What changed because of this:** in all four rounds the model could load every skill by itself. Since then `/research` and `/autoresearch` run only when a person types the name.
+
 "Skill" and "riff" mean the same here. How they work is in [docs/RIFFS.md](docs/RIFFS.md).
 
 ## What was run
@@ -133,6 +135,7 @@ Before the five after round 3, that round showed `/cinematic` at +17 points [+2,
 
 ## Limits
 
+- **The `/research` tasks were too easy to show a gain in correct answers.** The model got all of them right without it. Harder questions could give another result.
 - **One author.** The same AI agent wrote the skills, the tasks and the graders. Tasks may favour what the skills check, even unseen ones.
 - **Corrections stop where I stopped looking.** Fifteen faults were found by reading failed checks. Faults that let a bad answer pass are harder to notice, and there may be some.
 - **Few tasks.** Eight to ten a skill cannot show a small difference. Round 3 has five and four. The sign tests count runs, and two runs of one task are not fully independent.

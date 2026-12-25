@@ -25,7 +25,7 @@ pub struct RiffSettings {
     /// Offer the riffs that come with Recodeing, their tools, and riffs loaded by the model. Off,
     /// `/name` still runs riffs from disk, and requests are the same as without this feature.
     pub builtin: bool,
-    /// Tell the model when a request fits a riff.
+    /// Tell the model when a request fits a riff, or the person when only they may start it.
     pub suggest: bool,
     /// Let riff tools read public web pages and search (`fetch_page`, `search_web`). The `web`
     /// settings choose the search service and the limits.

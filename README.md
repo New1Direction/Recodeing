@@ -60,7 +60,7 @@ recode -p "/research which of these three queues loses messages on restart? cite
 | `/cinematic` | Builds layered scroll stories, with pictures from Gemini if you have a key and drawn ones if not |
 | `/autoresearch` | Runs experiments against a score and keeps only what beats the noise |
 
-You can also just ask: a request that fits one is matched to it. Until one is used, all five together add about 1,000 characters to a request. Turn them off with `"riffs": {"builtin": false}`. How they work, and where they fall short, is in [Built-in skills](docs/RIFFS.md).
+For design, charts and scroll stories you can also just ask: a request that fits is matched. `/research` and `/autoresearch` cost more, so they run only when you type them; Recodeing tells you when a request fits. Until one is used, all five together add about 1,000 characters to a request. Turn them off with `"riffs": {"builtin": false}`. How they work, and where they fall short, is in [Built-in skills](docs/RIFFS.md).
 
 ### Unplugged
 

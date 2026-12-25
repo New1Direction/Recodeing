@@ -20,7 +20,9 @@ were reworked and frozen again, and nine more tasks were written for them (`suit
 names that start with `held_`). For these two riffs only the nine count as unseen. The report shows
 the new tasks of a run as a group of their own.
 
-No prompt names a riff. A test checks that.
+No prompt names a riff. A test checks that. Two riffs run only when their name is typed, so with riffs
+on `run.py` puts `/research` or `/autoresearch` before the prompts of those two groups. In the published
+rounds it did not: the model could still load them by itself then.
 
 ## Run it
 

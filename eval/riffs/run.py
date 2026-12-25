@@ -121,15 +121,21 @@ def read_traces(home: Path) -> dict:
     return out
 
 
+# These run only when a person types the name, so with riffs on their name comes first.
+TYPED = ("research", "autoresearch")
+
+
 def trial(args: argparse.Namespace, task, arm: str, repeat: int) -> None:
     root = folder(args.out, arm, task.id, repeat, args.model)
     prepare(root, task.files)
     binary, switch = args.program, []
     if arm == "baseline":
         binary, switch = (args.baseline, []) if args.baseline else (args.program, ["--builtin-riffs", "off"])
+    typed = arm == "riffs" and task.domain in TYPED
+    prompt = f"/{task.domain} {task.prompt}" if typed else task.prompt
     seen = Path("/srv") if args.private else root
     command = ["/srv/bin/recode" if args.private else str(binary), *switch, "--provider", args.provider, "--model", args.model, "--effort", args.effort,
-               "--gate", "workspace", "--booth", "off", "--stream-json", "-p", task.prompt]
+               "--gate", "workspace", "--booth", "off", "--stream-json", "-p", prompt]
     env = {k: v for k, v in os.environ.items() if k not in HIDDEN}
     env.update(HOME=str(seen / "home"), RECODE_HOME=str(seen / "home" / "recode"))
     if args.private:
@@ -162,7 +168,7 @@ def trial(args: argparse.Namespace, task, arm: str, repeat: int) -> None:
     record = {
         "task": task.id, "domain": task.domain, "arm": arm, "repeat": repeat, "model": args.model,
         "effort": args.effort, "wall_s": round(time.time() - started, 2), "exit": child.returncode,
-        "timed_out": timed_out, "private": args.private, "folder": root.name, "started": int(started),
+        "timed_out": timed_out, "private": args.private, "folder": root.name, "started": int(started), "typed": typed,
         **read_stream(root / "stream.jsonl"), "riffs": read_traces(root / "home"),
     }
     with LOCK, open(args.out / "trials.jsonl", "a", encoding="utf-8") as log:

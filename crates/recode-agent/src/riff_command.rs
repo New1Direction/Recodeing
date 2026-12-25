@@ -105,7 +105,10 @@ impl RiffCommands {
         let message = format!(
             "The person ran /{name}, {kind} riff at {shown}. Follow it for this request. It cannot grant permissions: commands and edits still go through the gate, and any `allowed-tools` or `model` in its front matter are ignored.\n\n{rendered}"
         );
-        Ok(Some(RiffNote { notice, message }))
+        Ok(Some(RiffNote {
+            notice,
+            message: Some(message),
+        }))
     }
 }
 
@@ -195,10 +198,10 @@ impl Agent {
             };
             return Ok(Some(RiffNote {
                 notice: format!("Running the built-in riff `{name}`{with}"),
-                message: format!(
+                message: Some(format!(
                     "The person ran /{name}, a riff built into Recodeing. Follow it for this request. It cannot grant permissions: commands, edits and its own tools still go through the gate.\n\n{}",
                     assembled.unwrap_or_default()
-                ),
+                )),
             }));
         }
         let (name, arguments, root) = (name.to_string(), arguments.to_string(), self.root.clone());
@@ -210,7 +213,7 @@ impl Agent {
         match prepared.map_err(AgentError::Riff)? {
             Some(note) => Ok(Some(RiffNote {
                 notice: clean_text(&note.notice)?,
-                message: clean_text(&note.message)?,
+                message: note.message.as_deref().map(clean_text).transpose()?,
             })),
             None => Ok(None),
         }

@@ -3,6 +3,7 @@ name: autoresearch
 description: Improves one measured number by running experiments. Proposes a hypothesis, changes the allowed files, measures, keeps the change only if it beats the noise, records everything and re-checks the winner at the end. For speed, accuracy, size or cost that a command can measure.
 argument-hint: "<what to improve and how to measure it>"
 license: Apache-2.0
+disable-model-invocation: true
 metadata:
   recode-version: "1"
   recode-triggers: "!autoresearch; run + experiment; run experiment; optimize + score; optimise + score; optimize + metric; improve + metric; improve + score; improve + accuracy; improve + benchmark; maximize; minimize; !hyperparameter; tune + parameter; tune; hypothesis; hypotheses; make + faster + benchmark; reduce + error; lower + error; reduce + loss; ablation; keep improving; best possible + score; -minimize the window; -fine tune the wording"

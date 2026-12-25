@@ -18,6 +18,10 @@
 //! ever loaded ([`RiffBook::model_notes`]). A line `{{section:name}}` in that part brings the section
 //! in for those models ([`RiffBook::sections_for_model`]).
 //!
+//! A riff with `disable-model-invocation: true` in its front matter, a key other tools know too, is
+//! started by the person and never by the model ([`typed_only`]). It still fits requests, so that the
+//! person can be told of it.
+//!
 //! # Limits
 //!
 //! - Matching looks for words, not meaning. It misses a request that says the same thing in words
@@ -52,8 +56,20 @@ const MODELS: &str = "models";
 pub enum Reach {
     /// The person typed the riff's name: their own riffs, then the project's, then built-in ones.
     Typed,
-    /// The model asked, or a request was matched: the person's own riffs, then built-in ones.
+    /// The model asked: the person's own riffs, then built-in ones, without those that only the
+    /// person may start.
     Model,
+    /// A riff in use brings it in, or a request is matched: the same, with those.
+    Used,
+}
+
+/// Whether only the person may start this riff.
+pub fn typed_only(riff: &Riff) -> bool {
+    match riff.extra.get("disable-model-invocation") {
+        Some(Value::Bool(yes)) => *yes,
+        Some(Value::String(text)) => text.trim().eq_ignore_ascii_case("true"),
+        _ => false,
+    }
 }
 
 /// A riff that fits a request.
@@ -65,6 +81,8 @@ pub struct Fit {
     pub found: Vec<String>,
     /// The sections that fit.
     pub sections: Vec<String>,
+    /// Only the person may start it ([`typed_only`]).
+    pub typed_only: bool,
 }
 
 /// The body of a riff, or one of its sections, that belongs in the conversation.
@@ -125,6 +143,8 @@ impl RiffBook {
             .get(name)
             .filter(|riff| reach == Reach::Typed || riff.source.is_own())
             .or_else(|| self.builtin.iter().find(|riff| riff.name == name))
+            // Last, so that a built-in riff never stands in for the person's own of that name.
+            .filter(|riff| reach != Reach::Model || !typed_only(riff))
     }
 
     /// Every riff this reach can use, sorted by name.
@@ -341,9 +361,9 @@ impl RiffBook {
                 },
             };
             let whole = part.section.is_none();
-            if self.add(part, Reach::Model, plan)
+            if self.add(part, Reach::Used, plan)
                 && whole
-                && let Some(next) = self.get(used, Reach::Model)
+                && let Some(next) = self.get(used, Reach::Used)
             {
                 self.add_uses(next, depth + 1, plan)?;
             }
@@ -355,7 +375,7 @@ impl RiffBook {
     pub fn fitting(&self, request: &str, limit: usize) -> Vec<Fit> {
         let words = Words::of(request);
         let mut fits: Vec<Fit> = self
-            .all(Reach::Model)
+            .all(Reach::Used)
             .into_iter()
             .filter_map(|riff| {
                 let mut triggers = metadata(riff, "recode-triggers");
@@ -368,6 +388,7 @@ impl RiffBook {
                     score,
                     found,
                     sections: self.sections_for(riff, &words),
+                    typed_only: typed_only(riff),
                 })
             })
             .collect();

@@ -47,10 +47,12 @@ impl Agent {
         self.messages.push(message);
         if let Some(riff) = riff {
             on_update(Update::Notice(&riff.notice));
-            let mut message = Message::user(riff.message);
-            message.meta.kind = recode_core::MessageKind::Harness;
-            self.append_message(&message).await?;
-            self.messages.push(message);
+            if let Some(text) = riff.message {
+                let mut message = Message::user(text);
+                message.meta.kind = recode_core::MessageKind::Harness;
+                self.append_message(&message).await?;
+                self.messages.push(message);
+            }
         }
         if let Some(guidance) = self.pending_guidance.take() {
             // Guidance may have been committed by an untrusted project. Keep it at user-message

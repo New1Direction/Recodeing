@@ -8,7 +8,7 @@ use recode_agent::{Agent, RiffOptions, RunnableRiff};
 use recode_core::config::Settings;
 use recode_core::paths::Dirs;
 use recode_core::riff_config::DEFAULT_IMAGE_KEY_ENVS;
-use recode_ext::riff_book::{PartName, Reach, RiffBook};
+use recode_ext::riff_book::{PartName, Reach, RiffBook, typed_only};
 use serde_json::Value;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -146,6 +146,9 @@ fn answer(args: RiffsArgs) -> Result<String> {
                     riff.source,
                     terminal_safe(&about)
                 ));
+                if typed_only(riff) {
+                    out.push_str("    runs only when you type its name\n");
+                }
                 let sections = book.sections(riff);
                 if !sections.is_empty() {
                     out.push_str(&format!("    sections: {}\n", sections.join(", ")));
@@ -184,6 +187,9 @@ fn answer(args: RiffsArgs) -> Result<String> {
                 ));
                 if !fit.sections.is_empty() {
                     out.push_str(&format!(", sections: {}", fit.sections.join(", ")));
+                }
+                if fit.typed_only {
+                    out.push_str(", runs only when you type its name");
                 }
                 out.push('\n');
             }

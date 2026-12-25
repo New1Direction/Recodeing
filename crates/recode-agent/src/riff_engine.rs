@@ -5,7 +5,8 @@
 //!
 //! 1. Two small tool descriptions, always the same, so the provider's prompt cache holds:
 //!    `load_riff` and `use_riff_tool`.
-//! 2. When a request fits a riff, one line that says so ([`Agent::prepare_riffs`]).
+//! 2. When a request fits a riff, one line that says so ([`Agent::prepare_riffs`]). For a riff that
+//!    only the person may start, the line goes to the person and costs nothing.
 //! 3. A riff's text when the person types `/name` or the model calls `load_riff`.
 //! 4. A section of it, when that part of the work starts.
 //! 5. A tool's full description, inside the section that needs it.
@@ -18,7 +19,9 @@
 //! - Riff text gives no permission. Every riff tool goes through the gate as itself.
 //! - The main model and its effort are not changed: either would throw away the prompt cache.
 //!   Routing chooses helpers, their effort, and the output limit ([`route`]).
-//! - A project's riff is loaded only when the person types its name.
+//! - A project's riff is loaded only when the person types its name. So is one that says
+//!   `disable-model-invocation: true`. While its text is in the conversation, which a compaction
+//!   keeps, the model can load its sections.
 
 pub(crate) mod load;
 pub(crate) mod route;
@@ -77,18 +80,27 @@ pub(crate) struct RiffEngine {
     pub(crate) stops: Mutex<HashMap<PathBuf, Vec<f64>>>,
     /// The text of web pages read in this conversation, by address.
     pub(crate) pages: Mutex<BTreeMap<String, String>>,
+    /// Riffs the person was told of. Once is enough.
+    pub(crate) hinted: Mutex<HashSet<String>>,
 }
 
 impl RiffEngine {
     pub(crate) fn web_on(&self) -> bool {
         self.options.settings.web
     }
+
+    /// `true` the first time.
+    fn hint_once(&self, name: &str) -> bool {
+        self.hinted
+            .lock()
+            .is_ok_and(|mut hinted| hinted.insert(name.to_string()))
+    }
 }
 
-/// `text` for a harness message, and a line for the person.
+/// A line for the person, and the text of a harness message when the model gets one too.
 pub(crate) struct RiffNote {
     pub(crate) notice: String,
-    pub(crate) message: String,
+    pub(crate) message: Option<String>,
 }
 
 pub(crate) fn specs() -> Vec<ToolSpec> {
@@ -96,10 +108,9 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec::builtin(
             "load_riff",
             "Load instructions for a kind of work, and the tools that go with them. Built in: \
-             autoresearch (improve a measured number by experiments), cinematic (scroll-driven \
-             product pages), design (web interfaces), research (cited answers from several \
-             sources), visualize (charts, diagrams, interactive figures). Load one before work it \
-             fits, and a section when you reach that part. Without a name, lists every riff.",
+             cinematic (scroll-driven product pages), design (web interfaces), visualize (charts, \
+             diagrams, interactive figures). Load one before work it fits, and a section when you \
+             reach that part. Without a name, lists every riff.",
             json!({
                 "type": "object",
                 "properties": {
@@ -164,6 +175,7 @@ impl Agent {
                 drawn: Mutex::default(),
                 stops: Mutex::default(),
                 pages: Mutex::default(),
+                hinted: Mutex::default(),
             })
         });
     }
@@ -215,19 +227,31 @@ impl Agent {
             return Ok(None);
         };
         let seen = self.parts_seen();
-        let fits: Vec<Fit> = book
-            .fitting(typed, MAX_SUGGESTED)
+        let (mut hints, mut fits): (Vec<Fit>, Vec<Fit>) = book
+            .fitting(typed, usize::MAX)
             .into_iter()
             .filter(|fit| !seen.contains(&format!("riff:{}", fit.name)))
-            .collect();
-        if fits.is_empty() {
-            return Ok(None);
-        }
-        for fit in &fits {
+            .partition(|fit| fit.typed_only);
+        fits.truncate(MAX_SUGGESTED);
+        hints.truncate(1);
+        hints.retain(|fit| engine.hint_once(&fit.name));
+        for fit in fits.iter().chain(&hints) {
             self.trace_riff(
                 "matched",
-                json!({"riff": fit.name, "score": fit.score, "found": fit.found, "sections": fit.sections}),
+                json!({"riff": fit.name, "score": fit.score, "found": fit.found, "sections": fit.sections, "typed_only": fit.typed_only}),
             );
+        }
+        let hint = hints.first().map(|fit| {
+            format!(
+                "This fits /{name}, which runs only when you ask for it: begin the request with /{name}",
+                name = fit.name
+            )
+        });
+        if fits.is_empty() {
+            return Ok(hint.map(|notice| RiffNote {
+                notice,
+                message: None,
+            }));
         }
         let named: Vec<String> = fits
             .iter()
@@ -240,13 +264,17 @@ impl Agent {
             })
             .collect();
         let names: Vec<&str> = fits.iter().map(|fit| fit.name.as_str()).collect();
+        let mut notice = format!("This fits the riff {}", names.join(" and "));
+        if let Some(hint) = hint {
+            notice.push_str(&format!(". {hint}"));
+        }
         Ok(Some(RiffNote {
-            notice: format!("This fits the riff {}", names.join(" and ")),
-            message: format!(
+            notice,
+            message: Some(format!(
                 "This request fits a riff: {}. Call load_riff with its name and those sections \
                  before you start. Skip it if the request is not that kind of work.",
                 named.join("; ")
-            ),
+            )),
         }))
     }
 
@@ -325,11 +353,13 @@ impl Agent {
                 .unwrap_or(section)
                 .to_string()
         }));
+        // A riff that is in use may go on, whoever started it.
+        let in_use = self.parts_seen().contains(&format!("riff:{name}"));
         let ask = Load {
             name,
             sections,
             arguments: input.arguments,
-            reach: Reach::Model,
+            reach: if in_use { Reach::Used } else { Reach::Model },
             model: self.model.clone(),
         };
         match self.assemble_riff(ask).await {
