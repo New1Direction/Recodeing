@@ -178,7 +178,7 @@ fn a_project_may_make_switches_and_limits_stricter_but_not_looser() {
     }));
     let applied = fx.untrusted();
     let s = &applied.settings;
-    assert_eq!(s.limits.max_steps, 100, "raised: held back");
+    assert_eq!(s.limits.max_steps, Some(100), "raised: held back");
     assert_eq!(s.limits.max_parallel_tools, 2, "lowered: applied");
     assert_eq!(
         s.limits.max_cost_micro_usd,
@@ -214,7 +214,7 @@ fn a_project_may_make_switches_and_limits_stricter_but_not_looser() {
     );
 
     let trusted = fx.trusted();
-    assert_eq!(trusted.settings.limits.max_steps, 500);
+    assert_eq!(trusted.settings.limits.max_steps, Some(500));
     assert!(!trusted.settings.gate.deny_secret_reads);
     assert!(!trusted.settings.gate.hide_credentials);
 }

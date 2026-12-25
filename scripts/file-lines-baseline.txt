@@ -14,7 +14,7 @@
 1549 crates/recode-ext/src/charts.rs
 929 crates/recode-ext/src/jsonc.rs
 966 crates/recode-ext/src/riffs.rs
-1117 crates/recode-ext/src/settings.rs
+1090 crates/recode-ext/src/settings.rs
 1156 crates/recode-ext/tests/charts.rs
 883 crates/recode-ext/tests/riffs.rs
 1339 crates/recode-ext/tests/settings.rs
@@ -81,7 +81,7 @@
 1442 crates/recode-tui/src/state.rs
 932 crates/recode/src/evaluation.rs
 1879 crates/recode/src/line.rs
-4949 crates/recode/src/main.rs
+4946 crates/recode/src/main.rs
 1099 crates/recode/tests/capabilities.rs
 4676 crates/recode/tests/cli.rs
 1014 crates/recode/tests/evaluation_cli.rs

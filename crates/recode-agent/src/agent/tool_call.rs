@@ -189,6 +189,9 @@ impl Agent {
                     call.name
                 )));
             }
+            if self.helper_is_ruled_out(&call.name) {
+                return Ok(ToolOutput::error(super::NO_HELPERS));
+            }
             return Ok(ToolOutput::error(format!("unknown tool `{}`", call.name)));
         };
         if let Some(output) = invalid_input_output(call) {

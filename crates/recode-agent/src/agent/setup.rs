@@ -37,6 +37,7 @@ impl Agent {
             failed: false,
             reopened_notice: None,
             call_notes: std::sync::Mutex::default(),
+            limits: super::TurnLimits::default(),
             stop_blocks: 0,
             pending_hook_context: None,
             overdubs_counted: None,
@@ -494,6 +495,10 @@ impl Agent {
         if self.keep_rolling.is_some() && matches!(self.profile, AgentProfile::Normal) {
             limit = limit.max(super::finish::KEEP_ROLLING_REQUEST_LIMIT);
         }
+        // What the person set stands, whatever raised or lowered the built-in limit.
+        if let (AgentProfile::Normal, Some(max)) = (self.profile, self.limits.max_requests) {
+            limit = max;
+        }
         self.request_cap.map_or(limit, |cap| cap.min(limit))
     }
 
@@ -507,8 +512,11 @@ impl Agent {
         left
     }
 
-    pub fn raise_turn_request_limit(&mut self, limit: u32) {
-        self.normal_turn_request_limit = self.normal_turn_request_limit.max(limit as usize);
+    /// Raise the built-in limit of a turn to `limit`, if there is one. `limits.max_steps` in the
+    /// settings still holds.
+    pub fn raise_turn_request_limit(&mut self, limit: Option<u32>) {
+        let limit = limit.map_or(0, |limit| limit as usize);
+        self.normal_turn_request_limit = self.normal_turn_request_limit.max(limit);
     }
 
     /// Select the permission mode before starting a turn.

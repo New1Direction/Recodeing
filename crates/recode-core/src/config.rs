@@ -666,16 +666,18 @@ impl Default for UiSettings {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Limits {
-    /// Model requests in one turn.
-    pub max_steps: u32,
+    /// Model requests in one turn. `None` means the built-in limit, 100, which unplugged mode, keep
+    /// rolling and `--max-requests` raise. A number set here holds against all of them.
+    pub max_steps: Option<u32>,
     /// Tool calls run at the same time.
     pub max_parallel_tools: u32,
-    /// How deep overdubs may nest. `1` means the main agent may start overdubs and they may not.
+    /// How deep overdubs may nest. `0` means no overdubs at all. `1` means the main agent may start
+    /// overdubs and they may not, which is as deep as they go: a higher number changes nothing.
     pub max_overdub_depth: u8,
     /// Milliseconds without a byte from the provider before a request is abandoned.
     pub idle_timeout_ms: u64,
-    /// Stop a turn after this many identical failing tool calls in a row.
-    pub max_identical_failures: u32,
+    /// Stop a turn after this many identical failing tool calls in a row. `None` means never.
+    pub max_identical_failures: Option<u32>,
     /// Spend ceiling for one take, in micro-dollars. `None` means no ceiling.
     pub max_cost_micro_usd: Option<u64>,
     /// Milliseconds the dashboard's Oracle and Librarian wait for a model's whole answer before
@@ -686,11 +688,11 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            max_steps: 200,
+            max_steps: None,
             max_parallel_tools: 8,
             max_overdub_depth: 1,
             idle_timeout_ms: 300_000,
-            max_identical_failures: 3,
+            max_identical_failures: None,
             max_cost_micro_usd: None,
             dashboard_ask_timeout_ms: 15_000,
         }

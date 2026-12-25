@@ -462,7 +462,7 @@ impl Agent {
                 }
                 StopReason::ToolUse if !calls.is_empty() => {
                     if index + 1 == max_requests {
-                        return Err(AgentError::Limit(max_requests));
+                        return Err(self.out_of_requests(max_requests, &calls).await);
                     }
                     let mut results = Vec::with_capacity(calls.len());
                     let mut question_closed = false;
@@ -746,6 +746,7 @@ impl Agent {
                             self.messages.push(message);
                         }
                     }
+                    self.stop_if_stuck()?;
                     self.activate_nested_guidance(&step_paths).await?;
                     let delivered = self
                         .append_steering(&mut steering, on_update, on_observation, cancel)

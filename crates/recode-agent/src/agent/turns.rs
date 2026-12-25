@@ -298,6 +298,7 @@ impl Agent {
         self.withheld_replies = 0;
         // Before anything is recorded, so that a message a hook objects to leaves no trace.
         self.begin_hooks();
+        self.begin_limits();
         self.pending_hook_context = self.prompt_hooks(&prompt, &mut on_update, &cancel).await?;
         self.delegate_calls.store(0, Ordering::Relaxed);
         self.begin_background_turn(&mut on_update, &mut on_observation)
@@ -378,7 +379,9 @@ impl Agent {
         let last_context = match (result, end) {
             (Ok(ctx), Ok(())) => ctx,
             (Err(err), Ok(())) => {
-                self.failed = true;
+                // A turn of the person's that a limit ended is whole, and the next one can begin.
+                self.failed = !(matches!(self.profile, AgentProfile::Normal)
+                    && super::ended_by_a_limit(err.code()));
                 self.cancelled_cleanly = cancel.is_cancelled()
                     && (matches!(&err, AgentError::Stop(_)) || err.code() == "cancelled");
                 return Err(err);
@@ -505,6 +508,7 @@ impl Agent {
                 tools.push(recall::read_spec());
             }
         }
+        tools.retain(|tool| !self.helper_is_ruled_out(&tool.name));
         tools
     }
 

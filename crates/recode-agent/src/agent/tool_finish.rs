@@ -56,6 +56,7 @@ impl Agent {
             push_seen_paths_for_call(&call, &self.root, &mut seen);
             self.record_read_paths(seen);
         }
+        self.count_failure(&call, output.is_error);
         let from_hooks = self
             .after_tool_hooks(&call, &output, on_update, cancel)
             .await?;

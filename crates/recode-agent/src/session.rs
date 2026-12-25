@@ -99,6 +99,10 @@ pub(crate) async fn attach(
             db.create_take(&NewTake::new(root.clone(), root, Gain::Hot, chosen_model))?
         };
         let messages: Vec<Message> = db.context(&take.id)?.into_iter().map(|stored| stored.message).collect();
+        // Versions up to 1.29.0 left the last calls of a turn at its limit without an answer.
+        if messages.last().is_some_and(|last| !last.tool_calls().is_empty()) {
+            return Err(AgentError::Session("the last turn did not finish safely; start a new conversation".into()));
+        }
         for message in &messages { crate::require_clean(&serde_json::to_value(message)?)?; }
         let ends = call_ends(db, &take.id)?;
         Ok((take.id, messages, ends, notice))
@@ -119,7 +123,9 @@ fn may_continue_after(run: &RunRecord) -> bool {
     match run.state {
         RunState::Finished | RunState::Interrupted => true,
         RunState::Failed => run.error_code.as_deref().is_some_and(|code| {
-            code == "history_changed" || BudgetError::stopped_before_sending(code)
+            code == "history_changed"
+                || BudgetError::stopped_before_sending(code)
+                || crate::agent::ended_by_a_limit(code)
         }),
         RunState::Running => false,
     }

@@ -143,8 +143,10 @@ pub enum AgentError {
     Mcp(String),
     #[error("model did not complete the turn: {0}")]
     Stop(String),
-    #[error("the turn exceeded its limit of {0} model requests")]
+    #[error("the turn reached its limit of {0} model requests")]
     Limit(usize),
+    #[error("the turn stopped: the same `{tool}` call failed {times} times in a row")]
+    Stuck { tool: String, times: u32 },
     #[error("keep rolling stopped: {0}")]
     Rolling(String),
     #[error(transparent)]
@@ -167,6 +169,7 @@ impl Coded for AgentError {
             Self::Mcp(_) => "mcp_error",
             Self::Stop(_) => "turn_incomplete",
             Self::Limit(_) => "turn_limit",
+            Self::Stuck { .. } => "identical_failures",
             Self::Rolling(_) => "keep_rolling_stopped",
             Self::Budget(error) => error.code(),
         }
@@ -424,6 +427,8 @@ pub struct Agent {
     reopened_notice: Option<String>,
     /// What hooks said about calls that have no result yet, by call id.
     call_notes: std::sync::Mutex<HashMap<String, agent::CallNotes>>,
+    /// The person's limits for a turn.
+    limits: agent::TurnLimits,
     /// How often `Stop` hooks have sent the agent back to work in this turn.
     stop_blocks: u32,
     /// What `UserPromptSubmit` hooks added to the message this turn begins with.

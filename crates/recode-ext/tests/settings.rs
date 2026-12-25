@@ -126,7 +126,7 @@ fn later_layers_win_key_by_key() {
         "null removed the user's value, so the default is back"
     );
     assert_eq!(s.ui.leader, "ctrl+a", "sibling keys survive a deep merge");
-    assert_eq!(s.limits.max_steps, 3, "overrides beat both files");
+    assert_eq!(s.limits.max_steps, Some(3), "overrides beat both files");
     assert_eq!(s.limits.max_parallel_tools, 2);
     assert!(!s.tape.enabled);
 
@@ -385,7 +385,7 @@ fn a_file_that_does_not_parse_is_reported_and_skipped() {
 
     assert_eq!(
         loaded.merged_untrusted().limits.max_steps,
-        7,
+        Some(7),
         "the good file still counts"
     );
     assert_eq!(
@@ -715,7 +715,7 @@ fn writing_a_setting_keeps_the_rest_of_the_file() {
 
     let loaded = fixture.load(None).unwrap();
     assert!(loaded.merged_untrusted().ui.sound);
-    assert_eq!(loaded.merged_untrusted().limits.max_steps, 50);
+    assert_eq!(loaded.merged_untrusted().limits.max_steps, Some(50));
     assert_eq!(loaded.merged_untrusted().gain.default, Gain::Hot);
     assert!(loaded.warnings.is_empty());
 

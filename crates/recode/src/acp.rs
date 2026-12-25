@@ -30,8 +30,6 @@ use std::sync::Arc;
 /// Output tokens asked for per model request when a spend ceiling needs a budget, as in a
 /// terminal run.
 const OUTPUT_PER_REQUEST: u32 = 8192;
-/// Read-only tools run at most this many at a time unless the settings say otherwise.
-const DEFAULT_PARALLEL_TOOLS: usize = 8;
 
 #[derive(Args, Clone, Debug)]
 pub(super) struct AcpArgs {
@@ -257,9 +255,7 @@ fn configure(
     if args.mock.is_none() || bounce_explicit {
         agent.set_bounce(settings.bounce.clone());
     }
-    agent.set_max_parallel_tools(
-        usize::try_from(settings.limits.max_parallel_tools).unwrap_or(DEFAULT_PARALLEL_TOOLS),
-    );
+    agent.set_limits(&settings.limits);
     if loaded.is_set(&["web", "search"]) && settings.web.search == WebSearchBackend::Provider {
         agent.set_server_tools(vec![ServerTool::WebSearch { max_uses: None }]);
     }
