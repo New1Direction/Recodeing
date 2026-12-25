@@ -45,6 +45,15 @@ pub(crate) struct Assembled {
 /// The parts named in `text`: `riff:<name>` and `id:<id>` for each `<riff part= id=>`, and
 /// `tool:<name>` for each tool description.
 pub(crate) fn marks(text: &str, seen: &mut HashSet<String>) {
+    // This reads the whole conversation before each request, and most text has no mark. Looking for
+    // one character is several times faster than looking for a word.
+    let marked = |(at, _): (usize, &str)| {
+        let rest = &text[at..];
+        rest.starts_with("<riff ") || rest.starts_with("<tool ")
+    };
+    if !text.match_indices('<').any(marked) {
+        return;
+    }
     let value = |rest: &str, key: &str| -> Option<String> {
         let line = rest.split('>').next()?;
         let start = line.find(&format!("{key}=\""))? + key.len() + 2;

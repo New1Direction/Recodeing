@@ -34,6 +34,7 @@ impl Agent {
             gate,
             guarded,
             messages: Vec::new(),
+            checked: crate::checked_history::CheckedHistory::default(),
             failed: false,
             reopened_notice: None,
             call_notes: std::sync::Mutex::default(),

@@ -17,15 +17,19 @@ fn request_hash_covers_the_exact_schema_without_weakening_other_scans() {
         server: "local".into(),
     };
     request.tools.push(tool);
-    let first = checked_request_hash(&request).unwrap();
+    let first = checked_history::CheckedHistory::default()
+        .check(&mut request)
+        .unwrap();
     request.tools[0].input_schema["properties"]["api_key"]["description"] =
         serde_json::json!("Reference two");
-    let second = checked_request_hash(&request).unwrap();
+    let second = checked_history::CheckedHistory::default()
+        .check(&mut request)
+        .unwrap();
     assert_ne!(first, second, "the actual schema must be hashed");
 
     request.tools[0].source = recode_core::ToolSource::Builtin;
     assert!(matches!(
-        checked_request_hash(&request),
+        checked_history::CheckedHistory::default().check(&mut request),
         Err(AgentError::Redaction)
     ));
     request.tools[0].source = recode_core::ToolSource::Mcp {
@@ -35,7 +39,7 @@ fn request_hash_covers_the_exact_schema_without_weakening_other_scans() {
         .system
         .push(SystemPart::stable(format!("sk-{}", "j".repeat(32))));
     assert!(matches!(
-        checked_request_hash(&request),
+        checked_history::CheckedHistory::default().check(&mut request),
         Err(AgentError::Redaction)
     ));
 }

@@ -17,6 +17,7 @@ pub use ask_choice::valid_choice_answer;
 mod batch_read;
 pub mod bench;
 pub mod budget;
+mod checked_history;
 mod checklist;
 mod checkpoint;
 mod citations;
@@ -422,6 +423,8 @@ pub struct Agent {
     gate: Gate,
     guarded: Arc<GuardedSet>,
     messages: Vec<Message>,
+    /// The messages of the last request, already checked.
+    checked: checked_history::CheckedHistory,
     failed: bool,
     /// What to tell the person about a conversation whose last turn a crash cut off.
     reopened_notice: Option<String>,
@@ -734,16 +737,14 @@ fn checked_hash(value: &impl Serialize) -> Result<String, AgentError> {
     hash_after_scan(&value, &value)
 }
 
-fn checked_request_hash(request: &ModelRequest) -> Result<String, AgentError> {
-    if !request
-        .tools
-        .iter()
-        .any(|tool| matches!(&tool.source, recode_core::ToolSource::Mcp { .. }))
-    {
-        return checked_hash(request);
-    }
+/// The JSON of a request that has no credential in it. The schemas of MCP tools are scanned by a rule
+/// of their own.
+fn checked_json(request: &ModelRequest) -> Result<Vec<u8>, AgentError> {
     let value = serde_json::to_value(request)?;
-    if let Value::Object(map) = &value {
+    let from_mcp = |tool: &ToolSpec| matches!(&tool.source, recode_core::ToolSource::Mcp { .. });
+    if let Value::Object(map) = &value
+        && request.tools.iter().any(from_mcp)
+    {
         for (key, field) in map {
             if key == "tools" {
                 let mut tools_wrapper = serde_json::json!({ "tools": field.clone() });
@@ -758,8 +759,7 @@ fn checked_request_hash(request: &ModelRequest) -> Result<String, AgentError> {
     } else {
         require_clean(&value)?;
     }
-    let encoded = serde_json::to_vec(&value)?;
-    Ok(hex::encode(recode_ffi::sha256(&encoded)))
+    Ok(serde_json::to_vec(&value)?)
 }
 
 fn hash_after_scan(value: &Value, scan_value: &Value) -> Result<String, AgentError> {
