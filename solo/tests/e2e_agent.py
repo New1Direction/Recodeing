@@ -322,13 +322,20 @@ def test_idle_session_does_not_wake():
         solo.ask("waiting.add", event="file", path="f")
         time.sleep(2.5)  # worker threads leave after two seconds
         before = solo.ask("stats")["loop_wakeups"]
-        ticks = lambda: open(f"/proc/{solo.process.pid}/stat").read().split()[13:15]  # noqa: E731
-        linux = os.path.exists("/proc/self/stat")
-        cpu = ticks() if linux else None
+        time.sleep(0.2)  # and the answer is behind it
+        # Nanoseconds the event loop has run. Read before the next question, whose answer costs some too.
+        counter = f"/proc/{solo.process.pid}/schedstat"
+        linux = os.path.exists(counter)
+
+        def used():
+            with open(counter) as f:
+                return int(f.read().split()[0])
+        cpu = used() if linux else None
         time.sleep(3)
+        spent = used() - cpu if linux else 0
         assert solo.ask("stats")["loop_wakeups"] - before <= 2, "an idle session woke up"
         if linux:
-            assert ticks() == cpu
+            assert spent == 0, f"{spent} ns in 3 s of doing nothing"
             assert len(os.listdir(f"/proc/{solo.process.pid}/task")) == 1
     model.close()
 
