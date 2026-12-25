@@ -114,6 +114,8 @@ pub fn list_directory(
 
 /// List up to the entry limit; the boolean reports whether another entry was observed.
 /// Byte-limit errors return no partial listing. Ordering and entry types may change immediately.
+/// Links are not counted, which saves inspecting each file: a hard-linked file is reported as
+/// `Regular`, or as `HardLinkedRegular` on a filesystem whose listings carry no types.
 pub fn list_directory_prefix(
     directory: &File,
     max_entries: u32,

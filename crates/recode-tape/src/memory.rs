@@ -533,10 +533,21 @@ fn collect_md_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    let mut children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    // The type comes with the listing; only a symlink needs a look at what it points to.
+    let mut children: Vec<(PathBuf, bool)> = entries
+        .flatten()
+        .map(|entry| {
+            let path = entry.path();
+            let is_dir = match entry.file_type() {
+                Ok(kind) if !kind.is_symlink() => kind.is_dir(),
+                _ => path.is_dir(),
+            };
+            (path, is_dir)
+        })
+        .collect();
     children.sort();
-    for path in children {
-        if path.is_dir() {
+    for (path, is_dir) in children {
+        if is_dir {
             collect_md_files(&path, out);
         } else if path.extension().and_then(|e| e.to_str()) == Some("md")
             && path.file_name().and_then(|n| n.to_str()) != Some("INDEX.md")

@@ -465,7 +465,8 @@ pub(crate) fn prepare(conn: &mut Connection, label: &str, now_ms: u64) -> Result
     enable_wal(conn, label)?;
     // FULL: every commit is synced before it returns, so a `sent` row survives a crash of the
     // process or of the operating system, and the request it announces is never forgotten.
-    // NORMAL would only survive a process crash.
+    // NORMAL would only survive a process crash. A few writes that nothing outside the database
+    // depends on ask for NORMAL and are synced by the next FULL commit: see `flush::Flush`.
     //
     // Limit: on macOS a sync hands the data to the drive but does not make the drive flush its
     // own cache (that takes `PRAGMA fullfsync`, which is off here and slows every commit). A

@@ -540,17 +540,17 @@ fn try_stage_overlayfs(root: &Path, max_files: usize) -> Result<StagedWorkspace,
         let Ok(rel) = src_path.strip_prefix(&root) else {
             continue;
         };
-        let Ok(meta) = std::fs::symlink_metadata(src_path) else {
+        let Some(kind) = entry.file_type() else {
             continue;
         };
-        if sensitive_project_path(rel) || meta.file_type().is_symlink() {
+        if sensitive_project_path(rel) || kind.is_symlink() {
             if let Err(err) = remove_overlay_entry(&merged.join(rel)) {
                 cleanup_mount();
                 return Err(format!("Could not mask protected entry in overlay: {err}"));
             }
             continue;
         }
-        if meta.is_file() {
+        if kind.is_file() {
             files_staged = files_staged.saturating_add(1);
             if files_staged >= max_files {
                 break;
@@ -610,23 +610,23 @@ fn stage_walk_copy(
         let Ok(rel) = src_path.strip_prefix(root) else {
             continue;
         };
-        if sensitive_project_path(rel) {
-            continue;
-        }
-        let Ok(meta) = std::fs::symlink_metadata(src_path) else {
-            continue;
-        };
-        if meta.file_type().is_symlink() {
+        // Links and special files are not staged. The listing gave the type of every entry.
+        let kind = entry.file_type();
+        if sensitive_project_path(rel) || !kind.is_some_and(|kind| kind.is_dir() || kind.is_file())
+        {
             continue;
         }
         let dst_path = staged.path().join(rel);
-        if meta.is_dir() {
+        if kind.is_some_and(|kind| kind.is_dir()) {
             let _ = std::fs::create_dir_all(&dst_path);
             continue;
         }
-        if !meta.is_file() {
+        let Some(meta) = std::fs::symlink_metadata(src_path)
+            .ok()
+            .filter(|meta| meta.is_file())
+        else {
             continue;
-        }
+        };
         let len = meta.len();
         if len > max_file_bytes || total_bytes.saturating_add(len) > max_total_bytes {
             continue;

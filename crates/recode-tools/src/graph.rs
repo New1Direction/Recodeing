@@ -5,7 +5,6 @@ use ignore::WalkBuilder;
 use recode_core::ToolOutput;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::Read;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -567,19 +566,9 @@ fn build_code_graph_inner(
             continue;
         };
         let Ok(meta) = file.metadata() else { continue };
-        if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
+        let Some(bytes) = crate::read::read_text_bytes(file, MAX_FILE_BYTES) else {
             continue;
-        }
-        let mut bytes = Vec::new();
-        if file
-            .take(MAX_FILE_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .is_err()
-            || bytes.len() as u64 > MAX_FILE_BYTES
-            || bytes.contains(&0)
-        {
-            continue;
-        }
+        };
         let Ok(original) = String::from_utf8(bytes) else {
             continue;
         };
