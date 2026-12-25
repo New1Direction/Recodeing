@@ -156,10 +156,14 @@ Run a shell command and return its output.
   repeated on its own. Limits: a descendant that left the process group can outlive the timeout.
 - Ctrl-C in a normal agent turn requests termination of the command's process group and waits for
   cleanup. Effects already made are not undone, and descendants that leave the group can survive.
-- The process runner retains up to 64 KiB per stream. If either stream was cut, or the process was
-  interrupted, both streams are omitted from the result: a partial credential may no longer match
-  redaction rules. The result reports the omission and any known exit status; it is not rerun.
-  VM output is similarly omitted when its captured stream was cut.
+- The process runner keeps the first 16 KiB and the last 48 KiB of each stream. The result shows both
+  parts and says how many bytes are missing between them. The command is not run again.
+- A credential that was cut in two no longer looks like one to the redaction rules, so nothing that
+  could be part of one is shown. Beside a gap, unfinished lines are left out. Of a command that
+  timed out, was killed or was interrupted, the last word of an unfinished last line is left out, and
+  the whole line if it has a quote in it. What can be the rest of a private key is left out too.
+  **Limits:** a line longer than what is kept is not shown at all, and VM output is still omitted
+  whole when it was cut.
 
 Result text:
 

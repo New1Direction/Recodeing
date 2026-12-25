@@ -41,7 +41,7 @@ recode config status --json
 
 ## Limits
 
-- **Built-in command truncation scope:** `max_output_bytes` applies to built-in `execute_command` tool runs whose native stdout/stderr capture finished cleanly; incomplete captures (timeouts, kills, or OS pipe drops) keep output omitted for redaction safety. `recode` VM execution still uses the standard incomplete-output guard.
+- **Built-in command truncation scope:** `max_output_bytes` applies to built-in `execute_command` tool runs. Of a capture that is not whole (timeouts, kills, or more than 64 KiB in a stream) the overflow log holds only what was captured, and unfinished lines beside each cut are left out for redaction safety. `recode` VM execution omits an incomplete capture whole.
 - **Overflow log retention:** Auto-pruning runs when a new overflow log is written, ignores symlinks and files not matching `cmd-*.log`, and uses best-effort directory/file permissions (`0700`/`0600` on Unix).
 - **AST dump blocker scope:** Uses `recode_gate::shell::parse` (same syntax model as the command guard); aliases, runtime shell functions, or commands generated inside scripts are not visible prior to execution, and stdout size of arbitrary custom scripts cannot be predicted statically.
 - **Config sync hygiene:** `recode config push` blocks recognized secret patterns and credential-like filenames, and redacts embedded credentials in remote URLs shown by `status`; secrets in custom unrecognized formats can still slip through if explicitly placed in an unignored file, and `pull`/`push` require `git` on `PATH` and pre-configured SSH/Git auth.

@@ -1,13 +1,16 @@
 use std::ffi::{CStr, CString, OsStr, OsString, c_char, c_int, c_void};
 use std::fs::File;
+use std::ops::Range;
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::ptr::{self, NonNull};
 
 use recode_core::config::BoothNetwork;
+use retained::{KEPT_HEAD, KEPT_TAIL, Retained, split_at_gap};
 
 mod files;
+mod retained;
 mod staging;
 
 pub use files::{
@@ -248,6 +251,11 @@ pub struct ProcessResult {
     pub stderr: String,
     pub stdout_dropped: u64,
     pub stderr_dropped: u64,
+    /// Where the note about the dropped bytes stands in `stdout`: what comes before it is the start
+    /// of the stream and what follows is its end. `None` when nothing was dropped.
+    pub stdout_gap: Option<Range<usize>>,
+    /// The same for `stderr`.
+    pub stderr_gap: Option<Range<usize>>,
 }
 
 /// Host capabilities reported by the native sandbox probe, before validating any particular path.
@@ -368,8 +376,8 @@ fn run_inner(
         merge_stderr: 0,
         timeout_ms: options.timeout_ms,
         kill_grace_ms: 2000,
-        cap_head: 16 * 1024,
-        cap_tail: 48 * 1024,
+        cap_head: KEPT_HEAD as u64,
+        cap_tail: KEPT_TAIL as u64,
     };
     let mut raw = ptr::null_mut();
     if is_cancelled.is_some_and(|check| check()) {
@@ -428,8 +436,8 @@ fn run_inner(
         "exit status",
     )
     .map_err(unknown)?;
-    let stdout = retained(&proc, EV_STDOUT).map_err(unknown)?;
-    let stderr = retained(&proc, EV_STDERR).map_err(unknown)?;
+    let (stdout, stdout_gap) = retained(&proc, EV_STDOUT, info.stdout_dropped).map_err(unknown)?;
+    let (stderr, stderr_gap) = retained(&proc, EV_STDERR, info.stderr_dropped).map_err(unknown)?;
     Ok(ProcessResult {
         exit_code: (info.exited != 0).then_some(info.exit_code),
         signal: (info.signaled != 0).then_some(info.term_signal),
@@ -440,10 +448,12 @@ fn run_inner(
         stderr,
         stdout_dropped: info.stdout_dropped,
         stderr_dropped: info.stderr_dropped,
+        stdout_gap,
+        stderr_gap,
     })
 }
 
-fn retained(proc: &Process, stream: i32) -> Result<String, NativeError> {
+fn retained(proc: &Process, stream: i32, dropped: u64) -> Result<Retained, NativeError> {
     let mut buf = Buffer(NativeBuf {
         ptr: ptr::null_mut(),
         len: 0,
@@ -455,14 +465,14 @@ fn retained(proc: &Process, stream: i32) -> Result<String, NativeError> {
         "capture",
     )?;
     if buf.0.len == 0 {
-        return Ok(String::new());
+        return Ok((String::new(), None));
     }
     if buf.0.ptr.is_null() {
         return Err(NativeError::Invalid("native output buffer"));
     }
     // SAFETY: the native API guarantees ptr points to len initialized bytes until buf is freed.
     let bytes = unsafe { std::slice::from_raw_parts(buf.0.ptr, buf.0.len) };
-    Ok(String::from_utf8_lossy(bytes).into_owned())
+    split_at_gap(bytes, dropped)
 }
 
 /// Prepare a workspace-write, network-denied jail. An unsupported jail is an error.
