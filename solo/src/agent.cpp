@@ -197,6 +197,12 @@ Task<Result<std::shared_ptr<Agent>>> Agent::resume(std::string id, Emit emit, st
   agent->options_.interactive = interactive;
   agent->folder_ = file.folder;
   auto journal = Journal::open(file.path, [](Json) {});
+  // When a program is killed while it starts a command, that command holds the lock too until it runs.
+  // So "busy" is believed only when it lasts.
+  for (int i = 0; i < 25 && !journal && journal.error().code == "session_busy"; i++) {
+    (void)co_await loop().sleep(20);
+    journal = Journal::open(file.path, [](Json) {});
+  }
   if (!journal) co_return journal.error();
   agent->journal_ = std::move(*journal);
   if (!changes.empty()) {

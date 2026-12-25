@@ -13,7 +13,9 @@ before touching code and `docs/NAMES.md` before naming anything.
    do not add more outside `recode-ffi`. See `docs/MERGE_NOTES.md` before changing them.
 2. **Languages have jobs.** C (`native/`) talks to the operating system. C++ (`engine/`) does the
    heavy text work. Rust (`crates/`) is everything else. The existing imported `orbd/` OS calls
-   are legacy integration debt, not a precedent for new cross-boundary work.
+   are legacy integration debt, not a precedent for new cross-boundary work. One exception:
+   `solo/` is a separate agent written in C++20 (`docs/SOLO.md`). It is no precedent either: what
+   `recode` does is written in Rust, and nothing in `crates/` depends on `solo/`.
 3. **The headers are the contract.** `native/include/recode_native.h` and
    `engine/include/recode_engine.h` say what each function does. If an implementation needs the
    contract to change, change the header and say so in your report; never drift from it silently.
@@ -66,4 +68,5 @@ before touching code and `docs/NAMES.md` before naming anything.
 | C layer tests | `make -C native test` |
 | C++ engine tests | `make -C engine test` |
 | With sanitizers | `make -C engine test SAN=address,undefined` |
+| Solo's tests, also after a change to `native/`, `engine/` or the model prices | `make -C solo test` |
 | Format and lint, as CI runs them | `scripts/lint.sh` (`--fix` formats the `crates/` packages) |

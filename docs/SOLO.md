@@ -79,8 +79,9 @@ nothing is run a second time, and the agent is told to look and go on (`recover:
 command the dead program left running is stopped first, so that it cannot go on changing files.
 
 A model request is sent again only when the provider certainly did no work: the connection failed, or it
-answered 429 or 5xx. A stream that breaks off is asked for once more, counted as paid for, and the receipt says
-so; `resend_unknown: 0` turns that off.
+answered 429 or 5xx. A reply that breaks off ends the turn, because it may have been paid for; your next message
+goes on from there. With `resend_unknown: 1` solo asks for it once more by itself, counts both as paid for, and
+says so in the receipt.
 
 ## Many agents
 

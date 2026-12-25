@@ -411,6 +411,26 @@ def test_command_cut_off_by_a_crash_does_not_go_on_writing():
     model.close()
 
 
+def test_a_killed_session_opens_although_its_lock_lingers():
+    """A command that was just being started when the program was killed holds the session's lock too, for
+    the moment until it runs. Whoever starts again at once must not be told that the session is in use."""
+    import fcntl
+    import threading
+    model = Model(script(Say("one"), Say("two")))
+    with Place(model) as place:
+        solo = place.serve()
+        session = solo.open()["session"]
+        solo.turn("first")
+        solo.kill()
+        with open(os.path.join(place.env["RECODE_HOME"], "data/solo/sessions", session, "journal.jsonl")) as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            threading.Timer(0.15, lambda: fcntl.flock(held, fcntl.LOCK_UN)).start()
+            with place.serve() as solo:
+                solo.open(resume=session)
+                assert solo.turn("second")["text"] == "two"
+    model.close()
+
+
 def test_a_torn_journal_line_is_cut_off():
     model = Model(script(Say("one"), Say("two")))
     with Place(model) as place:
@@ -450,9 +470,20 @@ def test_retries_only_what_did_no_work():
         assert solo.ask("stats")["providers"][0]["rate_limited"] == 1
     model.close()
 
-    model = Model(script(Say("partial answer that breaks", chunk=5, cut=4), Say("whole answer")))
+    # A reply that breaks off may have been paid for: AGENTS.md, rule 7. It is not asked for again.
+    model = Model(lambda body, n: Say("breaks off", chunk=3, cut=3) if n == 0 else Say("later"))
     with Place(model) as place, place.serve() as solo:
         solo.open()
+        done = solo.turn("go")
+        assert done["status"] == "unknown_outcome" and len(model.requests) == 1, done
+        assert done["receipt"]["resent"] == 0 and done["receipt"]["tokens"]["known"] is False
+        assert solo.turn("again")["text"] == "later"  # the session is still good
+    model.close()
+
+    # Unless the person has said so, and then as often as they said.
+    model = Model(script(Say("partial answer that breaks", chunk=5, cut=4), Say("whole answer")))
+    with Place(model) as place, place.serve() as solo:
+        solo.open(settings={"resend_unknown": 1})
         done = solo.turn("go")
         assert done["text"] == "whole answer" and done["receipt"]["resent"] == 1
         assert done["receipt"]["tokens"]["known"] is False  # the broken one may be billed, and nobody knows how much
@@ -461,7 +492,7 @@ def test_retries_only_what_did_no_work():
 
     model = Model(lambda body, n: Say("breaks every time", chunk=3, cut=3) if n < 2 else Say("later"))
     with Place(model) as place, place.serve() as solo:
-        solo.open()
+        solo.open(settings={"resend_unknown": 1})
         done = solo.turn("go")
         assert done["status"] == "unknown_outcome" and len(model.requests) == 2
         assert solo.turn("again")["text"] == "later"  # the session is still good

@@ -162,7 +162,9 @@ def test_tls():
                 other.env["SSL_CERT_FILE"] = os.path.join(place.top, "cert.pem")
                 done = other.run("-x", "go")
                 assert done.stdout.strip() == ("over tls " * 500).strip(), done.stderr
-                assert other.run("-x", "go").stdout == "again\n"  # a broken stream is noticed here too
+                broken = other.run("-x", "go")  # a broken stream is noticed here too
+                assert broken.returncode != 0 and len(model.requests) == 2, broken
+                assert other.run("-x", "go").stdout == "again\n"
                 del other.env["SSL_CERT_FILE"]  # and a certificate nobody vouches for is refused
                 with other.serve() as solo:
                     solo.open()

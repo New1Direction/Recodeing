@@ -23,7 +23,7 @@ struct Settings {
   u64 context = 0;       // the model's window when it is not in the table; 0 = unknown
   int max_rounds = 100;  // model requests in one turn
   int max_wakes = 50;    // turns the session may start by itself
-  int resend_unknown = 1;
+  int resend_unknown = 0;
   std::string verify;    // run after a turn that changed files; its failure starts another turn
   int verify_rounds = 3;
   std::string bench;     // run after verify; the last number it prints is the result
