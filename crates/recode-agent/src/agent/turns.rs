@@ -295,6 +295,7 @@ impl Agent {
             ));
         }
         self.cancelled_cleanly = false;
+        self.withheld_replies = 0;
         self.delegate_calls.store(0, Ordering::Relaxed);
         self.begin_background_turn(&mut on_update, &mut on_observation)
             .await?;

@@ -474,18 +474,21 @@ async fn allowing_a_sensitive_field_declaration_does_not_allow_its_value_in_a_to
 
     let provider = Arc::new(MockProvider::with_steps(
         "mock",
-        vec![MockStep::tool(
-            "mcp__local__inspect",
-            json!({"api_key":"fixture-private-value"}),
-        )],
+        vec![
+            MockStep::tool(
+                "mcp__local__inspect",
+                json!({"api_key":"fixture-private-value"}),
+            );
+            3
+        ],
     ));
     let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
     agent.attach_mcp(hub.clone()).unwrap();
     assert!(matches!(
         agent.turn("Inspect", |_| {}).await,
-        Err(AgentError::Redaction)
+        Err(AgentError::ReplyWithheld(_))
     ));
-    assert_eq!(provider.request_count(), 1);
+    assert_eq!(provider.request_count(), 3);
     assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
     hub.shutdown().await;
 }

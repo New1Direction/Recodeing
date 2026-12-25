@@ -251,7 +251,7 @@ export function makeNonImageBinary() {
 }
 
 /**
- * Strictly synthetic tokens matching korg-redact@v1 rules.
+ * Strictly synthetic tokens matching recode-redact@v1 rules.
  */
 export const SYNTHETIC_SECRETS = Object.freeze({
   providerApiKey: 'sk-test-0123456789abcdefghij',

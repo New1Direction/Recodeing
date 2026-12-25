@@ -294,6 +294,31 @@ trusted from the terminal, after you read the file. File trust works on Unix onl
 project toolbox scripts do not run from the dashboard and project sandbox presets start without
 network access or setup commands.
 
+## When text looks like a credential
+
+Recodeing knows the shapes of common credentials: provider keys, tokens, private keys, logins in a
+URL, and a value after a name such as `DB_PASSWORD` or `"password"`. It takes them out of your
+messages and of what tools return before anything is sent or saved.
+
+A reply of the model that holds such a shape is not saved, sent back or run. You see a notice that
+says which shape was found, and the model is asked for another reply, at most twice in a turn. After
+that the turn stops with the code `redaction_blocked` and says why.
+
+A value that only says where a secret is kept is left alone:
+
+| Left alone | Still taken for a credential |
+| --- | --- |
+| `GH_TOKEN: ${{ github.token }}`, `DB_PASSWORD=${DB_PASSWORD}` | `DB_PASSWORD=${DB_PASSWORD:-hunter2}` |
+| `DB_PASSWORD = os.environ["DB_PASSWORD"]`, `process.env.DB_PASSWORD` | `process.env.DB_PASSWORD || "hunter2"` |
+| `postgres://app:${DB_PASSWORD}@db/app` | `postgres://app:hunter2@db/app` |
+| `MIN_PASSWORD = 10`: a whole number of up to four digits | `DB_PASSWORD=12345`, `DB_PASSWORD="1234"` |
+
+**Limits:** it knows shapes, not secrets. A password of up to four digits after `=` or `:` passes, and
+so does any secret in a shape it does not know. A label such as `"password": "Passwort"` is taken for
+a passphrase, so a file of translations with that key may not be written in one go. Each new try costs
+a whole reply. The rules are `recode-redact@v1` ([source](../crates/recode-tape/src/redact.rs)); a
+checker for `korg-redact@v1` still reports the texts in the left column.
+
 ## Copies, secrets, and handoff
 
 The snapshot is filtered. Ignored files, binaries, symlinks, large files, and some sensitive

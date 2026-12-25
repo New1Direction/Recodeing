@@ -2,6 +2,11 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **Ordinary code no longer ends the conversation because it looks like a password (`crates/recode-tape/src/redact.rs`, `crates/recode-agent/src/agent/withheld.rs`).** A reply with `const MIN_PASSWORD = 10`, `GH_TOKEN: ${{ github.token }}` or `DB_PASSWORD = os.environ["DB_PASSWORD"]` in it was thrown away and the turn stopped without a reason, so Recodeing could not write a GitHub release workflow, among other things. A value that only says where a secret is kept, and a number of up to four digits, are now left alone, also in files the model reads. A reply that still looks like it holds a credential is not saved or run, as before, but the model is told why and asked again, at most twice, and a turn that stops says which shape was found. Solo follows the same rules. **Limits:** a password of up to four digits is no longer found, and a label such as `"password": "Passwort"` still counts as one ([when text looks like a credential](docs/SAFETY.md#when-text-looks-like-a-credential)).
+
 ## [1.29.0] - 2026-12-25
 
 ### Added

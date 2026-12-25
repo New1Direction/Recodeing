@@ -1,8 +1,35 @@
-//! korg-redact@v1 — redaction at persistence (Rust reference implementation).
+//! recode-redact@v1: redaction at persistence. The rules of `korg-redact@v1`, except that a value
+//! which only says where a secret is kept is no secret.
 //!
 //! Adapted from the MIT-licensed `korg-ledger` Rust reference at commit
 //! `6f8ef7f39e1a6c599819f10a9c9d796402efb8e2`; see `LICENSE-korg-redaction`.
-//! Behavior is checked against the frozen vectors in `native/tests/vectors/redaction`.
+//! Behavior is checked against the frozen vectors in `native/tests/vectors/redaction`, all of which
+//! still hold, and against `tests/recode-redact-v1.json`, which Solo's copy of the rules
+//! (`solo/src/redact.cpp`) is checked against too.
+//!
+//! # What is not a secret
+//!
+//! `korg-redact@v1` takes any value after a name such as `DB_PASSWORD` for a credential, so the safe
+//! way to use one, `DB_PASSWORD = os.environ["DB_PASSWORD"]`, and a constant such as
+//! `MIN_PASSWORD = 10` could not be written. Here these are left alone ([`names_a_place`]):
+//!
+//! | Where | Value |
+//! | --- | --- |
+//! | After `NAME=` or `NAME:` | `${NAME}` or `${{ path.name }}`, quoted or not |
+//! | After `NAME=` or `NAME:` | A read of an environment variable by name ([`ENV_READS`]), with nothing but calls such as `.trim()` joined to it and no quoted text after it in the expression |
+//! | After `NAME=` or `NAME:` | A whole number of at most four digits |
+//! | After `NAME :=` or `NAME ==` | The same three |
+//! | In `"password": "..."` | `${NAME}` or `${{ path.name }}`, and nothing else |
+//! | In `scheme://user:...@` | `${NAME}`, and nothing else |
+//!
+//! A default next to the reference can be a real secret, so `${NAME:-text}` and
+//! `process.env.NAME || "text"` are still findings.
+//!
+//! # Limits
+//!
+//! - A real password of one to four digits after `=` or `:` is not found.
+//! - A label such as `"password": "Passwort"` is a finding: it has the shape of a passphrase.
+//! - The value of an object member named like a secret is always a finding, a reference too.
 //!
 //! A chained event cannot be redacted after it is hashed (that is tampering), so
 //! a producer MUST run [`redact`] on the record before hashing and
@@ -20,7 +47,7 @@ use std::borrow::Cow;
 use std::sync::OnceLock;
 
 /// Policy identifier recorded on every redacted event.
-pub const POLICY: &str = "korg-redact@v1";
+pub const POLICY: &str = "recode-redact@v1";
 
 /// Tag key under `metadata.tags` that declares the policy a producer applied.
 pub const TAG: &str = "korg.redaction";
@@ -100,12 +127,97 @@ pub fn is_sensitive_key(key: &str) -> bool {
 }
 
 type Replacer = fn(&Captures) -> String;
+/// Whether a match, in the text it was found in, holds no secret after all.
+type Harmless = fn(&Captures, &str) -> bool;
 
 struct Rule {
     id: &'static str,
     pat: String,
     re: Regex,
     repl: Replacer,
+    harmless: Harmless,
+}
+
+/// Reads of an environment variable, up to the variable's name.
+const ENV_READS: &[&str] = &[
+    "process.env.",
+    "import.meta.env.",
+    "process.env[",
+    "os.environ[",
+    "ENV[",
+    "os.environ.get(",
+    "os.getenv(",
+    "os.Getenv(",
+    "System.getenv(",
+    "env::var(",
+    "std::env::var(",
+    "ENV.fetch(",
+];
+
+/// Whether an unfinished value could still turn out to be one that [`names_a_place`]. For a stream,
+/// which must not show a value before the rest of its line is known.
+pub fn may_name_a_place(value: &str) -> bool {
+    let value = value.trim_start_matches(['=', ' ', '\t']);
+    let bare = value.strip_prefix(['"', '\'']).unwrap_or(value);
+    bare.is_empty()
+        || bare.starts_with(|c: char| c == '$' || c.is_ascii_digit())
+        || ENV_READS
+            .iter()
+            .any(|read| value.starts_with(read) || read.starts_with(value))
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "fixed literal patterns; the shared cases compile every one"
+)]
+fn place_patterns() -> &'static [Regex; 2] {
+    static PLACES: OnceLock<[Regex; 2]> = OnceLock::new();
+    PLACES.get_or_init(|| {
+        let name = "[A-Za-z_][A-Za-z0-9_]*";
+        let reference = format!(
+            r"(?:\$\{{{name}\}}|\$\{{\{{[ \t]*[A-Za-z_][A-Za-z0-9_.\-]*[ \t]*\}}\}})"
+        );
+        // What may follow: brackets, then the end of the word, or the end of a text it is in.
+        let end = r#"[)\]}]*(?:$|[ \t\r,;]|["'`][)\]}]*(?:$|[ \t\r,;]))"#;
+        // After a read: calls such as `.trim()`, brackets, then anything but another text.
+        let calls = format!(r"[!?]?(?:\.{name}(?:\(\))?[!?]?)*[)\]}}]*");
+        let rest = r#"(?:$|[,;]|[ \t\r][^"'`,;]*(?:$|[,;]))"#;
+        let quoted = format!(r#"(?:"{name}"|'{name}')"#);
+        let (mut plain, mut closed) = (Vec::new(), Vec::new());
+        for read in ENV_READS {
+            let start = regex::escape(read);
+            match read.as_bytes().last() {
+                Some(b'[') => closed.push(format!(r"{start}{quoted}\]")),
+                Some(b'(') => closed.push(format!(r"{start}{quoted}\)")),
+                _ => plain.push(format!("{start}{name}")),
+            }
+        }
+        plain.append(&mut closed);
+        let compile = |pattern: String| Regex::new(&pattern).expect("reference pattern compiles");
+        [
+            compile(format!(
+                r#"^(?:={{1,2}}[ \t]+)?(?:(?:"{reference}"|'{reference}'|{reference}|[0-9]{{1,4}}){end}|(?:{}){calls}{rest})"#,
+                plain.join("|")
+            )),
+            compile(format!("^{reference}$")),
+        ]
+    })
+}
+
+/// Whether the value that `rest` begins with says where a secret is, or is a small number, and so is
+/// no secret itself. See the [module](self) table.
+fn names_a_place(rest: &str) -> bool {
+    let line = rest.split('\n').next().unwrap_or(rest);
+    place_patterns()[0].is_match(line)
+}
+
+fn is_reference(value: &str) -> bool {
+    place_patterns()[1].is_match(value)
+}
+
+/// The text after capture group `group`, to its end.
+fn after<'t>(c: &Captures, text: &'t str, group: usize) -> &'t str {
+    c.get(group).map_or("", |found| &text[found.end()..])
 }
 
 // Leading "boundary": start of string or a non-[A-Za-z0-9_] char, captured and
@@ -122,7 +234,26 @@ fn rules() -> &'static [Rule] {
         // Every pattern below is a fixed literal; the frozen-vector test compiles all of them.
         let r = |id: &'static str, pat: String, repl: Replacer| {
             let re = Regex::new(&pat).expect("korg-redact@v1 pattern compiles");
-            Rule { id, pat, re, repl }
+            let harmless: Harmless = match id {
+                "env_assignment" => |c, text| names_a_place(after(c, text, 3)),
+                "json_secret_field" => |c, _| {
+                    let value = c[0][c[1].len()..].trim_matches('"');
+                    is_reference(value)
+                },
+                "url_credentials" => |c, _| {
+                    let login = c[0][c[1].len()..].trim_end_matches('@');
+                    let secret = login.split_once(':').map(|(_, secret)| secret);
+                    secret.is_some_and(|secret| secret.starts_with("${") && is_reference(secret))
+                },
+                _ => |_, _| false,
+            };
+            Rule {
+                id,
+                pat,
+                re,
+                repl,
+                harmless,
+            }
         };
         vec![
             r(
@@ -215,7 +346,8 @@ fn marker_re() -> &'static Regex {
 /// fail-closed gate (REDACTION.md R4) then refuses to persist.
 pub const MAX_PASSES: usize = 8;
 
-/// Fast zero-allocation prefilter returning whether `s` contains any value-pattern match.
+/// Fast zero-allocation prefilter returning whether `s` contains any value-pattern match. A match can
+/// still be harmless: [`is_clean_str`] is exact.
 pub fn has_value_findings(s: &str) -> bool {
     rule_set().is_match(s)
 }
@@ -242,9 +374,13 @@ pub fn redact_string_cow<'a>(s: &'a str) -> (Cow<'a, str>, Vec<&'static str>) {
         let mut changed = false;
         for &idx in &matched_indices {
             let rule = &all_rules[idx];
-            let new = rule
-                .re
-                .replace_all(cur.as_ref(), |c: &Captures| (rule.repl)(c));
+            let new = rule.re.replace_all(cur.as_ref(), |c: &Captures| {
+                if (rule.harmless)(c, cur.as_ref()) {
+                    c[0].to_string()
+                } else {
+                    (rule.repl)(c)
+                }
+            });
             if new.as_ref() != cur.as_ref() {
                 if !fired.contains(&rule.id) {
                     fired.push(rule.id);
@@ -395,7 +531,7 @@ pub fn has_record_findings(record: &Value) -> bool {
         .any(|(k, x)| (is_sensitive_key(k) && !keeps_under_sensitive_key(x)) || has_findings(x))
 }
 
-/// Redact a JSON value under korg-redact@v1. Returns the redacted copy and one
+/// Redact a JSON value under recode-redact@v1. Returns the redacted copy and one
 /// finding per rule application. Object keys are never rewritten.
 pub fn redact(value: &Value) -> (Value, Vec<Finding>) {
     let mut findings = Vec::new();

@@ -139,18 +139,21 @@ async fn resumes_a_turn_stopped_at_the_request_limit() {
 async fn credential_in_model_tool_input_is_not_saved_or_executed() {
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open_in_memory().unwrap());
-    let provider = Arc::new(MockProvider::with_steps(
-        "mock",
-        vec![MockStep::tool(
+    let write = || {
+        MockStep::tool(
             "write_file",
             json!({"path":"secret.txt","content":"API_TOKEN=abcdefghijklmnopqrstuvwx"}),
-        )],
+        )
+    };
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![write(), write(), write()],
     ));
     let mut agent = Agent::new(provider, "model", dir.path(), dir.path()).unwrap();
     let take = agent.attach_store(store.clone(), None).await.unwrap();
     assert!(matches!(
         agent.turn("Write a file", |_| {}).await,
-        Err(AgentError::Redaction)
+        Err(AgentError::ReplyWithheld(_))
     ));
     assert!(!dir.path().join("secret.txt").exists());
     assert!(!format!("{:?}", store.messages(&take).unwrap()).contains("abcdefghijklmnopqrstuvwx"));
