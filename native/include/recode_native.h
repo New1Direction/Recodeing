@@ -118,7 +118,9 @@ rcn_status rcn_list_directory(int32_t dir_fd, uint32_t max_entries, size_t max_b
 /* Like rcn_list_directory, but returns up to max_entries and sets *truncated to 1 if another
  * entry was observed. A byte limit or other error returns an empty buffer and *truncated = 0.
  * The returned prefix has unspecified order and is not an atomic snapshot. `truncated` and `out`
- * must be non-NULL; the caller frees a successful buffer with rcn_buf_free. Thread-safe. */
+ * must be non-NULL; the caller frees a successful buffer with rcn_buf_free. Links are not counted:
+ * 'f' is any regular file, unless the filesystem gives no types and the file had to be inspected,
+ * when one with other links can be 'h'. Thread-safe. */
 rcn_status rcn_list_directory_prefix(int32_t dir_fd, uint32_t max_entries, size_t max_bytes,
                                      rcn_buf *out, int32_t *truncated);
 

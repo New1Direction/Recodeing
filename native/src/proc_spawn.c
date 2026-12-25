@@ -1,8 +1,13 @@
-/* Starting the child: fork, a handful of async-signal-safe steps, exec.
+/* Starting the child: a new process, a handful of async-signal-safe steps, exec.
  *
- * The host is multi-threaded, so between fork and exec the child may only make calls that are safe
- * in a signal handler: no malloc, no stdio, no locks. Everything that needs memory (the PATH
+ * The host is multi-threaded, so between its start and exec the child may only make calls that are
+ * safe in a signal handler: no malloc, no stdio, no locks. Everything that needs memory (the PATH
  * candidates, the argv for a script without an interpreter line) is built by the parent first.
+ *
+ * On Linux the child borrows the host's memory until exec, as in posix_spawn, instead of getting a
+ * copy of it from fork. fork copies the page tables of everything the host has in use, so each
+ * command would take longer the more memory the host holds, and every page the host writes
+ * meanwhile costs it a fault. See borrow_memory below for the rules that come with it.
  *
  * A step that fails in the child writes its errno into a close-on-exec pipe and exits. The parent
  * does not return until it knows which way it went, so "no such program" and "no such directory"
@@ -25,6 +30,8 @@
 #include <libproc.h>
 #endif
 #ifdef __linux__
+#include <sched.h>
+#include <sys/mman.h>
 #include <sys/syscall.h>
 #endif
 
@@ -205,7 +212,7 @@ static void child_main(const child_plan *plan) {
 }
 
 /* ------------------------------------------------------------------------------------------------
- * In the parent, before fork: everything the child will need
+ * In the parent, before the child exists: everything it will need
  * ---------------------------------------------------------------------------------------------- */
 
 static const char *env_lookup(const char *const *envp, const char *name) {
@@ -386,7 +393,7 @@ static void plan_wire(child_plan *plan, const rcn_spawn_opts *opts, const int *f
 }
 
 /* ------------------------------------------------------------------------------------------------
- * In the parent, after fork: did exec happen?
+ * In the parent, once the child exists: did exec happen?
  * ---------------------------------------------------------------------------------------------- */
 
 /* Read what the child reported. Returns 1 with *err set when it reported a failure, 0 at end of
@@ -457,17 +464,60 @@ static void discard_child(pid_t pid) {
   }
 }
 
+#ifdef PR_BORROW_MEMORY
+/* Enough for the child's few frames and for the dynamic linker, should one of the child's calls be
+ * the first to that function. Below it lies a page that may not be touched. */
+#define CHILD_STACK ((size_t)64 * 1024)
+#define CHILD_STACK_GUARD ((size_t)64 * 1024) /* a multiple of any page size in use */
+
+static int borrowed_main(void *plan) {
+  child_main((const child_plan *)plan);
+}
+
+/* Run child_main in a new process that uses the host's memory until it calls exec or exits.
+ *
+ * What makes that safe: CLONE_VFORK suspends this thread for as long as the memory is shared, so
+ * nothing the child reads (the plan, the caller's argv and envp) can change or be freed under it.
+ * The child has a stack of its own, so it cannot overwrite this thread's frames. Descriptors, the
+ * working directory and signal dispositions are not shared: what the child closes, enters or
+ * resets stays its own. Signals are blocked, so no handler of the host can run in the child. The
+ * host's other threads keep running, and none of them can wait for the child, which takes no lock.
+ * The child sets errno, which is this thread's; it is only read here when no child was made. */
+static pid_t borrow_memory(child_plan *plan) {
+  size_t size = CHILD_STACK_GUARD + CHILD_STACK;
+  char *stack = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
+  if (stack == MAP_FAILED) return -1;
+  pid_t pid = -1;
+  if (mprotect(stack, CHILD_STACK_GUARD, PROT_NONE) == 0) {
+    pid = clone(borrowed_main, stack + size, CLONE_VM | CLONE_VFORK | SIGCHLD, plan);
+  }
+  int saved = errno;
+  munmap(stack, size);
+  errno = saved;
+  return pid;
+}
+#endif
+
+static pid_t new_child(child_plan *plan) {
+#ifdef PR_BORROW_MEMORY
+  return borrow_memory(plan);
+#else
+  pid_t pid = fork();
+  if (pid == 0) child_main(plan);
+  return pid;
+#endif
+}
+
 static rcn_status start(child_plan *plan, int *fds, pr_mux *mux, pr_child *child) {
   /* A handler of the host must not run in the child, where it would act on the host's own pipes
    * and state. Everything stays blocked there until the dispositions are back to default. */
   sigset_t everything, before;
   sigfillset(&everything);
   pthread_sigmask(SIG_SETMASK, &everything, &before);
-  pid_t pid = fork();
-  if (pid == 0) child_main(plan);
-  int fork_errno = errno;
+  pid_t pid = new_child(plan);
+  int start_errno = errno;
   pthread_sigmask(SIG_SETMASK, &before, NULL);
-  if (pid < 0) return rcn_fail_sys(fork_errno);
+  if (pid < 0) return rcn_fail_sys(start_errno);
   /* Our copy of the status pipe's write end has to go before its end of file can mean anything. */
   close_some(fds, 0, CHILD_SIDE);
   bool exit_seen = false;

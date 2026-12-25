@@ -7,6 +7,7 @@ mod common;
 
 mod claims;
 mod compaction;
+mod durability;
 mod export;
 mod journal;
 mod markdown;

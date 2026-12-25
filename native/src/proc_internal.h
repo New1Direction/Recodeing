@@ -2,7 +2,7 @@
  *
  *   proc_capture.c  what is kept of a stream: its first bytes and its last bytes
  *   proc_mux.c      one wait for output, child exit, timers and a wake-up from other threads
- *   proc_spawn.c    fork, the few async-signal-safe steps in the child, exec, and proof that exec happened
+ *   proc_spawn.c    a new process, its few async-signal-safe steps, exec, and proof that exec happened
  *   proc.c          the public functions
  */
 #ifndef RCN_PROC_INTERNAL_H
@@ -17,6 +17,20 @@
  * macOS too, so the code Linux runs can be exercised on a Mac. */
 #if defined(__APPLE__) && !defined(RCN_PROC_FORCE_POLL)
 #define PR_KQUEUE 1
+#endif
+
+/* The child borrows the host's memory on Linux. Not on macOS, where it has to wait for its parent
+ * (await_exec in proc_spawn.c) and a parent that lent its memory is suspended. Not under a sanitizer either:
+ * its bookkeeping lives in that memory, and the child leaves by exec without tidying it. */
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define PR_SANITIZED 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || __has_feature(memory_sanitizer)
+#define PR_SANITIZED 1
+#endif
+#endif
+#if defined(__linux__) && !defined(PR_SANITIZED)
+#define PR_BORROW_MEMORY 1
 #endif
 
 /* ------------------------------------------------------------------------------------------------

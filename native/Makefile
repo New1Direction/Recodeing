@@ -28,8 +28,9 @@ FILES := $(wildcard src/files*.c)
 .PHONY: test test-proc test-jail test-tape test-files clean
 test: test-proc test-jail test-tape test-files
 
-test-proc: $(BUILD)/test_proc
+test-proc: $(BUILD)/test_proc $(BUILD)/test_spawn_cost
 	./$(BUILD)/test_proc
+	./$(BUILD)/test_spawn_cost
 
 test-jail: $(BUILD)/test_jail
 	./$(BUILD)/test_jail
@@ -43,6 +44,10 @@ test-files: $(BUILD)/test_files
 $(BUILD)/test_proc: tests/test_proc.c tests/proc_helpers.h $(PROC) $(COMMON) include/recode_native.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tests/test_proc.c $(PROC) $(COMMON) $(LDLIBS)
+
+$(BUILD)/test_spawn_cost: tests/test_spawn_cost.c $(PROC) $(COMMON) include/recode_native.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tests/test_spawn_cost.c $(PROC) $(COMMON) $(LDLIBS)
 
 # The jail test binary is its own launcher. It runs jailed commands with plain fork/exec so it
 # does not depend on the proc module.
