@@ -1406,21 +1406,19 @@ pub(super) async fn run(
                             context_window,
                             ..
                         } => {
-                            let total = match budget.usage() {
-                                Ok(total) => reported_total(&total, complete_take_usage),
-                                Err(_) => {
-                                    let mut emitter = emitter.borrow_mut();
-                                    emitter.failed = true;
-                                    emitter.cancel.cancel();
-                                    return;
-                                }
+                            let Ok(all) = budget.usage() else {
+                                let mut emitter = emitter.borrow_mut();
+                                emitter.failed = true;
+                                emitter.cancel.cancel();
+                                return;
                             };
+                            let total = reported_total(&all, complete_take_usage);
                             last_meter_total.set(Some(total));
                             AgentEvent::Meter {
                                 run: run.clone(),
                                 last: usage,
                                 total,
-                                cost_micro_usd: None,
+                                cost_micro_usd: all.spent_micro_usd,
                                 context_used: exact_context_used(&usage),
                                 context_window,
                             }
@@ -1603,7 +1601,7 @@ pub(super) async fn run(
                     run: run.clone(),
                     last: Usage::default(),
                     total,
-                    cost_micro_usd: None,
+                    cost_micro_usd: usage.spent_micro_usd,
                     context_used: None,
                     context_window: None,
                 });

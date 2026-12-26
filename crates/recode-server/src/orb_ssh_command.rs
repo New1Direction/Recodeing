@@ -13,13 +13,14 @@
 const CONTAINER_SCRIPT: &str = "set -e; \
     git clone \"$RECODE_ORB_BUNDLE_IN\" /work 2>/dev/null || mkdir -p /work; cd /work; \
     git checkout -B \"$RECODE_ORB_BRANCH\" 2>/dev/null || true; \
-    if command -v recode >/dev/null 2>&1; then recode --full-auto --no-push -p \"$RECODE_ORB_PROMPT\"; fi; \
+    if command -v recode >/dev/null 2>&1; then recode --full-auto --no-push --max-cost \"$RECODE_ORB_MAX_COST\" -p \"$RECODE_ORB_PROMPT\"; fi; \
     if [ -d .git ]; then git bundle create \"$RECODE_ORB_BUNDLE_OUT\" HEAD; fi";
 
 /// What one remote run needs.
 pub(super) struct SshOrbRun<'a> {
     pub(super) image: &'a str,
-    pub(super) max_cost_micro_usd: u64,
+    /// In dollars.
+    pub(super) max_cost: &'a str,
     pub(super) bundle_in: &'a str,
     pub(super) bundle_out: &'a str,
     pub(super) branch: &'a str,
@@ -50,7 +51,7 @@ pub(super) fn is_safe_ssh_host(host: &str) -> bool {
 /// The remote line that starts the container, as one `ssh` argument.
 pub(super) fn docker_run_line(run: &SshOrbRun<'_>) -> String {
     let env = [
-        format!("RECODE_MAX_COST_MICRO_USD={}", run.max_cost_micro_usd),
+        format!("RECODE_ORB_MAX_COST={}", run.max_cost),
         format!("RECODE_ORB_BUNDLE_IN={}", run.bundle_in),
         format!("RECODE_ORB_BUNDLE_OUT={}", run.bundle_out),
         format!("RECODE_ORB_BRANCH={}", run.branch),
@@ -97,7 +98,7 @@ mod tests {
     fn run<'a>(prompt: &'a str, branch: &'a str) -> SshOrbRun<'a> {
         SshOrbRun {
             image: "ghcr.io/example/recode-orb:latest",
-            max_cost_micro_usd: 2_500_000,
+            max_cost: "2.500000",
             bundle_in: "/tmp/orb-1-in.bundle",
             bundle_out: "/tmp/orb-1-out.bundle",
             branch,
@@ -188,7 +189,7 @@ mod tests {
             docker_arguments_seen_by_a_shell(&docker_run_line(&run("tidy up", "orb/1")), &dir);
 
         assert_eq!(&seen[..5], ["run", "--rm", "-v", "/tmp:/tmp", "-e"]);
-        assert!(seen.contains(&"RECODE_MAX_COST_MICRO_USD=2500000".to_owned()));
+        assert!(seen.contains(&"RECODE_ORB_MAX_COST=2.500000".to_owned()));
         assert!(seen.contains(&"RECODE_ORB_BRANCH=orb/1".to_owned()));
         let tail = &seen[seen.len() - 4..];
         assert_eq!(tail[0], "ghcr.io/example/recode-orb:latest");

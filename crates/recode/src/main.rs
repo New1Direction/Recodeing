@@ -69,6 +69,7 @@ mod setup_cli;
 mod sign_in;
 mod skill_inventory;
 mod skill_review;
+mod spend;
 mod take_list;
 mod team_cli;
 mod update_check;
@@ -290,6 +291,8 @@ struct Args {
     context_take: Option<String>,
     #[command(flatten)]
     riff_flags: riff_cli::RiffFlags,
+    #[command(flatten)]
+    spend: spend::SpendArgs,
     /// Select a project-relative SKILL.md for a new conversation (repeat up to eight times).
     #[arg(long = "skill", value_name = "FILE", conflicts_with_all = ["resume", "swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
     skill_files: Vec<PathBuf>,
@@ -853,6 +856,7 @@ async fn run_cli() -> Result<()> {
         live_input = Some(input);
     }
     if let Some(command) = args.command.take() {
+        args.spend.only_for_a_run()?;
         return match command {
             Command::Capabilities => line::print_capabilities(),
             cmd @ (Command::Dashboard { .. } | Command::Desktop { .. }) => {
@@ -1826,10 +1830,11 @@ async fn run_cli() -> Result<()> {
         }
         None => None,
     };
-    let (trusted_settings, project_settings_notices) = match applied_settings.as_ref() {
+    let (mut trusted_settings, project_settings_notices) = match applied_settings.as_ref() {
         Some(applied) => (applied.settings.clone(), project_notices(applied)),
         None => (Settings::default(), Vec::new()),
     };
+    args.spend.apply(&mut trusted_settings);
     let settings = &trusted_settings;
     let perms = permissions::resolve(
         args.full_auto,
@@ -2321,19 +2326,7 @@ async fn run_cli() -> Result<()> {
         let wt_max_requests = args.max_requests;
         let wt_launcher = std::env::current_exe().ok();
         // One spend ceiling for all the tasks together, so it does not multiply by their number.
-        let wt_budget = settings
-            .limits
-            .max_cost_micro_usd
-            .map(|limit| {
-                RunBudget::new(RunLimits {
-                    max_requests: u32::MAX,
-                    output_per_request: args.output_per_request.unwrap_or(8192),
-                    max_requested_output: None,
-                })?
-                .with_spend_limit(Some(limit))
-                .map(Arc::new)
-            })
-            .transpose()?;
+        let wt_budget = spend::shared_budget(settings, args.output_per_request)?;
 
         let results = recode_agent::worktree::run_parallel_worktrees(
             &cwd,

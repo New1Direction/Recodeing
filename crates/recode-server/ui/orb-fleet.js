@@ -367,7 +367,6 @@
     const b = make("button", "button quiet theme-trigger");
     b.type = "button";
     b.id = "orb-fleet-trigger";
-    b.dataset.labs = "";
     b.title = "Launch remote agents or set up GitHub/Linear per-thread triggers";
     const badge = make("span", "changes-badge");
     badge.id = "orb-fleet-badge";
@@ -391,8 +390,6 @@
     };
   }
 
-  // A labs feature: it starts when the labs switch is on (labs.js).
-  const start = () => (globalThis.RecodeLabs ? globalThis.RecodeLabs.whenOn(boot) : boot());
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, { once: true });
-  else start();
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot, { once: true });
+  else boot();
 })();

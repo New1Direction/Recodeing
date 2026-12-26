@@ -60,6 +60,8 @@ pub(super) async fn run_orb_driver(
     log_file: PathBuf,
 ) {
     let micro_usd = (orb.spend_cap_usd * 1_000_000.0) as u64;
+    // Given as an option: a Recodeing that is too old to keep the limit then refuses to start.
+    let max_cost = crate::walkaway::cost::dollars(micro_usd);
     let append_log = |line: &str| {
         if let Ok(mut existing) =
             fs::read_to_string(&log_file).or_else(|_| Ok::<_, ()>(String::new()))
@@ -111,7 +113,7 @@ pub(super) async fn run_orb_driver(
 
             let remote_script = "set -e; mkdir -p /tmp/orb-work && cd /tmp/orb-work; \
                 if [ -n \"$RECODE_BUNDLE_B64\" ]; then echo \"$RECODE_BUNDLE_B64\" | base64 -d > /tmp/in.bundle && git clone /tmp/in.bundle repo && cd repo && git checkout -B \"$RECODE_ORB_BRANCH\"; fi; \
-                if command -v recode >/dev/null 2>&1; then recode --full-auto --no-push -p \"$RECODE_ORB_PROMPT\"; else echo 'Remote agent VM booted; install the recode-orb image (packaging/orb/Dockerfile) for full agent execution.'; fi";
+                if command -v recode >/dev/null 2>&1; then recode --full-auto --no-push --max-cost \"$RECODE_ORB_MAX_COST\" -p \"$RECODE_ORB_PROMPT\"; else echo 'Remote agent VM booted; install the recode-orb image (packaging/orb/Dockerfile) for full agent execution.'; fi";
 
             let mut cmd = Command::new(bin);
             cmd.args([
@@ -124,7 +126,7 @@ pub(super) async fn run_orb_driver(
                 "--region",
                 &orb.region,
                 "--env",
-                &format!("RECODE_MAX_COST_MICRO_USD={micro_usd}"),
+                &format!("RECODE_ORB_MAX_COST={max_cost}"),
                 "--env",
                 &format!("RECODE_ORB_BRANCH={}", orb.branch),
                 "--env",
@@ -202,7 +204,7 @@ pub(super) async fn run_orb_driver(
 
             let remote_line = docker_run_line(&SshOrbRun {
                 image: &cfg.orb_image,
-                max_cost_micro_usd: micro_usd,
+                max_cost: &max_cost,
                 bundle_in: &remote_in,
                 bundle_out: &remote_out,
                 branch: &orb.branch,
@@ -360,10 +362,10 @@ pub(super) async fn run_orb_driver(
                             let child = Command::new(exe)
                                 .arg("--full-auto")
                                 .arg("--no-push")
+                                .args(["--max-cost", &max_cost])
                                 .arg("-p")
                                 .arg(&orb.prompt)
                                 .current_dir(&wt_dir)
-                                .env("RECODE_MAX_COST_MICRO_USD", micro_usd.to_string())
                                 .stdin(Stdio::null())
                                 .stdout(Stdio::from(file_out))
                                 .stderr(Stdio::from(file_err))

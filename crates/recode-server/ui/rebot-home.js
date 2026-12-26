@@ -426,7 +426,7 @@
         ? buildStarterTile("diff", `Review ${openChanges} ${openChanges === 1 ? "change" : "changes"}`, "Inspect uncommitted diffs & checks", () => document.getElementById("changes-trigger")?.click())
         : buildStarterTile("compass", "Explore codebase", "Map architecture & key files", () => startInChat("Explain how this project is structured and where the key logic lives.", true)),
       buildStarterTile("check", "Run & fix tests", "Verify checks or record E2E proof", () => startInChat("Run the project's tests, diagnose any failures, and suggest or fix what is broken.", false)),
-      labsOnly(buildStarterTile("branch", "Background branch", "Parallel worktree with spend cap", () => jumpTo("nav-walkaway"))),
+      buildStarterTile("branch", "Background branch", "Parallel worktree with spend cap", () => jumpTo("nav-walkaway")),
     );
     shell.append(starters);
 
@@ -497,7 +497,7 @@
       bento.append(projSec);
     }
 
-    const work = makePanel("rebot-sec-work", "Active Work", labsOnly(btn("+ Walk Away", "button quiet btn-xs", () => jumpTo("nav-walkaway"))));
+    const work = makePanel("rebot-sec-work", "Active Work", btn("+ Walk Away", "button quiet btn-xs", () => jumpTo("nav-walkaway")));
     for (const r of runs.slice(0, 4)) {
       const tone = r.status === "COMPLETED" ? "ok" : r.status === "FUSE_BLOWN" ? "wait" : "run";
       const spent = ((r.spend_cents || 0) / 100).toFixed(2);
@@ -647,11 +647,10 @@
         }
         area.focus();
       });
-      const b = key === "walkaway" || key === "orb" ? labsOnly(mode) : mode;
-      b.setAttribute("role", "tab");
-      b.setAttribute("aria-selected", runMode === key ? "true" : "false");
-      modeBtns.push([key, b]);
-      seg.append(b);
+      mode.setAttribute("role", "tab");
+      mode.setAttribute("aria-selected", runMode === key ? "true" : "false");
+      modeBtns.push([key, mode]);
+      seg.append(mode);
     }
     left.append(seg);
 
@@ -746,7 +745,7 @@
     const [homeRes, portsRes, runsRes, providersRes, takesRes, workspacesRes, projectsRes, alertsRes] = await Promise.all([
       cloudGet("/api/bots/cloud/home", null),
       cloudGet("/api/bots/cloud/ports", { ports: [] }),
-      (globalThis.RecodeLabs?.isOn() === false ? Promise.resolve([]) : api("GET", "/api/walkaway/runs")).catch(() => []),
+      api("GET", "/api/walkaway/runs").catch(() => []),
       api("GET", "/api/providers").catch(() => null),
       !isCloud ? api("GET", "/api/takes").catch(() => ({ takes: [] })) : Promise.resolve({ takes: [] }),
       !isCloud ? api("GET", "/api/workspaces").catch(() => null) : Promise.resolve(null),

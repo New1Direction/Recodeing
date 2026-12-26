@@ -4,7 +4,16 @@ All notable changes to **Recodeing** are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **`--max-cost USD`: the most one run may spend (`crates/recode/src/spend.rs`, [how](docs/REFERENCE.md#spend-ceiling)).** The same limit as `limits.max_cost_micro_usd`, for one run and in dollars. The lower of the two counts.
+
+### Changed
+- **Remote agents and Walk Away are no longer hidden behind the Labs switch.** They were there because they did not keep their spending limits.
+
 ### Fixed
+- **Remote agents and Walk Away runs keep their spending limit (`crates/recode-server/src/walkaway_cost.rs`, [how](docs/STUDIO_AND_CLOUD.md#what-a-run-may-spend)).** A remote agent was given its limit in a variable that nothing read, so that a $1 agent could spend any amount. It is now started with `--max-cost`. Walk Away gave Claude Code and Recodeing no limit, though both can keep one, counted a running total again with every line, so that $0.50 became $1.00, did not count OpenCode and Codex at all, and charged a run that was stopped nothing instead of an unknown amount. Limits: Codex says what it used only when it is done, so its run cannot be stopped at the limit.
+- **Stopping a Walk Away run stops the agent at once.** It went on until the agent printed its next line, and the programs that the agent had started went on after that.
+- **`--stream-json` and the dashboard show what a conversation cost.** The cost was known, for the spend ceiling, and always given as unknown. It is the list price of the tokens, not your provider's bill.
 - **The agent finds past conversations each time it searches (`crates/recode-agent/src/recall.rs`, [how](docs/MEMORY_AND_VAULT.md)).** `recall_search` looked through the saved conversations only when the memory files had no match. Memory also holds what the agent did, its own searches too, so that a conversation it found once was not found the second time. Now it always searches both, and neither crowds out the other. The best 10 matches were also taken from all projects before this project's were picked, so that others could hide them, and a query such as `error: cannot find` was read as an unknown filter and found nothing without saying so. Limits: the saved conversations are searched by words, also for a regex.
 - **The lists of saved conversations no longer lose any behind others (`crates/recode-store/src/saved.rs`, [how](docs/REFERENCE.md#listing-saved-conversations)).** `/resume` in the terminal took the 50 newest conversations of all projects and then picked this project's, so a project that you had not used for a while showed few or none. Each start of the terminal also saves a conversation without a message, and after a dozen starts those filled the list. `/resume`, `--list-takes` and **History** in the dashboard now show conversations with messages only, and `/resume` the project's own 12 newest. When there are more than the 50 that `--list-takes` prints, it says so beside the output, and how to find the others. Limits: `/resume` and History do not say that there are older ones.
 

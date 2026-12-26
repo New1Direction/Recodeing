@@ -257,10 +257,9 @@ Recodeing **`v1.30.0`** also carries newer features built on the same agent: an 
 
 [**Recodeing Solo**](docs/SOLO.md) (`solo/`) is a second agent in one small native C++20 program, built from source. It is new and has been tested only against a scripted model.
 
-**Limits:** these have had far less use and testing than the command line, and they keep fewer of the limits in the table at the top. Remote agents, Walk Away, phone pairing, shared rooms, jam links and preview links are off until you turn them on, on the dashboard's Labs page or with `RECODE_LABS=1`:
+**Limits:** these have had far less use and testing than the command line, and they keep fewer of the limits in the table at the top. Phone pairing, shared rooms, jam links and preview links are off until you turn them on, on the dashboard's Labs page or with `RECODE_LABS=1`:
 
-- A remote agent does not enforce the spend ceiling: the setting is passed to it and nothing reads it.
-- A Walk Away run records its cost as zero instead of unknown.
+- A Walk Away run with Codex cannot be stopped at its limit, since Codex says what it used only when it is done.
 - Phone pairing listens on every network interface for as long as it is on.
 - Anyone who has a shared room's link can read that thread and post to it.
 - Anyone who has a [jam](docs/SWARM_GUIDE.md#jam-one-canvas-for-agents-and-people) link can watch that canvas, and draw on it if you allowed that. A link for another machine opens a port on every network interface, over plain HTTP.

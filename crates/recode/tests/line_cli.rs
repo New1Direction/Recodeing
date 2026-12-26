@@ -796,7 +796,7 @@ fn delegated_requests_are_included_in_fresh_run_usage() {
     let usage = &lines.last().unwrap()["usage"];
     assert_eq!(usage["input_tokens"], 40);
     assert_eq!(usage["output_tokens"], 4);
-    assert!(lines.last().unwrap()["total_cost_micro_usd"].is_null());
+    assert_eq!(lines.last().unwrap()["total_cost_micro_usd"], 120); // At $2 and $10 a million.
 }
 
 #[test]

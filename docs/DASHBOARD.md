@@ -643,8 +643,8 @@ The page holds up to 400 displayed timeline entries, shortens long tool output f
 keeps permission details in full within the CLI's 16 KiB review limit. The bridge accepts input
 lines up to 16 KiB and at most 256 KiB per session, retaining room for a stop request; output lines
 are limited to 1 MiB and 10,000 events. When input is rejected, stop or close the session and
-inspect the project. Unknown context, usage, and cost remain unknown; the CLI does not currently
-calculate actual cost.
+inspect the project. The cost is what the tokens cost at list price, which is not your provider's bill.
+Unknown context, usage, and cost are shown as unknown.
 
 The VS Code integration has automated launcher tests, but has not been tested in an installed
 VS Code host. Neovim launchers were exercised in a headless Neovim instance. Neither integration

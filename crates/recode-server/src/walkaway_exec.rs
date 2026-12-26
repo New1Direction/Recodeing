@@ -7,6 +7,7 @@
 //! Git worktree, and Pressings Proof Card pipeline.
 
 use super::check::{Checked, check_arm};
+use super::cost;
 use super::egress_proxy::EgressProxyHandle;
 use super::handle::{RunExecutionOutcome, WalkAwayRunHandle};
 use super::runtime::WalkAwayManager;
@@ -23,6 +24,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
+
+/// How long an agent may say nothing before it is checked whether the run was stopped.
+const STOP_CHECK: Duration = Duration::from_millis(250);
 
 /// Optional deterministic fixture configuration for end-to-end verification and demo recipes.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -232,7 +236,7 @@ async fn execute_fixture_run(
         let mut existing = std::fs::read_to_string(&artifact_path).unwrap_or_default();
         existing.push_str(&line);
         if let Err(e) = std::fs::write(&artifact_path, existing) {
-            settle_failed_step(&handle, step_cost);
+            settle_failed_step(&handle, step_cost, Some(0));
             return RunExecutionOutcome::Failed(format!("failed writing worktree artifact: {e}"));
         }
 
@@ -312,14 +316,15 @@ async fn execute_fixture_run(
     }
 }
 
-fn settle_failed_step(handle: &WalkAwayRunHandle, estimate: u64) {
+/// Count a step that ended without a reply. `cost` is `None` when it may have cost something.
+fn settle_failed_step(handle: &WalkAwayRunHandle, estimate: u64, cost: Option<u64>) {
     let mut guard = handle
         .budget
         .lock()
         .unwrap_or_else(|poison| poison.into_inner());
     if let Ok(next) = guard.finish_estimated(
         Reply::Failed {
-            cost_micro_usd: Some(0),
+            cost_micro_usd: cost,
         },
         Some(estimate),
     ) {
@@ -466,8 +471,6 @@ async fn execute_cli_provider_run(
     proxy: EgressProxyHandle,
 ) -> RunExecutionOutcome {
     let provider = handle.provider.to_ascii_lowercase();
-    let (bin, args) = build_provider_command(&provider, &handle.model, &handle.prompt);
-
     // Pre-flight admission for an initial estimated turn so zero-cap / already-blown runs halt
     // immediately before spawning any external CLI.
     let initial_estimate = 10_000_u64; // $0.01 conservative floor estimate for CLI launch
@@ -485,18 +488,22 @@ async fn execute_cli_provider_run(
         }
     };
     if let Err(refusal) = admit {
-        let reason = refusal_reason(refusal);
-        let checkpoint = handle.build_checkpoint();
-        let fuse = handle.snapshot_fuse(Some(&reason));
-        return RunExecutionOutcome::FuseBlown {
-            fuse: Box::new(fuse),
-            checkpoint: Box::new(checkpoint),
-            reason,
-        };
+        return fuse_blown(&handle, refusal_reason(refusal));
     }
 
+    let fuse = handle.snapshot_fuse(None);
+    let left = fuse.remaining_micro_usd.unwrap_or(0) + initial_estimate;
+    let (bin, args) = build_provider_command(&provider, &handle.model, &handle.prompt, left);
+    if !cost::keeps_limit(&provider) {
+        let note = format!(
+            "[limit] `{bin}` says what it used only when it is done, so it cannot be stopped at the limit."
+        );
+        manager.emit_output(&handle, "stderr", note);
+    }
     let mut cmd = Command::new(&bin);
     cmd.args(&args)
+        .process_group(0)
+        .kill_on_drop(true)
         .current_dir(&handle.worktree_path)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -513,7 +520,7 @@ async fn execute_cli_provider_run(
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(err) => {
-            settle_failed_step(&handle, initial_estimate);
+            settle_failed_step(&handle, initial_estimate, Some(0));
             return RunExecutionOutcome::Failed(format!(
                 "failed to start local CLI `{bin}` for provider `{provider}`: {err}"
             ));
@@ -523,7 +530,7 @@ async fn execute_cli_provider_run(
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
 
-    let mut metered_cost_micro_usd: Option<u64> = None;
+    let mut meter = cost::Meter::default();
 
     let stderr_handle = handle.clone();
     let stderr_mgr = manager.clone();
@@ -539,58 +546,35 @@ async fn execute_cli_provider_run(
     let mut fuse_tripped_outcome: Option<RunExecutionOutcome> = None;
     if let Some(out_pipe) = stdout {
         let mut lines = BufReader::new(out_pipe).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            if handle.is_cancelled() {
-                let _ = child.kill().await;
-                let _ = stderr_task.await;
-                settle_failed_step(&handle, initial_estimate);
-                return RunExecutionOutcome::Cancelled;
-            }
-            if !proxy.is_alive() {
-                let _ = child.kill().await;
-                let _ = stderr_task.await;
-                settle_failed_step(&handle, initial_estimate);
+        loop {
+            // An agent that says nothing for a while can be stopped too.
+            let next = tokio::time::timeout(STOP_CHECK, lines.next_line()).await;
+            if handle.is_cancelled() || !proxy.is_alive() {
+                stop_agent(&mut child).await;
+                stderr_task.abort();
+                settle_failed_step(&handle, initial_estimate, meter.is_all(false).then_some(0));
+                if handle.is_cancelled() {
+                    return RunExecutionOutcome::Cancelled;
+                }
                 return RunExecutionOutcome::Failed(
                     "fail-closed halt: orbd egress proxy disconnected".to_string(),
                 );
             }
-
-            if let Some(parsed_cost) = extract_cost_micro_usd_from_stream_line(&line) {
-                metered_cost_micro_usd = Some(parsed_cost);
-                let over_cap = {
-                    let mut guard = handle
-                        .budget
-                        .lock()
-                        .unwrap_or_else(|poison| poison.into_inner());
-                    if let Ok(settled) = guard.finish_estimated(
-                        Reply::Completed(Report {
-                            cost_micro_usd: Some(parsed_cost),
-                            ..Report::default()
-                        }),
-                        Some(initial_estimate),
-                    ) {
-                        *guard = settled;
-                    }
-                    match guard.admit_estimated(Some(initial_estimate)) {
-                        Ok((next, _)) => {
-                            *guard = next;
-                            None
-                        }
-                        Err(refusal) => Some(refusal),
-                    }
-                };
+            let line = match next {
+                Err(_) => continue,
+                Ok(Ok(Some(line))) => line,
+                Ok(_) => break,
+            };
+            if let Some(more) = meter.read(&line, &handle.model) {
+                let over_cap = charge(&handle, more, initial_estimate);
                 let fuse = handle.record_spend_tick();
                 manager.emit_spend_tick(&handle, fuse);
-                if let Some(refusal) = over_cap {
-                    let _ = child.kill().await;
-                    let reason = refusal_reason(refusal);
-                    let checkpoint = handle.build_checkpoint();
-                    let fuse = handle.snapshot_fuse(Some(&reason));
-                    fuse_tripped_outcome = Some(RunExecutionOutcome::FuseBlown {
-                        fuse: Box::new(fuse),
-                        checkpoint: Box::new(checkpoint),
-                        reason,
-                    });
+                // One that has given its account is ending, and may have done its work.
+                if let Err(refusal) = over_cap
+                    && !meter.is_closed()
+                {
+                    stop_agent(&mut child).await;
+                    fuse_tripped_outcome = Some(fuse_blown(&handle, refusal_reason(refusal)));
                     break;
                 }
             }
@@ -606,32 +590,20 @@ async fn execute_cli_provider_run(
     let status = match child.wait().await {
         Ok(s) => s,
         Err(e) => {
-            settle_failed_step(&handle, initial_estimate);
+            settle_failed_step(&handle, initial_estimate, None);
             return RunExecutionOutcome::Failed(format!("failed waiting on `{bin}`: {e}"));
         }
     };
 
-    {
-        let mut guard = handle
-            .budget
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        let reply = if status.success() {
-            Reply::Completed(Report {
-                cost_micro_usd: metered_cost_micro_usd,
-                ..Report::default()
-            })
-        } else {
-            Reply::Failed {
-                cost_micro_usd: metered_cost_micro_usd,
-            }
-        };
-        if let Ok(next) = guard.finish_estimated(reply, Some(initial_estimate)) {
-            *guard = next;
-        }
-    }
+    // What it said is counted. What is left is nothing, or nobody knows.
+    let rest = meter.is_all(status.success()).then_some(0);
+    settle_failed_step(&handle, initial_estimate, rest);
     let fuse = handle.record_spend_tick();
+    let reached = fuse.trip_reason.as_deref() == Some("spend_limit");
     manager.emit_spend_tick(&handle, fuse);
+    if !status.success() && (meter.at_limit || reached) {
+        return fuse_blown(&handle, "spend_limit".to_string());
+    }
 
     if status.success() {
         handle.lock_inner().worked_ms = Some(now_ms().saturating_sub(handle.created_ms));
@@ -659,7 +631,49 @@ async fn execute_cli_provider_run(
     }
 }
 
-fn build_provider_command(provider: &str, model: &str, prompt: &str) -> (String, Vec<String>) {
+/// Stop an agent and the programs it started, which are in a process group of their own.
+async fn stop_agent(child: &mut tokio::process::Child) {
+    if let Some(pid) = child.id() {
+        let group = format!("-{pid}");
+        let mut kill = Command::new("/bin/kill");
+        let _ = kill.args(["-KILL", "--", &group]).status().await;
+    }
+    let _ = child.kill().await;
+}
+
+/// Count what an agent said it spent, and hold the estimate for what it does next.
+fn charge(handle: &WalkAwayRunHandle, spent: u64, estimate: u64) -> Result<(), Refusal> {
+    let mut guard = handle
+        .budget
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let report = Report {
+        cost_micro_usd: Some(spent),
+        ..Report::default()
+    };
+    if let Ok(settled) = guard.finish_estimated(Reply::Completed(report), Some(estimate)) {
+        *guard = settled;
+    }
+    *guard = guard.admit_estimated(Some(estimate))?.0;
+    Ok(())
+}
+
+fn fuse_blown(handle: &WalkAwayRunHandle, reason: String) -> RunExecutionOutcome {
+    RunExecutionOutcome::FuseBlown {
+        checkpoint: Box::new(handle.build_checkpoint()),
+        fuse: Box::new(handle.snapshot_fuse(Some(&reason))),
+        reason,
+    }
+}
+
+/// The program and arguments for `provider`, which may spend `limit` millionths of a dollar.
+fn build_provider_command(
+    provider: &str,
+    model: &str,
+    prompt: &str,
+    limit: u64,
+) -> (String, Vec<String>) {
+    let mut limit = cost::limit_args(provider, limit);
     match provider {
         "claude" => {
             let mut args = vec![
@@ -669,6 +683,7 @@ fn build_provider_command(provider: &str, model: &str, prompt: &str) -> (String,
                 "stream-json".to_string(),
                 "--verbose".to_string(),
             ];
+            args.append(&mut limit);
             if !model.trim().is_empty() {
                 args.push("--model".to_string());
                 args.push(model.to_string());
@@ -697,34 +712,13 @@ fn build_provider_command(provider: &str, model: &str, prompt: &str) -> (String,
             args.push(prompt.to_string());
             ("opencode".to_string(), args)
         }
-        _ => (
-            "recode".to_string(),
-            vec![
-                "-x".to_string(),
-                "--stream-json".to_string(),
-                prompt.to_string(),
-            ],
-        ),
+        _ => {
+            let mut args = vec!["-x".to_string(), "--stream-json".to_string()];
+            args.append(&mut limit);
+            args.push(prompt.to_string());
+            ("recode".to_string(), args)
+        }
     }
-}
-
-fn extract_cost_micro_usd_from_stream_line(line: &str) -> Option<u64> {
-    if !line.contains("cost") {
-        return None;
-    }
-    let val: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
-    if let Some(micro) = val.get("cost_micro_usd").and_then(|v| v.as_u64()) {
-        return Some(micro);
-    }
-    if let Some(usd) = val
-        .get("total_cost_usd")
-        .or_else(|| val.get("cost_usd"))
-        .and_then(|v| v.as_f64())
-        && usd >= 0.0
-    {
-        return Some((usd * 1_000_000.0).round() as u64);
-    }
-    None
 }
 
 fn refusal_reason(refusal: Refusal) -> String {
