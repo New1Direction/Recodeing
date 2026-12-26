@@ -125,6 +125,7 @@ pub enum UiAction {
     OpenResumePicker,
     ResumeTake(String),
     SetEffort(Option<recode_core::Effort>),
+    SetAccess(String),
     SetUntil(Option<crate::TuiUntilSpec>),
     TeleportWeb,
     UndoTurn(Option<String>),
@@ -1025,10 +1026,9 @@ impl AppState {
                 .find(|t| t.id == wanted)
                 .cloned()
             {
-                let name = found.name.clone();
-                let id = found.id.clone();
+                let said = format!("Switched theme to {} ({}).", found.name, found.id);
                 self.theme = found;
-                self.push_notice(&format!("Switched theme to {name} ({id})."), false);
+                self.push_notice(&said, false);
             } else {
                 let ids: Vec<&str> = self
                     .available_themes

@@ -23,7 +23,7 @@ use recode_core::paths::Dirs;
 use recode_core::{Coded, ServerTool};
 use recode_ext::settings::{self, AppliedSettings, LoadedSettings, ProjectSettingsTrust};
 use recode_store::Store;
-use recode_tools::{Booth, ExecutionOptions};
+use recode_tools::ExecutionOptions;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -286,11 +286,7 @@ fn configure(
     booth_git::check(!matches!(perms.booth, BoothArg::Off), &settings.booth, root)
         .map_err(|error| failed("booth_git_unkeepable", error.to_string()))?;
     agent.set_execution_options(ExecutionOptions {
-        booth: match perms.booth {
-            BoothArg::Off => Booth::Off,
-            BoothArg::Auto => Booth::Auto,
-            BoothArg::Required => Booth::Required,
-        },
+        booth: perms.booth.into(),
         launcher: Some(launcher),
         network: perms.network,
         writable_roots,

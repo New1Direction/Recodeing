@@ -50,6 +50,13 @@ pub(crate) fn build_live_args_with_flags(
     // Full Access means what the page says: no questions and no sandbox. The gate alone would
     // leave the chat's commands confined with the network off, whatever level was chosen.
     let is_full_access = gate_mode == Some("free");
+    // The dashboard starts without the sandbox in Full Access only, so a safer level brings it back.
+    let sandbox_returns = gate_mode.is_some()
+        && !is_full_auto
+        && !is_full_access
+        && base_args
+            .windows(2)
+            .any(|pair| pair[0] == "--booth" && pair[1] == "off");
     let mut out = Vec::with_capacity(base_args.len() + 18);
     let mut i = 0;
     while i < base_args.len() {
@@ -58,8 +65,8 @@ pub(crate) fn build_live_args_with_flags(
             || arg == "--model"
             || arg == "--resume"
             || arg == "--max-requests"
-            || arg == "--gate"
-            || ((is_full_auto || is_full_access) && arg == "--booth")
+            || (gate_mode.is_some() && arg == "--gate")
+            || ((is_full_auto || is_full_access || sandbox_returns) && arg == "--booth")
             // The command line refuses a booth network setting when the booth is off.
             || (is_full_access && arg == "--booth-network"))
             && i + 1 < base_args.len()
@@ -99,6 +106,9 @@ pub(crate) fn build_live_args_with_flags(
     if is_full_access {
         out.push("--booth".into());
         out.push("off".into());
+    } else if sandbox_returns {
+        out.push("--booth".into());
+        out.push("required".into());
     }
     if ultraspeed {
         out.push("--ultraspeed".into());
@@ -163,6 +173,28 @@ mod tests {
         .iter()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect()
+    }
+
+    #[test]
+    fn a_safer_level_brings_the_sandbox_back() {
+        let base = ["--gate", "free", "--booth", "off", "--live-input"].map(OsString::from);
+        for gate in ["ask", "dev", "workspace"] {
+            let args = flags(&base, gate);
+            assert_eq!(values(&args, "--booth"), ["required"], "{gate}");
+            assert_eq!(values(&args, "--gate"), [gate]);
+        }
+        assert_eq!(values(&flags(&base, "free"), "--booth"), ["off"]);
+        // With no choice on the page, both are what the dashboard started with.
+        let args =
+            build_live_args_with_flags(&base, None, None, "fast", None, None, false, false, false);
+        let args: Vec<_> = args
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            (values(&args, "--gate"), values(&args, "--booth")),
+            (vec!["free"], vec!["off"])
+        );
     }
 
     /// Every value given for `flag`.

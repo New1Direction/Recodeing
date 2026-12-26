@@ -23,13 +23,14 @@ use recode_core::{
 use recode_ext::settings::{self, LoadedSettings};
 use recode_llm::connect::Choice;
 use recode_store::Store;
-use recode_tools::{Booth, ExecutionOptions};
+use recode_tools::ExecutionOptions;
 use std::ffi::OsStr;
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+mod access;
 mod acp;
 mod bench_cli;
 mod booth_git;
@@ -293,6 +294,8 @@ struct Args {
     riff_flags: riff_cli::RiffFlags,
     #[command(flatten)]
     spend: spend::SpendArgs,
+    #[command(flatten)]
+    access: access::AccessArgs,
     /// Select a project-relative SKILL.md for a new conversation (repeat up to eight times).
     #[arg(long = "skill", value_name = "FILE", conflicts_with_all = ["resume", "swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
     skill_files: Vec<PathBuf>,
@@ -422,6 +425,8 @@ struct Args {
 enum Command {
     /// Print built-in integration capabilities as versioned JSON, without contacting a model.
     Capabilities,
+    /// Show or choose how much the agent may do without asking, for the terminal and the dashboard.
+    Access { level: Option<access::Level> },
     /// Open a local, single-session browser dashboard for a normal conversation.
     Dashboard {
         /// Project to work in (defaults to the current directory).
@@ -828,6 +833,7 @@ fn main() -> Result<()> {
 
 async fn run_cli() -> Result<()> {
     let mut args = Args::parse();
+    args.access.apply(&mut args.gate, &mut args.booth);
     if matches!(args.output_format, OutputFormatArg::StreamJson) {
         if args.prompt.is_none() && !args.stream_input && !args.live_input {
             bail!("--output-format stream-json requires -p/-x, --stream-input, or --live-input");
@@ -857,6 +863,7 @@ async fn run_cli() -> Result<()> {
     }
     if let Some(command) = args.command.take() {
         return match command {
+            Command::Access { level } => access::command(level),
             Command::Capabilities => line::print_capabilities(),
             cmd @ (Command::Dashboard { .. } | Command::Desktop { .. }) => {
                 let (
@@ -1183,6 +1190,7 @@ async fn run_cli() -> Result<()> {
                 } else {
                     dash_perms.gate.label()
                 };
+                let dash_booth = dash_perms.dashboard_booth(demo);
                 let intro = recode_server::SessionIntro {
                     mode: mode.into(),
                     provider: if mode == "live" {
@@ -1192,7 +1200,7 @@ async fn run_cli() -> Result<()> {
                     },
                     model: if mode == "live" { model.clone() } else { None },
                     gate: gate_mode.into(),
-                    booth: "required".into(),
+                    booth: dash_booth.into(),
                     editor,
                 };
                 let mut child_args: Vec<std::ffi::OsString> = Vec::new();
@@ -1204,7 +1212,7 @@ async fn run_cli() -> Result<()> {
                     "--gate".into(),
                     gate_mode.into(),
                     "--booth".into(),
-                    "required".into(),
+                    dash_booth.into(),
                     "--live-input".into(),
                     "--stream-json".into(),
                     "--partial-messages".into(),
@@ -2305,11 +2313,6 @@ async fn run_cli() -> Result<()> {
             resolve_output_options(&settings.tools, args.max_output_bytes);
         let wt_network = perms.network;
         let wt_writable = booth_writable.clone();
-        let wt_booth = match effective_booth {
-            BoothArg::Off => Booth::Off,
-            BoothArg::Auto => Booth::Auto,
-            BoothArg::Required => Booth::Required,
-        };
         let wt_booth_hint = perms.booth_unavailable_hint();
         let wt_provider_arg = effective_provider_arg;
         let wt_mock = args.mock.clone();
@@ -2360,7 +2363,7 @@ async fn run_cli() -> Result<()> {
                         .set_gate_settings(gate_clone)
                         .map_err(|e| e.to_string())?;
                     agent.set_execution_options(ExecutionOptions {
-                        booth: wt_booth,
+                        booth: effective_booth.into(),
                         launcher: launcher_clone,
                         network: wt_network,
                         writable_roots: writable_clone,
@@ -2866,18 +2869,13 @@ async fn run_cli() -> Result<()> {
         args.no_push,
         args.block_giant_dumps,
     );
-    permissions::apply_gate(&mut agent, gate_settings, !args.no_save)?;
+    permissions::apply_gate(&mut agent, gate_settings.clone(), !args.no_save)?;
     let (output_head_bytes, output_tail_bytes, overflow_log_dir) =
         resolve_output_options(&settings.tools, args.max_output_bytes);
-    let booth = match effective_booth {
-        BoothArg::Off => Booth::Off,
-        BoothArg::Auto => Booth::Auto,
-        BoothArg::Required => Booth::Required,
-    };
     let booth_on = !matches!(effective_booth, BoothArg::Off);
     booth_git::check(booth_on, &settings.booth, &cwd)?;
-    agent.set_execution_options(ExecutionOptions {
-        booth,
+    let execution = ExecutionOptions {
+        booth: effective_booth.into(),
         launcher: Some(std::env::current_exe()?),
         network: perms.network,
         writable_roots: booth_writable,
@@ -2890,7 +2888,8 @@ async fn run_cli() -> Result<()> {
         // The guard on git, and defaults for the rest: the agent sets what one call needs, the
         // unreadable paths among it (`hide_credentials`).
         ..booth_git::guarded(&cwd, settings)
-    });
+    };
+    agent.set_execution_options(execution.clone());
     let effective_checklist = args
         .checklist
         .clone()
@@ -3143,6 +3142,7 @@ async fn run_cli() -> Result<()> {
                     checklist_path: effective_checklist.clone(),
                     mcp_socket: effective_mcp_socket.clone(),
                     unplugged: args.unplugged,
+                    access: access::hook(gate_settings, execution, !args.no_save),
                     model_switcher: model_switch::build_tui_hook(
                         settings.clone(),
                         args.mock.as_ref().map(|_| Arc::clone(&main_provider)),

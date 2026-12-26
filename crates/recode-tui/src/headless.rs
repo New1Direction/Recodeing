@@ -462,6 +462,7 @@ fn describe_ui_action(action: &UiAction) -> &'static str {
         UiAction::OpenResumePicker => "open_resume_picker",
         UiAction::ResumeTake(_) => "resume_take",
         UiAction::SetEffort(_) => "set_effort",
+        UiAction::SetAccess(_) => "set_access",
         UiAction::SetUntil(_) => "set_until",
         UiAction::TeleportWeb => "teleport_web",
         UiAction::UndoTurn(_) => "undo_turn",

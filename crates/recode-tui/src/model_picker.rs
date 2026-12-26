@@ -26,6 +26,10 @@ pub(crate) const TUI_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/resume", "Pick or resume a saved project conversation"),
     ("/effort", "Pick or set reasoning effort (auto|low..max)"),
     (
+        "/access",
+        "What the agent may do without asking (ask | project | full)",
+    ),
+    (
         "/until",
         "Keep rolling until check passes (/until <cmd> | off)",
     ),
@@ -449,6 +453,10 @@ impl AppState {
 
         if trimmed == "/rewind" || trimmed.starts_with("/rewind ") {
             return Some(self.rewind_slash(&trimmed["/rewind".len()..]));
+        }
+
+        if trimmed == "/access" || trimmed.starts_with("/access ") {
+            return Some(self.access_slash(&trimmed["/access".len()..]));
         }
 
         if trimmed == "/effort" || trimmed.starts_with("/effort ") {

@@ -394,7 +394,7 @@ impl Dashboard {
             .map(|f| f.as_str().to_string());
         let routing_state = RoutingSelectionState::at_start(&config, dirs_override.as_ref());
         let initial_project = config.project.clone();
-        let initial_perm = permissions_api::PermissionState::from_intro_gate(&config.intro.gate);
+        let initial_perm = permissions_api::PermissionState::of_intro(&config.intro);
         let live_session = cloud_opts.force_bots || config.intro.mode == "live";
         let bots = bots_api::BotsRuntime::from_env(
             data_dir.clone(),
@@ -1451,9 +1451,9 @@ mod tests {
             }),
             last_route: std::sync::Mutex::new(None),
             checkpoints: std::sync::Mutex::new(Vec::new()),
-            permission_state: std::sync::Mutex::new(
-                permissions_api::PermissionState::from_intro_gate("ask"),
-            ),
+            permission_state: std::sync::Mutex::new(permissions_api::PermissionState::at_start(
+                "ask", "required",
+            )),
             cli_manager: Arc::new(cli_api::CliManager::default()),
             field_manager: Arc::new(field_api::FieldManager::default()),
             project_dir: std::sync::RwLock::new(PathBuf::from("/tmp/project")),

@@ -6981,20 +6981,19 @@ function renderPermissionUi(data) {
   const unplugged = Boolean(data?.unplugged);
   const noPush = Boolean(data?.no_push) || mode === "full_auto";
 
-  const baseLabel = permissionModeLabel(mode);
+  const sandboxed = mode === "free" && data?.full_access_confirmed === false;
+  const baseLabel = sandboxed ? "No Questions · Sandboxed" : permissionModeLabel(mode);
   const badgeText = [baseLabel, ultraspeed && "Ultra", unplugged && "Unplugged"]
     .filter(Boolean)
     .join(" · ");
 
-  if (ui["perm-label"]) {
-    ui["perm-label"].textContent = badgeText;
-  }
+  if (ui["perm-label"]) ui["perm-label"].textContent = badgeText;
   if (ui["perm-trigger"]) {
     ui["perm-trigger"].classList.toggle(
       "is-workspace",
       mode === "workspace" || mode === "dev",
     );
-    ui["perm-trigger"].classList.toggle("is-full", mode === "free" || mode === "full_auto");
+    ui["perm-trigger"].classList.toggle("is-full", (mode === "free" && !sandboxed) || mode === "full_auto");
     ui["perm-trigger"].classList.toggle("is-unplugged", unplugged);
   }
   if (ui["cli-perm-badge"]) {
@@ -7002,7 +7001,7 @@ function renderPermissionUi(data) {
     ui["cli-perm-badge"].classList.toggle("is-unplugged", unplugged);
   }
   ui["perm-options"]?.querySelectorAll(".perm-option").forEach((btn) => {
-    const activeOpt = btn.dataset.gate === mode;
+    const activeOpt = btn.dataset.gate === mode && !sandboxed;
     btn.classList.toggle("active", activeOpt);
     btn.setAttribute("aria-pressed", activeOpt ? "true" : "false");
   });
@@ -7430,7 +7429,8 @@ async function loadPermissions() {
 
 async function setPermissionMode(mode, confirmFullAccess = false) {
   if (mode === "free" && !confirmFullAccess) {
-    if (ui["perm-full-confirm"]) ui["perm-full-confirm"].hidden = false;
+    ui["perm-full-confirm"]?.removeAttribute("hidden");
+    ui["perm-full-confirm"]?.scrollIntoView({ block: "nearest" });
     return false;
   }
   try {
@@ -7452,7 +7452,7 @@ async function setPermissionMode(mode, confirmFullAccess = false) {
     renderPermissionUi(data);
     setBanner(
       ui["perm-feedback"],
-      `Permissions switched to ${safe(data.label || mode)}${data.restarted ? " (session updated)" : ""}.`,
+      `Permissions switched to ${safe(data.label || mode)}. ${data.kept ? "Kept, here and in the terminal." : "Until the dashboard stops."}`,
       "ok",
     );
     void loadCliStatus();

@@ -1,5 +1,6 @@
 //! The terminal UI: prompt editor, board, meter, mix view.
 
+mod access;
 pub mod bridge;
 mod chrome;
 mod error;
@@ -18,6 +19,7 @@ pub mod sanitize;
 pub mod state;
 mod transcript;
 
+pub use access::{AccessHook, AccessNow};
 pub use runtime::{TuiError, run};
 
 /// One switchable provider + model entry shown in `/model`.
@@ -147,6 +149,8 @@ pub struct TuiConfig {
     pub available_models: Vec<TuiModelOption>,
     /// Live provider factory invoked when the user switches models via `/model`.
     pub model_switcher: ModelSwitchHook,
+    /// Changes what the agent may do without asking, on `/access`.
+    pub access: AccessHook,
     /// Live Studio launcher invoked when the user runs `/web` (`/studio`).
     pub web_teleporter: WebTeleportHook,
 }
