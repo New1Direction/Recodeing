@@ -44,7 +44,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | (no Amp equivalent) | **Comp** | In unplugged mode the model edits its own context through a checked file; edits are stored as copies behind a bounce point. | partial |
 | Automatic compaction at 90% | **Bounce** | When context is nearly full, older turns are replaced by short chapter pointers (or a model summary with `bounce.mode` `llm`) and the take carries on. Starts at 90% of the window by default, earlier if the model charges more past a prompt size. | built |
 | Handoff | **Splice** | Start a fresh take with a bounded snapshot from a named take; no summary is generated and the original provider history is not resumed. | partial |
-| Fork (removed from Amp) | **Alt take** | Branch a take from any message. | planned |
+| Fork (removed from Amp) | **Alt take** | Branch a take. The dashboard forks from any reply, and the terminal's `/rewind` goes back to before any of your messages. The terminal has no fork, and the files are not branched. | partial |
 | Thread import (Claude Code, Codex, ...) | **Remaster** | Import a conversation recorded by another agent. | planned |
 | Thread export (`.md`, JSON) | **Export** | The CLI exports a redacted text-only Markdown reading aid; JSON and restorable exports are not wired. | partial |
 | Share, visibility levels | **Share** | Who can see a take: `private`, `studio`, `link`. | planned |
