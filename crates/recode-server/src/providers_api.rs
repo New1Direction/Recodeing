@@ -486,7 +486,7 @@ pub(crate) async fn get_providers(
 /// The providers payload. `chatgpt_notice` is a sentence for the person about the ChatGPT
 /// sign-in, sent as a top-level `chatgpt_notice` when there is one.
 async fn providers_response(state: &Arc<Shared>, chatgpt_notice: Option<String>) -> Response {
-    let project = state.config.project.clone();
+    let project = state.current_project();
     let dirs_opt = state.resolve_dirs();
     let loaded =
         tokio::task::spawn_blocking(move || build_roster_sync(&project, dirs_opt.as_ref())).await;
