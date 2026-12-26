@@ -222,6 +222,12 @@ impl LiveSessionManager {
         view(&guard.orchestrator, &guard.choices)
     }
 
+    /// The saved conversation that is open, and whether the agent is at work in it.
+    pub(crate) async fn open_conversation(&self) -> (Option<String>, bool) {
+        let guard = self.inner.lock().await;
+        (guard.active_take_id.clone(), guard.active_turn)
+    }
+
     /// Applies `change` and restarts the agent process with it. Returns the resumed take and
     /// the choices now in force.
     pub(crate) async fn change_choices(

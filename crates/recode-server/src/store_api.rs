@@ -15,6 +15,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{path::Path, sync::Arc};
 
+#[path = "fork_api.rs"]
+mod fork_api;
+pub(crate) use fork_api::fork_take;
+
 const MAX_MODEL_BODY_BYTES: usize = 4096;
 const MAX_REPLAY_MESSAGES: u32 = 400;
 
@@ -36,22 +40,6 @@ pub(crate) struct TakeSummary {
 struct ModelSwitchRequest {
     provider: String,
     model: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct ForkMessageItem {
-    #[serde(default)]
-    role: String,
-    #[serde(default)]
-    text: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct ForkTakeRequest {
-    #[serde(default)]
-    title: Option<String>,
-    #[serde(default)]
-    messages: Vec<ForkMessageItem>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -259,6 +247,7 @@ fn message_to_replay_lines_and_view(
             let event = json!({
                 "type": "assistant",
                 "message": {
+                    "id": msg.id.as_str(),
                     "role": "assistant",
                     "model": msg.origin.as_ref().map(|o| redact_string(&o.model).0),
                     "content": blocks,
@@ -629,79 +618,6 @@ pub(crate) async fn switch_model(
             json!({ "error": "switch_failed", "message": msg }),
         ),
     }
-}
-
-pub(crate) async fn fork_take(
-    State(state): State<Arc<Shared>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    if !api_authenticated(&headers, &state, true) {
-        return status_response(&state, StatusCode::FORBIDDEN);
-    }
-    if body.len() > 64 * 1024 {
-        return json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "bad_request", "message": "Fork request payload too large." }),
-        );
-    }
-    let req = if body.is_empty() {
-        ForkTakeRequest {
-            title: None,
-            messages: Vec::new(),
-        }
-    } else {
-        let Ok(parsed) = serde_json::from_slice::<ForkTakeRequest>(&body) else {
-            return json_response(
-                &state,
-                StatusCode::BAD_REQUEST,
-                json!({ "error": "bad_request", "message": "Invalid fork JSON payload." }),
-            );
-        };
-        parsed
-    };
-
-    if let Some(manager) = state.live_manager.clone()
-        && let Err(msg) = manager.start_fresh_take(&state).await
-    {
-        return json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "fork_failed", "message": msg }),
-        );
-    }
-
-    let title = req
-        .title
-        .map(|s| redact_string(s.trim()).0)
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "Forked thread".to_string());
-    let mut lines = vec![format!("[Forked Thread: {title}]")];
-    let kept: Vec<&ForkMessageItem> = req.messages.iter().take(40).collect();
-    for item in &kept {
-        let role = match item.role.trim().to_ascii_lowercase().as_str() {
-            "user" => "User",
-            "assistant" => "Assistant",
-            _ => "Context",
-        };
-        let snippet = crate::project_fs::truncate_chars(&redact_string(&item.text).0, 320);
-        if !snippet.is_empty() {
-            lines.push(format!("- {role}: {snippet}"));
-        }
-    }
-    lines.push("\nContinue from this checkpoint:".to_string());
-
-    json_response(
-        &state,
-        StatusCode::OK,
-        json!({
-            "ok": true,
-            "title": title,
-            "forked_messages": kept.len(),
-            "seed_prompt": lines.join("\n"),
-        }),
-    )
 }
 
 #[derive(Debug, Serialize)]

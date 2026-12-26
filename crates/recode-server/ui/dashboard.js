@@ -2238,8 +2238,8 @@ function createEntryElement(kind, title, tag, text, detail, options = {}) {
     forkBtn.type = "button";
     forkBtn.className = "entry-action-btn entry-fork-btn";
     forkBtn.textContent = "Fork";
-    forkBtn.title = "Fork conversation from this message into a fresh thread";
-    forkBtn.addEventListener("click", () => void forkFromEntry(row));
+    forkBtn.title = "Go on from this reply in a copy of the conversation";
+    forkBtn.addEventListener("click", () => void forkThread(row));
     const timeSpan = document.createElement("span");
     timeSpan.className = "entry-time";
     timeSpan.textContent = "just now";
@@ -2795,23 +2795,22 @@ async function resumeTake(takeId) {
       );
       return;
     }
-    const data = await res.json();
-    clearTimelineEntries();
-    const msgs = Array.isArray(data.messages) ? data.messages : [];
-    for (const msg of msgs) {
-      renderStoredOrLiveMessage(msg);
-    }
-    if (ui["session-config"] && msgs.length > 0) ui["session-config"].open = false;
-    ended = false;
-    finishing = false;
-    active = false;
-    firstSent = false;
-    switchView("session");
+    showConversation(await res.json());
     setStatus("Ready", "Resumed saved session");
-    controls();
   } finally {
     pendingAction = null;
   }
+}
+
+// Draws the saved conversation the agent is in now, in place of what the page shows.
+function showConversation(data) {
+  clearTimelineEntries();
+  const msgs = Array.isArray(data.messages) ? data.messages : [];
+  for (const msg of msgs) renderStoredOrLiveMessage(msg);
+  if (ui["session-config"] && msgs.length > 0) ui["session-config"].open = false;
+  ended = finishing = active = firstSent = false;
+  switchView("session");
+  controls();
 }
 globalThis.recodeResumeTake = (id) => { if (id) pendingAction = resumeTake(id); };
 
@@ -3250,6 +3249,8 @@ function renderStoredOrLiveMessage(event) {
     flushStreamingNow();
     let usedThinkingEl = false;
     let usedTextEl = false;
+    // What a fork from this reply names. A helper's reply is not part of the saved conversation.
+    const replyId = event.parent_tool_use_id ? "" : safe(event.message.id || "");
     for (const block of event.message.content) {
       if (block.type === "thinking" && typeof block.thinking === "string" && block.thinking) {
         if (!usedThinkingEl && streaming.thinkingEl) {
@@ -3270,11 +3271,12 @@ function renderStoredOrLiveMessage(event) {
           const content = streaming.textEl.querySelector(".entry-body");
           if (content) content.replaceChildren(renderMarkdown(block.text));
           streaming.textEl.classList.remove("streaming");
+          streaming.textEl.dataset.replyId = replyId;
           streaming.textEl = null;
           streaming.textContent = "";
           usedTextEl = true;
         } else {
-          entry("assistant", "Recode", "agent", block.text, "", { markdown: true });
+          entry("assistant", "Recode", "agent", block.text, "", { markdown: true }).dataset.replyId = replyId;
         }
       } else if (block.type === "tool_use") {
         const useKey = block.id || block.name || null;
@@ -11592,22 +11594,24 @@ function collectTimelineMessages(upToEl = null) {
   return out;
 }
 
-async function forkFromEntry(rowEl) {
-  await forkThread(rowEl, "");
+// The saved reply a fork from `row` ends with: its own, or the last before it. The Librarian's are not saved.
+function savedReplyAt(row) {
+  const before = (el) => el === row || Boolean(el.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING);
+  return Array.from(ui.timeline.querySelectorAll("[data-reply-id]")).filter((el) => el.dataset.replyId && before(el)).pop()?.dataset.replyId;
 }
 
 async function forkThread(upToEl, noteText = "") {
-  const messages = collectTimelineMessages(upToEl);
+  const live = sessionMode === "live";
+  if (live && active) return setStatus("Working", "Wait for the agent to finish, or stop it, before forking");
+  const title = noteText || (live ? "" : ui.project?.textContent || "Forked thread");
+  const what = live ? { message: upToEl ? savedReplyAt(upToEl) || "none" : undefined } : { messages: collectTimelineMessages(upToEl) };
   try {
-    setStatus("Forking thread", "Creating branch from selected message");
+    setStatus("Forking thread", "Copying the conversation");
     const res = await fetch("/api/takes/fork", {
       method: "POST",
       credentials: "same-origin",
       headers: apiHeaders(true),
-      body: JSON.stringify({
-        title: noteText || ui.project?.textContent || "Forked thread",
-        messages,
-      }),
+      body: JSON.stringify({ title, ...what }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -11615,20 +11619,16 @@ async function forkThread(upToEl, noteText = "") {
       setStatus("Ready", "Waiting for your next instruction");
       return;
     }
-    if (sessionMode !== "live") {
-      clearTimelineEntries();
-    } else {
-      await startNewSession();
-    }
-    const seed = safe(
-      (data.seed_prompt || "") + (noteText ? `\nFocus: ${noteText}` : ""),
-    );
+    if (live) showConversation(data);
+    else clearTimelineEntries();
+    const seed = live ? noteText : safe((data.seed_prompt || "") + (noteText ? `\nFocus: ${noteText}` : ""));
     if (ui.prompt) {
       ui.prompt.value = seed;
       ui.prompt.focus();
       ui.prompt.setSelectionRange(seed.length, seed.length);
     }
-    setStatus("Forked", `Branched with ${Number(data.forked_messages || messages.length)} message(s)`);
+    setStatus("Forked", live ? "You are in the copy. The original is saved" : "Started from an excerpt");
+    if (live) loadSavedTakes();
   } catch {
     entry("warning", "Fork failed", "network", "Could not fork thread.");
     setStatus("Ready", "Waiting for your next instruction");
