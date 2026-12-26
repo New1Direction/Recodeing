@@ -8,7 +8,7 @@ use axum::{
     response::Response,
 };
 use recode_core::{Block, MessageKind, Part, Role};
-use recode_store::{ReelPage, ReelQuery, Store, StoreError, Take};
+use recode_store::{Store, StoreError, Take};
 use recode_tape::receipt::extract_receipt;
 use recode_tape::redact::{redact, redact_string};
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,7 @@ pub(crate) use fork_api::fork_take;
 
 const MAX_MODEL_BODY_BYTES: usize = 4096;
 const MAX_REPLAY_MESSAGES: u32 = 400;
+const MAX_LISTED_TAKES: usize = 50;
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct TakeSummary {
@@ -362,26 +363,15 @@ pub(crate) async fn list_takes(State(state): State<Arc<Shared>>, headers: Header
     if !db_path.exists() {
         return json_response(&state, StatusCode::OK, json!({ "takes": [] }));
     }
-    let project = state.config.project.clone();
-    let loaded = tokio::task::spawn_blocking(move || -> Result<Vec<TakeSummary>, String> {
-        let store = Store::open(&db_path).map_err(|_| "store_open_failed".to_string())?;
-        let entries = store
-            .reel(&ReelQuery::default(), &ReelPage::first(50))
-            .map_err(|_| "store_reel_failed".to_string())?;
+    let project = state.current_project();
+    let loaded = tokio::task::spawn_blocking(move || -> Result<Vec<TakeSummary>, StoreError> {
+        let store = Store::open(&db_path)?;
         let target = std::fs::canonicalize(&project).unwrap_or(project);
-        let mut canon_cache = std::collections::HashMap::new();
-        let mut summaries = Vec::new();
-        for entry in entries {
-            if crate::project_fs::project_matches_canonical(
-                &entry.take.project_root,
-                &entry.take.cwd,
-                &target,
-                &mut canon_cache,
-            ) {
-                summaries.push(take_to_summary(&store, &entry.take));
-            }
-        }
-        Ok(summaries)
+        let takes = crate::project_fs::takes_of_project(&store, &target, MAX_LISTED_TAKES)?;
+        Ok(takes
+            .iter()
+            .map(|take| take_to_summary(&store, take))
+            .collect())
     })
     .await;
 
@@ -417,7 +407,7 @@ pub(crate) async fn get_take(
             json!({ "error": "take_not_found", "message": "Saved session not found." }),
         );
     }
-    let project = state.config.project.clone();
+    let project = state.current_project();
     let result = tokio::task::spawn_blocking(move || load_take_sync(&db_path, &project, &id)).await;
     match result {
         Ok(Ok(loaded)) => json_response(
@@ -463,7 +453,7 @@ pub(crate) async fn resume_take(
             json!({ "error": "take_not_found", "message": "Saved session not found." }),
         );
     }
-    let project = state.config.project.clone();
+    let project = state.current_project();
     let result = tokio::task::spawn_blocking(move || load_take_sync(&db_path, &project, &id)).await;
     let loaded = match result {
         Ok(Ok(loaded)) => loaded,
