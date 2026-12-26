@@ -148,13 +148,31 @@ the code `booth_writable_invalid`. When a write is refused, the `--- booth ---` 
 folders too. Worktree tasks and `recode acp` use the same folders. With the booth off the setting
 is not used or checked. A project's settings file can set it only once you trust that file.
 
+<a id="more-variables-for-commands"></a>**More variables for commands:** commands get [a short list of environment variables](TOOLS.md#execute_command), without
+your keys. `booth.env_allow` in your settings names others to pass on, such as
+`["DATABASE_URL", "STAGING_TOKEN"]`, with the booth on or off. The run says at the start which ones commands get and which
+are not set. Only exact names work. A pattern, one of Recodeing's own variables (`RECODE_*`), a variable
+that loads code into programs (`LD_PRELOAD`, `LD_AUDIT`, `DYLD_*`) and one with a fixed value
+(`GIT_EDITOR`, `PAGER` and the like) stop the run before anything runs, with the code
+`booth_env_allow_invalid`. The `--until` check gets the same variables. A project's settings file can name some
+only once you trust that file.
+
+What a named variable holds is replaced by `[REDACTED:NAME]` in what a command prints, before the model, the
+saved conversation or the live view gets it. Values under 8 characters, files and folders that exist, and values
+under 16 characters or made of letters only are shown; the last two kinds are hidden too if the name says that it is a
+secret, such as `DB_PASSWORD`. **Limits:** the command has the value and can use it as it
+likes. An encoded value or a part of one is not found. In a file that a command wrote, the value is like any
+other text: the model can read it there. Helper agents, swarm roles, commands in a VM, hooks and MCP
+servers do not get these variables, and `recode acp` does not say at the start which ones there are.
+
 <a id="go-in-the-booth"></a>**Go in the booth:** Go needs a build cache, and the usual one in your home folder is read-only
 there. A command that uses Go, or that runs in a folder with a `go.mod` or `go.work`, gets a cache of
 its own for that project in Recodeing's cache folder (`~/.cache/recode/go`), and only that project's
 commands may write it. Yours stays as it is: a command could otherwise leave compiled code there that
 you run later outside the booth. The first Go command in a project compiles the standard library, which
 takes some seconds and tens of megabytes. A cache nobody used for three days is removed when another project
-gets its first one, and you can delete them any time. If `booth.writable` includes your own Go cache, that one is used. **Limits:** a second
+gets its first one, and you can delete them any time. If `booth.writable` includes your own Go cache, or
+`booth.env_allow` names `GOCACHE`, that one is used. **Limits:** a second
 worktree has a cache of its own. A script that starts Go from a folder without a `go.mod` is not noticed;
 set `GOCACHE` to a folder in the project or the temp folder there. Downloading modules needs the network.
 

@@ -77,9 +77,13 @@ fn booth_writable_entries_are_absolute_folders_that_exist() {
     std::fs::create_dir(home.path().join("cache")).unwrap();
     let p = nothing_chosen();
     let absolute = home.path().join("cache").display().to_string();
+    let listing = |entries: &[&str]| BoothSettings {
+        writable: entries.iter().map(|entry| (*entry).to_string()).collect(),
+        ..BoothSettings::default()
+    };
 
     let folders = p
-        .booth_writable(&["~/cache".into(), absolute], home.path())
+        .booth_writable(&listing(&["~/cache", &absolute]), home.path())
         .unwrap();
     assert_eq!(
         folders,
@@ -88,7 +92,7 @@ fn booth_writable_entries_are_absolute_folders_that_exist() {
 
     for bad in ["relative/cache", "~/missing", "~someone/cache"] {
         let error = p
-            .booth_writable(&[bad.into()], home.path())
+            .booth_writable(&listing(&[bad]), home.path())
             .unwrap_err()
             .to_string();
         assert!(error.contains("booth_writable_invalid"), "{bad}: {error}");
@@ -97,7 +101,7 @@ fn booth_writable_entries_are_absolute_folders_that_exist() {
 
     let off = resolve(false, None, Some(BoothArg::Off), UserChoice::default()).unwrap();
     assert!(
-        off.booth_writable(&["relative/cache".into()], home.path())
+        off.booth_writable(&listing(&["relative/cache"]), home.path())
             .unwrap()
             .is_empty(),
         "with the booth off the setting is not used, so it is not checked"

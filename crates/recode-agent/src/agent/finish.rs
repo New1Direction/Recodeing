@@ -228,7 +228,14 @@ impl Agent {
             )
             .await?
         } else {
-            run_check(&self.root, &config.command, timeout, cancel).await?
+            run_check(
+                &self.root,
+                &config.command,
+                timeout,
+                &self.execution.env_allow,
+                cancel,
+            )
+            .await?
         };
         if check.passed {
             on_update(Update::Notice(&format!(
@@ -392,9 +399,13 @@ async fn run_check(
     root: &Path,
     command: &str,
     timeout: Duration,
+    env_allow: &recode_tools::EnvAllow,
     cancel: &CancellationToken,
 ) -> Result<CheckRun, AgentError> {
     let started = Instant::now();
+    // What the agent's own commands get, so that a check passes here where it passes there.
+    let mut environment = recode_tools::command_environment();
+    env_allow.add_to(&mut environment);
     // The full path matters: with a changed environment and a bare name, Rust starts the child with
     // fork, to look the name up in the child, and that copies the page tables of this process.
     let mut cmd = tokio::process::Command::new("/bin/sh");
@@ -403,7 +414,7 @@ async fn run_check(
         .arg(format!("exec 2>&1\n{command}"))
         .current_dir(root)
         .env_clear()
-        .envs(recode_tools::command_environment())
+        .envs(environment)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -424,7 +435,9 @@ async fn run_check(
             passed: output.status.success(),
             exit_code: output.status.code(),
             timed_out: false,
-            output: String::from_utf8_lossy(&output.stdout).into_owned(),
+            output: env_allow
+                .secrets()
+                .hide(&String::from_utf8_lossy(&output.stdout)),
             seconds,
         }),
         Some(Ok(Err(error))) => Err(AgentError::Rolling(format!(
@@ -510,9 +523,16 @@ mod tests {
         let pid_file = temp.path().join("child.pid");
         let command = format!("sleep 30 & echo $! > '{}'; wait", pid_file.display());
         let cancel = CancellationToken::new();
-        let run = run_check(temp.path(), &command, Duration::from_millis(500), &cancel)
-            .await
-            .unwrap();
+        let none = recode_tools::EnvAllow::default();
+        let run = run_check(
+            temp.path(),
+            &command,
+            Duration::from_millis(500),
+            &none,
+            &cancel,
+        )
+        .await
+        .unwrap();
         assert!(run.timed_out && !run.passed);
         assert_eq!(run.exit_code, None);
         assert!(run.ending().starts_with("stopped after"));
@@ -525,7 +545,15 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let cancel = CancellationToken::new();
         cancel.cancel();
-        let result = run_check(temp.path(), "sleep 30", Duration::from_secs(60), &cancel).await;
+        let none = recode_tools::EnvAllow::default();
+        let result = run_check(
+            temp.path(),
+            "sleep 30",
+            Duration::from_secs(60),
+            &none,
+            &cancel,
+        )
+        .await;
         assert!(matches!(result, Err(AgentError::Stop(_))));
     }
 
@@ -533,5 +561,31 @@ mod tests {
     fn the_fence_is_longer_than_any_backticks_in_the_output() {
         assert_eq!(fence_for("plain"), "```");
         assert_eq!(fence_for("a ```` b"), "`````");
+    }
+
+    /// The check gets the variables that the agent's commands get. Cargo sets this one for tests.
+    #[tokio::test]
+    async fn the_check_gets_the_variables_a_person_named() {
+        let temp = tempfile::tempdir().unwrap();
+        let cancel = CancellationToken::new();
+        let command = "test -n \"$CARGO_PKG_NAME\"";
+        for (names, passes) in [(vec![], false), (vec!["CARGO_PKG_NAME".to_string()], true)] {
+            let allowed = recode_tools::EnvAllow::new(&names).unwrap();
+            let limit = Duration::from_secs(20);
+            let run = run_check(temp.path(), command, limit, &allowed, &cancel).await;
+            assert_eq!(run.unwrap().passed, passes, "{names:?}");
+        }
+        // What it holds is not in the output that the model gets.
+        let name = "CARGO_PKG_DESCRIPTION";
+        let allowed = recode_tools::EnvAllow::new(&[name.to_string()]).unwrap();
+        let limit = Duration::from_secs(20);
+        let run = run_check(
+            temp.path(),
+            "echo \"at $CARGO_PKG_DESCRIPTION\"",
+            limit,
+            &allowed,
+            &cancel,
+        );
+        assert_eq!(run.await.unwrap().output, format!("at [REDACTED:{name}]\n"));
     }
 }

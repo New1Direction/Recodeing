@@ -1,6 +1,6 @@
 //! How commands run for a conversation: the booth, what it protects, and the output limits.
 
-use super::ReadPolicy;
+use super::{EnvAllow, ReadPolicy};
 use recode_core::config::BoothNetwork;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -29,6 +29,9 @@ pub struct ExecutionOptions {
     /// Folders a confined command may write besides the project and the temp folder
     /// (`booth.writable`). Each must exist, or the booth refuses the command.
     pub writable_roots: Vec<PathBuf>,
+    /// Variables commands get besides the usual ones (`booth.env_allow`), in the booth or out of it.
+    /// Not in a VM.
+    pub env_allow: EnvAllow,
     /// Paths a confined command may not read, such as credential stores. Applied only where the
     /// booth can enforce it ([`recode_ffi::can_hide_reads`]); elsewhere commands can read them.
     pub unreadable_paths: Vec<PathBuf>,
