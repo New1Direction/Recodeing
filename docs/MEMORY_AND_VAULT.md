@@ -47,7 +47,9 @@ and up to 4 changed files. `global_index.md` lists the latest 200 across project
 The model reads memory with two tools:
 
 - `recall_search(query, scope, regex, limit)`: `scope` is `project` (the default) or `all`;
-  `limit` defaults to 12, at most 25. When memory has no match, it searches the database instead.
+  `limit` defaults to 12, at most 25. It searches the memory files, and the conversations in the
+  database that have no match there. When both have more than `limit`, each gets half. The database
+  is searched by words, all of which have to be in a conversation, also when `regex` is set.
 - `recall_read(take, start_seq, end_seq, limit)`: reads messages from the database itself,
   10 by default and at most 20, up to 32 KiB.
 

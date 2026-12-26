@@ -6,11 +6,11 @@
 
 use crate::{Agent, AgentError, clean_text};
 use recode_core::{
-    Block, CancellationToken, Effect, MessageKind, Part, Role, TakeId, ToolCall, ToolOutput,
+    Block, CancellationToken, Coded, Effect, MessageKind, Part, Role, TakeId, ToolCall, ToolOutput,
     ToolSpec,
 };
-use recode_store::{QueryClock, ReelPage, ReelQuery, Store};
-use recode_tape::memory::search_memory;
+use recode_store::{MAX_QUERY_TERMS, ReelQuery, Store, Take, Term};
+use recode_tape::memory::{MemoryMatch, search_memory};
 use recode_tape::redact::{redact, redact_string};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -98,6 +98,61 @@ pub(crate) fn read_spec() -> ToolSpec {
     )
 }
 
+/// Matches in the saved conversations that are not among `known`. All words of `query` have to be in
+/// a conversation. They are words and not the filters of `--search-takes`: `error: not found` is text.
+fn search_saved(
+    db: &Store,
+    query: &str,
+    project: Option<&str>,
+    known: &[MemoryMatch],
+    limit: usize,
+) -> Result<Vec<MemoryMatch>, String> {
+    let words = query.split_whitespace();
+    let words = words.filter(|word| word.chars().any(char::is_alphanumeric));
+    let query = ReelQuery {
+        terms: words
+            .map(|word| Term::Word {
+                text: word.to_owned(),
+                prefix: false,
+            })
+            .collect(),
+        repos: project.map(str::to_owned).into_iter().collect(),
+        ..ReelQuery::default()
+    };
+    // Without a word every conversation would match.
+    if query.terms.is_empty() {
+        return Ok(Vec::new());
+    }
+    if query.terms.len() + query.repos.len() > MAX_QUERY_TERMS {
+        return Err("the saved conversations were not searched: use fewer words".into());
+    }
+    let wanted = |take: &Take| {
+        project.is_none_or(|project| take.project_root == project)
+            && !known
+                .iter()
+                .any(|known| known.take_id.as_deref() == Some(take.id.as_str()))
+    };
+    let found = db.reel_where(&query, limit, wanted).map_err(|error| {
+        format!(
+            "the saved conversations could not be searched ({})",
+            error.code()
+        )
+    })?;
+    let matches = found.into_iter().map(|entry| {
+        let snippet = entry.snippet.as_ref();
+        let text = snippet.map(|snippet| snippet.text.as_str());
+        let text = text.or(entry.take.title.as_deref()).unwrap_or_default();
+        MemoryMatch {
+            file: "recode.db".to_string(),
+            line: 1,
+            take_id: Some(entry.take.id.to_string()),
+            seq: snippet.and_then(|snippet| snippet.seq),
+            snippet: redact_string(text).0,
+        }
+    });
+    Ok(matches.collect())
+}
+
 fn run_search_sync(
     memory_dir: Option<&Path>,
     store: Option<&Store>,
@@ -115,36 +170,18 @@ fn run_search_sync(
         Vec::new()
     };
 
-    // If memory directory has no hits yet (e.g. before backfill), fall back to FTS5 reel search cleanly.
-    if hits.is_empty()
-        && let Some(db) = store
-        && let Ok(parsed) = ReelQuery::parse(&input.query, QueryClock::utc(0))
-    {
-        let page = ReelPage::first(u32::try_from(input.limit.min(10)).unwrap_or(10));
-        if let Ok(entries) = db.reel(&parsed, &page) {
-            for entry in entries {
-                if let Some(proj) = scope_project
-                    && entry.take.project_root != proj
-                    && entry.take.cwd != proj
-                {
-                    continue;
-                }
-                let snippet = entry
-                    .snippet
-                    .as_ref()
-                    .map(|s| s.text.as_str())
-                    .or(entry.take.title.as_deref())
-                    .map(|s| redact_string(s).0)
-                    .unwrap_or_default();
-                let snippet_seq = entry.snippet.as_ref().and_then(|s| s.seq);
-                hits.push(recode_tape::memory::MemoryMatch {
-                    file: "recode.db".to_string(),
-                    line: 1,
-                    take_id: Some(entry.take.id.to_string()),
-                    seq: snippet_seq,
-                    snippet,
-                });
+    // Memory does not hold every conversation, and it holds what the agent did, this search as well.
+    // So a match there does not mean that the saved conversations have none.
+    if let Some(db) = store {
+        match search_saved(db, &input.query, scope_project, &hits, input.limit) {
+            Ok(saved) => {
+                // Neither may crowd out the other: each has half when both have more.
+                let room = input.limit.saturating_sub(saved.len());
+                hits.truncate(room.max(input.limit.div_ceil(2)));
+                hits.extend(saved.into_iter().take(input.limit - hits.len()));
             }
+            Err(message) if hits.is_empty() => return Err(message),
+            Err(_) => {}
         }
     }
 
