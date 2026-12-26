@@ -323,10 +323,6 @@ jobs:
           # Windows (PowerShell 5.1 / 7+ with WSL2 Linux kernel sandboxing):
           # irm https://raw.githubusercontent.com/@REPO@/main/install.ps1 | iex
 
-          # Or zero-install via npx / Homebrew:
-          npx recodeing@latest
-          brew install New1Direction/tap/recode
-
           # VS Code / Cursor / Windsurf Studio extension (.vsix attached below):
           code --install-extension recodeing-@VERSION@.vsix
           ```
