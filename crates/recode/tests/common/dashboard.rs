@@ -19,7 +19,7 @@ const WAIT: Duration = Duration::from_secs(20);
 
 type Requests = Arc<Mutex<Vec<Value>>>;
 
-/// Answers as Anthropic's API does: after a tool call when the person asks to read, late when they ask
+/// Answers as Anthropic's API does: after a tool call when the person asks to read or write, late when they ask
 /// to wait, and with an error when they ask it to break.
 async fn answer(mut stream: TcpStream, requests: Requests) {
     let mut reader = BufReader::new(&mut stream);
@@ -50,6 +50,7 @@ async fn answer(mut stream: TcpStream, requests: Requests) {
         .last()
         .unwrap()
         .clone();
+    let model = request["model"].clone();
     requests.lock().unwrap().push(request);
     let last = last["content"].to_string();
     if last.contains("break") {
@@ -60,14 +61,22 @@ async fn answer(mut stream: TcpStream, requests: Requests) {
     if last.contains("wait") {
         tokio::time::sleep(Duration::from_millis(1500)).await;
     }
-    let (text, call) = match (last.contains("tool_result"), last.contains("read a.txt")) {
-        (true, _) => ("Reply after reading", None),
-        (_, true) => ("Let me look.", Some(json!({"path": "a.txt"}).to_string())),
-        _ => ("A plain reply", None),
+    let (text, call) = if last.contains("tool_result") {
+        ("Reply after the tool", None)
+    } else if last.contains("read a.txt") {
+        (
+            "Let me look.",
+            Some(("read_file", json!({"path": "a.txt"}))),
+        )
+    } else if last.contains("write new.txt") {
+        let input = json!({"path": "new.txt", "content": "written by the agent"});
+        ("Writing it.", Some(("write_file", input)))
+    } else {
+        ("A plain reply", None)
     };
     let mut events = vec![
         json!({"type": "message_start", "message": {"id": "m", "type": "message", "role": "assistant",
-            "model": "test-model", "content": [], "stop_reason": null,
+            "model": model, "content": [], "stop_reason": null,
             "usage": {"input_tokens": 1, "output_tokens": 1}}}),
         json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
         json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}}),
@@ -78,13 +87,13 @@ async fn answer(mut stream: TcpStream, requests: Requests) {
     } else {
         "end_turn"
     };
-    if let Some(input) = call {
+    if let Some((name, input)) = call {
         events.push(
             json!({"type": "content_block_start", "index": 1, "content_block":
-            {"type": "tool_use", "id": "toolu_1", "name": "read_file", "input": {}}}),
+            {"type": "tool_use", "id": "toolu_1", "name": name, "input": {}}}),
         );
         events.push(json!({"type": "content_block_delta", "index": 1, "delta":
-            {"type": "input_json_delta", "partial_json": input}}));
+            {"type": "input_json_delta", "partial_json": input.to_string()}}));
         events.push(json!({"type": "content_block_stop", "index": 1}));
     }
     events.push(json!({"type": "message_delta", "delta": {"stop_reason": stop}, "usage": {"output_tokens": 1}}));
@@ -101,6 +110,23 @@ async fn answer(mut stream: TcpStream, requests: Requests) {
         body.len()
     );
     let _ = stream.write_all((head + &body).as_bytes()).await;
+}
+
+/// What a person does after reading the settings file of a project.
+pub fn trust(top: &Path, folder: &str) {
+    let run = |args: &[&str]| -> Value {
+        let done = std::process::Command::new(env!("CARGO_BIN_EXE_recode"))
+            .args(["mcp", "project-trust"])
+            .args(args)
+            .current_dir(top.join(folder))
+            .env("RECODE_HOME", top.join("state"))
+            .output()
+            .unwrap();
+        serde_json::from_slice(&done.stdout).unwrap()
+    };
+    let review = run(&["inspect"])["settings_review_id"].clone();
+    let granted = run(&["grant", "--settings-review-id", review.as_str().unwrap()]);
+    assert_eq!(granted["settings_status"], "trusted", "{granted}");
 }
 
 /// The real dashboard on a project in a folder of its own.
@@ -252,6 +278,16 @@ impl Dashboard {
         std::fs::create_dir_all(&path).unwrap();
         let (status, switched) = self.call("workspaces/switch", json!({"path": path})).await;
         assert_eq!(status, 200, "{switched}");
+    }
+
+    /// The models that were asked, in order, each with the messages it was sent.
+    pub fn asked(&self) -> Vec<(String, String)> {
+        let requests = self.requests.lock().unwrap();
+        let of = |request: &Value| {
+            let model = request["model"].as_str().unwrap().to_string();
+            (model, request["messages"].to_string())
+        };
+        requests.iter().map(of).collect()
     }
 
     /// What the model was sent last, as text.

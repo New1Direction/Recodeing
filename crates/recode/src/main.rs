@@ -146,7 +146,7 @@ struct Args {
     #[arg(long, value_enum, conflicts_with = "mock")]
     pair: Option<PairPresetArg>,
     /// Enable automatic cross-model Second Ear (`pr-brief`) diff review on the partner model after file edits.
-    #[arg(long, env = "RECODE_SECOND_EAR")]
+    #[arg(long, env = "RECODE_SECOND_EAR", value_parser = pair::yes_or_no)]
     second_ear: bool,
     /// Use a local recode-mock@v1 script instead of an AI provider.
     #[arg(long, value_name = "FILE")]

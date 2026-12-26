@@ -278,15 +278,7 @@ async fn switch_active_workspace(state: &Arc<Shared>, canonical: PathBuf) {
     })
     .await;
 
-    if let Ok(mut guard) = state.project_dir.write() {
-        *guard = canonical;
-    }
-    if let Ok(mut cp_guard) = state.checkpoints.lock() {
-        cp_guard.clear();
-    }
-    if let Some(manager) = state.live_manager.clone() {
-        let _ = manager.start_fresh_take(state).await;
-    }
+    crate::project_switch::open_project(state, canonical).await;
 }
 
 fn project_summary(bot: &Bot, active_path: &str) -> Value {

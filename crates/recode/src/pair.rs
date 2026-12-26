@@ -71,3 +71,13 @@ pub(crate) fn resolve_pair_from_env(
         gemini_plan_enabled,
     )
 }
+
+/// The value of `RECODE_SECOND_EAR`. The dashboard sets it to `1` for its agent. Empty is like not
+/// set. A word that says neither is refused, since the review it turns on costs money.
+pub(crate) fn yes_or_no(word: &str) -> Result<bool, String> {
+    match word.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" | "y" | "t" => Ok(true),
+        "" | "0" | "false" | "no" | "off" | "n" | "f" => Ok(false),
+        _ => Err("use 1 or 0".into()),
+    }
+}

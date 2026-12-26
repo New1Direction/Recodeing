@@ -43,7 +43,7 @@ async fn a_fork_holds_everything_up_to_the_reply_and_the_original_stays() {
         assert!(shown.contains(part), "{part}: {shown}");
     }
     assert!(
-        !shown.contains("Reply after reading") && !shown.contains("third"),
+        !shown.contains("Reply after the tool") && !shown.contains("third"),
         "{shown}"
     );
 
@@ -67,7 +67,7 @@ async fn a_fork_holds_everything_up_to_the_reply_and_the_original_stays() {
         assert!(sent.contains(part), "{part}: {sent}");
     }
     assert!(
-        !sent.contains("third") && !sent.contains("Reply after reading"),
+        !sent.contains("third") && !sent.contains("Reply after the tool"),
         "{sent}"
     );
     assert_eq!(store.messages(&original.id).unwrap(), whole);

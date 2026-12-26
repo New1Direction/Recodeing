@@ -30,6 +30,8 @@ mod pressings_api;
 mod preview_origin;
 mod project_fs;
 mod project_settings;
+mod project_switch;
+use project_switch::RoutingSelectionState;
 mod providers_api;
 mod router_api;
 mod sandbox_api;
@@ -270,13 +272,6 @@ pub(crate) struct ThemeSelection {
     pub(crate) font_override: Option<String>,
 }
 
-pub(crate) struct RoutingSelectionState {
-    pub(crate) provider: Option<String>,
-    pub(crate) model: Option<String>,
-    pub(crate) subagent_provider: Option<String>,
-    pub(crate) subagent_model: Option<String>,
-}
-
 pub(crate) struct Shared {
     pub(crate) host: String,
     pub(crate) origin: String,
@@ -397,12 +392,7 @@ impl Dashboard {
             .clone()
             .and_then(|s| recode_core::theme::FontPreset::parse(&s))
             .map(|f| f.as_str().to_string());
-        let routing_state = RoutingSelectionState {
-            provider: config.intro.provider.clone(),
-            model: config.intro.model.clone(),
-            subagent_provider: config.initial_subagent_provider.clone(),
-            subagent_model: config.initial_subagent_model.clone(),
-        };
+        let routing_state = RoutingSelectionState::at_start(&config, dirs_override.as_ref());
         let initial_project = config.project.clone();
         let initial_perm = permissions_api::PermissionState::from_intro_gate(&config.intro.gate);
         let live_session = cloud_opts.force_bots || config.intro.mode == "live";
@@ -1457,8 +1447,7 @@ mod tests {
             routing_state: std::sync::Mutex::new(RoutingSelectionState {
                 provider: Some("anthropic".into()),
                 model: Some("claude-sonnet-5-5".into()),
-                subagent_provider: None,
-                subagent_model: None,
+                ..Default::default()
             }),
             last_route: std::sync::Mutex::new(None),
             checkpoints: std::sync::Mutex::new(Vec::new()),

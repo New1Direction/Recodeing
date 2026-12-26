@@ -5,7 +5,7 @@
 #[path = "common/dashboard.rs"]
 mod dashboard;
 
-use dashboard::Dashboard;
+use dashboard::{Dashboard, trust};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
@@ -49,23 +49,6 @@ fn write(top: &Path, name: &str, text: &str) {
     let file = top.join(name);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(file, text).unwrap();
-}
-
-/// What a person does after reading the settings file of a project.
-fn trust(top: &Path, folder: &str) {
-    let run = |args: &[&str]| -> Value {
-        let done = std::process::Command::new(env!("CARGO_BIN_EXE_recode"))
-            .args(["mcp", "project-trust"])
-            .args(args)
-            .current_dir(top.join(folder))
-            .env("RECODE_HOME", top.join("state"))
-            .output()
-            .unwrap();
-        serde_json::from_slice(&done.stdout).unwrap()
-    };
-    let review = run(&["inspect"])["settings_review_id"].clone();
-    let granted = run(&["grant", "--settings-review-id", review.as_str().unwrap()]);
-    assert_eq!(granted["settings_status"], "trusted", "{granted}");
 }
 
 async fn files(dash: &Dashboard) -> (u16, Value) {
