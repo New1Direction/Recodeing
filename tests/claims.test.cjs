@@ -124,6 +124,17 @@ test("no page or guide offers a way to install that does not exist", () => {
   assert.deepEqual(findings(UNPUBLISHED_INSTALLS), []);
 });
 
+// The release workflow writes these lines under the notes of every release. They follow the same
+// rule as the pages: an install is offered once it is published.
+test("the release notes offer no npm or Homebrew install, which do not exist", () => {
+  const workflow = read(path.join(".github", "workflows", "release.yml"));
+  const footer = workflow.match(/<<'FOOTER'\n([\s\S]*?)\n *FOOTER\n/);
+
+  assert.ok(footer, "release.yml writes the install lines between FOOTER marks");
+  assert.match(footer[1], /install\.sh \| sh/);
+  assert.doesNotMatch(footer[1], /npx recodeing|brew install/);
+});
+
 test("no page or guide makes a guarantee the code does not keep", () => {
   assert.deepEqual(findings(UNSUPPORTED_GUARANTEES), []);
 });
