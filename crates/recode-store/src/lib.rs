@@ -94,6 +94,7 @@ mod query;
 mod reel;
 mod reopen;
 mod rewind;
+mod saved;
 mod schema;
 mod store;
 mod takes;

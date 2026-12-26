@@ -443,7 +443,7 @@ your active file or selection.
 The left rail and chat workspace now expose several workflow controls:
 
 - **Saved sessions (`/vault`, called Trace Vault before this release)**: Opens the saved-sessions popover to enable automatic background `.zip` bundling (`Daily`, `3 days`, or `Weekly`) into `~/Documents/Recodeing-Traces/`, export on demand, sync historical `recode.db` takes into searchable Markdown memory, or inspect RL verification counts (`verified_pass`). See [Memory, receipts and saved sessions](MEMORY_AND_VAULT.md).
-- **History**: the 50 newest conversations of the project folder that is open, and it follows when you switch to another folder. Limits: older ones are not listed. `recode --search-takes` finds them by their text, and `recode --resume` opens them.
+- **History**: the 50 newest conversations with messages of the project folder that is open, and it follows when you switch to another folder. Limits: older ones are not listed. `recode --search-takes` finds them by their text, and `recode --resume` opens them.
 - **Continuous Project Main Chat**: On an empty workspace thread, **Continue Project Main Chat** lets you resume the latest conversation in one click or enable **Auto-resume** in browser `localStorage`. Saved sessions in the sidebar display `✓ Verified` or `✗ Check failed` receipt badges.
 - **Memory Search (`/recall <query>`)**: Searches local projected Markdown transcripts with literal or regex matching across the current project or all workspaces, showing exact `take#seq` pointers with one-click **Open**.
 - **Live Turn Verification Receipts**: At turn end, `WorkReceipt` summarizes files modified by `patch`/`write_file`/`delete_file`/`move_file` and test/check command outcomes (`✓ Verified` vs `✗ Check failed`).

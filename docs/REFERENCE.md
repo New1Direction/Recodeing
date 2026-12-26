@@ -307,6 +307,14 @@ lost model request counts as unknown cost, so a take under a spend ceiling stops
 request. A turn that you stopped, or that failed while `recode` was running, still cannot be
 resumed: start a new take and review any changes first.
 
+### Listing saved conversations
+
+`--list-takes` prints the 50 newest conversations of all projects, one to a line. When there are more,
+a line on stderr says so. `recode --search-takes 'repo:my-project'` finds those of one project, and
+`--search-takes` with words finds them by their text. In the terminal, `/resume` offers the 12 newest of
+the project that is open. Both leave out a conversation without a message, which starting the terminal
+saves each time. `--search-takes` with a filter alone shows those too.
+
 `--list-takes` redacts recognized credential patterns, replaces terminal control characters, and
 shortens long fields; it may still reveal other private information in project paths.
 

@@ -444,10 +444,19 @@ fn command_line_saves_lists_and_resumes_a_conversation() {
     assert!(String::from_utf8_lossy(&resumed.stdout).contains("Continued."));
 }
 
+/// A saved conversation of one message. One without any is not listed.
+fn one_message(store: &recode_store::Store, folder: &str, model: &str) -> recode_store::Take {
+    let model = recode_core::ModelRef::new("mock", model);
+    let take = recode_store::NewTake::new(folder, folder, Default::default(), model);
+    let take = store.create_take(&take).unwrap();
+    let message = recode_core::Message::user("hello");
+    store.append_message(&take.id, &message).unwrap();
+    take
+}
+
 #[test]
 fn conversation_listing_redacts_and_sanitizes_legacy_fields() {
-    use recode_core::{Gain, ModelRef};
-    use recode_store::{NewTake, Store};
+    use recode_store::Store;
 
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
@@ -455,10 +464,8 @@ fn conversation_listing_redacts_and_sanitizes_legacy_fields() {
     let store = Store::open(temp.path().join("recode-home/data/recode.db")).unwrap();
     let secret = "sk-abcdefghijklmnopqrstuvwxyz012345";
     let root = format!("/project/{secret}\u{1b}[31m");
-    let model = ModelRef::new("mock", "model\u{1b}[31m\nforged-line");
-    let take = store
-        .create_take(&NewTake::new(&root, &root, Gain::Warm, model))
-        .unwrap();
+    let model = "model\u{1b}[31m\nforged-line";
+    let take = one_message(&store, &root, model);
 
     let output = run(temp.path(), &project, &["--list-takes"]);
     assert!(
@@ -477,18 +484,15 @@ fn conversation_listing_redacts_and_sanitizes_legacy_fields() {
 
 #[test]
 fn conversation_listing_redacts_before_shortening_fields() {
-    use recode_core::{Gain, ModelRef};
-    use recode_store::{NewTake, Store};
+    use recode_store::Store;
 
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
     fs::create_dir(&project).unwrap();
     let store = Store::open(temp.path().join("recode-home/data/recode.db")).unwrap();
     let secret = "sk-abcdefghijklmnopqrstuvwxyz012345";
-    let model = ModelRef::new("mock", format!("{}:{secret}", "x".repeat(2040)));
-    store
-        .create_take(&NewTake::new("/project", "/project", Gain::Warm, model))
-        .unwrap();
+    let model = format!("{}:{secret}", "x".repeat(2040));
+    one_message(&store, "/project", &model);
     let output = run(temp.path(), &project, &["--list-takes"]);
     assert!(output.status.success());
     let listing = String::from_utf8(output.stdout).unwrap();
@@ -499,21 +503,13 @@ fn conversation_listing_redacts_before_shortening_fields() {
 
 #[test]
 fn conversation_titles_are_redacted_before_shortening_and_large_ones_are_omitted() {
-    use recode_core::{Gain, ModelRef};
-    use recode_store::{NewTake, Store};
+    use recode_store::Store;
 
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
     fs::create_dir(&project).unwrap();
     let store = Store::open(temp.path().join("recode-home/data/recode.db")).unwrap();
-    let take = store
-        .create_take(&NewTake::new(
-            "/project",
-            "/project",
-            Gain::Warm,
-            ModelRef::new("mock", "demo"),
-        ))
-        .unwrap();
+    let take = one_message(&store, "/project", "demo");
     let fake_secret = format!("sk-{}", "a".repeat(32));
     store
         .set_title(&take.id, &format!("{}:{fake_secret}", "x".repeat(2040)))
