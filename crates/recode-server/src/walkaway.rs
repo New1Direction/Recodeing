@@ -6,6 +6,8 @@
 
 #[path = "walkaway_api.rs"]
 pub mod api;
+#[path = "walkaway_check.rs"]
+mod check;
 #[path = "egress_proxy.rs"]
 pub mod egress_proxy;
 #[path = "walkaway_exec.rs"]
@@ -20,6 +22,8 @@ mod ops;
 mod persist;
 #[path = "provider_detect.rs"]
 pub mod provider_detect;
+#[path = "walkaway_race.rs"]
+mod race;
 #[path = "walkaway_runtime.rs"]
 pub mod runtime;
 
@@ -36,3 +40,13 @@ pub use provider_detect::{
     detect_local_providers_with,
 };
 pub use runtime::WalkAwayManager;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// The manager of a dashboard, which knows the `recode` program that runs tests in the sandbox.
+pub(crate) fn manager(data_dir: Option<PathBuf>, recode: &Path) -> Arc<WalkAwayManager> {
+    let mut manager = WalkAwayManager::open(data_dir);
+    manager.launcher = Some(recode.to_path_buf());
+    Arc::new(manager)
+}

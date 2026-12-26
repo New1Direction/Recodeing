@@ -15,7 +15,7 @@ const VERIFY_TIMEOUT: Duration = Duration::from_secs(90);
 ///
 /// Limits: an attempt can still change what the command does, such as the `test` script in
 /// `package.json`. That is in its diff, which a person sees before a merge.
-pub(super) fn check_for(
+pub(crate) fn check_for(
     asked: Option<&str>,
     copy: &Path,
     project: &Path,

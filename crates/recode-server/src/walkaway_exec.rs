@@ -6,11 +6,12 @@
 //! exercising the exact same `recode-kernel::budget::Budget`, `recode-gate`, `orbd`, `recode-store`,
 //! Git worktree, and Pressings Proof Card pipeline.
 
+use super::check::{Checked, check_arm};
 use super::egress_proxy::EgressProxyHandle;
 use super::handle::{RunExecutionOutcome, WalkAwayRunHandle};
 use super::runtime::WalkAwayManager;
 use recode_core::config::GateSettings;
-use recode_core::walkaway::EgressAuditEntry;
+use recode_core::walkaway::{ArmCheck, EgressAuditEntry};
 use recode_core::{CallFacts, Effect, ToolCall, ToolSpec};
 use recode_gate::error::BlockCode;
 use recode_gate::telemetry::{outcome_to_audit_entry, structured_denial_json};
@@ -300,6 +301,14 @@ async fn execute_fixture_run(
             "partial".to_string()
         },
         climb_score_override: cfg.climb_score_hint,
+        checked: Checked {
+            check: if tests_failed == 0 {
+                ArmCheck::Passed
+            } else {
+                ArmCheck::Failed
+            },
+            ..Checked::default()
+        },
     }
 }
 
@@ -625,11 +634,22 @@ async fn execute_cli_provider_run(
     manager.emit_spend_tick(&handle, fuse);
 
     if status.success() {
+        handle.lock_inner().worked_ms = Some(now_ms().saturating_sub(handle.created_ms));
+        // Only a race needs to know. A single run says that nothing tested it.
+        let checked = if handle.race_id.is_some() {
+            check_arm(&manager, &handle).await
+        } else {
+            Checked::default()
+        };
+        if handle.race_id.is_some() && handle.is_cancelled() {
+            return RunExecutionOutcome::Cancelled;
+        }
         RunExecutionOutcome::Completed {
             tests_passed: 0,
             tests_failed: 0,
-            tests_status: "completed".to_string(),
+            tests_status: checked.check.as_str().to_string(),
             climb_score_override: None,
+            checked,
         }
     } else {
         RunExecutionOutcome::Failed(format!(

@@ -157,7 +157,7 @@
 
     const spend = `${formatMicroUsd(card.spent_micro_usd)} / ${formatMicroUsd(card.cap_micro_usd)}`;
     const egress = `${card.egress_allowed} ok · ${card.egress_blocked} blocked`;
-    const tests = `${card.tests_passed} pass · ${card.tests_failed} fail`;
+    const tests = testsText(card.tests_status, card.tests_passed, card.tests_failed);
     const raceHtml = card.race ? renderRaceComparison(card.race) : "";
     const diffLines = (card.diff_excerpt || "").split("\n").filter(Boolean).slice(0, 14);
     const diffHtml = diffLines.length
@@ -270,7 +270,20 @@
     });
   }
 
+  /** Counts only where they are known: a run whose tests nobody counted is not "0 pass · 0 fail". */
+  function testsText(status, passed, failed) {
+    return passed || failed ? `${passed} pass · ${failed} fail` : status || "not tested";
+  }
+
+  /** What the project's tests said of one arm, and why when they said nothing. */
+  function armTestsText(arm) {
+    const status = { passed: "tests passed", failed: "tests failed" }[arm.check] || "not tested";
+    const text = testsText(status, arm.tests_passed, arm.tests_failed);
+    return arm.check_note ? `${text}: ${arm.check_note}` : text;
+  }
+
   function renderRaceComparison(race) {
+    const decided = (race.arms || []).some((arm) => arm.winner);
     const costDelta =
       typeof race.cost_delta_micro_usd === "number"
         ? `${race.cost_delta_micro_usd < 0 ? "-" : "+"}${formatMicroUsd(Math.abs(race.cost_delta_micro_usd))}`
@@ -286,7 +299,12 @@
           ${(race.arms || [])
             .map((arm) => {
               const score = typeof arm.climb_score === "number" ? `${arm.climb_score.toFixed(1)}` : "–";
-              const btnLabel = arm.winner ? "Keep Winner & Prune Loser" : "Pick This Arm Instead";
+              const btnLabel = arm.winner
+                ? "Keep Winner & Prune Loser"
+                : decided
+                ? "Pick This Arm Instead"
+                : "Pick This Arm";
+              const crown = arm.check === "passed" || arm.check === "failed" ? "Winner" : "Winner, untested";
               const btnClass = arm.winner ? "wa-btn mint sm" : "wa-btn sm";
               return `<div class="wa-race-arm ${arm.winner ? "winner" : ""}">
                 <div class="wa-card-top">
@@ -296,11 +314,11 @@
                   </div>
                   <div class="wa-row">
                     <span class="wa-score-big">${esc(score)}</span>
-                    ${arm.winner ? `<span class="wa-status COMPLETED">Winner</span>` : ""}
+                    ${arm.winner ? `<span class="wa-status COMPLETED">${crown}</span>` : ""}
                   </div>
                 </div>
                 <div class="wa-card-foot">
-                  <span class="wa-muted">${arm.tests_passed} pass · ${arm.tests_failed} fail</span>
+                  <span class="wa-muted">${esc(armTestsText(arm))}</span>
                   <button type="button" class="${btnClass}" data-pick-winner="${esc(arm.run_id)}">${btnLabel}</button>
                 </div>
               </div>`;

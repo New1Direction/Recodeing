@@ -1,6 +1,7 @@
 //! Live run handle, wire views, bounded ring buffer state, and `recode-store` hydration
 //! for Walk Away runs.
 
+use super::check::Checked;
 use super::egress_proxy::EgressProxyHandle;
 use super::exec::FixtureConfig;
 use recode_core::walkaway::{
@@ -14,8 +15,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Bounded per-run in-memory transcript line cap (P4 bounded ring buffer).
@@ -129,6 +130,7 @@ pub enum RunExecutionOutcome {
         tests_failed: u32,
         tests_status: String,
         climb_score_override: Option<f64>,
+        checked: Checked,
     },
     FuseBlown {
         fuse: Box<SpendFuseState>,
@@ -158,6 +160,12 @@ pub(crate) struct RunMutableState {
     pub(crate) tests_failed: u32,
     pub(crate) tests_status: String,
     pub(crate) climb_score: Option<f64>,
+    pub(crate) checked: Checked,
+    /// How long the agent worked, without the tests after it.
+    pub(crate) worked_ms: Option<u64>,
+    /// Whether the run has ended, for its race. Set before `state`, which changes only once the
+    /// ending is saved.
+    pub(crate) settled: bool,
     pub(crate) error_message: Option<String>,
     pub(crate) updated_ms: u64,
     pub(crate) proxy: Option<EgressProxyHandle>,
@@ -188,6 +196,12 @@ pub struct WalkAwayRunHandle {
 }
 
 impl WalkAwayRunHandle {
+    pub(crate) fn lock_inner(&self) -> MutexGuard<'_, RunMutableState> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
     pub fn next_seq(&self) -> u64 {
         self.seq.fetch_add(1, Ordering::Relaxed) + 1
     }
@@ -587,6 +601,12 @@ pub(crate) fn hydrate_handle_from_stored(
         spend_ticks.push_back(s);
     }
 
+    // What a race found out about this run is in the comparison saved with it.
+    let scored = run.race.as_ref().and_then(|race| {
+        let mut arms = race.arms.iter();
+        arms.find(|arm| arm.run_id == run.id).cloned()
+    });
+
     WalkAwayRunHandle {
         id: run.id,
         batch_id: run.batch_id,
@@ -620,10 +640,19 @@ pub(crate) fn hydrate_handle_from_stored(
             proof_card: run.proof_card,
             cached_png: None,
             race: run.race,
-            tests_passed: 0,
-            tests_failed: 0,
+            tests_passed: scored.as_ref().map_or(0, |arm| arm.tests_passed),
+            tests_failed: scored.as_ref().map_or(0, |arm| arm.tests_failed),
             tests_status: "restored".to_string(),
-            climb_score: None,
+            climb_score: scored.as_ref().and_then(|arm| arm.climb_score),
+            worked_ms: scored.as_ref().map(|arm| arm.duration_ms),
+            checked: scored.map_or_else(Checked::default, |arm| Checked {
+                check: arm.check,
+                command: arm.check_command,
+                note: arm.check_note,
+                ..Checked::default()
+            }),
+            // Nothing runs after a restart until a person resumes it.
+            settled: true,
             error_message: run.error_message,
             updated_ms: run.updated_ms,
             proxy: None,

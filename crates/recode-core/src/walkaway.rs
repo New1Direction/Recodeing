@@ -290,6 +290,36 @@ pub struct RunCheckpoint {
     pub saved_ms: u64,
 }
 
+/// What the project's tests said of an arm.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArmCheck {
+    Passed,
+    Failed,
+    /// They did not run, or did not end. Never taken for either of the others.
+    #[default]
+    Unknown,
+}
+
+impl ArmCheck {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Passed => "passed",
+            Self::Failed => "failed",
+            Self::Unknown => "not tested",
+        }
+    }
+}
+
+/// The result of tests as one line. Counts only where they are known.
+pub fn tests_line(status: &str, passed: u32, failed: u32) -> String {
+    if passed == 0 && failed == 0 {
+        status.to_string()
+    } else {
+        format!("{status} ({passed} passed / {failed} failed)")
+    }
+}
+
 /// One model arm inside a 2-model Race Mode comparison scored by Climb.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ClimbArmScore {
@@ -303,6 +333,14 @@ pub struct ClimbArmScore {
     pub climb_score: Option<f64>,
     pub tests_passed: u32,
     pub tests_failed: u32,
+    /// What decides first. The counts above are zero where only this is known.
+    #[serde(default)]
+    pub check: ArmCheck,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_command: Option<String>,
+    /// Why there is no result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_note: Option<String>,
     pub duration_ms: u64,
     pub spent_micro_usd: Option<u64>,
     pub diff_files: u64,
@@ -311,6 +349,26 @@ pub struct ClimbArmScore {
     pub egress_allowed: u64,
     pub egress_blocked: u64,
     pub winner: bool,
+}
+
+impl ClimbArmScore {
+    /// What the tests said, with the reason when they said nothing.
+    pub fn tests_line(&self) -> String {
+        let line = tests_line(self.check.as_str(), self.tests_passed, self.tests_failed);
+        match &self.check_note {
+            Some(note) => format!("{line}: {note}"),
+            None => line,
+        }
+    }
+
+    /// The mark of the arm that won. One that nothing tested does not look like one that passed.
+    pub fn crown(&self) -> &'static str {
+        match self.check {
+            _ if !self.winner => "",
+            ArmCheck::Unknown => "WINNER, UNTESTED",
+            _ => "WINNER",
+        }
+    }
 }
 
 /// Side-by-side Climb Race Mode comparison attached to Proof Cards.

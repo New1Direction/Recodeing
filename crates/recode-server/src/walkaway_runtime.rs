@@ -1,6 +1,7 @@
 //! Persistent Walk Away manager lifecycle: batch store hydration, parallel worktree launch,
 //! group-commit persistence, shared `Press` handle, and non-blocking execution completion.
 
+use super::check::Checked;
 use super::egress_proxy::EgressProxyHandle;
 use super::exec::{FixtureConfig, compute_climb_score, execute_run};
 use super::git::{
@@ -16,8 +17,8 @@ use super::persist::WalkAwayPersister;
 use super::provider_detect::{ProviderDetectionReport, detect_local_providers};
 use futures_util::future::try_join_all;
 use recode_core::walkaway::{
-    EgressAuditEntry, EgressProfile, RunEvent, WalkAwayRunState, deterministic_branch_name,
-    deterministic_run_title,
+    ArmCheck, EgressAuditEntry, EgressProfile, RunEvent, WalkAwayRunState,
+    deterministic_branch_name, deterministic_run_title,
 };
 use recode_gate::Approvals;
 use recode_kernel::budget::{Budget, Limits};
@@ -47,6 +48,9 @@ pub struct WalkAwayManager {
     pub(crate) runs: RwLock<HashMap<String, Arc<WalkAwayRunHandle>>>,
     pub(crate) events_tx: broadcast::Sender<RunEvent>,
     detection_cache: Mutex<Option<ProviderDetectionReport>>,
+    /// The `recode` program, which starts an arm's tests in the sandbox. Without it they do not run.
+    pub(crate) launcher: Option<PathBuf>,
+    pub(crate) race_lock: Mutex<()>,
 }
 
 impl Default for WalkAwayManager {
@@ -79,6 +83,8 @@ impl WalkAwayManager {
             runs: RwLock::new(hydrated),
             events_tx,
             detection_cache: Mutex::new(None),
+            launcher: None,
+            race_lock: Mutex::new(()),
         }
     }
 
@@ -381,6 +387,9 @@ impl WalkAwayManager {
                 tests_failed: 0,
                 tests_status: "pending".to_string(),
                 climb_score: None,
+                checked: Checked::default(),
+                worked_ms: None,
+                settled: false,
                 error_message: None,
                 updated_ms: now,
                 proxy: None,
@@ -535,11 +544,7 @@ impl WalkAwayManager {
                 self.enqueue_event(ev_cp.clone());
                 self.enqueue_event(ev_fuse.clone());
                 self.enqueue_event(ev_state.clone());
-                self.assemble_and_publish_proof_card_with_diff(
-                    handle,
-                    None,
-                    Some(WalkAwayRunState::FuseBlown),
-                );
+                self.publish_ending(handle, None, WalkAwayRunState::FuseBlown);
                 let mut stored = handle.to_stored(false);
                 stored.state = WalkAwayRunState::FuseBlown;
                 if let Some(persister) = self.persister.as_ref() {
@@ -565,21 +570,27 @@ impl WalkAwayManager {
                 tests_failed,
                 tests_status,
                 climb_score_override,
+                checked,
             } => {
                 let diff =
                     collect_worktree_diff(&handle.worktree_path, handle.base_commit.as_deref());
                 let fuse = handle.snapshot_fuse(None);
-                let duration_ms = now_ms().saturating_sub(handle.created_ms);
-                let (egress_blocked, race_id) = {
-                    let inner = handle
-                        .inner
-                        .lock()
-                        .unwrap_or_else(|poison| poison.into_inner());
-                    (inner.egress_blocked, handle.race_id.clone())
+                let (egress_blocked, worked_ms) = {
+                    let inner = handle.lock_inner();
+                    (inner.egress_blocked, inner.worked_ms)
+                };
+                let duration_ms =
+                    worked_ms.unwrap_or_else(|| now_ms().saturating_sub(handle.created_ms));
+                // Where only the result is known, it counts as one test.
+                let (passed, failed) = match checked.check {
+                    _ if tests_passed + tests_failed > 0 => (tests_passed, tests_failed),
+                    ArmCheck::Passed => (1, 0),
+                    ArmCheck::Failed => (0, 1),
+                    ArmCheck::Unknown => (0, 0),
                 };
                 let score = compute_climb_score(
-                    tests_passed,
-                    tests_failed,
+                    passed,
+                    failed,
                     fuse.spent_micro_usd,
                     fuse.cap_micro_usd,
                     duration_ms,
@@ -597,17 +608,10 @@ impl WalkAwayManager {
                     inner.tests_failed = tests_failed;
                     inner.tests_status = tests_status;
                     inner.climb_score = Some(score);
+                    inner.checked = checked;
                     inner.updated_ms = now_ms();
                 }
-                if let Some(rid) = race_id {
-                    self.recompute_race_scores(&rid, Some((handle.id.as_str(), &diff)));
-                } else {
-                    self.assemble_and_publish_proof_card_with_diff(
-                        handle,
-                        Some(diff),
-                        Some(WalkAwayRunState::Completed),
-                    );
-                }
+                self.publish_ending(handle, Some(diff), WalkAwayRunState::Completed);
                 let ev_state = RunEvent::StateChanged {
                     run_id: handle.id.clone(),
                     seq: handle.next_seq(),
@@ -645,11 +649,7 @@ impl WalkAwayManager {
                         proxy.shutdown();
                     }
                 }
-                self.assemble_and_publish_proof_card_with_diff(
-                    handle,
-                    None,
-                    Some(WalkAwayRunState::Failed),
-                );
+                self.publish_ending(handle, None, WalkAwayRunState::Failed);
                 let ev_state = RunEvent::StateChanged {
                     run_id: handle.id.clone(),
                     seq: handle.next_seq(),
@@ -685,6 +685,9 @@ impl WalkAwayManager {
                     if let Some(proxy) = inner.proxy.take() {
                         proxy.shutdown();
                     }
+                }
+                if handle.race_id.is_some() {
+                    self.publish_ending(handle, None, WalkAwayRunState::Cancelled);
                 }
                 let ev_state = RunEvent::StateChanged {
                     run_id: handle.id.clone(),
