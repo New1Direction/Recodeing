@@ -4,6 +4,7 @@
 //! (or `RECODE_LIVE_STREAM_DIR`) so the native macOS/web Chat UI can stream live command output
 //! while preserving full single-line and multi-line PEM credential redaction.
 
+use crate::command::EnvSecrets;
 use recode_core::CancellationToken;
 use recode_ffi::{NativeError, ProcessOptions, ProcessResult};
 use recode_tape::redact::redact_string;
@@ -113,11 +114,16 @@ struct StreamCollector {
     stderr_partial: Vec<u8>,
     pem_hold_stdout: bool,
     pem_hold_stderr: bool,
+    secrets: EnvSecrets,
 }
 
 impl StreamCollector {
-    fn new(project_root: &Path, command: &str) -> Self {
-        Self::with_target(resolve_stream_file(project_root), command)
+    fn new(project_root: &Path, command: &str, secrets: EnvSecrets) -> Self {
+        let collector = Self::with_target(resolve_stream_file(project_root), command);
+        Self {
+            secrets,
+            ..collector
+        }
     }
 
     fn with_target(target_path: Option<PathBuf>, command: &str) -> Self {
@@ -137,6 +143,7 @@ impl StreamCollector {
             stderr_partial: Vec::new(),
             pem_hold_stdout: false,
             pem_hold_stderr: false,
+            secrets: EnvSecrets::default(),
         };
         s.write_snapshot(true, None);
         s
@@ -193,7 +200,8 @@ impl StreamCollector {
             }
             return;
         }
-        let clean = sanitize_terminal_line(raw_line);
+        // Before a long line is cut, which could leave a part of a value.
+        let clean = sanitize_terminal_line(&self.secrets.hide(raw_line));
         if clean.trim().is_empty() {
             return;
         }
@@ -273,9 +281,10 @@ pub(crate) fn run_with_live_stream(
     project_root: &Path,
     command: &str,
     process_options: &ProcessOptions,
+    secrets: &EnvSecrets,
     cancel: Option<&CancellationToken>,
 ) -> Result<ProcessResult, NativeError> {
-    let mut collector = StreamCollector::new(project_root, command);
+    let mut collector = StreamCollector::new(project_root, command, secrets.clone());
     let cancel_fn = cancel.map(|tok| move || tok.is_cancelled());
     let cancel_ref = cancel_fn.as_ref().map(|f| f as &dyn Fn() -> bool);
     let res = recode_ffi::run_streaming(process_options, cancel_ref, &mut |is_stderr, bytes| {

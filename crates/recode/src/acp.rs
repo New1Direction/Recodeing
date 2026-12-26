@@ -18,7 +18,7 @@ use clap::Args;
 use recode_acp::{BoxFuture, OpenError, OpenedSession, SessionFactory};
 use recode_agent::Agent;
 use recode_agent::budget::{RunBudget, RunLimits};
-use recode_core::config::{GateMode, Settings, WebSearchBackend};
+use recode_core::config::{Settings, WebSearchBackend};
 use recode_core::paths::Dirs;
 use recode_core::{Coded, ServerTool};
 use recode_ext::settings::{self, AppliedSettings, LoadedSettings, ProjectSettingsTrust};
@@ -239,8 +239,10 @@ fn configure(
     home: &Path,
 ) -> Result<(), OpenError> {
     let settings = loaded.settings();
+    crate::permissions::env_allow(&settings.booth)
+        .map_err(|error| failed("booth_env_allow_invalid", format!("{error:#}")))?;
     let writable_roots = perms
-        .booth_writable(&settings.booth.writable, home)
+        .booth_writable(&settings.booth, home)
         .map_err(|error| failed("booth_writable_invalid", format!("{error:#}")))?;
     agent.set_show_thinking(
         args.thinking || (loaded.is_set(&["ui", "show_thinking"]) && settings.ui.show_thinking),
@@ -270,11 +272,7 @@ fn configure(
         .map_err(|error| failed(error.code(), error))?;
         agent.set_budget(Arc::new(budget));
     }
-    let mode = match perms.gate {
-        GateArg::Free => GateMode::Free,
-        GateArg::Workspace | GateArg::Dev => GateMode::Workspace,
-        GateArg::Ask => GateMode::Ask,
-    };
+    let mode = crate::permissions::mode_of(perms.gate);
     let (output_head_bytes, output_tail_bytes, overflow_log_dir) =
         crate::resolve_output_options(&settings.tools, None);
     let gate = build_gate_settings(&settings.gate, mode, perms.gate, false, args.no_push, false);

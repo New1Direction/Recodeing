@@ -1,4 +1,5 @@
 mod booth_hint;
+mod env_allow;
 mod environment;
 mod go_cache;
 mod kept;
@@ -7,6 +8,7 @@ mod snapshot;
 
 use crate::live_stream::run_with_live_stream;
 use booth_hint::{Refused, booth_hint};
+pub use env_allow::{EnvAllow, EnvSecrets};
 pub use environment::command_environment;
 use environment::command_environment_with;
 use kept::Kept;
@@ -77,6 +79,9 @@ pub(crate) fn run_command(
         OsString::from("-c"),
         OsString::from(command),
     ];
+    let mut env = command_environment_with(std::env::vars_os(), options.fast_build_tools);
+    options.env_allow.add_to(&mut env);
+    let secrets = options.env_allow.secrets();
     let mut go_cache = None;
     let confinement = match options.booth {
         Booth::Off => "off",
@@ -88,7 +93,11 @@ pub(crate) fn run_command(
                 );
             };
             let unreadable = unreadable_requested(&options.unreadable_paths);
-            let cache = go_cache::for_command(command, root, &options.writable_roots);
+            // A person who lets commands have their own `GOCACHE` has chosen where it is.
+            let cache = match env.iter().any(|(name, _)| name == "GOCACHE") {
+                true => None,
+                false => go_cache::for_command(command, root, &options.writable_roots),
+            };
             let mut writable = options.writable_roots.clone();
             writable.extend(cache.clone());
             let policy = recode_ffi::JailPolicy {
@@ -127,7 +136,6 @@ pub(crate) fn run_command(
             None,
         ))
     };
-    let mut env = command_environment_with(std::env::vars_os(), options.fast_build_tools);
     env.extend(go_cache.map(|cache| ("GOCACHE".into(), cache.into_os_string())));
     let process_options = ProcessOptions {
         argv,
@@ -135,9 +143,13 @@ pub(crate) fn run_command(
         cwd: cwd.to_path_buf(),
         timeout_ms,
     };
-    let run = run_with_live_stream(root, command, &process_options, options.cancel.as_ref());
+    let cancel = options.cancel.as_ref();
+    let run = run_with_live_stream(root, command, &process_options, &secrets, cancel);
     let result = match run {
-        Ok(result) => result,
+        Ok(mut result) => {
+            secrets.hide_in(&mut result);
+            result
+        }
         Err(NativeError::CancelledBeforeStart) => {
             return ToolOutput::error("command was cancelled before it started")
                 .with_data(json!({"cancelled":true,"outcome_unknown":false}));

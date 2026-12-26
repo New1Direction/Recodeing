@@ -4,6 +4,24 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+/// Values every command gets, whatever they are here: they keep tools from paging or prompting.
+pub(super) const FIXED: [(&str, &str); 8] = [
+    ("RECODE_AGENT", "recode"),
+    ("PAGER", "cat"),
+    ("GIT_PAGER", "cat"),
+    ("GIT_TERMINAL_PROMPT", "0"),
+    ("GIT_EDITOR", "true"),
+    ("EDITOR", "true"),
+    ("NO_COLOR", "1"),
+    ("TERM", "dumb"),
+];
+
+/// Whether the variable `name` makes the loader put code into every program that starts.
+pub(super) fn loads_code(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    upper.starts_with("DYLD_") || upper == "LD_PRELOAD" || upper == "LD_AUDIT"
+}
+
 /// The environment the agent's commands run with: a short allow-list of this process's variables
 /// (`PATH`, `HOME`, locale, proxies, build caches), never a key, token, secret or password, and
 /// no `RECODE_*` or loader-injection variable; plus fixed values that keep tools from paging or
@@ -26,8 +44,7 @@ pub(super) fn command_environment_with(
             || upper.ends_with("_TOKEN")
             || upper.ends_with("_SECRET")
             || upper.contains("PASSWORD");
-        let injection =
-            upper.starts_with("DYLD_") || upper == "LD_PRELOAD" || upper.starts_with("RECODE_");
+        let injection = loads_code(name) || upper.starts_with("RECODE_");
         let allowed = matches!(
             upper.as_str(),
             "PATH"
@@ -64,16 +81,7 @@ pub(super) fn command_environment_with(
     // then cannot sign a commit, and many tools cannot start. The booth allows this folder.
     env.entry("TMPDIR".into())
         .or_insert_with(|| std::env::temp_dir().into_os_string());
-    for (key, value) in [
-        ("RECODE_AGENT", "recode"),
-        ("PAGER", "cat"),
-        ("GIT_PAGER", "cat"),
-        ("GIT_TERMINAL_PROMPT", "0"),
-        ("GIT_EDITOR", "true"),
-        ("EDITOR", "true"),
-        ("NO_COLOR", "1"),
-        ("TERM", "dumb"),
-    ] {
+    for (key, value) in FIXED {
         env.insert(key.into(), value.into());
     }
     env.into_iter().collect()

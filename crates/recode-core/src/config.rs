@@ -329,7 +329,8 @@ pub struct BoothSettings {
     pub network: BoothNetwork,
     /// Extra directories commands may write to, besides the project roots and the temp directory.
     pub writable: Vec<String>,
-    /// Names of environment variables passed through to commands, on top of the built-in allowlist.
+    /// Exact names of environment variables passed through to commands, on top of the built-in
+    /// allowlist. Their values are taken out of what commands print.
     pub env_allow: Vec<String>,
     /// Report workspace file additions, modifications, and deletions after `execute_command`.
     #[serde(default = "default_true")]

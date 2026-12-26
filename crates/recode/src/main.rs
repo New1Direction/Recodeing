@@ -1882,17 +1882,13 @@ async fn run_cli() -> Result<()> {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| cwd.clone());
-    let booth_writable = perms.booth_writable(&settings.booth.writable, &home)?;
+    let booth_writable = perms.booth_writable(&settings.booth, &home)?;
     let model = resolve_model(
         effective_model_arg,
         effective_provider_arg,
         args.mock.is_some(),
     )?;
-    let gate_mode = match effective_gate {
-        GateArg::Free => GateMode::Free,
-        GateArg::Workspace | GateArg::Dev => GateMode::Workspace,
-        GateArg::Ask => GateMode::Ask,
-    };
+    let gate_mode = permissions::mode_of(effective_gate);
     if args.eval {
         let attempts = args.eval_attempts.unwrap_or(1);
         let max_requests = args.max_requests.unwrap_or(3 * 2 * attempts * 12);
@@ -3009,6 +3005,7 @@ async fn run_cli() -> Result<()> {
         perms.cannot_ask_notice(run_can_ask),
         perms.host_booth_notice(),
         booth_git::notice(booth_on, &settings.booth, &cwd),
+        permissions::env_notice(&settings.booth),
         mcp_notice,
     ]
     .into_iter()

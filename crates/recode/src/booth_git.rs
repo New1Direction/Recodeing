@@ -42,7 +42,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, bail};
 use recode_core::booth_platform::can_keep_git_read_only;
 use recode_core::config::{BoothSettings, Settings};
-use recode_tools::ExecutionOptions;
+use recode_tools::{EnvAllow, ExecutionOptions};
 
 /// Inside the project's `.git`: what runs code on a later git command (`hooks`, and the commands
 /// that `config` names), what sends git elsewhere for both (`commondir`), and the repositories
@@ -68,7 +68,7 @@ struct Guard {
     names: bool,
 }
 
-/// Command options that carry this run's guard on git and nothing else: the base of a struct
+/// Command options that carry this run's guard on git and the variables a person named: the base of a struct
 /// update, so that a caller cannot set one half of the guard and forget the other.
 pub(crate) fn guarded(root: &Path, settings: &Settings) -> ExecutionOptions {
     let unguarded = settings
@@ -85,6 +85,8 @@ pub(crate) fn guarded(root: &Path, settings: &Settings) -> ExecutionOptions {
     ExecutionOptions {
         protected_paths: guard.paths,
         git_guard: guard.names,
+        // Checked when the run began (`permissions::env_allow`).
+        env_allow: EnvAllow::new(&settings.booth.env_allow).unwrap_or_default(),
         ..ExecutionOptions::default()
     }
 }

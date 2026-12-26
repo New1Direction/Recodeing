@@ -81,7 +81,7 @@
 1442 crates/recode-tui/src/state.rs
 932 crates/recode/src/evaluation.rs
 1879 crates/recode/src/line.rs
-4946 crates/recode/src/main.rs
+4943 crates/recode/src/main.rs
 1099 crates/recode/tests/capabilities.rs
 4676 crates/recode/tests/cli.rs
 1014 crates/recode/tests/evaluation_cli.rs

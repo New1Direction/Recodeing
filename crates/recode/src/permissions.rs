@@ -22,12 +22,15 @@
 //! Limits: a project's `gate.rules` still apply, and an `allow` rule there skips the question.
 
 use crate::{BoothArg, BoothNetworkArg, GateArg};
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use recode_agent::{Agent, AgentError};
 use recode_core::ToolOutput;
-use recode_core::config::{BoothMode, BoothNetwork, GateMode, GateSettings, Settings};
+use recode_core::config::{
+    BoothMode, BoothNetwork, BoothSettings, GateMode, GateSettings, Settings,
+};
 use recode_core::paths::Dirs;
 use recode_ext::settings::LoadedSettings;
+use recode_tools::EnvAllow;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
@@ -161,6 +164,39 @@ pub(crate) fn apply_gate(
     Ok(())
 }
 
+/// The gate's own mode for a permission mode. `dev` is `workspace` with more commands allowed.
+pub(crate) fn mode_of(gate: GateArg) -> GateMode {
+    match gate {
+        GateArg::Free => GateMode::Free,
+        GateArg::Workspace | GateArg::Dev => GateMode::Workspace,
+        GateArg::Ask => GateMode::Ask,
+    }
+}
+
+/// The variables `booth.env_allow` names, checked.
+pub(crate) fn env_allow(booth: &BoothSettings) -> Result<EnvAllow> {
+    EnvAllow::new(&booth.env_allow).map_err(|why| {
+        anyhow!(
+            "booth.env_allow has {why} (booth_env_allow_invalid). Nothing ran. Fix the entry in \
+             your settings file."
+        )
+    })
+}
+
+/// Which variables commands get besides the usual ones. Names only.
+pub(crate) fn env_notice(booth: &BoothSettings) -> Option<String> {
+    let allowed = env_allow(booth).ok()?;
+    let (set, unset) = allowed.found();
+    let mut parts = Vec::new();
+    if !set.is_empty() {
+        parts.push(format!("commands also get {}", set.join(", ")));
+    }
+    if !unset.is_empty() {
+        parts.push(format!("not set here: {}", unset.join(", ")));
+    }
+    (!parts.is_empty()).then(|| format!("booth.env_allow: {}", parts.join("; ")))
+}
+
 /// One `booth.writable` entry as an absolute folder that exists.
 fn writable_folder(entry: &str, home: &Path) -> Result<PathBuf> {
     let path = match entry.strip_prefix("~/") {
@@ -269,14 +305,18 @@ impl Permissions {
 
     /// The folders `booth.writable` adds for confined commands, checked. None with the booth off,
     /// where commands may already write anywhere you can.
-    pub(crate) fn booth_writable(&self, entries: &[String], home: &Path) -> Result<Vec<PathBuf>> {
+    /// `booth.env_allow` is checked with them, whether the booth is on or not.
+    pub(crate) fn booth_writable(
+        &self,
+        booth: &BoothSettings,
+        home: &Path,
+    ) -> Result<Vec<PathBuf>> {
+        env_allow(booth)?;
         if matches!(self.booth, BoothArg::Off) {
             return Ok(Vec::new());
         }
-        entries
-            .iter()
-            .map(|entry| writable_folder(entry, home))
-            .collect()
+        let entries = booth.writable.iter();
+        entries.map(|entry| writable_folder(entry, home)).collect()
     }
 
     /// The one-line summary printed at the start of a run without the terminal UI. The network

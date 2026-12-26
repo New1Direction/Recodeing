@@ -133,7 +133,8 @@ Run a shell command and return its output.
 - The environment is built from an allowlist, never inherited whole: `PATH`, `HOME`, `USER`,
   `LOGNAME`, `SHELL`, `LANG`, `LC_*`, `TZ`, `TMPDIR`, `XDG_*` and proxy variables. Variables
   that look like secrets (`*_API_KEY`, `*_TOKEN`, `*_SECRET`, `*PASSWORD*`), loader injection
-  (`DYLD_*`, `LD_PRELOAD`) and Recodeing's own keys are omitted. Always set: `RECODE_AGENT=recode`, `PAGER=cat`,
+  (`DYLD_*`, `LD_PRELOAD`, `LD_AUDIT`) and Recodeing's own keys are omitted. Variables you name in
+  [`booth.env_allow`](REFERENCE.md#more-variables-for-commands) come on top, and their values are taken out of the output. Always set: `RECODE_AGENT=recode`, `PAGER=cat`,
   `GIT_PAGER=cat`, `GIT_TERMINAL_PROMPT=0`, `GIT_EDITOR=true`, `EDITOR=true`, `NO_COLOR=1`,
   `TERM=dumb`.
 - With a booth (`--booth auto` or `--booth required`), the command runs inside it. `required`
