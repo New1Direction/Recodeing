@@ -63,7 +63,7 @@ file to make that choice for every run.
 No. The agent can ask to run that one command outside the sandbox, and you answer in the chat:
 **Allow once**, **Always allow `gh` outside the sandbox** (kept for the project), or **Deny**.
 Everything else keeps running inside it. In the app, **Full Access** is the level with no
-sandbox and no questions at all. See [leaving the sandbox](SAFETY.md#leaving-the-sandbox).
+sandbox and no questions at all; in the terminal it is `/access full`, or `recode access full` for good. See [leaving the sandbox](SAFETY.md#leaving-the-sandbox).
 
 ## Does it run tests automatically?
 

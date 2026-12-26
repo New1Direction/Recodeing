@@ -182,8 +182,9 @@ by tests; a real Pi session was not run in automated tests.
 Review the project, provider and model displayed on the page. These are the selected settings, not
 proof that the provider, credentials, model or sandbox are available. A real provider can receive
 relevant project content and may charge for calls. The dashboard starts the child with `--no-save
---gate workspace --booth required`, or with the `gate.mode` from your own settings file when you
-chose one (a project's settings file cannot). User-configured gate rules can still permit calls without a question.
+--gate workspace --booth required`, or as [you chose](REFERENCE.md#how-much-the-agent-may-do) on the page or in
+the terminal (a project's settings file cannot). With `gate.mode` set to `free` alone, the page says **No
+Questions · Sandboxed**. User-configured gate rules can still permit calls without a question.
 
 The required command sandbox restricts writes and network where available, but does not restrict
 reads; if it cannot be applied, the command is refused. It does not confine provider requests or

@@ -139,6 +139,7 @@ and enter `/end` on its own line. `/cancel` discards a paste.
 | `--gate ask` | In an interactive session, ask before every action that changes things. One-shot mode refuses those requiring approval. |
 | `--gate free` | Change files and run commands without asking, subject to the built-in floor. |
 | `--booth required` | The default. Require the native sandbox for shell commands; it does not sandbox every part of the agent. `--booth off` runs commands without it. |
+| `--full-access` | No questions and no sandbox, for this run. `recode access full` keeps it for the terminal and the dashboard ([levels](REFERENCE.md#how-much-the-agent-may-do)). |
 | `--swarm` | Run the fixed team on separate copies and leave a proposal for review. |
 | `imorb` | Plan and control a durable, budgeted goal using the included workspace runtime. |
 | `--no-save` | Keep conversation history out of the local conversation store. Swarm workspaces can still remain on disk. |

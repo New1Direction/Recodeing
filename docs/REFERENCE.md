@@ -106,6 +106,28 @@ the booth also hides the credential stores in your home folder from commands
 (`gate.hide_credentials`, on by default). A run that cannot ask counts its refusals but cannot tell which ones you
 would have allowed.
 
+### How much the agent may do
+
+One choice, for the terminal and the dashboard. It lasts until you make another:
+
+| Level | Questions | Commands |
+| --- | --- | --- |
+| `recode access ask` | Before every change and command | In the sandbox, without the network |
+| `recode access project` | Outside the project, and before destructive or outward-facing commands | The same. This is what you get when you choose nothing |
+| `recode access full` | None | No sandbox: with your ordinary permissions, and the network |
+
+`recode access` alone says what is in force. `/access full` in the terminal changes the conversation you are in, and
+the page's permission menu does the same. `recode --full-access` is for one run. The choice is kept as `gate.mode` and
+`booth.mode` in your settings file, so `--gate` and `--booth` still win for one run, and a project's file cannot make
+it. A [spending limit](#spend-ceiling) holds at every level.
+
+**Limits:** with `full`, whatever the agent reads can lead it to do anything you can do on this computer, such as
+delete files outside the project or send your files somewhere. The gate still blocks the few commands it knows to be
+catastrophic, and the files it guards; that is not confinement. A change reaches another dashboard or terminal
+that is already open at its next start. After `/access` takes a conversation out of `full`, the folders in
+`booth.writable` count again from the next start. **Dev Allowlist** and **Full Auto** on the page last until the
+dashboard stops.
+
 The first line on stderr says which mode and booth a run uses and where each came from: `flag`,
 `full-auto`, `your settings` or `default`. The order is: `--full-auto`, then `--gate` and
 `--booth`, then `gate.mode` and `booth.mode` in your own settings file, then the default. A

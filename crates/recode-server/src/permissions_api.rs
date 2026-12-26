@@ -5,6 +5,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use recode_ext::access::{self, Access};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::Arc;
@@ -45,9 +46,14 @@ pub(crate) struct PermissionState {
 }
 
 impl PermissionState {
-    pub(crate) fn from_intro_gate(gate: &str) -> Self {
+    pub(crate) fn of_intro(intro: &crate::SessionIntro) -> Self {
+        Self::at_start(&intro.gate, &intro.booth)
+    }
+
+    /// What the dashboard starts with. No questions (`free`) is Full Access only without the sandbox.
+    pub(crate) fn at_start(gate: &str, booth: &str) -> Self {
         let resolved = valid_gate_mode(gate).unwrap_or("ask").to_string();
-        let full = resolved == "free";
+        let full = resolved == "free" && booth == "off";
         Self {
             no_push: resolved == "full_auto",
             gate_mode: resolved,
@@ -60,6 +66,12 @@ impl PermissionState {
             ultraspeed: false,
             unplugged: false,
         }
+    }
+
+    /// The agent asks nothing, and its commands stay in the sandbox: the person's settings say so,
+    /// and nobody chose Full Access here.
+    fn free_in_sandbox(&self) -> bool {
+        self.gate_mode == "free" && !self.full_access_confirmed
     }
 }
 
@@ -119,7 +131,14 @@ fn available_modes_json() -> serde_json::Value {
 }
 
 fn permission_payload(perm: &PermissionState, restarted: bool) -> serde_json::Value {
-    let (label, description) = gate_label_and_desc(&perm.gate_mode);
+    let (label, description) = if perm.free_in_sandbox() {
+        (
+            "No Questions · Sandboxed",
+            "Works without prompts, as your settings say. Commands run in the sandbox.",
+        )
+    } else {
+        gate_label_and_desc(&perm.gate_mode)
+    };
     json!({
         "gate_mode": perm.gate_mode,
         "label": label,
@@ -216,7 +235,7 @@ pub(crate) async fn set_permissions(
         Ok(mut guard) => {
             let mut changed = false;
             if let Some(gate) = requested_gate {
-                if guard.gate_mode != gate {
+                if guard.gate_mode != gate || guard.free_in_sandbox() {
                     guard.gate_mode = gate.to_string();
                     changed = true;
                 }
@@ -268,7 +287,7 @@ pub(crate) async fn set_permissions(
         if let Err(err) = manager
             .update_session_flags(
                 &state,
-                snapshot.gate_mode.clone(),
+                (!snapshot.free_in_sandbox()).then(|| snapshot.gate_mode.clone()),
                 snapshot.ultraspeed,
                 snapshot.no_push,
                 snapshot.unplugged,
@@ -284,7 +303,26 @@ pub(crate) async fn set_permissions(
         restarted = true;
     }
 
-    Json(permission_payload(&snapshot, restarted)).into_response()
+    let kept = match requested_gate {
+        Some(gate) => keep(&state, gate).await,
+        None => false,
+    };
+    let mut answer = permission_payload(&snapshot, restarted);
+    answer["kept"] = json!(kept);
+    Json(answer).into_response()
+}
+
+/// Keep the chosen level for the next start, here and in the terminal. `dev` and `full_auto` have no
+/// place in the settings file, and the demo keeps nothing: those last until the dashboard stops.
+async fn keep(state: &Arc<Shared>, gate: &str) -> bool {
+    if gate == "full_auto" || state.config.intro.mode != "live" {
+        return false;
+    }
+    let (Some(access), Some(dirs)) = (Access::parse(gate), state.resolve_dirs()) else {
+        return false;
+    };
+    let kept = tokio::task::spawn_blocking(move || access::remember(&dirs, access)).await;
+    matches!(kept, Ok(Ok(())))
 }
 
 fn gate_presets_json() -> serde_json::Value {

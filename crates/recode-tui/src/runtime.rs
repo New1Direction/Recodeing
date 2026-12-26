@@ -337,6 +337,10 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
                 state.apply_effort(effort);
                 guard.terminal.draw(|frame| draw(frame, &state))?;
             }
+            UiAction::SetAccess(level) => {
+                config.access.apply(agent, &mut state, &level);
+                guard.terminal.draw(|frame| draw(frame, &state))?;
+            }
             UiAction::SetUntil(spec) => {
                 apply_until_spec(agent, &mut state, spec);
                 guard.terminal.draw(|frame| draw(frame, &state))?;

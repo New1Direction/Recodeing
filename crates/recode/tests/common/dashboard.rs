@@ -71,6 +71,10 @@ async fn answer(mut stream: TcpStream, requests: Requests) {
     } else if last.contains("write new.txt") {
         let input = json!({"path": "new.txt", "content": "written by the agent"});
         ("Writing it.", Some(("write_file", input)))
+    } else if let Some((_, rest)) = last.split_once("please touch ") {
+        let path = rest.split(['"', '\\', ' ', '\n']).next().unwrap();
+        let input = json!({"command": format!("touch {path}")});
+        ("Leaving.", Some(("execute_command", input)))
     } else {
         ("A plain reply", None)
     };

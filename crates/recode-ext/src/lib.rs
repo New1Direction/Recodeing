@@ -28,6 +28,7 @@
 //!   nothing in them is executed here. What a project is allowed to turn on is decided by the
 //!   caller.
 
+pub mod access;
 pub mod builtin_riffs;
 pub mod charts;
 pub mod jsonc;

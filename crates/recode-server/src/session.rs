@@ -371,14 +371,14 @@ impl LiveSessionManager {
     pub(crate) async fn update_session_flags(
         &self,
         shared: &Arc<Shared>,
-        gate_mode: String,
+        gate_mode: Option<String>,
         ultraspeed: bool,
         no_push: bool,
         unplugged: bool,
     ) -> Result<Option<String>, &'static str> {
         self.stop_current_child().await;
         let mut guard = self.inner.lock().await;
-        guard.gate_mode = Some(gate_mode);
+        guard.gate_mode = gate_mode;
         guard.ultraspeed = ultraspeed;
         guard.no_push = no_push;
         guard.unplugged = unplugged;

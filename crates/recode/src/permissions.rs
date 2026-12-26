@@ -148,6 +148,15 @@ pub(crate) fn resolve(
     })
 }
 
+impl Permissions {
+    /// The booth of the dashboard's chat. It is confined, unless the person chose no questions and no
+    /// sandbox. The demo always is.
+    pub(crate) fn dashboard_booth(&self, demo: bool) -> &'static str {
+        let full = matches!((self.gate, self.booth), (GateArg::Free, BoothArg::Off));
+        if full && !demo { "off" } else { "required" }
+    }
+}
+
 /// Give the agent its gate, and with it the programs the person already allowed to run outside
 /// the sandbox in this project (`outside-sandbox.json` in their data folder). A run that saves
 /// nothing (`--no-save`), or one whose data folder cannot be found, reads and writes no such
@@ -226,6 +235,16 @@ fn network_label(network: BoothNetwork) -> &'static str {
         BoothNetwork::Deny => "deny",
         BoothNetwork::Loopback => "loopback",
         BoothNetwork::Allow => "allow",
+    }
+}
+
+impl From<BoothArg> for recode_tools::Booth {
+    fn from(arg: BoothArg) -> Self {
+        match arg {
+            BoothArg::Off => Self::Off,
+            BoothArg::Auto => Self::Auto,
+            BoothArg::Required => Self::Required,
+        }
     }
 }
 
