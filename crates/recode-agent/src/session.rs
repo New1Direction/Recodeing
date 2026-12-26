@@ -3,7 +3,7 @@
 use crate::AgentError;
 use crate::budget::BudgetError;
 use recode_core::{Block, Gain, Message, ModelRef, Role, RunId, TakeId};
-use recode_store::{NewTake, ReelPage, ReelQuery, RunRecord, RunState, Store};
+use recode_store::{NewTake, RunRecord, RunState, Store};
 use recode_tape::redact::redact_string;
 use std::collections::HashMap;
 use std::path::Path;
@@ -139,14 +139,11 @@ pub(crate) async fn list_project_takes(
     let root_str = root.to_string_lossy().into_owned();
     let max_items = limit.clamp(1, 50);
     blocking(store, move |db| {
-        let entries = db.reel(&ReelQuery::default(), &ReelPage::first(50))?;
+        let takes = db.saved_conversations(max_items, |take| take.project_root == root_str)?;
         let mut out = Vec::new();
-        for entry in entries {
-            if entry.take.project_root != root_str {
-                continue;
-            }
+        for take in takes {
             let recent = db
-                .recent_messages_bounded(&entry.take.id, 16, 32 * 1024)
+                .recent_messages_bounded(&take.id, 16, 32 * 1024)
                 .map(|(msgs, _)| msgs)
                 .unwrap_or_default();
             let preview = recent.iter().find_map(|stored| {
@@ -171,8 +168,7 @@ pub(crate) async fn list_project_takes(
                     None
                 }
             });
-            let title = entry
-                .take
+            let title = take
                 .title
                 .as_deref()
                 .map(|t| redact_string(t).0.trim().to_owned())
@@ -180,14 +176,11 @@ pub(crate) async fn list_project_takes(
                 .or(preview)
                 .unwrap_or_else(|| "Empty conversation".to_owned());
             out.push(SavedTakeSummary {
-                id: entry.take.id.as_str().to_owned(),
+                id: take.id.as_str().to_owned(),
                 title,
-                model: redact_string(&entry.take.model.to_string()).0,
-                message_count: entry.take.message_count,
+                model: redact_string(&take.model.to_string()).0,
+                message_count: take.message_count,
             });
-            if out.len() >= max_items {
-                break;
-            }
         }
         Ok(out)
     })

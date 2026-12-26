@@ -167,31 +167,17 @@ pub(crate) fn project_matches_canonical(
     false
 }
 
-/// The newest `limit` conversations of the project in `target`, which is canonical.
-///
-/// Folders are compared as the file system resolves them, which the store cannot do. So more of the
-/// listing is read until there are enough, or no more: another project's many conversations must not
-/// hide this one's.
+/// The newest `limit` conversations of the project in `target`, which is canonical. Folders are
+/// compared as the file system resolves them.
 pub(crate) fn takes_of_project(
     store: &recode_store::Store,
     target: &Path,
     limit: usize,
 ) -> recode_store::Result<Vec<recode_store::Take>> {
     let mut seen_paths = std::collections::HashMap::new();
-    let mut page = recode_store::ReelPage::first(500);
-    loop {
-        let entries = store.reel(&recode_store::ReelQuery::default(), &page)?;
-        let all = entries.len() < page.limit as usize;
-        let takes = entries.into_iter().map(|entry| entry.take);
-        let own = takes.filter(|take| {
-            project_matches_canonical(&take.project_root, &take.cwd, target, &mut seen_paths)
-        });
-        let found: Vec<_> = own.take(limit).collect();
-        if all || found.len() == limit {
-            return Ok(found);
-        }
-        page.limit = page.limit.saturating_mul(4);
-    }
+    store.saved_conversations(limit, |take| {
+        project_matches_canonical(&take.project_root, &take.cwd, target, &mut seen_paths)
+    })
 }
 
 /// Cache `extract_receipt(messages).verified_pass` per `(take_id, updated_ms)` so polling
@@ -317,7 +303,10 @@ mod tests {
             let folder = folder.display().to_string();
             let model = recode_core::ModelRef::new("anthropic", "test-model");
             let take = recode_store::NewTake::new(&folder, &folder, Default::default(), model);
-            store.create_take(&take).unwrap().id
+            let id = store.create_take(&take).unwrap().id;
+            let message = recode_core::Message::user("hello");
+            store.append_message(&id, &message).unwrap();
+            id
         };
         // The first two reads of the listing find only the newest one.
         let mut own = vec![add(&root)];

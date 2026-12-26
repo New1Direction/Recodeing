@@ -233,7 +233,9 @@ async fn history_shows_a_project_that_was_not_used_for_a_while() {
             Default::default(),
             model.clone(),
         );
-        store.create_take(&take).unwrap();
+        let id = store.create_take(&take).unwrap().id;
+        let message = recode_core::Message::user("elsewhere");
+        store.append_message(&id, &message).unwrap();
     }
     let listed = dash.history().await;
     assert_eq!(listed.len(), 1, "{listed:?}");

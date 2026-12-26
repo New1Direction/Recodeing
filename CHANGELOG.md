@@ -2,6 +2,11 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **The lists of saved conversations no longer lose any behind others (`crates/recode-store/src/saved.rs`, [how](docs/REFERENCE.md#listing-saved-conversations)).** `/resume` in the terminal took the 50 newest conversations of all projects and then picked this project's, so a project that you had not used for a while showed few or none. Each start of the terminal also saves a conversation without a message, and after a dozen starts those filled the list. `/resume`, `--list-takes` and **History** in the dashboard now show conversations with messages only, and `/resume` the project's own 12 newest. When there are more than the 50 that `--list-takes` prints, it says so beside the output, and how to find the others. Limits: `/resume` and History do not say that there are older ones.
+
 ## [1.30.0] - 2026-12-26
 
 ### Added

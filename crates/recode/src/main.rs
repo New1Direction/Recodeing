@@ -22,7 +22,7 @@ use recode_core::{
 };
 use recode_ext::settings::{self, LoadedSettings};
 use recode_llm::connect::Choice;
-use recode_store::{ReelEntry, ReelPage, ReelQuery, Store};
+use recode_store::Store;
 use recode_tools::{Booth, ExecutionOptions};
 use std::ffi::OsStr;
 use std::io::{self, BufRead, IsTerminal, Read, Write};
@@ -69,6 +69,7 @@ mod setup_cli;
 mod sign_in;
 mod skill_inventory;
 mod skill_review;
+mod take_list;
 mod team_cli;
 mod update_check;
 mod worktrees;
@@ -1408,7 +1409,7 @@ async fn run_cli() -> Result<()> {
             println!("No matching saved conversations.");
         } else {
             let capped = entries.len() == 50;
-            print_take_entries(entries)?;
+            take_list::print(entries.into_iter().map(|entry| entry.take))?;
             if capped {
                 println!("Showing up to 50 matches; narrow the search for other results.");
             }
@@ -1417,14 +1418,7 @@ async fn run_cli() -> Result<()> {
     }
     if args.list_takes {
         let path = Dirs::from_env()?.db_file();
-        let entries = tokio::task::spawn_blocking(move || -> Result<_> {
-            let store = Store::open(path)?;
-            store.recover()?;
-            Ok(store.reel(&ReelQuery::default(), &ReelPage::first(50))?)
-        })
-        .await??;
-        print_take_entries(entries)?;
-        return Ok(());
+        return tokio::task::spawn_blocking(move || take_list::print_newest(&path)).await?;
     }
     if let Some(take_id) = &args.export_take {
         let path = Dirs::from_env()?.db_file();
@@ -4544,23 +4538,6 @@ fn require_saved_database(path: &Path) -> Result<()> {
     }
 }
 
-fn print_take_entries(entries: Vec<ReelEntry>) -> Result<()> {
-    for entry in entries {
-        let model = safe_listing_field(&entry.take.model.to_string())?;
-        let project = safe_listing_field(&entry.take.project_root)?;
-        let title = match entry.take.title.as_deref() {
-            None => "untitled".to_owned(),
-            Some(title) if title.len() > 64 * 1024 => "[title omitted: too long]".to_owned(),
-            Some(title) => safe_listing_field(title)?,
-        };
-        println!(
-            "{}  {}  {}  {:?}  title: {:?}",
-            entry.take.id, entry.take.state, model, project, title
-        );
-    }
-    Ok(())
-}
-
 // Never echo an invalid or ambiguous identifier, which is user-provided text.
 fn rename_error(error: recode_store::StoreError) -> anyhow::Error {
     let code = error.code();
@@ -4587,27 +4564,6 @@ fn search_error(error: recode_store::StoreError) -> anyhow::Error {
         _ => "the saved-conversation database could not be searched",
     };
     anyhow::anyhow!("{description} ({code})")
-}
-
-fn safe_listing_field(text: &str) -> Result<String> {
-    const MAX_BYTES: usize = 2048;
-    let (clean, _) = recode_tape::redact::redact_string(text);
-    if recode_tape::redact::redact_string(&clean).0 != clean {
-        bail!("a saved conversation field could not be redacted safely");
-    }
-    let mut result: String = clean
-        .chars()
-        .map(|ch| if ch.is_control() { '\u{fffd}' } else { ch })
-        .collect();
-    if result.len() > MAX_BYTES {
-        let mut end = MAX_BYTES;
-        while !result.is_char_boundary(end) {
-            end -= 1;
-        }
-        result.truncate(end);
-        result.push_str(" [shortened]");
-    }
-    Ok(result)
 }
 
 // This is a reading aid, not a restorable record. Render without shortening any text so the
