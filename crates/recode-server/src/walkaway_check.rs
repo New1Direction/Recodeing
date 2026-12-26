@@ -135,8 +135,8 @@ fn check_folder(
 }
 
 fn run(command: &str, folder: &Path, options: &ExecutionOptions) -> Checked {
-    // The booth does not let Go write its cache in the home folder. If the cache lacks the standard
-    // library, Go then says that `testing` does not exist, which looks like a test that failed.
+    // In the booth Go gets a cache for each folder, which stays for days. An arm's folder is soon gone,
+    // so its cache goes with this check.
     let cache = command.starts_with("go ").then(tempfile::tempdir);
     let command = match &cache {
         None => command.to_string(),
