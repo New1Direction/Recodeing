@@ -14,6 +14,7 @@ use recode_tape::redact::redact_string;
 use recode_tools::sandbox::{SandboxHandle, SandboxInfo, node_runtime_status};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 const MAX_BODY_BYTES: usize = 32 * 1024;
@@ -21,9 +22,14 @@ const MAX_CMD_BYTES: usize = 16 * 1024;
 
 struct ActiveSandbox {
     handle: Arc<SandboxHandle>,
+    /// The folder whose files it was given.
+    project: PathBuf,
 }
 
 /// Owns at most one active dashboard sandbox and stops it cleanly on drop or shutdown.
+///
+/// It belongs to the project it was started for. While another one is open it is neither shown nor
+/// used, and what was done in it is there again when the person comes back.
 #[derive(Default)]
 pub(crate) struct SandboxManager {
     active: Mutex<Option<ActiveSandbox>>,
@@ -44,27 +50,25 @@ impl SandboxManager {
         }
     }
 
-    fn info(&self) -> Option<SandboxInfo> {
-        self.active
-            .lock()
-            .ok()
-            .and_then(|g| g.as_ref().map(|a| a.handle.info()))
+    fn info(&self, project: &Path) -> Option<SandboxInfo> {
+        self.handle(project)
+            .map(|handle| handle.info())
             .filter(|i| i.running)
     }
 
-    fn handle(&self) -> Option<Arc<SandboxHandle>> {
-        self.active
-            .lock()
-            .ok()
-            .and_then(|g| g.as_ref().map(|a| a.handle.clone()))
+    fn handle(&self, project: &Path) -> Option<Arc<SandboxHandle>> {
+        let active = self.active.lock().ok()?;
+        let own = active.as_ref().filter(|active| active.project == project);
+        own.map(|active| active.handle.clone())
     }
 
-    fn replace(&self, next: Arc<SandboxHandle>) {
-        let old = self
-            .active
-            .lock()
-            .ok()
-            .and_then(|mut g| g.replace(ActiveSandbox { handle: next }));
+    fn replace(&self, next: Arc<SandboxHandle>, project: PathBuf) {
+        let old = self.active.lock().ok().and_then(|mut g| {
+            g.replace(ActiveSandbox {
+                handle: next,
+                project,
+            })
+        });
         if let Some(prev) = old {
             prev.handle.stop();
         }
@@ -101,7 +105,7 @@ struct PresetView {
 /// setup commands wait for trust).
 fn discover_presets_sync(
     dirs: Option<&Dirs>,
-    project: &std::path::Path,
+    project: &Path,
 ) -> (Vec<PresetView>, String, Vec<String>) {
     let Some(dirs) = dirs else {
         let list = recode_core::sandbox::builtin_sandboxes()
@@ -145,7 +149,7 @@ pub(crate) async fn get_status(State(state): State<Arc<Shared>>, headers: Header
         return status_response(&state, StatusCode::FORBIDDEN);
     }
 
-    let project = state.config.project.clone();
+    let project = state.current_project();
     let dirs = state.resolve_dirs();
     let (presets, sandboxes_dir, notices, node_ready, node_hint) =
         tokio::task::spawn_blocking(move || {
@@ -164,7 +168,7 @@ pub(crate) async fn get_status(State(state): State<Arc<Shared>>, headers: Header
             )
         });
 
-    let active = state.sandbox_manager.info();
+    let active = state.sandbox_manager.info(&state.current_project());
     json_response(
         &state,
         StatusCode::OK,
@@ -225,8 +229,8 @@ pub(crate) async fn start_sandbox(
         parsed
     };
 
-    let project = state.config.project.clone();
-    let manager = state.sandbox_manager.clone();
+    let project = state.current_project();
+    let shared = state.clone();
     let preset_id = req.preset.clone();
     let network_override = req.network;
     let dirs = state.resolve_dirs();
@@ -250,8 +254,16 @@ pub(crate) async fn start_sandbox(
                 preset.network = net;
             }
             let handle = Arc::new(SandboxHandle::start(&project, &preset)?);
+            // Starting can take a while, the first time above all.
+            if shared.current_project() != project {
+                handle.stop();
+                return Err(
+                    "The project was switched while the sandbox started. Start it again for this one."
+                        .into(),
+                );
+            }
             let info = handle.info();
-            manager.replace(handle);
+            shared.sandbox_manager.replace(handle, project);
             Ok((info, notice))
         })
         .await;
@@ -323,7 +335,7 @@ pub(crate) async fn exec_sandbox(
         );
     }
 
-    let Some(handle) = state.sandbox_manager.handle() else {
+    let Some(handle) = state.sandbox_manager.handle(&state.current_project()) else {
         return json_response(
             &state,
             StatusCode::BAD_REQUEST,

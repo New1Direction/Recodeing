@@ -1,0 +1,80 @@
+"use strict";
+
+// What the page loads again after a switch to another project folder. What the server answers then is
+// tested in crates/recode/tests/switch_dashboard.rs.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const source = fs.readFileSync(path.join(__dirname, "../ui/dashboard.js"), "utf8");
+
+/** The part of dashboard.js from `start` to the first line that is only `end`. */
+function part(start, end) {
+  const at = source.indexOf(start);
+  assert.ok(at > -1, `dashboard.js has ${start}`);
+  return source.slice(at, source.indexOf(`\n${end}\n`, at) + end.length + 2);
+}
+
+/** The switch, run against fake page parts. `answer` is what the server says to it. */
+function switchPage(answer) {
+  const seen = { loads: [], menu: null, cleared: 0 };
+  const known = [{ provider: "anthropic", model: "the-first-projects" }];
+  const own = [{ provider: "anthropic", model: "the-second-projects" }];
+  const loads = ["loadChanges", "loadSavedTakes", "loadLearnSuggestions", "loadSandboxStatus", "loadThemes", "loadOrchestratorConfig"];
+  const page = new Function(
+    "seen", "fetch", "availableModels",
+    `const globalThis = {}, ui = {}, safe = String, apiHeaders = () => ({});
+     let pendingAction = null;
+     const setBanner = () => {}, renderWorkspacesUi = () => {}, postMacShellMessage = () => {};
+     const sandboxRunning = true, appendSandboxOutput = (text) => { seen.output = text; };
+     const setSandboxBanner = (text) => { seen.banner = text; };
+     const clearTimelineEntries = () => { seen.cleared += 1; };
+     const renderProvidersModal = () => {};
+     const syncModelSwitcher = (provider, model, options) => { seen.menu = options; };
+     ${loads.map((name) => `const ${name} = async (...given) => { seen.loads.push(["${name}", given]); };`).join("\n")}
+     ${part("function mergeAvailableModels(", "}")}
+     ${part("async function loadProviders(", "}")}
+     ${part("async function switchWorkspacePath(", "}")}
+     ${part("globalThis.recodeProjectSwitched = ", "};")}
+     return { switchWorkspacePath, loadProviders };`,
+  )(
+    seen,
+    async (url) =>
+      url === "/api/providers"
+        ? { ok: true, json: async () => ({ available_models: own }) }
+        : { ok: answer.ok, status: answer.ok ? 200 : 400, json: async () => ({ current_name: "other" }) },
+    known,
+  );
+  return { ...page, seen, known, own, loads };
+}
+
+test("a switch loads every page of the new project, and its models in place of the other's", async () => {
+  const { switchWorkspacePath, seen, own, loads } = switchPage({ ok: true });
+  await switchWorkspacePath("/other");
+  await new Promise((done) => setTimeout(done, 5));
+  assert.deepEqual(seen.loads, loads.map((name) => [name, []]));
+  assert.deepEqual(seen.menu, own);
+  assert.equal(seen.banner, "", "what was said about the other project's sandbox is gone");
+  assert.match(seen.output, /stays with the other project/);
+  assert.equal(seen.cleared, 1);
+});
+
+test("a switch that was refused leaves the page alone", async () => {
+  const { switchWorkspacePath, seen } = switchPage({ ok: false });
+  await switchWorkspacePath("/gone");
+  await new Promise((done) => setTimeout(done, 5));
+  assert.deepEqual([seen.loads, seen.menu, seen.cleared], [[], null, 0]);
+});
+
+test("without a switch, models the menu already had stay in it", async () => {
+  const { loadProviders, seen, known, own } = switchPage({ ok: true });
+  await loadProviders(true);
+  assert.deepEqual(seen.menu, [...known, ...own]);
+});
+
+test("a switch to a cloud project loads the pages too", () => {
+  const cloud = fs.readFileSync(path.join(__dirname, "../ui/cloud-onboard.js"), "utf8");
+  const activate = cloud.slice(cloud.indexOf("/activate`"));
+  assert.match(activate.slice(0, 400), /globalThis\.recodeProjectSwitched\?\.\(\);/);
+});

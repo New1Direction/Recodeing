@@ -345,6 +345,7 @@
             await api("POST", `/api/bots/cloud/projects/${encodeURIComponent(p.bot_id)}/activate`, {});
             const wsName = document.getElementById("workspace-name");
             if (wsName) wsName.textContent = p.name;
+            globalThis.recodeProjectSwitched?.();
             globalThis.RecodeAgentReady?.showOutcome?.("Switched project", p.name);
             await onRefresh?.();
           } finally {

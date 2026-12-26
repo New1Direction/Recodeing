@@ -38,6 +38,7 @@ node --test crates/recode-server/tests/swarms.test.cjs
 node --test crates/recode-server/tests/jam.test.cjs
 node --test crates/recode-server/tests/walkaway.test.cjs
 node --test crates/recode-server/tests/fork.test.cjs
+node --test crates/recode-server/tests/project-switch.test.cjs
 node --test crates/recode-server/tests/labs.test.cjs
 node --test crates/recode-server/tests/preview-origin.test.cjs
 node --test crates/recode-server/tests/toolbox-review.test.cjs

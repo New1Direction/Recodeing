@@ -4738,7 +4738,7 @@ function renderProvidersModal(data) {
   }
 }
 
-async function loadProviders(syncToolbar = false) {
+async function loadProviders(syncToolbar = false, known = availableModels) {
   try {
     const res = await fetch("/api/providers", {
       credentials: "same-origin",
@@ -4748,10 +4748,8 @@ async function loadProviders(syncToolbar = false) {
     const data = await res.json();
     renderProvidersModal(data);
     if (syncToolbar && Array.isArray(data.available_models) && data.available_models.length > 0) {
-      const merged = mergeAvailableModels(availableModels, data.available_models);
-      const curProvider = data.orchestrator_provider || availableModels[0]?.provider || "";
-      const curModel = data.orchestrator_model || availableModels[0]?.model || "";
-      syncModelSwitcher(curProvider, curModel, merged);
+      const merged = mergeAvailableModels(known, data.available_models);
+      syncModelSwitcher(data.orchestrator_provider || merged[0]?.provider || "", data.orchestrator_model || merged[0]?.model || "", merged);
     }
   } catch {
     // Non-fatal UI refresh failure.
@@ -6327,15 +6325,17 @@ async function switchWorkspacePath(path) {
     if (ui["workspace-path-input"]) ui["workspace-path-input"].value = "";
     setBanner(ui["workspace-feedback"], `Switched to ${data.current_name}.`, "ok");
     postMacShellMessage({ action: "syncWorkspace", path: data.current });
-    void loadChanges(false);
-    void loadSavedTakes();
-    void loadLearnSuggestions();
+    globalThis.recodeProjectSwitched();
   } catch {
     setBanner(ui["workspace-feedback"], "Network error while switching workspace.", "error");
-  } finally {
-    pendingAction = null;
-  }
+  } finally { pendingAction = null; }
 }
+// Loads again what the page shows of a project, for the one that is open now. Its models replace the other's.
+globalThis.recodeProjectSwitched = () => {
+  if (sandboxRunning) appendSandboxOutput("[project switched: the sandbox above stays with the other project]");
+  setSandboxBanner("", false);
+  for (const load of [loadChanges, loadSavedTakes, loadLearnSuggestions, loadSandboxStatus, loadThemes, loadOrchestratorConfig, () => loadProviders(true, [])]) void load();
+};
 globalThis.recodeSwitchWorkspace = (p) => (p ? (pendingAction = switchWorkspacePath(p)) : undefined);
 
 async function toggleDoguMcp() {

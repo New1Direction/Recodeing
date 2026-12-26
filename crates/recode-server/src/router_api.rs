@@ -217,7 +217,7 @@ pub(crate) async fn get_orchestrator_config(
         return status_response(&state, StatusCode::FORBIDDEN);
     }
 
-    let project = state.config.project.clone();
+    let project = state.current_project();
     let dirs = state.resolve_dirs();
     let loaded = tokio::task::spawn_blocking(move || {
         // Commands and endpoints a project file may never set, or may set only once the
@@ -520,7 +520,7 @@ pub(crate) async fn route_prompt(
         );
     }
 
-    let project = state.config.project.clone();
+    let project = state.current_project();
     let dirs_opt = state.resolve_dirs();
     let (decider_url, threshold) = tokio::task::spawn_blocking(move || {
         // Commands and endpoints a project file may never set, or may set only once the

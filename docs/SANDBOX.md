@@ -79,6 +79,9 @@ commands apply only once you trust that exact file (`recode mcp project-trust in
   where `execute_command` gets a scrubbed one. The protection is the virtual machine, and keeping
   the guest in it is `unkernel`'s job, not Recodeing's: whether a link made inside the guest can
   lead out of `/work` cannot be checked from this repository.
+- **The dashboard has one sandbox, for one project.** It belongs to the project folder that was open
+  when you started it. After a switch to another folder it is not shown or used, and it is there
+  again when you come back. Starting one in the other folder ends it, and what was done in it is lost.
 - **Under `--full-auto` the model runs `vm_exec` without asking.** The gate decides on `vm_exec`
   as it does on `execute_command`: `--gate ask` asks every time, and `free`, which `--full-auto`
   uses, never asks. The gate reads the guest command as if it ran on your computer, so a rule for

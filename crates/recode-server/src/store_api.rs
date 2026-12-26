@@ -737,7 +737,7 @@ pub(crate) async fn get_themes(State(state): State<Arc<Shared>>, headers: Header
         return status_response(&state, StatusCode::FORBIDDEN);
     }
 
-    let project = state.config.project.clone();
+    let project = state.current_project();
     let loaded = tokio::task::spawn_blocking(move || discover_themes_and_mods_sync(&project)).await;
     let Ok((themes, warnings, themes_dir, project_themes_dir, mods)) = loaded else {
         return json_response(
@@ -830,7 +830,7 @@ pub(crate) async fn set_theme(
         None => None,
     };
 
-    let project = state.config.project.clone();
+    let project = state.current_project();
     let should_save = req.save.unwrap_or(false) && state.config.intro.mode != "demo";
     let font_for_save = font_override.clone();
     let lookup_id = wanted_id.clone();
