@@ -136,9 +136,26 @@ take over 10 minutes, need a program that is not installed, or seem to need some
 An arm can change the tests themselves, which its diff shows. A project whose tests failed before the race has
 no winner unless an arm fixes them. Runs outside a race are not tested, and their card says so.
 
+## What a run may spend
+
+Each remote agent and each Walk Away run has a limit in dollars, $5 when you give none.
+
+| Who works | How the limit is kept |
+| --- | --- |
+| A remote agent on this computer, over SSH or on Fly.io | It is started with `recode --max-cost`, and sends no request that could pass the limit |
+| Walk Away with Recodeing | The same |
+| Walk Away with Claude Code | It is started with `--max-budget-usd`, and stops itself |
+| Walk Away with OpenCode | It says what each step cost, and is stopped after the step that passes the limit |
+| Walk Away with Codex | **It is not.** Codex says what it used only when it is done. The run says so at the start |
+
+**Limits:** a `recode` on the other machine that is too old to know `--max-cost` does not start. A hosted fleet
+is given the limit, and it is up to its server to keep it. Codex's tokens are priced from Recodeing's table, so
+with a ChatGPT plan the amount is what the API would have cost. A cost that nobody can know, as when a run was
+stopped or failed before it said one, is shown as unknown.
+
 ## Limits
 
-- **Labs switch:** Remote agents, Walk Away, phone pairing, shared rooms, jam links and preview links are off until you turn them on. Open **Labs** in the dashboard and turn on **Labs features**, or start with `RECODE_LABS=1`. While the switch is off their routes answer `403 labs_off` and their buttons are hidden. The choice is saved in `labs.json` in Recodeing's data folder; `RECODE_LABS=1` or `RECODE_LABS=0` sets it for one run, and the page then cannot change it. The switch covers routes by path, so it is not a sandbox: it keeps these features from running by accident, and each one keeps the limit listed on the Labs page once it is on.
+- **Labs switch:** Phone pairing, shared rooms, jam links and preview links are off until you turn them on. Open **Labs** in the dashboard and turn on **Labs features**, or start with `RECODE_LABS=1`. While the switch is off their routes answer `403 labs_off` and their buttons are hidden. The choice is saved in `labs.json` in Recodeing's data folder; `RECODE_LABS=1` or `RECODE_LABS=0` sets it for one run, and the page then cannot change it. The switch covers routes by path, so it is not a sandbox: it keeps these features from running by accident, and each one keeps the limit listed on the Labs page once it is on.
 - **Previews run on their own origin:** Live Preview, the dev-server proxy and bake-off previews are served on `http://localhost:PORT`, while the dashboard is on `http://127.0.0.1:PORT`. A browser treats those as different origins, so a script in the app being previewed cannot read the dashboard's session token or call its API. This rests on the browser's same-origin rule and is not authentication: a program on the same machine can still fetch the previewed files. `localhost` must reach the dashboard's listener, and previews do not load when the dashboard is opened under another host name (for example through `recode cloud serve`). Published apps (`/published/{slug}/`) and preview links are still served on the dashboard's origin.
 - **Loopback-first Phone Bridge:** `recode dashboard` listens only on `127.0.0.1` until you explicitly open **Pair Phone**. The Phone Bridge expires automatically after 60 minutes (or when stopped) and requires Tailscale or same-LAN client isolation off (guest Wi-Fi networks that block peer-to-peer traffic should use Tailscale).
 - **Single-node local, portable static & BYO Cloud App DB:** `/recode-app-sdk.js` stores up to 32 collections (500 documents each, 32 KiB per document) and 200 KV keys in local JSON storage (`0600`) when served by Recodeing, falls back to per-browser `localStorage` + `BroadcastChannel` on static hosts by default, and supports shared multi-user persistence when configured with a Cloudflare Worker KV or Supabase PostgREST endpoint (`globalThis.__RECODE_CLOUD_DB__`). Never embed a privileged Supabase `service_role` secret in client bundles—use only a public `anon` key with Row-Level Security (RLS) policies.

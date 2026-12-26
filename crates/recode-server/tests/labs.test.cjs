@@ -11,7 +11,7 @@ const vm = require("node:vm");
 const UI = path.join(__dirname, "..", "ui");
 const read = (file) => fs.readFileSync(path.join(UI, file), "utf8");
 
-const FEATURES = [{ key: "walk_away", name: "Walk Away", limit: "Walk Away records the cost of its runs as zero." }];
+const FEATURES = [{ key: "shared_rooms", name: "Shared rooms", limit: "Anyone who has a room's link can read that thread and post to it." }];
 
 /** A page with the switch's elements, and a server that holds the choice. */
 function makePage({ enabled = false, setForThisRun = false, serverDown = false } = {}) {
@@ -118,8 +118,8 @@ test("the page lists each feature with its limit", async () => {
   await page.settle();
 
   const [item] = page.elements["labs-switch-list"].children;
-  assert.equal(item.children[0].textContent, "Walk Away");
-  assert.equal(item.children[1], " Walk Away records the cost of its runs as zero.");
+  assert.equal(item.children[0].textContent, "Shared rooms");
+  assert.equal(item.children[1], " Anyone who has a room's link can read that thread and post to it.");
 });
 
 test("a choice set for the run locks the switch and says why", async () => {
@@ -146,7 +146,7 @@ test("when the server does not answer, labs stays off and the page says why", as
 });
 
 test("each labs feature's script starts through the switch", () => {
-  for (const file of ["walkaway.js", "orb-fleet.js", "multiplayer.js", "phone-pair.js"]) {
+  for (const file of ["multiplayer.js", "phone-pair.js"]) {
     assert.match(read(file), /RecodeLabs\.whenOn\((boot|init)\)/, file);
   }
 });
@@ -155,22 +155,27 @@ test("the page loads the switch before the labs features and hides what is marke
   const page = read("index.html");
   const at = (name) => page.indexOf(`<script src="/${name}"`);
 
-  for (const file of ["walkaway.js", "orb-fleet.js", "multiplayer.js", "phone-pair.js"]) {
+  for (const file of ["multiplayer.js", "phone-pair.js"]) {
     assert.ok(at("labs.js") > 0 && at("labs.js") < at(file), file);
   }
-  assert.match(page, /id="nav-walkaway"\s+data-labs/);
   assert.match(read("dashboard.css"), /html:not\(\[data-labs="on"\]\) \[data-labs\] \{\s*display: none !important;/);
 });
 
 test("the buttons, tiles and panels of labs features are marked", () => {
   const marked = {
-    "orb-fleet.js": /b\.id = "orb-fleet-trigger";\s+b\.dataset\.labs = "";/,
     "multiplayer.js": /b\.id = "mp-share-trigger";\s+b\.dataset\.labs = "";/,
     "phone-pair.js": /badgeEl\.id = "rc-phone-pair-badge";\s+badgeEl\.dataset\.labs = "";/,
-    "mobile.js": /spec\.id === "walkaway"\) btn\.dataset\.labs = "";/,
     "bots-cloud.js": /labsOnly\(renderPortalsSection\(/,
     "rebot-home.js": /labsOnly\(portals\.sec\)/,
-    "studio-hub.js": /labsOnly\(buildMenuItem\(\s+"cloud"/,
+    "studio-hub.js": /labsOnly\(buildMenuItem\(\s+"phone"/,
   };
   for (const [file, pattern] of Object.entries(marked)) assert.match(read(file), pattern, file);
+});
+
+test("remote agents and Walk Away keep their limits, so nothing of them waits for the switch", () => {
+  for (const file of ["walkaway.js", "orb-fleet.js", "mobile.js"]) {
+    assert.doesNotMatch(read(file), /RecodeLabs|dataset\.labs/, file);
+  }
+  assert.doesNotMatch(read("index.html"), /id="(nav-walkaway|wa-topbar-hud)"\s+data-labs/);
+  assert.doesNotMatch(read("rebot-home.js"), /labsOnly\([^\n]*(walkaway|orb)/);
 });

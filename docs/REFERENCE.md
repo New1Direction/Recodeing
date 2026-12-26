@@ -2075,7 +2075,9 @@ To stop a take once it has cost a set amount, put a ceiling in `settings.json`:
 { "limits": { "max_cost_micro_usd": 2000000 } }
 ```
 
-The amount is in millionths of a US dollar, so 2,000,000 is $2. Before each model request,
+For one run, `recode --max-cost 2` does the same, in dollars. The lower of the two counts.
+
+The setting is in millionths of a US dollar, so 2,000,000 is $2. Before each model request,
 Recodeing works out the most it could cost, its worst case: every byte of its input as a token and
 its whole output cap, at list price. The request is sent only when what the take has spent, the
 worst cases of its requests still in flight and its own worst case fit under the ceiling;

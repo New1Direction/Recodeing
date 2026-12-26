@@ -74,6 +74,12 @@ async fn answer(mut stream: TcpStream, requests: Requests) {
     } else {
         ("A plain reply", None)
     };
+    // $10 with `claude-sonnet-5-5`.
+    let output = if last.contains("costly") {
+        1_000_000
+    } else {
+        1
+    };
     let mut events = vec![
         json!({"type": "message_start", "message": {"id": "m", "type": "message", "role": "assistant",
             "model": model, "content": [], "stop_reason": null,
@@ -96,7 +102,7 @@ async fn answer(mut stream: TcpStream, requests: Requests) {
             {"type": "input_json_delta", "partial_json": input.to_string()}}));
         events.push(json!({"type": "content_block_stop", "index": 1}));
     }
-    events.push(json!({"type": "message_delta", "delta": {"stop_reason": stop}, "usage": {"output_tokens": 1}}));
+    events.push(json!({"type": "message_delta", "delta": {"stop_reason": stop}, "usage": {"output_tokens": output}}));
     events.push(json!({"type": "message_stop"}));
     let lines = events.iter().map(|event| {
         format!(

@@ -8,6 +8,8 @@
 pub mod api;
 #[path = "walkaway_check.rs"]
 mod check;
+#[path = "walkaway_cost.rs"]
+pub(crate) mod cost;
 #[path = "egress_proxy.rs"]
 pub mod egress_proxy;
 #[path = "walkaway_exec.rs"]

@@ -374,13 +374,13 @@
     const secPro = make("div", "rc-studio-section");
     secPro.append(
       make("div", "rc-studio-heading", "Cloud, Guards & Team"),
-      labsOnly(buildMenuItem(
+      buildMenuItem(
         "cloud",
         "Remote agents",
         "Run tasks on Fly.io, SSH, hosted or local worktrees, with issue triggers",
         orbCount ? `${orbCount} active` : "",
         () => globalThis.RecodeOrbFleet?.open?.("", "orbs"),
-      )),
+      ),
       labsOnly(buildMenuItem(
         "users",
         "Live Multiplayer Room",

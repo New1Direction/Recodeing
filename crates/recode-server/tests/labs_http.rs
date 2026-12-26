@@ -1,4 +1,4 @@
-//! The labs switch: remote agents, Walk Away, phone pairing, shared rooms and portals answer
+//! The labs switch: phone pairing, shared rooms, jam links and portals answer
 //! nothing until it is on, and only the dashboard itself can turn it on.
 
 use recode_server::cloud_auth::CloudBindOptions;
@@ -9,10 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// One request for each labs feature, and for each kind of path it answers on.
-const LABS_REQUESTS: [(&str, &str); 13] = [
-    ("GET", "/api/orbs/status"),
-    ("POST", "/api/orbs/webhook/some-token"),
-    ("GET", "/api/walkaway/runs"),
+const LABS_REQUESTS: [(&str, &str); 10] = [
     ("GET", "/api/phone-pair"),
     ("GET", "/api/multiplayer/rooms"),
     ("GET", "/shared/mp_some_room"),
@@ -26,7 +23,9 @@ const LABS_REQUESTS: [(&str, &str); 13] = [
 ];
 
 /// Routes that are not labs features and sit next to ones that are.
-const OTHER_REQUESTS: [&str; 4] = [
+const OTHER_REQUESTS: [&str; 6] = [
+    "/api/orbs/status",
+    "/api/walkaway/runs",
     "/api/app-db",
     "/api/bots/status",
     "/walkaway.js",
@@ -175,8 +174,6 @@ async fn the_state_names_each_feature_and_its_limit() {
     assert_eq!(
         names,
         [
-            "Remote agents",
-            "Walk Away",
             "Phone pairing",
             "Shared rooms",
             "Jam links",
@@ -236,7 +233,7 @@ async fn the_choice_is_kept_for_the_next_run() {
     assert_eq!(second.labs_state().await["enabled"], true);
     assert_eq!(second.switch(false).await, StatusCode::OK);
     assert_eq!(second.labs_state().await["enabled"], false);
-    let (status, error) = second.answer("GET", "/api/orbs/status").await;
+    let (status, error) = second.answer("GET", "/api/phone-pair").await;
     assert_eq!(
         (status, error.as_str()),
         (StatusCode::FORBIDDEN, "labs_off")
@@ -262,7 +259,7 @@ async fn a_choice_set_for_the_run_cannot_be_changed_from_the_page() {
 async fn labs_can_be_on_for_one_run_without_saving_the_choice() {
     let temp = tempfile::tempdir().expect("tempdir");
     let forced = start(temp.path(), Some(true)).await;
-    let (_status, error) = forced.answer("GET", "/api/orbs/status").await;
+    let (_status, error) = forced.answer("GET", "/api/phone-pair").await;
     assert_ne!(error, "labs_off");
 
     let next = start(temp.path(), None).await;

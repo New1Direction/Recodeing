@@ -1,8 +1,8 @@
 //! The labs switch.
 //!
-//! Six features keep fewer limits than the rest of Recodeing: remote agents, Walk Away, phone
-//! pairing, shared rooms, jam links and preview links (portals). Their routes answer `403 labs_off` until
-//! the switch is on. It starts off.
+//! Four features open something to other people or machines: phone pairing, shared rooms, jam links
+//! and preview links (portals). Their routes answer `403 labs_off` until the switch is on. It starts
+//! off.
 //!
 //! The choice is saved in `labs.json` in the data folder and changed from the dashboard's Labs
 //! page (`POST /api/labs`, which needs the dashboard's token and origin). `RECODE_LABS=1` or
@@ -44,21 +44,7 @@ pub(crate) struct Feature {
     bot_segments: &'static [&'static str],
 }
 
-pub(crate) const FEATURES: [Feature; 6] = [
-    Feature {
-        key: "cloud_agents",
-        name: "Remote agents",
-        limit: "A remote agent on another machine does not keep the spend ceiling.",
-        roots: &["/api/orbs"],
-        bot_segments: &[],
-    },
-    Feature {
-        key: "walk_away",
-        name: "Walk Away",
-        limit: "Walk Away records the cost of its runs as zero.",
-        roots: &["/api/walkaway"],
-        bot_segments: &[],
-    },
+pub(crate) const FEATURES: [Feature; 4] = [
     Feature {
         key: "phone_pairing",
         name: "Phone pairing",
@@ -239,12 +225,6 @@ mod tests {
     #[test]
     fn each_labs_route_belongs_to_its_feature() {
         for (path, key) in [
-            ("/api/orbs", "cloud_agents"),
-            ("/api/orbs/status", "cloud_agents"),
-            ("/api/orbs/triggers/t1/poll", "cloud_agents"),
-            ("/api/orbs/webhook/tok", "cloud_agents"),
-            ("/api/walkaway/runs/r1/finish", "walk_away"),
-            ("/api/walkaway/stream", "walk_away"),
             ("/api/phone-pair", "phone_pairing"),
             ("/api/phone-pair/qr.svg", "phone_pairing"),
             ("/api/multiplayer/rooms/r1/sync", "shared_rooms"),
@@ -269,7 +249,9 @@ mod tests {
     fn a_path_that_only_looks_like_a_labs_route_is_left_alone() {
         for path in [
             "/",
-            "/api/orbsx",
+            "/api/orbs",
+            "/api/walkaway/runs",
+            "/api/phone-pairs",
             "/api/bots",
             "/api/bots/status",
             "/api/bots/bot_1/work",
