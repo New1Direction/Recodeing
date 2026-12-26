@@ -1,5 +1,6 @@
-//! Forking a conversation in the real dashboard: the copy holds everything up to the chosen reply, and
-//! the model is sent all of it. The model is a small server in this test.
+//! Saved conversations in the real dashboard. A fork holds everything up to the chosen reply, and the
+//! model is sent all of it. History lists those of the project that is open. The model is a small
+//! server in this test.
 #![cfg(unix)]
 
 use futures_util::{SinkExt, StreamExt};
@@ -221,6 +222,26 @@ impl Dashboard {
         (answer.status().as_u16(), answer.json().await.unwrap())
     }
 
+    /// The titles in History, newest first, and the ids to open them with.
+    async fn history(&self) -> Vec<(String, String)> {
+        let request = reqwest::Client::new().get(format!("{}/api/takes", self.origin));
+        let answer = request.bearer_auth(&self.token).send().await.unwrap();
+        let listed: Value = answer.json().await.unwrap();
+        let text = |value: &Value| value.as_str().unwrap().to_string();
+        let takes = listed["takes"].as_array().unwrap().iter();
+        takes
+            .map(|take| (text(&take["title"]), text(&take["id"])))
+            .collect()
+    }
+
+    /// Open the folder `name`, which is made when it is not there.
+    async fn switch_to(&self, name: &str) {
+        let path = self.top.path().join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        let (status, switched) = self.call("workspaces/switch", json!({"path": path})).await;
+        assert_eq!(status, 200, "{switched}");
+    }
+
     /// What the model was sent last, as text.
     fn sent(&self) -> String {
         self.requests.lock().unwrap().last().unwrap()["messages"].to_string()
@@ -398,4 +419,68 @@ async fn a_conversation_in_a_project_switched_to_can_be_forked() {
     assert_eq!(status, 200, "{fork}");
     dash.turn("two").await;
     assert!(dash.sent().contains("one"));
+}
+
+#[tokio::test]
+async fn history_follows_a_switch_to_another_project() {
+    let titles = |listed: &[(String, String)]| -> Vec<String> {
+        listed.iter().map(|(title, _)| title.clone()).collect()
+    };
+    let mut dash = Dashboard::new().await;
+    dash.turn("in the first").await;
+    dash.switch_to("other").await;
+    assert_eq!(titles(&dash.history().await), [""; 0]);
+    dash.turn("in the second").await;
+    let second = dash.history().await;
+    assert_eq!(titles(&second), ["in the second"]);
+
+    // It can be read and opened from there, and goes on.
+    let request = reqwest::Client::new().get(format!("{}/api/takes/{}", dash.origin, second[0].1));
+    let read = request.bearer_auth(&dash.token).send().await.unwrap();
+    assert_eq!(read.status().as_u16(), 200);
+    let (status, opened) = dash
+        .post(&format!("{}/resume", second[0].1), json!({}))
+        .await;
+    assert_eq!(status, 200, "{opened}");
+    dash.turn("more").await;
+    let sent = dash.sent();
+    assert!(
+        sent.contains("in the second") && sent.contains("more"),
+        "{sent}"
+    );
+
+    // And back. What belongs to the other folder does not open here.
+    dash.switch_to("project").await;
+    let first = dash.history().await;
+    assert_eq!(titles(&first), ["in the first"]);
+    let (status, refused) = dash
+        .post(&format!("{}/resume", second[0].1), json!({}))
+        .await;
+    assert_eq!(status, 404, "{refused}");
+    let (status, _) = dash
+        .post(&format!("{}/resume", first[0].1), json!({}))
+        .await;
+    assert_eq!(status, 200);
+    dash.turn("again").await;
+    assert!(dash.sent().contains("in the first"));
+}
+
+#[tokio::test]
+async fn history_shows_a_project_that_was_not_used_for_a_while() {
+    let mut dash = Dashboard::new().await;
+    dash.turn("long ago").await;
+    let store = dash.store();
+    let model = recode_core::ModelRef::new("anthropic", "test-model");
+    for _ in 0..60 {
+        let take = recode_store::NewTake::new(
+            "/elsewhere",
+            "/elsewhere",
+            Default::default(),
+            model.clone(),
+        );
+        store.create_take(&take).unwrap();
+    }
+    let listed = dash.history().await;
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0].0, "long ago");
 }

@@ -2477,7 +2477,7 @@ mod tests {
         let mut state = Arc::try_unwrap(test_state("live", Some(db_path)))
             .ok()
             .unwrap();
-        state.config.project = project;
+        state.project_dir = std::sync::RwLock::new(project);
         let (base, token, server) = spawn_test_server(state).await;
         let client = reqwest::Client::new();
 
