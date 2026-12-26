@@ -25,7 +25,7 @@ flowchart LR
     ear -- "CHANGES REQUIRED (once)" --> lead
 ```
 
-When you select **Opus 5.5 + Gemini 4 Neon** (or reverse) from the composer, `/pair`, or `--pair`, Recodeing configures Lead, Helper, Escalation, and automatic cross-model `Second Ear` diff review (`RECODE_SECOND_EAR=1` whenever Lead and Helper span different providers). Plans drafted on one model also offer an **`Execute on <partner>`** button right on the approval bar.
+When you select **Opus 5.5 + Gemini 4 Neon** (or reverse) from the composer, `/pair`, or `--pair`, Recodeing configures Lead, Helper, Escalation, and automatic cross-model `Second Ear` diff review (whenever Lead and Helper are not the same model; `RECODE_SECOND_EAR=0` turns it off). Plans drafted on one model also offer an **`Execute on <partner>`** button right on the approval bar.
 
 ## How the local swarm works
 

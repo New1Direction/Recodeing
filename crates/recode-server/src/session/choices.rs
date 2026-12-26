@@ -222,6 +222,13 @@ impl LiveSessionManager {
         view(&guard.orchestrator, &guard.choices)
     }
 
+    /// The provider and model for helper agents, from the next start of the agent on.
+    pub(crate) async fn set_helper(&self, (provider, model): crate::project_switch::Helper) {
+        let mut guard = self.inner.lock().await;
+        guard.subagent_provider = provider;
+        guard.subagent_model = model;
+    }
+
     /// The saved conversation that is open, and whether the agent is at work in it.
     pub(crate) async fn open_conversation(&self) -> (Option<String>, bool) {
         let guard = self.inner.lock().await;
@@ -251,6 +258,14 @@ impl LiveSessionManager {
         Self::spawn_child_locked(&mut guard, shared, resume_id.as_deref())?;
         Ok((resume_id, view(&guard.orchestrator, &guard.choices)))
     }
+}
+
+/// Whether a helper that is not the main model reviews what a turn changed. It does, unless the
+/// person started the dashboard with `RECODE_SECOND_EAR` set to a word for no.
+pub(super) fn review_wanted() -> bool {
+    let set = std::env::var("RECODE_SECOND_EAR").unwrap_or_default();
+    let no = ["0", "false", "no", "off", "n", "f"];
+    !no.contains(&set.trim().to_ascii_lowercase().as_str())
 }
 
 fn bad_request(state: &Shared, message: &str) -> Response {

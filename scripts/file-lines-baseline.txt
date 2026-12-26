@@ -48,9 +48,9 @@
 2151 crates/recode-mcp/tests/stdio.rs
 1847 crates/recode-server/src/changes_api.rs
 2854 crates/recode-server/src/field_api.rs
-4783 crates/recode-server/src/lib.rs
+4772 crates/recode-server/src/lib.rs
 825 crates/recode-server/src/live_ui_css.rs
-1047 crates/recode-server/src/providers_api.rs
+1046 crates/recode-server/src/providers_api.rs
 1008 crates/recode-server/src/session.rs
 958 crates/recode-server/src/store_api.rs
 3477 crates/recode-server/src/swarm_runtime.rs

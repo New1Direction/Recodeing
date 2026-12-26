@@ -225,7 +225,7 @@ impl LiveSessionManager {
                 .env("RECODE_FAST_MODEL", sub_m);
             let same_model = guard.provider.as_deref() == Some(sub_p.as_str())
                 && guard.model.as_deref() == Some(sub_m.as_str());
-            if !same_model && std::env::var("RECODE_SECOND_EAR").as_deref() != Ok("0") {
+            if !same_model && choices::review_wanted() {
                 cmd.env("RECODE_SECOND_EAR", "1");
             } else {
                 cmd.env_remove("RECODE_SECOND_EAR");

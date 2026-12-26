@@ -623,7 +623,10 @@ What exists today where these would be:
 - **Second-model review.** With `--pair`, or with `--second-ear` and a second model set, a second
   model reviews the diff of a turn that changed files, once, before the turn is done. A review
   that asks for changes goes back to the lead model. The agent runs this step itself; it is not
-  a tool the model calls.
+  a tool the model calls. In the dashboard it is on whenever the model for helpers is not the main
+  one. Start the dashboard with `RECODE_SECOND_EAR=0` to turn it off. The second model is sent what
+  you asked for and up to 16 KiB of the changes, and, when files of a web page changed, up to two
+  recent screenshots from the project. It is one more request, which counts towards a spending limit.
 
 **Limits:** this list is kept by hand. `tests/tools-doc.test.cjs` compares names only: every
 `### ` section must be a tool that `recode-tools` or `recode-agent` declares, and every tool they

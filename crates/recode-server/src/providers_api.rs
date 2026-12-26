@@ -1003,8 +1003,7 @@ pub(crate) async fn set_orchestrator_models(
         if let Some(ref m) = lead_model {
             guard.model = Some(m.clone());
         }
-        guard.subagent_provider = sub_provider.clone();
-        guard.subagent_model = sub_model.clone();
+        guard.choose_helper((sub_provider.clone(), sub_model.clone()));
     }
 
     if let Some(manager) = state.live_manager.clone()

@@ -348,15 +348,7 @@ pub(crate) async fn switch_workspace(
     })
     .await;
 
-    if let Ok(mut guard) = state.project_dir.write() {
-        *guard = canonical;
-    }
-    if let Ok(mut cp_guard) = state.checkpoints.lock() {
-        cp_guard.clear();
-    }
-    if let Some(manager) = state.live_manager.clone() {
-        let _ = manager.start_fresh_take(&state).await;
-    }
+    crate::project_switch::open_project(&state, canonical).await;
 
     get_workspaces(State(state), headers).await
 }
