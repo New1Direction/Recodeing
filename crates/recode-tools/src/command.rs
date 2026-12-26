@@ -1,5 +1,6 @@
 mod booth_hint;
 mod environment;
+mod go_cache;
 mod kept;
 mod options;
 mod snapshot;
@@ -76,6 +77,7 @@ pub(crate) fn run_command(
         OsString::from("-c"),
         OsString::from(command),
     ];
+    let mut go_cache = None;
     let confinement = match options.booth {
         Booth::Off => "off",
         Booth::Auto | Booth::Required => {
@@ -86,9 +88,12 @@ pub(crate) fn run_command(
                 );
             };
             let unreadable = unreadable_requested(&options.unreadable_paths);
+            let cache = go_cache::for_command(command, root, &options.writable_roots);
+            let mut writable = options.writable_roots.clone();
+            writable.extend(cache.clone());
             let policy = recode_ffi::JailPolicy {
                 root,
-                writable: &options.writable_roots,
+                writable: &writable,
                 protected: &options.protected_paths,
                 unreadable,
                 git_guard: options.git_guard,
@@ -97,6 +102,7 @@ pub(crate) fn run_command(
             match recode_ffi::wrap_jail_with_policy(exe, &policy, &argv) {
                 Ok(wrapped) => {
                     argv = wrapped;
+                    go_cache = cache;
                     "requested"
                 }
                 Err(NativeError::Native { status: -4, .. }) if options.booth == Booth::Auto => {
@@ -121,9 +127,11 @@ pub(crate) fn run_command(
             None,
         ))
     };
+    let mut env = command_environment_with(std::env::vars_os(), options.fast_build_tools);
+    env.extend(go_cache.map(|cache| ("GOCACHE".into(), cache.into_os_string())));
     let process_options = ProcessOptions {
         argv,
-        env: command_environment_with(std::env::vars_os(), options.fast_build_tools),
+        env,
         cwd: cwd.to_path_buf(),
         timeout_ms,
     };

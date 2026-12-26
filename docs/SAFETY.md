@@ -53,8 +53,8 @@ outside the sandbox and names `--booth off`, and a run on a machine that cannot 
 says so at the start. The sandbox restricts writes and network, and temporary locations remain
 writable. A command may write inside the project's `.git` folder, so it can commit, branch,
 stash and tag. On macOS the sandbox keeps what git runs or follows later as it is, by name, in
-every place a command may write: the project, folders you add with `booth.writable`, and the
-temp folder. Nothing named `.git` can be made or changed: a repository has hooks and settings of
+every place a command may write: the project, folders you add with `booth.writable`, the
+temp folder, and for Go commands [a build cache of the project's own](REFERENCE.md#go-in-the-booth). Nothing named `.git` can be made or changed: a repository has hooks and settings of
 its own, and once it is listed in the project's index a plain `git status` runs them. The temp
 folder is covered because a repository built there could be moved into the project whole. In a
 `.git` folder, `hooks`, `config`, `config.worktree`, `commondir`, `modules` (the repositories of

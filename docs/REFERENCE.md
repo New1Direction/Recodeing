@@ -138,7 +138,8 @@ it on the welcome screen and in the prompt's label, or in the top line when the 
 for the label. A project's settings file can only make it stricter.
 `--booth-network` with the booth off is refused before anything runs, because commands outside the
 booth already have your whole network. Worktree tasks use the same network; a swarm's check and a
-bot's verify command always run with it off and with no extra folders. `recode acp` reads `booth.network` from your settings and has no flag.
+bot's verify command always run with it off and with no extra folders but
+[Go's cache](#go-in-the-booth). `recode acp` reads `booth.network` from your settings and has no flag.
 
 `booth.writable` in your settings lists more folders commands in the booth may write, besides the
 project and the temp folders, such as `["~/.cargo/registry"]`. Each entry is an absolute path or
@@ -146,6 +147,16 @@ starts with `~/`, and the folder must exist; otherwise the run stops before anyt
 the code `booth_writable_invalid`. When a write is refused, the `--- booth ---` line names these
 folders too. Worktree tasks and `recode acp` use the same folders. With the booth off the setting
 is not used or checked. A project's settings file can set it only once you trust that file.
+
+<a id="go-in-the-booth"></a>**Go in the booth:** Go needs a build cache, and the usual one in your home folder is read-only
+there. A command that uses Go, or that runs in a folder with a `go.mod` or `go.work`, gets a cache of
+its own for that project in Recodeing's cache folder (`~/.cache/recode/go`), and only that project's
+commands may write it. Yours stays as it is: a command could otherwise leave compiled code there that
+you run later outside the booth. The first Go command in a project compiles the standard library, which
+takes some seconds and tens of megabytes. A cache nobody used for three days is removed when another project
+gets its first one, and you can delete them any time. If `booth.writable` includes your own Go cache, that one is used. **Limits:** a second
+worktree has a cache of its own. A script that starts Go from a folder without a `go.mod` is not noticed;
+set `GOCACHE` to a folder in the project or the temp folder there. Downloading modules needs the network.
 
 **Booth network and folder limits:** `loopback` works only on macOS. Where the booth cannot enforce
 it, as on Linux, a run that asks for it stops before anything runs (with the booth off it is not
