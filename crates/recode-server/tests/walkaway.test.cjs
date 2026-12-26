@@ -83,3 +83,32 @@ test("P4 event coalescer merges rapid spend ticks without dropping critical stat
   const svg = drawer.renderSparklineSvg([0, 30000, 60000, 90000], 100000, true);
   assert.ok(svg.includes("<polyline") && svg.includes("#f59e0b"));
 });
+
+test("the race panel says what the tests said, and crowns nobody before there is a winner", () => {
+  global.window = { RecodeWalkAwayDrawer: drawer };
+  const proof = require("../ui/walkaway-proof.js");
+  const panel = (arms) => {
+    const part = { addEventListener() {}, setAttribute() {}, getAttribute: () => "" };
+    const container = { innerHTML: "", querySelector: () => part, querySelectorAll: () => [] };
+    const arm = { provider: "claude", model: "m", tests_passed: 0, tests_failed: 0, duration_ms: 1, diff_added: 1, diff_removed: 0 };
+    const race = { race_id: "r", arms: arms.map((own, at) => ({ ...arm, run_id: `wa-${at}`, ...own })) };
+    const card = { tests_status: "not tested", tests_passed: 0, tests_failed: 0, race };
+    proof.renderProofCardPanel(container, { id: "wa-0", proof_card: card }, {}, {});
+    return container.innerHTML;
+  };
+
+  const decided = panel([{ check: "passed", winner: true }, { check: "failed", winner: false }]);
+  assert.match(decided, />Winner</);
+  assert.match(decided, />tests passed</);
+  assert.match(decided, />tests failed</);
+  assert.match(decided, /Pick This Arm Instead/);
+  assert.doesNotMatch(decided, /0 pass/, "a count nobody made is not shown as zero");
+
+  const untested = panel([{ check: "unknown", check_note: "<b>why", winner: true }]);
+  assert.match(untested, />Winner, untested</);
+  assert.match(untested, />not tested: &lt;b&gt;why</);
+
+  const running = panel([{ check: "passed", winner: false }, { winner: false }]);
+  assert.doesNotMatch(running, /Winner/);
+  assert.doesNotMatch(running, /Instead/);
+});

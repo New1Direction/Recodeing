@@ -14,9 +14,8 @@ use super::handle::{
 };
 use super::runtime::WalkAwayManager;
 use recode_core::walkaway::{
-    ClimbArmScore, EgressAuditEntry, OverrideScope, PROOF_CARD_CONTRACT, PolicyVerdict,
-    ProofCardPayload, RaceComparisonPayload, RunEvent, SpendFuseState, WalkAwayRunState,
-    normalize_host_pattern,
+    EgressAuditEntry, OverrideScope, PROOF_CARD_CONTRACT, PolicyVerdict, ProofCardPayload,
+    RunEvent, SpendFuseState, WalkAwayRunState, normalize_host_pattern,
 };
 use recode_gate::telemetry::apply_scoped_override;
 use recode_press::Press;
@@ -175,6 +174,8 @@ impl WalkAwayManager {
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
             inner.state = WalkAwayRunState::Resumed;
+            inner.settled = false;
+            inner.worked_ms = None;
             inner.fixture = fixture.clone();
             inner.updated_ms = now_ms();
         }
@@ -297,57 +298,6 @@ impl WalkAwayManager {
             default_pr_body,
             req,
         )
-    }
-
-    /// Climb Race Mode: pick a winning arm and cleanly discard/prune all losing worktrees.
-    pub fn pick_race_winner(&self, winner_run_id: &str) -> Result<WalkAwayRunView, String> {
-        let winner = self
-            .find_handle(winner_run_id)
-            .ok_or_else(|| format!("unknown run `{winner_run_id}`"))?;
-        let race_id = winner
-            .race_id
-            .clone()
-            .ok_or_else(|| format!("run `{winner_run_id}` is not part of a Race Mode group"))?;
-
-        let siblings: Vec<Arc<WalkAwayRunHandle>> = {
-            let guard = self
-                .runs
-                .read()
-                .unwrap_or_else(|poison| poison.into_inner());
-            guard
-                .values()
-                .filter(|h| h.race_id.as_deref() == Some(race_id.as_str()))
-                .cloned()
-                .collect()
-        };
-
-        let mut discarded = Vec::new();
-        for arm in &siblings {
-            if arm.id != winner_run_id {
-                discarded.push(arm.id.clone());
-                let _ = self.archive_and_prune(&arm.id);
-            }
-        }
-
-        {
-            let mut inner = winner
-                .inner
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-            if let Some(race) = inner.race.as_mut() {
-                race.winner_run_id = Some(winner_run_id.to_string());
-                race.discarded_run_ids = discarded;
-                for arm in &mut race.arms {
-                    arm.winner = arm.run_id == winner_run_id;
-                }
-            }
-            inner.updated_ms = now_ms();
-        }
-
-        self.assemble_and_publish_proof_card_with_diff(&winner, None, None);
-        self.persist_run(&winner, false);
-        self.flush_persistence_sync();
-        Ok(winner.view())
     }
 
     /// Archive a run, stop its proxy, and explicitly prune its isolated Git worktree.
@@ -515,128 +465,6 @@ impl WalkAwayManager {
             blocked_total,
         });
         self.persist_run(handle, false);
-    }
-
-    pub(crate) fn recompute_race_scores(
-        &self,
-        race_id: &str,
-        precomputed: Option<(&str, &WorktreeDiffSummary)>,
-    ) {
-        let siblings: Vec<Arc<WalkAwayRunHandle>> = {
-            let guard = self
-                .runs
-                .read()
-                .unwrap_or_else(|poison| poison.into_inner());
-            guard
-                .values()
-                .filter(|h| h.race_id.as_deref() == Some(race_id))
-                .cloned()
-                .collect()
-        };
-        if siblings.is_empty() {
-            return;
-        }
-
-        let mut arms = Vec::with_capacity(siblings.len());
-        let mut arm_diffs: Vec<WorktreeDiffSummary> = Vec::with_capacity(siblings.len());
-        for arm in &siblings {
-            let diff = match precomputed {
-                Some((id, cached)) if id == arm.id => cached.clone(),
-                _ => collect_worktree_diff(&arm.worktree_path, arm.base_commit.as_deref()),
-            };
-            let fuse = arm.snapshot_fuse(None);
-            let inner = arm
-                .inner
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-            let duration_ms = inner.updated_ms.saturating_sub(arm.created_ms);
-            arms.push(ClimbArmScore {
-                run_id: arm.id.clone(),
-                provider: arm.provider.clone(),
-                model: arm.model.clone(),
-                branch: arm.branch.clone(),
-                worktree_path: arm.worktree_path.to_string_lossy().to_string(),
-                climb_score: inner.climb_score,
-                tests_passed: inner.tests_passed,
-                tests_failed: inner.tests_failed,
-                duration_ms,
-                spent_micro_usd: fuse.spent_micro_usd,
-                diff_files: diff.changed_files.len() as u64,
-                diff_added: diff.added,
-                diff_removed: diff.removed,
-                egress_allowed: inner.egress_allowed,
-                egress_blocked: inner.egress_blocked,
-                winner: false,
-            });
-            arm_diffs.push(diff);
-        }
-
-        arms.sort_by(|a, b| {
-            b.climb_score
-                .unwrap_or(-1.0)
-                .total_cmp(&a.climb_score.unwrap_or(-1.0))
-                .then_with(|| a.duration_ms.cmp(&b.duration_ms))
-        });
-
-        let winner_id = arms
-            .first()
-            .filter(|a| a.climb_score.is_some())
-            .map(|a| a.run_id.clone());
-        if let Some(ref w) = winner_id {
-            for arm in &mut arms {
-                arm.winner = arm.run_id == *w;
-            }
-        }
-
-        let cost_delta = if arms.len() >= 2 {
-            match (arms[0].spent_micro_usd, arms[1].spent_micro_usd) {
-                (Some(a), Some(b)) => Some((a as i64) - (b as i64)),
-                _ => None,
-            }
-        } else {
-            None
-        };
-        let latency_delta = if arms.len() >= 2 {
-            Some((arms[0].duration_ms as i64) - (arms[1].duration_ms as i64))
-        } else {
-            None
-        };
-
-        let payload = RaceComparisonPayload {
-            race_id: race_id.to_string(),
-            arms,
-            cost_delta_micro_usd: cost_delta,
-            latency_delta_ms: latency_delta,
-            winner_run_id: winner_id,
-            discarded_run_ids: Vec::new(),
-        };
-
-        for (arm, diff) in siblings.iter().zip(arm_diffs) {
-            {
-                let mut inner = arm
-                    .inner
-                    .lock()
-                    .unwrap_or_else(|poison| poison.into_inner());
-                inner.race = Some(payload.clone());
-                inner.updated_ms = now_ms();
-            }
-            self.record_and_emit(RunEvent::RaceScored {
-                run_id: arm.id.clone(),
-                seq: arm.next_seq(),
-                timestamp_ms: now_ms(),
-                race: payload.clone(),
-            });
-            let override_state = precomputed
-                .and_then(|(id, _)| (id == arm.id).then_some(WalkAwayRunState::Completed));
-            self.assemble_and_publish_proof_card_with_diff(arm, Some(diff), override_state);
-            let mut stored = arm.to_stored(false);
-            if let Some(st) = override_state {
-                stored.state = st;
-            }
-            if let Some(persister) = self.persister.as_ref() {
-                persister.enqueue_upsert(stored);
-            }
-        }
     }
 
     pub(crate) fn assemble_and_publish_proof_card_with_diff(

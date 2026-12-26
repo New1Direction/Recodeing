@@ -207,6 +207,7 @@ pub(crate) fn run_command(
     };
     let mut text =
         format!("{notice}{status}\n--- stdout ---\n{stdout_text}\n--- stderr ---\n{stderr_text}");
+    let mut hinted = false;
     if confinement == "requested"
         && let Some(hint) = booth_hint(&Refused {
             root,
@@ -220,6 +221,7 @@ pub(crate) fn run_command(
         })
     {
         text.push_str(&hint);
+        hinted = true;
     }
     let (shell_writes_detected, changed_files_json) = match &change_report {
         Some(report) => {
@@ -256,7 +258,7 @@ pub(crate) fn run_command(
         ToolOutput::ok(text)
     };
     output.with_display(Display::Command { command: command.into(), exit_code: result.exit_code, background_pid: None, timed_out: result.timed_out })
-        .with_data(json!({"booth":confinement,"outside_sandbox":options.outside_sandbox_approved,"exit_code":result.exit_code,"timed_out":result.timed_out,
+        .with_data(json!({"booth":confinement,"booth_hint":hinted,"outside_sandbox":options.outside_sandbox_approved,"exit_code":result.exit_code,"timed_out":result.timed_out,
             "cancelled":result.cancelled,
             "outcome_unknown":result.cancelled || (result.exit_code.is_none() && result.signal.is_none()),
             "stdout_dropped":result.stdout_dropped,"stderr_dropped":result.stderr_dropped,"output_omitted":incomplete,

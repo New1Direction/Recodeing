@@ -7,6 +7,7 @@ use crate::proof_png::render_proof_card_png_pre_redacted;
 use crate::{Kind, NewFile, Press, PressError, PublishRequest, Published};
 use recode_core::walkaway::{
     ClimbArmScore, ProofCardPayload, RaceComparisonPayload, WalkAwayRunState, format_micro_usd,
+    tests_line,
 };
 use std::borrow::Cow;
 
@@ -40,6 +41,9 @@ pub fn redact_proof_card(card: &ProofCardPayload) -> ProofCardPayload {
         .collect();
     if let Some(race) = clean.race.as_mut() {
         for arm in &mut race.arms {
+            for text in [&mut arm.check_command, &mut arm.check_note] {
+                *text = text.as_deref().map(redact_proof_text);
+            }
             arm.provider = redact_proof_text(&arm.provider);
             arm.model = redact_proof_text(&arm.model);
             arm.branch = redact_proof_text(&arm.branch);
@@ -122,10 +126,7 @@ fn render_proof_card_html_pre_redacted(clean: &ProofCardPayload) -> String {
         None => format!("unknown / {}", format_micro_usd(clean.cap_micro_usd)),
     };
     let duration_text = format_duration_ms(clean.duration_ms);
-    let tests_text = format!(
-        "{} ({} pass / {} fail)",
-        clean.tests_status, clean.tests_passed, clean.tests_failed
-    );
+    let tests_text = tests_line(&clean.tests_status, clean.tests_passed, clean.tests_failed);
     let egress_text = format!(
         "{} allowed · {} blocked{}",
         clean.egress_allowed,
@@ -339,17 +340,19 @@ fn render_arm_html(arm: &ClimbArmScore) -> String {
         .map(format_micro_usd)
         .unwrap_or_else(|| "unknown".to_string());
     let cls = if arm.winner { "arm winner" } else { "arm" };
-    let crown = if arm.winner { " · WINNER" } else { "" };
+    let crown = match arm.crown() {
+        "" => String::new(),
+        crown => format!(" · {crown}"),
+    };
     format!(
         "<div class=\"{cls}\"><strong>{}/{}</strong><span class=\"muted\">{crown}</span>\
          <div class=\"meta\" style=\"margin-top:6px\"><span>Climb: <strong>{score}</strong></span>\
          <span>Spend: {spend}</span><span>Time: {}</span>\
-         <span>Tests: {}/{}</span><span>Diff: +{}/-{}</span></div></div>",
+         <span>Tests: {}</span><span>Diff: +{}/-{}</span></div></div>",
         escape_html(&arm.provider),
         escape_html(&arm.model),
         escape_html(&format_duration_ms(arm.duration_ms)),
-        arm.tests_passed,
-        arm.tests_failed,
+        escape_html(&arm.tests_line()),
         arm.diff_added,
         arm.diff_removed,
     )

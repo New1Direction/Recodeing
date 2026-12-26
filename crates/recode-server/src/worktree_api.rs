@@ -33,7 +33,7 @@ const MAX_THREADS: usize = 24;
 const MAX_BATCH_TASKS: usize = 8;
 const MAX_OUTPUT_BYTES: usize = 16 * 1024;
 const TASK_TIMEOUT: Duration = Duration::from_secs(180);
-mod verify;
+pub(crate) mod verify;
 use verify::{check_for, rejected_beside, run_verify_step};
 
 /// Summary of one solver candidate attempt inside a Verified Inbox thread.

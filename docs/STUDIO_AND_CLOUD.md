@@ -115,6 +115,27 @@ Test your live app on physical iPhone or Android hardware — or steer your Mac 
 
 ---
 
+## 7. Walk Away races: the tests decide
+
+A race gives one task to two agents, each in a folder and on a branch of its own. When an agent is done,
+Recodeing runs the project's tests on what it made: `cargo test`, `go test ./...`, `pytest -q` or `npm test`,
+whichever fits the project. If the agent took that setup away, the project's own command is used.
+
+| What an arm did | Can it win? |
+| --- | --- |
+| Its tests passed | Yes. The best score among these wins |
+| Nothing says whether it works | Only if no arm passed, and it is then marked **Winner, untested** |
+| Its tests failed, it changed nothing, or it did not finish | No |
+
+The score comes from the tests, cost and time. Nobody wins while an arm is still running, and you can pick
+any arm yourself, also before that. The tests run in the [sandbox](SAFETY.md): no network, and no writes
+outside the arm's folder and the temp folder. Files they leave behind are removed, except those git ignores.
+
+**Limits:** without the sandbox the tests do not run, and an arm counts as untested. So does one whose tests
+take over 10 minutes, need a program that is not installed, or seem to need something the sandbox refuses.
+An arm can change the tests themselves, which its diff shows. A project whose tests failed before the race has
+no winner unless an arm fixes them. Runs outside a race are not tested, and their card says so.
+
 ## Limits
 
 - **Labs switch:** Remote agents, Walk Away, phone pairing, shared rooms, jam links and preview links are off until you turn them on. Open **Labs** in the dashboard and turn on **Labs features**, or start with `RECODE_LABS=1`. While the switch is off their routes answer `403 labs_off` and their buttons are hidden. The choice is saved in `labs.json` in Recodeing's data folder; `RECODE_LABS=1` or `RECODE_LABS=0` sets it for one run, and the page then cannot change it. The switch covers routes by path, so it is not a sandbox: it keeps these features from running by accident, and each one keeps the limit listed on the Labs page once it is on.

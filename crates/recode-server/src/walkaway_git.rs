@@ -3,7 +3,7 @@
 //!
 //! Never modifies the user's main checkout or dirty working tree.
 
-use recode_core::walkaway::{ProofCardPayload, format_micro_usd};
+use recode_core::walkaway::{ProofCardPayload, format_micro_usd, tests_line};
 use recode_press::proof_card::redact_proof_text;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -334,12 +334,7 @@ pub fn build_finish_receipt(
     );
     let pr_title = clean_title.clone();
     let test_line = card
-        .map(|c| {
-            format!(
-                "{} ({} passed / {} failed)",
-                c.tests_status, c.tests_passed, c.tests_failed
-            )
-        })
+        .map(|c| tests_line(&c.tests_status, c.tests_passed, c.tests_failed))
         .unwrap_or_else(|| "not recorded".to_string());
     let prompt_excerpt: String = redact_proof_text(prompt).chars().take(600).collect();
     let pr_body = format!(

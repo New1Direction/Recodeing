@@ -8,7 +8,7 @@
 use crate::proof_card::{format_duration_ms, format_signed_micro_usd, redact_proof_card};
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
-use recode_core::walkaway::{ProofCardPayload, WalkAwayRunState, format_micro_usd};
+use recode_core::walkaway::{ProofCardPayload, WalkAwayRunState, format_micro_usd, tests_line};
 use std::io::Write;
 
 /// Output PNG width in pixels (16:9 high-DPI card).
@@ -167,12 +167,16 @@ pub(crate) fn render_proof_card_png_pre_redacted(clean: &ProofCardPayload) -> Ve
         None => format!("UNKNOWN / {}", format_micro_usd(clean.cap_micro_usd)),
     };
     let duration_val = format_duration_ms(clean.duration_ms);
-    let tests_val = format!(
-        "{} ({}/{})",
-        clean.tests_status.to_ascii_uppercase(),
-        clean.tests_passed,
-        clean.tests_failed
-    );
+    let tests_val = if clean.tests_passed == 0 && clean.tests_failed == 0 {
+        clean.tests_status.to_ascii_uppercase()
+    } else {
+        format!(
+            "{} ({}/{})",
+            clean.tests_status.to_ascii_uppercase(),
+            clean.tests_passed,
+            clean.tests_failed
+        )
+    };
     let egress_val = format!("{} OK / {} BLK", clean.egress_allowed, clean.egress_blocked);
 
     let tiles = [
@@ -265,8 +269,11 @@ pub(crate) fn render_proof_card_png_pre_redacted(clean: &ProofCardPayload) -> Ve
                 format_duration_ms(arm.duration_ms)
             );
             let row2 = format!(
-                "TESTS: {} PASS / {} FAIL   DIFF: +{} / -{}",
-                arm.tests_passed, arm.tests_failed, arm.diff_added, arm.diff_removed
+                "TESTS: {}   DIFF: +{} / -{}",
+                tests_line(arm.check.as_str(), arm.tests_passed, arm.tests_failed)
+                    .to_ascii_uppercase(),
+                arm.diff_added,
+                arm.diff_removed
             );
             let row3 = format!(
                 "EGRESS: {} ALLOWED / {} BLOCKED",
@@ -483,7 +490,9 @@ fn glyph_5x7(ch: char) -> [u8; 7] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use recode_core::walkaway::{ClimbArmScore, PROOF_CARD_CONTRACT, RaceComparisonPayload};
+    use recode_core::walkaway::{
+        ArmCheck, ClimbArmScore, PROOF_CARD_CONTRACT, RaceComparisonPayload,
+    };
 
     #[test]
     fn renders_valid_1200x675_png_for_race_card_without_leaking_secrets() {
@@ -523,6 +532,9 @@ mod tests {
                         climb_score: Some(94.5),
                         tests_passed: 9,
                         tests_failed: 0,
+                        check: ArmCheck::Passed,
+                        check_command: None,
+                        check_note: None,
                         duration_ms: 8_400,
                         spent_micro_usd: Some(250_000),
                         diff_files: 1,
@@ -541,6 +553,9 @@ mod tests {
                         climb_score: Some(86.0),
                         tests_passed: 8,
                         tests_failed: 1,
+                        check: ArmCheck::Failed,
+                        check_command: None,
+                        check_note: None,
                         duration_ms: 11_200,
                         spent_micro_usd: Some(310_000),
                         diff_files: 1,
