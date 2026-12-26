@@ -2088,7 +2088,7 @@ the `input` rate when left out. A price of zero says the requests cost nothing, 
 your own machine: do not declare it for a server that bills you, such as a proxy to a paid
 service. Only your own settings file can declare a price, since a project's
 `routing.connections` is never applied. The cost is saved with the request, so a resumed take counts what
-it spent before, its helpers', summaries' and second-model reviews' too, with or without a ceiling. To go on after the ceiling, raise it and resume. Summaries written for automatic
+it spent before, its helpers', summaries' and second-model reviews' too, with or without a ceiling. [Going back](AGENT_TUI.md#going-back-with-rewind) does not reset it. To go on after the ceiling, raise it and resume. Summaries written for automatic
 compaction and `/handoff`, and second-model reviews (`--pair`), count the same way, though they do
 not count toward `--max-requests`: a review whose worst case does not fit is not sent, and the
 turn stops with `spend_limit` after the lead's work. Helpers that run through an external CLI worker

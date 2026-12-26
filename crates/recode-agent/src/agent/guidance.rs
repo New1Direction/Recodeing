@@ -219,7 +219,7 @@ impl Agent {
         }
         let cleaned = clean_text(&rendered)?;
         let mut message = Message::user(format!(
-            "[Recodeing nested guidance]\nFollow the additional guidance below where relevant to the accessed files and consistent with the user's request and your core instructions.\n\n{cleaned}"
+            "{NESTED_GUIDANCE_MARKER}\nFollow the additional guidance below where relevant to the accessed files and consistent with the user's request and your core instructions.\n\n{cleaned}"
         ));
         message.meta.kind = recode_core::MessageKind::Harness;
         self.append_message(&message).await?;

@@ -1,5 +1,5 @@
-//! Runtime helpers for live `/model` switching, workspace file indexing, inline shell, and
-//! git rewind summaries in `recode-tui`.
+//! Runtime helpers for live `/model` switching, workspace file indexing and the inline shell in
+//! `recode-tui`.
 
 use crate::bridge::{BridgeEnvelope, BridgeRequest, BridgeResponse};
 use crate::headless::{
@@ -252,27 +252,6 @@ pub(super) async fn run_inline_shell(root: &std::path::Path, cmd: &str) -> (Stri
         }
         Ok(Err(err)) => (format!("failed to run `{cmd}`: {err}"), false),
         Err(_) => (format!("command timed out after 15s: `{cmd}`"), false),
-    }
-}
-
-pub(super) async fn show_rewind_commits(root: &std::path::Path) -> String {
-    match tokio::process::Command::new("git")
-        .args(["log", "-n", "5", "--oneline"])
-        .current_dir(root)
-        .output()
-        .await
-    {
-        Ok(out) if out.status.success() => {
-            let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-            if text.is_empty() {
-                "No git commits found yet to rewind to.".to_owned()
-            } else {
-                format!(
-                    "Recent commits (create a safe rewind branch with `!git checkout -b rewind-<sha> <sha>`):\n{text}"
-                )
-            }
-        }
-        _ => "Git history unavailable in this directory.".to_owned(),
     }
 }
 

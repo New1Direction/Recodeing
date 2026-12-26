@@ -140,7 +140,8 @@ pub enum UiAction {
         text: String,
         summary: String,
     },
-    Rewind,
+    OpenRewindPicker,
+    Rewind(crate::RewindRequest),
     CancelTurn,
     AnswerModal(Answer),
     Quit,
@@ -956,9 +957,6 @@ impl AppState {
                 return UiAction::None;
             }
             return UiAction::InlineShell(cmd.to_owned());
-        }
-        if trimmed == "/rewind" {
-            return UiAction::Rewind;
         }
         if trimmed == "/sandbox" {
             return UiAction::Sandbox(SandboxCommand::Status);

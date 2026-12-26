@@ -243,3 +243,39 @@ fn a_request_sent_with_no_ceiling_keeps_its_cost_with_the_take_once_settled() {
         "no_such_take"
     );
 }
+
+/// Going back does not give the money back, however often, and what the first take spends later or
+/// has in flight counts as well. A helper's take is no such line: its own ceiling is its own.
+#[test]
+fn a_take_made_by_going_back_counts_what_the_one_before_it_spent() {
+    let store = memory();
+    let first = new_take(&store);
+    let message = recode_core::Message::user("go");
+    store.append_message(&first.id, &message).unwrap();
+    spend(&store, &first.id, Some(400));
+    let second = store.take_before(&first.id, &message.id).unwrap();
+    store.append_message(&second.id, &message).unwrap();
+    spend(&store, &second.id, Some(300));
+    let third = store.take_before(&second.id, &message.id).unwrap();
+    let spent = |take: &TakeId| store.ceiling_spend(take).unwrap().spent_micro_usd;
+    assert_eq!(
+        (spent(&first.id), spent(&second.id)),
+        (Some(400), Some(700))
+    );
+    assert_eq!(spent(&third.id), Some(700));
+
+    assert!(store.claim_spend(&claim(&third.id, 300)).unwrap().is_ok());
+    assert!(
+        store.claim_spend(&claim(&third.id, 1)).unwrap().is_err(),
+        "400 + 300 + 300 is all there is"
+    );
+    // One request of unknown cost makes the whole line unknown.
+    let lost = store.track_spend(&first.id).unwrap();
+    store.settle_claim(lost, None).unwrap();
+    assert_eq!(spent(&third.id), None);
+
+    let helper = plain_take();
+    let helper = helper.child_of(TakeKind::Overdub, first.id.clone(), None);
+    let helper = store.create_take(&helper).unwrap();
+    assert_eq!(spent(&helper.id), Some(0));
+}

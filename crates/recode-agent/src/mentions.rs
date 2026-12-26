@@ -3,7 +3,7 @@
 
 use crate::{AgentError, clean_text};
 use base64::Engine;
-use recode_core::{Block, ImageSource};
+use recode_core::{Block, ImageSource, Message};
 use recode_gate::GuardedSet;
 use std::collections::HashSet;
 use std::io::Read;
@@ -349,6 +349,28 @@ fn format_line_slice(text: &str, slice: LineSlice) -> String {
         out.push_str(&format!("{marker}{line_no:>4} | {line}\n"));
     }
     out
+}
+
+/// How each section begins that [`expand_prompt_mentions`] adds to a message.
+const ADDED: [&str; 4] = [
+    "\n\n[Inline file reference: ",
+    "\n\n[Inline file slice: ",
+    "\n\n[Inline @diff: ",
+    "\n\n[Inline @git: ",
+];
+
+/// The text of a stored message as the person typed it, without what its mentions brought in.
+pub(crate) fn prompt_as_typed(message: &Message) -> String {
+    let typed = |text: &str| {
+        let added = ADDED.iter().filter_map(|start| text.find(start)).min();
+        let end = added.filter(|end| text[..*end].contains('@'));
+        text[..end.unwrap_or(text.len())].to_owned()
+    };
+    let parts = message.blocks.iter().filter_map(|block| match block {
+        Block::Text { text } => Some(typed(text)),
+        _ => None,
+    });
+    parts.collect::<Vec<_>>().join("\n")
 }
 
 pub(crate) async fn expand_prompt_mentions(

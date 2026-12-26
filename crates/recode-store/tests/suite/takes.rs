@@ -578,3 +578,41 @@ fn an_alt_take_needs_a_real_take_and_one_of_its_messages() {
     assert_eq!(error.code(), "no_such_message");
     assert!(store.children(&source.id).unwrap().is_empty());
 }
+
+#[test]
+fn a_take_before_a_message_holds_what_came_before_it_and_leaves_the_source_alone() {
+    let store = memory();
+    let source = new_take(&store);
+    let stored: Vec<_> = ["one", "two", "three"]
+        .map(|text| {
+            store
+                .append_message(&source.id, &recode_core::Message::user(text))
+                .unwrap()
+        })
+        .into();
+    let whole = store.messages(&source.id).unwrap();
+
+    let back = store
+        .take_before(&source.id, &stored[2].message.id)
+        .unwrap();
+    assert_eq!(back.kind, TakeKind::Alt);
+    assert_eq!(store.messages(&back.id).unwrap(), whole[..2]);
+    // Going back once more from there works the same: the messages kept their ids.
+    let again = store.take_before(&back.id, &stored[1].message.id).unwrap();
+    assert_eq!(store.messages(&again.id).unwrap(), whole[..1]);
+
+    let empty = store
+        .take_before(&source.id, &stored[0].message.id)
+        .unwrap();
+    assert_eq!(empty.kind, TakeKind::Alt);
+    assert_eq!(empty.parent.unwrap().take, source.id);
+    assert_eq!(
+        (empty.cwd, empty.model),
+        (source.cwd.clone(), source.model.clone())
+    );
+    assert!(store.messages(&empty.id).unwrap().is_empty());
+
+    assert_eq!(store.messages(&source.id).unwrap(), whole);
+    let elsewhere = recode_core::Message::user("not stored");
+    assert!(store.take_before(&source.id, &elsewhere.id).is_err());
+}

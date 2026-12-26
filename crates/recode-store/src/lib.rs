@@ -93,6 +93,7 @@ mod monitor;
 mod query;
 mod reel;
 mod reopen;
+mod rewind;
 mod schema;
 mod store;
 mod takes;

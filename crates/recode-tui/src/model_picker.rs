@@ -3,7 +3,7 @@
 
 use crate::sanitize::{redact_and_sanitize, sanitize_terminal_text};
 use crate::state::{AppState, EntryKind, ModalPrompt, PaneFocus, TranscriptEntry, UiAction};
-use crate::{TuiModelOption, TuiTakeOption, TuiUntilSpec};
+use crate::{RewindRequest, RewindTo, TuiModelOption, TuiRewindPoint, TuiTakeOption, TuiUntilSpec};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use recode_core::{Block, Effort, Message, Question, QuestionKind, Role};
 
@@ -12,6 +12,7 @@ pub(crate) enum LocalPicker {
     Model,
     Effort,
     Resume(Vec<TuiTakeOption>),
+    Rewind(Vec<TuiRewindPoint>),
 }
 
 pub(crate) const TUI_SLASH_COMMANDS: &[(&str, &str)] = &[
@@ -56,7 +57,7 @@ pub(crate) const TUI_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/critique", "Audit code/UI against DESIGN.md"),
     ("/graph", "Inspect local codebase dependency graph"),
     ("/update", "Check current version and update commands"),
-    ("/rewind", "Rewind to last saved checkpoint"),
+    ("/rewind", "Go back to before one of your messages"),
     ("/quit", "Exit Recode TUI"),
 ];
 
@@ -167,6 +168,7 @@ impl AppState {
             Some(LocalPicker::Model) => Some(" Switch model "),
             Some(LocalPicker::Effort) => Some(" Reasoning effort "),
             Some(LocalPicker::Resume(_)) => Some(" Resume conversation "),
+            Some(LocalPicker::Rewind(_)) => Some(" Go back "),
             None => None,
         }
     }
@@ -272,6 +274,18 @@ impl AppState {
     }
 
     pub fn apply_resumed_take(&mut self, take_id: &str, messages: &[Message]) {
+        let rendered = self.show_conversation(take_id, messages);
+        self.push_notice(
+            &format!(
+                "Resumed conversation {} ({rendered} messages loaded).",
+                sanitize_terminal_text(take_id)
+            ),
+            false,
+        );
+    }
+
+    /// Replace the transcript with a saved conversation. Returns how many messages it shows.
+    pub(crate) fn show_conversation(&mut self, take_id: &str, messages: &[Message]) -> usize {
         self.entries.clear();
         self.scroll_from_bottom = 0;
         self.active_thinking_idx = None;
@@ -307,13 +321,7 @@ impl AppState {
             });
             rendered += 1;
         }
-        self.push_notice(
-            &format!(
-                "Resumed conversation {} ({rendered} messages loaded).",
-                sanitize_terminal_text(take_id)
-            ),
-            false,
-        );
+        rendered
     }
 
     pub(crate) fn handle_local_picker_modal_key(&mut self, key: KeyEvent) -> UiAction {
@@ -355,6 +363,18 @@ impl AppState {
                 let idx = modal.selected;
                 self.finish_local_picker_choice(idx)
             }
+            KeyCode::Char('c' | 'C')
+                if matches!(self.local_picker, Some(LocalPicker::Rewind(_))) =>
+            {
+                let idx = modal.selected;
+                match self.finish_local_picker_choice(idx) {
+                    UiAction::Rewind(both) => UiAction::Rewind(RewindRequest {
+                        files: false,
+                        ..both
+                    }),
+                    other => other,
+                }
+            }
             KeyCode::Char(c) => {
                 if let Some(digit) = c.to_digit(10)
                     && let Some(idx) = digit.checked_sub(1)
@@ -387,6 +407,15 @@ impl AppState {
                 .get(idx)
                 .map(|t| UiAction::ResumeTake(t.id.clone()))
                 .unwrap_or(UiAction::None),
+            LocalPicker::Rewind(points) => points
+                .get(idx)
+                .map(|point| {
+                    UiAction::Rewind(RewindRequest {
+                        to: RewindTo::Message(point.message.clone()),
+                        files: true,
+                    })
+                })
+                .unwrap_or(UiAction::None),
         }
     }
 
@@ -416,6 +445,10 @@ impl AppState {
             } else {
                 UiAction::ResumeTake(arg.to_owned())
             });
+        }
+
+        if trimmed == "/rewind" || trimmed.starts_with("/rewind ") {
+            return Some(self.rewind_slash(&trimmed["/rewind".len()..]));
         }
 
         if trimmed == "/effort" || trimmed.starts_with("/effort ") {

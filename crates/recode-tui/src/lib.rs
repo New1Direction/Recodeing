@@ -11,6 +11,7 @@ mod model_picker;
 pub mod monitor;
 mod palette;
 pub mod render;
+mod rewind_picker;
 mod riff_menu;
 pub mod runtime;
 pub mod sanitize;
@@ -67,6 +68,8 @@ impl std::fmt::Debug for ModelSwitchHook {
         })
     }
 }
+
+pub use rewind_picker::{REWIND_POINTS_SHOWN, RewindRequest, RewindTo, TuiRewindPoint};
 
 /// One saved project conversation (`Take`) entry shown in `/resume`.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

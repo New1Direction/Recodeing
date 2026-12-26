@@ -78,7 +78,7 @@
 1917 crates/recode-tools/tests/file_tools.rs
 1509 crates/recode-tools/tests/patch_files.rs
 931 crates/recode-tui/src/monitor.rs
-1442 crates/recode-tui/src/state.rs
+1440 crates/recode-tui/src/state.rs
 932 crates/recode/src/evaluation.rs
 1879 crates/recode/src/line.rs
 4943 crates/recode/src/main.rs
