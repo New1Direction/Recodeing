@@ -856,7 +856,6 @@ async fn run_cli() -> Result<()> {
         live_input = Some(input);
     }
     if let Some(command) = args.command.take() {
-        args.spend.only_for_a_run()?;
         return match command {
             Command::Capabilities => line::print_capabilities(),
             cmd @ (Command::Dashboard { .. } | Command::Desktop { .. }) => {

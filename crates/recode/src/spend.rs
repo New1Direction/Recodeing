@@ -1,6 +1,6 @@
 //! `--max-cost`: the most one run may spend.
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use recode_agent::budget::{RunBudget, RunLimits};
 use recode_core::config::Settings;
 use std::sync::Arc;
@@ -18,16 +18,6 @@ impl SpendArgs {
     pub(crate) fn apply(&self, settings: &mut Settings) {
         let limits = [self.max_cost, settings.limits.max_cost_micro_usd];
         settings.limits.max_cost_micro_usd = limits.into_iter().flatten().min();
-    }
-
-    /// A limit that nothing would keep is an error, and not left aside.
-    pub(crate) fn only_for_a_run(&self) -> Result<()> {
-        if self.max_cost.is_some() {
-            bail!(
-                "--max-cost is for a run, not for this command. For the dashboard, set limits.max_cost_micro_usd in your settings"
-            );
-        }
-        Ok(())
     }
 }
 
