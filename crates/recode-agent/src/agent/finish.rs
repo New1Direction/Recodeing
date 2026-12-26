@@ -113,14 +113,17 @@ impl Agent {
         let config = self.keep_rolling.clone();
         let want_lock = self.lock_tests || config.as_ref().is_some_and(|c| c.lock_tests);
         let undo_guard = if self.session.is_some() {
-            let label = self
-                .messages
-                .iter()
-                .rev()
-                .find(|m| m.role == recode_core::Role::User && m.meta.kind.is_written_by_person())
-                .map(|m| m.text())
-                .unwrap_or_default();
-            crate::turn_undo::TurnUndoGuard::capture_for_project(&self.root, &label)
+            let mut written = self.messages.iter().rev();
+            let begins = written
+                .find(|m| m.role == recode_core::Role::User && m.meta.kind.is_written_by_person());
+            let label = begins.map(Message::text).unwrap_or_default();
+            self.undo_folder().ok().map(|folder| {
+                let guard = crate::turn_undo::TurnUndoGuard::capture(&self.root, &folder, &label);
+                match begins {
+                    Some(message) => guard.for_message(message.id.as_str()),
+                    None => guard,
+                }
+            })
         } else {
             None
         };

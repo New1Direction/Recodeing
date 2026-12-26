@@ -80,6 +80,7 @@ impl Agent {
             last_dedicated_tool_failure: std::sync::Mutex::new(None),
             guidance_checked: false,
             pending_guidance: None,
+            undo_dir: None,
             riff_commands: None,
             riff_engine: None,
             research_scope: None,

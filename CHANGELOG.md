@@ -2,6 +2,14 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **`/rewind` goes back to before one of your messages (`crates/recode-agent/src/rewind.rs`, [how](docs/AGENT_TUI.md#going-back-with-rewind)).** In the terminal it only printed the Git log. Now you choose one of your messages, and the conversation and the project's files go back to where they were before it. The message is put in the input box to change and send again. `/rewind 2` goes back past your last two messages at once, and `/rewind 2 chat` leaves the files alone. The conversation as it was stays saved, `/redo` brings the files forward, and a conversation whose last turn failed can go on from before it. A file you changed yourself after or between the agent's turns stops the files from going back before anything is written. Limits: terminal only; what commands did outside the project stays done; files over 512 KB are named and left as they are.
+
+### Fixed
+- **`/undo` and `/redo` no longer leave half a file behind (`crates/recode-ext/src/turn_undo/write.rs`).** A file was emptied and written again in place, so that a crash at that moment cut it short. Each file is now replaced in one step, and when one cannot be written those before it are put back. A script that a turn deleted comes back with its permission to run, a damaged copy is never written, and a folder that was replaced by a link is not followed. The last 100 turns are kept instead of 20.
+
 ## [1.29.1] - 2026-12-26
 
 ### Fixed

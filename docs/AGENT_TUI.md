@@ -42,9 +42,36 @@ Markers: `[ ]` (`pending`), `[~]` (`running`), `[x]` (`pass`), `[!]` (`fail`), `
   - `/until <check-command> [--lock-tests] [--sandboxed] [--minutes N]` (or `/until off`): arm or disarm the autonomous Keep-Rolling verification loop mid-conversation.
   - `/web` (or `/studio`): teleport the active saved conversation directly into Web / Desktop Studio with auto-resume.
   - `/undo [list | id]` and `/redo`: revert or re-apply per-turn file and `.recode/app-db.json` checkpoints (stored outside the repo so `git status` stays clean, even in non-Git projects).
+  - `/rewind [n] [chat]`: go back to before one of your messages, [files included](#going-back-with-rewind).
   - `/checklist`, `/checklist load <FILE>`, `/checklist pass|fail|run|skip|reset <ID> [evidence]`.
 - MCP: `/mcp` lists this conversation's MCP servers, and `/mcp off <server>` or `/mcp on <server>` turns one off or on for it (see [turning a server off for one conversation](MCP_GUIDE.md#turn-a-server-off-for-one-conversation)).
 - Riffs: `/name` or `/name arguments` runs the riff (skill) with that name for the turn (see [running a riff by name](REFERENCE.md#running-a-riff-by-name)). `Tab` completes riff names after the built-in commands, and `/help` lists them, marking a project's.
+
+### Going back with `/rewind`
+
+`/rewind` lists your messages, the newest first, with how many files changed since each. Choose one, and you are back
+at the moment before you sent it:
+
+| | What happens |
+| --- | --- |
+| Conversation | A new one goes on from there. The one you leave stays saved, and its `/resume` command is shown |
+| Files | Those the agent's turns changed since go back, all of them or none. `/redo` brings them forward, until the next turn that changes files |
+| Your message | It is in the input box, to change and send again |
+
+`Enter` takes the files back too, and `C` leaves them as they are. `/rewind 2` goes back to before the second
+message from the end without asking, and `/rewind 2 chat` does so for the conversation only. A conversation whose last
+turn failed cannot go on; going back to before that turn is a way out.
+
+**Your own work stays.** Files that no turn changed are not touched. If you changed a file after one of the
+agent's turns that would be taken back, going back would lose that work, so nothing is written and you are told which file it is.
+You can still go back in the conversation only.
+
+**Limits:** what commands did outside the project stays done: a database, a push, a commit, an installed package.
+What you changed in a file while a turn was running counts as that turn's. Files over 512 KB, or beyond the first 1,500
+files or 16 MB of a project, are not kept; one that changed is named and left as it is. Files go back at most 100 turns.
+Folders such as `node_modules`, `target` and `dist`, and changes from version 1.29.1 or earlier, are not covered. A message sent
+while the agent was working cannot be chosen. The new conversation counts what the old one spent toward a
+[spend ceiling](REFERENCE.md#spend-ceiling). Another session at work in the same project does not notice that files went back.
 
 ## Expose Any TUI over MCP (`recode mcp serve`)
 

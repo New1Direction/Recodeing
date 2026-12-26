@@ -255,7 +255,48 @@ fn require_open(tx: &Transaction<'_>, id: SpendClaimId) -> Result<()> {
 }
 
 /// The take's known spend and its open claims, read in the caller's transaction.
+///
+/// A take that a person made by going back in another one goes on with the same work, so what the
+/// other one spent counts as well: going back does not give the money back.
 fn ceiling_spend_in(conn: &Connection, take: &TakeId) -> Result<CeilingSpend> {
+    let mut total = CeilingSpend {
+        spent_micro_usd: Some(0),
+        claimed_micro_usd: 0,
+    };
+    for id in line_of(conn, take)? {
+        let own = own_spend_in(conn, &id)?;
+        let both = total.spent_micro_usd.zip(own.spent_micro_usd);
+        total.spent_micro_usd = both.and_then(|(sum, own)| sum.checked_add(own));
+        total.claimed_micro_usd = total
+            .claimed_micro_usd
+            .saturating_add(own.claimed_micro_usd);
+    }
+    Ok(total)
+}
+
+/// The take, and the takes it came from by going back. An imported one may name a parent that is
+/// not in this database; the line ends there.
+fn line_of(conn: &Connection, take: &TakeId) -> Result<Vec<TakeId>> {
+    // UNION and not UNION ALL, so that takes which name each other do not go round for ever.
+    let mut statement = conn.prepare(
+        "WITH RECURSIVE line (id) AS (\
+           SELECT ?1 \
+           UNION \
+           SELECT parent.id FROM line \
+           JOIN takes child ON child.id = line.id AND child.kind = 'alt' \
+           JOIN takes parent ON parent.id = child.parent_id) \
+         SELECT id FROM line",
+    )?;
+    let ids = statement
+        .query_map([take.as_str()], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    ids.iter()
+        .map(|id| crate::takes::parse_take_id(id))
+        .collect()
+}
+
+/// What one take spent itself, with its overdubs.
+fn own_spend_in(conn: &Connection, take: &TakeId) -> Result<CeilingSpend> {
     let costs: [(Option<u64>, u64); 3] = [
         conn.query_row(
             "SELECT known_cost_micro_usd, unpriced_calls FROM takes WHERE id = ?1",

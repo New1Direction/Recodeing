@@ -186,7 +186,10 @@ fn shift_tab_tab_bang_and_rewind_parity() {
         state.submit_text("!git status -s".into()),
         UiAction::InlineShell("git status -s".into())
     );
-    assert_eq!(state.submit_text("/rewind".into()), UiAction::Rewind);
+    assert_eq!(
+        state.submit_text("/rewind".into()),
+        UiAction::OpenRewindPicker
+    );
 }
 
 #[test]

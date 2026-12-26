@@ -8,15 +8,18 @@
 //!
 //! A file that a look at the project did not capture is remembered by name. It is never taken for
 //! created or deleted by a turn, so undo and redo never delete it. Undo and redo write nothing at all
-//! when one of the entry's files was changed since.
+//! when one of the entry's files was changed since, and put back what they wrote when a write fails.
+//!
+//! [`rewind`] takes back every turn since a message at once.
 //!
 //! # Limits
 //!
-//! - A change to a file that was over a limit before or after the turn is not recorded, and undo
-//!   does not mention it.
-//! - The files are written one after the other, not in one step: a crash in between leaves some
+//! - A change to a file that was over a limit before or after the turn is not recorded. Undo does not
+//!   mention it; a rewind does.
+//! - What somebody else changed while a turn ran counts as that turn's.
+//! - Each file is replaced in one step, but one after the other: a crash in between leaves some
 //!   restored and some not. The entry is then still there and can be undone again.
-//! - File modes and symlinks are not recorded.
+//! - Symlinks are not recorded, nor a change of a file's mode alone.
 
 use recode_core::paths::Dirs;
 use serde::{Deserialize, Serialize};
@@ -25,10 +28,15 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod rewind;
+mod write;
+pub use rewind::{RewoundFiles, Since, files_since, rewind_files};
+use write::{Change, State, apply};
+
 const MAX_WORKSPACE_FILES: usize = 1500;
 const MAX_SINGLE_FILE_BYTES: u64 = 512 * 1024;
 const MAX_TOTAL_SNAPSHOT_BYTES: usize = 16 * 1024 * 1024;
-const MAX_UNDO_ENTRIES: usize = 20;
+const MAX_UNDO_ENTRIES: usize = 100;
 /// Names of uncaptured files kept per look, so that a huge tree cannot fill the memory.
 const MAX_KNOWN_NAMES: usize = 100_000;
 
@@ -37,6 +45,21 @@ pub struct TurnFileDelta {
     pub path: String,
     pub before_blob: Option<String>,
     pub after_blob: Option<String>,
+    /// The file's permissions, where they are known. Used when the file has to be made again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_mode: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_mode: Option<u32>,
+}
+
+impl TurnFileDelta {
+    fn before(&self) -> State {
+        State::new(&self.before_blob, self.before_mode)
+    }
+
+    fn after(&self) -> State {
+        State::new(&self.after_blob, self.after_mode)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +69,20 @@ pub struct TurnUndoEntry {
     pub label: String,
     pub files: Vec<TurnFileDelta>,
     pub touches_app_db: bool,
+    /// The message that began the turn. `None` in entries of version 1.29.1 and earlier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// For a rewind: the turns it took back, oldest first. Redoing it brings them back as they were.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub turns: Vec<TurnUndoEntry>,
+}
+
+/// Files that a turn changed and that were not captured, so nothing can bring them back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Missed {
+    message: Option<String>,
+    created_ms: u64,
+    files: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -54,6 +91,40 @@ struct TurnUndoJournal {
     undo_stack: Vec<TurnUndoEntry>,
     #[serde(default)]
     redo_stack: Vec<TurnUndoEntry>,
+    #[serde(default)]
+    missed: Vec<Missed>,
+    /// When the newest entry was made that is no longer kept. Before that, nothing is certain.
+    #[serde(default)]
+    dropped_ms: u64,
+}
+
+impl TurnUndoJournal {
+    /// A name no entry has. Two turns can end in the same millisecond.
+    fn free_id(&self, ts: u64) -> String {
+        let taken = |id: &String| self.undo_stack.iter().any(|entry| entry.id == *id);
+        let ids = (ts..).map(|ts| format!("turn-{ts}"));
+        ids.into_iter().find(|id| !taken(id)).unwrap_or_default()
+    }
+
+    fn push_undo(&mut self, entry: TurnUndoEntry) {
+        self.undo_stack.push(entry);
+        let excess = self.undo_stack.len().saturating_sub(MAX_UNDO_ENTRIES);
+        for dropped in self.undo_stack.drain(..excess) {
+            self.dropped_ms = self.dropped_ms.max(dropped.created_ms);
+        }
+    }
+
+    fn push_redo(&mut self, entry: TurnUndoEntry) {
+        self.redo_stack.push(entry);
+        let excess = self.redo_stack.len().saturating_sub(MAX_UNDO_ENTRIES);
+        self.redo_stack.drain(..excess);
+    }
+
+    fn push_missed(&mut self, missed: Missed) {
+        self.missed.push(missed);
+        let excess = self.missed.len().saturating_sub(MAX_UNDO_ENTRIES);
+        self.missed.drain(..excess);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,6 +178,27 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Stat {
+    size: u64,
+    modified: Option<SystemTime>,
+    mode: Option<u32>,
+}
+
+impl Stat {
+    fn of(meta: &fs::Metadata) -> Self {
+        #[cfg(unix)]
+        let mode = Some(std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o7777);
+        #[cfg(not(unix))]
+        let mode = None;
+        Self {
+            size: meta.len(),
+            modified: meta.modified().ok(),
+            mode,
+        }
+    }
+}
+
 /// What one look at the project found.
 #[derive(Default)]
 struct Scan {
@@ -114,6 +206,8 @@ struct Scan {
     files: BTreeMap<String, (String, Vec<u8>)>,
     /// Files that are there but were not captured, because of a limit or a read error.
     uncaptured: BTreeSet<String>,
+    /// Size, time and permissions of every file found, captured or not.
+    stats: BTreeMap<String, Stat>,
     /// The project has more names than are kept here, or a folder could not be read. A path that is
     /// in neither list may then exist all the same.
     incomplete: bool,
@@ -123,6 +217,10 @@ impl Scan {
     /// Whether the file certainly was not there. Not having captured a file says nothing.
     fn lacks(&self, path: &str) -> bool {
         !self.incomplete && !self.files.contains_key(path) && !self.uncaptured.contains(path)
+    }
+
+    fn mode(&self, path: &str) -> Option<u32> {
+        self.stats.get(path).and_then(|stat| stat.mode)
     }
 }
 
@@ -173,6 +271,8 @@ fn scan_workspace_files(root: &Path) -> Scan {
                     if let Ok(meta) = fs::symlink_metadata(&app_db)
                         && meta.is_file()
                     {
+                        scan.stats
+                            .insert(".recode/app-db.json".to_owned(), Stat::of(&meta));
                         if meta.len() <= MAX_SINGLE_FILE_BYTES
                             && let Ok(bytes) = fs::read(&app_db)
                             && total_bytes + bytes.len() <= MAX_TOTAL_SNAPSHOT_BYTES
@@ -193,10 +293,12 @@ fn scan_workspace_files(root: &Path) -> Scan {
                     continue;
                 };
                 let rel_str = rel.to_string_lossy().replace('\\', "/");
+                let meta = entry.metadata();
+                if let Ok(meta) = &meta {
+                    scan.stats.insert(rel_str.clone(), Stat::of(meta));
+                }
                 let fits = scan.files.len() < MAX_WORKSPACE_FILES
-                    && entry
-                        .metadata()
-                        .is_ok_and(|meta| meta.len() <= MAX_SINGLE_FILE_BYTES);
+                    && meta.is_ok_and(|meta| meta.len() <= MAX_SINGLE_FILE_BYTES);
                 let captured = if fits { fs::read(&path).ok() } else { None }
                     .filter(|bytes| total_bytes + bytes.len() <= MAX_TOTAL_SNAPSHOT_BYTES);
                 if let Some(bytes) = captured {
@@ -245,8 +347,13 @@ fn read_blob(blobs_dir: &Path, hash: &str) -> Result<Vec<u8>, String> {
     if !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("invalid blob digest".into());
     }
-    fs::read(blobs_dir.join(format!("{hash}.blob")))
-        .map_err(|e| format!("missing undo snapshot blob `{hash}`: {e}"))
+    let bytes = fs::read(blobs_dir.join(format!("{hash}.blob")))
+        .map_err(|e| format!("missing undo snapshot blob `{hash}`: {e}"))?;
+    // A power cut can leave a file that has its name and not its content.
+    if sha256_hex(&bytes) != hash {
+        return Err(format!("undo snapshot blob `{hash}` is damaged"));
+    }
+    Ok(bytes)
 }
 
 fn safe_project_target(root: &Path, rel: &str) -> Result<PathBuf, String> {
@@ -262,6 +369,11 @@ fn safe_project_target(root: &Path, rel: &str) -> Result<PathBuf, String> {
                     return Err("refusing `.git` path in undo".into());
                 }
                 out.push(seg);
+                // No captured file was behind a link, so a link here was put there since. Following
+                // it would write outside the project.
+                if fs::symlink_metadata(&out).is_ok_and(|meta| meta.file_type().is_symlink()) {
+                    return Err(format!("refusing to write through a symlink for `{rel}`"));
+                }
             }
             Component::CurDir => {}
             _ => return Err(format!("parent traversal refused in `{rel}`")),
@@ -276,73 +388,26 @@ fn apply_entry_direction(
     entry: &TurnUndoEntry,
     use_before: bool,
 ) -> Result<TurnUndoOutcome, String> {
-    // Look at everything before writing anything: a file that is not as this entry left it holds
-    // somebody's later work, and half an undo is worse than none.
-    let mut changed_since = Vec::new();
-    for delta in &entry.files {
-        let dest = safe_project_target(root, &delta.path)?;
-        if let Ok(meta) = fs::symlink_metadata(&dest)
-            && meta.file_type().is_symlink()
-        {
-            return Err(format!("refusing to overwrite symlink `{}`", delta.path));
-        }
+    let change = |delta: &TurnFileDelta| {
+        let (before, after) = (delta.before(), delta.after());
         let (target, expected) = if use_before {
-            (&delta.before_blob, &delta.after_blob)
+            (before, after)
         } else {
-            (&delta.after_blob, &delta.before_blob)
+            (after, before)
         };
-        if let Some(hash) = target {
-            read_blob(blobs_dir, hash)?;
+        Change {
+            path: delta.path.clone(),
+            target,
+            expected,
         }
-        let current = match fs::read(&dest) {
-            Ok(bytes) => Some(sha256_hex(&bytes)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(format!("cannot read `{}`: {error}", delta.path)),
-        };
-        if current != *expected && current != *target {
-            changed_since.push(format!("`{}`", delta.path));
-        }
-    }
-    if !changed_since.is_empty() {
-        return Err(format!(
-            "{} changed after this turn, so nothing was {}. Save that work elsewhere or put the \
-             file back as the turn left it, then try again.",
-            changed_since.join(", "),
-            if use_before { "undone" } else { "redone" }
-        ));
-    }
-
-    let mut touched = Vec::with_capacity(entry.files.len());
-    for delta in &entry.files {
-        let dest = safe_project_target(root, &delta.path)?;
-        let target_blob = if use_before {
-            delta.before_blob.as_deref()
-        } else {
-            delta.after_blob.as_deref()
-        };
-        match target_blob {
-            Some(hash) => {
-                let bytes = read_blob(blobs_dir, hash)?;
-                if let Some(parent) = dest.parent() {
-                    fs::create_dir_all(parent)
-                        .map_err(|e| format!("cannot create folder for `{}`: {e}", delta.path))?;
-                }
-                fs::write(&dest, &bytes)
-                    .map_err(|e| format!("cannot restore `{}`: {e}", delta.path))?;
-            }
-            None => {
-                if dest.is_file() {
-                    fs::remove_file(&dest)
-                        .map_err(|e| format!("cannot remove `{}`: {e}", delta.path))?;
-                }
-            }
-        }
-        touched.push(delta.path.clone());
-    }
+    };
+    let changes: Vec<Change> = entry.files.iter().map(change).collect();
+    let done = if use_before { "undone" } else { "redone" };
+    apply(root, blobs_dir, &changes, done)?;
     Ok(TurnUndoOutcome {
         id: entry.id.clone(),
         label: entry.label.clone(),
-        files_changed: touched,
+        files_changed: changes.into_iter().map(|change| change.path).collect(),
         touches_app_db: entry.touches_app_db,
     })
 }
@@ -353,6 +418,7 @@ pub struct TurnUndoGuard {
     project_root: PathBuf,
     bucket_dir: PathBuf,
     label: String,
+    message: Option<String>,
     before: Scan,
 }
 
@@ -373,6 +439,7 @@ impl TurnUndoGuard {
             } else {
                 clipped_label
             },
+            message: None,
             before: scan_workspace_files(project_root),
         }
     }
@@ -380,6 +447,25 @@ impl TurnUndoGuard {
     pub fn capture_for_project(project_root: &Path, label: &str) -> Option<Self> {
         let base = default_undo_base_dir(None)?;
         Some(Self::capture(project_root, &base, label))
+    }
+
+    /// Remember the message that began the turn, so that a rewind to it finds the turn.
+    #[must_use]
+    pub fn for_message(mut self, message: &str) -> Self {
+        self.message = Some(message.to_owned());
+        self
+    }
+
+    /// Files that changed during the turn while one of the two looks did not capture them.
+    fn missed(&self, after: &Scan) -> Vec<String> {
+        let names = self.before.uncaptured.union(&after.uncaptured);
+        let same = |name: &&String| {
+            let looks = [&self.before, after].map(|scan| scan.stats.get(*name));
+            // One that a look cannot have seen is not known to be new or gone.
+            looks[0] == looks[1]
+                || (looks.contains(&None) && (self.before.incomplete || after.incomplete))
+        };
+        names.filter(|name| !same(name)).cloned().collect()
     }
 
     fn finalize(&mut self) {
@@ -403,6 +489,8 @@ impl TurnUndoGuard {
                         path: path.clone(),
                         before_blob: Some(before_hash.clone()),
                         after_blob: Some(after_hash.clone()),
+                        before_mode: self.before.mode(path),
+                        after_mode: after.mode(path),
                     });
                 }
                 // Gone from this look because it grew past a limit is not deleted.
@@ -417,6 +505,8 @@ impl TurnUndoGuard {
                         path: path.clone(),
                         before_blob: Some(before_hash.clone()),
                         after_blob: None,
+                        before_mode: self.before.mode(path),
+                        after_mode: None,
                     });
                 }
                 _ => {}
@@ -436,30 +526,39 @@ impl TurnUndoGuard {
                     path: path.clone(),
                     before_blob: None,
                     after_blob: Some(after_hash.clone()),
+                    before_mode: None,
+                    after_mode: after.mode(path),
                 });
             }
         }
 
-        if deltas.is_empty() {
+        let missed = self.missed(&after);
+        if deltas.is_empty() && missed.is_empty() {
             return;
         }
         deltas.sort_by(|a, b| a.path.cmp(&b.path));
 
         let mut journal = load_journal(&self.bucket_dir);
         let ts = now_ms();
-        let entry = TurnUndoEntry {
-            id: format!("turn-{ts}"),
-            created_ms: ts,
-            label: self.label.clone(),
-            files: deltas,
-            touches_app_db,
-        };
-        journal.undo_stack.push(entry);
-        if journal.undo_stack.len() > MAX_UNDO_ENTRIES {
-            let excess = journal.undo_stack.len() - MAX_UNDO_ENTRIES;
-            journal.undo_stack.drain(..excess);
+        if !missed.is_empty() {
+            journal.push_missed(Missed {
+                message: self.message.clone(),
+                created_ms: ts,
+                files: missed,
+            });
         }
-        journal.redo_stack.clear();
+        if !deltas.is_empty() {
+            journal.push_undo(TurnUndoEntry {
+                id: journal.free_id(ts),
+                created_ms: ts,
+                label: self.label.clone(),
+                files: deltas,
+                touches_app_db,
+                message: self.message.clone(),
+                turns: Vec::new(),
+            });
+            journal.redo_stack.clear();
+        }
         let _ = save_journal(&self.bucket_dir, &journal);
     }
 }
@@ -526,11 +625,7 @@ pub fn undo_with_base(
             .ok_or_else(|| "Nothing to undo in this project yet.".to_owned())?,
     };
     let outcome = apply_entry_direction(project_root, &blobs_dir, &entry, true)?;
-    journal.redo_stack.push(entry);
-    if journal.redo_stack.len() > MAX_UNDO_ENTRIES {
-        let excess = journal.redo_stack.len() - MAX_UNDO_ENTRIES;
-        journal.redo_stack.drain(..excess);
-    }
+    journal.push_redo(entry);
     save_journal(&bucket, &journal)?;
     Ok(outcome)
 }
@@ -556,145 +651,17 @@ pub fn redo_with_base(
         .pop()
         .ok_or_else(|| "Nothing to redo in this project.".to_owned())?;
     let outcome = apply_entry_direction(project_root, &blobs_dir, &entry, false)?;
-    journal.undo_stack.push(entry);
+    if entry.turns.is_empty() {
+        journal.push_undo(entry);
+    } else {
+        entry
+            .turns
+            .into_iter()
+            .for_each(|turn| journal.push_undo(turn));
+    }
     save_journal(&bucket, &journal)?;
     Ok(outcome)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn turn_undo_and_redo_restore_created_modified_deleted_and_app_db_without_git() {
-        let tmp = tempfile::tempdir().unwrap();
-        let proj = tmp.path().join("my-app");
-        let undo_base = tmp.path().join("undo-store");
-        fs::create_dir_all(proj.join(".recode")).unwrap();
-        fs::write(proj.join("index.html"), "<h1>v1</h1>").unwrap();
-        fs::write(proj.join("old.txt"), "keep me").unwrap();
-        fs::write(proj.join(".recode/app-db.json"), "{\"todos\":[1]}").unwrap();
-
-        {
-            let _guard = TurnUndoGuard::capture(&proj, &undo_base, "Add dark mode and todo");
-            fs::write(proj.join("index.html"), "<h1>v2 dark</h1>").unwrap();
-            fs::write(proj.join("new.css"), "body{background:#000}").unwrap();
-            fs::remove_file(proj.join("old.txt")).unwrap();
-            fs::write(proj.join(".recode/app-db.json"), "{\"todos\":[1,2]}").unwrap();
-        }
-
-        let st = status_with_base(&proj, &undo_base);
-        assert!(st.can_undo);
-        assert!(!st.can_redo);
-        assert_eq!(st.undo_entries.len(), 1);
-        assert!(st.undo_entries[0].touches_app_db);
-
-        let undone = undo_with_base(&proj, &undo_base, None).unwrap();
-        assert_eq!(undone.files_changed.len(), 4);
-        assert_eq!(
-            fs::read_to_string(proj.join("index.html")).unwrap(),
-            "<h1>v1</h1>"
-        );
-        assert_eq!(fs::read_to_string(proj.join("old.txt")).unwrap(), "keep me");
-        assert!(!proj.join("new.css").exists());
-        assert_eq!(
-            fs::read_to_string(proj.join(".recode/app-db.json")).unwrap(),
-            "{\"todos\":[1]}"
-        );
-
-        let redone = redo_with_base(&proj, &undo_base).unwrap();
-        assert_eq!(redone.files_changed.len(), 4);
-        assert_eq!(
-            fs::read_to_string(proj.join("index.html")).unwrap(),
-            "<h1>v2 dark</h1>"
-        );
-        assert!(proj.join("new.css").exists());
-        assert!(!proj.join("old.txt").exists());
-        assert_eq!(
-            fs::read_to_string(proj.join(".recode/app-db.json")).unwrap(),
-            "{\"todos\":[1,2]}"
-        );
-    }
-
-    /// A project and an undo folder of its own.
-    fn place() -> (tempfile::TempDir, PathBuf, PathBuf) {
-        let tmp = tempfile::tempdir().unwrap();
-        let project = tmp.path().join("project");
-        let undo = tmp.path().join("undo");
-        fs::create_dir_all(&project).unwrap();
-        (tmp, project, undo)
-    }
-
-    #[test]
-    fn a_file_that_was_too_large_to_capture_is_not_deleted_by_undo() {
-        let (_tmp, project, undo) = place();
-        fs::write(project.join("data.csv"), "x".repeat(600 * 1024)).unwrap();
-        fs::write(project.join("a.txt"), "before").unwrap();
-        let guard = TurnUndoGuard::capture(&project, &undo, "trim the data");
-        fs::write(project.join("data.csv"), "now it is small").unwrap();
-        fs::write(project.join("a.txt"), "after").unwrap();
-        drop(guard);
-        undo_with_base(&project, &undo, None).unwrap();
-        assert_eq!(fs::read_to_string(project.join("a.txt")).unwrap(), "before");
-        assert_eq!(
-            fs::read_to_string(project.join("data.csv")).unwrap(),
-            "now it is small"
-        );
-    }
-
-    #[test]
-    fn a_file_that_grew_past_the_limit_is_not_deleted_by_redo() {
-        let (_tmp, project, undo) = place();
-        fs::write(project.join("data.csv"), "small").unwrap();
-        fs::write(project.join("a.txt"), "before").unwrap();
-        let guard = TurnUndoGuard::capture(&project, &undo, "grow the data");
-        let large = "x".repeat(600 * 1024);
-        fs::write(project.join("data.csv"), &large).unwrap();
-        fs::write(project.join("a.txt"), "after").unwrap();
-        drop(guard);
-        undo_with_base(&project, &undo, None).unwrap();
-        redo_with_base(&project, &undo).unwrap();
-        assert_eq!(fs::read_to_string(project.join("data.csv")).unwrap(), large);
-    }
-
-    #[test]
-    fn undo_leaves_files_alone_that_only_came_under_the_file_limit() {
-        let (_tmp, project, undo) = place();
-        for i in 0..MAX_WORKSPACE_FILES + 5 {
-            fs::write(project.join(format!("f{i:05}.txt")), format!("{i}")).unwrap();
-        }
-        let guard = TurnUndoGuard::capture(&project, &undo, "delete one file");
-        fs::remove_file(project.join("f00000.txt")).unwrap();
-        drop(guard);
-        undo_with_base(&project, &undo, None).unwrap();
-        for i in 0..MAX_WORKSPACE_FILES + 5 {
-            assert!(
-                project.join(format!("f{i:05}.txt")).is_file(),
-                "f{i:05}.txt is gone"
-            );
-        }
-    }
-
-    #[test]
-    fn undo_refuses_to_overwrite_an_edit_made_after_the_turn() {
-        let (_tmp, project, undo) = place();
-        fs::write(project.join("a.txt"), "before").unwrap();
-        fs::write(project.join("b.txt"), "before").unwrap();
-        let guard = TurnUndoGuard::capture(&project, &undo, "edit both");
-        fs::write(project.join("a.txt"), "after").unwrap();
-        fs::write(project.join("b.txt"), "after").unwrap();
-        drop(guard);
-        fs::write(project.join("b.txt"), "the person's own work").unwrap();
-        let error = undo_with_base(&project, &undo, None).unwrap_err();
-        assert!(error.contains("b.txt"), "{error}");
-        // Nothing was written, and the entry is still there for later.
-        assert_eq!(fs::read_to_string(project.join("a.txt")).unwrap(), "after");
-        assert_eq!(
-            fs::read_to_string(project.join("b.txt")).unwrap(),
-            "the person's own work"
-        );
-        fs::write(project.join("b.txt"), "after").unwrap();
-        undo_with_base(&project, &undo, None).unwrap();
-        assert_eq!(fs::read_to_string(project.join("b.txt")).unwrap(), "before");
-    }
-}
+mod tests;

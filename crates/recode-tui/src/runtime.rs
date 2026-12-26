@@ -25,12 +25,14 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 
 mod helpers;
+mod rewind;
 mod sandbox;
 use helpers::{
     apply_model_switch, apply_redo_action, apply_undo_action, apply_until_spec, apply_web_teleport,
     collect_workspace_files, handle_bridge_envelope, open_resume_picker, resume_saved_take,
-    run_inline_shell, say_what_a_crash_left, show_rewind_commits,
+    run_inline_shell, say_what_a_crash_left,
 };
+use rewind::{open_rewind_picker, rewind};
 use sandbox::handle_sandbox_action;
 
 pub use crate::error::TuiError;
@@ -396,9 +398,13 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
                 state.push_shell_output(&cmd, &output, ok);
                 guard.terminal.draw(|frame| draw(frame, &state))?;
             }
-            UiAction::Rewind => {
-                let msg = show_rewind_commits(&workspace_root).await;
-                state.push_notice(&msg, false);
+            UiAction::OpenRewindPicker => {
+                open_rewind_picker(agent, &mut state).await;
+                guard.terminal.draw(|frame| draw(frame, &state))?;
+            }
+            UiAction::Rewind(request) => {
+                rewind(agent, &mut state, &request).await;
+                refresh_riffs(agent, &mut state).await;
                 guard.terminal.draw(|frame| draw(frame, &state))?;
             }
             UiAction::Sandbox(sb_cmd) => {

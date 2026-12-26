@@ -51,6 +51,7 @@ share, state, created_ms, updated_ms, message_count, totals }` (serde).
 | `set_title`, `add_tag`, `remove_tag`, `set_tags`, `set_pinned`, `set_shelved`, `set_hold`, `set_share`, `set_state` | `()` |
 | `tags_in_use()` | `Vec<(String, u64)>`, most used first |
 | `alt_take(&source, &upto_message, title)` | `Take` of kind `Alt` holding a copy of the history up to that message (same ids, numbers, bytes, bounce points, index text) |
+| `take_before(&source, &message)` | `Take` of kind `Alt` holding a copy of the history before that message; empty when it is the first |
 
 Tags: lowercase, at most `MAX_TAGS` (20) per take, `MAX_TAG_CHARS` (64) each, no spaces, colons,
 commas or quotes. `normalize_tag(raw)`.
@@ -139,7 +140,7 @@ process that sends requests for the take counts them together.
 | `release_claim(id)` | `()` | The request was never sent, or it is journaled as a model call and its cost is in the totals |
 | `settle_claim(id, Option<u64>)` | `()` | The request is journaled nowhere else, such as a helper's: the claim keeps its cost, `None` when unknown |
 | `track_spend(&take)` | `SpendClaimId` | A claim of nothing for a request journaled nowhere else and sent with no ceiling; settled like any claim, so the take keeps its cost |
-| `ceiling_spend(&take)` | `CeilingSpend { spent_micro_usd, claimed_micro_usd }` | Spent: the take's totals, its overdubs' totals and its settled claims, `None` if any is unknown |
+| `ceiling_spend(&take)` | `CeilingSpend { spent_micro_usd, claimed_micro_usd }` | Spent: the take's totals, its overdubs' totals and its settled claims, `None` if any is unknown. For a take of kind `Alt`, those of the takes it came from as well |
 | `settled_spend(&take)` | `SettledSpend { known_cost_micro_usd, unknown_costs }` | What the take's settled claims cost: its requests journaled nowhere else |
 
 Ending a claim that is not open fails with `claim_not_open`. A request for an overdub claims
