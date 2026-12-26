@@ -179,7 +179,7 @@ fn turns_of_another_conversation_stay() {
 #[test]
 fn turns_that_nobody_can_place_or_that_are_no_longer_kept_stop_it() {
     let mut place = Place::new(&[("a", "a0")]);
-    // As version 1.29.0 wrote it: no message.
+    // As version 1.29.1 wrote it: no message.
     drop({
         let guard = TurnUndoGuard::capture(&place.project, &place.undo, "old");
         place.write("a", "a1");

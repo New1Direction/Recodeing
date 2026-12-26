@@ -69,7 +69,7 @@ pub struct TurnUndoEntry {
     pub label: String,
     pub files: Vec<TurnFileDelta>,
     pub touches_app_db: bool,
-    /// The message that began the turn. `None` in entries of version 1.29.0 and earlier.
+    /// The message that began the turn. `None` in entries of version 1.29.1 and earlier.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
     /// For a rewind: the turns it took back, oldest first. Redoing it brings them back as they were.

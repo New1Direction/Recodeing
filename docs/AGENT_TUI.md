@@ -69,7 +69,7 @@ You can still go back in the conversation only.
 **Limits:** what commands did outside the project stays done: a database, a push, a commit, an installed package.
 What you changed in a file while a turn was running counts as that turn's. Files over 512 KB, or beyond the first 1,500
 files or 16 MB of a project, are not kept; one that changed is named and left as it is. Files go back at most 100 turns.
-Folders such as `node_modules`, `target` and `dist`, and changes from version 1.29.0 or earlier, are not covered. A message sent
+Folders such as `node_modules`, `target` and `dist`, and changes from version 1.29.1 or earlier, are not covered. A message sent
 while the agent was working cannot be chosen. The new conversation counts what the old one spent toward a
 [spend ceiling](REFERENCE.md#spend-ceiling). Another session at work in the same project does not notice that files went back.
 
