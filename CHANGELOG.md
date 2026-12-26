@@ -2,7 +2,7 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
-## [Unreleased]
+## [1.29.1] - 2026-12-26
 
 ### Fixed
 - **`booth.env_allow` passes the variables you name to commands (`crates/recode-tools/src/command/env_allow.rs`, [how](docs/REFERENCE.md#more-variables-for-commands)).** The setting was accepted, and nothing ever used it. **If you have set it, commands get those variables from this version on.** The run says at the start which ones. Their values are taken out of what commands print, so that a command that lists its environment does not hand a key to the model or the saved conversation. Patterns, Recodeing's own variables and those that load code into programs stop the run instead of being ignored. A project can name variables only once you trust it. Limits: the command itself has the value and can write it to a file, which the model can read.

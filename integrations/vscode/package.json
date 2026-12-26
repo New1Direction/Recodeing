@@ -2,7 +2,7 @@
   "name": "recodeing",
   "displayName": "Recodeing",
   "description": "Sandboxed coding agent Studio for VS Code, Cursor & Windsurf — Fix Problems, 5-Chapter File Tour, Background Worktree Tasks & PR Proof Receipts.",
-  "version": "1.29.0",
+  "version": "1.29.1",
   "publisher": "recodeing-local",
   "engines": {
     "vscode": "^1.85.0"
