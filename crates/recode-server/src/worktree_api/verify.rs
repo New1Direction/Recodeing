@@ -68,7 +68,7 @@ fn launcher() -> Option<std::path::PathBuf> {
 
 // The Rust test harness has no __jail subcommand. Use the native suite's real launcher.
 #[cfg(test)]
-fn launcher() -> Option<std::path::PathBuf> {
+pub(crate) fn launcher() -> Option<std::path::PathBuf> {
     static BIN: std::sync::OnceLock<Option<tempfile::TempDir>> = std::sync::OnceLock::new();
     let dir = BIN.get_or_init(|| {
         let dir = tempfile::tempdir().ok()?;
@@ -88,6 +88,18 @@ pub(crate) async fn sandbox_check(
     command: String,
     timeout: Duration,
     stop: Option<&StopSignal>,
+) -> (String, Option<i32>, String, String) {
+    sandbox_check_with_launcher(dir, command, timeout, stop, launcher()).await
+}
+
+/// An embedded dashboard may have a different host binary. Only the executable chosen by
+/// the local launcher can handle the jail request. Never look it up in the project or PATH.
+pub(crate) async fn sandbox_check_with_launcher(
+    dir: &Path,
+    command: String,
+    timeout: Duration,
+    stop: Option<&StopSignal>,
+    executable: Option<std::path::PathBuf>,
 ) -> (String, Option<i32>, String, String) {
     let cancelled = || {
         (
@@ -116,7 +128,7 @@ pub(crate) async fn sandbox_check(
             &recode_tools::ExecutionOptions {
                 booth: recode_tools::Booth::Required,
                 network: recode_core::config::BoothNetwork::Deny,
-                launcher: launcher(),
+                launcher: executable.filter(|exe| exe.is_absolute()),
                 cancel: Some(token),
                 skip_shell_change_report: true,
                 output_head_bytes: Some(1024),

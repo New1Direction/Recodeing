@@ -88,6 +88,10 @@ impl Deref for Place {
 
 impl Place {
     async fn open() -> Self {
+        Self::open_with(Path::new("/usr/bin/true")).await
+    }
+
+    async fn open_with(executable: &Path) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let project = temp.path().join("team-board");
         let home = temp.path().join("recode-home");
@@ -104,7 +108,7 @@ impl Place {
             recode_home: Some(home.clone()),
             ..CloudBindOptions::default()
         };
-        let dashboard = Dashboard::bind_with_cloud(config(&project), cloud)
+        let dashboard = Dashboard::bind_with_cloud(config(&project, executable), cloud)
             .await
             .unwrap();
         let url = dashboard.url();
@@ -181,9 +185,23 @@ fn says_where(message: &str, file: &Path) -> bool {
         .any(|path| message.contains(&format!("`{}` is damaged", path.display())))
 }
 
-fn config(project: &Path) -> DashboardConfig {
+// The integration test executable and /usr/bin/true cannot process a native jail request.
+// Use the same real launcher as the server unit tests, inside this test's temporary folder.
+fn native_launcher() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().display();
+    let built = Command::new("make")
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../native"))
+        .args([format!("BUILD={root}"), format!("{root}/test_jail")])
+        .status()
+        .unwrap();
+    assert!(built.success());
+    dir
+}
+
+fn config(project: &Path, executable: &Path) -> DashboardConfig {
     DashboardConfig {
-        executable: PathBuf::from("/usr/bin/true"),
+        executable: executable.to_owned(),
         project: project.to_path_buf(),
         child_args: Vec::new(),
         intro: SessionIntro {
@@ -237,7 +255,8 @@ fn different(list: &Value, field: &str) -> usize {
 
 #[tokio::test]
 async fn damaged_automation_files_are_reported_and_kept() {
-    let place = Place::open().await;
+    let launcher = native_launcher();
+    let place = Place::open_with(&launcher.path().join("test_jail")).await;
     let new = |name: &str| {
         let command = format!("echo {name} >> ran.txt");
         post(
@@ -315,7 +334,8 @@ fn find(folder: &Path, name: &str) -> Option<PathBuf> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn automations_saved_and_run_at_once_are_all_kept() {
     const JOBS: usize = 16;
-    let place = Place::open().await;
+    let launcher = native_launcher();
+    let place = Place::open_with(&launcher.path().join("test_jail")).await;
     let new = |job| {
         let body = json!({"name": format!("job {job}"), "command": format!("echo {job}")});
         post("/api/automations", body)

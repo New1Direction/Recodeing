@@ -247,9 +247,15 @@ struct Ran {
     output: String,
 }
 
-async fn run_line(line: &str, project: &Path, limit: Duration) -> Ran {
-    let (verdict, code, text, _) =
-        crate::worktree_api::verify::sandbox_check(project, line.to_owned(), limit, None).await;
+async fn run_line(line: &str, project: &Path, limit: Duration, launcher: &Path) -> Ran {
+    let (verdict, code, text, _) = crate::worktree_api::verify::sandbox_check_with_launcher(
+        project,
+        line.to_owned(),
+        limit,
+        None,
+        Some(launcher.to_owned()),
+    )
+    .await;
     let is_ok = verdict == "passed";
     let summary = match (is_ok, code) {
         (true, _) => "Sandboxed command passed.".to_string(),
@@ -263,10 +269,14 @@ async fn run_line(line: &str, project: &Path, limit: Duration) -> Ran {
     }
 }
 
-async fn execute_automation_job(project: &Path, job: &Automation) -> AutomationRun {
+async fn execute_automation_job(
+    project: &Path,
+    job: &Automation,
+    launcher: &Path,
+) -> AutomationRun {
     let started = now_ms();
     let ran = if let Some(line) = job_command(job) {
-        run_line(line, project, RUN_TIMEOUT).await
+        run_line(line, project, RUN_TIMEOUT, launcher).await
     } else {
         let mut entries = Vec::new();
         if let Ok(rd) = fs::read_dir(project) {
@@ -333,7 +343,7 @@ async fn run_due_automations(state: &Shared) -> Result<(), StateFileError> {
         if !job_is_approved(state, &project, &job)? {
             mark_needs_approval(state, &project, &job)?;
         } else if claim(state, &project, &job.id, now)? {
-            let run = execute_automation_job(&project, &job).await;
+            let run = execute_automation_job(&project, &job, &state.config.executable).await;
             record_run(state, &project, &run)?;
         }
     }
@@ -586,7 +596,7 @@ pub(crate) async fn run_automation_now(
         .and_then(|command| approve_command(&state, &project, command).err())
         .map(|refusal| refusal.to_string());
 
-    let run = execute_automation_job(&project, &job).await;
+    let run = execute_automation_job(&project, &job, &state.config.executable).await;
     if let Err(error) = record_run(&state, &project, &run) {
         return Refusal::from(error).answer_with(&state, json!({ "run": run }));
     }
@@ -651,23 +661,50 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn a_relative_launcher_cannot_run_a_command() {
+        let folder = tempfile::tempdir().unwrap();
+        let ran = run_line(
+            "touch unexpected",
+            folder.path(),
+            RUN_TIMEOUT,
+            Path::new("recode"),
+        )
+        .await;
+        assert!(!ran.is_ok);
+        assert!(!folder.path().join("unexpected").exists());
+    }
+
+    #[tokio::test]
     async fn a_line_that_leaves_something_running_has_failed_and_all_of_it_is_stopped() {
+        let launcher = crate::worktree_api::verify::launcher().expect("build the native launcher");
         let folder = tempfile::tempdir().unwrap();
         let limit = Duration::from_secs(1);
-        let ran = run_line("(sleep 3; touch late) & exit 0", folder.path(), limit).await;
+        let ran = run_line(
+            "(sleep 3; touch late) & exit 0",
+            folder.path(),
+            limit,
+            &launcher,
+        )
+        .await;
         assert!(!ran.is_ok);
         if !recode_ffi::probe_jail().is_ok_and(|caps| caps.fs_confine && caps.net_deny) {
             assert!(!folder.path().join("late").exists());
             return;
         }
         assert!(ran.output.contains("left work running"), "{}", ran.output);
-        let slow = run_line("sleep 10", folder.path(), limit).await;
+        let slow = run_line("sleep 10", folder.path(), limit, &launcher).await;
         assert!(!slow.is_ok);
         assert_eq!(slow.output, "Verify timed out after 1s.");
         tokio::time::sleep(Duration::from_secs(3)).await;
         assert!(!folder.path().join("late").exists());
 
-        let ran = run_line("echo a; echo b >&2; exit 4", folder.path(), RUN_TIMEOUT).await;
+        let ran = run_line(
+            "echo a; echo b >&2; exit 4",
+            folder.path(),
+            RUN_TIMEOUT,
+            &launcher,
+        )
+        .await;
         assert!(!ran.is_ok);
         let lines: Vec<_> = ran.output.lines().collect();
         assert!(
