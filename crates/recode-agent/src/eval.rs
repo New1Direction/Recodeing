@@ -886,6 +886,7 @@ mod code_tests {
                 .current_dir(temp.path())
                 .env_clear()
                 .env("PATH", "/usr/bin:/bin")
+                .env("TMPDIR", temp.path())
                 .output()
                 .unwrap();
             assert!(
@@ -954,6 +955,7 @@ mod code_tests {
                     .current_dir(temp.path())
                     .env_clear()
                     .env("PATH", "/usr/bin:/bin")
+                    .env("TMPDIR", temp.path())
                     .output()
                     .unwrap();
                 assert!(

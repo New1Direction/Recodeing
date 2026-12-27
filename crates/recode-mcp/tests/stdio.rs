@@ -167,6 +167,7 @@ async fn subscription_warning_redacts_values_given_to_the_server() {
                 .env_clear()
                 .env("PATH", "/usr/bin:/bin")
                 .env("HOME", home.path())
+                .env("TMPDIR", home.path())
                 .env(CHILD, "1")
                 .env(MODE, mode)
                 .args([
@@ -1378,6 +1379,7 @@ async fn inherited_environment_values_are_redacted_from_server_diagnostics() {
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", home.path())
+            .env("TMPDIR", home.path())
             .env("HTTPS_PROXY", PROXY)
             .env("RECODE_FIXTURE_EXTRA", EXTRA)
             .env(ODD_NAME, ODD_VALUE)
