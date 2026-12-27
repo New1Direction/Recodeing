@@ -268,7 +268,7 @@ test('F14: interactive PTY TUI renders tool call and diff status and completes t
     }),
     {
       model: 'claude-sonnet-5-5',
-      text: 'TOOL_DIFF_TURN_COMPLETE',
+      text: 'TOOL_DIFF_TURN_COMPLETE', chunks: 1, // A spinner can redraw between deltas in the PTY transcript.
     },
   ]);
 

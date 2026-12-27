@@ -32,6 +32,8 @@ private func shutdown(_ app: AppDelegate) {
     let proc = app.server
     app.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
     proc?.waitUntilExit()
+    check(app.browserRequests.isEmpty, "the headless launch requested an external browser")
+    check(app.webView.url == nil && !app.webView.isLoading, "the test tried to load the mock server")
 }
 
 @main
@@ -82,6 +84,23 @@ enum CloudWindowTestRunner {
         let mode = (attrs?[.posixPermissions] as? NSNumber)?.intValue ?? 0
         check(mode & 0o777 == 0o600, "cloud.url must have 0600 permissions, got \(String(mode, radix: 8))")
         Launch.writeProject(projectOne)
+
+        // A delayed WebKit request can arrive after the old dashboard's origin is cleared.
+        let routing = AppDelegate()
+        let fragment = String(repeating: "0123456789abcdef", count: 4)
+        let launch = URL(string: "http://127.0.0.1:45123/#" + fragment)!
+        for origin in [nil, "http://127.0.0.1:45124", "http://127.0.0.1:45123"] {
+            routing.origin = origin
+            check(routing.isOwnPage(launch) == (origin == "http://127.0.0.1:45123"),
+                "only the live dashboard may load inside the app")
+            routing.openOutside(launch)
+            check(routing.browserRequests.isEmpty, "a dashboard session link escaped to the browser")
+        }
+        let login = URL(string: "https://example.org/sign-in")!
+        let preview = URL(string: "http://127.0.0.1:45125/preview")!
+        routing.openOutside(login)
+        routing.openOutside(preview)
+        check(routing.browserRequests == [login, preview], "ordinary browser links must still work")
 
         // 1. Startup always boots the local session even when a saved Cloud Box URL exists and is unreachable.
         let app = AppDelegate()

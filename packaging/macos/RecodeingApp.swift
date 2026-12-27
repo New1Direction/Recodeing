@@ -37,7 +37,7 @@ private let confTemplate = """
 
     """
 private let backgroundColor = NSColor(red: 0.043, green: 0.047, blue: 0.063, alpha: 1)
-private let linkPattern = try! NSRegularExpression(  // A fixed pattern; it cannot fail to compile.
+let dashboardLinkPattern = try! NSRegularExpression(  // A fixed pattern; it cannot fail to compile.
     pattern: "http://127\\.0\\.0\\.1:[0-9]+/#[0-9a-f]{64}")
 
 /// What to start, read from launch.conf as plain text. Nothing in the file is executed.
@@ -243,6 +243,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     var server: Process?
     var serverGeneration = 0
     var origin: String?
+    #if RECODE_WINDOW_TESTS
+        var browserRequests: [URL] = []
+    #endif
     var pending = Data()
     private var isQuitting = false
     var isRestarting = false
@@ -260,7 +263,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         }
         buildMenu()
         buildWindow()
-        RecodeMenuBarController.shared.install(delegate: self)
+        #if !RECODE_WINDOW_TESTS
+            RecodeMenuBarController.shared.install(delegate: self)
+        #endif
         openLog()
         recodeActivateApp()
         guard Launch.read().arguments.contains("--demo") else {
@@ -684,7 +689,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             pending.removeSubrange(pending.startIndex...newline)
             let line = String(decoding: lineData, as: UTF8.self)
             let range = NSRange(line.startIndex..., in: line)
-            if let match = linkPattern.firstMatch(in: line, range: range),
+            if let match = dashboardLinkPattern.firstMatch(in: line, range: range),
                 let found = Range(match.range, in: line)
             {
                 if origin == nil { open(link: String(line[found])) }
@@ -698,8 +703,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         guard let url = URL(string: link), let port = url.port else { return }
         let base = "http://127.0.0.1:\(port)"
         origin = base
-        RecodeMenuBarController.shared.connect(origin: base, token: url.fragment ?? "")
-        webView.load(URLRequest(url: url))
+        #if !RECODE_WINDOW_TESTS
+            RecodeMenuBarController.shared.connect(origin: base, token: url.fragment ?? "")
+            webView.load(URLRequest(url: url))
+        #endif
     }
 
     private func serverStopped(status code: Int32) {

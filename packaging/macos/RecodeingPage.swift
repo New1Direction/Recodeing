@@ -55,7 +55,17 @@ extension AppDelegate {
 
     func openOutside(_ url: URL?) {
         guard let url, url.scheme == "https" || url.scheme == "http" else { return }
-        NSWorkspace.shared.open(url)
+        // WebKit may deliver the previous launch after a project switch cleared its origin.
+        // A dashboard session link belongs only in the app, even when its server is gone.
+        let address = url.absoluteString
+        let range = NSRange(address.startIndex..., in: address)
+        guard dashboardLinkPattern.firstMatch(in: address, options: .anchored, range: range) == nil
+        else { return }
+        #if RECODE_WINDOW_TESTS
+            browserRequests.append(url)
+        #else
+            NSWorkspace.shared.open(url)
+        #endif
     }
 
     /// The window only ever shows Recodeing. A link to anywhere else opens in the browser.
