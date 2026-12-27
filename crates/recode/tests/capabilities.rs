@@ -1,13 +1,12 @@
 use serde_json::Value;
-use std::process::Command;
+
+mod common;
 
 #[test]
 fn capabilities_are_available_without_home_model_credentials_or_project_writes() {
     let temp = tempfile::tempdir().unwrap();
     let state = temp.path().join("state");
-    let output = Command::new(env!("CARGO_BIN_EXE_recode"))
-        .current_dir(temp.path())
-        .env_clear()
+    let output = common::cli_in(temp.path())
         .env("RECODE_HOME", &state)
         .env("RECODE_MODEL", "configured-but-unused")
         .arg("capabilities")
