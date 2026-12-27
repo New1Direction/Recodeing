@@ -54,8 +54,9 @@
         </div>
         <p id="copy-status" class="visually-hidden" aria-live="polite"></p>
         <p class="after">
-          Paste into Terminal on macOS or Linux. It installs <code>recode</code> and, on a Mac,
-          <code>Recodeing.app</code>. Then, in a project:
+          Paste into Terminal on macOS or Linux, or install the CLI with Homebrew:
+          <code>brew install New1Direction/tap/recode</code>. The script installs
+          <code>recode</code> and, on a Mac, <code>Recodeing.app</code>. Then, in a project:
           <code>recode --full-auto -p "make the failing tests pass"</code>
         </p>
       </section>
@@ -159,9 +160,10 @@
             not notarized.
           </li>
           <li>
-            <strong>A published comparison.</strong> The last comparison with Claude Code was
-            recorded before its graders were fixed and has not been rerun, so no figure is
-            quoted here.
+            <strong>Benchmarks beyond one Mac.</strong> On 20 December 2026, Recodeing 1.23.1 and
+            Claude Code showed no measured pass-rate difference on our 32-task hard suite (45/64
+            vs 48/64, one Mac, Claude plan).
+            <a href="https://github.com/New1Direction/Recodeing/blob/main/RESULTS_2026-12-20.md">Full results and limits</a>.
           </li>
           <li>
             <strong>The same limits everywhere.</strong> The newer features in the Mac app (the
@@ -173,13 +175,15 @@
       </section>
 
       <section class="try">
-        <a class="button primary-btn" href="https://github.com/New1Direction/Recodeing/blob/main/docs/TRY_IT.md">Read the quickstart</a>
+        <a class="button primary-btn" href="https://github.com/New1Direction/Recodeing/blob/main/docs/WALKAWAY_PROOF.md">Watch the live Walk-Away proof</a>
+        <a class="button" href="https://github.com/New1Direction/Recodeing/blob/main/docs/TRY_IT.md">Read the quickstart</a>
         <a class="button" href="./app/">Open the browser preview</a>
       </section>
     </main>
 
     <footer class="links">
       <a href="./docs/">Documentation</a>
+      <a href="https://github.com/New1Direction/Recodeing/blob/main/docs/WALKAWAY_PROOF.md">Walk-Away proof</a>
       <a href="https://github.com/New1Direction/Recodeing/blob/main/CHANGELOG.md">Changelog (v1.32.0)</a>
       <a href="https://github.com/New1Direction/Recodeing/blob/main/docs/SAFETY.md">Safety and boundaries</a>
       <a href="https://github.com/New1Direction/Recodeing/blob/main/docs/BENCHMARKS.md">Benchmark method</a>
