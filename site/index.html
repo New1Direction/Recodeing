@@ -5,17 +5,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'"
     />
-    <title>Recodeing: the frontier coding agent you actually own</title>
+    <title>Recodeing: give your coding agent a task and walk away</title>
     <meta
       name="description"
-      content="The frontier coding agent you actually own. Its commands run in your operating system's sandbox with the network off, it can't push, and a spend ceiling you set holds. Open source, for macOS and Linux."
+      content="Give your coding agent a task and walk away. Open-source Rust coding agent that runs commands in your OS sandbox with the network off, git push blocked, and a Kani-verified spend ceiling. macOS and Linux."
     />
     <meta property="og:title" content="Recodeing" />
     <meta
       property="og:description"
-      content="The frontier coding agent you actually own. OS sandbox with the network off, no push, a spend ceiling you set. Open source, for macOS and Linux."
+      content="Give your coding agent a task and walk away. OS sandbox with the network off, git push blocked, Kani-verified spend ceiling, and BYO Claude/ChatGPT/Gemini plans. Open source, macOS and Linux."
     />
     <meta name="theme-color" content="#0b0c10" />
     <link rel="icon" href="orb.png" />
@@ -30,6 +30,7 @@
       </a>
       <nav class="top-nav" aria-label="Site">
         <a class="quiet" href="./docs/">Docs</a>
+        <a class="quiet" href="https://github.com/New1Direction/Recodeing/blob/main/docs/WALKAWAY_PROOF.md">Walk-Away Proof</a>
         <a class="quiet" href="./app/">Preview</a>
         <a class="quiet" href="https://github.com/New1Direction/Recodeing">GitHub</a>
       </nav>
@@ -37,147 +38,198 @@
 
     <main>
       <section class="intro">
-        <h1>The frontier coding agent you actually own.</h1>
+        <h1>Give your coding agent a task and walk away.</h1>
         <p class="pitch">
-          Give it a task and walk away. Its commands run in your operating system's sandbox with
-          the network off, it can't push to your remote, and a spend ceiling you set holds back
-          any request that would pass it. Use the Claude, ChatGPT or Gemini plan you already pay
-          for, an API key, or a local model.
+          Open-source Rust coding agent that runs every command in your OS sandbox with the network
+          off, <code>git push</code> blocked, and a formally checked spend ceiling. Use the
+          Claude, ChatGPT, or Gemini plan you already pay for&mdash;or an API key or local model.
         </p>
+        <div class="hero-cta-row">
+          <a class="button primary-btn" href="./app/">Try Browser Preview</a>
+          <a class="button" href="https://github.com/New1Direction/Recodeing/blob/main/docs/WALKAWAY_PROOF.md">Reproduce the Walk-Away Proof</a>
+          <a class="button quiet-btn" href="https://github.com/New1Direction/Recodeing/blob/main/docs/TRY_IT.md">Quickstart</a>
+        </div>
+        <p class="hero-sub">MIT / Apache 2.0 &middot; macOS &amp; Linux &middot; Zero telemetry</p>
       </section>
 
+      <figure class="shot hero-showcase">
+        <video
+          class="hero-video"
+          src="walkaway-proof.mp4"
+          poster="walkaway-proof-receipt.png"
+          preload="metadata"
+          controls
+          playsinline
+          muted
+          width="1280"
+          height="760"
+        ></video>
+        <figcaption>
+          Unscripted <code>recode 1.32.0</code> run (<code>claude-sonnet-5-5</code>, macOS
+          Seatbelt): pre-flight <code>--max-cost 0.10</code> halted at 0 requests;
+          <code>--full-auto --max-cost 2.00</code> fixed 2 bugs to 3/3 passing tests for
+          <code>$0.0296</code> while blocking <code>.env</code>, <code>curl</code>, and
+          <code>git push</code>; verified <code>recode proof</code> receipt; atomic
+          <code>recode undo</code> / <code>recode redo</code>.
+          <a href="https://github.com/New1Direction/Recodeing/blob/main/docs/WALKAWAY_PROOF.md">Exact commands &amp; JSON receipt</a>.
+        </figcaption>
+      </figure>
+
       <section class="install" aria-labelledby="install-title">
-        <h2 id="install-title" class="visually-hidden">Install</h2>
+        <h2 id="install-title" class="section-heading">Install in two steps</h2>
+        <p class="dev-cli-label">1. Install</p>
+        <div class="install-tabs" role="tablist" aria-label="Install method">
+          <button
+            class="install-tab active"
+            type="button"
+            role="tab"
+            aria-selected="true"
+            data-cmd="curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh"
+            data-after="macOS & Linux. Downloads SHA-256 verified binaries with Sigstore provenance into ~/.local/bin/recode and (on Mac) ~/Applications/Recodeing.app."
+          >
+            Install script (CLI + Mac app)
+          </button>
+          <button
+            class="install-tab"
+            type="button"
+            role="tab"
+            aria-selected="false"
+            data-cmd="brew install New1Direction/tap/recode"
+            data-after="macOS & Linux. Installs the recode CLI only from New1Direction/homebrew-tap (does not install Recodeing.app)."
+          >
+            Homebrew (CLI only)
+          </button>
+          <button
+            class="install-tab"
+            type="button"
+            role="tab"
+            aria-selected="false"
+            data-cmd="git clone https://github.com/New1Direction/Recodeing.git &amp;&amp; cd Recodeing &amp;&amp; cargo build --release -p recode --bin recode"
+            data-after="Requires Rust 1.92+, Cargo, and a C/C++ toolchain. Builds ./target/release/recode locally."
+          >
+            Build from source
+          </button>
+        </div>
         <div class="command">
           <code id="command">curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh</code>
           <button id="copy" type="button">Copy</button>
         </div>
         <p id="copy-status" class="visually-hidden" aria-live="polite"></p>
-        <p class="after">
-          Paste into Terminal on macOS or Linux, or install the CLI with Homebrew:
-          <code>brew install New1Direction/tap/recode</code>. The script installs
-          <code>recode</code> and, on a Mac, <code>Recodeing.app</code>. Then, in a project:
-          <code>recode --full-auto -p "make the failing tests pass"</code>
+        <p id="install-after" class="after">
+          macOS &amp; Linux. Downloads SHA-256 verified binaries with Sigstore provenance into
+          ~/.local/bin/recode and (on Mac) ~/Applications/Recodeing.app.
         </p>
-      </section>
 
-      <figure class="shot">
-        <img
-          src="terminal-ui.png"
-          width="2200"
-          height="1520"
-          alt="Recodeing's terminal UI: a request to fix an off-by-one, the model's reasoning, a file read, a one-line patch shown as a diff, cargo test passing inside the sandbox, and the reply."
-        />
-        <figcaption>
-          <code>recode</code> fixing an off-by-one, with <code>cargo test</code> run inside the
-          sandbox.
-        </figcaption>
-      </figure>
-
-      <section class="matrix-wrap" aria-labelledby="limits-title">
-        <h2 id="limits-title" class="section-heading">What holds while you are away</h2>
-        <div class="table-scroll">
-          <table class="matrix">
-            <thead>
-              <tr>
-                <th scope="col">Limit</th>
-                <th scope="col">What it means</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>Commands run in the OS sandbox</td>
-                <td>
-                  Seatbelt on macOS, Landlock and seccomp on Linux. A command can write only in
-                  the project, the temp folder and folders you list. If the sandbox can't be
-                  applied, the command does not run.
-                </td>
-              </tr>
-              <tr>
-                <td>No network</td>
-                <td>Commands get no network unless you turn it on.</td>
-              </tr>
-              <tr>
-                <td>Credential stores unreadable</td>
-                <td>
-                  On macOS, commands can't read <code>~/.ssh</code>, <code>~/.aws</code>,
-                  <code>~/.config/gh</code> or Recodeing's saved keys. On Linux the sandbox can't
-                  hide a file.
-                </td>
-              </tr>
-              <tr>
-                <td>No push</td>
-                <td>
-                  <code>git push</code> is blocked, so nothing leaves your machine until you have
-                  looked at it.
-                </td>
-              </tr>
-              <tr>
-                <td>A spend ceiling</td>
-                <td>
-                  A request is sent only when the most it could cost still fits under the ceiling
-                  you set. The rule that decides is model-checked with Kani.
-                </td>
-              </tr>
-              <tr>
-                <td>A history the model can't rewrite</td>
-                <td>
-                  Every message is stored with the model's tool calls and their results, and the
-                  database refuses to change or delete one. It is not tamper-evident: you can
-                  still edit the file.
-                </td>
-              </tr>
-            </tbody>
-          </table>
+        <div class="install-step-two">
+          <p class="dev-cli-label">2. Run inside any repo</p>
+          <div class="command command-static">
+            <code>recode --full-auto --max-cost 2.00 -p "make the failing tests pass"</code>
+          </div>
         </div>
       </section>
 
-      <section class="points" aria-labelledby="points-title">
-        <h2 id="points-title" class="section-heading">What it works with</h2>
-        <ul role="list">
-          <li>
-            <strong>The plan you already pay for.</strong> A Claude, ChatGPT or Gemini plan you
-            are signed in to, an API key (Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter), or a
-            local model through Ollama or LM Studio.
-          </li>
-          <li>
-            <strong>A terminal, a Mac app, or your editor.</strong> <code>recode</code> in a
-            terminal, <code>recode open</code> for the Mac app on the same project, and an
-            extension for VS Code, Cursor and Windsurf that you build from the repository.
-          </li>
-          <li>
-            <strong>More than one agent.</strong> <code>/swarm</code> runs a coordinator and
-            workers in separate git worktrees, and you check the result before it merges.
-          </li>
-        </ul>
+      <section class="pillars" aria-labelledby="limits-title">
+        <h2 id="limits-title" class="section-heading">Six hard guardrails while you are away</h2>
+        <div class="pillar-grid guarantee-grid">
+          <article class="pillar-card">
+            <h3>OS-level sandbox</h3>
+            <p>
+              Seatbelt on macOS, Landlock and seccomp on Linux. Writes are confined to your
+              project, temp dir, and folders you allow&mdash;if the sandbox can't be applied, the
+              command refuses to run.
+            </p>
+          </article>
+          <article class="pillar-card">
+            <h3>Offline by default</h3>
+            <p>
+              Commands run with no network access unless you pass <code>--booth-network</code> or
+              explicitly approve a call outside the sandbox.
+            </p>
+          </article>
+          <article class="pillar-card">
+            <h3>Protected credentials</h3>
+            <p>
+              On macOS, Seatbelt hides <code>~/.ssh</code>, <code>~/.aws</code>,
+              <code>~/.config/gh</code>, and Recodeing's keys from commands; file tools refuse
+              <code>.env*</code>. <em>Linux sandboxes can't hide files.</em>
+            </p>
+          </article>
+          <article class="pillar-card">
+            <h3>Zero accidental pushes</h3>
+            <p>
+              <code>git push</code> and outward push commands are blocked under
+              <code>--full-auto</code> and <code>--no-push</code>. Nothing leaves your machine
+              until you inspect the diff.
+            </p>
+          </article>
+          <article class="pillar-card">
+            <h3>Kani-verified spend cap</h3>
+            <p>
+              <code>--max-cost USD</code> halts a request before sending if worst-case output
+              could pass your ceiling. The reservation rule is model-checked with Kani.
+            </p>
+          </article>
+          <article class="pillar-card">
+            <h3>History the model can't rewrite</h3>
+            <p>
+              Messages, tool calls, and results are kept in SQLite tables that refuse updates or
+              deletes, paired with atomic <code>recode undo</code> / <code>recode redo</code>.
+              <em>Run totals update in place; the file is not tamper-evident.</em>
+            </p>
+          </article>
+        </div>
       </section>
 
-      <section class="points" aria-labelledby="not-yet-title">
-        <h2 id="not-yet-title" class="section-heading">What it does not do yet</h2>
-        <ul role="list">
-          <li>
-            <strong>Windows.</strong> There is no Windows build. The Mac app is signed ad hoc,
-            not notarized.
-          </li>
-          <li>
-            <strong>Benchmarks beyond one Mac.</strong> On 20 December 2026, Recodeing 1.23.1 and
-            Claude Code showed no measured pass-rate difference on our 32-task hard suite (45/64
-            vs 48/64, one Mac, Claude plan).
-            <a href="https://github.com/New1Direction/Recodeing/blob/main/RESULTS_2026-12-20.md">Full results and limits</a>.
-          </li>
-          <li>
-            <strong>The same limits everywhere.</strong> The newer features in the Mac app (the
-            app builder, remote agents, phone pairing) keep fewer of the limits
-            above.
-            <a href="https://github.com/New1Direction/Recodeing#also-in-this-repository">The README lists which</a>.
-          </li>
-        </ul>
+      <section class="pillars" aria-labelledby="works-title">
+        <h2 id="works-title" class="section-heading">Works how you already work</h2>
+        <div class="pillar-grid workflow-grid">
+          <article class="pillar-card">
+            <h3>Your existing AI plan</h3>
+            <p>
+              Sign in with your <strong>Claude</strong>, <strong>ChatGPT</strong>, or
+              <strong>Gemini</strong> subscription, bring API keys (Anthropic, OpenAI, Gemini,
+              DeepSeek, OpenRouter), or run local models via Ollama or LM Studio.
+            </p>
+          </article>
+          <article class="pillar-card">
+            <h3>Terminal, Mac app, or editor</h3>
+            <p>
+              Run <code>recode</code> in your terminal, <code>recode open</code> for the native
+              Mac app on the same project, connect Zed or T3 Code over ACP, or install the VS
+              Code / Cursor / Windsurf <code>.vsix</code>.
+            </p>
+          </article>
+          <article class="pillar-card">
+            <h3>Multi-agent <code>/swarm</code></h3>
+            <p>
+              Spin up a coordinator and specialist workers in isolated Git worktrees with a shared
+              board, then verify and merge only what passes.
+            </p>
+          </article>
+        </div>
       </section>
 
-      <section class="try">
-        <a class="button primary-btn" href="https://github.com/New1Direction/Recodeing/blob/main/docs/WALKAWAY_PROOF.md">Watch the live Walk-Away proof</a>
-        <a class="button" href="https://github.com/New1Direction/Recodeing/blob/main/docs/TRY_IT.md">Read the quickstart</a>
-        <a class="button" href="./app/">Open the browser preview</a>
+      <section class="pillars" aria-labelledby="tradeoffs-title">
+        <h2 id="tradeoffs-title" class="section-heading">Honest benchmarks &amp; tradeoffs</h2>
+        <div class="pillar-grid tradeoffs-grid">
+          <article class="pillar-card">
+            <h3>Benchmarks</h3>
+            <p>
+              On our 32-task hard suite (20 December 2026, Claude Sonnet 5.5, single Mac, Claude
+              plan), Recodeing 1.23.1 passed <strong>45/64 vs. Claude Code's 48/64</strong>&mdash;no
+              measured difference outside noise.
+              <a href="https://github.com/New1Direction/Recodeing/blob/main/RESULTS_2026-12-20.md">Full methodology &amp; limits</a>.
+            </p>
+          </article>
+          <article class="pillar-card">
+            <h3>Current caveats</h3>
+            <p>
+              macOS and Linux only (no native Windows build); <code>Recodeing.app</code> is signed
+              ad hoc rather than Apple-notarized; newer Mac app features (app builder, remote
+              agents, phone pairing) keep fewer CLI sandbox defaults&mdash;<a href="https://github.com/New1Direction/Recodeing#also-in-this-repository">see exact boundaries</a>.
+            </p>
+          </article>
+        </div>
       </section>
     </main>
 
