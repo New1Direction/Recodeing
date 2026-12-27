@@ -48,8 +48,8 @@ page.write_text(html, encoding="utf-8")
 PY
 
 # The landing page, with the few files it shares with the app and the README.
-cp "$ROOT_DIR/site/index.html" "$ROOT_DIR/site/landing.css" "$ROOT_DIR/site/landing-proofs.css" \
-  "$ROOT_DIR/site/landing.js" "$ROOT_DIR/site/sw.js" "$OUT/"
+cp "$ROOT_DIR/site/index.html" "$ROOT_DIR/site/landing.css" "$ROOT_DIR/site/landing-machines.css" \
+  "$ROOT_DIR/site/landing.js" "$ROOT_DIR/site/landing-machines.js" "$ROOT_DIR/site/sw.js" "$OUT/"
 if [[ -f "$ROOT_DIR/site/CNAME" ]]; then
   cp "$ROOT_DIR/site/CNAME" "$OUT/CNAME"
 fi

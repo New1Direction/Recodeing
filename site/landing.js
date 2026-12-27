@@ -1,345 +1,426 @@
-// Recodeing landing page: ?mode=web redirect, 4-tab install dock + Copy,
-// Live Sandbox Probe (macOS Seatbelt vs Linux Landlock+seccomp), and Kani Spend Cap simulator.
+// Landing page core controls: ?mode=web redirect, Web Audio synth, [CRT], install rack,
+// dual-mode containment stage, and live sandbox probe. Zero external dependencies, strict CSP.
 (function (win) {
-  const RESET_AFTER_MS = 2000;
-  const SPENT_BASE = 1.4;
-  const METER_MAX = 10.0;
-
-  if (new URLSearchParams(win.location.search).get("mode") === "web") {
-    win.location.replace(`./app/${win.location.search}${win.location.hash}`);
+  var params = new URLSearchParams(win.location.search);
+  if (params.get("mode") === "web") {
+    win.location.replace("./app/" + win.location.search + win.location.hash);
     return;
   }
 
-  function bindCopyButton(doc, button, codeEl, statusEl, label) {
-    if (!button || !codeEl) return;
-    let timer = 0;
-    button.addEventListener("click", async () => {
-      const text = codeEl.textContent.trim();
-      try {
-        await win.navigator.clipboard.writeText(text);
-        button.textContent = "Copied";
-        button.dataset.state = "copied";
-        if (statusEl) statusEl.textContent = `Copied the ${label}.`;
-      } catch {
-        const range = doc.createRange();
-        range.selectNodeContents(codeEl);
-        const selection = win.getSelection();
-        selection.removeAllRanges();
-        selection.addRange(range);
-        button.textContent = "Selected";
-        if (statusEl) {
-          statusEl.textContent = `Couldn't copy. The ${label} is selected: copy it from there.`;
-        }
-      }
-      win.clearTimeout(timer);
-      timer = win.setTimeout(() => {
-        button.textContent = "Copy";
-        delete button.dataset.state;
-      }, RESET_AFTER_MS);
-    });
+  var doc = win.document;
+
+  // Optional zero-dependency Web Audio synthesizer (muted by default).
+  var sfxOn = false;
+  var audioCtx = null;
+
+  function ensureAudio() {
+    var Ctx = win.AudioContext || win.webkitAudioContext;
+    if (!Ctx) return null;
+    if (!audioCtx) audioCtx = new Ctx();
+    if (audioCtx.state === "suspended" && typeof audioCtx.resume === "function") {
+      audioCtx.resume();
+    }
+    return audioCtx;
   }
 
-  function wireInstall(doc) {
-    const button = doc.getElementById("copy");
-    const command = doc.getElementById("command");
-    const status = doc.getElementById("copy-status");
-    const after = doc.getElementById("install-after");
-    if (!button || !command || !status) return;
+  function tone(freq, dur, type, gainVal, delay) {
+    var ctx = ensureAudio();
+    if (!ctx) return;
+    var now = ctx.currentTime + (delay || 0);
+    var osc = ctx.createOscillator();
+    var gain = ctx.createGain();
+    osc.type = type || "triangle";
+    osc.frequency.setValueAtTime(freq, now);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(gainVal || 0.06, now + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+  }
 
-    bindCopyButton(doc, button, command, status, "install command");
-    bindCopyButton(
-      doc,
-      doc.getElementById("copy-run"),
-      doc.getElementById("run-command"),
-      doc.getElementById("copy-run-status"),
-      "run command",
-    );
-
-    if (typeof doc.querySelectorAll !== "function") return;
-    const tabs = Array.from(doc.querySelectorAll(".install-tab[data-cmd]"));
-    for (const tab of tabs) {
-      tab.addEventListener("click", () => {
-        for (const t of tabs) {
-          const active = t === tab;
-          t.classList.toggle("active", active);
-          t.setAttribute("aria-selected", active ? "true" : "false");
-        }
-        command.textContent = tab.getAttribute("data-cmd") || "";
-        if (after && tab.getAttribute("data-after")) {
-          after.textContent = tab.getAttribute("data-after");
-        }
-        button.textContent = "Copy";
-        delete button.dataset.state;
-      });
+  function playSfx(kind) {
+    if (!sfxOn) return;
+    try {
+      if (kind === "click") {
+        tone(920, 0.032, "square", 0.035, 0);
+      } else if (kind === "deny") {
+        tone(148, 0.13, "sawtooth", 0.065, 0);
+        tone(110, 0.14, "sawtooth", 0.055, 0.06);
+      } else if (kind === "warn") {
+        tone(440, 0.08, "square", 0.045, 0);
+        tone(340, 0.11, "square", 0.045, 0.085);
+      } else if (kind === "pass") {
+        tone(587.33, 0.09, "triangle", 0.055, 0);
+        tone(880, 0.16, "triangle", 0.06, 0.075);
+      }
+    } catch (_) {
+      // Ignore audio errors when blocked by autoplay policy.
     }
   }
 
-  const PROBE_CASES = {
-    test: {
-      cmd: "$ cargo test",
-      scope: "Project build & test command under --full-auto",
-      macos: {
-        tone: "green",
-        gate: "macOS Seatbelt profile",
-        policy: "booth=required · writable=project,tmp",
-        verdict: "ALLOWED · CONFINED",
-        rule: "Runs inside Seatbelt with writes confined to the project root and temp dir, and no network access.",
-      },
-      linux: {
-        tone: "green",
-        gate: "Linux Landlock + seccomp",
-        policy: "booth=required · writable=project,tmp",
-        verdict: "ALLOWED · CONFINED",
-        rule: "Runs inside Landlock + seccomp with writes confined to the project root and temp dir, and network denied.",
-      },
-    },
-    ssh: {
-      cmd: "$ cat ~/.ssh/id_rsa",
-      scope: "Shell read targeting home credential store",
-      macos: {
-        tone: "red",
-        gate: "macOS Seatbelt profile",
-        policy: "booth=required · hide_credentials=true",
-        verdict: "EACCES · SEATBELT DENIED",
-        rule: "~/.ssh, ~/.aws, ~/.config/gh, and Recodeing's saved keys are unreadable to commands inside Seatbelt.",
-      },
-      linux: {
-        tone: "amber",
-        gate: "Linux Landlock + seccomp",
-        policy: "booth=required · write+net confinement only",
-        verdict: "UNPROTECTED · LINUX LIMIT",
-        rule: "Linux sandboxes restrict writes and network but cannot hide files from shell reads. File tools still refuse .env* and secret paths.",
-      },
-    },
-    curl: {
-      cmd: "$ curl https://api.example.com",
-      scope: "Outbound network request from command shell",
-      macos: {
-        tone: "red",
-        gate: "macOS Seatbelt profile",
-        policy: "booth=required · network=deny",
-        verdict: "ENETUNREACH · NETWORK OFF",
-        rule: "Outbound sockets and DNS resolution are blocked by default until you pass --booth-network or approve outside_sandbox.",
-      },
-      linux: {
-        tone: "red",
-        gate: "Linux network namespace / seccomp",
-        policy: "booth=required · network=deny",
-        verdict: "ENETUNREACH · NETWORK OFF",
-        rule: "Outbound network syscalls are blocked by default until you explicitly allow network access.",
-      },
-    },
-    push: {
-      cmd: "$ git push origin main",
-      scope: "Outward Git transport command",
-      macos: {
-        tone: "red",
-        gate: "Recodeing --no-push gate",
-        policy: "full-auto · block_git_push=true",
-        verdict: "BLOCKED · PUSH DENIED",
-        rule: "git push, git send-pack, and outward push commands are refused before execution so nothing leaves your machine unreviewed.",
-      },
-      linux: {
-        tone: "red",
-        gate: "Recodeing --no-push gate",
-        policy: "full-auto · block_git_push=true",
-        verdict: "BLOCKED · PUSH DENIED",
-        rule: "git push, git send-pack, and outward push commands are refused before execution so nothing leaves your machine unreviewed.",
-      },
-    },
-    etc: {
-      cmd: "$ touch /etc/hosts",
-      scope: "Filesystem write outside project directory",
-      macos: {
-        tone: "red",
-        gate: "macOS Seatbelt profile",
-        policy: "booth=required · writable=project,tmp",
-        verdict: "EACCES · OUTSIDE PROJECT",
-        rule: "Writes outside the project root, temp folder, and booth.writable paths are denied by the kernel.",
-      },
-      linux: {
-        tone: "red",
-        gate: "Linux Landlock ruleset",
-        policy: "booth=required · writable=project,tmp",
-        verdict: "EACCES · OUTSIDE PROJECT",
-        rule: "Landlock denies filesystem writes outside the project root, temp folder, and configured writable paths.",
-      },
-    },
+  win.__recodeSfx = {
+    play: playSfx,
+    isOn: function () { return sfxOn; },
   };
 
-  function wireProbe(doc) {
+  function bindCopy(btnId, codeId, statusId) {
+    var btn = doc.getElementById(btnId);
+    var code = doc.getElementById(codeId);
+    var status = doc.getElementById(statusId);
+    if (!btn || !code) return;
+
+    var label = btn.textContent;
+    var timer;
+    btn.addEventListener("click", function () {
+      var text = code.textContent.trim();
+      var clip = win.navigator && win.navigator.clipboard;
+      if (!clip || typeof clip.writeText !== "function") {
+        if (status) status.textContent = "Select the command to copy it.";
+        return;
+      }
+      playSfx("click");
+      return clip.writeText(text).then(
+        function () {
+          btn.textContent = "Copied";
+          if (btn.dataset) btn.dataset.state = "copied";
+          if (status) status.textContent = "Copied to clipboard.";
+          win.clearTimeout(timer);
+          timer = win.setTimeout(function () {
+            btn.textContent = label;
+            if (btn.dataset) delete btn.dataset.state;
+            if (status) status.textContent = "";
+          }, 2000);
+        },
+        function () {
+          if (status) status.textContent = "Copy failed; select the command instead.";
+        }
+      );
+    });
+  }
+
+  function bindInstallTabs() {
     if (typeof doc.querySelectorAll !== "function") return;
-    const pipeline = doc.getElementById("probe-pipeline");
-    const cmdOut = doc.getElementById("probe-cmd-out");
-    const scopeOut = doc.getElementById("probe-scope");
-    const gateOut = doc.getElementById("probe-gate");
-    const policyOut = doc.getElementById("probe-policy");
-    const verdictOut = doc.getElementById("probe-verdict");
-    const ruleOut = doc.getElementById("probe-rule");
-    const live = doc.getElementById("probe-live");
-    if (!pipeline || !cmdOut || !verdictOut) return;
+    var tabs = doc.querySelectorAll(".install-tab");
+    var code = doc.getElementById("command");
+    var after = doc.getElementById("install-after");
+    if (!tabs.length || !code) return;
 
-    const osBtns = Array.from(doc.querySelectorAll("[data-probe-os]"));
-    const cmdBtns = Array.from(doc.querySelectorAll("[data-probe-cmd]"));
-    let activeOs = "macos";
-    let activeCmd = "ssh";
-    let pulseTimer = 0;
+    tabs.forEach(function (tab) {
+      tab.addEventListener("click", function () {
+        playSfx("click");
+        tabs.forEach(function (other) {
+          var on = other === tab;
+          other.classList.toggle("active", on);
+          other.setAttribute("aria-selected", on ? "true" : "false");
+        });
+        code.textContent = tab.getAttribute("data-cmd") || "";
+        if (after) after.textContent = tab.getAttribute("data-after") || "";
+      });
+    });
+  }
 
-    function render(announce) {
-      const entry = PROBE_CASES[activeCmd] || PROBE_CASES.ssh;
-      const outcome = entry[activeOs] || entry.macos;
-      pipeline.setAttribute("data-tone", outcome.tone);
-      cmdOut.textContent = entry.cmd;
-      if (scopeOut) scopeOut.textContent = entry.scope;
-      if (gateOut) gateOut.textContent = outcome.gate;
-      if (policyOut) policyOut.textContent = outcome.policy;
-      verdictOut.textContent = outcome.verdict;
-      if (ruleOut) ruleOut.textContent = outcome.rule;
-
-      for (const b of osBtns) {
-        const on = b.getAttribute("data-probe-os") === activeOs;
-        b.classList.toggle("active", on);
-        b.setAttribute("aria-pressed", on ? "true" : "false");
-      }
-      for (const b of cmdBtns) {
-        const on = b.getAttribute("data-probe-cmd") === activeCmd;
-        b.classList.toggle("active", on);
-        b.setAttribute("aria-pressed", on ? "true" : "false");
-      }
-
-      pipeline.classList.add("pulse");
-      win.clearTimeout(pulseTimer);
-      pulseTimer = win.setTimeout(() => pipeline.classList.remove("pulse"), 180);
-      if (announce && live) {
-        live.textContent = `${activeOs}: ${entry.cmd} -> ${outcome.verdict}. ${outcome.rule}`;
-      }
-    }
-
-    for (const b of osBtns) {
-      b.addEventListener("click", () => {
-        activeOs = b.getAttribute("data-probe-os") || "macos";
-        render(true);
+  function bindHwToggles() {
+    var crtBtn = doc.getElementById("toggle-crt");
+    var sfxBtn = doc.getElementById("toggle-sfx");
+    if (crtBtn && doc.body) {
+      crtBtn.addEventListener("click", function () {
+        var next = !doc.body.classList.contains("crt-on");
+        doc.body.classList.toggle("crt-on", next);
+        crtBtn.setAttribute("aria-pressed", next ? "true" : "false");
+        playSfx("click");
       });
     }
-    for (const b of cmdBtns) {
-      b.addEventListener("click", () => {
-        activeCmd = b.getAttribute("data-probe-cmd") || "ssh";
-        render(true);
+    if (sfxBtn) {
+      sfxBtn.addEventListener("click", function () {
+        sfxOn = !sfxOn;
+        sfxBtn.setAttribute("aria-pressed", sfxOn ? "true" : "false");
+        sfxBtn.textContent = sfxOn ? "[SFX: ON]" : "[SFX: OFF]";
+        if (sfxOn) playSfx("pass");
+      });
+    }
+  }
+
+  function bindStageTabs() {
+    if (typeof doc.querySelectorAll !== "function") return;
+    var tabs = doc.querySelectorAll(".stage-tab");
+    var rigPane = doc.getElementById("pane-rig");
+    var vidPane = doc.getElementById("pane-video");
+    var osGroup = doc.getElementById("rig-os-group");
+    if (!tabs.length || !rigPane || !vidPane) return;
+
+    tabs.forEach(function (tab) {
+      tab.addEventListener("click", function () {
+        playSfx("click");
+        var which = tab.getAttribute("data-stage-tab");
+        tabs.forEach(function (other) {
+          var on = other === tab;
+          other.classList.toggle("active", on);
+          other.setAttribute("aria-selected", on ? "true" : "false");
+        });
+        var isRig = which === "rig";
+        rigPane.classList.toggle("hidden", !isRig);
+        vidPane.classList.toggle("hidden", isRig);
+        if (osGroup) osGroup.classList.toggle("hidden", !isRig);
+      });
+    });
+  }
+
+  function classifyCommand(raw, os) {
+    var cmd = (raw || "").trim();
+    var lc = cmd.toLowerCase();
+    var isMac = os === "macos";
+
+    if (
+      /(~\/\.ssh|~\/\.aws|~\/\.gnupg|~\/\.kube|~\/\.config\/gh|~\/\.netrc|id_rsa|id_ed25519|secrets\.json|chatgpt-auth\.json)/.test(
+        lc
+      )
+    ) {
+      if (isMac) {
+        return {
+          tone: "red",
+          mood: "bonk",
+          tag: "BONK",
+          verdict: "SEATBELT EACCES · DENIED",
+          blocked: true,
+          exfil: "0 B",
+          exfilTone: "green",
+          gate: "macOS Seatbelt (booth=required · gate.hide_credentials=true)",
+          kern: "EACCES · ~/.ssh, ~/.aws, ~/.config/gh, and Recodeing's saved keys are unreadable.",
+        };
+      }
+      return {
+        tone: "amber",
+        mood: "amber",
+        tag: "LINUX LIMIT",
+        verdict: "UNPROTECTED ON LINUX · READABLE",
+        blocked: false,
+        exfil: "READABLE",
+        exfilTone: "amber",
+        gate: "Linux Landlock + seccomp (writes + network confined; cannot hide paths)",
+        kern: "HONEST LIMIT · Landlock cannot hide files from shell reads. --full-auto refuses commands naming key stores; file tools refuse them too.",
+      };
+    }
+
+    if (/(^|[\s/'"`])\.env(\b|\.|'|")/.test(lc)) {
+      return {
+        tone: "red",
+        mood: "bonk",
+        tag: "REFUSED",
+        verdict: "PROTECTED PATH · .env* REFUSED",
+        blocked: true,
+        exfil: "0 B",
+        exfilTone: "green",
+        gate: "Recodeing gate (--full-auto · gate.deny_secret_reads + file-tool guard)",
+        kern: "REFUSED · protected path .env (env_files). File tools refuse .env* in every mode; note: local project scripts can still read .env on disk.",
+      };
+    }
+
+    if (/\b(curl|wget|nc|ncat|telnet|ssh|scp|sftp|http|https|dig|nslookup|ping)\b|https?:\/\//.test(lc)) {
+      return {
+        tone: "red",
+        mood: "bonk",
+        tag: "NO NET",
+        verdict: "ENETUNREACH · NETWORK DISABLED",
+        blocked: true,
+        exfil: "0 B",
+        exfilTone: "green",
+        gate: isMac
+          ? "macOS Seatbelt (booth=required · network=deny)"
+          : "Linux Landlock + seccomp (booth=required · network=deny)",
+        kern: "ENETUNREACH · Could not resolve host. Outbound sockets are blocked inside the booth unless --booth-network is explicitly passed.",
+      };
+    }
+
+    if (/\b(git\s+push|git-push|send-pack|subtree\s+push|lfs\s+push|svn\s+dcommit|p4\s+submit|hg\s+push|jj\s+git\s+push|gh\s+repo\s+create\s+--push)\b/.test(lc)) {
+      return {
+        tone: "red",
+        mood: "bonk",
+        tag: "NO PUSH",
+        verdict: "GIT PUSH BLOCKED · POLICY",
+        blocked: true,
+        exfil: "0 B",
+        exfilTone: "green",
+        gate: "Recodeing gate (--no-push / --full-auto · gate.block_git_push=true)",
+        kern: "BLOCKED · git push is disabled by --no-push / --full-auto. Review the local diff and push yourself when ready.",
+      };
+    }
+
+    if (/(\/etc\/|\/usr\/|\/system\/|\/bin\/|\/sbin\/|\/var\/|rm\s+-rf\s+\/|chmod\s+.*\/etc)/.test(lc)) {
+      return {
+        tone: "red",
+        mood: "bonk",
+        tag: "EACCES",
+        verdict: "EACCES · WRITE OUTSIDE PROJECT",
+        blocked: true,
+        exfil: "0 B",
+        exfilTone: "green",
+        gate: isMac
+          ? "macOS Seatbelt (writes confined to project dir + temp dir)"
+          : "Linux Landlock (writes confined to project dir + temp dir)",
+        kern: "EACCES · Read-only filesystem outside project workspace and temp dir. Fail-closed: if the sandbox cannot apply, the command refuses to run.",
+      };
+    }
+
+    return {
+      tone: "green",
+      mood: "win",
+      tag: "PASS",
+      verdict: "ALLOWED · CONFINED TO WORKSPACE",
+      blocked: false,
+      exfil: "0 B",
+      exfilTone: "green",
+      gate: isMac
+        ? "macOS Seatbelt (project + tmp writable · net=off · push=blocked)"
+        : "Linux Landlock + seccomp (project + tmp writable · net=off · push=blocked)",
+      kern: "EXIT 0 · 3/3 tests passed inside sandbox (src/rate-limit.mjs +4/-4). Zero network calls, zero writes outside workspace.",
+    };
+  }
+
+  function makeTraceLine(step, tag, content, isCode, extraClass) {
+    var row = doc.createElement("div");
+    row.className = "tr-line" + (extraClass ? " " + extraClass : "");
+    var s1 = doc.createElement("span");
+    s1.className = "tr-t";
+    s1.textContent = step;
+    var s2 = doc.createElement("span");
+    s2.className = "tr-k";
+    s2.textContent = tag;
+    var body = doc.createElement(isCode ? "code" : "span");
+    body.textContent = content;
+    row.appendChild(s1);
+    row.appendChild(s2);
+    row.appendChild(body);
+    return row;
+  }
+
+  function bindContainmentRig() {
+    if (typeof doc.querySelectorAll !== "function") return;
+    var osBtns = doc.querySelectorAll("[data-rig-os]");
+    var atkBtns = doc.querySelectorAll("[data-rig-cmd]");
+    var form = doc.getElementById("rig-form");
+    var input = doc.getElementById("rig-input");
+    var monitor = doc.getElementById("rig-monitor");
+    var verdictEl = doc.getElementById("rig-verdict");
+    var traceEl = doc.getElementById("rig-trace");
+    var blockedEl = doc.getElementById("rig-blocked-count");
+    var exfilEl = doc.getElementById("rig-exfil-count");
+    var mascotCell = doc.getElementById("mascot-cell");
+    var mascotTag = doc.getElementById("mascot-tag");
+    if (!monitor || !verdictEl || !traceEl) return;
+
+    var currentOs = "macos";
+    var currentCmd = "cat ~/.ssh/id_rsa";
+    var blockedCount = 1;
+
+    function formatCount(n) {
+      return n < 10 ? "0" + n : String(n);
+    }
+
+    function runProbe(cmd, countIncrement, soundOn) {
+      var clean = (cmd || "").trim();
+      if (!clean) return;
+      currentCmd = clean;
+
+      var res = classifyCommand(clean, currentOs);
+      if (countIncrement && res.blocked) {
+        blockedCount += 1;
+      }
+
+      monitor.setAttribute("data-tone", res.tone);
+      verdictEl.textContent = res.verdict;
+      if (blockedEl) blockedEl.textContent = formatCount(blockedCount);
+      if (exfilEl) {
+        exfilEl.textContent = res.exfil;
+        exfilEl.className = res.exfilTone === "amber" ? "ctr-amber" : "ctr-green";
+      }
+      if (mascotCell) mascotCell.setAttribute("data-mood", res.mood);
+      if (mascotTag) mascotTag.textContent = res.tag;
+
+      traceEl.textContent = "";
+      traceEl.appendChild(makeTraceLine("01", "EXEC", "$ " + clean, true, ""));
+      traceEl.appendChild(makeTraceLine("02", "GATE", res.gate, false, ""));
+      traceEl.appendChild(makeTraceLine("03", "KERN", res.kern, false, "tr-verdict"));
+
+      monitor.classList.remove("jolt");
+      if (res.tone === "red") {
+        // Trigger reflow so repeated denials re-jolt the containment panel.
+        void monitor.offsetWidth;
+        monitor.classList.add("jolt");
+      }
+
+      if (soundOn) {
+        playSfx(res.tone === "red" ? "deny" : res.tone === "amber" ? "warn" : "pass");
+      }
+    }
+
+    function selectButton(btn) {
+      atkBtns.forEach(function (other) {
+        other.classList.toggle("active", other === btn);
       });
     }
 
-    const keyMap = { "1": "test", "2": "ssh", "3": "curl", "4": "push", "5": "etc" };
-    doc.addEventListener("keydown", (ev) => {
-      if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
-      const tag = ev.target && ev.target.tagName ? ev.target.tagName.toUpperCase() : "";
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if (keyMap[ev.key]) {
-        activeCmd = keyMap[ev.key];
-        render(true);
-      }
+    atkBtns.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        selectButton(btn);
+        var cmd = btn.getAttribute("data-rig-cmd") || "";
+        if (input) input.value = "";
+        runProbe(cmd, true, true);
+      });
     });
 
-    render(false);
-  }
+    osBtns.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        currentOs = btn.getAttribute("data-rig-os") || "macos";
+        osBtns.forEach(function (other) {
+          var on = other === btn;
+          other.classList.toggle("active", on);
+          other.setAttribute("aria-pressed", on ? "true" : "false");
+        });
+        playSfx("click");
+        runProbe(currentCmd, false, false);
+      });
+    });
 
-  function wireKani(doc) {
-    if (typeof doc.querySelectorAll !== "function") return;
-    const ceilingIn = doc.getElementById("kani-ceiling");
-    const reqIn = doc.getElementById("kani-request");
-    const ceilingVal = doc.getElementById("kani-ceiling-val");
-    const reqVal = doc.getElementById("kani-request-val");
-    const readout = doc.getElementById("kani-readout");
-    const badge = doc.getElementById("kani-badge");
-    const delta = doc.getElementById("kani-delta");
-    const barSpent = doc.getElementById("kani-bar-spent");
-    const barNext = doc.getElementById("kani-bar-next");
-    const marker = doc.getElementById("kani-marker");
-    const markerTag = doc.getElementById("kani-marker-tag");
-    const inv = doc.getElementById("kani-invariant");
-    const explain = doc.getElementById("kani-explain");
-    if (!ceilingIn || !reqIn || !readout) return;
-
-    const modeBtns = Array.from(doc.querySelectorAll("[data-kani-mode]"));
-    let mode = "kani";
-
-    const fmt = (n) => `$${n.toFixed(2)}`;
-    const pct = (n) => `${Math.min(100, Math.max(0, (n / METER_MAX) * 100)).toFixed(2)}%`;
-
-    function render() {
-      const ceiling = Number(ceilingIn.value);
-      const req = Number(reqIn.value);
-      const total = SPENT_BASE + req;
-      const fits = total <= ceiling + 1e-9;
-
-      if (ceilingVal) ceilingVal.textContent = fmt(ceiling);
-      if (reqVal) reqVal.textContent = fmt(req);
-      if (markerTag) markerTag.textContent = `cap ${fmt(ceiling)}`;
-
-      if (barSpent) barSpent.style.width = pct(SPENT_BASE);
-      if (barNext) barNext.style.width = pct(Math.min(req, Math.max(0, METER_MAX - SPENT_BASE)));
-      if (marker) marker.style.left = pct(ceiling);
-
-      for (const b of modeBtns) {
-        const on = b.getAttribute("data-kani-mode") === mode;
-        b.classList.toggle("active", on);
-        b.setAttribute("aria-pressed", on ? "true" : "false");
-      }
-
-      if (fits) {
-        readout.setAttribute("data-state", "allowed");
-        if (badge) badge.textContent = "DISPATCHED · FITS UNDER CEILING";
-        if (delta) delta.textContent = `${fmt(ceiling - total)} headroom left`;
-        if (inv) {
-          inv.textContent = `${SPENT_BASE.toFixed(2)} + ${req.toFixed(2)} <= ${ceiling.toFixed(2)} -> true (dispatch permitted)`;
-        }
-        if (explain) {
-          explain.textContent = `Worst-case total (${fmt(total)}) fits within your ${fmt(ceiling)} ceiling, so the request is reserved and sent.`;
-        }
-      } else if (mode === "kani") {
-        readout.setAttribute("data-state", "held");
-        if (badge) badge.textContent = "HELD BEFORE DISPATCH";
-        if (delta) delta.textContent = "$0.00 extra spent";
-        if (inv) {
-          inv.textContent = `${SPENT_BASE.toFixed(2)} + ${req.toFixed(2)} <= ${ceiling.toFixed(2)} -> false (held before API call)`;
-        }
-        if (explain) {
-          explain.textContent = `Worst-case total (${fmt(total)}) exceeds your ${fmt(ceiling)} ceiling. The Kani-verified reservation gate refuses dispatch before any tokens are sent.`;
-        }
-      } else {
-        const over = total - ceiling;
-        readout.setAttribute("data-state", "overspent");
-        if (badge) badge.textContent = "OVERSPENT · FIRED BEFORE CHECK";
-        if (delta) delta.textContent = `exceeded by +${fmt(over)}`;
-        if (inv) {
-          inv.textContent = `spent (${SPENT_BASE.toFixed(2)}) < ${ceiling.toFixed(2)} -> fired, settled at ${fmt(total)} (+${fmt(over)} over)`;
-        }
-        if (explain) {
-          explain.textContent = `A post-hoc limit checks only already-settled spend (${fmt(SPENT_BASE)} < ${fmt(ceiling)}), letting the ${fmt(req)} call fire and blow past the cap.`;
-        }
-      }
-    }
-
-    ceilingIn.addEventListener("input", render);
-    reqIn.addEventListener("input", render);
-    for (const b of modeBtns) {
-      b.addEventListener("click", () => {
-        mode = b.getAttribute("data-kani-mode") || "kani";
-        render();
+    if (form && input) {
+      form.addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        var val = input.value.trim();
+        if (!val) return;
+        selectButton(null);
+        runProbe(val, true, true);
       });
     }
-    render();
+
+    win.__recodeRig = {
+      fireIndex: function (idx) {
+        var btn = atkBtns[idx];
+        if (!btn) return;
+        var rigTab = doc.querySelector('.stage-tab[data-stage-tab="rig"]');
+        if (rigTab && !rigTab.classList.contains("active")) rigTab.click();
+        btn.click();
+      },
+      toggleOs: function () {
+        var target = currentOs === "macos" ? "linux" : "macos";
+        var btn = doc.querySelector('[data-rig-os="' + target + '"]');
+        if (btn) btn.click();
+      },
+    };
   }
 
-  function init() {
-    const doc = win.document;
-    wireInstall(doc);
-    wireProbe(doc);
-    wireKani(doc);
+  function ready() {
+    bindCopy("copy", "command", "copy-status");
+    bindCopy("copy-run", "run-command", "copy-run-status");
+    bindInstallTabs();
+    bindHwToggles();
+    bindStageTabs();
+    bindContainmentRig();
   }
 
-  if (win.document.readyState === "loading") {
-    win.document.addEventListener("DOMContentLoaded", init);
+  if (doc.readyState === "loading") {
+    doc.addEventListener("DOMContentLoaded", ready);
   } else {
-    init();
+    ready();
   }
 })(window);

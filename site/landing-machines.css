@@ -1,0 +1,356 @@
+/* Interactive machines (spend leash, parallel /swarm, undo scrubber), spec bar, receipts, HUD. */
+
+.unit {
+  margin-top: clamp(4.75rem, 8.5vw, 7.25rem);
+  scroll-margin-top: 4.5rem;
+}
+
+.unit-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.85rem 2rem;
+  margin-bottom: 1.35rem;
+}
+
+h2 {
+  margin: 0;
+  font-size: clamp(1.75rem, 1.25rem + 1.8vw, 2.65rem);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  color: var(--ink);
+}
+
+.unit-desc {
+  margin: 0;
+  max-width: 32rem;
+  font-size: 0.93rem;
+  color: var(--muted);
+}
+.unit-desc code { color: var(--ink); }
+
+/* Unit 01: The Spend Leash */
+.leash-chassis { padding: 1.25rem; display: flex; flex-direction: column; gap: 1.25rem; }
+
+.leash-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem 1.5rem;
+  padding-bottom: 1.15rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.leash-slider-box { flex: 1; min-width: min(17rem, 100%); display: flex; flex-direction: column; gap: 0.45rem; }
+.slider-meta { display: flex; justify-content: space-between; align-items: baseline; font-family: var(--mono); font-size: 0.78rem; color: var(--muted); }
+.val-bright { color: var(--ink); font-size: 1rem; font-weight: 700; }
+.hw-slider { width: 100%; accent-color: var(--green); cursor: pointer; }
+.cap-presets { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+
+.mini-key {
+  border: 1px solid var(--line);
+  background: var(--void);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  padding: 0.2rem 0.48rem;
+  cursor: pointer;
+}
+.mini-key:hover { border-color: var(--line-hi); color: var(--ink); }
+
+.leash-btns { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+.leash-scopes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.scope-lane {
+  min-width: 0;
+  border: 1px solid var(--line);
+  background: var(--void);
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  transition: border-color 150ms var(--ease);
+}
+
+.scope-lane[data-state="held"] { border-color: var(--amber-bd); }
+.scope-lane[data-state="held"] .badge { color: var(--amber); border-color: var(--amber-bd); background: var(--amber-bg); }
+.scope-lane[data-state="ok"] { border-color: var(--green-bd); }
+.scope-lane[data-state="ok"] .badge { color: var(--green); border-color: var(--green-bd); background: var(--green-bg); }
+.scope-lane[data-state="over"] { border-color: var(--red-bd); }
+.scope-lane[data-state="over"] .badge { color: var(--red); border-color: var(--red-bd); background: var(--red-bg); }
+
+.lane-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.45rem; }
+.lane-name { font-family: var(--mono); font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; color: var(--ink); }
+.lane-num { font-size: 0.82rem; color: var(--muted); }
+
+.scope-track {
+  position: relative;
+  height: 26px;
+  border: 1px solid var(--line);
+  background: #06080c;
+  display: flex;
+  overflow: hidden;
+}
+
+.scope-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: linear-gradient(to right, rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+  background-size: 10% 100%;
+}
+
+.scope-fill, .scope-hold, .scope-over { height: 100%; width: 0%; transition: width 160ms var(--ease); }
+.scope-fill-green { background: var(--green); }
+.scope-fill-slate { background: #4b5568; }
+.scope-hold {
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 176, 32, 0.55),
+    rgba(255, 176, 32, 0.55) 5px,
+    rgba(255, 176, 32, 0.16) 5px,
+    rgba(255, 176, 32, 0.16) 10px
+  );
+}
+.scope-over { background: var(--red); }
+
+.scope-cap {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 20%;
+  width: 2px;
+  background: var(--ink);
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.45);
+  transition: left 150ms var(--ease);
+}
+
+.lane-inv { margin: 0; font-size: 0.76rem; color: var(--muted); }
+.lane-inv code { overflow-wrap: anywhere; }
+
+.leash-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1.25rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  color: var(--dim);
+}
+.inline-links { display: inline-flex; flex-wrap: wrap; gap: 1rem; }
+
+/* Unit 02: Parallel /swarm & Undo/Redo */
+.swarm-chassis { padding: 1.25rem; display: flex; flex-direction: column; gap: 1.1rem; }
+.swarm-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.swarm-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+.swarm-canvas-wrap {
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  background: var(--void);
+  padding: 0.75rem;
+  overflow-x: auto;
+}
+
+.swarm-canvas { display: block; width: 100%; min-width: 560px; height: auto; }
+.sw-edge { fill: none; stroke: rgba(255, 255, 255, 0.18); stroke-width: 1.5; transition: stroke 220ms var(--ease); }
+.sw-edge-dash { stroke-dasharray: 4 4; }
+.sw-edge.ok { stroke: var(--green); stroke-width: 2; }
+.sw-edge.fail { stroke: var(--red); stroke-width: 2; }
+
+.sw-box { fill: var(--panel); stroke: var(--line-hi); stroke-width: 1.25; transition: stroke 200ms var(--ease), fill 200ms var(--ease); }
+.sw-title { fill: var(--ink); font-family: var(--mono); font-size: 13px; font-weight: 700; }
+.sw-meta { fill: var(--muted); font-family: var(--mono); font-size: 11px; }
+
+.sw-node[data-st="run"] .sw-box { stroke: var(--amber); fill: rgba(255, 176, 32, 0.06); }
+.sw-node[data-st="pass"] .sw-box { stroke: var(--green); fill: rgba(57, 255, 136, 0.07); }
+.sw-node[data-st="pass"] .sw-meta { fill: var(--green); }
+.sw-node[data-st="fail"] .sw-box { stroke: var(--red); fill: rgba(255, 46, 85, 0.08); }
+.sw-node[data-st="fail"] .sw-meta { fill: var(--red); }
+.sw-node[data-st="ready"] .sw-box { stroke: var(--amber); fill: rgba(255, 176, 32, 0.08); }
+.sw-node[data-st="merged"] .sw-box { stroke: var(--green); fill: rgba(57, 255, 136, 0.12); }
+
+.undo-rail {
+  border-top: 1px solid var(--line);
+  padding-top: 1.05rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.undo-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem; }
+.undo-btns { display: inline-flex; gap: 0.4rem; }
+
+.undo-diff {
+  min-width: 0;
+  border: 1px solid var(--line);
+  background: var(--void);
+  padding: 0.85rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+.undo-diff[data-rev="patched"] { border-color: var(--green-bd); }
+.undo-diff[data-rev="patched"] .badge { color: var(--green); border-color: var(--green-bd); background: var(--green-bg); }
+.undo-diff[data-rev="undone"] { border-color: var(--amber-bd); }
+.undo-diff[data-rev="undone"] .badge { color: var(--amber); border-color: var(--amber-bd); background: var(--amber-bg); }
+
+.diff-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; font-size: 0.8rem; }
+.diff-code {
+  margin: 0;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  font-family: var(--mono);
+  font-size: 0.76rem;
+  line-height: 1.5;
+  overflow-x: auto;
+}
+.d-del { color: var(--red); }
+.d-add { color: var(--green); }
+.undo-truth { margin: 0; font-size: 0.82rem; color: var(--muted); }
+
+/* Unit 03: Spec Strip */
+.spec-strip { border: 1px solid var(--line); background: var(--panel); }
+.spec-row {
+  display: grid;
+  grid-template-columns: 12rem minmax(0, 1fr);
+  gap: 0.75rem 1.25rem;
+  padding: 0.9rem 1.1rem;
+  border-bottom: 1px solid var(--line);
+  align-items: baseline;
+}
+.spec-row:last-child { border-bottom: 0; }
+.spec-key { font-family: var(--mono); font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; color: var(--dim); }
+.spec-vals { display: flex; flex-wrap: wrap; gap: 0.4rem 1.25rem; font-size: 0.88rem; color: var(--muted); }
+.spec-vals strong, .spec-vals code { color: var(--ink); }
+
+/* Unit 04: Brutalist Receipts & Sharp Edges */
+.receipt-chassis { padding: 1.25rem; display: flex; flex-direction: column; gap: 1.25rem; }
+.receipt-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; align-items: start; }
+
+.rec-block {
+  min-width: 0;
+  border: 1px solid var(--line);
+  background: var(--void);
+  padding: 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.big-nums { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.75rem 1.1rem; }
+.big-val { display: block; font-family: var(--mono); font-size: clamp(2rem, 1.5rem + 1.8vw, 3rem); font-weight: 700; letter-spacing: -0.04em; line-height: 1; }
+.val-green { color: var(--green); }
+.val-muted { color: var(--muted); }
+.big-sub { display: block; margin-top: 0.3rem; font-family: var(--mono); font-size: 0.72rem; color: var(--muted); }
+.big-vs { font-family: var(--mono); font-size: 0.82rem; color: var(--dim); }
+
+.bar-pair { display: flex; flex-direction: column; gap: 0.4rem; }
+.bar-track { height: 8px; background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line); }
+.bar-fill { height: 100%; }
+.bar-green { width: 70.3125%; background: var(--green); }
+.bar-slate { width: 75%; background: #5a657b; }
+
+.rec-note { margin: 0; font-size: 0.84rem; color: var(--muted); line-height: 1.5; }
+.rec-note code { color: var(--ink); }
+.rec-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.raw-json {
+  margin: 0;
+  padding: 0.8rem;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  line-height: 1.5;
+  color: var(--green);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sharp-edges { border-top: 1px solid var(--line); padding-top: 1.1rem; display: flex; flex-direction: column; gap: 0.75rem; }
+.edge-list { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem 1.5rem; }
+.edge-list li { display: flex; align-items: baseline; gap: 0.65rem; font-size: 0.86rem; color: var(--muted); line-height: 1.5; }
+.edge-tag {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--amber);
+  border: 1px solid var(--amber-bd);
+  background: var(--amber-bg);
+  padding: 0.12rem 0.42rem;
+}
+.edge-list code { color: var(--ink); }
+
+/* Footer & Shortcut HUD */
+.inst-footer { margin-top: clamp(4.5rem, 8vw, 6.5rem); border-top: 1px solid var(--line); }
+.footer-inner {
+  max-width: var(--wide);
+  margin: 0 auto;
+  padding: 1.75rem var(--gutter) 2.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  font-family: var(--mono);
+  font-size: 0.76rem;
+}
+.footer-links { display: flex; flex-wrap: wrap; gap: 0.55rem 1.25rem; }
+.footer-links a { color: var(--muted); text-decoration: none; }
+.footer-links a:hover { color: var(--ink); }
+.footer-lic { color: var(--dim); }
+
+.hud {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(4, 5, 7, 0.76);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+.hud-box {
+  width: min(24rem, 100%);
+  border: 1px solid var(--line-hi);
+  background: var(--panel);
+  padding: 1.1rem;
+}
+.hud-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--mono);
+  font-size: 0.76rem;
+  letter-spacing: 0.08em;
+  margin-bottom: 0.85rem;
+}
+.hud-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 0.55rem; font-family: var(--mono); font-size: 0.78rem; color: var(--muted); }
+.hud-list li { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+
+@media (max-width: 56rem) {
+  .unit { scroll-margin-top: 6.5rem; }
+  .leash-scopes, .receipt-grid, .edge-list { grid-template-columns: minmax(0, 1fr); }
+  .spec-row { grid-template-columns: minmax(0, 1fr); gap: 0.35rem; }
+}
+@media (max-width: 34rem) {
+  .unit { scroll-margin-top: 8rem; }
+  .leash-chassis, .swarm-chassis, .receipt-chassis { padding: 0.9rem; }
+  .edge-list li { flex-direction: column; gap: 0.3rem; }
+}
