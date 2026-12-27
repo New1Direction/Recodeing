@@ -1,6 +1,6 @@
 // scripts/version.cjs: the one place that knows where the release version is written.
 // Each test works on a scratch copy of the versioned files, never on the repository itself,
-// except the first, which checks that the repository's own files agree.
+// except the checks of the repository's own versions and Homebrew archive mapping.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -59,6 +59,24 @@ function editFile(root, file, edit) {
 
 test("the repository's versions agree", () => {
   assert.deepEqual(version.checkVersions(REPO), []);
+});
+
+test("Homebrew selects each release archive by the requested OS and CPU", () => {
+  const formula = fs.readFileSync(path.join(REPO, "packaging/homebrew/recode.rb"), "utf8");
+  // A host CPU check ignores the target architecture during a cross-platform fetch.
+  const branches = [...formula.matchAll(/on_(macos|linux) do|on_(arm|intel) do\s+url "[^"]*\/(recode-[^"]+)"/g)];
+  let platform;
+  const targets = {};
+  for (const [, os, cpu, archive] of branches) {
+    if (os) platform = os;
+    else targets[platform + "-" + cpu] = archive;
+  }
+  assert.deepEqual(targets, {
+    "macos-arm": "recode-aarch64-apple-darwin.tar.gz",
+    "macos-intel": "recode-x86_64-apple-darwin.tar.gz",
+    "linux-arm": "recode-aarch64-unknown-linux-musl.tar.gz",
+    "linux-intel": "recode-x86_64-unknown-linux-musl.tar.gz",
+  });
 });
 
 test("a place left at an old version is named with its file and line", () => {
