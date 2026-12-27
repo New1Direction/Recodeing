@@ -31,6 +31,8 @@ pub fn again(test: &str, home: &Path) -> Command {
         .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
         .env("HOME", home)
         .env("RECODE_HOME", home.join("state"))
+        // This child uses only the stand-in under its own temporary home.
+        .env("RECODE_EXTERNAL_WALKAWAY", "1")
         .env(AGAIN, home);
     command
 }
@@ -78,7 +80,10 @@ impl Bench {
         }
         Self {
             home: home.to_path_buf(),
-            manager: Arc::new(WalkAwayManager::open(Some(home.join("data")))),
+            manager: Arc::new(WalkAwayManager::open_with_launcher(
+                Some(home.join("data")),
+                &home.join("bin/recode"),
+            )),
         }
     }
 

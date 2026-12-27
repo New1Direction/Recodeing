@@ -161,7 +161,6 @@
     }
   }
 
-  // ---- Skeleton ----------------------------------------------------------------------------
 
   function build() {
     s.built = true;
@@ -355,7 +354,6 @@
     return form;
   }
 
-  // ---- Status and list ---------------------------------------------------------------------
 
   async function refreshStatus() {
     try {
@@ -523,7 +521,6 @@
     s.els.statusLine.replaceChildren();
   }
 
-  // ---- Conversation ------------------------------------------------------------------------
 
   async function loadFeed() {
     const id = s.selectedId;
@@ -647,7 +644,6 @@
     feed.scrollTo({ top: feed.scrollHeight, behavior: instant ? "auto" : "smooth" });
   }
 
-  // ---- Side panels -------------------------------------------------------------------------
 
   function selectTab(key) {
     if (key === "chat") {
@@ -723,7 +719,6 @@
     }
   }
 
-  // ---- Sheets: new bot and artifacts -------------------------------------------------------
 
   function onSheetKey(event) {
     if (event.key === "Escape") closeSheet();
@@ -785,7 +780,6 @@
     if (form) openSheet("New bot", form, false);
   }
 
-  // ---- Lifecycle ---------------------------------------------------------------------------
 
   // Size the view to the screen below it. Above it the dashboard may wrap or scroll, so the
   // offset is measured rather than assumed.
@@ -808,6 +802,7 @@
     setTimeout(loop, TICK_MS);
   }
 
+  let requestedTab;
   async function open() {
     if (!s.panel) return;
     if (!s.status) await refreshStatus();
@@ -829,6 +824,8 @@
       return;
     }
     if (!s.built) build();
+    const tab = requestedTab;
+    requestedTab = null;
     fitHeight();
     renderPills();
     await refreshList(true);
@@ -841,6 +838,7 @@
       await pollFeed();
       await refreshSide(true);
     }
+    if (tab) selectTab(tab);
   }
 
   function init(options) {
@@ -853,5 +851,5 @@
     setTimeout(loop, TICK_MS);
   }
 
-  globalThis.RecodeBots = { init, open };
+  globalThis.RecodeBots = { init, open, requestTab(tab) { requestedTab = tab; } };
 })();

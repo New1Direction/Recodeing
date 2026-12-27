@@ -79,7 +79,8 @@ async fn a_later_attempt_starts_with_the_level_of_its_own_time() {
     };
     tokio::join!(attempts, change);
 
-    assert_eq!(gates(&run), ["free", "workspace"]);
+    assert_eq!(gates(&run), ["workspace", "workspace"]);
+    assert_eq!(given(&run, "--booth-network"), ["deny", "deny"]);
     assert!(run.thread().access_note.is_some());
 }
 
@@ -92,7 +93,14 @@ async fn the_review_of_a_thread_runs_in_its_sandbox() {
 
     run_attempt(&run.context, &run.worker).await;
 
-    assert_eq!(given(&run, "--gate"), ["free", "workspace"]);
+    if !recode_ffi::probe_jail().is_ok_and(|caps| caps.fs_confine && caps.net_deny) {
+        assert_eq!(gates(&run), ["workspace"]);
+        assert_eq!(given(&run, "--booth"), ["required"]);
+        assert_eq!(given(&run, "--booth-network"), ["deny"]);
+        return;
+    }
+    assert_eq!(given(&run, "--gate"), ["workspace", "workspace"]);
+    assert_eq!(given(&run, "--booth-network"), ["deny", "deny"]);
     assert_eq!(given(&run, "--booth"), ["required", "required"]);
 }
 
@@ -107,14 +115,14 @@ async fn a_thread_may_not_push_when_the_page_says_so() {
 }
 
 #[tokio::test]
-async fn the_level_of_a_thread_is_the_one_of_the_page() {
+async fn a_thread_cannot_inherit_full_access_from_the_page() {
     let state = crate::tests::test_state("demo", None);
     let choose = |level: &str| state.permission_state.lock().unwrap().gate_mode = level.to_owned();
     let gate = |access: &RunAccess| access.for_a_worker().args()[1];
 
     choose("free");
     let access = thread_access(&state, "thr-1");
-    assert_eq!(gate(&access), "free");
+    assert_eq!(gate(&access), "workspace");
     choose("ask");
     assert_eq!(gate(&access), "workspace");
 
@@ -123,9 +131,9 @@ async fn the_level_of_a_thread_is_the_one_of_the_page() {
     assert_eq!(gate(&access), "workspace");
 }
 
-/// Full Access is the only level that the dashboard starts without the sandbox, and the chat gets it back too.
+/// A background worker always requires a sandbox, even when the dashboard began without one.
 #[tokio::test]
-async fn a_safer_level_brings_the_sandbox_back() {
+async fn changing_the_level_keeps_the_sandbox_required() {
     let mut state = Arc::try_unwrap(crate::tests::test_state("demo", None))
         .unwrap_or_else(|_| panic!("unique"));
     state.config.intro.booth = "off".into();
@@ -135,7 +143,7 @@ async fn a_safer_level_brings_the_sandbox_back() {
 
     choose("free");
     let access = thread_access(&state, "thr-1");
-    assert_eq!(booth(&access), "off");
+    assert_eq!(booth(&access), "required");
     for level in ["workspace", "dev", "ask", "full_auto"] {
         choose(level);
         assert_eq!(booth(&access), "required", "one that waited, at {level}");

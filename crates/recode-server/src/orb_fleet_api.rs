@@ -212,15 +212,29 @@ async fn fleet_status(State(state): State<Arc<Shared>>, headers: HeaderMap) -> R
     )
 }
 
-async fn list_orbs(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+async fn list_orbs(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+    axum::extract::Query(filter): axum::extract::Query<crate::ProjectFilter>,
+) -> Response {
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
     settle(&state).await;
-    let store = match load_store(&state) {
+    let mut store = match load_store(&state) {
         Ok(store) => store,
         Err(error) => return error.answer(&state),
     };
+    if filter.current_project {
+        if !store.orbs.is_empty() {
+            let project = state.current_project();
+            let repo = git_remote_url(&project)
+                .await
+                .unwrap_or_else(|| project.to_string_lossy().into_owned());
+            store.orbs.retain(|o| o.repo == repo);
+        }
+        return json_response(&state, StatusCode::OK, json!({"orbs":store.orbs}));
+    }
     json_response(
         &state,
         StatusCode::OK,

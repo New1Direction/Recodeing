@@ -90,3 +90,9 @@ pub(crate) use session_socket::{
     fits_input_budget, notice, ready_event, valid_input, write_input,
 };
 pub(crate) use shared::Shared;
+
+#[derive(serde::Deserialize)]
+pub(crate) struct ProjectFilter {
+    #[serde(default)]
+    current_project: bool,
+}

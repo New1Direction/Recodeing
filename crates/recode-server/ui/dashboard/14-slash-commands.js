@@ -294,16 +294,7 @@ async function executeSlashCommand(parsed) {
         openSwarms();
         return;
       }
-      const api = await ensureSwarmsLoaded().catch((error) => {
-        showMagicToast("Swarms did not open", error.message, "error");
-        return null;
-      });
-      if (api?.launchFromChat) {
-        const launched = await api.launchFromChat(args);
-        if (launched?.coordinatorPrompt) {
-          await submitPromptText(launched.coordinatorPrompt);
-        }
-      }
+      await globalThis.RecodeProjectTools.launchTeam(args, ui);
       return;
     }
     case "ralph": {

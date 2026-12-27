@@ -84,16 +84,11 @@ impl Access {
 
     /// The arguments of a `recode` process that may do this.
     pub(crate) fn args(&self) -> Vec<&'static str> {
-        let blocks = [
-            (self.no_push, "--no-push"),
-            (self.no_secret_reads, "--no-secret-reads"),
-        ];
-        let blocks = blocks.into_iter().filter(|(is_on, _)| *is_on);
-        let level = thread_permission_args(&self.gate_mode, &self.booth);
-        level
-            .into_iter()
-            .chain(blocks.map(|(_, flag)| flag))
-            .collect()
+        let mut args = thread_permission_args(&self.gate_mode, &self.booth).to_vec();
+        if self.no_secret_reads {
+            args.push("--no-secret-reads");
+        }
+        args
     }
 
     fn name(&self) -> &'static str {
@@ -136,7 +131,7 @@ impl RunAccess {
     pub(crate) fn for_a_worker(&self) -> Access {
         let in_force = (self.in_force)();
         let both = self.asked_with.and(&in_force);
-        if both.args() != self.asked_with.args() {
+        if both.gate_mode != self.asked_with.gate_mode || both.args() != self.asked_with.args() {
             (self.tell)(format!(
                 "The access level was changed from \"{}\" to \"{}\" before this started. It may only do what both allow.",
                 self.asked_with.name(),
@@ -162,41 +157,35 @@ mod tests {
 
     #[test]
     fn two_levels_together_allow_what_both_allow() {
-        for (one, other, both) in [
-            (("free", "off"), ("free", "off"), ["free", "off"]),
-            (("free", "off"), ("ask", "off"), ["workspace", "off"]),
-            (
-                ("workspace", "off"),
-                ("free", "auto"),
-                ["workspace", "auto"],
-            ),
-            (
-                ("workspace", "required"),
-                ("free", "off"),
-                ["workspace", "required"],
-            ),
-            (
-                ("free", "auto"),
-                ("", "nonsense"),
-                ["workspace", "required"],
-            ),
+        let required = [
+            "--gate",
+            "workspace",
+            "--booth",
+            "required",
+            "--booth-network",
+            "deny",
+            "--no-push",
+        ];
+        for (one, other) in [
+            (("free", "off"), ("free", "off")),
+            (("free", "off"), ("ask", "off")),
+            (("workspace", "off"), ("free", "auto")),
+            (("workspace", "required"), ("free", "off")),
+            (("free", "auto"), ("", "nonsense")),
         ] {
             let [one, other] = [one, other].map(|(gate, booth)| Access::new(gate, booth));
-            let wanted = ["--gate", both[0], "--booth", both[1]];
-            assert_eq!(one.and(&other).args(), wanted);
-            assert_eq!(other.and(&one).args(), wanted);
+            assert_eq!(one.and(&other).args(), required);
+            assert_eq!(other.and(&one).args(), required);
         }
     }
 
     #[test]
     fn a_worker_is_refused_all_that_the_level_refuses() {
         let args = |level: &str| Access::new(level, "off").args().join(" ");
-        let full_auto = "--gate workspace --booth required --no-push --no-secret-reads";
+        let full_auto =
+            "--gate workspace --booth required --booth-network deny --no-push --no-secret-reads";
         assert_eq!(args("full_auto"), full_auto);
-        assert_eq!(
-            args("dev"),
-            "--gate workspace --booth off --no-secret-reads"
-        );
+        assert_eq!(args("dev"), full_auto);
 
         let changed = Access::new("free", "off").and(&Access::new("full_auto", "off"));
         assert_eq!(changed.args().join(" "), full_auto);

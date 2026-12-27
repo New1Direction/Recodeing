@@ -36,10 +36,12 @@ impl Level {
             Some(state) => self.asked_at.and(&on_the_page(&state)),
             None => self.asked_at.clone(),
         };
-        let args = access.args();
-        // Other workers get "workspace" for "ask". This one keeps it, and changes nothing then.
+        let mut args = access.args();
         if access.gate_mode == "ask" {
-            return [&["--gate", "ask"], &args[2..]].concat();
+            args[1] = "ask";
+        }
+        if !args.contains(&"--no-secret-reads") {
+            args.push("--no-secret-reads");
         }
         args
     }
@@ -113,19 +115,26 @@ mod tests {
     async fn a_run_is_told_the_stricter_of_the_level_it_was_asked_for_at_and_the_one_now() {
         let state = crate::tests::test_state("live", None);
         let told = |level: &Level| level.args().join(" ");
-        let full = "--gate free --booth off";
+        let full =
+            "--gate workspace --booth required --booth-network deny --no-push --no-secret-reads";
 
         choose(&state, "free", "off", false);
         let at_full = Level::of(&state);
         assert_eq!(told(&at_full), full);
         choose(&state, "free", "off", true);
-        assert_eq!(told(&at_full), format!("{full} --no-push"));
+        assert_eq!(told(&at_full), full);
         choose(&state, "ask", "required", false);
-        assert_eq!(told(&at_full), "--gate ask --booth required");
+        assert_eq!(
+            told(&at_full),
+            "--gate ask --booth required --booth-network deny --no-push --no-secret-reads"
+        );
 
         let at_ask = Level::of(&state);
         choose(&state, "free", "off", false);
-        assert_eq!(told(&at_ask), "--gate ask --booth required");
+        assert_eq!(
+            told(&at_ask),
+            "--gate ask --booth required --booth-network deny --no-push --no-secret-reads"
+        );
         drop(state);
         assert_eq!(told(&at_full), full, "the page is gone");
     }
@@ -151,7 +160,10 @@ mod tests {
 
         assert!(refused.unwrap_err().contains("COMPLETED"));
         let level = run.lock_inner().level.clone().unwrap();
-        assert_eq!(level.args(), ["--gate", "ask", "--booth", "required"]);
+        assert_eq!(
+            level.args().join(" "),
+            "--gate ask --booth required --booth-network deny --no-push --no-secret-reads"
+        );
         runs.shutdown_all();
     }
 
@@ -160,7 +172,10 @@ mod tests {
         let state = crate::tests::test_state("live", None);
         choose(&state, "free", "required", false);
         let level = Level::of(&state);
-        assert_eq!(level.args(), ["--gate", "free", "--booth", "required"]);
+        assert_eq!(
+            level.args().join(" "),
+            "--gate workspace --booth required --booth-network deny --no-push --no-secret-reads"
+        );
     }
 
     #[tokio::test]
@@ -168,6 +183,9 @@ mod tests {
         let state = crate::tests::test_state("demo", None);
         choose(&state, "free", "required", false);
         let level = Level::of(&state);
-        assert_eq!(level.args(), ["--gate", "workspace", "--booth", "required"]);
+        assert_eq!(
+            level.args().join(" "),
+            "--gate workspace --booth required --booth-network deny --no-push --no-secret-reads"
+        );
     }
 }

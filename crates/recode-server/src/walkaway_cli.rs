@@ -34,12 +34,45 @@ const TIME_TO_END: Duration = Duration::from_secs(5);
 const LOST_COUNT: &str = "[walkaway] the agent does not know what this run costs, so the spend cap cannot \
     stop it";
 
+// Permission to start an external program belongs to this dashboard process.
+pub(super) fn check_driver(provider: &str) -> Result<(), &'static str> {
+    driver_allowed(
+        provider,
+        std::env::var("RECODE_EXTERNAL_WALKAWAY").as_deref() == Ok("1"),
+    )
+}
+
+fn driver_allowed(provider: &str, external: bool) -> Result<(), &'static str> {
+    match provider {
+        "recode" => Ok(()),
+        "claude" | "codex" | "opencode" if external => Ok(()),
+        "claude" | "codex" | "opencode" => Err(
+            "External CLIs lack Recodeing sandbox and budget guarantees. Choose recode or explicitly start the dashboard with RECODE_EXTERNAL_WALKAWAY=1.",
+        ),
+        _ => Err("Unknown Walk Away driver"),
+    }
+}
+
 pub(super) async fn run(
     manager: Arc<WalkAwayManager>,
     handle: Arc<WalkAwayRunHandle>,
     proxy: EgressProxyHandle,
 ) -> RunExecutionOutcome {
     let provider = handle.provider.trim().to_ascii_lowercase();
+    // Check again when resuming work saved by another dashboard.
+    if let Err(why) = check_driver(&provider) {
+        handle.close_cost();
+        return RunExecutionOutcome::Failed(why.into());
+    }
+    let launcher = if provider == "recode" {
+        let Some(exe) = manager.launcher.as_deref().filter(|exe| exe.is_absolute()) else {
+            handle.close_cost();
+            return RunExecutionOutcome::Failed("Missing Recodeing executable".into());
+        };
+        exe.as_os_str()
+    } else {
+        std::ffi::OsStr::new(&provider)
+    };
     // Pre-flight admission for an initial estimated turn so zero-cap / already-blown runs halt
     // immediately before spawning any external CLI.
     let left = match admit(&handle) {
@@ -49,7 +82,8 @@ pub(super) async fn run(
             return fuse_blown(&handle, refusal_reason(refusal));
         }
     };
-    let (bin, mut args) = match agent_command(&provider, &handle.model, &handle.prompt, left) {
+    let level = args_of_level(&handle, &provider);
+    let (bin, args) = match command_for(&provider, &handle.model, &handle.prompt, left, &level) {
         Ok(command) => command,
         // Saved by a version that started another agent then.
         Err(why) => {
@@ -57,12 +91,10 @@ pub(super) async fn run(
             return RunExecutionOutcome::Failed(why);
         }
     };
-    let level = args_of_level(&handle, &provider);
     if !level.is_empty() {
         let note = format!("[walkaway] `{bin}` works with {}", level.join(" "));
         manager.emit_output(&handle, "system", note);
     }
-    args.extend(level.into_iter().map(str::to_string));
     if !keeps_cap(&provider) {
         let note = format!(
             "[walkaway] `{bin}` says what it used only when it is done, so it cannot be stopped at the cap"
@@ -74,7 +106,7 @@ pub(super) async fn run(
     let found = work_of(&handle).await;
     // From here on its cost is open, and a dashboard that finds this run after a crash must see that.
     manager.persist_run(&handle, false);
-    let mut cmd = Command::new(&bin);
+    let mut cmd = Command::new(launcher);
     cmd.args(&args)
         .current_dir(&handle.worktree_path)
         .stdout(std::process::Stdio::piped())
@@ -447,6 +479,16 @@ pub fn agent_command(
     prompt: &str,
     cap_micro_usd: u64,
 ) -> Result<(String, Vec<String>), String> {
+    command_for(provider, model, prompt, cap_micro_usd, &[])
+}
+
+fn command_for(
+    provider: &str,
+    model: &str,
+    prompt: &str,
+    cap_micro_usd: u64,
+    level: &[&str],
+) -> Result<(String, Vec<String>), String> {
     let provider = provider.trim().to_ascii_lowercase();
     let cap = cap_args(&provider, cap_micro_usd);
     Ok(match provider.as_str() {
@@ -494,6 +536,13 @@ pub fn agent_command(
             if !model.trim().is_empty() {
                 args.push(format!("--model={model}"));
             }
+            // Full auto conflicts with explicit --gate and --booth. A page
+            // can impose stricter access, including asking before every edit.
+            if level.is_empty() {
+                args.extend(["--full-auto", "--booth-network=deny", "--no-push"].map(String::from));
+            } else {
+                args.extend(level.iter().map(|word| (*word).to_string()));
+            }
             ("recode".to_string(), args)
         }
         _ => {
@@ -534,5 +583,50 @@ mod tests {
             };
             assert_eq!(ended, expected);
         }
+    }
+}
+
+#[cfg(test)]
+mod driver_tests {
+    use super::*;
+
+    #[test]
+    fn an_external_driver_needs_explicit_permission() {
+        assert!(driver_allowed("recode", false).is_ok());
+        for name in ["claude", "codex", "opencode"] {
+            assert!(driver_allowed(name, false).is_err());
+            assert!(driver_allowed(name, true).is_ok());
+        }
+        assert!(driver_allowed("unknown", true).is_err());
+    }
+
+    #[test]
+    fn guarded_driver_keeps_prompt_data_and_enforces_budget() {
+        let (_, args) = agent_command("recode", "", "--booth=off", 42).unwrap();
+        assert_eq!(
+            args,
+            [
+                "--prompt=--booth=off",
+                "--stream-json",
+                "--max-cost",
+                "0.000042",
+                "--full-auto",
+                "--booth-network=deny",
+                "--no-push",
+            ]
+        );
+        let level = [
+            "--gate",
+            "ask",
+            "--booth",
+            "required",
+            "--booth-network",
+            "deny",
+            "--no-push",
+            "--no-secret-reads",
+        ];
+        let (_, args) = command_for("recode", "", "--version", 42, &level).unwrap();
+        assert_eq!(&args[4..], level);
+        assert_eq!(args[0], "--prompt=--version");
     }
 }

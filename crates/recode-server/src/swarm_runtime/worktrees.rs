@@ -4,12 +4,10 @@ use super::board::{append_board_post, bounded_str};
 use super::disk::save_swarm_to_disk;
 use super::{MAX_DIFF_BYTES, MERGE_CHECK_TIMEOUT, PostKind, SwarmManager, SwarmMember};
 use crate::Shared;
-use crate::checks::{self, Shell};
 use crate::worktree_commit::{
     Refused, commit_all, git, has_open_merge, look, lost_with, undo_merge,
 };
 use crate::worktree_list;
-use recode_gate::programs::RunError;
 use recode_tape::redact::redact_string;
 use serde_json::{Value, json};
 use std::fs;
@@ -255,39 +253,11 @@ pub(super) async fn run_pre_merge_check(
     wt_path: &Path,
     limit: Duration,
 ) -> Result<(), String> {
-    let out = checks::run(Shell::Plain, cmd_str, wt_path, limit)
-        .await
-        .map_err(|error| match error {
-            RunError::Timeout { .. } => format!(
-                "Pre-merge check `{}` timed out after {}s.",
-                redact_string(cmd_str).0,
-                limit.as_secs()
-            ),
-            error => format!("Failed to run pre-merge check: {error}"),
-        })?;
-    if !out.status.success() {
-        let mut combined = String::new();
-        let s_out = String::from_utf8_lossy(&out.stdout);
-        let s_err = String::from_utf8_lossy(&out.stderr);
-        if !s_out.trim().is_empty() {
-            combined.push_str(s_out.trim());
-        }
-        if !s_err.trim().is_empty() {
-            if !combined.is_empty() {
-                combined.push('\n');
-            }
-            combined.push_str(s_err.trim());
-        }
-        let detail = bounded_str(&redact_string(&combined).0, 4096);
-        return Err(format!(
-            "Pre-merge check failed (status {}):\n{}",
-            out.status.code().unwrap_or(-1),
-            if detail.is_empty() {
-                "(no output)".to_string()
-            } else {
-                detail
-            }
-        ));
+    let (status, _, text, _) =
+        crate::worktree_api::verify::sandbox_check(wt_path, cmd_str.to_owned(), limit, None).await;
+    if status != "passed" {
+        let detail = bounded_str(&redact_string(&text).0, 4096);
+        return Err(format!("Pre-merge check failed: {detail}"));
     }
     Ok(())
 }

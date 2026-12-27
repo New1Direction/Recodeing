@@ -34,22 +34,25 @@ pub(super) fn init_git_repo(root: &Path) {
 
 #[test]
 fn background_threads_never_inherit_the_cli_free_default() {
-    assert_eq!(
-        thread_permission_args("ask", "required"),
-        ["--gate", "workspace", "--booth", "required"]
-    );
-    assert_eq!(
-        thread_permission_args("workspace", "auto"),
-        ["--gate", "workspace", "--booth", "auto"]
-    );
-    assert_eq!(
-        thread_permission_args("free", "off"),
-        ["--gate", "free", "--booth", "off"]
-    );
-    assert_eq!(
-        thread_permission_args("", "nonsense"),
-        ["--gate", "workspace", "--booth", "required"]
-    );
+    for (gate, booth) in [
+        ("ask", "required"),
+        ("workspace", "auto"),
+        ("free", "off"),
+        ("", "nonsense"),
+    ] {
+        assert_eq!(
+            thread_permission_args(gate, booth),
+            [
+                "--gate",
+                "workspace",
+                "--booth",
+                "required",
+                "--booth-network",
+                "deny",
+                "--no-push"
+            ]
+        );
+    }
 }
 
 #[tokio::test]
@@ -107,6 +110,17 @@ async fn verify_and_merge_thread_works_on_real_temp_git_repo_and_records_verdict
         .json()
         .await
         .unwrap();
+    if !recode_ffi::probe_jail().is_ok_and(|caps| caps.fs_confine && caps.net_deny) {
+        assert_eq!(ver_res["thread"]["verify_status"], "failed");
+        assert_eq!(ver_res["thread"]["status"], "needs_review");
+        assert!(
+            !fs::read_to_string(repo.join("calc.py"))
+                .unwrap()
+                .contains("def mul")
+        );
+        server.abort();
+        return;
+    }
     assert_eq!(ver_res["thread"]["verify_status"], "passed");
     assert_eq!(ver_res["thread"]["status"], "verified_ready");
 

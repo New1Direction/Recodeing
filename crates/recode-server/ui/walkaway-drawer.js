@@ -216,6 +216,7 @@
                   <input class="wa-input wa-input-grow" id="wa-model-input" placeholder="Model ID" />
                   <span class="wa-ctrl-prefix">Arm B</span>
                   <select class="wa-select" id="wa-race-provider-b">
+                    <option value="recode">recode</option>
                     <option value="codex">codex</option>
                     <option value="claude">claude</option>
                     <option value="opencode">opencode</option>

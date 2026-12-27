@@ -95,7 +95,11 @@ async fn walkaway_proof_js(State(state): State<Arc<Shared>>, headers: HeaderMap)
     )
 }
 
-async fn list_runs(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+async fn list_runs(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+    axum::extract::Query(filter): axum::extract::Query<crate::ProjectFilter>,
+) -> Response {
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::UNAUTHORIZED);
     }
@@ -103,7 +107,12 @@ async fn list_runs(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Resp
         let body = json!({ "error": why, "code": "walkaway_store_unavailable" });
         return json_response(&state, StatusCode::INTERNAL_SERVER_ERROR, body);
     }
-    let runs = state.labs.walkaway().list_runs();
+    let runs = state.labs.walkaway().runs_for(
+        filter
+            .current_project
+            .then(|| state.current_project())
+            .as_deref(),
+    );
     json_response(
         &state,
         StatusCode::OK,

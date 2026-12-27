@@ -189,8 +189,13 @@ async fn member_diff_and_merge_member_apply_worktree_commit_to_main_repo() {
     // Passing pre-merge check merges cleanly.
     let merged = manager
         .merge_member(&state, &rec.id, "builder", Some("test -f feature.txt"))
-        .await
-        .unwrap();
+        .await;
+    if !recode_ffi::probe_jail().is_ok_and(|caps| caps.fs_confine && caps.net_deny) {
+        assert!(merged.unwrap_err().contains("Pre-merge check failed"));
+        assert!(!project.join("feature.txt").exists());
+        return;
+    }
+    let merged = merged.unwrap();
     assert_eq!(merged["ok"], true);
     assert_eq!(merged["check_passed"], true);
     assert_eq!(

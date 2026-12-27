@@ -26,17 +26,16 @@ async fn given(race: &Race, agent: &str) -> String {
 #[tokio::test]
 async fn a_recode_agent_gets_the_level_that_is_chosen_on_the_page() {
     let race = Race::with("0", &[("recode", NOTES)]).await;
-    let workspace = "--gate workspace --booth required";
+    let workspace =
+        "--gate workspace --booth required --booth-network deny --no-push --no-secret-reads";
+    let ask = "--gate ask --booth required --booth-network deny --no-push --no-secret-reads";
     assert_eq!(level_given(&race).await, workspace, "nobody chose one yet");
-    let dev = format!("{workspace} --no-secret-reads");
-    let full_auto = format!("{workspace} --no-push --no-secret-reads");
-    // Full Auto blocks pushes, and that stays until the person takes it back.
     for (level, expected) in [
-        ("ask", "--gate ask --booth required"),
+        ("ask", ask),
         ("workspace", workspace),
-        ("dev", &dev),
-        ("full_auto", &full_auto),
-        ("free", "--gate free --booth off --no-push"),
+        ("dev", workspace),
+        ("full_auto", workspace),
+        ("free", workspace),
     ] {
         race.choose(level).await;
         assert_eq!(level_given(&race).await, expected, "{level}");
@@ -68,7 +67,7 @@ echo '{"type":"result","is_error":true,"error_code":"spend_limit","total_cost_us
     race.wait(id, "FUSE_BLOWN").await;
 
     let given = std::fs::read_to_string(race.home.path().join("given")).unwrap();
-    let level = "--gate ask --booth required --no-push";
+    let level = "--gate ask --booth required --booth-network deny --no-push --no-secret-reads";
     assert!(given.trim_end().ends_with(level), "{given}");
 }
 
@@ -150,4 +149,44 @@ async fn a_run_cannot_go_on_with_more_than_the_dashboard_may_spend() {
     let why = said["error"].as_str().unwrap();
     assert!(why.contains("RECODE_MAX_COST_MICRO_USD=1000000"), "{why}");
     assert_eq!(race.arm(id).await["state"], "FUSE_BLOWN");
+}
+
+/// The launcher for the tests above, run only as a child with a temporary home.
+/// The process is held open until the test that owns it drops the child.
+#[tokio::test]
+#[ignore = "subprocess entry point for the built-in driver tests"]
+async fn serve_access_fixture() {
+    use recode_server::cloud_auth::CloudBindOptions;
+    use recode_server::{Dashboard, DashboardConfig, SessionIntro};
+    let executable = std::env::var_os("RECODE_TEST_DASHBOARD_EXE").expect("test launcher");
+    let config = DashboardConfig {
+        executable: executable.into(),
+        project: std::env::current_dir().unwrap(),
+        child_args: Vec::new(),
+        intro: SessionIntro {
+            mode: "live".into(),
+            provider: Some("fixture".into()),
+            model: Some("fixture".into()),
+            gate: "workspace".into(),
+            booth: "required".into(),
+            editor: None,
+        },
+        db_path: None,
+        available_models: Vec::new(),
+        port: 0,
+        exit_after_session: false,
+        initial_theme: None,
+        initial_font: None,
+        initial_subagent_provider: None,
+        initial_subagent_model: None,
+        ui_dir: None,
+        pressings_origin: None,
+    };
+    let options = CloudBindOptions {
+        labs: Some(true),
+        ..CloudBindOptions::from_env()
+    };
+    let dashboard = Dashboard::bind_with_cloud(config, options).await.unwrap();
+    println!("{}", dashboard.url());
+    dashboard.serve().await.unwrap();
 }

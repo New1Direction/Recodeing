@@ -2,11 +2,9 @@
 
 use super::bounded_tail;
 use crate::stop_signal::StopSignal;
-use recode_gate::programs::{Program, RunError};
 use recode_tape::preference::{CandidateTrace, detect_repo_verify_command};
 use std::path::Path;
 use std::time::Duration;
-use tokio::process::Command;
 
 const VERIFY_TIMEOUT: Duration = Duration::from_secs(90);
 
@@ -60,59 +58,114 @@ pub(super) async fn run_verify_step(
         );
     };
 
-    let mut cmd = Command::new("sh");
-    cmd.args(["-lc", &cmd_text]).current_dir(dir);
-    let asked = async {
-        match stop {
-            Some(stop) => stop.stopped().await,
-            None => std::future::pending().await,
-        }
+    sandbox_check(dir, cmd_text, VERIFY_TIMEOUT, stop).await
+}
+
+#[cfg(not(test))]
+fn launcher() -> Option<std::path::PathBuf> {
+    std::env::current_exe().ok()
+}
+
+// The Rust test harness has no __jail subcommand. Use the native suite's real launcher.
+#[cfg(test)]
+fn launcher() -> Option<std::path::PathBuf> {
+    static BIN: std::sync::OnceLock<Option<tempfile::TempDir>> = std::sync::OnceLock::new();
+    let dir = BIN.get_or_init(|| {
+        let dir = tempfile::tempdir().ok()?;
+        let root = dir.path().display();
+        let status = std::process::Command::new("make")
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../native"))
+            .args([format!("BUILD={root}"), format!("{root}/test_jail")])
+            .status()
+            .ok()?;
+        status.success().then_some(dir)
+    });
+    dir.as_ref().map(|d| d.path().join("test_jail"))
+}
+
+pub(crate) async fn sandbox_check(
+    dir: &Path,
+    command: String,
+    timeout: Duration,
+    stop: Option<&StopSignal>,
+) -> (String, Option<i32>, String, String) {
+    let cancelled = || {
+        (
+            "failed".into(),
+            None,
+            "Verification cancelled.".into(),
+            command.clone(),
+        )
     };
-    let check = async {
-        let check = Program::listened_to(&mut cmd)?.with_what_it_starts();
-        check.output_unless(asked, &[], VERIFY_TIMEOUT).await
+    if stop.is_some_and(StopSignal::is_stopped) {
+        return cancelled();
+    }
+    let folder = dir.to_owned();
+    let cancel = recode_core::CancellationToken::new();
+    let _guard = cancel.clone().drop_guard();
+    let token = cancel.clone();
+    let call = recode_core::ToolCall {
+        id: "verify".into(),
+        name: "execute_command".into(),
+        input: serde_json::json!({"command":command,"timeout_ms":timeout.as_millis()}),
     };
-    match check.await {
-        Ok(None) => (
-            "failed".to_string(),
-            None,
-            "Verification cancelled.".to_string(),
-            cmd_text,
-        ),
-        Ok(Some(out)) => {
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            let combined = match (stdout.trim().is_empty(), stderr.trim().is_empty()) {
-                (false, false) => format!("{}\n{}", stdout.trim(), stderr.trim()),
-                (false, true) => stdout.trim().to_string(),
-                (true, false) => stderr.trim().to_string(),
-                (true, true) => "Command exited with no output.".to_string(),
-            };
-            let clean = bounded_tail(&combined, 8 * 1024);
-            let status = if out.status.success() {
-                "passed"
-            } else {
-                "failed"
-            };
-            (status.to_string(), out.status.code(), clean, cmd_text)
+    let mut work = tokio::task::spawn_blocking(move || {
+        let prepared = recode_tools::prepare(&call, &folder)?;
+        Ok::<_, String>(prepared.run_with(
+            &folder,
+            &recode_tools::ExecutionOptions {
+                booth: recode_tools::Booth::Required,
+                network: recode_core::config::BoothNetwork::Deny,
+                launcher: launcher(),
+                cancel: Some(token),
+                skip_shell_change_report: true,
+                output_head_bytes: Some(1024),
+                output_tail_bytes: Some(7168),
+                ..Default::default()
+            },
+        ))
+    });
+    let result = if let Some(stop) = stop {
+        tokio::select! {
+            biased;
+            _ = stop.stopped() => {
+                cancel.cancel();
+                let _ = work.await;
+                return cancelled();
+            }
+            result = &mut work => result,
         }
-        Err(RunError::Timeout { .. }) => (
-            "failed".to_string(),
+    } else {
+        work.await
+    };
+    match result {
+        Ok(Ok(out)) => {
+            let code = out.data["exit_code"]
+                .as_i64()
+                .and_then(|v| i32::try_from(v).ok());
+            if out.data["timed_out"] == true {
+                return (
+                    "failed".into(),
+                    None,
+                    format!("Verify timed out after {}s.", timeout.as_secs()),
+                    command,
+                );
+            }
+            let passed = code == Some(0) && !out.is_error;
+            let status = if passed { "passed" } else { "failed" };
+            (
+                status.into(),
+                code,
+                bounded_tail(&out.text(), 8192),
+                command,
+            )
+        }
+        Ok(Err(message)) => ("failed".into(), None, message, command),
+        Err(_) => (
+            "failed".into(),
             None,
-            format!("Verify timed out after {}s.", VERIFY_TIMEOUT.as_secs()),
-            cmd_text,
-        ),
-        Err(RunError::Spawn { .. }) => (
-            "failed".to_string(),
-            None,
-            format!("Failed to launch verify command `{cmd_text}`."),
-            cmd_text,
-        ),
-        Err(RunError::Io { reason, .. }) => (
-            "failed".to_string(),
-            None,
-            format!("Verify process error: {reason}"),
-            cmd_text,
+            "Verification interrupted.".into(),
+            command,
         ),
     }
 }

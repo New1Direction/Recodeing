@@ -87,7 +87,7 @@ test("file-tour.js routes external owner/repo /librarian queries while preservin
 test("rebot-home.js exposes Remote agent mode alongside Chat, Walk Away, and Swarm", () => {
   const src = fs.readFileSync(path.join(UI_DIR, "rebot-home.js"), "utf8");
   assert.match(src, /label:\s*"Remote agent"/);
-  assert.match(src, /\["chat",\s*"walkaway",\s*"swarm",\s*"orb"\]/);
+  assert.match(src, /\["swarm",\s*"chat",\s*"walkaway",\s*"orb"\]/);
 });
 
 test("macOS native Menu Bar Orb and gemini-agent provider whitelist are wired", () => {

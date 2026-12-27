@@ -284,17 +284,27 @@ impl SwarmManager {
         }
     }
 
-    pub(crate) fn list_summaries(&self, state: &Shared) -> (Option<String>, Vec<SwarmSummary>) {
+    pub(crate) fn list_summaries(
+        &self,
+        state: &Shared,
+        current: bool,
+    ) -> (Option<String>, Vec<SwarmSummary>) {
         let data_dir = state.resolve_dirs().map(|d| d.data);
         self.ensure_loaded(data_dir.as_deref());
         let active = self.active_id.lock().ok().and_then(|g| g.clone());
+        let project = state.current_project();
         let mut items: Vec<SwarmSummary> = self
             .swarms
             .lock()
-            .map(|g| g.values().map(format_summary).collect())
+            .map(|g| {
+                g.values()
+                    .filter(|s| !current || Path::new(&s.project) == project)
+                    .map(format_summary)
+                    .collect()
+            })
             .unwrap_or_default();
         items.sort_by_key(|b| std::cmp::Reverse(b.updated_at_ms));
-        (active, items)
+        (active.filter(|id| items.iter().any(|s| s.id == *id)), items)
     }
 
     pub(crate) fn resolve_swarm_id(&self, state: &Shared, requested: &str) -> Option<String> {

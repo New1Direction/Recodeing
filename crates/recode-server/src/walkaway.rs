@@ -63,8 +63,7 @@ pub(crate) fn manager(
     recode: &Path,
     detector: Arc<Detector>,
 ) -> Arc<WalkAwayManager> {
-    let mut manager = WalkAwayManager::open(data_dir);
+    let mut manager = WalkAwayManager::open_with_launcher(data_dir, recode);
     manager.detector = detector;
-    manager.launcher = Some(recode.to_path_buf());
     Arc::new(manager)
 }

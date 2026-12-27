@@ -3,7 +3,6 @@
 
 use super::check::Checked;
 use super::claim::{Hold, read_runs};
-use super::cli::agent_command;
 use super::egress_proxy::EgressProxyHandle;
 use super::exec::{FixtureConfig, compute_climb_score, execute_run};
 use super::git::{
@@ -34,6 +33,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, RwLock};
 use tokio::sync::broadcast;
+
+#[path = "walkaway_driver.rs"]
+mod driver;
 
 /// What a run may spend when nobody says.
 const DEFAULT_CAP_MICRO_USD: u64 = 5_000_000;
@@ -135,12 +137,19 @@ impl WalkAwayManager {
 
     /// List all active/recent Walk Away runs (most recently updated first).
     pub fn list_runs(&self) -> Vec<WalkAwayRunView> {
+        self.runs_for(None)
+    }
+
+    pub(crate) fn runs_for(&self, project: Option<&Path>) -> Vec<WalkAwayRunView> {
         let known: Vec<_> = {
             let runs = self.runs.read().unwrap_or_else(|p| p.into_inner());
             runs.values().cloned().collect()
         };
         let current = known.into_iter().filter_map(|run| self.current(run));
-        let mut list: Vec<WalkAwayRunView> = current.map(|h| h.view()).collect();
+        let mut list: Vec<WalkAwayRunView> = current
+            .filter(|h| project.is_none_or(|p| p == h.project_root))
+            .map(|h| h.view())
+            .collect();
         list.sort_by(|a, b| {
             b.updated_ms
                 .cmp(&a.updated_ms)
@@ -200,20 +209,18 @@ impl WalkAwayManager {
             return Err("provide at least one task prompt to launch".to_string());
         }
 
-        let detector = Arc::clone(&self.detector);
-        let detected = tokio::task::spawn_blocking(move || detector.report(false))
-            .await
-            .map_err(|e| format!("provider detection task failed: {e}"))?;
         let default_provider = req
             .provider
-            .clone()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| detected.recommended_provider.clone());
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("recode")
+            .to_ascii_lowercase();
         let default_model = req
             .model
             .clone()
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| detected.model_of(&default_provider));
+            .unwrap_or_default();
 
         let parsed_upstreams: HashMap<String, SocketAddr> = req
             .test_upstreams
@@ -283,10 +290,7 @@ impl WalkAwayManager {
             }
         }
 
-        // Before anything is made for them.
-        for spec in specs.iter().filter(|spec| spec.fixture.is_none()) {
-            agent_command(&spec.provider, &spec.model, &spec.prompt, cap_micro_usd)?;
-        }
+        self.prepare_drivers(&mut specs, cap_micro_usd).await?;
 
         // Provision all worktrees concurrently in blocking pool (1 git spawn each, in parallel!).
         let custom_allowlist = Arc::new(req.custom_allowlist);

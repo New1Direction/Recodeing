@@ -855,13 +855,13 @@ name are read under the new one. The tools the page offers WebMCP agents are now
 page itself, so they are choices recorded by the server, not checks it can verify. The browser
 address filter allows `localhost` and private-network addresses on purpose, and it does not check
 where a hostname resolves or where a site redirects. Field moves `.recode/aside/` only while
-`.recode/field/` does not exist and `.recode` is not a link; it never merges the two, and if the move
-fails it reports the error instead of using the old folder. The old `recode.aside_*` tool names and
-`/aside` are gone.
-`!command` and approved automations run on your machine with your permissions, outside the command
-booth. The confirmation is a prompt shown by the same page that sends the
-command, so it guards against surprises, not against someone who already holds the private link.
-Approval binds the command text and project path, not the programs or files the command uses.
+`.recode/field/` is absent and `.recode` is a real directory. If the move fails, Field reports the
+error and leaves the old folder alone. The old `recode.aside_*` tool names and `/aside` are gone.
+
+`!command` runs outside the command booth with your permissions. Approved shell automations require
+the offline booth. See the [project board](PROJECT_BOARD.md) for worker permissions. The confirmation
+prompt can help catch mistakes. Anyone with the private dashboard link can send the same command.
+Approval covers the command text and project path. The programs and files a command uses can still change.
 
 There is one live agent; the dashboard does not display local swarms or durable goals.
 Conversations are saved and can be opened again from **History**. There are no nested-agent views, and a

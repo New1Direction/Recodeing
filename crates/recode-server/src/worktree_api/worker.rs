@@ -11,22 +11,18 @@ use tokio::process::Command;
 
 /// Permission arguments for a background thread's `recode -x` child.
 ///
-/// Both are always passed explicitly, so a thread never depends on the CLI's default. A thread
-/// has no terminal to ask in and `--gate ask` would refuse every edit, so the guarded tiers map
-/// to `workspace`: edits stay inside the thread's own worktree. Only Full Access maps to `free`.
-/// An unknown value is treated as guarded, never as free.
-pub(crate) fn thread_permission_args(gate_mode: &str, booth: &str) -> [&'static str; 4] {
-    let gate = if gate_mode == "free" {
-        "free"
-    } else {
-        "workspace"
-    };
-    let booth = match booth {
-        "off" => "off",
-        "auto" => "auto",
-        _ => "required",
-    };
-    ["--gate", gate, "--booth", booth]
+/// A terminal-free worker needs workspace edits. Even a Full Access parent cannot
+/// delegate unrestricted execution or network access to a background worker.
+pub(crate) fn thread_permission_args(_gate_mode: &str, _booth: &str) -> [&'static str; 7] {
+    [
+        "--gate",
+        "workspace",
+        "--booth",
+        "required",
+        "--booth-network",
+        "deny",
+        "--no-push",
+    ]
 }
 
 pub(super) fn has_live_api_key() -> bool {

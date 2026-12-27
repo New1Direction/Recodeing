@@ -68,10 +68,28 @@ impl Race {
             assert!(done.unwrap().success());
         }
         let path = std::env::var("PATH").unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_recode"))
-            .args(["dashboard", "--project"])
-            .arg(&project)
+        // The built-in driver must use the dashboard's executable, never
+        // a same-named file found on PATH. Only the access suite supplies one.
+        let mut dashboard = if agents.iter().any(|(name, _)| *name == "recode") {
+            let mut harness = Command::new(std::env::current_exe().unwrap());
+            harness
+                .args([
+                    "--exact",
+                    "serve_access_fixture",
+                    "--ignored",
+                    "--nocapture",
+                ])
+                .env("RECODE_TEST_DASHBOARD_EXE", bin.join("recode"));
+            harness
+        } else {
+            let mut real = Command::new(env!("CARGO_BIN_EXE_recode"));
+            real.args(["dashboard", "--project"]).arg(&project);
+            real
+        };
+        let mut child = dashboard
             .current_dir(&project)
+            // Only this child opts into the external stand-ins installed in the temp bin.
+            .env("RECODE_EXTERNAL_WALKAWAY", "1")
             .env("PATH", format!("{}:{path}", bin.display()))
             .env("HOME", home.path())
             .env("RECODE_HOME", home.path().join("state"))

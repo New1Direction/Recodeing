@@ -192,6 +192,15 @@ async fn a_check_before_a_merge_that_leaves_something_running_does_not_pass() {
     let line = "(sleep 3; touch late) & exit 0";
     let refused = run_pre_merge_check(line, folder.path(), limit).await;
     let refused = refused.unwrap_err();
+    if !recode_ffi::probe_jail().is_ok_and(|caps| caps.fs_confine && caps.net_deny) {
+        assert!(refused.contains("Pre-merge check failed"), "{refused}");
+        assert!(
+            run_pre_merge_check("true", folder.path(), Duration::from_secs(20))
+                .await
+                .is_err()
+        );
+        return;
+    }
     assert!(refused.contains("timed out after 1s"), "{refused}");
     sleep(Duration::from_secs(3)).await;
     assert!(!folder.path().join("late").exists());

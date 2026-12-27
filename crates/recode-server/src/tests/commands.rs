@@ -168,7 +168,8 @@ async fn scheduler_never_runs_a_command_that_came_with_the_project() {
     // Once the person approves this exact command for this project, the scheduler runs it.
     automations_api::approve_command(&state, &project, "touch pwned").unwrap();
     automations_api::tick_due_automations(&state).await;
-    assert!(project.join("pwned").exists());
+    let supported = recode_ffi::probe_jail().is_ok_and(|caps| caps.fs_confine && caps.net_deny);
+    assert_eq!(project.join("pwned").exists(), supported);
 }
 
 #[tokio::test]

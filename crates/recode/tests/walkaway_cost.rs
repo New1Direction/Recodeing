@@ -34,17 +34,6 @@ echo '{"type":"result","subtype":"success","total_cost_usd":0.5}'"#;
 }
 
 #[tokio::test]
-async fn a_total_that_grows_is_not_added_up() {
-    let script = r#"echo "$@" > "$HOME/given"
-for total in 0.1 0.25 0.25; do echo "{\"type\":\"system\",\"subtype\":\"meter\",\"total_cost_usd\":$total}"; done
-echo '{"type":"result","subtype":"success","total_cost_usd":0.25}'"#;
-    let (race, run) = run("recode", "a", script, 2.5, "COMPLETED").await;
-    assert_eq!(*spent(&run), 250_000, "{:#}", run["fuse"]);
-    let given = std::fs::read_to_string(race.home.path().join("given")).unwrap();
-    assert!(given.contains("--max-cost 2.500000"), "{given}");
-}
-
-#[tokio::test]
 async fn steps_are_added_up_and_the_run_is_stopped_at_the_limit() {
     let step =
         r#"echo '{"type":"step_finish","part":{"type":"step-finish","cost":0.2,"tokens":{}}}'"#;

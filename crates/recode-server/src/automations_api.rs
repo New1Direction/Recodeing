@@ -13,9 +13,8 @@
 //! automations is shown without the runs or the approvals when only those cannot be read.
 //!
 //! Limits: approval binds the command text and the project path, not the programs the command
-//! starts or the files it reads. Approved commands run unsandboxed with the user's permissions.
+//! starts or the files it reads. Approved commands require the offline OS sandbox.
 
-use crate::checks::{self, Shell};
 use crate::state_reply::{Refusal, Trouble, error_view, respond};
 use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::body::Bytes;
@@ -23,7 +22,6 @@ use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use recode_ext::state_file::{StateFile, StateFileError, Store};
-use recode_gate::programs::RunError;
 use recode_tape::redact::redact_string;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -250,38 +248,18 @@ struct Ran {
 }
 
 async fn run_line(line: &str, project: &Path, limit: Duration) -> Ran {
-    let out = match checks::run(Shell::Plain, line, project, limit).await {
-        Ok(out) => out,
-        Err(error) => {
-            let summary = match error {
-                RunError::Timeout { .. } => {
-                    format!("Automation command timed out after {}s.", limit.as_secs())
-                }
-                error => format!("Failed to run the command: {error}"),
-            };
-            return Ran {
-                is_ok: false,
-                output: summary.clone(),
-                summary,
-            };
-        }
+    let (verdict, code, text, _) =
+        crate::worktree_api::verify::sandbox_check(project, line.to_owned(), limit, None).await;
+    let is_ok = verdict == "passed";
+    let summary = match (is_ok, code) {
+        (true, _) => "Sandboxed command passed.".to_string(),
+        (false, Some(c)) => format!("Sandboxed command exited with status {c}."),
+        (false, None) => "No exit status from sandboxed command.".to_string(),
     };
-    let said = [&out.stdout, &out.stderr].map(|said| String::from_utf8_lossy(said));
-    let said = bounded_redacted(said.join("\n").trim(), MAX_OUTPUT_BYTES);
-    let is_ok = out.status.success();
     Ran {
         is_ok,
-        summary: if is_ok {
-            format!("`{line}` exited 0 cleanly.")
-        } else {
-            let code = out.status.code().unwrap_or(1);
-            format!("`{line}` exited with status {code}.")
-        },
-        output: if said.is_empty() {
-            "(command produced no output)".to_string()
-        } else {
-            said
-        },
+        summary,
+        output: bounded_redacted(&text, MAX_OUTPUT_BYTES),
     }
 }
 
@@ -678,12 +656,22 @@ mod tests {
         let limit = Duration::from_secs(1);
         let ran = run_line("(sleep 3; touch late) & exit 0", folder.path(), limit).await;
         assert!(!ran.is_ok);
-        assert_eq!(ran.summary, "Automation command timed out after 1s.");
+        if !recode_ffi::probe_jail().is_ok_and(|caps| caps.fs_confine && caps.net_deny) {
+            assert!(!folder.path().join("late").exists());
+            return;
+        }
+        assert_eq!(ran.output, "Verify timed out after 1s.");
         tokio::time::sleep(Duration::from_secs(3)).await;
         assert!(!folder.path().join("late").exists());
 
         let ran = run_line("echo a; echo b >&2; exit 4", folder.path(), RUN_TIMEOUT).await;
-        assert_eq!((ran.is_ok, &ran.output[..]), (false, "a\n\nb"));
+        assert!(!ran.is_ok);
+        let lines: Vec<_> = ran.output.lines().collect();
+        assert!(
+            lines.contains(&"a") && lines.contains(&"b"),
+            "{}",
+            ran.output
+        );
         assert!(
             ran.summary.ends_with("exited with status 4."),
             "{}",

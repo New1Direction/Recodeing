@@ -80,6 +80,7 @@ const CORE_ASSETS = [
   "./dashboard.js",
   "./cloud-onboard.js",
   "./rebot-home.js",
+  "./project-tools.js",
   "./agent-ready.js",
   "./file-tour.js",
   "./orb-fleet.js",

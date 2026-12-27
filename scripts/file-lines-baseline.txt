@@ -44,10 +44,10 @@
 919 crates/recode-server/src/store_api.rs
 1443 crates/recode-server/src/toolbox_api.rs
 1583 crates/recode-server/src/trace_vault_api.rs
-857 crates/recode-server/ui/bots.js
+855 crates/recode-server/ui/bots.js
 876 crates/recode-server/ui/cloud-multiplayer.css
 11174 crates/recode-server/ui/dashboard.css
-4103 crates/recode-server/ui/index.html
+4102 crates/recode-server/ui/index.html
 1145 crates/recode-server/ui/mobile.css
 894 crates/recode-server/ui/models-panel.js
 941 crates/recode-server/ui/rebot-home.css

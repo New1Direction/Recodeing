@@ -54,6 +54,12 @@ async fn a_check_is_stopped_with_what_it_had_started() {
     let line = "sleep 600 & echo $! > server; wait";
 
     let check = run_verify_step(folder.path(), Some(line), &[], Some(&stop));
+    if !recode_ffi::probe_jail().is_ok_and(|caps| caps.fs_confine && caps.net_deny) {
+        let (result, code, _, _) = timeout(PATIENCE, check).await.expect("sandbox refused");
+        assert_eq!((result.as_str(), code), ("failed", None));
+        assert!(!folder.path().join("server").exists());
+        return;
+    }
     let server = async {
         let server = process_in(&folder.path().join("server")).await;
         stop.stop();

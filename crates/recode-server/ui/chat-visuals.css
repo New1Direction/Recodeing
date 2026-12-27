@@ -347,3 +347,25 @@
 .chat-media-btn.is-accent:hover {
   background: color-mix(in srgb, var(--mint, #10b981) 12%, transparent);
 }
+
+/* Project tools in the composer and the review board. */
+.project-annotation {
+  max-width: 94vw;
+  max-height: 92vh;
+  padding: 14px;
+  border: 1px solid #8886;
+  border-radius: 16px;
+  color: inherit;
+  background: var(--panel, #202327);
+}
+.project-annotation::backdrop { background: #0009; }
+.project-annotation canvas {
+  display: block;
+  max-width: 85vw;
+  max-height: 72vh;
+  margin: 0 auto 12px;
+  cursor: crosshair;
+  touch-action: none;
+}
+.project-annotation button { margin-inline: 4px; }
+#project-board .rebot-card-meta { overflow-wrap: anywhere; }

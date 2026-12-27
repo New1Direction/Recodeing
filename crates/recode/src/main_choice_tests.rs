@@ -565,6 +565,11 @@ fn a_walk_away_run_starts_recode_with_arguments_that_it_takes() {
         assert_eq!(args.prompt.as_deref(), Some(prompt));
         assert_eq!(args.model.as_deref(), Some("m"), "the chosen model");
         assert!(args.stream_json);
+        assert!(args.full_auto && args.no_push);
+        assert!(matches!(
+            args.booth_network,
+            Some(crate::flags::BoothNetworkArg::Deny)
+        ));
         let limits = args.spend.limited(Settings::default()).limits;
         assert_eq!(limits.max_cost_micro_usd, Some(2_500_000));
     }

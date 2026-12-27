@@ -15,6 +15,7 @@ use tokio::process::Command;
 /// How the shell is started that runs a line.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Shell {
+    #[cfg(all(test, unix))]
     Plain,
     /// With what the person's profile sets, such as `PATH`.
     Login,
@@ -28,6 +29,7 @@ pub(crate) async fn run(
     limit: Duration,
 ) -> Result<Output, RunError> {
     let how = match shell {
+        #[cfg(all(test, unix))]
         Shell::Plain => "-c",
         Shell::Login => "-lc",
     };

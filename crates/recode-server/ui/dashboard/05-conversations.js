@@ -439,6 +439,10 @@ function showReady(event) {
   ready = true;
   startMissing = event.start_missing === true;
   sessionMode = event.mode;
+  if (event.mode === "live" && !event.editor_context && !document.body.dataset.projectReady) {
+    document.body.dataset.projectReady = "true";
+    document.dispatchEvent(new Event("recode-project-ready"));
+  }
   const project =
     typeof event.project === "string" && event.project
       ? safe(event.project)
