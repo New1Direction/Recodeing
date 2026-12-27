@@ -163,19 +163,14 @@ async fn subscription_warning_redacts_values_given_to_the_server() {
     if std::env::var_os(CHILD).is_none() {
         let home = tempfile::tempdir().unwrap();
         for mode in ["start", "stream"] {
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .env_clear()
-                .env("PATH", "/usr/bin:/bin")
-                .env("HOME", home.path())
-                .env(CHILD, "1")
-                .env(MODE, mode)
-                .args([
-                    "--exact",
-                    "subscription_warning_redacts_values_given_to_the_server",
-                    "--nocapture",
-                ])
-                .output()
-                .unwrap();
+            let output = isolated_test(
+                home.path(),
+                "subscription_warning_redacts_values_given_to_the_server",
+            )
+            .env(CHILD, "1")
+            .env(MODE, mode)
+            .output()
+            .unwrap();
             assert!(
                 output.status.success(),
                 "child test {mode} failed:\n{}\n{}",
@@ -1374,21 +1369,16 @@ async fn inherited_environment_values_are_redacted_from_server_diagnostics() {
         // Set the child environment through Command rather than mutating this test process's
         // shared environment while other tests are running.
         let home = tempfile::tempdir().unwrap();
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("HOME", home.path())
-            .env("HTTPS_PROXY", PROXY)
-            .env("RECODE_FIXTURE_EXTRA", EXTRA)
-            .env(ODD_NAME, ODD_VALUE)
-            .env(CHILD, "1")
-            .args([
-                "--exact",
-                "inherited_environment_values_are_redacted_from_server_diagnostics",
-                "--nocapture",
-            ])
-            .output()
-            .unwrap();
+        let output = isolated_test(
+            home.path(),
+            "inherited_environment_values_are_redacted_from_server_diagnostics",
+        )
+        .env("HTTPS_PROXY", PROXY)
+        .env("RECODE_FIXTURE_EXTRA", EXTRA)
+        .env(ODD_NAME, ODD_VALUE)
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
         assert!(
             output.status.success(),
             "child test failed:\n{}\n{}",
