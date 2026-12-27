@@ -135,7 +135,13 @@ def running(start: Callable[..., subprocess.Popen], program: str, script: list[s
         yield Dashboard(*found.groups()) if found else process.stderr.read().strip()
     finally:
         if process.poll() is None:
-            os.killpg(process.pid, signal.SIGTERM)
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                # The child can exit between poll and killpg. On macOS that can give
+                # PermissionError. A failure to signal a live child still matters.
+                if process.poll() is None:
+                    raise
         process.communicate(timeout=60)
 
 

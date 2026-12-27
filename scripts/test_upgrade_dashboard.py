@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -66,6 +67,26 @@ class UpgradeDashboard(unittest.TestCase):
                                         stderr=subprocess.PIPE, text=True, start_new_session=True)  # fmt: skip
 
             return upgrade_dashboard.check(start, str(top / "old"), str(top / "new"), [])
+
+    def test_exit_between_poll_and_signal_preserves_dashboard_result(self) -> None:
+        for error in (ProcessLookupError, PermissionError):
+            with self.subTest(error=error.__name__):
+                child = Mock(pid=1234, stdout=[])
+                child.stderr.read.return_value = "no dashboard\n"
+                child.poll.side_effect = [None, 0]
+                with patch.object(upgrade_dashboard.os, "killpg", side_effect=error):
+                    with upgrade_dashboard.running(Mock(return_value=child), "old", []) as result:
+                        self.assertEqual(result, "no dashboard")
+                child.communicate.assert_called_once_with(timeout=60)
+
+    def test_a_live_child_still_reports_a_denied_signal(self) -> None:
+        child = Mock(pid=1234, stdout=[])
+        child.stderr.read.return_value = "no dashboard\n"
+        child.poll.return_value = None
+        with patch.object(upgrade_dashboard.os, "killpg", side_effect=PermissionError):
+            with self.assertRaises(PermissionError):
+                with upgrade_dashboard.running(Mock(return_value=child), "old", []):
+                    pass
 
     def test_what_is_kept_is_named(self) -> None:
         good = "dashboard: lessons, handoffs, browser notes kept; the old one still reads them"
