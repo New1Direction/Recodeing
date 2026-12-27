@@ -209,6 +209,7 @@ worker barrier below tests an actual in-flight tool across an agentd crash.
 
 | Scenario | Outcome |
 |---|---|
+| A verifier joins, leaves or reuses an address between two requests | Check current Docker ownership on each CONNECT. An empty or failed inspection gives no access. The registry test requires separate allow entries for the workspace and its verifier. |
 | Restricted run fetches a host outside its grant (`example.com`) | 403 from the proxy; logged `deny` |
 | CONNECT to a private/loopback target with a valid credential/grant | 403 before connect; exercised by the isolation test above. Unknown-source branch remains without a dedicated test |
 | Package install via the allowlisted registry | Succeeds; logged `allow`; the base snapshot is unchanged (a second orb from it has no package, file or service) |

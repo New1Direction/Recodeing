@@ -3958,10 +3958,19 @@ fn malleable_orb_installs_builds_serves_and_previews_without_contaminating_base(
         "--goal", "Build a small spending dashboard web app (install 'ms', write app.ts, run it as a service), and give me a preview URL.",
         "--allow-egress", "registry.npmjs.org", "--max-turns", "12", "--deadline-secs", "600"]).trim().to_string();
     let s = env.wait_state(&run, &["Completed", "Failed", "Paused"], 240);
-    assert_eq!(s["state"], "Completed", "{s}\n{}", env.diag(&run));
+    let evs = env.events(&run);
+    if s["state"] != "Completed" {
+        let failed: Vec<_> = evs.iter()
+            .filter(|e| e["type"] == "verification")
+            .filter_map(|e| e["data"]["criteria"].as_array())
+            .flatten()
+            .filter(|c| c["ok"] != true)
+            .map(|c| &c["name"])
+            .collect();
+        panic!("verification failures {failed:?}\n{s}\n{}", env.diag(&run));
+    }
 
     // Isolation is in place before anything can run: both events precede the first tool.
-    let evs = env.events(&run);
     let pos = |ty: &str| {
         evs.iter()
             .position(|e| e["type"] == ty)
@@ -3985,6 +3994,20 @@ fn malleable_orb_installs_builds_serves_and_previews_without_contaminating_base(
 
     let log: Value = serde_json::from_str(&env.ok(&["egress", "log", "--orb-name", &orb])).unwrap();
     assert!(log.as_array().unwrap().iter().any(|e| e["decision"] == "allow" && e["host"].as_str().unwrap().ends_with("npmjs.org")), "egress audit missing npm allow: {log}");
+    let verifier = format!("verify-{run}-{}", s["usage"]["verifications"]);
+    // The proxy appends its audit row when the tunnel closes.
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        let verified: Value =
+            serde_json::from_str(&env.ok(&["egress", "log", "--orb-name", &verifier])).unwrap();
+        if verified.as_array().unwrap().iter().any(|e| {
+            e["decision"] == "allow" && e["host"] == "registry.npmjs.org"
+        }) {
+            break;
+        }
+        assert!(Instant::now() < until, "missing registry grant for {verifier}: {verified}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
     let log2: Value =
         serde_json::from_str(&env.ok(&["egress", "log", "--orb-name", &orb])).unwrap();
     assert!(

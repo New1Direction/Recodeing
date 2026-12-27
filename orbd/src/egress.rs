@@ -99,7 +99,6 @@ impl Proxy {
             .peer_addr()
             .map(|a| a.ip().to_string())
             .unwrap_or_default();
-        let orb = ip_to_orb_map().ok().and_then(|m| m.get(&peer).cloned());
         let _ = client.set_read_timeout(Some(Duration::from_secs(30)));
         // Read the request line + headers (we only act on CONNECT).
         let mut buf = Vec::new();
@@ -127,6 +126,7 @@ impl Proxy {
         }
         let (host, port) = target.rsplit_once(':').unwrap_or((target, ""));
         let port: u16 = port.parse().unwrap_or(0);
+        let orb = ip_to_orb_map().ok().and_then(|m| m.get(&peer).cloned());
         let Some(orb) = orb else {
             self.log(None, host, port, "deny", None, 0, 0);
             let resp = crate::egress_policy::structured_denial_http_response(
@@ -364,19 +364,14 @@ fn splice(a: TcpStream, b: TcpStream) -> (u64, u64) {
     )
 }
 
-/// Map each orb's internal-network IP to its orb name, cached for 5 seconds to avoid
-/// spawning `docker network inspect` on every proxy connection.
+/// Resolve the current Docker endpoints for this CONNECT. Short-lived verifiers
+/// can appear or reuse an address between two requests from the same workspace.
 pub fn ip_to_orb_map() -> Result<HashMap<String, String>> {
-    const TTL: Duration = Duration::from_secs(5);
-    static CACHE: OnceLock<RwLock<(Instant, HashMap<String, String>)>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| RwLock::new((Instant::now() - TTL, HashMap::new())));
-    if let Ok(guard) = cache.read()
-        && guard.0.elapsed() < TTL
-        && !guard.1.is_empty()
-    {
-        return Ok(guard.1.clone());
-    }
-    let out = std::process::Command::new("docker")
+    inspect_endpoints(std::process::Command::new("docker"))
+}
+
+fn inspect_endpoints(mut docker: std::process::Command) -> Result<HashMap<String, String>> {
+    let out = docker
         .args([
             "network",
             "inspect",
@@ -396,9 +391,6 @@ pub fn ip_to_orb_map() -> Result<HashMap<String, String>> {
         {
             m.insert(ip.to_string(), orb.to_string());
         }
-    }
-    if let Ok(mut guard) = cache.write() {
-        *guard = (Instant::now(), m.clone());
     }
     Ok(m)
 }
@@ -588,5 +580,24 @@ mod tests {
             addrs.iter().any(|ip| ip.is_loopback()),
             "expected a loopback address in {addrs:?}"
         );
+    }
+
+    #[test]
+    fn verification_sees_current_docker_endpoints() {
+        // A verifier can start, exit and hand its IP to another container in seconds.
+        let inspect = |rows: &str| {
+            let mut docker = std::process::Command::new("sh");
+            docker.args(["-c", "printf '%s\\n' \"$0\"", rows]);
+            inspect_endpoints(docker).unwrap()
+        };
+        let orb = "orbd-demo 192.0.2.2/24";
+        assert_eq!(inspect(orb).len(), 1);
+        let started = inspect(&format!("{orb}\norbd-verify-a 192.0.2.3/24"));
+        assert_eq!(started["192.0.2.3"], "verify-a");
+        assert_eq!(inspect("orbd-verify-b 192.0.2.3/24")["192.0.2.3"], "verify-b");
+        assert!(inspect("").is_empty());
+        let mut unavailable = std::process::Command::new("sh");
+        unavailable.args(["-c", "exit 1"]);
+        assert!(inspect_endpoints(unavailable).is_err());
     }
 }
