@@ -6,10 +6,11 @@
 //! (`launch`, `FUSE_BLOWN` checkpoint, `Completed`/`Failed`, cap bump, override, archive, shutdown)
 //! flushes synchronously before returning so crash-recovery invariants remain 100% deterministic.
 
-use recode_core::walkaway::RunEvent;
+use recode_core::walkaway::{RunEvent, WalkAwayRunState};
 use recode_store::{Store, StoredWalkAwayRun};
-use std::sync::Mutex;
+use std::collections::HashMap;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender, SyncSender};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
@@ -17,11 +18,43 @@ use tokio::sync::oneshot;
 const GROUP_COMMIT_WINDOW: Duration = Duration::from_millis(4);
 const MAX_BATCH_OPS: usize = 256;
 
+/// Whether everything before it was written, or why not.
+type Written = Result<(), String>;
+
+/// The runs as this dashboard wrote or read them last. Any other saved state of a run is that of another
+/// dashboard. The time in it alone would not tell which is the later one, as a clock can be set back.
+#[derive(Default)]
+pub(crate) struct Seen(Mutex<HashMap<String, Mark>>);
+
+/// What tells one saved state of a run from another: its state, its cap, its cost and when it was saved.
+type Mark = (WalkAwayRunState, u64, Option<u64>, u64);
+
+impl Seen {
+    pub(crate) fn note(&self, run: &StoredWalkAwayRun) {
+        let mut seen = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        seen.insert(run.id.clone(), Self::mark(run));
+    }
+
+    pub(crate) fn is_same(&self, run: &StoredWalkAwayRun) -> bool {
+        let seen = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        seen.get(&run.id) == Some(&Self::mark(run))
+    }
+
+    fn mark(run: &StoredWalkAwayRun) -> Mark {
+        (
+            run.state,
+            run.spend_cap_micro_usd,
+            run.spent_micro_usd,
+            run.updated_ms,
+        )
+    }
+}
+
 enum PersistMsg {
     Event(Box<RunEvent>),
     Upsert(Box<StoredWalkAwayRun>),
     Archive(String),
-    FlushSync(SyncSender<()>),
+    FlushSync(SyncSender<Written>),
     FlushAsync(oneshot::Sender<()>),
     Shutdown,
 }
@@ -30,19 +63,23 @@ enum PersistMsg {
 pub(crate) struct WalkAwayPersister {
     tx: Sender<PersistMsg>,
     worker: Mutex<Option<JoinHandle<()>>>,
+    pub(crate) seen: Arc<Seen>,
 }
 
 impl WalkAwayPersister {
     /// Start a dedicated persistence thread owning `store`.
-    pub(crate) fn start(store: Store) -> Option<Self> {
+    pub(crate) fn start(store: Store, seen: Seen) -> Option<Self> {
+        let seen = Arc::new(seen);
+        let written = Arc::clone(&seen);
         let (tx, rx) = mpsc::channel::<PersistMsg>();
         let handle = thread::Builder::new()
             .name("walkaway-persist".to_string())
-            .spawn(move || run_writer_loop(store, rx))
+            .spawn(move || run_writer_loop(store, rx, &written))
             .ok()?;
         Some(Self {
             tx,
             worker: Mutex::new(Some(handle)),
+            seen,
         })
     }
 
@@ -58,12 +95,12 @@ impl WalkAwayPersister {
         let _ = self.tx.send(PersistMsg::Archive(run_id));
     }
 
-    /// Block the calling thread until all previously queued writes are durably committed.
-    pub(crate) fn flush_sync(&self) {
+    /// Block the calling thread until all previously queued writes are durably committed, or have failed.
+    pub(crate) fn flush_sync(&self) -> Written {
         let (ack_tx, ack_rx) = mpsc::sync_channel(1);
-        if self.tx.send(PersistMsg::FlushSync(ack_tx)).is_ok() {
-            let _ = ack_rx.recv();
-        }
+        let is_sent = self.tx.send(PersistMsg::FlushSync(ack_tx)).is_ok();
+        let written = is_sent.then(|| ack_rx.recv().ok()).flatten();
+        written.unwrap_or_else(|| Err("the saved runs are closed".to_string()))
     }
 
     /// Await durable commit of all previously queued writes without blocking a Tokio worker.
@@ -94,12 +131,14 @@ impl Drop for WalkAwayPersister {
     }
 }
 
-fn run_writer_loop(store: Store, rx: mpsc::Receiver<PersistMsg>) {
+fn run_writer_loop(store: Store, rx: mpsc::Receiver<PersistMsg>, seen: &Seen) {
     let mut runs: Vec<StoredWalkAwayRun> = Vec::with_capacity(32);
     let mut events: Vec<RunEvent> = Vec::with_capacity(64);
     let mut archives: Vec<String> = Vec::with_capacity(8);
-    let mut sync_acks: Vec<SyncSender<()>> = Vec::with_capacity(8);
+    let mut sync_acks: Vec<SyncSender<Written>> = Vec::with_capacity(8);
     let mut async_acks: Vec<oneshot::Sender<()>> = Vec::with_capacity(8);
+    // What could not be written since somebody last asked.
+    let mut written: Written = Ok(());
 
     loop {
         let first = match rx.recv() {
@@ -168,13 +207,19 @@ fn run_writer_loop(store: Store, rx: mpsc::Receiver<PersistMsg>) {
         }
 
         if !runs.is_empty() || !events.is_empty() || !archives.is_empty() {
-            let _ = store.record_walkaway_batch(&runs, &events, &archives);
+            match store.record_walkaway_batch(&runs, &events, &archives) {
+                Ok(()) => runs.iter().for_each(|run| seen.note(run)),
+                Err(error) => written = Err(error.to_string()),
+            }
             runs.clear();
             events.clear();
             archives.clear();
         }
-        for ack in sync_acks.drain(..) {
-            let _ = ack.send(());
+        if !sync_acks.is_empty() {
+            let written = std::mem::replace(&mut written, Ok(()));
+            for ack in sync_acks.drain(..) {
+                let _ = ack.send(written.clone());
+            }
         }
         for ack in async_acks.drain(..) {
             let _ = ack.send(());
@@ -191,7 +236,7 @@ fn push_msg(
     runs: &mut Vec<StoredWalkAwayRun>,
     events: &mut Vec<RunEvent>,
     archives: &mut Vec<String>,
-    sync_acks: &mut Vec<SyncSender<()>>,
+    sync_acks: &mut Vec<SyncSender<Written>>,
     async_acks: &mut Vec<oneshot::Sender<()>>,
     immediate_flush: &mut bool,
     shutdown: &mut bool,

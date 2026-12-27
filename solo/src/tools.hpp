@@ -26,6 +26,7 @@ struct ToolResult {
   std::vector<std::pair<std::string, std::string>> seen;
 };
 inline ToolResult tool_error(std::string text) { return {std::move(text), true, {}}; }
+inline ToolResult not_run() { return tool_error("Not run: interrupted before it began."); }
 
 // What the conversation has seen: path -> hash of the content it saw or wrote.
 using Ledger = std::map<std::string, std::string, std::less<>>;
@@ -40,7 +41,5 @@ std::vector<std::string> call_subjects(sv name, Json args, const std::string &ro
 
 // A path as the tools accept it: inside the project and relative to it.
 Result<std::string> inside(const std::string &root, sv path);
-// Files that hold keys. The tools neither read nor write them.
-bool is_guarded(sv path);
 
 }  // namespace solo

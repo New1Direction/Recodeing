@@ -67,6 +67,11 @@ impl Scratch {
     /// `recode acp` with `args`, started outside the project so the session's `cwd` is what
     /// decides the project root.
     fn spawn(&self, args: &[&str]) -> Child {
+        self.spawn_with(args, &[])
+    }
+
+    /// [`Scratch::spawn`] with more environment variables.
+    fn spawn_with(&self, args: &[&str], env: &[(&str, &str)]) -> Child {
         let home = self.home();
         Command::new(env!("CARGO_BIN_EXE_recode"))
             .arg("acp")
@@ -76,6 +81,7 @@ impl Scratch {
             .env("HOME", &home)
             .env("RECODE_HOME", home.join("recode-home"))
             .env("PATH", "/usr/bin:/bin")
+            .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -298,7 +304,7 @@ async fn initialize_new_session_and_a_streamed_answer() {
     let info = init.agent_info.expect("agent info");
     assert_eq!(info.name, "recodeing");
     assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
-    assert!(!init.agent_capabilities.load_session);
+    assert!(init.agent_capabilities.load_session);
     // A client that cannot run a terminal is offered a method that checks the setup again.
     assert!(
         matches!(&init.auth_methods[..], [AuthMethod::Agent(method)] if &*method.id.0 == "setup")
@@ -586,6 +592,46 @@ async fn without_a_model_a_session_asks_the_client_to_authenticate() {
     let error = authenticated.expect_err("authenticate checks again and still finds nothing");
     assert_eq!(error.code, ErrorCode::AUTH_REQUIRED);
     assert_every_line_is_json_rpc(&finished.stdout);
+}
+
+/// An editor's session keeps the spend ceiling its environment names, as a terminal run does.
+#[tokio::test]
+async fn a_session_keeps_the_spend_ceiling_in_the_environment() {
+    let ask = async |value: &str| {
+        let scratch = Scratch::new();
+        let script = scratch.script(json!([{"text": "It was sent."}]));
+        let args = ["--mock", script.to_str().unwrap(), "--no-save"];
+        let child = scratch.spawn_with(&args, &[("RECODE_MAX_COST_MICRO_USD", value)]);
+        let project = scratch.project();
+        let (chunks, _) = mpsc::unbounded_channel();
+        drive(child, Answer::Deny, chunks, async move |connection| {
+            initialize(&connection).await;
+            let opened = connection
+                .send_request(NewSessionRequest::new(&project))
+                .block_task()
+                .await;
+            Ok(match opened {
+                Ok(session) => prompt(&connection, &session.session_id, "go")
+                    .await
+                    .map(|_| ()),
+                Err(error) => Err(error),
+            })
+        })
+        .await
+    };
+    // At the session model's price, the first request could cost more than $0.005.
+    for (value, code) in [("5000", "spend_limit"), ("soon", "spend_ceiling_invalid")] {
+        let finished = ask(value).await;
+        let error = finished.result.expect_err("no request may be sent");
+        assert_eq!(error.data.as_ref().unwrap()["code"], code, "{error:?}");
+        assert!(
+            finished
+                .seen
+                .updates
+                .iter()
+                .all(|update| !matches!(update, SessionUpdate::AgentMessageChunk(_)))
+        );
+    }
 }
 
 #[tokio::test]

@@ -22,5 +22,5 @@ COPY --from=builder /src/target/release/recode /usr/local/bin/recode
 USER orb
 WORKDIR /home/orb/workspace
 ENV GIT_TERMINAL_PROMPT=0
-ENTRYPOINT ["/usr/local/bin/recode"]
-CMD ["--doctor"]
+# No entrypoint: a remote agent starts a script here (crates/recode-server/src/orb_ssh_command.rs).
+CMD ["recode", "--doctor"]

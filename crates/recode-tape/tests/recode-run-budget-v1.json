@@ -1,0 +1,93 @@
+{
+  "policy": "recode-run-budget@v1",
+  "note": "Which model requests a run may still send. requests and ceiling (of the spend, in millionths of a dollar) are the limits; left out: none. The steps follow each other. ask: may a request be sent that can cost this much at most, null where the model has no price; ok, or the limit that refuses it. done: a reply came that cost this much, null where that is not known, and held is what it was asked with. ceiling as a step sets a new one. Read by crates/recode-kernel/tests/shared_budget.rs and solo/tests/test_rules.cpp. why: needed wherever the two differ. Not in here, because only one engine has it: Rust limits the output tokens asked for and an estimate per request that the person sets; Solo limits the tokens read and written, the time, and all agents of a swarm together. A limit of zero is an error in Rust and none in Solo.",
+  "cases": [
+    {"name": "The number of requests", "requests": 2, "steps": [
+      {"ask": 5, "rust": "ok", "solo": "ok"},
+      {"ask": 5, "rust": "ok", "solo": "ok"},
+      {"ask": 5, "rust": "requests", "solo": "requests"},
+      {"done": 5, "held": 5},
+      {"ask": 5, "rust": "requests", "solo": "requests"}
+    ]},
+    {"name": "A refused request is not counted", "requests": 2, "ceiling": 1000, "steps": [
+      {"ask": 600, "rust": "ok", "solo": "ok"},
+      {"ask": 600, "rust": "spend", "solo": "spend"},
+      {"ask": 400, "rust": "ok", "solo": "ok"},
+      {"ask": 0, "rust": "requests", "solo": "requests"}
+    ]},
+    {"name": "What is in flight counts as the most it can cost", "ceiling": 1000, "steps": [
+      {"ask": 600, "rust": "ok", "solo": "ok"},
+      {"ask": 600, "rust": "spend", "solo": "spend"},
+      {"done": 100, "held": 600},
+      {"ask": 600, "rust": "ok", "solo": "ok"}
+    ]},
+    {"name": "Up to the ceiling and no further", "ceiling": 1000, "steps": [
+      {"ask": 1001, "rust": "spend", "solo": "spend"},
+      {"ask": 1000, "rust": "ok", "solo": "ok"},
+      {"done": 1000, "held": 1000},
+      {"ask": 1, "rust": "spend", "solo": "spend"}
+    ]},
+    {"name": "At the ceiling nothing is sent, not even what is free", "ceiling": 1000, "steps": [
+      {"ask": 1000, "rust": "ok", "solo": "ok"},
+      {"done": 1000, "held": 1000},
+      {"ask": 0, "rust": "spend", "solo": "spend"}
+    ]},
+    {"name": "A request that did no work costs nothing", "ceiling": 1000, "steps": [
+      {"ask": 1000, "rust": "ok", "solo": "ok"},
+      {"done": 0, "held": 1000},
+      {"ask": 1000, "rust": "ok", "solo": "ok"}
+    ]},
+    {"name": "A reply that cost more than was held counts in full", "ceiling": 1000, "steps": [
+      {"ask": 100, "rust": "ok", "solo": "ok"},
+      {"done": 950, "held": 100},
+      {"ask": 51, "rust": "spend", "solo": "spend"},
+      {"ask": 50, "rust": "ok", "solo": "ok"}
+    ]},
+    {"name": "A model without a price, under a ceiling", "ceiling": 1000, "steps": [
+      {"ask": null, "rust": "unpriced", "solo": "unpriced"}
+    ]},
+    {"name": "The same without a ceiling", "steps": [
+      {"ask": null, "rust": "ok", "solo": "ok"},
+      {"done": null, "held": null},
+      {"ask": null, "rust": "ok", "solo": "ok"}
+    ]},
+    {"name": "A ceiling set after a request of unknown price", "steps": [
+      {"ask": null, "rust": "ok", "solo": "ok"},
+      {"done": null, "held": null},
+      {"ceiling": 1000},
+      {"ask": 1, "rust": "unknown", "solo": "unknown"}
+    ]},
+    {"name": "A higher ceiling makes room, and what was spent still counts", "ceiling": 1000, "steps": [
+      {"ask": 1000, "rust": "ok", "solo": "ok"},
+      {"done": 1000, "held": 1000},
+      {"ask": 1, "rust": "spend", "solo": "spend"},
+      {"ceiling": 1500},
+      {"ask": 501, "rust": "spend", "solo": "spend"},
+      {"ask": 500, "rust": "ok", "solo": "ok"}
+    ]},
+    {"name": "A reply of unknown cost", "ceiling": 1000, "why": "Rust stops once a cost is unknown. Solo goes on and counts the most that request can have cost, so the ceiling still holds, and says in its receipt that the total is at most that", "steps": [
+      {"ask": 600, "rust": "ok", "solo": "ok"},
+      {"done": null, "held": 600},
+      {"ask": 401, "rust": "unknown", "solo": "spend"},
+      {"ask": 400, "rust": "unknown", "solo": "ok"}
+    ]},
+    {"name": "Amounts too large to add up are past the ceiling", "ceiling": 1000, "steps": [
+      {"ask": 18446744073709551615, "rust": "spend", "solo": "spend"},
+      {"ask": 1, "rust": "ok", "solo": "ok"},
+      {"ask": 18446744073709551615, "rust": "spend", "solo": "spend"},
+      {"ask": 18446744073709551614, "rust": "spend", "solo": "spend"}
+    ]},
+    {"name": "A cost too large to believe", "ceiling": 1000, "steps": [
+      {"ask": 10, "rust": "ok", "solo": "ok"},
+      {"done": 18446744073709551615, "held": 10},
+      {"ask": 10, "rust": "spend", "solo": "spend"}
+    ]},
+    {"name": "Two that do not fit together", "ceiling": 1000, "why": "Both refuse. Rust calls a sum that does not fit unknown, Solo stays at the largest number", "steps": [
+      {"ask": 10, "rust": "ok", "solo": "ok"},
+      {"ask": 10, "rust": "ok", "solo": "ok"},
+      {"done": 18446744073709551615, "held": 10},
+      {"done": 5, "held": 10},
+      {"ask": 10, "rust": "unknown", "solo": "spend"}
+    ]}
+  ]
+}

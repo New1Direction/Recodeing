@@ -22,6 +22,11 @@ impl std::fmt::Display for FencedError {
     }
 }
 impl std::error::Error for FencedError {}
+impl recode_core::Coded for FencedError {
+    fn code(&self) -> &'static str {
+        "orbd_lease_lost"
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Task {

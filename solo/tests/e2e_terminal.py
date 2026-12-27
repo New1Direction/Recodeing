@@ -1,5 +1,6 @@
 """The terminal, on a real pseudo-terminal, and the command line around it."""
 
+import json
 import os
 import pty
 import re
@@ -139,6 +140,51 @@ def test_command_line():
         assert listed.returncode == 0 and listed.stdout.count('"id":"solo_') == 2
         plain = subprocess.run([harness.BINARY, "--version"], env={}, capture_output=True, text=True)
         assert plain.returncode == 0 and plain.stdout.startswith("recode-solo 1.")
+
+
+def test_continue_takes_the_last_one_also_within_a_second():
+    """The times are set here, so nothing depends on how fast the sessions were made."""
+    second = 1_700_000_000 * 10**9
+    with Model(lambda body, n: Say(f"answer {n}")) as model, Place(model) as place:
+        for text in ("one", "two", "three", "four"):
+            assert place.run("-x", text).returncode == 0
+        home = os.path.join(place.env["RECODE_HOME"], "data/solo/sessions")
+        ids = sorted(os.listdir(home))  # an id begins with the time it was made
+        assert len(ids) == 4
+
+        def order(times):
+            for id, at in zip(ids, times):
+                os.utime(os.path.join(home, id, "journal.jsonl"), ns=(at, at))
+            with place.serve() as solo:
+                listed = [one["id"] for one in solo.ask("session.list")]
+                assert solo.open(**{"continue": True})["session"] == listed[0]
+            return [ids.index(id) for id in listed]
+        for last in range(4):  # each of them in turn, so that none can be right by luck
+            times = [second + 1000 * i for i in range(4)]
+            times[last] = second + 999_999_999
+            assert order(times)[0] == last, (last, order(times))
+        assert order([second + i for i in (3, 1, 4, 2)]) == [2, 0, 3, 1]
+        assert order([second + 7] * 4) == [3, 2, 1, 0]  # a true tie: the one made last
+
+
+def test_continue_finds_the_last_one_in_this_folder_behind_many_others():
+    with Model(lambda body, n: Say(f"answer {n}")) as model, Place(model) as place:
+        assert place.run("-x", "one").returncode == 0
+        home = os.path.join(place.env["RECODE_HOME"], "data/solo/sessions")
+        mine, = os.listdir(home)
+        os.utime(os.path.join(home, mine, "journal.jsonl"), (1_700_000_000, 1_700_000_000))
+        for i in range(260):  # newer ones, of other folders
+            folder = os.path.join(home, f"solo_9{i:04}")
+            os.mkdir(folder)
+            with open(os.path.join(folder, "journal.jsonl"), "w") as f:
+                f.write(json.dumps({"t": "session", "v": "recode-solo-journal@v1", "id": f"solo_9{i:04}", "workspace": f"/elsewhere/{i}"}) + "\n")
+        again = place.run("--continue", "-x", "more")
+        assert again.stdout == "answer 1\n", again.stderr
+        assert len(os.listdir(home)) == 261 and mine in os.listdir(home)
+        other = place.path("other")
+        os.mkdir(other)
+        with place.serve() as solo:  # and where there is none, that is said
+            harness.refused("no_session", lambda: solo.ask("session.open", workspace=other, **{"continue": True}))
 
 
 def test_one_task_waits_for_what_it_started():

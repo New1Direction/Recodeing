@@ -6,17 +6,35 @@ namespace solo {
 
 namespace {
 
-// Arguments go back to the provider as an object, whatever the model wrote.
+// Arguments go back to the provider as an object, whatever the model wrote. What names something twice is kept as
+// text: a hook, a client or the person could be shown one value and the other one run.
 std::string checked_args(sv args) {
   if (trim(args).empty()) return "{}";
-  if (auto parsed = json_parse(args); parsed && parsed->is_object()) return std::string(parsed->raw());
+  if (auto parsed = json_parse(args); parsed && parsed->is_object()) {
+    std::string whole(parsed->raw());
+    json_mend(whole);
+    auto twice = json_repeated(Json(whole), true);
+    if (!twice) return whole;
+    Out out;
+    out.obj().kv("repeated_name", *twice).kv("invalid_json", whole).end();
+    return out.take();
+  }
   Out out;
   out.obj().kv("invalid_json", to_utf8(args)).end();
   return out.take();
 }
 
-void take_count(std::optional<u64> &into, Json value) {
-  if (std::optional<u64> count = value.count()) into = count;
+// Counts are running totals. Within one reply they only grow: a proxy that repeats the start of a reply
+// would otherwise make what was used look like nothing.
+void grow(std::optional<u64> &into, std::optional<u64> count) {
+  if (count && (!into || *count > *into)) into = count;
+}
+// The same where the provider counts what it read from its cache as part of the prompt.
+void grow_prompt(Usage &usage, std::optional<u64> all, std::optional<u64> cached) {
+  std::optional<u64> most = usage.input ? std::optional<u64>(plus(*usage.input, usage.cache_read.value_or(0))) : std::nullopt;
+  grow(most, all);
+  grow(usage.cache_read, cached);
+  if (most) usage.input = *most - std::min(*most, usage.cache_read.value_or(0));
 }
 
 void stream_error(Json error, ModelReply &reply) {
@@ -42,6 +60,8 @@ class AnthropicDecoder final : public Decoder {
     if (type.is("message_start")) return usage(data["message"]["usage"], reply);
     if (type.is("message_delta")) {
       usage(data["usage"], reply);
+      // The start has a number here too, from before the reply was written. It is not what the reply used.
+      grow(reply.usage.output, data["usage"]["output_tokens"].count());
       Json why = data["delta"]["stop_reason"];
       if (why.is_null()) return;
       reply.stop = why.is("tool_use")                                                   ? Stop::tools
@@ -51,25 +71,24 @@ class AnthropicDecoder final : public Decoder {
                                                                                         : Stop::end;
       return;
     }
-    if (type.is("message_stop")) reply.complete = true;
+    if (type.is("message_stop")) reply.complete = reply.over = true;
     if (type.is("error")) stream_error(data["error"], reply);
   }
 
  private:
   void usage(Json counts, ModelReply &reply) {
-    take_count(reply.usage.input, counts["input_tokens"]);
-    take_count(reply.usage.output, counts["output_tokens"]);
-    take_count(reply.usage.cache_read, counts["cache_read_input_tokens"]);
-    take_count(reply.usage.cache_write, counts["cache_creation_input_tokens"]);
+    grow(reply.usage.input, counts["input_tokens"].count());
+    grow(reply.usage.cache_read, counts["cache_read_input_tokens"].count());
+    grow(reply.usage.cache_write, counts["cache_creation_input_tokens"].count());
   }
   void start(Json block, ModelReply &reply, const std::function<void(sv)> &on_text) {
-    kind_ = block["type"].str();
+    kind_ = to_utf8(block["type"].str());
     text_.clear();
     signature_.clear();
     call_ = {};
     if (kind_ == "tool_use") {
-      call_.id = block["id"].str();
-      call_.name = block["name"].str();
+      call_.id = to_utf8(block["id"].str());
+      call_.name = to_utf8(block["name"].str());
     } else if (kind_ == "text") {
       show(block["text"], reply, on_text);
     } else if (kind_ == "thinking") {
@@ -105,15 +124,19 @@ class AnthropicDecoder final : public Decoder {
       if (trim(text_).empty()) return kind_.clear();  // an empty block is refused when sent back
       out.obj().kv("type", kind_).kv("text", text_).end();
     } else if (kind_ == "thinking") {
+      damaged_ |= !is_utf8(text_) || !is_utf8(signature_);
       out.obj().kv("type", kind_).kv("thinking", text_).kv("signature", signature_).end();
     } else {
+      damaged_ |= json_mend(raw_);
       out.raw(raw_);
     }
     if (!reply.wire.empty()) reply.wire += ',';
     reply.wire += out.text();
+    if (damaged_) reply.wire.clear();
     kind_.clear();
   }
   std::string kind_, text_, signature_, raw_;
+  bool damaged_ = false;  // something signed did not arrive as it was sent, so none of it can go back
   Call call_;
 };
 
@@ -193,19 +216,20 @@ class ResponsesDecoder final : public Decoder {
       data["delta"].append_str(reply.text);
       if (on_text && reply.text.size() > from) on_text(sv(reply.text).substr(from));
     } else if (type.is("response.output_item.done")) {
-      Json item = data["item"];
+      std::string whole(data["item"].raw());
+      bool mended = json_mend(whole);
+      Json item(whole);
+      bool call = item["type"].is("function_call");
+      damaged_ |= mended && !call && !item["type"].is("message");
       if (!reply.wire.empty()) reply.wire += ',';
-      reply.wire += item.raw();
-      if (item["type"].is("function_call"))
-        reply.calls.push_back({item["call_id"].str(), item["name"].str(), checked_args(item["arguments"].str())});
+      reply.wire += whole;
+      if (damaged_) reply.wire.clear();
+      if (call) reply.calls.push_back({item["call_id"].str(), item["name"].str(), checked_args(item["arguments"].str())});
     } else if (type.is("response.completed") || type.is("response.incomplete")) {
       Json response = data["response"], counts = response["usage"];
-      std::optional<u64> all = counts["input_tokens"].count();
-      std::optional<u64> cached = counts["input_tokens_details"]["cached_tokens"].count();
-      if (all) reply.usage.input = *all - std::min(*all, cached.value_or(0));
-      reply.usage.cache_read = cached;
-      take_count(reply.usage.output, counts["output_tokens"]);
-      reply.complete = true;
+      grow_prompt(reply.usage, counts["input_tokens"].count(), counts["input_tokens_details"]["cached_tokens"].count());
+      grow(reply.usage.output, counts["output_tokens"].count());
+      reply.complete = reply.over = true;
       reply.stop = type.is("response.incomplete") ? Stop::length : reply.calls.empty() ? Stop::end : Stop::tools;
       if (response["incomplete_details"]["reason"].is("content_filter")) reply.stop = Stop::refusal;
     } else if (type.is("response.failed")) {
@@ -214,6 +238,9 @@ class ResponsesDecoder final : public Decoder {
       stream_error(data["error"] ? data["error"] : data, reply);
     }
   }
+
+ private:
+  bool damaged_ = false;  // as above
 };
 
 class Responses final : public Provider {
@@ -283,14 +310,11 @@ class ChatDecoder final : public Decoder {
   void event(Json data, ModelReply &reply, const std::function<void(sv)> &on_text) override {
     if (Json error = data["error"]; !error.is_null()) return stream_error(error, reply);
     if (Json counts = data["usage"]; !counts.is_null()) {
-      std::optional<u64> all = counts["prompt_tokens"].count();
-      std::optional<u64> cached = counts["prompt_tokens_details"]["cached_tokens"].count();
-      if (all) reply.usage.input = *all - std::min(*all, cached.value_or(0));
-      reply.usage.cache_read = cached;
-      take_count(reply.usage.output, counts["completion_tokens"]);
+      grow_prompt(reply.usage, counts["prompt_tokens"].count(), counts["prompt_tokens_details"]["cached_tokens"].count());
+      grow(reply.usage.output, counts["completion_tokens"].count());
     }
     data["choices"].each([&](Json choice) {
-      if (choice["index"].integer() != 0) return;
+      if (reply.complete || choice["index"].integer() != 0) return;  // after the last one only counts may come
       Json delta = choice["delta"];
       size_t from = reply.text.size();
       delta["content"].append_str(reply.text);
@@ -331,16 +355,18 @@ class ChatDecoder final : public Decoder {
     if (Json extra = piece["extra_content"]; !extra.is_null()) part->extra = extra.raw();
   }
   void finish(ModelReply &reply) {
-    if (reply.complete) return;
     reply.complete = true;
+    bool damaged = false;  // as above
     Out out;
     out.obj().kv("role", "assistant");
     reply.text.empty() ? out.key("content").null() : out.kv("content", reply.text);
     if (!calls_.empty()) {
       out.key("tool_calls").arr();
       for (Part &part : calls_) {
-        if (part.call.id.empty()) part.call.id = make_id("call");
+        part.call.id = part.call.id.empty() ? make_id("call") : to_utf8(part.call.id);
+        part.call.name = to_utf8(part.call.name);
         part.call.args = checked_args(part.call.args);
+        damaged |= json_mend(part.extra);
         out.obj().kv("id", part.call.id).kv("type", "function").key("function").obj();
         out.kv("name", part.call.name).kv("arguments", part.call.args).end();
         if (!part.extra.empty()) out.kraw("extra_content", part.extra);
@@ -350,7 +376,7 @@ class ChatDecoder final : public Decoder {
       out.end();
     }
     out.end();
-    reply.wire = out.take();
+    if (!damaged) reply.wire = out.take();
   }
   std::vector<Part> calls_;
 };
@@ -424,6 +450,18 @@ class Chat final : public Provider {
 };
 
 }  // namespace
+
+bool read_event(sv data, Decoder &decoder, ModelReply &reply, const std::function<void(sv)> &on_text) {
+  if (data == "[DONE]") reply.over = true;
+  if (reply.over) return true;
+  auto parsed = json_parse(data);
+  if (!parsed) {
+    reply.error = "the provider sent an event that is not JSON";
+    return false;
+  }
+  decoder.event(*parsed, reply, on_text);
+  return reply.error.empty();
+}
 
 const Provider &anthropic_messages() {
   static const auto *provider = new Anthropic;

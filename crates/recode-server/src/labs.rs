@@ -13,6 +13,10 @@
 //! these features are still served; they call routes that refuse. A phone bridge that is
 //! already running keeps running after the switch goes off, until the dashboard stops; what it
 //! forwards to labs routes is refused.
+//!
+//! A build without the Cargo feature `labs` has none of them, and neither remote agents nor Walk Away, which
+//! ask for no switch. There the switch stays off, the routes of all six answer `501 feature_not_built`, and the
+//! page says so. The rest of the server reaches them only through `labs/built.rs`.
 
 use crate::{CachedAsset, Shared, api_authenticated, asset_cached, json_response, status_response};
 use axum::Router;
@@ -22,12 +26,21 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
 use axum::routing::get;
-use serde::Deserialize;
+use recode_ext::state_file::{StateFile, StateFileError, Store};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::fs;
-use std::path::PathBuf;
 use std::sync::Arc;
 
+#[cfg(feature = "labs")]
+#[path = "labs/built.rs"]
+mod parts;
+#[cfg(not(feature = "labs"))]
+#[path = "labs/missing.rs"]
+mod parts;
+
+pub(crate) use parts::{IS_BUILT, Kept, feature_routes, open_saved_runs, stores};
+
+const CHOICE: &str = "the labs switch";
 const CHOICE_FILE: &str = "labs.json";
 const MAX_BODY_BYTES: usize = 256;
 const JS: &str = "text/javascript; charset=utf-8";
@@ -44,6 +57,25 @@ pub(crate) struct Feature {
     bot_segments: &'static [&'static str],
 }
 
+/// What only a build with labs has, and what no switch holds back there.
+const WITHOUT_SWITCH: [Feature; 2] = [
+    Feature {
+        key: "cloud_agents",
+        name: "Remote agents",
+        limit: "What a remote agent changed in a submodule does not come back from another machine.",
+        roots: &["/api/orbs"],
+        bot_segments: &[],
+    },
+    Feature {
+        key: "walk_away",
+        name: "Walk Away",
+        limit: "`codex` says what it used only when it is done, so it cannot be stopped at the spend cap.",
+        roots: &["/api/walkaway"],
+        bot_segments: &[],
+    },
+];
+
+/// What the switch holds back.
 pub(crate) const FEATURES: [Feature; 4] = [
     Feature {
         key: "phone_pairing",
@@ -84,52 +116,67 @@ fn is_under(path: &str, root: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
-/// The labs feature that answers on `path`, if any.
-pub(crate) fn feature_for_path(path: &str) -> Option<&'static Feature> {
+/// The one of `features` that answers on `path`, if any.
+fn feature_for_path(features: &'static [Feature], path: &str) -> Option<&'static Feature> {
     let bot_segment = path
         .strip_prefix("/api/bots/")
         .and_then(|rest| rest.split('/').nth(1));
-    FEATURES.iter().find(|feature| {
+    features.iter().find(|feature| {
         feature.roots.iter().any(|root| is_under(path, root))
             || bot_segment.is_some_and(|segment| feature.bot_segments.contains(&segment))
     })
 }
 
-fn choice_file(state: &Shared) -> Option<PathBuf> {
-    state.resolve_dirs().map(|dirs| dirs.data.join(CHOICE_FILE))
+fn choice_file(state: &Shared) -> Option<StateFile> {
+    let dirs = state.resolve_dirs()?;
+    Some(StateFile::private(dirs.data.join(CHOICE_FILE)))
 }
 
-#[derive(Deserialize)]
+/// The saved choice, for the list of damaged files. Every build has it.
+pub(crate) fn choice_store(state: &Shared) -> Option<Store> {
+    Some(Store::of::<Choice>(CHOICE, choice_file(state)?))
+}
+
+#[derive(Default, Deserialize, Serialize)]
 struct Choice {
     enabled: bool,
 }
 
-/// The saved choice. A missing or unreadable file means off.
+/// The saved choice. A missing or damaged file means off. The dashboard lists a damaged one.
 fn saved_choice(state: &Shared) -> bool {
     choice_file(state)
-        .and_then(|file| fs::read(file).ok())
-        .and_then(|bytes| serde_json::from_slice::<Choice>(&bytes).ok())
+        .and_then(|file| file.read::<Choice>().ok())
         .is_some_and(|choice| choice.enabled)
 }
 
 /// Whether the labs features answer.
 pub(crate) fn is_on(state: &Shared) -> bool {
-    state
-        .cloud_access
-        .labs_for_this_run
-        .unwrap_or_else(|| saved_choice(state))
+    IS_BUILT
+        && state
+            .cloud_access
+            .labs_for_this_run
+            .unwrap_or_else(|| saved_choice(state))
 }
 
 fn save_choice(state: &Shared, enabled: bool) -> Result<(), String> {
     let file = choice_file(state).ok_or("there is no data folder to save the choice in")?;
-    if let Some(folder) = file.parent() {
-        fs::create_dir_all(folder).map_err(|error| error.to_string())?;
-    }
-    let body = json!({ "enabled": enabled }).to_string();
-    fs::write(&file, body).map_err(|error| error.to_string())
+    let saved = file.update(|choice: &mut Choice| {
+        *choice = Choice { enabled };
+        Ok::<_, StateFileError>(())
+    });
+    saved.map_err(|error| error.to_string())
 }
 
-fn refusal(state: &Shared, feature: &Feature) -> Response {
+const NOT_BUILT: &str = "This build of recode has no labs features. `recode update` installs the released \
+                         build, which has them; when you build it yourself, add `--features labs`.";
+
+fn not_built(state: &Shared, feature: &Feature) -> Response {
+    let body =
+        json!({ "error": "feature_not_built", "feature": feature.key, "message": NOT_BUILT });
+    json_response(state, StatusCode::NOT_IMPLEMENTED, body)
+}
+
+fn is_off(state: &Shared, feature: &Feature) -> Response {
     json_response(
         state,
         StatusCode::FORBIDDEN,
@@ -145,25 +192,37 @@ fn refusal(state: &Shared, feature: &Feature) -> Response {
     )
 }
 
-/// Refuses a request for a labs route while the switch is off. Every other request passes.
+/// Refuses a request for a route that this build does not have, or that the switch holds back. Every other
+/// request passes.
 pub(crate) async fn gate(
     State(state): State<Arc<Shared>>,
     request: Request,
     next: Next,
 ) -> Response {
-    match feature_for_path(request.uri().path()) {
-        Some(feature) if !is_on(&state) => refusal(&state, feature),
+    let path = request.uri().path();
+    let switched = feature_for_path(&FEATURES, path);
+    if !IS_BUILT && let Some(feature) = switched.or(feature_for_path(&WITHOUT_SWITCH, path)) {
+        return not_built(&state, feature);
+    }
+    match switched {
+        Some(feature) if !is_on(&state) => is_off(&state, feature),
         _ => next.run(request).await,
     }
 }
 
+/// What the switch holds back or, in a build without labs, all that is missing.
+fn listed() -> impl Iterator<Item = &'static Feature> {
+    let missing = WITHOUT_SWITCH.iter().filter(|_| !IS_BUILT);
+    missing.chain(&FEATURES)
+}
+
 fn state_json(state: &Shared) -> serde_json::Value {
-    let features: Vec<_> = FEATURES
-        .iter()
+    let features: Vec<_> = listed()
         .map(|feature| json!({ "key": feature.key, "name": feature.name, "limit": feature.limit }))
         .collect();
     json!({
         "enabled": is_on(state),
+        "not_built": (!IS_BUILT).then_some(NOT_BUILT),
         "set_for_this_run": state.cloud_access.labs_for_this_run.is_some(),
         "features": features,
     })
@@ -190,12 +249,18 @@ async fn write_state(
     let Ok(choice) = serde_json::from_slice::<Choice>(&body) else {
         return status_response(&state, StatusCode::BAD_REQUEST);
     };
+    if !IS_BUILT && choice.enabled {
+        let body = json!({ "error": "feature_not_built", "message": NOT_BUILT });
+        return json_response(&state, StatusCode::NOT_IMPLEMENTED, body);
+    }
     if state.cloud_access.labs_for_this_run.is_some() {
         let message = "RECODE_LABS is set for this run, so the page cannot change it.";
         let body = json!({ "error": "set_for_this_run", "message": message });
         return json_response(&state, StatusCode::CONFLICT, body);
     }
-    match save_choice(&state, choice.enabled) {
+    let shared = Arc::clone(&state);
+    let saved = tokio::task::spawn_blocking(move || save_choice(&shared, choice.enabled));
+    match saved.await.unwrap_or_else(|error| Err(error.to_string())) {
         Ok(()) => json_response(&state, StatusCode::OK, state_json(&state)),
         Err(message) => {
             let body = json!({ "error": "not_saved", "message": message });
@@ -219,7 +284,7 @@ mod tests {
     use super::*;
 
     fn key_for(path: &str) -> Option<&'static str> {
-        feature_for_path(path).map(|feature| feature.key)
+        feature_for_path(&FEATURES, path).map(|feature| feature.key)
     }
 
     #[test]
@@ -242,6 +307,22 @@ mod tests {
             ("/api/bots/cloud/ports", "portals"),
         ] {
             assert_eq!(key_for(path), Some(key), "{path}");
+        }
+    }
+
+    #[test]
+    fn what_needs_no_switch_is_known_to_a_build_without_it() {
+        for (path, key) in [
+            ("/api/orbs", Some("cloud_agents")),
+            ("/api/orbs/status", Some("cloud_agents")),
+            ("/api/orbs/triggers/t1/poll", Some("cloud_agents")),
+            ("/api/orbs/webhook/tok", Some("cloud_agents")),
+            ("/api/walkaway/runs/r1/finish", Some("walk_away")),
+            ("/api/walkaway/stream", Some("walk_away")),
+            ("/api/orbsx", None),
+        ] {
+            let found = feature_for_path(&WITHOUT_SWITCH, path).map(|feature| feature.key);
+            assert_eq!(found, key, "{path}");
         }
     }
 
@@ -274,7 +355,7 @@ mod tests {
 
     #[test]
     fn every_feature_states_a_limit_and_answers_somewhere() {
-        for feature in &FEATURES {
+        for feature in FEATURES.iter().chain(&WITHOUT_SWITCH) {
             assert!(feature.limit.ends_with('.'), "{}", feature.name);
             assert!(!feature.roots.is_empty(), "{}", feature.name);
         }

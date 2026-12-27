@@ -142,7 +142,7 @@ pub fn trust(top: &Path, folder: &str) {
 /// The real dashboard on a project in a folder of its own.
 pub struct Dashboard {
     pub top: tempfile::TempDir,
-    _child: Child,
+    pub child: Child,
     origin: String,
     token: String,
     socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
@@ -186,6 +186,9 @@ impl Dashboard {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
+        if let Some(temp) = std::env::var_os("TMPDIR") {
+            command.env("TMPDIR", temp);
+        }
         prepare(top.path(), &mut command);
         let mut child = command.spawn().unwrap();
         let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
@@ -212,10 +215,15 @@ impl Dashboard {
             origin: origin.to_string(),
             token: token.to_string(),
             top,
-            _child: child,
+            child,
             socket,
             requests,
         }
+    }
+
+    pub fn port(&self) -> u16 {
+        let port = self.origin.rsplit(':').next().unwrap();
+        port.parse().unwrap()
     }
 
     pub async fn event(&mut self) -> Value {
@@ -256,12 +264,17 @@ impl Dashboard {
     }
 
     pub async fn call(&self, path: &str, body: Value) -> (u16, Value) {
+        self.try_call(path, body).await.unwrap()
+    }
+
+    /// Like `call`, for a dashboard that may end before it answers.
+    pub async fn try_call(&self, path: &str, body: Value) -> reqwest::Result<(u16, Value)> {
         let request = reqwest::Client::new().post(format!("{}/api/{path}", self.origin));
         let request = request
             .bearer_auth(&self.token)
             .header("Origin", &self.origin);
-        let answer = request.json(&body).send().await.unwrap();
-        (answer.status().as_u16(), answer.json().await.unwrap())
+        let answer = request.json(&body).send().await?;
+        Ok((answer.status().as_u16(), answer.json().await?))
     }
 
     /// What the page would be told by `path`.

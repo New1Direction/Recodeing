@@ -14,6 +14,12 @@ use std::path::{Path, PathBuf};
 
 const DEFAULT_CLOUD_PORT: u16 = 7842;
 
+#[derive(clap::Args)]
+pub struct CloudArgs {
+    #[command(subcommand)]
+    action: Action,
+}
+
 #[derive(Subcommand)]
 pub enum Action {
     /// Run Recodeing + Bots controller continuously for phone/remote Tailscale HTTPS access.
@@ -97,8 +103,8 @@ pub enum SatelliteAction {
     },
 }
 
-pub async fn run(action: Action) -> Result<()> {
-    match action {
+pub async fn run(args: CloudArgs) -> Result<()> {
+    match args.action {
         Action::Serve {
             project,
             port,
@@ -141,6 +147,7 @@ async fn serve(
     provider: Option<String>,
     model: Option<String>,
 ) -> Result<()> {
+    crate::optional::check_labs()?;
     let project_dir = match project {
         Some(p) => p
             .canonicalize()
@@ -222,7 +229,9 @@ async fn serve(
             local.port()
         );
     }
+    crate::interrupts::end_within(recode_server::LONGEST_END)?;
     dashboard.serve().await?;
+    crate::interrupts::end_without_the_rest();
     Ok(())
 }
 

@@ -1,12 +1,12 @@
 //! The check that decides whether an attempt works.
 
 use super::bounded_tail;
+use crate::stop_signal::StopSignal;
+use recode_gate::programs::{Program, RunError};
 use recode_tape::preference::{CandidateTrace, detect_repo_verify_command};
 use std::path::Path;
-use std::process::Stdio;
 use std::time::Duration;
 use tokio::process::Command;
-use tokio::sync::Notify;
 
 const VERIFY_TIMEOUT: Duration = Duration::from_secs(90);
 
@@ -44,7 +44,7 @@ pub(super) async fn run_verify_step(
     dir: &Path,
     explicit_cmd: Option<&str>,
     changed_files: &[String],
-    cancel_notify: Option<&Notify>,
+    stop: Option<&StopSignal>,
 ) -> (String, Option<i32>, String, String) {
     let cmd_opt = explicit_cmd
         .map(str::trim)
@@ -61,38 +61,25 @@ pub(super) async fn run_verify_step(
     };
 
     let mut cmd = Command::new("sh");
-    cmd.args(["-lc", &cmd_text])
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let Ok(child) = cmd.spawn() else {
-        return (
-            "failed".to_string(),
-            None,
-            format!("Failed to launch verify command `{cmd_text}`."),
-            cmd_text,
-        );
-    };
-
-    let res = if let Some(notify) = cancel_notify {
-        tokio::select! {
-            r = tokio::time::timeout(VERIFY_TIMEOUT, child.wait_with_output()) => Some(r),
-            _ = notify.notified() => None,
+    cmd.args(["-lc", &cmd_text]).current_dir(dir);
+    let asked = async {
+        match stop {
+            Some(stop) => stop.stopped().await,
+            None => std::future::pending().await,
         }
-    } else {
-        Some(tokio::time::timeout(VERIFY_TIMEOUT, child.wait_with_output()).await)
     };
-
-    match res {
-        None => (
+    let check = async {
+        let check = Program::listened_to(&mut cmd)?.with_what_it_starts();
+        check.output_unless(asked, &[], VERIFY_TIMEOUT).await
+    };
+    match check.await {
+        Ok(None) => (
             "failed".to_string(),
             None,
             "Verification cancelled.".to_string(),
             cmd_text,
         ),
-        Some(Ok(Ok(out))) => {
+        Ok(Some(out)) => {
             let stdout = String::from_utf8_lossy(&out.stdout);
             let stderr = String::from_utf8_lossy(&out.stderr);
             let combined = match (stdout.trim().is_empty(), stderr.trim().is_empty()) {
@@ -109,16 +96,22 @@ pub(super) async fn run_verify_step(
             };
             (status.to_string(), out.status.code(), clean, cmd_text)
         }
-        Some(Ok(Err(err))) => (
-            "failed".to_string(),
-            None,
-            format!("Verify process error: {err}"),
-            cmd_text,
-        ),
-        Some(Err(_)) => (
+        Err(RunError::Timeout { .. }) => (
             "failed".to_string(),
             None,
             format!("Verify timed out after {}s.", VERIFY_TIMEOUT.as_secs()),
+            cmd_text,
+        ),
+        Err(RunError::Spawn { .. }) => (
+            "failed".to_string(),
+            None,
+            format!("Failed to launch verify command `{cmd_text}`."),
+            cmd_text,
+        ),
+        Err(RunError::Io { reason, .. }) => (
+            "failed".to_string(),
+            None,
+            format!("Verify process error: {reason}"),
             cmd_text,
         ),
     }
@@ -126,8 +119,10 @@ pub(super) async fn run_verify_step(
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::super::{ArmTempWorktree, CandidateArmConfig, run_isolated_candidate_arm};
+    use super::super::candidates::run_isolated_candidate_arm;
+    use super::super::{ArmTempWorktree, CandidateArmConfig};
     use super::rejected_beside;
+    use crate::run_access::RunAccess;
     use recode_tape::preference::{CandidateTrace, rank_candidates};
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
@@ -165,13 +160,12 @@ mod tests {
             exe,
             prompt: "do it".into(),
             label: "cand".into(),
-            gate_mode: "free".into(),
-            booth: "off".into(),
+            access: RunAccess::unchanged("free", "off"),
             provider: None,
             model: None,
             verify_cmd: None,
             base_commit: "HEAD".into(),
-            cancel_notify: Arc::default(),
+            stop: Arc::default(),
         })
         .await
         .unwrap()

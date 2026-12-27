@@ -9,6 +9,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { dashboardScript } = require("./page_script.cjs");
 
 const UI = path.join(__dirname, "..", "ui");
 const read = (file) => fs.readFileSync(path.join(UI, file), "utf8");
@@ -137,6 +138,24 @@ test("the picker lists no wallpaper, the person's files and an add tile, and sho
   );
 });
 
+test("a damaged choice does not hide the library, and the picker says what is wrong", async () => {
+  const { mount, tiles, requests } = await startPicker({
+    library: {
+      items: [{ name: "sea.webm", kind: "video", bytes: 2048 }],
+      max_bytes: 1024,
+      selection: null,
+      selection_error: { error: "state_file_damaged", message: "`/config/selection.json` is damaged." },
+    },
+  });
+  assert.deepEqual(
+    tiles.map((tile) => tile.dataset.source || "add"),
+    ["none", "file:sea.webm", "add"],
+  );
+  const said = mount.all().map((node) => node.textContent || "");
+  assert.ok(said.some((text) => text.includes("`/config/selection.json` is damaged.")));
+  assert.ok(!requests.some((request) => request.startsWith("POST /api/wallpapers/selection")));
+});
+
 test("a choice saved for a built-in scene reads as no wallpaper", async () => {
   const { page, layer, media, tiles } = await startPicker({
     stored: { source: "builtin:koi", dim: 20, blur: 4, reactive: false },
@@ -154,7 +173,7 @@ test("a choice saved for a built-in scene reads as no wallpaper", async () => {
 });
 
 test("the removed scene, still and preset files are gone and nothing loads them", () => {
-  const page = `${read("index.html")}\n${read("dashboard.js")}\n${read("sw.js")}\n${read("wallpaper.js")}`;
+  const page = `${read("index.html")}\n${dashboardScript()}\n${read("sw.js")}\n${read("wallpaper.js")}`;
   for (const file of REMOVED) {
     assert.equal(fs.existsSync(path.join(UI, file)), false, `${file} is still in the page folder`);
     assert.equal(page.includes(file), false, `${file} is still named by the page`);

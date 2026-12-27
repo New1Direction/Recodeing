@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { dashboardScript } = require("./page_script.cjs");
 
 const UI_DIR = path.join(__dirname, "..", "ui");
 const NEW_FILES = [
@@ -27,6 +28,7 @@ const NEW_FILES = [
   "home-quickstart.js",
   "experience-mode.js",
   "studio-hub.js",
+  "state-files.js",
   "cloud-multiplayer.css",
   "studio-fullstack.css",
   "builder-launch.css",
@@ -108,15 +110,16 @@ test("Studio Hub wires QR Phone Pairing and RecodePhonePair", () => {
 
 test("Browser Studio live folder bridge, Gemini/Ollama BYOK, and Cloud RecodeDB ship UI stay clean", () => {
   const liveSrc = fs.readFileSync(path.join(UI_DIR, "src", "browser_studio_live.ts"), "utf8");
-  const gpuSrc = fs.readFileSync(path.join(UI_DIR, "src", "webgpu.ts"), "utf8");
+  const keySrc = fs.readFileSync(path.join(UI_DIR, "src", "browser_key.ts"), "utf8");
   const shipSrc = fs.readFileSync(path.join(UI_DIR, "ship.js"), "utf8");
   const forbidden = "inner" + "HTML";
   assert.equal(liveSrc.includes(forbidden), false);
+  assert.equal(keySrc.includes(forbidden), false);
   assert.equal(shipSrc.includes(forbidden), false);
   assert.match(liveSrc, /showDirectoryPicker/);
   assert.match(liveSrc, /mode:\s*"readwrite"/);
-  assert.match(gpuSrc, /generativelanguage\.googleapis\.com/);
-  assert.match(gpuSrc, /127\.0\.0\.1:11434/);
+  assert.match(keySrc, /generativelanguage\.googleapis\.com/);
+  assert.match(keySrc, /127\.0\.0\.1:11434/);
   assert.match(shipSrc, /\/api\/ship\/provision-cloud-db/);
 });
 
@@ -288,7 +291,7 @@ test("Home/Topbar stay decluttered and backgrounds/themes include turbo GPU & th
   const homeQs = fs.readFileSync(path.join(UI_DIR, "home-quickstart.js"), "utf8");
   const expMode = fs.readFileSync(path.join(UI_DIR, "experience-mode.js"), "utf8");
   const dashCss = fs.readFileSync(path.join(UI_DIR, "dashboard.css"), "utf8");
-  const dashJs = fs.readFileSync(path.join(UI_DIR, "dashboard.js"), "utf8");
+  const dashJs = dashboardScript();
   const matCss = fs.readFileSync(path.join(UI_DIR, "material.css"), "utf8");
 
   assert.equal(homeQs.includes("rc-home-quick-connect"), false, "Home must not inject multi-row quick-connect card");

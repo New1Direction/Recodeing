@@ -1,4 +1,5 @@
 use super::*;
+use crate::sanitize::display_path;
 
 fn test_status() -> StatusInfo {
     StatusInfo {
@@ -280,6 +281,14 @@ fn prompt_history_slash_commands_and_ctrl_l_work() {
             .text
             .contains("recode --pair opus+neon")
     );
+    // A small build has no dashboard to send anyone to.
+    for has_dashboard in [false, true] {
+        state.has_dashboard = has_dashboard;
+        assert_eq!(state.submit_text("/pair opus+neon".into()), UiAction::None);
+        let said = &state.entries.last().unwrap().text;
+        assert!(said.contains("restart with `recode --pair opus+neon`"));
+        assert_eq!(said.contains("Dashboard"), has_dashboard, "{said}");
+    }
     assert!(
         matches!(state.submit_text("/brief src/lib.rs".into()), UiAction::SubmitPrompt(p) if p.contains("Verdict: READY"))
     );
@@ -368,4 +377,36 @@ fn bracketed_paste_and_word_editing_insert_and_edit_without_auto_submitting() {
     state.handle_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::ALT));
     state.handle_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
     assert_eq!(state.input, "fix one\nnext line");
+}
+
+#[test]
+fn access_alone_says_what_holds_in_plan() {
+    let status = StatusInfo {
+        gate_mode: "free".into(),
+        mode: "plan".into(),
+        ..test_status()
+    };
+    let mut state = AppState::new(status, Vec::new());
+    state.access_slash("");
+    let said = &state.entries.last().unwrap().text;
+    assert!(said.starts_with("Permissions: ask;"), "{said}");
+}
+
+#[test]
+fn a_new_level_does_not_hide_that_plan_asks() {
+    for (mode, expected) in [("plan", "Plan still asks"), ("smart", "Full access.")] {
+        let status = StatusInfo {
+            mode: mode.into(),
+            ..test_status()
+        };
+        let mut state = AppState::new(status, Vec::new());
+        let now = crate::AccessNow {
+            gate: "free".into(),
+            booth: "off".into(),
+            notice: "Full access.".into(),
+        };
+        now.show(&mut state);
+        let said = &state.entries.last().unwrap().text;
+        assert!(said.contains(expected), "{mode}: {said}");
+    }
 }

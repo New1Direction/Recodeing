@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Harness, accept, plan_readme};
+use common::{Harness, accept, git, plan_readme};
 use recode_bots::commands::{self, Answer, Decision};
 use recode_bots::github::CreateFault;
 use recode_bots::model::{BotLimits, BotPolicy, TaskState};
@@ -218,6 +218,46 @@ fn worker_edits_outside_its_scope_fail_the_task() {
 }
 
 #[test]
+fn work_that_cannot_be_committed_fails_the_task_and_stays_in_its_worktree() {
+    let mut h = Harness::new();
+    let bot = h.default_bot();
+    h.lead_says(1, "On it.", plan_readme());
+    h.worker_does(
+        None,
+        "git init -q site && echo work > site/page.html && echo 'hello fixed' > README.md",
+    );
+    commands::send_message(h.ctl.conn(), &bot.id, "Fix the README.").unwrap();
+    h.until(20, "the task fails", |h| {
+        h.task_state(&bot, "readme") == Some(TaskState::Failed)
+    });
+    let task = h.task_by_key(&bot, "readme").unwrap();
+    let why = task.failure.clone().unwrap_or_default();
+    assert!(why.contains("site"), "{why}");
+    let folder = h.data.join(&bot.id).join("tasks").join(&task.id);
+    // The lead is told by a wake that comes after the sweep of the same tick.
+    h.until(20, "lead told", |h| h.lead_count() >= 2);
+    assert!(folder.join("worktree/site/page.html").exists());
+    let kept = folder.join("worktree").display().to_string();
+    assert!(why.contains(&kept), "{why}");
+
+    // The person deletes what was in the way. The rest of the work is still only here, after a restart too.
+    std::fs::remove_dir_all(folder.join("worktree/site")).unwrap();
+    let sweep = |h: &mut Harness, owner: &str, waits: i64| {
+        h.restart(owner);
+        let later = recode_bots::db::now_ms() + waits * recode_bots::store::ops::LEASE_MS + 1_000;
+        assert!(h.ctl.tick_at(later).unwrap().leader);
+    };
+    sweep(&mut h, "second-dashboard", 1);
+    let readme = folder.join("worktree/README.md");
+    let text = std::fs::read_to_string(&readme).expect("the edit is kept");
+    assert_eq!(text, "hello fixed\n");
+
+    git(&folder.join("worktree"), &["commit", "-qam", "by hand"]);
+    sweep(&mut h, "third-dashboard", 3);
+    assert!(!folder.join("worktree").exists(), "nothing would be lost");
+}
+
+#[test]
 fn memory_needs_provenance() {
     let mut h = Harness::new();
     let bot = h.bot(BotPolicy::default(), BotLimits::default(), "");
@@ -417,4 +457,29 @@ fn a_patch_whose_checks_passed_publishes_on_its_own_when_publishing_is_allowed()
 
     assert_eq!(h.github.creates().unwrap(), 1);
     assert!(h.pending(&bot).is_empty(), "nothing waited for you");
+}
+
+#[test]
+fn a_pull_request_with_a_key_in_its_text_is_not_opened_and_nothing_is_pushed() {
+    let mut h = Harness::new();
+    let allowed = BotPolicy {
+        publish_pr: recode_bots::model::Rule::Allow,
+        ..BotPolicy::default()
+    };
+    // The text says which command was run as a check.
+    let key = format!("sk-ant-api03-{}", "A".repeat(48));
+    let check = format!("API_KEY={key} grep -q fixed README.md");
+    let bot = h.bot(allowed, BotLimits::default(), &check);
+    h.lead_says(1, "On it.", plan_readme());
+    h.lead_says(2, "Ready.", accept("readme"));
+    commands::send_message(h.ctl.conn(), &bot.id, "The README should say fixed.").unwrap();
+    h.until(20, "refusal", |h| {
+        h.task_state(&bot, "readme") == Some(TaskState::Blocked)
+    });
+
+    let why = h.task_by_key(&bot, "readme").unwrap().failure.unwrap();
+    assert!(why.contains("the text of the pull request"), "{why}");
+    assert!(!why.contains(&key), "{why}");
+    assert_eq!(h.github.creates().unwrap(), 0);
+    assert!(h.github.pushes().unwrap().is_empty());
 }

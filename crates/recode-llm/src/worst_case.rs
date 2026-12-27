@@ -15,9 +15,14 @@
 //!   file of many pages can count more.
 //! - A provider's own instructions are allowed [`TOOL_PROMPT_TOKENS`] when tools are offered.
 //! - Every use a server tool may make is counted at the search fee, a web fetch too: OpenAI runs
-//!   one as a search, and Anthropic's, which costs only its tokens, is counted high. The results
-//!   a server tool reads in are billed as input and are not bounded, and a server tool offered
-//!   with no most uses gives the request no worst case.
+//!   one as a search, and Anthropic's, which costs only its tokens, is counted high. After each use
+//!   the model reads the conversation with the results again, billed as input, and no provider says
+//!   how long the results can be. So each use also counts as the model's whole context window, which
+//!   is far above what most searches read. A model that goes on asking after its last use reads once
+//!   more for every refusal, and that is not counted.
+//! - A server tool offered with no most uses, or to a model whose window is not known, gives the
+//!   request no worst case. Neither does one on a connection that does not send the most uses
+//!   ([`ModelCaps::ignores_search_cap`]).
 //! - A connection that does not send the output cap ([`ModelCaps::ignores_output_cap`]) is held
 //!   to the model's longest reply instead, which can be many times the cap.
 //! - `None` when the model has no price, is not in the price table and runs at the brisk tempo, or
@@ -65,21 +70,28 @@ pub fn server_tool_uses_bound(tools: &[ServerTool]) -> Option<u64> {
 /// The most `request` to `model` can cost, in micro-dollars, on a connection with `caps`:
 /// [`input_token_bound`] tokens priced as fresh input or as a cache write, whichever costs more,
 /// plus the longest reply at the output price: `request.max_output_tokens`, or the model's own
-/// maximum when the connection does not send that cap, plus the search fee for each use its
-/// server tools can make ([`server_tool_uses_bound`]). `None` when any of these is not known.
+/// maximum when the connection does not send that cap, plus the search fee and a whole context
+/// window of input for each use its server tools can make ([`server_tool_uses_bound`]). `None` when
+/// any of these is not known.
 pub fn worst_case_cost_micro_usd(
     model: &str,
     caps: &ModelCaps,
     request: &ModelRequest,
 ) -> Option<u64> {
-    let input = input_token_bound(request);
+    let uses = server_tool_uses_bound(&request.server_tools)?;
+    let results = match uses {
+        0 => 0,
+        _ if caps.ignores_search_cap => return None,
+        uses => uses.saturating_mul(caps.context_window?),
+    };
+    let input = input_token_bound(request).saturating_add(results);
     let longest_reply = if caps.ignores_output_cap {
         caps.max_output_tokens?
     } else {
         request.max_output_tokens
     };
     let output = Some(u64::from(longest_reply));
-    let web_searches = Some(server_tool_uses_bound(&request.server_tools)?);
+    let web_searches = Some(uses);
     let fresh = Usage {
         input: Some(input),
         output,
@@ -181,26 +193,60 @@ mod tests {
         use crate::caps::WEB_SEARCH_FEE_MICRO_USD;
         use recode_core::ServerTool;
 
+        let window = ModelCaps {
+            context_window: Some(100_000),
+            ..priced(PRICE)
+        };
         let worst = |tools: Vec<ServerTool>| {
             let mut request = request(10, 10, 100);
             request.server_tools = tools;
-            worst_case_cost_micro_usd("no-such-model", &priced(PRICE), &request)
+            worst_case_cost_micro_usd("no-such-model", &window, &request)
         };
+        // A window of 100,000 tokens, read again after each use, as cache writes at $3.75 a million.
+        const EACH: u64 = WEB_SEARCH_FEE_MICRO_USD + 375_000;
         let search = |uses| ServerTool::WebSearch { max_uses: uses };
         let fetch = |uses| ServerTool::WebFetch { max_uses: uses };
         let none_used = worst(vec![search(Some(0))]).unwrap();
-        assert_eq!(
-            worst(vec![search(Some(3))]),
-            Some(none_used + 3 * WEB_SEARCH_FEE_MICRO_USD)
-        );
+        assert_eq!(worst(vec![search(Some(3))]), Some(none_used + 3 * EACH));
         // A fetch can run as a search: OpenAI has no fetch tool of its own.
         assert_eq!(
             worst(vec![search(Some(3)), fetch(Some(2))]),
-            Some(none_used + 5 * WEB_SEARCH_FEE_MICRO_USD)
+            Some(none_used + 5 * EACH)
         );
         // With no most uses, the fees have no bound and neither has the request.
         assert_eq!(worst(vec![search(None)]), None);
         assert_eq!(worst(vec![search(Some(3)), fetch(None)]), None);
+    }
+
+    #[test]
+    fn what_a_search_reads_in_is_in_the_worst_case() {
+        use recode_core::ServerTool;
+
+        let caps = ModelCaps {
+            context_window: Some(200_000),
+            ..priced(PRICE)
+        };
+        let mut request = request(1_000, 3_000, 500);
+        request.server_tools = vec![ServerTool::WebSearch { max_uses: Some(2) }];
+        let worst = worst_case_cost_micro_usd("no-such-model", &caps, &request).unwrap();
+        // Two searches: the request is read, then twice again with ever more results, up to a full
+        // window. The provider reports all of it as the input of one reply.
+        let usage = recode_core::Usage {
+            input: Some(4_000 + 120_000 + 199_000),
+            output: Some(500),
+            web_searches: Some(2),
+            ..Default::default()
+        };
+        let billed = request_cost_micro_usd("no-such-model", caps.price, &usage, Tempo::Steady);
+        assert!(billed.unwrap() <= worst, "{billed:?} is over {worst}");
+        // Without the size of the window nothing bounds it, unless nothing is searched.
+        let unknown = priced(PRICE);
+        assert_eq!(
+            worst_case_cost_micro_usd("no-such-model", &unknown, &request),
+            None
+        );
+        request.server_tools.clear();
+        assert!(worst_case_cost_micro_usd("no-such-model", &unknown, &request).is_some());
     }
 
     #[test]
@@ -246,6 +292,22 @@ mod tests {
         assert_eq!(
             worst_case_cost_micro_usd("no-such-model", &uncapped, &request),
             Some(capped + 112_500)
+        );
+    }
+
+    #[test]
+    fn a_connection_that_does_not_limit_searches_has_no_worst_case_with_one() {
+        let caps = ModelCaps {
+            context_window: Some(100_000),
+            ignores_search_cap: true,
+            ..priced(PRICE)
+        };
+        let mut request = request(10, 10, 500);
+        assert!(worst_case_cost_micro_usd("no-such-model", &caps, &request).is_some());
+        request.server_tools = vec![ServerTool::WebSearch { max_uses: Some(1) }];
+        assert_eq!(
+            worst_case_cost_micro_usd("no-such-model", &caps, &request),
+            None
         );
     }
 

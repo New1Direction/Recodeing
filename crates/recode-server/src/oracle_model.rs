@@ -27,6 +27,8 @@
 
 use crate::{Shared, project_settings};
 use recode_core::config::Settings;
+use recode_core::dollars::{Digits, dollars};
+use recode_core::spend_ceiling::{self, CeilingInvalid};
 use recode_core::{
     CancellationToken, Channel, Coded, LlmError, Message, ModelRef, ModelRequest, Provider, RunId,
     TakeId,
@@ -65,10 +67,12 @@ pub(crate) enum AskError {
     #[error("cannot load settings")]
     Settings,
     #[error("{0}")]
+    Ceiling(#[from] CeilingInvalid),
+    #[error("{0}")]
     Connect(#[from] ConnectError),
     #[error(
         "the next answer could cost more than is left under the conversation's spend ceiling of {}",
-        usd(*limit)
+        dollars(*limit, Digits::Exact)
     )]
     SpendLimit { limit: u64 },
     #[error("the conversation's spend cannot be checked against its ceiling: {0}")]
@@ -96,6 +100,7 @@ impl Coded for AskError {
             Self::NoModel => "no_model",
             Self::NoConversation => "no_conversation",
             Self::Settings => "invalid_settings",
+            Self::Ceiling(error) => error.code(),
             Self::Connect(error) => error.code(),
             Self::SpendLimit { .. } => "spend_limit",
             Self::SpendUnknown(_) => "spend_unknown",
@@ -111,16 +116,6 @@ impl Coded for AskError {
 
 /// The most output tokens an answer may use: what the Oracle and the Librarian always asked for.
 const ANSWER_TOKENS: u32 = 600;
-
-/// Micro-dollars as dollars, to the cent, or to the micro-dollar below a cent.
-fn usd(micro_usd: u64) -> String {
-    let dollars = micro_usd as f64 / 1e6;
-    if micro_usd < 10_000 {
-        format!("${dollars:.6}")
-    } else {
-        format!("${dollars:.2}")
-    }
-}
 
 /// Where the request goes and where it is counted.
 struct Target {
@@ -266,14 +261,17 @@ async fn target(state: &Arc<Shared>, named: Option<&str>) -> Result<Target, AskE
 }
 
 /// The settings the session acts on: the person's own, with the project's applied as far as it
-/// is trusted. No Recodeing folders means no settings files, as in the `recode` binary.
+/// is trusted, under the spend ceiling in the environment. No Recodeing folders means no
+/// settings files, as in the `recode` binary.
 fn load_settings(state: &Shared) -> Result<Settings, AskError> {
-    let Some(dirs) = state.resolve_dirs() else {
-        return Ok(Settings::default());
+    let settings = match state.resolve_dirs() {
+        Some(dirs) => project_settings::load_applied(&dirs, &state.current_project())
+            .filter(|(loaded, _)| loaded.left_out().is_none())
+            .map(|(_, applied)| applied.settings)
+            .ok_or(AskError::Settings)?,
+        None => Settings::default(),
     };
-    project_settings::load_applied(&dirs, &state.current_project())
-        .map(|(_, applied)| applied.settings)
-        .ok_or(AskError::Settings)
+    Ok(spend_ceiling::applied(settings)?)
 }
 
 fn build_provider(
@@ -292,6 +290,7 @@ fn build_provider(
         expand_headers: &expand_headers,
         dirs: dirs.as_ref(),
         cwd: Some(state.current_project()),
+        dashboard: true,
     };
     Ok(connect(choice, settings, &lookups)?)
 }

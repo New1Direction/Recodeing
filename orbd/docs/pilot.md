@@ -42,8 +42,8 @@ confirmation.
 uses, but no key has been available.
 
 Gaps 1–4 and 6–7 below are now implemented (see [proof.md](proof.md)). Gap 5 is partial: model
-calls count turns and cost against a session budget, but a call lost in a crash is re-asked
-without recording its cost. Gaps 8 (push notifications) and 9 (Portal chat UI) remain.
+calls count turns and cost against a session budget, and a reply that does not say its cost ends
+the session. A call lost in a crash is re-asked without recording its cost. Gaps 8 (push notifications) and 9 (Portal chat UI) remain.
 
 The original gap analysis follows.
 

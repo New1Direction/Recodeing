@@ -1,5 +1,6 @@
 //! `recode mcp presets`, `recode mcp add <preset>`, and `recode mcp remove <name>` CLI handlers.
 
+use crate::optional::Feature;
 use anyhow::{Context, Result, bail};
 use recode_core::paths::Dirs;
 use recode_ext::{mcp_catalog, settings};
@@ -126,8 +127,9 @@ pub(crate) fn run_add(
         {
             writeln!(
                 stdout,
-                "Tip: store `{env_key}` in the 0600 lockbox via `recode mcp add {} --secret <TOKEN>` or Studio → 1-Click Integrations.",
-                preset.id
+                "Tip: store `{env_key}` in the 0600 lockbox via `recode mcp add {} --secret <TOKEN>`{}.",
+                preset.id,
+                Feature::Dashboard.advice(" or Studio → 1-Click Integrations", "")
             )?;
         }
     }

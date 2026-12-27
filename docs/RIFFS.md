@@ -251,3 +251,5 @@ the model to check itself, Recodeing checks. DemoLab has no counterpart to `/aut
 - Helpers, whether a riff or a `delegate_` tool started them, do not load riffs. Neither do the
   Codex and Pi programs that the dashboard can start.
 - Nothing removes old trace files.
+- A build of `recode` without the part `riff-tools` has the riffs but not their tools, and says so where a riff names one
+  ([smaller builds](REFERENCE.md#smaller-builds)).

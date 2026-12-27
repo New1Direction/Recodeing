@@ -432,25 +432,27 @@ final class RecodeMenuBarController: NSObject, UNUserNotificationCenterDelegate 
         guard let prompt = quickInput?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
             !prompt.isEmpty,
             let origin,
-            let url = URL(string: origin + "/api/orbs")
+            let request = AgentStart.request(origin: origin, token: token, prompt: prompt)
         else { return }
         quickInput?.stringValue = ""
         quickPanel?.orderOut(nil)
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if !token.isEmpty {
-            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        req.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "prompt": prompt,
-            "driver": "local_orb",
-        ])
-        URLSession.shared.dataTask(with: req) { [weak self] _, _, _ in
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+            let problem = AgentStart.problem(data, response, error)
             DispatchQueue.main.async {
                 self?.pollLiveStatus()
+                if let problem { self?.showStartProblem(problem, prompt: prompt) }
             }
         }.resume()
+    }
+
+    /// Say what went wrong, and put the task back in the box.
+    private func showStartProblem(_ problem: AgentStart.Problem, prompt: String) {
+        openQuickPromptPanel(nil)
+        if quickInput?.stringValue.isEmpty == true { quickInput?.stringValue = prompt }
+        let alert = NSAlert()
+        alert.messageText = problem.title
+        alert.informativeText = problem.detail
+        alert.runModal()
     }
 
     @objc private func quitApp(_ sender: Any?) {

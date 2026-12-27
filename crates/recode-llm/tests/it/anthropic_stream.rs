@@ -119,13 +119,13 @@ async fn text_only() {
         })
         .collect();
     assert_eq!(deltas, vec!["Hello", ", wörld ✓ 🎸"]);
-    // The first usage event is the opening count; the second has the final output count.
+    // The first usage event is the opening count. Its 3 for the output is from before the reply.
     assert_eq!(
         items[1],
         Ok(StreamEvent::Usage {
             usage: Usage {
                 input: Some(2679),
-                output: Some(3),
+                output: None,
                 cache_read: Some(0),
                 cache_write: Some(0),
                 reasoning: None,

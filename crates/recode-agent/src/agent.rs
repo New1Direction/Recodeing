@@ -1,20 +1,31 @@
 //! `Agent`'s methods, one file for each job. The struct and its types are in the crate root.
 
+mod admit;
+mod ask_first;
+mod calls;
 mod compact;
 mod finish;
 mod guidance;
 mod hooks;
 mod limits;
+pub(crate) use admit::Channels;
+pub(crate) use ask_first::AskFirst;
 pub(crate) use hooks::CallNotes;
 pub(crate) use limits::{NO_HELPERS, TurnLimits, ended_by_a_limit};
 mod refusal;
 mod reply;
+mod request;
+mod results;
 mod run_turn;
+mod search_room;
 mod setup;
 mod steering;
 mod tool_call;
+mod tool_choice;
 mod tool_finish;
 mod turns;
 mod withheld;
+pub(crate) use tool_choice::ToolChoice;
+pub use tool_choice::unknown_tool_names;
 
 pub use refusal::OnRefusal;

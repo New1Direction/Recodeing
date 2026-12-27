@@ -138,7 +138,11 @@
           body: JSON.stringify({ scope: projectScope ? "project" : "global", state: sent }),
           keepalive,
         });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        if (!response.ok) {
+          const data = await response.json().catch(() => ({}));
+          say(data.message || "Could not save your appearance.", "error");
+          return;
+        }
         if (sent === state) markUnsaved(false);
       } catch {
         say("Could not save your appearance.", "error");
@@ -467,8 +471,12 @@
       try {
         const response = await fetch("/api/appearance/materials", { headers: apiHeaders(false) });
         const type = response.headers.get("content-type") || "";
-        if (!response.ok || !type.includes("application/json")) return;
+        if (!type.includes("application/json")) return;
         const data = await response.json();
+        if (!response.ok) {
+          say(data.message || "Your saved appearance could not be loaded.", "error");
+          return;
+        }
         online = true;
         projectScope = Boolean(data.project);
         const chosen = schema.chooseLoaded({

@@ -43,6 +43,7 @@ pub fn seed_demo_project(project: &Path) -> Result<()> {
     )
     .context("cannot seed demo tests/test_cache.py")?;
 
+    // Not `checkout::git`: what Git says of the demo goes to the terminal as it is, and stops nothing.
     let git = if Path::new("/usr/bin/git").exists() {
         "/usr/bin/git"
     } else {
@@ -127,16 +128,6 @@ pub fn resolve_mac_handoff_project(
         return Ok(None);
     }
     Ok(Some(canonical))
-}
-
-/// Extract a `<string>` value for `<key>` from a macOS `Info.plist`.
-pub fn read_plist_string(plist_xml: &str, key: &str) -> Option<String> {
-    let needle = format!("<key>{key}</key>");
-    let (_, after_key) = plist_xml.split_once(&needle)?;
-    let (_, after_open) = after_key.split_once("<string>")?;
-    let (value, _) = after_open.split_once("</string>")?;
-    let trimmed = value.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
 pub fn read_editor_selection(reader: impl Read) -> Result<EditorSelection> {
@@ -269,6 +260,32 @@ pub(crate) fn open_desktop_window(url: &str) -> Result<tempfile::TempDir> {
         .stderr(std::process::Stdio::null())
         .spawn();
     Ok(launch_dir)
+}
+
+/// What `recode capabilities` says about the dashboard.
+pub(crate) fn capabilities() -> serde_json::Value {
+    serde_json::json!({
+        "command": "recode dashboard",
+        "event_format": "recode-dashboard@v2",
+        "loopback_only": true,
+        "single_session": true,
+        "private_link_required": true,
+        "gate": "workspace",
+        "command_sandbox": "required",
+        "startup_details_before_first_prompt": true,
+        "provider_verified_at_startup": false,
+        "offline_demo_flag": "--demo",
+        "editor_context_flag": "--editor-context-stdin",
+        "editor_context_format": "recode-editor-context@v1",
+        "editor_context_max_input_bytes": EDITOR_INPUT_MAX_BYTES,
+        "editor_selection_max_bytes": SELECTION_MAX_BYTES,
+        "editor_selection_automatically_sent": false,
+        "work_receipt_complete_audit": false,
+        "browser_unload_warning_guaranteed": false,
+        "saves_conversation": false,
+        "local_swarm_supported": false,
+        "imorb_goals_supported": false
+    })
 }
 
 #[cfg(test)]

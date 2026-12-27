@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 
 #include "http.hpp"
 #include "provider.hpp"
@@ -18,33 +19,51 @@ const ModelInfo *model_info(sv id) {
 
 std::optional<u64> Usage::prompt() const {
   if (!input) return std::nullopt;
-  return *input + cache_read.value_or(0) + cache_write.value_or(0);
+  return plus(plus(*input, cache_read.value_or(0)), cache_write.value_or(0));
 }
 
-static const Price &price_for(const ModelInfo &model, u64 prompt) {
+static const Price &price_for(const ModelInfo &model, u64 prompt, u64 now) {
   if (model.long_from != 0 && prompt > model.long_from) return model.long_price;
-  if (model.change_at != 0 && wall_ms() / 1000 >= model.change_at) return model.new_price;
+  if (model.change_at != 0 && now >= model.change_at) return model.new_price;
   return model.price;
 }
 
 // Rounded up, so that many small requests cannot add up to something unseen.
-static u64 part(u64 tokens, u64 rate) {
-  return static_cast<u64>((static_cast<unsigned __int128>(tokens) * rate + 999999) / 1000000);
+static unsigned __int128 part(u64 tokens, u64 rate) {
+  return (static_cast<unsigned __int128>(tokens) * rate + 999999) / 1000000;
+}
+static std::optional<u64> fitting(unsigned __int128 sum) {
+  if (sum > ~u64{0}) return std::nullopt;
+  return static_cast<u64>(sum);
 }
 
-std::optional<u64> cost_micro_usd(const ModelInfo *model, const Usage &usage) {
+std::optional<u64> cost_micro_usd(const ModelInfo *model, const Usage &usage, u64 now) {
   std::optional<u64> prompt = usage.prompt();
   if (model == nullptr || !prompt || !usage.output) return std::nullopt;
-  const Price &price = price_for(*model, *prompt);
-  return part(*usage.input, price.input) + part(*usage.output, price.output) +
-         part(usage.cache_read.value_or(0), price.cache_read) + part(usage.cache_write.value_or(0), price.cache_write);
+  const Price &price = price_for(*model, *prompt, now);
+  return fitting(part(*usage.input, price.input) + part(*usage.output, price.output) +
+                 part(usage.cache_read.value_or(0), price.cache_read) + part(usage.cache_write.value_or(0), price.cache_write));
 }
 
 std::optional<u64> worst_cost_micro_usd(const ModelInfo *model, u64 input_tokens, u64 output_tokens) {
   if (model == nullptr) return std::nullopt;
-  const Price &price = price_for(*model, input_tokens);
-  return part(input_tokens, std::max(price.input, price.cache_write)) + part(output_tokens, price.output);
+  const Price &price = price_for(*model, input_tokens, wall_ms() / 1000);
+  return fitting(part(input_tokens, std::max(price.input, price.cache_write)) + part(output_tokens, price.output));
 }
+
+std::string dollars(u64 micro_usd, Digits digits) {
+  size_t decimals = digits == Digits::four ? 4 : 2;
+  u64 step = digits == Digits::four ? 100 : 10000;  // the smallest amount that many decimals show
+  while (digits == Digits::exact && micro_usd % step != 0) decimals++, step /= 10;
+  bool too_small = micro_usd > 0 && micro_usd < step;
+  u64 steps = too_small ? 1 : micro_usd / step + (micro_usd % step * 2 >= step ? 1 : 0);
+  u64 in_a_dollar = 1000000 / step;
+  std::string whole = unum(steps / in_a_dollar);
+  for (size_t at = whole.size(); at > 3;) whole.insert(at -= 3, ",");
+  return cat({too_small ? "<$" : "$", whole, ".", unum(in_a_dollar + steps % in_a_dollar).substr(1, decimals)});
+}
+
+u64 micro_usd(double usd) { return std::max(u64{1}, static_cast<u64>(std::llround(usd * 1e6))); }
 
 const std::vector<Service> &services() {
   static const auto *list = new std::vector<Service>{

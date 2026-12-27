@@ -17,7 +17,7 @@ See [the Swarm guide](SWARM_GUIDE.md) for both `/swarm` UI workflows and isolate
 
 ### 2. Safe-by-default Execution & `recode-line@v1` Guarantees
 - **OS Sandboxing (`--booth`):** Commands default to Seatbelt confinement on macOS and kernel confinement on Linux (`--booth required`).
-- **Explicit Permission Gates (`--gate`):** Interactive runs default to `ask`; pass `--gate dev` (blocks reading `.ssh`, `.aws`, `.env*`), `--gate workspace`, `--no-push`, or `--full-auto`.
+- **Explicit Permission Gates (`--gate`):** Interactive runs asked before each change in 1.0, and use `--gate workspace` today; pass `--gate dev` (blocks reading `.ssh`, `.aws`, `.env*`), `--gate ask`, `--no-push`, or `--full-auto`.
 - **Verified Turn Receipts & Pre-done Checks:** Syntax, build, and test checks run automatically (`--verify-before-done`), and every turn ends with a receipt reporting observed checks.
 - **Strict JSON Streaming (`#95`):** `recode -x --output-format stream-json` now guarantees a bounded terminal `result` line even when an oversized line exceeds `MAX_LINE_BYTES` (1 MiB), emitting `error_code: "output_too_large"`.
 

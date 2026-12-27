@@ -3,9 +3,11 @@
 use anyhow::{Context, Result, bail};
 use clap::{Args, ValueEnum};
 use recode_agent::bench::{
-    BenchOptions, BenchSuite, LiveBenchTarget, format_markdown, run_benchmark_with_options,
+    BenchOptions, BenchSuite, LiveBenchTarget, cache_hit_pct, format_markdown,
+    run_benchmark_with_options, show_cost, show_count, show_percent, total_input,
 };
 use recode_agent::budget::RunUsage;
+use recode_core::dollars::micro_usd;
 use recode_core::paths::Dirs;
 use recode_ext::settings;
 use recode_llm::connect::{Choice, Lookups, connect};
@@ -33,34 +35,23 @@ pub(crate) fn resolve_output_options(
     (Some(head), Some(tail), log_dir)
 }
 
-pub(crate) fn eval_cost_label(mut costs: impl Iterator<Item = Option<u64>>) -> String {
-    costs
-        .try_fold(0u64, |sum, c| sum.checked_add(c?))
-        .map_or_else(
-            || "cost unknown".into(),
-            |micro| format!("cost ${:.4}", micro as f64 / 1_000_000.0),
-        )
-}
-
+/// What a run used. `spent_micro_usd` is what this run cost; when it went on with a saved
+/// conversation, `take_spent_micro_usd` is what that has cost in all.
 pub(crate) fn usage_summary_json(u: RunUsage) -> serde_json::Value {
-    let total_in = u.input_tokens.unwrap_or(0)
-        + u.cache_read_tokens.unwrap_or(0)
-        + u.cache_write_tokens.unwrap_or(0);
-    let cache_hit_pct = if total_in > 0 {
-        u.cache_read_tokens
-            .map(|cr| ((cr as f64 / total_in as f64) * 1000.0).round() / 10.0)
-    } else {
-        None
-    };
-    serde_json::json!({
+    let total_in = total_input(u.input_tokens, u.cache_read_tokens, u.cache_write_tokens);
+    let mut summary = serde_json::json!({
         "requests": u.completed_requests,
         "input_tokens": u.input_tokens,
         "cache_read_tokens": u.cache_read_tokens,
         "cache_write_tokens": u.cache_write_tokens,
         "output_tokens": u.output_tokens,
-        "cache_hit_pct": cache_hit_pct,
+        "cache_hit_pct": cache_hit_pct(u.cache_read_tokens, total_in),
         "spent_micro_usd": u.spent_micro_usd,
-    })
+    });
+    if let Some(spent) = u.take_spent_micro_usd {
+        summary["take_spent_micro_usd"] = serde_json::json!(spent);
+    }
+    summary
 }
 
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
@@ -117,19 +108,6 @@ pub(crate) struct BenchArgs {
     pub(crate) json: bool,
 }
 
-fn default_model_for(choice: Choice) -> &'static str {
-    match choice {
-        Choice::Anthropic => "claude-sonnet-5-5",
-        Choice::ClaudeAgent => "sonnet",
-        Choice::Chatgpt => "gpt-6.3-astra",
-        Choice::Openai => "gpt-6-sol",
-        Choice::Deepseek => "deepseek-flash",
-        Choice::Gemini | Choice::GeminiAgent => "gemini-4-pro",
-        Choice::Openrouter => "anthropic/claude-sonnet-5-5",
-        Choice::Local => "local",
-    }
-}
-
 pub(crate) async fn run(args: BenchArgs) -> Result<()> {
     let live_target = if let Some(provider_name) = args.provider.as_deref() {
         if args.offline {
@@ -146,6 +124,7 @@ pub(crate) async fn run(args: BenchArgs) -> Result<()> {
         let loaded = match (dirs.as_ref(), cwd.as_ref()) {
             (Some(d), Some(c)) => {
                 settings::load(d, Some(c.as_path()), None)
+                    .and_then(settings::LoadedSettings::whole)
                     .context("cannot load settings")?
                     .without_project_authority()
                     .context("cannot resolve trusted settings")?
@@ -163,18 +142,18 @@ pub(crate) async fn run(args: BenchArgs) -> Result<()> {
             expand_headers: &expand_headers,
             dirs: dirs.as_ref(),
             cwd,
+            dashboard: crate::optional::Feature::Dashboard.is_built(),
         };
         let provider = connect(choice, &loaded, &lookups)
             .with_context(|| format!("cannot connect provider `{provider_name}`"))?;
         let model = args
             .model
             .clone()
-            .unwrap_or_else(|| default_model_for(choice).to_owned());
-        let max_micro = if args.max_usd > 0.0 {
-            Some((args.max_usd * 1_000_000.0).round() as u64)
-        } else {
-            None
-        };
+            .or_else(|| recode_llm::offers::bench_model(choice).map(str::to_owned))
+            .context("pass --model for the selected provider")?;
+        let own_ceiling = micro_usd(args.max_usd).filter(|ceiling| *ceiling > 0);
+        let max_micro = recode_core::spend_ceiling::lowered(own_ceiling)
+            .map_err(crate::providers::ceiling_error)?;
         Some(LiveBenchTarget {
             provider,
             model,
@@ -207,21 +186,17 @@ pub(crate) async fn run(args: BenchArgs) -> Result<()> {
         print!("{}", format_markdown(&report));
         println!("\nPer-task breakdown:");
         for t in &report.tasks {
-            let cost = t
-                .cost_micro_usd
-                .map(|m| format!("${:.4}", m as f64 / 1_000_000.0))
-                .unwrap_or_else(|| "unpriced".into());
             println!(
-                "  {:<24} [{:<10}] {:<9} pass={} in={} cache={:.1}% busts={} tool_out={}B cost={}",
+                "  {:<24} [{:<10}] {:<9} pass={} in={} cache={} busts={} tool_out={}B cost={}",
                 t.task,
                 t.language,
                 t.arm,
                 t.passed,
-                t.total_input_tokens,
-                t.cache_hit_pct,
-                t.cache_busts,
+                show_count(t.total_input_tokens),
+                show_percent(t.cache_hit_pct),
+                show_count(t.cache_busts),
                 t.tool_output_bytes,
-                cost,
+                show_cost(t.cost_micro_usd),
             );
         }
     }

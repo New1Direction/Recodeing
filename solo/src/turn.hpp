@@ -3,6 +3,7 @@
 
 #include "agent.hpp"
 #include "http.hpp"
+#include "withheld.hpp"
 
 namespace solo {
 
@@ -22,6 +23,7 @@ struct Agent::TurnWork {
   bool before_taken = false;
   WaitList before_done;
   int requests = 0, resent = 0, compactions = 0;
+  int withheld = 0;  // replies that were not used, see withheld.hpp
   u64 input = 0, output = 0, cache_read = 0, cache_write = 0;
   bool tokens_known = true;
   u64 cost = 0;

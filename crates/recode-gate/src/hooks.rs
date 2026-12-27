@@ -14,10 +14,18 @@
 //! - Exit status `2` blocks. The reason is whatever the hook wrote to standard error.
 //! - Exit status `0` with a JSON object on standard output may say `{"decision": "block",
 //!   "reason": ".."}` to block, `{"additionalContext": ".."}` to hand text to the model, or (for
-//!   `PreToolUse` only) `{"updatedInput": {..}}` to replace the tool's input. The last two are
-//!   also read from inside `hookSpecificOutput`.
+//!   `PreToolUse` only) `{"updatedInput": {..}}` to replace the tool's input. All of it is also
+//!   read from inside `hookSpecificOutput`, `permissionDecision` and `deny` mean the same as
+//!   `decision` and `block`, and one no counts whatever else is said beside it.
+//!   `{"continue": false}` blocks too, except at `Stop`, where the agent then ends its turn.
+//! - A no is never lost: exit status `0` with more output than is kept
+//!   ([`OUTPUT_LIMIT`](crate::runner::OUTPUT_LIMIT)), or with output that begins with `{` and is
+//!   not valid JSON, blocks, because what the hook said cannot be known.
 //! - Anything else is a warning and never blocks: another exit status, a timeout, a program that
-//!   cannot be started, output that is not a JSON object.
+//!   cannot be started or was killed, output that is not a JSON object, a decision that is none.
+//!
+//! Solo, the second engine, reads answers by the same rules. Both are tested against the cases in
+//! `crates/recode-tape/tests/recode-hooks-v1.json`, which also say where the two differ.
 //!
 //! `matcher` is a regular expression that must match the whole tool name. Absent, empty or `*`
 //! means every tool. It is ignored for the two events that have no tool.
@@ -26,10 +34,15 @@
 //! hook cannot approve a call the gate wants to ask about; it can only block, add context or
 //! change input. Hook reasons and context are clipped to [`TEXT_LIMIT`] characters.
 
-use crate::error::{BlockCode, GateError, RunError};
+mod answer;
+
+pub use answer::interpret;
+
+use crate::error::{BlockCode, GateError};
 use crate::record::{GateRecord, RecordOutcome};
 use crate::rules::Caller;
-use crate::runner::{Invocation, ProgramRunner, RunOutput, RunRequest};
+use crate::runner::{Invocation, ProgramRunner, RunRequest};
+use answer::clip;
 use recode_core::TakeId;
 use recode_core::config::Hook;
 use regex::Regex;
@@ -310,7 +323,7 @@ impl HookSet {
             };
             let result = runner.run(request).await;
             let exit_code = result.as_ref().ok().and_then(|output| output.exit_code);
-            let reply = interpret(&result);
+            let reply = interpret(event, &result);
             let data = json!({
                 "index": hook.index,
                 "command": hook.command,
@@ -392,274 +405,9 @@ impl HookSet {
     }
 }
 
-/// Read one hook's result according to the protocol in the module docs.
-pub fn interpret(result: &Result<RunOutput, RunError>) -> HookReply {
-    let output = match result {
-        Ok(output) => output,
-        Err(RunError::Timeout { timeout_ms, .. }) => {
-            return warn(format!(
-                "did not finish within {timeout_ms} ms and was stopped; it did not block"
-            ));
-        }
-        Err(RunError::Spawn { reason, .. }) => {
-            return warn(format!("could not be started ({reason}); it did not block"));
-        }
-        Err(RunError::Io { reason, .. }) => {
-            return warn(format!("could not be read ({reason}); it did not block"));
-        }
-    };
-    match output.exit_code {
-        Some(2) => {
-            let reason = output.stderr.trim();
-            HookReply {
-                block: Some(if reason.is_empty() {
-                    "the hook exited with status 2 and gave no reason".to_string()
-                } else {
-                    clip(reason, TEXT_LIMIT)
-                }),
-                ..HookReply::default()
-            }
-        }
-        Some(0) => read_stdout(&output.stdout),
-        Some(code) => {
-            let detail = first_line(&output.stderr);
-            let detail = if detail.is_empty() {
-                String::new()
-            } else {
-                format!(": {detail}")
-            };
-            warn(format!(
-                "exited with status {code}{detail}; only status 2 blocks, so it did not block"
-            ))
-        }
-        None => warn("was ended by a signal; it did not block".to_string()),
-    }
-}
-
-fn warn(text: String) -> HookReply {
-    HookReply {
-        warning: Some(text),
-        ..HookReply::default()
-    }
-}
-
-fn read_stdout(stdout: &str) -> HookReply {
-    let text = stdout.trim();
-    if text.is_empty() {
-        return HookReply::default();
-    }
-    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(text) else {
-        return warn(
-            "printed output that is not a JSON object; the output was ignored and it did not block"
-                .to_string(),
-        );
-    };
-    let specific = map.get("hookSpecificOutput").and_then(Value::as_object);
-    let field = |name: &str| {
-        map.get(name)
-            .or_else(|| specific.and_then(|inner| inner.get(name)))
-    };
-
-    let decision = field("decision")
-        .or_else(|| field("permissionDecision"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    if decision.eq_ignore_ascii_case("block") || decision.eq_ignore_ascii_case("deny") {
-        let reason = field("reason")
-            .or_else(|| field("permissionDecisionReason"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|reason| !reason.is_empty())
-            .map(|reason| clip(reason, TEXT_LIMIT))
-            .unwrap_or_else(|| "the hook blocked and gave no reason".to_string());
-        return HookReply {
-            block: Some(reason),
-            ..HookReply::default()
-        };
-    }
-
-    let mut reply = HookReply::default();
-    let mut problems: Vec<&str> = Vec::new();
-    match field("additionalContext") {
-        None | Some(Value::Null) => {}
-        Some(Value::String(context)) => {
-            if !context.trim().is_empty() {
-                if context.chars().count() > TEXT_LIMIT {
-                    problems.push("sent more context than fits; it was cut short");
-                }
-                reply.context = Some(clip(context, TEXT_LIMIT));
-            }
-        }
-        Some(_) => problems.push("sent `additionalContext` that is not a string; it was ignored"),
-    }
-    match field("updatedInput") {
-        None | Some(Value::Null) => {}
-        Some(input @ Value::Object(_)) => reply.updated_input = Some(input.clone()),
-        Some(_) => problems.push("sent `updatedInput` that is not an object; it was ignored"),
-    }
-    if !problems.is_empty() {
-        reply.warning = Some(problems.join("; "));
-    }
-    reply
-}
-
-fn first_line(text: &str) -> String {
-    clip(text.trim().lines().next().unwrap_or("").trim(), 300)
-}
-
-fn clip(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        text.to_string()
-    } else {
-        let mut out: String = text.chars().take(max_chars).collect();
-        out.push('…');
-        out
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn output(code: Option<i32>, stdout: &str, stderr: &str) -> Result<RunOutput, RunError> {
-        Ok(RunOutput {
-            exit_code: code,
-            stdout: stdout.to_string(),
-            stderr: stderr.to_string(),
-        })
-    }
-
-    #[test]
-    fn exit_two_blocks_with_stderr_as_the_reason() {
-        let reply = interpret(&output(Some(2), "ignored", "  no force pushes here\n"));
-        assert_eq!(reply.block.as_deref(), Some("no force pushes here"));
-        assert!(reply.warning.is_none());
-        let reply = interpret(&output(Some(2), "", ""));
-        assert!(reply.block.unwrap().contains("gave no reason"));
-        // Exit status wins over whatever was printed.
-        let reply = interpret(&output(Some(2), r#"{"additionalContext":"x"}"#, "stop"));
-        assert_eq!(reply.block.as_deref(), Some("stop"));
-        assert!(reply.context.is_none());
-    }
-
-    #[test]
-    fn a_block_decision_on_stdout_blocks() {
-        let reply = interpret(&output(
-            Some(0),
-            r#"{"decision":"block","reason":"tests must pass first"}"#,
-            "",
-        ));
-        assert_eq!(reply.block.as_deref(), Some("tests must pass first"));
-        let reply = interpret(&output(Some(0), r#"  {"decision":"BLOCK"}  "#, ""));
-        assert!(reply.block.unwrap().contains("gave no reason"));
-        // The nested form other agents use.
-        let reply = interpret(&output(
-            Some(0),
-            r#"{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"nope"}}"#,
-            "",
-        ));
-        assert_eq!(reply.block.as_deref(), Some("nope"));
-        // Any other decision is not a block.
-        let reply = interpret(&output(Some(0), r#"{"decision":"approve"}"#, ""));
-        assert_eq!(reply, HookReply::default());
-    }
-
-    #[test]
-    fn context_and_updated_input_are_returned() {
-        let reply = interpret(&output(
-            Some(0),
-            r#"{"additionalContext":"the build is red","updatedInput":{"command":"ls -la"}}"#,
-            "",
-        ));
-        assert_eq!(reply.context.as_deref(), Some("the build is red"));
-        assert_eq!(reply.updated_input, Some(json!({"command": "ls -la"})));
-        assert!(reply.block.is_none() && reply.warning.is_none());
-
-        let reply = interpret(&output(
-            Some(0),
-            r#"{"hookSpecificOutput":{"additionalContext":"nested","updatedInput":{"a":1}}}"#,
-            "",
-        ));
-        assert_eq!(reply.context.as_deref(), Some("nested"));
-        assert_eq!(reply.updated_input, Some(json!({"a": 1})));
-    }
-
-    #[test]
-    fn silence_is_a_pass() {
-        assert_eq!(interpret(&output(Some(0), "", "")), HookReply::default());
-        assert_eq!(
-            interpret(&output(Some(0), " \n ", "noise on stderr")),
-            HookReply::default()
-        );
-        assert_eq!(interpret(&output(Some(0), "{}", "")), HookReply::default());
-        assert_eq!(
-            interpret(&output(Some(0), r#"{"additionalContext":"  "}"#, "")),
-            HookReply::default()
-        );
-    }
-
-    #[test]
-    fn every_other_failure_is_a_warning_and_never_a_block() {
-        let cases: Vec<(Result<RunOutput, RunError>, &str)> = vec![
-            (output(Some(1), "", "oops\nmore"), "status 1: oops"),
-            (output(Some(3), "", ""), "status 3"),
-            (output(Some(127), "", "sh: nope: not found"), "status 127"),
-            (output(None, "", ""), "signal"),
-            (output(Some(0), "checked 14 files", ""), "not a JSON object"),
-            (output(Some(0), "{not json", ""), "not a JSON object"),
-            (output(Some(0), "[1,2]", ""), "not a JSON object"),
-            (output(Some(0), "\"block\"", ""), "not a JSON object"),
-            (
-                output(Some(0), r#"{"additionalContext":5}"#, ""),
-                "not a string",
-            ),
-            (
-                output(Some(0), r#"{"updatedInput":"ls"}"#, ""),
-                "not an object",
-            ),
-            (
-                Err(RunError::Timeout {
-                    program: "h".into(),
-                    timeout_ms: 30_000,
-                }),
-                "30000 ms",
-            ),
-            (
-                Err(RunError::Spawn {
-                    program: "h".into(),
-                    reason: "No such file".into(),
-                }),
-                "could not be started",
-            ),
-            (
-                Err(RunError::Io {
-                    program: "h".into(),
-                    reason: "broken pipe".into(),
-                }),
-                "could not be read",
-            ),
-        ];
-        for (result, needle) in cases {
-            let reply = interpret(&result);
-            assert!(reply.block.is_none(), "{result:?}");
-            let warning = reply.warning.unwrap_or_default();
-            assert!(warning.contains(needle), "{result:?}: {warning}");
-        }
-        // A failed hook that also printed a block decision still does not block.
-        let reply = interpret(&output(Some(1), r#"{"decision":"block"}"#, ""));
-        assert!(reply.block.is_none());
-    }
-
-    #[test]
-    fn long_text_is_clipped() {
-        let long = "x".repeat(TEXT_LIMIT + 50);
-        let reply = interpret(&output(Some(2), "", &long));
-        assert_eq!(reply.block.unwrap().chars().count(), TEXT_LIMIT + 1);
-        let body = json!({"additionalContext": long}).to_string();
-        let reply = interpret(&output(Some(0), &body, ""));
-        assert_eq!(reply.context.unwrap().chars().count(), TEXT_LIMIT + 1);
-        assert!(reply.warning.unwrap().contains("cut short"));
-    }
 
     fn hook(event: &str, matcher: Option<&str>) -> Hook {
         Hook {

@@ -6,7 +6,9 @@ license.workspace = true
 
 [dependencies]
 orbd-runner = { path = "runner" }
-recode-core = { workspace = true }
+recode-core = { workspace = true, features = ["labs"] }
+recode-gate = { workspace = true }
+recode-tape = { workspace = true }
 anyhow = "1.0.104"
 base64 = "0.23"
 clap = { version = "4.6.7", features = ["derive", "env"] }
@@ -21,6 +23,9 @@ sha2 = "0.11.1"
 toml = "1.1.8"
 ureq = { version = "3", features = ["json"] }
 ed25519-dalek = "3"
+
+[dev-dependencies]
+tempfile = { workspace = true }
 
 # The imported runtime has long argument lists, tuple-heavy signatures and large command enums.
 # Reshaping them is a refactor that needs the disposable-host Docker suite, so these three style

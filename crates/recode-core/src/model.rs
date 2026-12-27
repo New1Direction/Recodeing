@@ -85,18 +85,20 @@ pub struct Usage {
 
 impl Usage {
     /// Everything the model read for this request: fresh input plus cache reads and writes.
-    /// `None` when the provider reported no input figure at all.
+    /// `None` when the provider reported no input figure at all, or counts too large to add up.
     pub fn context_tokens(&self) -> Option<u64> {
-        let input = self.input?;
-        Some(input + self.cache_read.unwrap_or(0) + self.cache_write.unwrap_or(0))
+        self.input?
+            .checked_add(self.cache_read.unwrap_or(0))?
+            .checked_add(self.cache_write.unwrap_or(0))
     }
 
-    /// Add another request's usage. A field stays `None` only if both sides are `None`.
+    /// Add another request's usage. A field stays `None` only if both sides are `None`, and at the
+    /// largest number if the sum does not fit: the counts are what a provider says.
     pub fn add(&mut self, other: &Usage) {
         fn sum(a: Option<u64>, b: Option<u64>) -> Option<u64> {
             match (a, b) {
                 (None, None) => None,
-                (a, b) => Some(a.unwrap_or(0) + b.unwrap_or(0)),
+                (a, b) => Some(a.unwrap_or(0).saturating_add(b.unwrap_or(0))),
             }
         }
         self.input = sum(self.input, other.input);
@@ -307,6 +309,10 @@ pub struct ModelCaps {
     /// only by the model's own `max_output_tokens`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ignores_output_cap: bool,
+    /// The connection does not pass on how often a request may use a server tool, so one reply can
+    /// search any number of times.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ignores_search_cap: bool,
 }
 
 /// Prices in micro-dollars (millionths of a dollar) per million tokens. Integers only.
@@ -483,14 +489,11 @@ mod tests {
     fn caps_saved_before_the_output_cap_flag_read_as_sending_the_cap() {
         let saved = r#"{"context_window":null,"max_output_tokens":8000,"vision":false,"tools":true,"efforts":[],"brisk":false}"#;
         let caps: ModelCaps = serde_json::from_str(saved).unwrap();
-        assert!(!caps.ignores_output_cap);
-        assert!(
-            !serde_json::to_string(&caps)
-                .unwrap()
-                .contains("ignores_output_cap")
-        );
+        assert!(!caps.ignores_output_cap && !caps.ignores_search_cap);
+        assert!(!serde_json::to_string(&caps).unwrap().contains("ignores_"));
         let uncapped = ModelCaps {
             ignores_output_cap: true,
+            ignores_search_cap: true,
             ..caps
         };
         let json = serde_json::to_string(&uncapped).unwrap();
@@ -597,6 +600,19 @@ mod tests {
         assert_eq!(total.cache_read, Some(100));
         assert_eq!(total.cache_write, None);
         assert_eq!(total.context_tokens(), Some(111));
+    }
+
+    #[test]
+    fn counts_too_large_to_add_up_do_not_start_again_at_zero() {
+        let huge = Usage {
+            input: Some(u64::MAX),
+            cache_read: Some(2),
+            ..Usage::default()
+        };
+        assert_eq!(huge.context_tokens(), None);
+        let mut total = huge;
+        total.add(&huge);
+        assert_eq!((total.input, total.cache_read), (Some(u64::MAX), Some(4)));
     }
 
     #[test]

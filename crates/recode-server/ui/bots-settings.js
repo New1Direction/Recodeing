@@ -309,8 +309,8 @@
     row1.append(field(ctx, "Worker backend", backend), field(ctx, "orbd home", f.orbdHome));
     const row2 = ctx.make("div", "bots-row");
     row2.append(
-      field(ctx, "orbd task cap ($)", f.orbdTaskUsd),
-      field(ctx, "orbd daily cap ($)", f.orbdDayUsd),
+      field(ctx, "Task cap ($)", f.orbdTaskUsd),
+      field(ctx, "Daily cap ($)", f.orbdDayUsd),
       field(ctx, "orbd egress hosts", f.egress),
     );
     const row3 = ctx.make("div", "bots-row");

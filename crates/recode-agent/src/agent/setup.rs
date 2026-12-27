@@ -33,15 +33,18 @@ impl Agent {
             home: home.to_path_buf(),
             gate,
             guarded,
+            ask_first: super::AskFirst::new(settings),
             messages: Vec::new(),
             checked: crate::checked_history::CheckedHistory::default(),
             failed: false,
             reopened_notice: None,
             call_notes: std::sync::Mutex::default(),
             limits: super::TurnLimits::default(),
+            tool_choice: super::ToolChoice::default(),
             stop_blocks: 0,
             pending_hook_context: None,
             overdubs_counted: None,
+            takes_left: HashMap::new(),
             cancelled_cleanly: false,
             withheld_replies: 0,
             execution: recode_tools::ExecutionOptions::default(),
@@ -63,6 +66,7 @@ impl Agent {
             chat_visuals: std::env::var_os(CHAT_VISUALS_ENV).is_some_and(|value| value == "1"),
             max_parallel_tools: 8,
             server_tools: Vec::new(),
+            search_is_off: false,
             chart_book: None,
             chart_omitted_reported: 0,
             read_files: std::sync::Mutex::new(std::collections::HashSet::new()),
@@ -237,7 +241,7 @@ impl Agent {
 
     /// Tell the gate which programs the person already allowed outside the sandbox. A new gate
     /// starts with none, so this follows every gate that is built.
-    fn allow_saved_outside_sandbox(&self) {
+    pub(super) fn allow_saved_outside_sandbox(&self) {
         for program in self.outside_sandbox.allowed(&self.root) {
             self.gate
                 .approvals()
@@ -401,7 +405,9 @@ impl Agent {
         helper: needle::HelperModel,
         root: &Path,
     ) -> Result<Agent, AgentError> {
-        Agent::new_helper(helper, root, &self.home, self.spend_target())
+        let mut agent = Agent::new_helper(helper, root, &self.home, self.spend_target())?;
+        agent.tool_choice = self.tool_choice.clone();
+        Ok(agent)
     }
 
     /// A helper agent on `helper` rooted at `root`, whose requests count against `spend`.
@@ -535,6 +541,7 @@ impl Agent {
     pub fn set_gate_settings(&mut self, settings: GateSettings) -> Result<(), AgentError> {
         self.gate = Gate::new(&settings, gate_env(&self.root, &self.home))?;
         self.guarded = self.gate.guarded();
+        self.ask_first = super::AskFirst::new(settings);
         self.allow_saved_outside_sandbox();
         Ok(())
     }
@@ -630,6 +637,8 @@ impl Agent {
             ));
         };
         let store = Arc::clone(&existing.store);
+        let left = existing.take.clone();
+        let counted = self.count_before_leaving().await?;
         let model = ModelRef::new(self.provider.connection(), &self.model);
         let session::Attached {
             session: new_session,
@@ -645,6 +654,8 @@ impl Agent {
         self.messages = messages.clone();
         self.session = Some(new_session);
         self.overdubs_counted = None;
+        self.takes_left
+            .extend(counted.map(|counted| (left, counted)));
         self.failed = false;
         self.cancelled_cleanly = false;
         self.load_mcp_off().await?;

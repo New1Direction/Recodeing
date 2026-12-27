@@ -4,9 +4,9 @@ use super::{
     EXECUTABLE_ENV, GeminiAccountInfo, GeminiAgentConfig, GeminiAgentError, GeminiProbeResult,
     default_gemini_plan_models,
 };
+use recode_gate::programs::{Program, RunError};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use tokio::process::Command;
 
 const MAX_META_BYTES: u64 = 256 * 1024;
@@ -152,11 +152,7 @@ pub async fn probe(config: &GeminiAgentConfig) -> Result<GeminiProbeResult, Gemi
         .env_remove("GEMINI_API_KEY")
         .env_remove("GOOGLE_API_KEY")
         .env("NO_COLOR", "1")
-        .env("CI", "true")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .env("CI", "true");
     if let Some(cwd) = config.cwd.as_deref() {
         cmd.current_dir(cwd);
     }
@@ -164,14 +160,21 @@ pub async fn probe(config: &GeminiAgentConfig) -> Result<GeminiProbeResult, Gemi
         cmd.env("GEMINI_CLI_HOME", gemini_home);
     }
 
-    let output = tokio::time::timeout(config.probe_timeout, cmd.output())
-        .await
-        .map_err(|_| GeminiAgentError::Timeout {
+    let ended = match Program::listened_to(&mut cmd) {
+        Ok(program) => {
+            let program = program.killed_at_once();
+            program.output_within(&[], config.probe_timeout).await
+        }
+        Err(error) => Err(error),
+    };
+    let output = ended.map_err(|error| match error {
+        RunError::Timeout { .. } => GeminiAgentError::Timeout {
             seconds: config.probe_timeout.as_secs().max(1),
-        })?
-        .map_err(|err| GeminiAgentError::Spawn {
-            message: err.to_string(),
-        })?;
+        },
+        error => GeminiAgentError::Spawn {
+            message: error.to_string(),
+        },
+    })?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();

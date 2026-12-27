@@ -180,22 +180,15 @@ pub(super) fn load_cache(path: &Path) -> Option<UpdateCache> {
     serde_json::from_slice(&bytes).ok()
 }
 
+/// Not a [`recode_ext::state_file::StateFile`]: a damaged cache is no loss, and is written over.
 pub(super) fn save_cache(path: &Path, cache: &UpdateCache) {
-    if let Some(parent) = path.parent()
-        && std::fs::create_dir_all(parent).is_err()
-    {
-        return;
-    }
-    let Ok(body) = serde_json::to_vec_pretty(cache) else {
-        return;
-    };
-    let tmp = path.with_file_name(format!(
-        "{CACHE_FILE_NAME}.tmp.{}.{}",
-        std::process::id(),
-        now_ms()
-    ));
-    if std::fs::write(&tmp, body).is_ok() && std::fs::rename(&tmp, path).is_err() {
-        let _ = std::fs::remove_file(&tmp);
+    let folder = path.parent().unwrap_or(path);
+    let saved = std::fs::create_dir_all(folder)
+        .and_then(|()| Ok(serde_json::to_vec_pretty(cache)?))
+        .and_then(|body| recode_ext::state_file::replace(path, &body, None));
+    // Without it Recodeing only asks again.
+    if let Err(error) = saved {
+        tracing::debug!(%error, "the last answer about updates was not kept");
     }
 }
 

@@ -18,7 +18,6 @@ use std::path::Path;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::process::Command;
 
 const MAX_BODY_BYTES: usize = 16 * 1024;
 const MAX_TOUR_STEPS: usize = 36;
@@ -91,11 +90,10 @@ pub(crate) fn validate_range(raw: Option<&str>) -> Result<String, &'static str> 
     Ok(s.to_owned())
 }
 
+/// Not `worktree_commit::look`: a tour does not wait longer than [`GIT_TIMEOUT`] for a history.
 async fn git_out(project: &Path, args: &[&str]) -> Option<String> {
-    let fut = Command::new("git")
-        .arg("-C")
-        .arg(project)
-        .args(args)
+    let fut = crate::project_git::look(project, args)
+        .await
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

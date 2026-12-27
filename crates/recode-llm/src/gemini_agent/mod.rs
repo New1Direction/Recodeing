@@ -145,35 +145,27 @@ pub struct GeminiModelInfo {
     pub description: Option<String>,
 }
 
-/// Default model list surfaced for a connected Gemini plan (`gemini-agent`).
+/// Default model list surfaced for a connected Gemini plan (`gemini-agent`): the plan's rows of
+/// [`OFFERS`](crate::offers::OFFERS).
 pub fn default_gemini_plan_models() -> Vec<GeminiModelInfo> {
-    vec![
-        GeminiModelInfo {
-            value: "gemini-4-neon".to_string(),
-            display_name: "Gemini 4 Neon".to_string(),
-            description: Some("Frontier reasoning via Gemini CLI".to_string()),
-        },
-        GeminiModelInfo {
-            value: "gemini-4-hydrogen".to_string(),
-            display_name: "Gemini 4 Hydrogen".to_string(),
-            description: Some("Balanced fast Gemini 4".to_string()),
-        },
-        GeminiModelInfo {
-            value: "gemini-2.5-pro".to_string(),
-            display_name: "Gemini 2.5 Pro".to_string(),
-            description: Some("Gemini 2.5 Pro via Gemini CLI".to_string()),
-        },
-        GeminiModelInfo {
-            value: "gemini-2.5-flash".to_string(),
-            display_name: "Gemini 2.5 Flash".to_string(),
-            description: Some("Fast everyday Gemini".to_string()),
-        },
-        GeminiModelInfo {
-            value: "auto".to_string(),
-            display_name: "Gemini Auto".to_string(),
-            description: Some("Automatic Gemini CLI model routing".to_string()),
-        },
-    ]
+    crate::offers::offers(crate::connect::Choice::GeminiAgent)
+        .map(|offer| GeminiModelInfo {
+            value: offer.model.to_string(),
+            display_name: offer.label.to_string(),
+            description: Some(plan_model_description(offer.model).to_string()),
+        })
+        .collect()
+}
+
+fn plan_model_description(model: &str) -> &'static str {
+    match model {
+        "gemini-4-neon" => "Frontier reasoning via Gemini CLI",
+        "gemini-4-hydrogen" => "Balanced fast Gemini 4",
+        "gemini-2.5-pro" => "Gemini 2.5 Pro via Gemini CLI",
+        "gemini-2.5-flash" => "Fast everyday Gemini",
+        "auto" => "Automatic Gemini CLI model routing",
+        _ => "Via Gemini CLI",
+    }
 }
 
 /// Result of a zero-token [`probe`] against the local `gemini` binary.

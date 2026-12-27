@@ -19,13 +19,14 @@ use crate::deploy::{CurlHealthChecker, DeployAdapter, HealthChecker, StandardDep
 use crate::error::{BotsError, Result};
 use crate::github::GitHub;
 use crate::linear::{Linear, LinearHttp};
-use crate::model::{Bot, BotState};
+use crate::model::{Bot, BotState, TaskState};
 use crate::notify::{CurlNotifyTransport, NotifyTransport};
 use crate::orbd_backend::OrbdBackend;
 use crate::slack::{Slack, SlackHttp};
 use crate::store::{bots, events, ops};
+use recode_tape::checkout;
 use rusqlite::Connection;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Child;
@@ -53,6 +54,9 @@ pub const BACKOFF_MS: i64 = 5_000;
 pub const MAX_PUBLISH_ATTEMPTS: u32 = 4;
 /// A run recorded as starting gets this long to show its process before it counts as lost.
 const START_GRACE_MS: i64 = 10_000;
+/// The same for a run on `orbd`. Another controller may still be starting it, with several `orbd`
+/// commands of up to two minutes each.
+const ORBD_START_GRACE_MS: i64 = 6 * 60 * 1000;
 /// How often a published pull request is checked for a merge.
 const MERGE_REFRESH_MS: i64 = 5 * 60 * 1000;
 
@@ -124,6 +128,8 @@ pub struct Controller {
     pub(crate) epoch: i64,
     last_error: HashMap<String, String>,
     last_merge_check: HashMap<String, i64>,
+    /// Failed tasks whose worktree has work that is nowhere else. Looked at once, not at every tick.
+    kept_worktrees: HashSet<String>,
     pub(crate) report: TickReport,
 }
 
@@ -166,6 +172,7 @@ impl Controller {
             epoch: 0,
             last_error: HashMap::new(),
             last_merge_check: HashMap::new(),
+            kept_worktrees: HashSet::new(),
             report: TickReport::default(),
         }
     }
@@ -217,7 +224,12 @@ impl Controller {
         }
         for bot in bots::list_live(&self.conn)? {
             let result = self.tick_bot(&bot, now);
+            let replaced = matches!(result, Err(BotsError::LeaseHeld { .. }));
             self.note_bot_result(&bot.id, result);
+            if replaced {
+                // Another controller goes on from here.
+                return Ok(std::mem::take(&mut self.report));
+            }
         }
         if let Err(e) = crate::notify::flush_pending(&self.conn, self.notifier.as_ref(), now) {
             self.report.errors.push(format!("notify: {e}"));
@@ -298,6 +310,11 @@ impl Controller {
         self.task_dir(bot_id, task_id).join("worktree")
     }
 
+    /// Is there when the work of a task could not be committed, and says why.
+    pub(crate) fn kept_note(&self, bot_id: &str, task_id: &str) -> PathBuf {
+        self.task_dir(bot_id, task_id).join("not-committed.txt")
+    }
+
     fn refresh_merged(&mut self, bot: &Bot, now: i64) -> Result<()> {
         let last = self.last_merge_check.get(&bot.id).copied().unwrap_or(0);
         if now - last < MERGE_REFRESH_MS {
@@ -307,14 +324,28 @@ impl Controller {
         publish::refresh_merged(&self.conn, self.github.as_ref(), bot)
     }
 
-    /// Remove worktrees of finished tasks (branches and artifacts stay).
+    /// Remove worktrees of finished tasks (branches and artifacts stay). One whose work could not be committed stays
+    /// until nothing in it would be lost, and so does one of a failed task with a repository of its own inside.
     fn sweep_worktrees(&mut self, bot: &Bot) -> Result<()> {
         let project = Path::new(&bot.project_path);
         for task in crate::store::tasks::list(&self.conn, &bot.id)? {
             let path = self.worktree_dir(&bot.id, &task.id);
-            if task.state.is_terminal() && path.exists() {
-                crate::git::remove_worktree(project, &path)?;
+            if !task.state.is_terminal() || self.kept_worktrees.contains(&task.id) || !path.exists()
+            {
+                continue;
             }
+            let note = self.kept_note(&bot.id, &task.id);
+            let is_kept = match note.exists() {
+                true => checkout::lost_with(&path).map_or(true, |lost| !lost.is_empty()),
+                false => {
+                    task.state == TaskState::Failed && checkout::refuse_inner_work(&path).is_err()
+                }
+            };
+            if is_kept {
+                self.kept_worktrees.insert(task.id);
+                continue;
+            }
+            crate::git::remove_worktree(project, &path)?;
         }
         Ok(())
     }

@@ -12,6 +12,7 @@
 use crate::host::Host;
 use crate::util::{now_ms, sha256_hex};
 use anyhow::{Context, Result, bail};
+use recode_tape::redact::redact_strict_and;
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -22,34 +23,27 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 /// Mask credential-shaped substrings so they can never enter the search index.
+///
+/// The shapes are the shared ones (`recode_tape::redact`). Two more are only for this index, where a match that was
+/// no secret costs a few words: any longer value beside a name such as `token`, and long hex blobs (a key, and also
+/// a sha-256).
 pub fn redact(text: &str) -> String {
-    static RES: OnceLock<Vec<Regex>> = OnceLock::new();
-    let res = RES.get_or_init(|| {
+    static OWN: OnceLock<[Regex; 3]> = OnceLock::new();
+    let [named, hex, marker] = OWN.get_or_init(|| {
         [
-            r"sk-ant-[A-Za-z0-9_-]{8,}",
-            r"sk-or-v1-[A-Za-z0-9]{8,}",
-            r"sk-proj-[A-Za-z0-9_-]{8,}",
-            r"sk-[A-Za-z0-9]{20,}",
-            r"ghp_[A-Za-z0-9]{20,}",
-            r"gho_[A-Za-z0-9]{20,}",
-            r"github_pat_[A-Za-z0-9_]{20,}",
-            r"xox[bpars]-[A-Za-z0-9-]{10,}",
-            r"AKIA[0-9A-Z]{16}",
-            r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}", // JWT
-            r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
             r#"(?i)(authorization|api[_-]?key|secret|password|passwd|token)"?\s*[:=]\s*"?[A-Za-z0-9._/+\-]{12,}"#,
-            r"(?i)bearer\s+[A-Za-z0-9._/+\-]{12,}",
-            r"\b[A-Fa-f0-9]{40,}\b", // long hex blobs (keys, not sha-256 which is 64 but also redacted; fine for an index)
+            r"\b[A-Fa-f0-9]{40,}\b",
+            r"\[REDACTED:[a-z0-9_]+\]",
         ]
-        .iter()
         .map(|p| Regex::new(p).unwrap())
-        .collect()
     });
-    let mut out = text.to_string();
-    for re in res {
-        out = re.replace_all(&out, "«redacted»").into_owned();
-    }
-    out
+    let clean = redact_strict_and(text, &[("named_secret", named), ("hex", hex)]);
+    marker.replace_all(&clean, "«redacted»").into_owned()
+}
+
+/// The start of `text` without secrets. It is cut last: half a key has no shape that could be found.
+pub(crate) fn redacted_excerpt(text: &str, n: usize) -> String {
+    excerpt(&redact(text), n)
 }
 
 fn excerpt(s: &str, n: usize) -> String {
@@ -78,7 +72,7 @@ pub fn ensure_thread(
     conn.execute(
         "INSERT INTO threads (id, kind, root_goal_id, title, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?5) ON CONFLICT(id) DO NOTHING",
-        params![id, kind, root, excerpt(title, 120), now_ms()],
+        params![id, kind, root, redacted_excerpt(title, 120), now_ms()],
     )?;
     Ok(())
 }
@@ -98,7 +92,7 @@ pub fn ensure_agent_thread(conn: &Connection, run_id: &str) -> Result<()> {
     conn.execute(
         "INSERT INTO threads (id, kind, root_goal_id, orb, title, created_at, updated_at)
          VALUES (?1, 'agent', ?2, ?3, ?4, ?5, ?5) ON CONFLICT(id) DO NOTHING",
-        params![run_id, root, orb, excerpt(&goal, 120), now_ms()],
+        params![run_id, root, orb, redacted_excerpt(&goal, 120), now_ms()],
     )?;
     Ok(())
 }
@@ -118,7 +112,7 @@ pub fn doc(
         "INSERT INTO search_docs (thread_id, root_goal_id, source, ref_id, at, title, body, provenance)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
          ON CONFLICT(thread_id, source, ref_id) DO UPDATE SET body = ?7, title = ?6, at = ?5, provenance = ?8",
-        params![thread, root, source, ref_id, at, redact(&excerpt(title, 200)), redact(body), prov.to_string()],
+        params![thread, root, source, ref_id, at, redacted_excerpt(title, 200), redact(body), prov.to_string()],
     )?;
     Ok(())
 }
@@ -628,13 +622,13 @@ pub fn context(conn: &Connection, id: &str) -> Result<Value> {
                 _ => false,
             }
         })
-        .map(|e| json!({ "type": e["type"], "seq": e["seq"], "data": redact(&excerpt(&e["data"].to_string(), 600)) }))
+        .map(|e| json!({ "type": e["type"], "seq": e["seq"], "data": redacted_excerpt(&e["data"].to_string(), 600) }))
         .collect();
     let failures = failures[failures.len().saturating_sub(8)..].to_vec();
     let recent_tools: Vec<Value> = timeline
         .iter()
         .filter(|e| e["type"] == "tool_call")
-        .map(|e| json!({ "seq": e["seq"], "name": e["data"]["name"], "args": redact(&excerpt(&e["data"]["args"].to_string(), 200)) }))
+        .map(|e| json!({ "seq": e["seq"], "name": e["data"]["name"], "args": redacted_excerpt(&e["data"]["args"].to_string(), 200) }))
         .collect();
     let recent_tools = recent_tools[recent_tools.len().saturating_sub(15)..].to_vec();
     Ok(json!({
@@ -704,6 +698,16 @@ mod tests {
         assert_eq!(
             redact("normal text about clamp()"),
             "normal text about clamp()"
+        );
+    }
+
+    #[test]
+    fn a_key_that_an_excerpt_would_cut_is_masked_as_a_whole() {
+        let text = "x".repeat(185) + " ghs_0123456789abcdefghij0";
+        assert!(excerpt(&text, 200).contains("ghs_01234"));
+        assert_eq!(
+            redacted_excerpt(&text, 200),
+            "x".repeat(185) + " «redacted»"
         );
     }
 

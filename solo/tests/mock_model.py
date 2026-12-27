@@ -35,6 +35,11 @@ def call(name, /, **args):
     return {"id": None, "name": name, "args": args}
 
 
+def _arguments(one):
+    """`args` can be the text itself, for what `json.dumps` would never write."""
+    return one["args"] if isinstance(one["args"], str) else json.dumps(one["args"])
+
+
 def _pieces(text, size):
     return [text[i:i + size] for i in range(0, len(text), size)] if size else [text]
 
@@ -62,7 +67,7 @@ def anthropic_events(say):
         at += 1
     for one in say.calls:
         yield {"type": "content_block_start", "index": at, "content_block": {"type": "tool_use", "id": one["id"], "name": one["name"], "input": {}}}
-        text = json.dumps(one["args"])
+        text = _arguments(one)
         for piece in _pieces(text, max(1, len(text) // 3)):
             yield {"type": "content_block_delta", "index": at, "delta": {"type": "input_json_delta", "partial_json": piece}}
         yield {"type": "content_block_stop", "index": at}
@@ -78,7 +83,7 @@ def responses_events(say):
     if say.text:
         yield {"type": "response.output_item.done", "item": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": say.text}]}}
     for one in say.calls:
-        yield {"type": "response.output_item.done", "item": {"type": "function_call", "call_id": one["id"], "name": one["name"], "arguments": json.dumps(one["args"])}}
+        yield {"type": "response.output_item.done", "item": {"type": "function_call", "call_id": one["id"], "name": one["name"], "arguments": _arguments(one)}}
     use = {"input_tokens": 100, "output_tokens": 20, **say.usage}
     yield {"type": "response.completed", "response": {"usage": use}}
 
@@ -87,7 +92,7 @@ def chat_events(say):
     for piece in _pieces(say.text, say.chunk) if say.text else []:
         yield {"choices": [{"index": 0, "delta": {"content": piece}}]}
     for at, one in enumerate(say.calls):
-        text = json.dumps(one["args"])
+        text = _arguments(one)
         yield {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": at, "id": one["id"], "function": {"name": one["name"], "arguments": ""}}]}}]}
         yield {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": at, "function": {"arguments": text}}]}}]}
     yield {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls" if say.calls else "stop"}]}
@@ -164,7 +169,14 @@ class Model:
             writer.write(b"HTTP/1.1 404 X\r\nContent-Length: 0\r\n\r\n")
             await writer.drain()
             return True
-        request = json.loads(body)
+        try:
+            request = json.loads(body.decode())
+            json.dumps(request, ensure_ascii=False).encode()  # an escape such as \ud83d alone is no character
+        except ValueError as error:  # refused as a real provider refuses it, and so is each later request with it
+            data = json.dumps({"error": {"message": f"the request body is not valid JSON in UTF-8: {getattr(error, 'reason', error)}"}}).encode()
+            writer.write(b"HTTP/1.1 400 X\r\nContent-Length: %d\r\n\r\n" % len(data) + data)
+            await writer.drain()
+            return True
         number = len(self.requests)
         self.requests.append({"path": path, "headers": headers, "body": request})
         try:
@@ -207,12 +219,14 @@ class Model:
             self.live -= 1
 
 
-def prepared(path, say):
-    """The body of a reply as bytes, so that making it does not count when it is measured."""
+def prepared(path, say, change=None):
+    """The body of a reply as bytes, so that making it does not count when it is measured. `change` gets the
+    events as a list of bytes, each of them JSON, and gives the ones to send."""
     _ids(say, 0)
+    events = [json.dumps(event).encode() for event in FORMATS[path](say)]
     parts = []
-    for event in FORMATS[path](say):
-        data = b"data: " + json.dumps(event).encode() + b"\n\n"
+    for event in change(events) if change else events:
+        data = b"data: " + event + b"\n\n"
         parts.append(b"%x\r\n" % len(data) + data + b"\r\n")
     return b"".join(parts) + b"0\r\n\r\n"
 

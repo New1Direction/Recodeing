@@ -164,6 +164,21 @@ pub fn acquire_lease(conn: &mut Connection, owner: &str, now: i64) -> Result<i64
     })
 }
 
+/// Refuse when the lease is not the one with `epoch` any more: another controller took over.
+pub fn check_lease(conn: &Connection, epoch: i64) -> Result<()> {
+    let current: Option<i64> = conn
+        .query_row("SELECT epoch FROM controller_lease WHERE id = 1", [], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    if current == Some(epoch) {
+        return Ok(());
+    }
+    Err(BotsError::LeaseHeld {
+        epoch: current.unwrap_or(0),
+    })
+}
+
 /// Give the lease up (on shutdown), so the next controller does not wait for it to expire.
 pub fn release_lease(conn: &Connection, owner: &str) -> Result<()> {
     conn.execute(

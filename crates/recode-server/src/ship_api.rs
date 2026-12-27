@@ -5,7 +5,13 @@
 //! Bridges both consumer web apps (1-click capability-shared live `/published/{slug}/` hosting +
 //! downloadable `.tar.gz` release bundle) and developer Git workflows (pre-flight secret scan +
 //! 5-chapter File-Tour PR body draft + explicit user-triggered commit & `gh pr create`).
+//!
+//! The index of published apps holds their share keys. When it is damaged it is left as it is, and
+//! nothing is published or served until it is put right.
 
+use crate::chat_visuals_assets::app_db_api::{is_another_project, marked_slug};
+use crate::state_reply::{Refusal, error_view};
+use crate::worktree_api::push;
 use crate::{Shared, api_authenticated, host_matches, json_response, secret_eq, status_response};
 use axum::Router;
 use axum::body::Bytes;
@@ -13,6 +19,8 @@ use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use recode_ext::state_file::{StateFile, StateFileError, Store};
+use recode_tape::outgoing::check_texts;
 use recode_tape::redact::redact_string;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -25,11 +33,21 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::process::Command;
 
 const MAX_BODY_BYTES: usize = 32 * 1024;
-const MAX_PUBLISHED_ASSET_BYTES: u64 = 12 * 1024 * 1024;
 
+#[path = "ship_commit.rs"]
+pub(crate) mod ship_commit;
+#[path = "ship_consent.rs"]
+mod ship_consent;
 #[path = "ship_preflight.rs"]
 mod ship_preflight;
-use ship_preflight::{compute_preflight, detect_web_root, run_git, slugify};
+#[path = "ship_release.rs"]
+mod ship_release;
+#[path = "ship_run.rs"]
+pub(crate) mod ship_run;
+use ship_consent::OpenKey;
+pub(crate) use ship_consent::store as answers_store;
+use ship_preflight::{PreflightReport, compute_preflight, detect_web_root, slugify};
+use ship_release::MAX_PUBLISHED_ASSET_BYTES;
 
 #[path = "ship_deploy.rs"]
 mod ship_deploy;
@@ -60,6 +78,9 @@ struct PublishAppReq {
     cloud_db: Option<crate::chat_visuals_assets::app_db_api::CloudDbConfig>,
     #[serde(default)]
     allow_secret_override: Option<bool>,
+    /// The `confirm` of a refusal, to agree that everyone can read those keys.
+    #[serde(default)]
+    confirm_public_keys: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -115,29 +136,48 @@ fn published_base_dir(state: &Shared) -> Option<PathBuf> {
     Some(state.resolve_dirs()?.data.join("published-apps"))
 }
 
-fn load_published_index(state: &Shared) -> Vec<PublishedAppRecord> {
-    let Some(base) = published_base_dir(state) else {
-        return Vec::new();
-    };
-    let Ok(bytes) = fs::read(base.join("index.json")) else {
-        return Vec::new();
-    };
-    serde_json::from_slice::<Vec<PublishedAppRecord>>(&bytes).unwrap_or_default()
+fn load_published_index(state: &Shared) -> Result<Vec<PublishedAppRecord>, StateFileError> {
+    published_base_dir(state).map_or(Ok(Vec::new()), |base| published_index(&base).read())
 }
 
-fn save_published_index(state: &Shared, items: &[PublishedAppRecord]) {
-    let Some(base) = published_base_dir(state) else {
-        return;
-    };
-    if fs::create_dir_all(&base).is_err() {
-        return;
-    }
-    if let Ok(payload) = serde_json::to_vec_pretty(items) {
-        let idx = base.join("index.json");
-        let tmp = base.join("index.json.tmp");
-        if fs::write(&tmp, payload).is_ok() {
-            let _ = fs::rename(&tmp, idx);
+fn published_index(base: &Path) -> StateFile {
+    StateFile::private(base.join("index.json"))
+}
+
+pub(crate) fn store(state: &Shared) -> Option<Store> {
+    let index = published_index(&published_base_dir(state)?);
+    let what = "the list of published apps and the keys in their links";
+    Some(Store::of::<Vec<PublishedAppRecord>>(what, index))
+}
+
+/// Puts the app first in the index. An app that was published before keeps its share key.
+fn save_published(
+    base: &Path,
+    mut record: PublishedAppRecord,
+) -> Result<PublishedAppRecord, StateFileError> {
+    published_index(base).update(|all: &mut Vec<PublishedAppRecord>| {
+        if let Some(known) = all.iter().find(|known| known.slug == record.slug) {
+            record.share_key.clone_from(&known.share_key);
         }
+        all.retain(|known| known.slug != record.slug);
+        all.insert(0, record.clone());
+        Ok(record)
+    })
+}
+
+/// Whether the address `slug` shows the app of a project other than `project`.
+fn is_taken(published: &[PublishedAppRecord], slug: &str, project: &Path) -> bool {
+    published
+        .iter()
+        .any(|app| app.slug == slug && is_another_project(Path::new(&app.source_project), project))
+}
+
+/// The address for `project` when the person chose none.
+fn own_slug(published: &[PublishedAppRecord], suggested: &str, project: &Path) -> String {
+    if is_taken(published, suggested, project) {
+        marked_slug(project)
+    } else {
+        suggested.to_owned()
     }
 }
 
@@ -148,66 +188,72 @@ async fn get_preflight(State(state): State<Arc<Shared>>, headers: HeaderMap) -> 
     let project = state.current_project();
     let rep = compute_preflight(&project).await;
     let published = load_published_index(&state);
-    json_response(
-        &state,
-        StatusCode::OK,
-        json!({
-            "project_name": rep.project_name,
-            "suggested_slug": rep.suggested_slug,
-            "is_web_app": rep.is_web_app,
-            "is_git_repo": rep.is_git_repo,
-            "branch": rep.branch,
-            "has_remote": rep.has_remote,
-            "gh_available": rep.gh_available,
-            "changed_files": rep.changed_files,
-            "insertions": rep.insertions,
-            "deletions": rep.deletions,
-            "secret_scan_clean": rep.secret_scan_clean,
-            "secret_findings": rep.secret_findings,
-            "suggested_commit_message": rep.suggested_commit_message,
-            "suggested_pr_title": rep.suggested_pr_title,
-            "suggested_pr_body": rep.suggested_pr_body,
-            "published_apps": published,
-        }),
-    )
+    let known = published.as_deref().unwrap_or_default();
+    let mut answer = json!({
+        "project_name": rep.project_name,
+        "suggested_slug": own_slug(known, &rep.suggested_slug, &project),
+        "is_web_app": rep.is_web_app,
+        "is_git_repo": rep.is_git_repo,
+        "branch": rep.branch,
+        "has_remote": rep.has_remote,
+        "gh_available": rep.gh_available,
+        "changed_files": rep.changed_files,
+        "insertions": rep.insertions,
+        "deletions": rep.deletions,
+        "secret_scan_clean": rep.secret_scan_clean,
+        "secret_findings": rep.secret_findings,
+        "suggested_commit_message": rep.suggested_commit_message,
+        "suggested_pr_title": rep.suggested_pr_title,
+        "suggested_pr_body": rep.suggested_pr_body,
+        "published_apps": published.as_ref().ok(),
+    });
+    // The rest is about the project, and shipping with git does not need the index.
+    if let Err(error) = published {
+        answer["published_apps_error"] = error_view(&error);
+    }
+    json_response(&state, StatusCode::OK, answer)
 }
 
-fn copy_static_release(src_root: &Path, cur: &Path, dst_root: &Path) -> Result<usize, String> {
-    let mut count = 0usize;
-    let entries = fs::read_dir(cur).map_err(|e| e.to_string())?;
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with(".env")
-            || matches!(
-                name.as_str(),
-                ".git" | ".recode" | ".ssh" | "node_modules" | "target"
-            )
-        {
-            continue;
+/// Copy the web app at `root` to `target`. Returns how many files were copied, and what was left out.
+fn copy_static_release(root: &Path, target: &Path) -> Result<(usize, Vec<String>), String> {
+    let release = ship_release::web_release(root).map_err(|e| e.to_string())?;
+    for file in &release.files {
+        let to = target.join(file);
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        let path = entry.path();
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if meta.file_type().is_symlink() {
-            continue;
-        }
-        let Ok(rel) = path.strip_prefix(src_root) else {
-            continue;
-        };
-        let dst = dst_root.join(rel);
-        if meta.is_dir() {
-            fs::create_dir_all(&dst).map_err(|e| e.to_string())?;
-            count = count.saturating_add(copy_static_release(src_root, &path, dst_root)?);
-        } else if meta.is_file() && meta.len() <= MAX_PUBLISHED_ASSET_BYTES {
-            if let Some(parent) = dst.parent() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            fs::copy(&path, &dst).map_err(|e| e.to_string())?;
-            count = count.saturating_add(1);
-        }
+        fs::copy(root.join(file), to).map_err(|e| e.to_string())?;
     }
-    Ok(count)
+    Ok((release.files.len(), release.left_out_lines()))
+}
+
+/// The answer to a request to publish the web app of `project`, if something in it stands against that.
+fn unpublishable(
+    state: &Shared,
+    project: &Path,
+    rep: &PreflightReport,
+    is_overridden: bool,
+    agreed: &[String],
+) -> Option<Response> {
+    if is_overridden {
+        return None;
+    }
+    flagged(state, rep).or_else(|| {
+        let keys: Vec<_> = OpenKey::in_files(&rep.public_keys).collect();
+        ship_consent::refusal(state, project, &keys, agreed)
+    })
+}
+
+fn flagged(state: &Shared, rep: &PreflightReport) -> Option<Response> {
+    if rep.publish_findings.is_empty() {
+        return None;
+    }
+    let answer = json!({
+        "error": "secrets_detected",
+        "message": "Pre-flight secret scan flagged potential credentials. Clean them before publishing.",
+        "findings": rep.publish_findings,
+    });
+    Some(json_response(state, StatusCode::CONFLICT, answer))
 }
 
 async fn publish_app(
@@ -235,16 +281,10 @@ async fn publish_app(
 
     let project = state.current_project();
     let rep = compute_preflight(&project).await;
-    if !rep.secret_scan_clean && !req.allow_secret_override.unwrap_or(false) {
-        return json_response(
-            &state,
-            StatusCode::CONFLICT,
-            json!({
-                "error": "secrets_detected",
-                "message": "Pre-flight secret scan flagged potential credentials. Clean them before publishing.",
-                "findings": rep.secret_findings,
-            }),
-        );
+    let is_overridden = req.allow_secret_override.unwrap_or(false);
+    let agreed = &req.confirm_public_keys;
+    if let Some(refused) = unpublishable(&state, &project, &rep, is_overridden, agreed) {
+        return refused;
     }
 
     let Some(web_root) = detect_web_root(&project) else {
@@ -261,7 +301,25 @@ async fn publish_app(
     let Some(pub_base) = published_base_dir(&state) else {
         return status_response(&state, StatusCode::INTERNAL_SERVER_ERROR);
     };
-    let slug = slugify(req.slug.as_deref().unwrap_or(&rep.suggested_slug));
+    // Asked before the files of the version that is live now are replaced.
+    let published = match load_published_index(&state) {
+        Ok(published) => published,
+        Err(error) => return Refusal::from(error).answer(&state),
+    };
+    let slug = match req.slug.as_deref() {
+        Some(chosen) => slugify(chosen),
+        None => own_slug(&published, &rep.suggested_slug, &project),
+    };
+    if is_taken(&published, &slug, &project) {
+        return json_response(
+            &state,
+            StatusCode::CONFLICT,
+            json!({
+                "error": "address_taken",
+                "message": format!("`{slug}` is the address of another project's app, which would be replaced. Choose another one."),
+            }),
+        );
+    }
     let title = req
         .title
         .as_deref()
@@ -269,6 +327,12 @@ async fn publish_app(
         .filter(|s| !s.is_empty())
         .unwrap_or(&rep.project_name)
         .to_owned();
+
+    // Read first: the copy that is already published stays when the app's data cannot be read.
+    let seed = match crate::chat_visuals_assets::app_db_api::workspace_seed(&state) {
+        Ok(seed) => seed,
+        Err(refusal) => return refusal.answer(&state),
+    };
 
     let app_files_dir = pub_base.join(&slug).join("files");
     let _ = fs::remove_dir_all(&app_files_dir);
@@ -279,7 +343,7 @@ async fn publish_app(
             json!({ "error": "io_error", "message": e.to_string() }),
         );
     }
-    let copied = match copy_static_release(&web_root, &web_root, &app_files_dir) {
+    let (copied, left_out) = match copy_static_release(&web_root, &app_files_dir) {
         Ok(n) => n,
         Err(e) => {
             return json_response(
@@ -302,32 +366,32 @@ async fn publish_app(
         },
         None => None,
     };
-    let _ = ship_deploy::inject_portable_sdk_into_bundle(
-        &state,
+    if let Err(e) = ship_deploy::inject_portable_sdk_into_bundle(
         &app_files_dir,
         &slug,
-        true,
+        Some(seed),
         validated_cloud.is_some(),
         validated_cloud.as_ref(),
-    );
+    ) {
+        return json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "sdk_bundle_failed", "message": e }),
+        );
+    }
 
-    let mut all = load_published_index(&state);
-    let share_key = all
-        .iter()
-        .find(|r| r.slug == slug)
-        .map(|r| r.share_key.clone())
-        .unwrap_or_else(|| random_hex(16));
-    all.retain(|r| r.slug != slug);
     let record = PublishedAppRecord {
         slug: slug.clone(),
         title: title.clone(),
         source_project: project.to_string_lossy().into_owned(),
-        share_key: share_key.clone(),
+        share_key: random_hex(16),
         files_copied: copied,
         published_unix: now_unix(),
     };
-    all.insert(0, record.clone());
-    save_published_index(&state, &all);
+    let share_key = match save_published(&pub_base, record) {
+        Ok(record) => record.share_key,
+        Err(error) => return Refusal::from(error).answer(&state),
+    };
 
     let live_path = format!("/published/{slug}/?key={share_key}");
     let share_url = format!("{}{}", state.origin.trim_end_matches('/'), live_path);
@@ -341,6 +405,7 @@ async fn publish_app(
             "slug": slug,
             "title": title,
             "files_copied": copied,
+            "left_out": left_out,
             "live_path": live_path,
             "share_url": share_url,
             "bundle_url": bundle_url,
@@ -438,7 +503,10 @@ fn serve_published_asset(
         return status_response(state, StatusCode::FORBIDDEN);
     }
     let slug = slugify(raw_slug);
-    let all = load_published_index(state);
+    let all = match load_published_index(state) {
+        Ok(all) => all,
+        Err(error) => return Refusal::from(error).answer_visitor(state),
+    };
     let Some(rec) = all.iter().find(|r| r.slug == slug) else {
         return status_response(state, StatusCode::NOT_FOUND);
     };
@@ -561,127 +629,78 @@ async fn ship_git_pr(
 
     let project = state.current_project();
     let rep = compute_preflight(&project).await;
-    if !rep.secret_scan_clean && !req.allow_secret_override.unwrap_or(false) {
+    let mut findings = rep.git_findings;
+    if !rep.is_git_repo {
+        findings = match ship_release::first_commit_files(&project).await {
+            Ok(files) => ship_release::scan(&project, files.into_iter().collect(), None).await,
+            Err(error) => vec![format!("The first commit: not checked ({error})")],
+        };
+    }
+    if !findings.is_empty() && !req.allow_secret_override.unwrap_or(false) {
+        let message = format!(
+            "Nothing was committed. What would be sent may have a credential in it: {}.",
+            findings.join("; ")
+        );
         return json_response(
             &state,
             StatusCode::CONFLICT,
             json!({
                 "error": "secrets_detected",
-                "message": "Pre-flight secret scan detected credential patterns in changed files.",
-                "findings": rep.secret_findings,
+                "message": message,
+                "findings": findings,
             }),
         );
     }
 
-    if !project.join(".git").exists() {
-        if let Err(e) = run_git(&project, &["init"]).await {
-            return json_response(
-                &state,
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({ "error": "git_init_failed", "message": e }),
-            );
-        }
-        let _ = run_git(&project, &["config", "user.email", "recode@local"]).await;
-        let _ = run_git(&project, &["config", "user.name", "Recodeing"]).await;
-    }
-
-    if let Some(ref target_branch) = req.branch {
-        let b = target_branch.trim();
-        if !b.is_empty() && b != rep.branch {
-            let _ = run_git(&project, &["checkout", "-B", b]).await;
-        }
-    }
-
-    let _ = run_git(&project, &["add", "-A"]).await;
-    let status_now = run_git(&project, &["status", "--porcelain"])
-        .await
-        .unwrap_or_default();
-    let mut committed = false;
-    if !status_now.trim().is_empty() {
-        let has_email = run_git(&project, &["config", "user.email"])
-            .await
-            .map(|s| !s.trim().is_empty())
-            .unwrap_or(false);
-        let has_name = run_git(&project, &["config", "user.name"])
-            .await
-            .map(|s| !s.trim().is_empty())
-            .unwrap_or(false);
-        let commit_res = if has_email && has_name {
-            run_git(&project, &["commit", "-m", commit_msg]).await
-        } else {
-            run_git(
-                &project,
-                &[
-                    "-c",
-                    "user.name=Recodeing",
-                    "-c",
-                    "user.email=recode@local",
-                    "commit",
-                    "-m",
-                    commit_msg,
-                ],
-            )
-            .await
+    let pr_title = req.pr_title.as_deref().map(str::trim);
+    let pr_title = pr_title.filter(|s| !s.is_empty()).unwrap_or(commit_msg);
+    let pr_body = req.pr_body.clone().filter(|s| !s.trim().is_empty());
+    let pr_body = pr_body.unwrap_or_else(|| rep.suggested_pr_body.clone());
+    // Before the commit, so that none is made whose message cannot be pushed.
+    if req.push_remote || req.create_pr {
+        let message = check_texts(&[("the commit message", commit_msg)]);
+        let texts = |()| match req.create_pr {
+            true => push::check_pull_request(pr_title, &pr_body),
+            false => Ok(()),
         };
-        if let Err(e) = commit_res {
-            return json_response(
-                &state,
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({ "error": "commit_failed", "message": e }),
-            );
+        if let Err(refused) = message.and_then(texts) {
+            return push::refusal(&state, &refused);
         }
-        committed = true;
     }
 
-    let commit_sha = run_git(&project, &["rev-parse", "--short", "HEAD"])
-        .await
-        .unwrap_or_default();
-    let active_branch = run_git(&project, &["rev-parse", "--abbrev-ref", "HEAD"])
-        .await
-        .unwrap_or_else(|_| rep.branch.clone());
-
-    let pr_title = req
-        .pr_title
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(commit_msg);
-    let pr_body = req
-        .pr_body
-        .clone()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| rep.suggested_pr_body.clone());
+    let shipped = match ship_commit::commit(&project, req.branch.as_deref(), commit_msg).await {
+        Ok(shipped) => shipped,
+        Err(stopped) => {
+            let message = redact_string(&stopped.message).0;
+            let answer = json!({ "error": stopped.error, "message": message });
+            return json_response(&state, stopped.status, answer);
+        }
+    };
+    let active_branch = shipped.branch.as_deref().unwrap_or("HEAD");
 
     let mut pushed = false;
     let mut pr_url: Option<String> = None;
-    let mut note = String::new();
+    // The name of the branch is in it.
+    let done = redact_string(&shipped.said()).0;
+    let mut note = format!("{done}.");
 
     if req.push_remote || req.create_pr {
-        match run_git(&project, &["push", "-u", "origin", "HEAD"]).await {
-            Ok(_) => pushed = true,
-            Err(e) => note = format!("Committed locally ({commit_sha}); push skipped/failed: {e}"),
+        match push::send(&project, "HEAD").await {
+            Ok(()) => {
+                pushed = true;
+                note = format!("{done}, and pushed.");
+            }
+            Err(e) => note = format!("{done}, but the push did not go well: {e}"),
         }
     }
 
     if req.create_pr && pushed {
-        let gh_out = Command::new("gh")
-            .args(["pr", "create", "--title", pr_title, "--body", &pr_body])
-            .current_dir(&project)
-            .stdin(Stdio::null())
-            .output()
-            .await;
-        match gh_out {
-            Ok(o) if o.status.success() => {
-                pr_url = Some(String::from_utf8_lossy(&o.stdout).trim().to_owned());
-            }
-            Ok(o) => {
+        match ship_run::open_pull_request(&project, pr_title, &pr_body, false).await {
+            Ok(address) => pr_url = Some(address),
+            Err(why) => {
                 note = format!(
-                    "Pushed branch `{active_branch}`, `gh pr create` returned: {}",
-                    redact_string(String::from_utf8_lossy(&o.stderr).trim()).0
+                    "Pushed branch `{active_branch}`. Opening the pull request did not go well: {why}"
                 );
-            }
-            Err(e) => {
-                note = format!("Pushed branch `{active_branch}` (`gh` unavailable: {e})");
             }
         }
     }
@@ -691,13 +710,13 @@ async fn ship_git_pr(
         StatusCode::OK,
         json!({
             "ok": true,
-            "committed": committed,
-            "commit_sha": commit_sha,
+            "committed": shipped.committed,
+            "commit_sha": shipped.sha,
             "branch": active_branch,
             "pushed": pushed,
             "pr_url": pr_url,
             "pr_markdown": pr_body,
-            "note": note,
+            "note": note + &shipped.left_out(),
         }),
     )
 }

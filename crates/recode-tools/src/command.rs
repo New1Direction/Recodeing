@@ -12,8 +12,8 @@ pub use env_allow::{EnvAllow, EnvSecrets};
 pub use environment::command_environment;
 use environment::command_environment_with;
 use kept::Kept;
-pub(crate) use kept::{OUTPUT_OMITTED, whole_or_omitted};
-pub use options::{Booth, ExecutionOptions};
+pub(crate) use kept::OUTPUT_OMITTED;
+pub use options::{Booth, ExecutionOptions, TestRoom};
 use recode_core::config::BoothNetwork;
 use recode_core::{Display, ToolOutput};
 use recode_ffi::{NativeError, ProcessOptions};
@@ -57,17 +57,10 @@ pub(crate) fn run_command(
     options: &ExecutionOptions,
 ) -> ToolOutput {
     if options.booth == Booth::Vm {
-        let Some(config) = &options.vm else {
+        let Some(room) = &options.vm else {
             return ToolOutput::error("the VM configuration is unavailable; command did not run");
         };
-        return crate::vm::run(
-            config,
-            root,
-            cwd,
-            command,
-            timeout_ms,
-            options.cancel.as_ref(),
-        );
+        return room.run(root, cwd, command, timeout_ms, options.cancel.as_ref());
     }
     let shell = if Path::new("/bin/bash").is_file() {
         "/bin/bash"

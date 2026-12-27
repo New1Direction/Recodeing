@@ -69,9 +69,9 @@ API keys go in the instance's Environment settings, or in your key file through 
 | --- | --- | --- |
 | `--provider` | `anthropic` | The model provider, as in the terminal. |
 | `--model` | the provider's default | The model ID. `RECODE_MODEL` works too. |
-| `--gate` | `ask` | Permissions. `ask` sends every action that changes something to the editor for approval. `workspace` and `dev` ask only about actions outside the project or risky commands. `free` asks nothing. |
+| `--gate` | `workspace` | Permissions. `workspace` and `dev` send actions outside the project and risky commands to the editor for approval. `ask` sends every action that changes something. `free` asks nothing. |
 | `--booth` | `required` | The command sandbox: `off`, `auto` or `required`. With `required`, a command the sandbox cannot confine does not run, and the error names `--booth off`. |
-| `--no-push` | off | Blocks `git push`. |
+| `--no-push` | off | Blocks `git push` and the other commands that send commits to a remote repository. |
 | `--thinking` | off | Sends the model's thinking summaries to the editor. The `ui.show_thinking` setting does the same. |
 | `--no-save` | off | Does not save conversations. |
 | `--mock FILE` | none | Uses a scripted `recode-mock@v1` model instead of a provider. For tests. |
@@ -90,11 +90,30 @@ cannot add hooks, `allow` rules or anything else that waits for trust until you 
 
 ## What works
 
-- **The handshake.** `initialize`, `authenticate`, `session/new`, `session/prompt` and
-  `session/cancel`, protocol version 1.
+- **The handshake.** `initialize`, `authenticate`, `session/new`, `session/load`, `session/prompt`
+  and `session/cancel`, protocol version 1.
 - **Sessions.** Each session works in the folder the editor names, with that project's settings
   and guidance. The session id is the saved conversation's take id (`tk_...`), so the conversation
   is in your take list like a terminal one. With `--no-save` the id is an in-memory one.
+- **Opening a conversation again.** `session/load` takes a session id and the project's folder, and
+  the editor gets the whole conversation back: your messages, the answers, and each tool call with
+  its result. Then the next prompt goes on from there. Loading asks no model and runs nothing. If
+  Recodeing was killed in the middle of a turn, a message says what may or may not have happened.
+  It works for conversations started in the terminal too. A refusal carries a code in `data.code`:
+
+  | Code | Why |
+  | --- | --- |
+  | `unknown_session` | No saved conversation has this id. One started with `--no-save` is not kept. |
+  | `session_other_project` | It belongs to another folder. |
+  | `session_busy` | A turn of it is running in another process. |
+  | `prompt_running` | A prompt of it is running in this connection. |
+  | `session_unfinished` | Its last turn was stopped or failed, so it cannot go on. |
+  | `session_not_saved` | `recode acp` was started with `--no-save`. |
+
+- **Undo and redo.** The editor is told about two slash commands, `/undo` and `/redo`. `/undo` takes
+  back the files the last turn changed, `/undo list` shows the recorded turns, and `/undo ID` takes
+  back that one. They do and refuse what
+  [`recode undo`](REFERENCE.md#taking-back-a-turn) does, also with `--no-save`, and no model is asked.
 - **Streaming.** Answers arrive as message chunks; thinking, when turned on, as thought chunks.
 - **Tool calls.** Each call appears as soon as the model starts writing it, with a kind the editor
   uses for its icon (`read`, `search`, `edit`, `delete`, `move`, `execute`, `fetch` or `other`), a
@@ -117,9 +136,20 @@ cannot add hooks, `allow` rules or anything else that waits for trust until you 
 
 - Not yet tried in Zed or T3 Code. It was checked with the ACP SDK's own client, driving
   `recode acp` with a scripted model in a scratch folder
-  (`crates/recode/tests/acp_cli.rs`), not with either editor.
-- Protocol version 1 only. There is no `session/load`, session list, modes, config options or usage
-  updates, so you cannot reopen an old conversation or change the model from the editor.
+  (`crates/recode/tests/acp_cli.rs`), and `session/load` with plain JSON lines
+  (`crates/recode/tests/acp_load.rs`), not with either editor.
+- Protocol version 1 only. There is no session list, `session/resume`, modes, config options or usage
+  updates. The editor has to know a conversation's id to open it, and you cannot change the model
+  from the editor.
+- `session/load` goes on with the model `recode acp` was started with, as `--resume` does, not with
+  the one the conversation began with. Permission questions, notices and the answers to `/undo` and
+  `/redo` are not saved, so they are not shown again. Images and documents are named, not shown, and
+  text that looks like a credential is left out. The whole conversation is sent at once.
+- A conversation that is open and idle in another process can be loaded. The one that writes first
+  goes on. The other's next prompt is refused (`session_error`), and nothing is sent; loading the
+  conversation again shows what was added, and it can go on.
+- There is no `/rewind`: the protocol cannot take messages out of the editor's view. Use it in the
+  terminal. `/undo` with a file attached is an ordinary prompt.
 - Prompts take text and resource links. Images, audio and embedded file contents are refused.
 - MCP servers the editor passes are not started; one line on stderr says so. Recodeing's own
   `--mcp-server` servers are not started by `recode acp` either. Extra folders the editor names
@@ -136,6 +166,6 @@ cannot add hooks, `allow` rules or anything else that waits for trust until you 
 - Compaction notices and usage meters are not sent to the editor. Notices go to stderr.
 - The "Set up a model" step runs `recode setup`. A session uses the default it saved; it does
   not look for plans by itself.
-- `recode capabilities` does not list ACP yet.
+- `recode capabilities` lists only what ACP offers for recovery (`recovery`), not the rest.
 - The SDK (`agent-client-protocol`) is pinned to one version, because its API changes often. Each
   upgrade is deliberate work.

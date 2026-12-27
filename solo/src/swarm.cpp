@@ -71,6 +71,9 @@ Task<Result<std::shared_ptr<Swarm>>> Swarm::start(SwarmSpec spec, Emit emit) {
   swarm->started_ = mono_ms();
   SOLO_CO_TRY(project, Workspace::open(s.workspace));
   swarm->project_ = project;
+  // Before the project is looked at, as when a session is opened.
+  LeftBehind others = co_await stop_others(project.root());
+  for (const std::string &text : told_of(others.stopped, still_running_in(others.folders))) swarm->notice(text);
   std::function<Result<Tree>()> prepare = [project, folder = swarm->folder_, booth = s.settings.booth]() mutable -> Result<Tree> {
     SOLO_CHECK(project.recover());
     SOLO_CHECK(make_dirs(cat({folder, "/sessions"})));
@@ -86,6 +89,15 @@ Task<Result<std::shared_ptr<Swarm>>> Swarm::start(SwarmSpec spec, Emit emit) {
   auto base = Workspace::open(cat({swarm->folder_, "/base"}), project.store());
   if (!base) co_return base.error();
   swarm->base_ = std::move(*base);
+  SOLO_CO_TRY(here, co_await Presence::sign_in(swarm->id_, swarm->folder_, project.root()));
+  swarm->presence_ = std::move(here);
+  swarm->presence_.note_the_end();
+  if (Status let_through = co_await swarm->ask_hooks(); !let_through) {
+    swarm->presence_.sign_out();
+    std::function<int()> clean = [folder = swarm->folder_] { return remove_tree(folder), 0; };
+    (void)co_await loop().offload(std::move(clean));
+    co_return let_through.error();
+  }
 
   std::vector<std::string> tasks;
   if (s.split) {
@@ -109,6 +121,41 @@ Task<Result<std::shared_ptr<Swarm>>> Swarm::start(SwarmSpec spec, Emit emit) {
   co_return swarm;
 }
 
+// The person's hooks see what the person wrote before any agent does, all of it at once. One can stop it, or
+// add to it for everybody. The agents get it as the swarm's words, which are not asked about again.
+Task<Status> Swarm::ask_hooks() {
+  Hooks hooks;
+  hooks.load(project_->root());
+  std::vector<std::string> problems = hooks.problems(), more = config_problems();
+  problems.insert(problems.end(), more.begin(), more.end());
+  for (const std::string &problem : problems) notice(problem);
+  size_t idle = 0;
+  for (const Hook &hook : hooks.all()) idle += hook.from_project && hook.trusted && hook.event != "UserPromptSubmit" && hook.event != "SessionStart";
+  if (idle > 0) notice(cat({"the agents of a swarm work without the hooks of the project (", unum(idle), " here); those in your configuration folder hold for them"}));
+  if (!hooks.any("UserPromptSubmit")) co_return ok();
+  std::string text;
+  auto add = [&](const std::string &part) {
+    if (!trim(part).empty()) text += cat({text.empty() ? "" : "\n\n", part});
+  };
+  std::for_each(spec_.tasks.begin(), spec_.tasks.end(), add);
+  std::for_each(spec_.approaches.begin(), spec_.approaches.end(), add);
+  add(spec_.knowledge);
+  add(spec_.research);
+  Out fields;
+  fields.kv("prompt", text);
+  HookContext context{id_, {}, project_->root(), {}, spec_.settings.model, "bypassPermissions", folder_};
+  HookResult said = co_await hooks.run("UserPromptSubmit", "", fields.take(), std::move(context), &cancel_);
+  for (const std::string &failure : said.failures) notice(failure);
+  if (said.blocked) co_return fail("blocked", {"a hook stopped this: ", said.reason});
+  if (said.cancelled) co_return fail("cancelled", {"cancelled"});
+  if (!said.context.empty()) {
+    std::string more = cat({"[From a hook]\n", said.context});
+    spec_.knowledge += cat({spec_.knowledge.empty() ? "" : "\n\n", more});
+    if (!spec_.research.empty()) spec_.research += cat({"\n\n", more});
+  }
+  co_return ok();
+}
+
 Task<Unit> Swarm::wait() {
   auto self = shared_from_this();
   while (!done_) (void)co_await loop().wait(done_list_);
@@ -124,10 +171,20 @@ void Swarm::finish(std::string status, std::string error) {
   if (Status saved = write_file_atomic(cat({folder_, "/result.json"}), out.text()); !saved && error_.empty()) error_ = saved.error().message;
   Out told;
   told.kraw("swarm", out.text());
+  if (std::string names = still_running_in({folder_}); !names.empty())
+    notice(cat({"the swarm is over, and something its commands started is still running: ", names, "; solo does not stop it"}));
+  presence_.sign_out();
   if (emit_) emit_("swarm.end", told.text());
   done_ = true;
   release_memory();
   done_list_.notify_all();
+}
+
+void Swarm::notice(sv text) const {
+  if (!emit_) return;
+  Out out;
+  out.kv("swarm", id_).kv("text", text);
+  emit_("swarm.notice", out.text());
 }
 
 void Swarm::emit_member(const Member &member) {
@@ -358,6 +415,7 @@ Task<Exit> Swarm::run_check(const std::string &command, const std::string &place
   run.env = command_env();
   run.cwd = place;
   run.timeout_ms = 1800000;
+  run.note = cat({folder_, "/", make_id("check"), ".pid"});
   exit = co_await run_command(std::move(run), std::move(on_output), &cancel_);
   safe.clear();
   redactor.finish(safe);

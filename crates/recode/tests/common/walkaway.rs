@@ -31,6 +31,11 @@ impl Race {
 
     /// Like `new`, with these scripts, each by the name of the agent it stands in for.
     pub async fn with(answer: &str, agents: &[(&str, &str)]) -> Self {
+        Self::under(answer, agents, &[]).await
+    }
+
+    /// Like `with`, and the dashboard was started with these variables as well.
+    pub async fn under(answer: &str, agents: &[(&str, &str)], variables: &[(&str, &str)]) -> Self {
         let home = tempfile::tempdir().unwrap();
         let (project, bin) = (home.path().join("project"), home.path().join("bin"));
         std::fs::create_dir_all(&project).unwrap();
@@ -41,7 +46,7 @@ impl Race {
             // asks these programs for their version and models.
             let log = home.path().join("calls");
             let text = format!(
-                "#!/bin/sh\necho \"$PWD $0 $1\" >> {}\ncase $1 in -p|exec|run|-x) ;; *) exit 0 ;; esac\n{script}\n",
+                "#!/bin/sh\necho \"$PWD $0 $1\" >> {}\ncase $1 in -p|exec|run|--prompt=*) ;; *) exit 0 ;; esac\n{script}\n",
                 log.display()
             );
             std::fs::write(&path, text).unwrap();
@@ -70,6 +75,7 @@ impl Race {
             .env("PATH", format!("{}:{path}", bin.display()))
             .env("HOME", home.path())
             .env("RECODE_HOME", home.path().join("state"))
+            .envs(variables.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -96,6 +102,13 @@ impl Race {
     }
 
     pub async fn call(&self, path: &str, body: Option<Value>) -> Value {
+        let (answer, said) = self.ask(path, body).await;
+        assert!((200..300).contains(&answer), "{path}: {answer}");
+        said
+    }
+
+    /// The status of the answer, and what it says.
+    pub async fn ask(&self, path: &str, body: Option<Value>) -> (u16, Value) {
         let url = format!("{}/api/walkaway/{path}", self.origin);
         let request = match body {
             Some(body) => self.client.post(url).json(&body),
@@ -105,14 +118,31 @@ impl Race {
             .bearer_auth(&self.token)
             .header("Origin", &self.origin);
         let answer = request.send().await.unwrap();
-        assert!(answer.status().is_success(), "{path}: {}", answer.status());
-        answer.json().await.unwrap()
+        (answer.status().as_u16(), answer.json().await.unwrap())
+    }
+
+    /// Choose an access level on the page.
+    pub async fn choose(&self, level: &str) {
+        let ask = json!({"gate_mode": level, "confirm_full_access": true});
+        let request = self
+            .client
+            .post(format!("{}/api/permissions", self.origin))
+            .json(&ask)
+            .bearer_auth(&self.token)
+            .header("Origin", &self.origin);
+        let answer = request.send().await.unwrap();
+        assert!(answer.status().is_success(), "{level}: {}", answer.status());
     }
 
     /// Start a race and return the ids of its arms, Claude's first.
     pub async fn start(&self) -> [String; 2] {
+        self.start_with(["claude", "codex"]).await
+    }
+
+    /// Start a race between these two and return the ids of their arms.
+    pub async fn start_with(&self, [first, second]: [&str; 2]) -> [String; 2] {
         let arms = json!([
-            {"provider": "claude", "model": "a"}, {"provider": "codex", "model": "b"}
+            {"provider": first, "model": "a"}, {"provider": second, "model": "b"}
         ]);
         let ask = json!({"prompt": "Set the answer", "race_mode": true, "race_arms": arms});
         let launched = self.call("launch", Some(ask)).await;

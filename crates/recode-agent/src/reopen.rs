@@ -1,4 +1,5 @@
-//! Opening a conversation whose process died in the middle of a turn.
+//! Opening a saved conversation again: whether it can go on, and what to do when its process died
+//! in the middle of a turn. Every front end asks here.
 //!
 //! What the dead process was doing is in the store's journal: it wrote down each tool call before
 //! running it and each result after. The history lacks the results, because those of one step are
@@ -14,11 +15,107 @@
 //! - A command can outlive the process that started it. Nothing here looks for it or stops it;
 //!   the answer says that it may still be running.
 
+use crate::budget::BudgetError;
 use crate::{AgentError, background};
-use recode_core::{Block, Effect, Message, TakeId};
-use recode_store::{ModelCallState, RunRecord, Store, ToolCallRecord, ToolOutcome};
+use recode_core::{Block, Coded, Effect, Message, RunId, TakeId};
+use recode_store::{
+    ModelCallState, RunRecord, RunState, Store, StoreError, Take, ToolCallRecord, ToolOutcome,
+};
+use std::path::Path;
 
 const MAX_NAMED_TOOLS: usize = 5;
+
+/// Why a saved conversation cannot go on here.
+#[derive(Debug, thiserror::Error)]
+pub enum ReopenError {
+    #[error("no saved conversation `{0}` was found; one started with --no-save is not kept")]
+    Unknown(String),
+    #[error("a saved conversation must resume in its original project")]
+    OtherProject,
+    #[error("this conversation is at work in another process; wait for it or stop it there")]
+    AtWork,
+    #[error(
+        "this conversation has an interrupted tool call with an unknown outcome; start a new conversation"
+    )]
+    UnknownOutcome,
+    #[error("the last turn did not finish safely; start a new conversation")]
+    Unfinished,
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+impl Coded for ReopenError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Unknown(_) => "unknown_session",
+            Self::OtherProject => "session_other_project",
+            Self::AtWork => "session_busy",
+            Self::UnknownOutcome | Self::Unfinished => "session_unfinished",
+            Self::Store(error) => error.code(),
+        }
+    }
+}
+
+impl From<ReopenError> for AgentError {
+    fn from(error: ReopenError) -> Self {
+        match error {
+            ReopenError::Store(error) => Self::Store(error),
+            refused => Self::Session(refused.to_string()),
+        }
+    }
+}
+
+/// Whether the conversation with exactly the ID `id` can go on in the project at `root`, a
+/// canonical path. [`crate::Agent::attach_store`] checks the same again when it opens it; this
+/// is for a front end that has to say which refusal it is.
+pub fn check_reopen(store: &Store, root: &Path, id: &str) -> Result<TakeId, ReopenError> {
+    let unknown = || ReopenError::Unknown(id.to_owned());
+    let wanted = TakeId::parse(id).map_err(|_| unknown())?;
+    store.recover()?;
+    let take = store.find_take(&wanted)?.ok_or_else(unknown)?;
+    check(store, &take, &root.to_string_lossy())?;
+    Ok(take.id)
+}
+
+/// The runs of `take`, when it can go on. The store has been through `recover`, so a run that is
+/// marked as running has a living process.
+pub(crate) fn check(db: &Store, take: &Take, root: &str) -> Result<Vec<RunRecord>, ReopenError> {
+    if take.project_root != root {
+        return Err(ReopenError::OtherProject);
+    }
+    let runs = db.runs(&take.id)?;
+    if runs.iter().any(|run| run.state == RunState::Running) {
+        return Err(ReopenError::AtWork);
+    }
+    let died = |id: &RunId| {
+        let mut dead = runs.iter().filter(|run| run.state == RunState::Interrupted);
+        dead.any(|run| run.id == *id)
+    };
+    let open = db.open_tool_calls(Some(&take.id))?;
+    if open.iter().any(|call| !died(&call.run)) {
+        return Err(ReopenError::UnknownOutcome);
+    }
+    if runs.last().is_some_and(|run| !may_continue_after(run)) {
+        return Err(ReopenError::Unfinished);
+    }
+    Ok(runs)
+}
+
+/// Whether a conversation can take another message after its last run: the run finished, was
+/// refused because the conversation changed first, was stopped by a run limit before its next
+/// request, or its process died ([`close`] then says what is not known). A turn that failed
+/// while the program was watching is refused: it stopped for a reason a person has to look at.
+fn may_continue_after(run: &RunRecord) -> bool {
+    match run.state {
+        RunState::Finished | RunState::Interrupted => true,
+        RunState::Failed => run.error_code.as_deref().is_some_and(|code| {
+            code == "history_changed"
+                || BudgetError::stopped_before_sending(code)
+                || crate::agent::ended_by_a_limit(code)
+        }),
+        RunState::Running => false,
+    }
+}
 
 /// Answer what the interrupted run `run`, the last of `take`, left unanswered, and return what to
 /// tell the person. Safe to repeat: what has an answer is left alone.
@@ -126,7 +223,6 @@ fn printable(tool: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use recode_core::RunId;
 
     fn open_call(tool: &str, effect: Effect) -> ToolCallRecord {
         ToolCallRecord {

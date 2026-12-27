@@ -4,7 +4,7 @@
 //!
 //! | Route | What it does |
 //! | --- | --- |
-//! | `GET /api/providers/claude-agent/status` | `idle`, `connected`, or the last probe error |
+//! | `GET /api/providers/claude-agent/status` | `idle`, `connected`, or why it is not: the last probe error, or a saved state that cannot be read |
 //! | `POST /api/providers/claude-agent/connect` | Zero-token `initialize` probe; stores non-secret state |
 //!
 //! # Limits
@@ -102,13 +102,13 @@ pub(crate) async fn status(State(state): State<Arc<Shared>>, headers: HeaderMap)
     }
     let dirs_opt = state.resolve_dirs();
     let stored = tokio::task::spawn_blocking(move || {
-        dirs_opt.and_then(|d| StateStore::new(d.claude_agent_state_file()).load().ok())
+        dirs_opt.map(|d| StateStore::new(d.claude_agent_state_file()).load())
     })
     .await
     .ok()
     .flatten();
 
-    if let Some(saved) = stored
+    if let Some(Ok(saved)) = &stored
         && saved.enabled
     {
         return json_response(
@@ -132,6 +132,14 @@ pub(crate) async fn status(State(state): State<Arc<Shared>>, headers: HeaderMap)
                 "message": message,
             }),
         );
+    }
+    if let Some(Err(error)) = stored {
+        // Not "idle": the person did connect, and must be told why that is gone.
+        tracing::warn!(%error, "the saved Claude plan connection cannot be read");
+        let message = "What was saved about your Claude plan cannot be read, so it counts as not \
+                       connected. Connect again to save it anew.";
+        let answer = json!({ "state": "failed", "message": message });
+        return json_response(&state, StatusCode::OK, answer);
     }
     json_response(&state, StatusCode::OK, json!({ "state": "idle" }))
 }
@@ -405,5 +413,24 @@ mod tests {
             .await;
         assert_eq!(code, StatusCode::BAD_REQUEST);
         assert_eq!(body["state"], "missing");
+    }
+
+    #[tokio::test]
+    async fn a_saved_connection_that_cannot_be_read_is_not_called_idle() {
+        let bench = Bench::start(PathBuf::from("/nowhere/claude")).await;
+        let data = bench.home.path().join("recode-home/data");
+        std::fs::create_dir_all(&data).unwrap();
+        let file = data.join("claude-agent.json");
+        std::fs::write(&file, "{\"enabled\": true, ").unwrap();
+
+        let (code, status) = bench.get("/api/providers/claude-agent/status").await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(status["state"], "failed", "{status}");
+        let message = status["message"].as_str().unwrap();
+        assert!(message.contains("cannot be read"), "{message}");
+
+        std::fs::remove_file(&file).unwrap();
+        let (_, status) = bench.get("/api/providers/claude-agent/status").await;
+        assert_eq!(status["state"], "idle");
     }
 }

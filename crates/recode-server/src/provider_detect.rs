@@ -3,8 +3,17 @@
 //! Performs local binary discovery and session/credential presence checks only — zero secret values
 //! are read or returned, and zero background LLM calls are ever issued.
 
+use crate::{Shared, api_authenticated, json_response, status_response};
+use axum::Router;
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
+use axum::routing::{get, post};
+use recode_llm::offers::{AgentCli, CLAUDE_CODE, CODEX, OPENCODE};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Detection status for a single local coding CLI / provider.
@@ -33,6 +42,67 @@ pub struct ProviderDetectionReport {
     pub gh_authenticated: bool,
     pub zero_config_ready: bool,
     pub detected_at_ms: u64,
+}
+
+impl ProviderDetectionReport {
+    /// The model that `provider` works with when none was chosen, or nothing when it decides itself.
+    pub fn model_of(&self, provider: &str) -> String {
+        let provider = provider.trim();
+        let mut known = self.providers.iter();
+        known
+            .find(|known| known.id.eq_ignore_ascii_case(provider))
+            .map(|known| known.default_model.clone())
+            .unwrap_or_default()
+    }
+}
+
+/// Looks once, and again when it is asked to.
+#[derive(Default)]
+pub struct Detector {
+    last: Mutex<Option<ProviderDetectionReport>>,
+}
+
+impl Detector {
+    /// What was found last, or what is there now when nobody has looked yet or `refresh` is set. Reads files.
+    pub fn report(&self, refresh: bool) -> ProviderDetectionReport {
+        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        match last.as_ref() {
+            Some(known) if !refresh => known.clone(),
+            _ => last.insert(detect_local_providers()).clone(),
+        }
+    }
+}
+
+pub(crate) fn routes() -> Router<Arc<Shared>> {
+    Router::new()
+        .route("/api/providers/detect", get(detect_providers))
+        .route("/api/providers/detect/refresh", post(refresh_providers))
+}
+
+async fn detect_providers(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    if !api_authenticated(&headers, &state, false) {
+        return status_response(&state, StatusCode::UNAUTHORIZED);
+    }
+    answer(&state, false).await
+}
+
+async fn refresh_providers(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    if !api_authenticated(&headers, &state, true) {
+        return status_response(&state, StatusCode::UNAUTHORIZED);
+    }
+    answer(&state, true).await
+}
+
+async fn answer(state: &Shared, refresh: bool) -> Response {
+    let detector = Arc::clone(&state.provider_detector);
+    match tokio::task::spawn_blocking(move || detector.report(refresh)).await {
+        Ok(report) => json_response(state, StatusCode::OK, json!(report)),
+        Err(error) => json_response(
+            state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": error.to_string() }),
+        ),
+    }
 }
 
 /// Detect installed local CLIs and existing auth/sessions without any user config file.
@@ -71,7 +141,11 @@ pub fn detect_local_providers_with(
             p.default_model.clone(),
             p.ready || p.installed,
         ),
-        None => ("claude".to_string(), "claude-sonnet-4-5".to_string(), false),
+        None => (
+            CLAUDE_CODE.id.to_string(),
+            CLAUDE_CODE.default_model().to_string(),
+            false,
+        ),
     };
 
     ProviderDetectionReport {
@@ -84,6 +158,10 @@ pub fn detect_local_providers_with(
         zero_config_ready,
         detected_at_ms: now_ms(),
     }
+}
+
+fn models_of(cli: &AgentCli) -> Vec<String> {
+    cli.models.iter().map(|model| model.to_string()).collect()
 }
 
 fn detect_claude(home: Option<&Path>, dirs: &[PathBuf]) -> DetectedLocalProvider {
@@ -111,12 +189,8 @@ fn detect_claude(home: Option<&Path>, dirs: &[PathBuf]) -> DetectedLocalProvider
         auth_detected,
         auth_source,
         ready: installed && auth_detected,
-        default_model: "claude-sonnet-4-5".to_string(),
-        available_models: vec![
-            "claude-sonnet-4-5".to_string(),
-            "claude-opus-4-1".to_string(),
-            "claude-haiku-4-5".to_string(),
-        ],
+        default_model: CLAUDE_CODE.default_model().to_string(),
+        available_models: models_of(&CLAUDE_CODE),
     }
 }
 
@@ -138,12 +212,8 @@ fn detect_codex(home: Option<&Path>, dirs: &[PathBuf]) -> DetectedLocalProvider 
         auth_detected,
         auth_source,
         ready: installed && auth_detected,
-        default_model: "gpt-5.2-codex".to_string(),
-        available_models: vec![
-            "gpt-5.2-codex".to_string(),
-            "gpt-5".to_string(),
-            "o4-mini".to_string(),
-        ],
+        default_model: CODEX.default_model().to_string(),
+        available_models: models_of(&CODEX),
     }
 }
 
@@ -175,12 +245,8 @@ fn detect_opencode(home: Option<&Path>, dirs: &[PathBuf]) -> DetectedLocalProvid
         auth_detected,
         auth_source,
         ready: installed && auth_detected,
-        default_model: "opencode/default".to_string(),
-        available_models: vec![
-            "opencode/default".to_string(),
-            "anthropic/claude-sonnet-4-5".to_string(),
-            "openai/gpt-5".to_string(),
-        ],
+        default_model: OPENCODE.default_model().to_string(),
+        available_models: models_of(&OPENCODE),
     }
 }
 

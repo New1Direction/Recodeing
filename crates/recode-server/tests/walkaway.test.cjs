@@ -112,3 +112,84 @@ test("the race panel says what the tests said, and crowns nobody before there is
   assert.doesNotMatch(running, /Winner/);
   assert.doesNotMatch(running, /Instead/);
 });
+
+test("a cost that is not known is not added up as zero", () => {
+  const run = (spent) => ({ state: "FAILED", fuse: { spent_micro_usd: spent, cap_micro_usd: 5000000 } });
+  assert.match(drawer.renderFleetStatsHtml([run(1000000), run(250000)]), /<strong>\$1\.25<\/strong><\/span>/);
+  assert.match(drawer.renderFleetStatsHtml([run(1000000), run(null)]), /<strong>\$1\.00<\/strong> \+ 1 unknown</);
+  assert.match(drawer.renderFleetStatsHtml([run(null), run(null)]), /<strong>unknown<\/strong></);
+  assert.match(drawer.renderFleetStatsHtml([]), /<strong>\$0\.00<\/strong></);
+});
+
+test("a run that ended with an unknown cost did not blow its fuse, and says why it ended", () => {
+  global.window = { RecodeWalkAwayDrawer: drawer };
+  const proof = require("../ui/walkaway-proof.js");
+  const fuse = { spent_micro_usd: null, cap_micro_usd: 5000000, tripped: true, trip_reason: "spend_unknown" };
+  const run = { id: "wa-0", title: "t", provider: "claude", model: "m", branch: "b", fuse };
+  const page = (own) => proof.renderInspectorHtml({ ...run, ...own }, "proof", 0);
+
+  const failed = page({ state: "FAILED", error_message: "interrupted: <b>" });
+  assert.doesNotMatch(failed, /FUSE TRIPPED|data-bump-usd/, "it cannot be resumed");
+  assert.match(failed, /interrupted: &lt;b&gt;/);
+  assert.match(failed, /unknown \/ \$5\.00/);
+  assert.doesNotMatch(page({ state: "COMPLETED" }), /FUSE TRIPPED|role="alert"/);
+  assert.match(page({ state: "FUSE_BLOWN" }), /FUSE TRIPPED/);
+});
+
+test("a run that stopped at its cap can go on only when its cost is known", () => {
+  global.window = { RecodeWalkAwayDrawer: drawer };
+  const proof = require("../ui/walkaway-proof.js");
+  const run = (spent) => ({ id: "wa-0", state: "FUSE_BLOWN", title: "t", provider: "claude", model: "m", branch: "b",
+    fuse: { spent_micro_usd: spent, cap_micro_usd: 1000000 } });
+  assert.match(proof.renderInspectorHtml(run(1200000), "proof", 0), /data-bump-usd/);
+  assert.match(drawer.renderFleetCardHtml(run(1200000)), /data-quick-bump/);
+  const unknown = proof.renderInspectorHtml(run(null), "proof", 0);
+  assert.doesNotMatch(unknown, /data-bump-usd|wa-custom-bump/, "the server refuses it");
+  assert.match(unknown, /cannot go on/);
+  assert.doesNotMatch(drawer.renderFleetCardHtml(run(null)), /data-quick-bump/);
+});
+
+test("a run that another dashboard is at work on cannot be discarded here", () => {
+  global.window = { RecodeWalkAwayDrawer: drawer };
+  const proof = require("../ui/walkaway-proof.js");
+  const run = { id: "wa-0", state: "RUNNING", title: "t", provider: "claude", model: "m", branch: "b", fuse: {} };
+  assert.doesNotMatch(proof.renderInspectorHtml(run, "proof", 0), /id="wa-archive-run" disabled|another dashboard/i);
+  const theirs = proof.renderInspectorHtml({ ...run, is_of_another: true }, "proof", 0);
+  assert.match(theirs, /id="wa-archive-run" disabled/);
+  assert.match(theirs, /another dashboard/i);
+});
+
+test("a run whose agent has not said a cost yet shows none, and no line at zero", () => {
+  global.window = { RecodeWalkAwayDrawer: drawer };
+  const proof = require("../ui/walkaway-proof.js");
+  const fuse = { spent_micro_usd: null, cap_micro_usd: 5000000, spend_ticks_micro_usd: [], tripped: false };
+  const run = { id: "wa-0", state: "RUNNING", title: "t", provider: "codex", model: "m", branch: "b", fuse };
+  for (const page of [drawer.renderFleetCardHtml(run), proof.renderInspectorHtml(run, "proof", 0)]) {
+    assert.match(page, /unknown/);
+    assert.doesNotMatch(page, /\$0\.00|<polyline/);
+  }
+  assert.equal(drawer.formatFuseHeader(null), "unknown / unknown HARD CAP");
+  const said = { ...run, fuse: { ...fuse, spent_micro_usd: 100000, spend_ticks_micro_usd: [100000] } };
+  assert.match(drawer.renderFleetCardHtml(said), /\$0\.10.*<polyline/s);
+});
+
+test("a page that is open when a run ends says why", () => {
+  const { afterState } = require("../ui/walkaway-proof.js");
+  for (const to of ["FAILED", "COMPLETED"]) {
+    const shown = { state: "RUNNING", ...afterState({ to, reason: "1 action needed approval" }) };
+    assert.deepEqual(shown, { state: to, error_message: "1 action needed approval" });
+  }
+  assert.deepEqual(afterState({ to: "COMPLETED", reason: null }), { state: "COMPLETED" });
+  assert.deepEqual(afterState({ to: "FUSE_BLOWN", reason: "spend_limit" }), { state: "FUSE_BLOWN" });
+});
+
+test("an unknown cost is not replaced by an earlier number", () => {
+  const { laterFuse } = require("../ui/walkaway-proof.js");
+  const fuse = (spent, ticks) => ({ spent_micro_usd: spent, spend_ticks_micro_usd: ticks });
+  assert.equal(laterFuse(fuse(900000, [1, 2]), fuse(null, [1])).spent_micro_usd, null);
+  assert.equal(laterFuse(fuse(null, []), fuse(900000, [])).spent_micro_usd, 900000);
+  // Events can come in the wrong order, and a cost only grows.
+  const later = laterFuse(fuse(900000, [1, 2]), fuse(600000, [1]));
+  assert.deepEqual([later.spent_micro_usd, later.spend_ticks_micro_usd], [900000, [1, 2]]);
+  assert.equal(laterFuse(null, fuse(5, [])).spent_micro_usd, 5);
+});

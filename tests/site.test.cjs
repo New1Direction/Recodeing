@@ -8,6 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const vm = require("node:vm");
 const { spawnSync } = require("node:child_process");
+const { dashboardScript } = require("../crates/recode-server/tests/page_script.cjs");
 
 const ROOT = path.join(__dirname, "..");
 const INSTALL_COMMAND =
@@ -193,7 +194,7 @@ test("the app's service worker deletes only its own old caches, not other sites'
 });
 
 test("the app loads its on-demand views from relative paths, so they work under /Recodeing/app/", () => {
-  const dashboard = fs.readFileSync(path.join(ROOT, "crates", "recode-server", "ui", "dashboard.js"), "utf8");
+  const dashboard = dashboardScript();
 
   const rootPaths = dashboard.match(/\.(?:src|href) = "\/[\w.-]+\.(?:js|css|mjs)"/g) || [];
 

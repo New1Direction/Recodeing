@@ -9,15 +9,17 @@
 
 use crate::browser::{Browser, LoopbackWs};
 use base64::Engine;
+use recode_gate::programs::output_within;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 use tokio::process::Command;
 
 const MAX_STEPS: usize = 16;
+/// How long joining the frames to a film may take.
+const FFMPEG_TIMEOUT: Duration = Duration::from_secs(12);
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -257,28 +259,21 @@ async fn maybe_stitch_mp4(frames: &[PathBuf], captures_dir: &Path, ts: u128) -> 
     fs::write(&concat_list, manifest).ok()?;
     let out_name = format!("verify-flow-{ts}.mp4");
     let out_abs = captures_dir.join(&out_name);
-    let status = tokio::time::timeout(
-        Duration::from_secs(12),
-        Command::new(ffmpeg)
-            .args(["-y", "-f", "concat", "-safe", "0", "-i"])
-            .arg(&concat_list)
-            .args([
-                "-vf",
-                "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-                "-pix_fmt",
-                "yuv420p",
-                "-movflags",
-                "+faststart",
-            ])
-            .arg(&out_abs)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status(),
-    )
-    .await
-    .ok()?
-    .ok()?;
+    let mut command = Command::new(ffmpeg);
+    command
+        .args(["-y", "-f", "concat", "-safe", "0", "-i"])
+        .arg(&concat_list)
+        .args([
+            "-vf",
+            "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+        ])
+        .arg(&out_abs);
+    let made = output_within(&mut command, FFMPEG_TIMEOUT).await;
+    let status = made.ok()?.status;
     let _ = fs::remove_file(&concat_list);
     (status.success() && out_abs.is_file()).then(|| format!(".recode/captures/{out_name}"))
 }

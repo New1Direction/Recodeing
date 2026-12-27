@@ -170,3 +170,30 @@ test("swarms.js loads the Flow chart from swarms-flow.js, which the service work
   assert.ok(sw.includes('"./swarms-flow.js"'));
   assert.equal(fs.readFileSync(path.join(__dirname, "..", "ui", "swarms-flow.js"), "utf8").includes("innerHTML"), false);
 });
+
+test("ending a member asks before work is lost", async () => {
+  const source = fs.readFileSync(SWARMS_JS, "utf8");
+  const start = source.indexOf("  async function endMember(");
+  const [sent, asked] = [[], []];
+  const page = vm.createContext({
+    answer: false,
+    confirm: (question) => { asked.push(question); return page.answer; },
+    sendAction: async (action) => {
+      sent.push(JSON.stringify(action));
+      if (action.name === "gone") throw Object.assign(new Error("Member not found."), {});
+      if (!action.discard_work) throw Object.assign(new Error("@page has 2 uncommitted file(s)."), { code: "unsaved_work" });
+    },
+  });
+  vm.runInContext(source.slice(start, source.indexOf("\n  }\n", start) + 4), page);
+
+  await page.endMember("page");
+  assert.deepEqual(sent, ['{"action":"kill","name":"page"}'], "nothing is lost without a yes");
+  assert.match(asked[0], /2 uncommitted file/);
+
+  page.answer = true;
+  await page.endMember("page");
+  assert.equal(sent.at(-1), '{"action":"kill","name":"page","discard_work":true}');
+
+  await assert.rejects(page.endMember("gone"), /not found/);
+  assert.equal(asked.length, 2);
+});

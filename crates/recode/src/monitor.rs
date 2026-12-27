@@ -3,6 +3,7 @@
 use crate::worktrees;
 use anyhow::{Context, Result};
 use clap::Args;
+use recode_core::dollars::{Digits, dollars};
 use recode_core::paths::Dirs;
 
 #[derive(Debug, Args)]
@@ -213,11 +214,11 @@ fn format_tokens_label(input: Option<i64>, output: Option<i64>) -> String {
     }
 }
 
+/// A cost for the monitor's columns. One below zero is no cost, so it is not known either.
 fn format_cost_label(micro_usd: Option<i64>) -> String {
-    match micro_usd {
-        None => "—".to_string(),
-        Some(micros) => format!("${:.4}", (micros as f64) / 1_000_000.0),
-    }
+    micro_usd
+        .and_then(|micros| u64::try_from(micros).ok())
+        .map_or_else(|| "—".to_string(), |micros| dollars(micros, Digits::Four))
 }
 
 fn format_cache_hit(
@@ -293,6 +294,52 @@ fn collect_monitor_view_inner(
     collect_monitor_view_for(&dirs, project_filter, allow_storage_cache)
 }
 
+/// The bots at work, those of `project` alone when one is given.
+#[derive(Default)]
+struct BotsNow {
+    /// `None` when there are bots that this build cannot read.
+    active: Option<u64>,
+    rows: Vec<MonitorBotRow>,
+    failed_tasks: u64,
+}
+
+#[cfg(feature = "dashboard")]
+fn bots_now(database: &Path, project: Option<&str>) -> BotsNow {
+    // A database that cannot be read is unknown, not empty.
+    let Ok(found) = recode_bots::db::monitor_snapshot(database, MAX_AGENTS_SHOW) else {
+        return BotsNow::default();
+    };
+    let failed_tasks = found.as_ref().map_or(0, |bots| bots.failed_tasks);
+    let runs = found.map(|bots| bots.active_runs).unwrap_or_default();
+    let rows: Vec<_> = runs
+        .into_iter()
+        .filter(|run| project.is_none_or(|project| run.project_path == project))
+        .map(|run| MonitorBotRow {
+            bot_name: run.bot_name,
+            kind: run.kind,
+            state: run.state,
+            project: run.project_path,
+            pid: run.pid,
+            started_at_ms: run.started_at_ms,
+            note: run.note.unwrap_or_default(),
+        })
+        .collect();
+    let active = u64::try_from(rows.len()).ok();
+    BotsNow {
+        active,
+        rows,
+        failed_tasks,
+    }
+}
+
+#[cfg(not(feature = "dashboard"))]
+fn bots_now(database: &Path, _project: Option<&str>) -> BotsNow {
+    BotsNow {
+        active: (!database.exists()).then_some(0),
+        ..BotsNow::default()
+    }
+}
+
 fn collect_monitor_view_for(
     dirs: &Dirs,
     project_filter: Option<&Path>,
@@ -312,8 +359,7 @@ fn collect_monitor_view_for(
 
     let store_snap = recode_store::monitor_snapshot(&dirs.db_file(), MAX_AGENTS_SHOW)?;
     let bots_db_path = dirs.data.join("bots").join("bots.db");
-    let bots_snap =
-        recode_bots::db::monitor_snapshot(&bots_db_path, MAX_AGENTS_SHOW).unwrap_or(None);
+    let bots_now = bots_now(&bots_db_path, filter_canon.as_deref());
 
     let mut agents = Vec::new();
     let mut matching_take_ids = HashSet::new();
@@ -402,28 +448,7 @@ fn collect_monitor_view_for(
         }
     }
 
-    let mut bots = Vec::new();
-    let mut active_bots = 0u64;
-    if let Some(bsnap) = bots_snap {
-        total_tool_failures = total_tool_failures.saturating_add(bsnap.failed_tasks);
-        for b in bsnap.active_runs {
-            if let Some(ref target) = filter_canon
-                && b.project_path != *target
-            {
-                continue;
-            }
-            active_bots = active_bots.saturating_add(1);
-            bots.push(MonitorBotRow {
-                bot_name: b.bot_name,
-                kind: b.kind,
-                state: b.state,
-                project: b.project_path,
-                pid: b.pid,
-                started_at_ms: b.started_at_ms,
-                note: b.note.unwrap_or_default(),
-            });
-        }
-    }
+    total_tool_failures = total_tool_failures.saturating_add(bots_now.failed_tasks);
 
     // Storage breakdown (single-pass data walk + cached in live mode so 1s polls don't re-walk disk)
     let (storage, worktrees, total_storage_bytes) =
@@ -434,11 +459,11 @@ fn collect_monitor_view_for(
         theme_id: theme.id,
         telemetry: TELEMETRY_STATUS.to_string(),
         active_runs,
-        active_bots,
+        active_bots: bots_now.active,
         open_tool_calls,
         total_tool_failures,
         agents,
-        bots,
+        bots: bots_now.rows,
         recent_tools,
         failure_hotspots,
         storage,
@@ -513,10 +538,20 @@ mod tests {
         let view = collect_monitor_view_for(&dirs, Some(tmp.path()), false).unwrap();
         assert_eq!(view.theme_id, "omarchy");
         assert_eq!(view.active_runs, 0);
-        assert_eq!(view.active_bots, 0);
+        assert_eq!(view.active_bots, Some(0));
         assert_eq!(view.telemetry, "off (none built in)");
         assert_eq!(view.cost.total_cost_label, "—");
         assert!(!dirs.db_file().exists());
+    }
+
+    #[test]
+    fn a_tiny_cost_is_not_shown_as_nothing() {
+        let label = super::format_cost_label;
+        assert_eq!(label(Some(20)), "<$0.0001");
+        assert_eq!(label(Some(0)), "$0.0000");
+        assert_eq!(label(Some(123_400)), "$0.1234");
+        assert_eq!(label(None), "—");
+        assert_eq!(label(Some(-1)), "—", "a cost below zero is no cost");
     }
 
     #[test]

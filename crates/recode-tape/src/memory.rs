@@ -5,11 +5,14 @@
 //! `INDEX.md` timeline under `<memory_dir>/projects/<slug>/` so agents can search history with
 //! exact `take_id#seq` pointers in milliseconds without LLM summarization drift.
 
+mod index;
+use index::{IndexEntry, update_global_index, update_project_index};
+
 use crate::receipt::extract_receipt_iter;
 use crate::redact::{is_clean, redact, redact_string};
 use recode_core::{Block, Message, MessageKind, Part, Role};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -105,19 +108,6 @@ pub struct TakeProjectionInput<'a> {
     pub messages: &'a [(u64, &'a Message)],
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-struct IndexEntry {
-    take_id: String,
-    date: String,
-    updated_ms: u64,
-    max_seq: u64,
-    rl_grade: String,
-    prompt_preview: String,
-    files_modified: Vec<String>,
-    file: String,
-    model: String,
-}
-
 static TEMP_NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn unique_tmp_path(path: &Path, suffix: &str) -> PathBuf {
@@ -139,17 +129,6 @@ fn write_atomic(path: &Path, content: &str) -> Result<(), String> {
         .map_err(|err| format!("Failed writing memory temp {}: {err}", tmp.display()))?;
     fs::rename(&tmp, path)
         .map_err(|err| format!("Failed finalizing memory file {}: {err}", path.display()))?;
-    Ok(())
-}
-
-fn write_json_atomic(path: &Path, content: &str) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|err| format!("Failed creating memory dir {}: {err}", parent.display()))?;
-    }
-    let tmp = unique_tmp_path(path, "json.tmp");
-    fs::write(&tmp, content).map_err(|err| format!("Failed writing memory index temp: {err}"))?;
-    fs::rename(&tmp, path).map_err(|err| format!("Failed finalizing memory index: {err}"))?;
     Ok(())
 }
 
@@ -384,112 +363,6 @@ pub fn project_take_to_memory(
     Ok(md_path)
 }
 
-fn update_project_index(
-    proj_dir: &Path,
-    project_root: &str,
-    new_entry: IndexEntry,
-) -> Result<(), String> {
-    const MAX_PROJECT_MANIFEST_ENTRIES: usize = 240;
-    let manifest_path = proj_dir.join("index_manifest.json");
-    let mut entries: BTreeMap<String, IndexEntry> = fs::read_to_string(&manifest_path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-    entries.insert(new_entry.take_id.clone(), new_entry);
-    if entries.len() > MAX_PROJECT_MANIFEST_ENTRIES {
-        let mut keys: Vec<(u64, String)> = entries
-            .iter()
-            .map(|(k, v)| (v.updated_ms, k.clone()))
-            .collect();
-        keys.sort_by_key(|b| std::cmp::Reverse(b.0));
-        for (_, old_key) in keys.into_iter().skip(MAX_PROJECT_MANIFEST_ENTRIES) {
-            entries.remove(&old_key);
-        }
-    }
-    let manifest_json = serde_json::to_string(&entries)
-        .map_err(|err| format!("Failed serializing project index manifest: {err}"))?;
-    write_json_atomic(&manifest_path, &manifest_json)?;
-
-    let mut ordered: Vec<&IndexEntry> = entries.values().collect();
-    ordered.sort_by_key(|b| std::cmp::Reverse(b.updated_ms));
-
-    let mut md = format!(
-        "# Project Memory Index ({})\n\n",
-        redact_string(project_root).0
-    );
-    let mut current_date = String::new();
-    for item in ordered.into_iter().take(120) {
-        if item.date != current_date {
-            current_date = item.date.clone();
-            md.push_str(&format!("\n## {}\n", current_date));
-        }
-        let files_note = if item.files_modified.is_empty() {
-            String::new()
-        } else {
-            let preview: Vec<&str> = item
-                .files_modified
-                .iter()
-                .take(4)
-                .map(String::as_str)
-                .collect();
-            format!(" | files: {}", preview.join(", "))
-        };
-        md.push_str(&format!(
-            "- `[take:{}#1..={}]` (`{}`) \"{}\" (`{}`){} -> `{}`\n",
-            item.take_id,
-            item.max_seq.max(1),
-            item.rl_grade,
-            item.prompt_preview.replace('`', "'"),
-            item.model,
-            files_note,
-            item.file
-        ));
-    }
-
-    write_atomic(&proj_dir.join("INDEX.md"), &md)
-}
-
-fn update_global_index(memory_dir: &Path, slug: &str, new_entry: IndexEntry) -> Result<(), String> {
-    const MAX_GLOBAL_MANIFEST_ENTRIES: usize = 400;
-    let manifest_path = memory_dir.join("global_index_manifest.json");
-    let mut entries: BTreeMap<String, (String, IndexEntry)> = fs::read_to_string(&manifest_path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-    entries.insert(new_entry.take_id.clone(), (slug.to_string(), new_entry));
-    if entries.len() > MAX_GLOBAL_MANIFEST_ENTRIES {
-        let mut keys: Vec<(u64, String)> = entries
-            .iter()
-            .map(|(k, (_, v))| (v.updated_ms, k.clone()))
-            .collect();
-        keys.sort_by_key(|b| std::cmp::Reverse(b.0));
-        for (_, old_key) in keys.into_iter().skip(MAX_GLOBAL_MANIFEST_ENTRIES) {
-            entries.remove(&old_key);
-        }
-    }
-    let manifest_json = serde_json::to_string(&entries)
-        .map_err(|err| format!("Failed serializing global index manifest: {err}"))?;
-    write_json_atomic(&manifest_path, &manifest_json)?;
-
-    let mut ordered: Vec<(&String, &IndexEntry)> = entries.values().map(|(s, e)| (s, e)).collect();
-    ordered.sort_by_key(|b| std::cmp::Reverse(b.1.updated_ms));
-
-    let mut md = String::from("# Global Recodeing Memory Index\n\n");
-    for (proj_slug, item) in ordered.into_iter().take(200) {
-        md.push_str(&format!(
-            "- `{}` `[take:{}#1..={}]` (`{}`) \"{}\" -> `projects/{}/{}`\n",
-            item.date,
-            item.take_id,
-            item.max_seq.max(1),
-            item.rl_grade,
-            item.prompt_preview.replace('`', "'"),
-            proj_slug,
-            item.file
-        ));
-    }
-    write_atomic(&memory_dir.join("global_index.md"), &md)
-}
-
 /// Read the top `max_lines` of a project's deterministic `INDEX.md` for session start awareness.
 pub fn recent_index_snippet(
     memory_dir: &Path,
@@ -713,5 +586,68 @@ mod tests {
         assert!(summary.contains("the real prompt"), "{summary}");
         assert_eq!(role_label(&report), "helper_report");
         assert_eq!(role_label(&prompt), "user");
+    }
+
+    const PROJECT: &str = "/tmp/my-awesome-repo";
+
+    fn project_take(memory_dir: &Path, take_id: &str) -> Result<PathBuf, String> {
+        let prompt = Message::user(format!("work of {take_id}"));
+        project_take_to_memory(
+            memory_dir,
+            &TakeProjectionInput {
+                take_id,
+                title: None,
+                project_root: PROJECT,
+                model: "anthropic/claude-sonnet-5-5",
+                created_ms: 1_760_000_000_000,
+                updated_ms: 1_760_000_060_000,
+                messages: &[(1, &prompt)],
+            },
+        )
+    }
+
+    /// The takes that each of the two indexes lists.
+    fn listed(memory_dir: &Path) -> [usize; 2] {
+        let project = memory_dir.join("projects").join(project_slug(PROJECT));
+        [project.join("INDEX.md"), memory_dir.join("global_index.md")].map(|page| {
+            let page = fs::read_to_string(page).unwrap();
+            page.lines().filter(|line| line.contains("[take:")).count()
+        })
+    }
+
+    #[test]
+    fn conversations_that_end_at_once_are_all_in_the_indexes() {
+        const TAKES: usize = 24;
+        let temp = tempfile::tempdir().unwrap();
+        std::thread::scope(|scope| {
+            for take in 0..TAKES {
+                let memory_dir = temp.path();
+                scope.spawn(move || project_take(memory_dir, &format!("tk_{take}")).unwrap());
+            }
+        });
+        assert_eq!(listed(temp.path()), [TAKES, TAKES]);
+    }
+
+    #[test]
+    fn an_index_that_cannot_be_opened_is_kept_and_a_damaged_one_is_made_again() {
+        let temp = tempfile::tempdir().unwrap();
+        let memory_dir = temp.path();
+        project_take(memory_dir, "tk_1").unwrap();
+        let manifest = memory_dir.join("global_index_manifest.json");
+
+        // A manifest that is there and cannot be opened says nothing about what it holds.
+        let aside = memory_dir.join("aside.json");
+        fs::rename(&manifest, &aside).unwrap();
+        fs::create_dir(&manifest).unwrap();
+        let error = project_take(memory_dir, "tk_2").unwrap_err();
+        assert!(error.contains("Failed reading memory index"), "{error}");
+        fs::remove_dir(&manifest).unwrap();
+        fs::rename(&aside, &manifest).unwrap();
+
+        // The indexes only repeat what the conversations say, so writing those again brings all back.
+        fs::write(&manifest, "{\"tk_1\": [").unwrap();
+        project_take(memory_dir, "tk_2").unwrap();
+        project_take(memory_dir, "tk_1").unwrap();
+        assert_eq!(listed(memory_dir), [2, 2]);
     }
 }

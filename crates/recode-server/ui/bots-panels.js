@@ -56,7 +56,6 @@
   const SNOOZE_MS = 60 * 60 * 1000;
   const CONFIRM_RESET_MS = 4000;
   const OBJECTIVE_PREVIEW = 280;
-  const MICRO = 1_000_000;
 
   const panels = (globalThis.RecodeBotsPanels = globalThis.RecodeBotsPanels || {});
   const view = { inboxAll: false };
@@ -158,12 +157,12 @@
     );
     const metered =
       data.metered_micro_usd_today > 0
-        ? ` $${(data.metered_micro_usd_today / MICRO).toFixed(4)} metered in orbd.`
+        ? ` ${globalThis.RecodeDollars.text(data.metered_micro_usd_today, "four")} metered.`
         : "";
     const cost =
       data.estimated_micro_usd_today == null
         ? metered || "Cost unknown: set a price per request in Settings."
-        : `About $${(data.estimated_micro_usd_today / MICRO).toFixed(2)} estimated.${metered}`;
+        : `About ${globalThis.RecodeDollars.text(data.estimated_micro_usd_today)} estimated.${metered}`;
     card.append(
       meter,
       ctx.make(
@@ -228,7 +227,7 @@
       flags.append(chip);
     }
     if (o.cost_micro_usd != null) {
-      flags.append(flag(ctx, `$${(o.cost_micro_usd / MICRO).toFixed(4)}`, null));
+      flags.append(flag(ctx, globalThis.RecodeDollars.text(o.cost_micro_usd, "four"), null));
     }
     return flags;
   }

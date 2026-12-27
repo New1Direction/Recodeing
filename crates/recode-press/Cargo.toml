@@ -10,8 +10,13 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# What only Walk Away uses, which is behind the labs switch. A build that has it (`recode-server/labs`) asks for it.
+labs = ["recode-core/labs"]
+
 [dependencies]
 recode-core.workspace = true
+recode-tape.workspace = true
 axum.workspace = true
 base64.workspace = true
 flate2.workspace = true

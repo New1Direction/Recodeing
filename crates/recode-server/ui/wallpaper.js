@@ -384,7 +384,9 @@
             headers: apiHeaders(true),
             body: JSON.stringify(model.selection),
           });
-          if (!response.ok) say("Could not save the wallpaper choice.", "error");
+          if (response.ok) return;
+          const data = await response.json().catch(() => ({}));
+          say(data.message || "Could not save the wallpaper choice.", "error");
         } catch {
           say("Could not save the wallpaper choice.", "error");
         }
@@ -563,7 +565,10 @@
           headers: apiHeaders(false),
         });
         const data = await response.json();
-        if (!response.ok) throw new Error(data.message);
+        if (!response.ok) {
+          say(data.message || "That wallpaper could not be deleted.", "error");
+          return;
+        }
         model.items = data.items || [];
         model.tickets.delete(name);
         renderGrid();
@@ -617,6 +622,10 @@
           model.items = data.items || [];
           model.maxBytes = Number(data.max_bytes) || 0;
           stored = data.selection || stored;
+          if (data.selection_error) say(data.selection_error.message, "error");
+        } else if (type.includes("application/json")) {
+          const data = await response.json();
+          say(data.message || "Your wallpapers could not be loaded.", "error");
         }
       } catch {
         model.online = false; // the browser-only build has no library

@@ -6,9 +6,9 @@ name: solo
 on:
   push:
     branches: [main, "claude/solo-**"]
-    paths: ["solo/**", "native/**", "engine/**", "crates/recode-llm/src/caps*.rs", ".github/workflows/solo.yml"]
+    paths: ["solo/**", "native/**", "engine/**", "crates/recode-llm/src/caps*.rs", "crates/recode-tape/tests/recode-*-v1.json", "spec/recode-solo-v1.md", "bench/budgets*", ".github/workflows/solo.yml"]
   pull_request:
-    paths: ["solo/**", "native/**", "engine/**", "crates/recode-llm/src/caps*.rs", ".github/workflows/solo.yml"]
+    paths: ["solo/**", "native/**", "engine/**", "crates/recode-llm/src/caps*.rs", "crates/recode-tape/tests/recode-*-v1.json", "spec/recode-solo-v1.md", "bench/budgets*", ".github/workflows/solo.yml"]
   workflow_dispatch:
 
 permissions:
@@ -46,6 +46,10 @@ jobs:
         run: make -C solo ${{ matrix.make }} table unit
       - name: End-to-end tests
         run: make -C solo ${{ matrix.make }} e2e
+      # The compiler of the Mac runners is not the one that the figures for macOS were made with.
+      - name: No larger, hungrier or slower to start than bench/budgets.json allows
+        if: matrix.name == 'linux'
+        run: python3 -B bench/budgets.py recode-solo solo/build/recode-solo
       - name: Size and start-up
         if: matrix.name != 'linux-sanitizers'
         run: |

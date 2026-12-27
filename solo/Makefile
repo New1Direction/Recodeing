@@ -88,7 +88,7 @@ $(BUILD)/native/%.o: ../native/src/%.c
 	@mkdir -p $(@D)
 	@echo "  CC   $@"
 	@$(CC) $(C_FLAGS) -MMD -MP -c -o $@ $<
-$(BUILD)/tests/%: tests/%.cpp tests/check.hpp $(LIB_OBJECTS)
+$(BUILD)/tests/%: tests/%.cpp tests/check.hpp tests/project.hpp $(LIB_OBJECTS)
 	@mkdir -p $(@D)
 	@echo "  LINK $@"
 	@$(CXX) $(SOLO_FLAGS) $(LINK) -MMD -MP -o $@ $< $(LIB_OBJECTS) $(LIBS)

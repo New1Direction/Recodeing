@@ -2,9 +2,14 @@
 //! passed separately (never through a shell) and its errors reported with git's own message.
 
 use crate::error::{BotsError, Result};
+pub use base::advance_base_and_push;
+use recode_tape::checkout::{self, CommitError};
+use recode_tape::outgoing::{self, Checked, OutgoingError};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::process::{Command, Stdio};
+
+mod base;
 
 /// The identity bot commits are made with. Generic on purpose: no person's name or address.
 pub const BOT_NAME: &str = "Recodeing bot";
@@ -113,19 +118,33 @@ pub fn remove_worktree(repo: &Path, path: &Path) -> Result<()> {
 
 /// Discard uncommitted modifications and untracked files in an existing task worktree while
 /// keeping all committed worker changes on `HEAD`. Used after `verify_command` runs so temporary
-/// build outputs or dependency symlinks cannot bleed into a retry attempt's `git add -A`.
+/// build outputs or dependency symlinks cannot bleed into a retry attempt's `git add -A`. Repositories that the
+/// command made go too: [`commit_all`] refused any that the worker had made.
 pub fn clean_worktree(worktree: &Path) -> Result<()> {
     if !worktree.join(".git").exists() {
         return Ok(());
     }
     git(worktree, &["reset", "--hard", "HEAD"])?;
-    git(worktree, &["clean", "-fd"])?;
-    Ok(())
+    git(worktree, &["clean", "-ffd"])?;
+    // A build writes into submodules too, and the next commit would be refused for it.
+    checkout::clean_submodules(worktree).map_err(BotsError::Git)
 }
 
 /// Commit everything the worker changed (respecting `.gitignore`). Returns the new head, or
-/// `None` when there was nothing to commit.
+/// `None` when there was nothing to commit. An error when a commit would not have all of it, because a part is in a
+/// repository of its own: the worktree is removed later, and Git would keep only a link.
 pub fn commit_all(worktree: &Path, message: &str) -> Result<Option<String>> {
+    checkout::refuse_inner_work(worktree).map_err(|why| {
+        BotsError::Git(match why {
+            CommitError::Repository { names, .. } => {
+                format!("a commit cannot have what is in the Git repository {names}")
+            }
+            CommitError::Submodule { names, .. } => format!(
+                "a commit cannot have what is only in the submodule {names}, which can also be what a build left there"
+            ),
+            CommitError::Git(why) => why,
+        })
+    })?;
     git(worktree, &["add", "-A"])?;
     let staged = git(worktree, &["diff", "--cached", "--name-only"])?;
     if staged.trim().is_empty() {
@@ -253,15 +272,33 @@ pub fn push_to(worktree: &Path, branch: &str, remote_branch: &str) -> Result<()>
             return Err(BotsError::Git(format!("unsafe branch name `{name}`")));
         }
     }
-    git(
+    let local = format!("refs/heads/{branch}");
+    push_checked(&outgoing::check_as(
         worktree,
-        &[
-            "push",
-            "--quiet",
-            "origin",
-            &format!("{branch}:refs/heads/{remote_branch}"),
-        ],
-    )?;
+        &local,
+        remote_branch,
+        "origin",
+    )?)
+}
+
+/// Push what was looked at, and nothing that came to be since. Nobody is asked anything, and it ends in time.
+fn push_checked(checked: &Checked) -> Result<()> {
+    checked.send().map_err(|error| match error {
+        OutgoingError::Failed(_) => BotsError::Git(error.to_string()),
+        other => other.into(),
+    })
+}
+
+/// Make `worktree` what a program may upload that takes the whole folder: the files of `commit` and
+/// nothing else, such as what a check has left there. An error says why it may not be uploaded.
+pub fn ready_to_upload(worktree: &Path, commit: &str) -> Result<()> {
+    git(worktree, &["reset", "--quiet", "--hard", commit])?;
+    git(worktree, &["clean", "--quiet", "-ffdx"])?;
+    // Vercel is told this too.
+    let message = git(worktree, &["log", "-1", "--format=%B", commit])?;
+    outgoing::check_texts(&[("the message of the commit", &message)])?;
+    let origin = has_remote(worktree, "origin").then_some("origin");
+    outgoing::check_folder(worktree, origin)?;
     Ok(())
 }
 
@@ -317,41 +354,10 @@ pub fn prepare_detached_worktree(repo: &Path, path: &Path, commit: &str) -> Resu
     Ok(())
 }
 
-/// Fast-forward or update `refs/heads/<base_branch>` and push `commit` to `origin/<base_branch>`
-/// when an `origin` remote is configured.
-pub fn advance_base_and_push(
-    worktree: &Path,
-    repo: &Path,
-    base_branch: &str,
-    commit: &str,
-) -> Result<()> {
-    if !valid_branch(base_branch) {
-        return Err(BotsError::Git(format!(
-            "unsafe base branch `{base_branch}`"
-        )));
-    }
-    // Update local branch ref safely if not checked out dirty in the main repo.
-    let _ = git(
-        repo,
-        &["update-ref", &format!("refs/heads/{base_branch}"), commit],
-    );
-    if has_remote(repo, "origin") {
-        git(
-            worktree,
-            &[
-                "push",
-                "--quiet",
-                "origin",
-                &format!("{commit}:refs/heads/{base_branch}"),
-            ],
-        )?;
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use recode_core::Coded;
 
     /// A repository with one commit on `main`.
     pub fn repo() -> tempfile::TempDir {
@@ -393,6 +399,148 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_commit_with_a_key_reaches_origin_by_neither_push() {
+        let repo = repo();
+        let bare = tempfile::tempdir().unwrap();
+        let there = |name: &str| rev_parse(bare.path(), &format!("refs/heads/{name}")).ok();
+        git(bare.path(), &["init", "-q", "--bare"]).unwrap();
+        let address = bare.path().to_str().unwrap();
+        git(repo.path(), &["remote", "add", "origin", address]).unwrap();
+        let base = resolve_base(repo.path(), "main").unwrap();
+        let wt = tempfile::tempdir().unwrap();
+        let wt = wt.path().join("wt");
+        ensure_worktree(repo.path(), &wt, "recode-bot/x/a", &base).unwrap();
+        std::fs::write(wt.join("a.txt"), "clean\n").unwrap();
+        let clean = commit_all(&wt, "clean").unwrap().unwrap();
+        push(&wt, "recode-bot/x/a").unwrap();
+        advance_base_and_push(&wt, repo.path(), "main", &clean).unwrap();
+        assert_eq!(there("recode-bot/x/a"), Some(clean.clone()));
+        assert_eq!(there("main"), Some(clean.clone()));
+
+        // Added by one commit and removed by the next: both are sent.
+        let key = format!("sk-ant-api03-{}", "A".repeat(48));
+        std::fs::write(wt.join("config.js"), format!("const k = '{key}';\n")).unwrap();
+        commit_all(&wt, "add").unwrap().unwrap();
+        std::fs::remove_file(wt.join("config.js")).unwrap();
+        let head = commit_all(&wt, "remove").unwrap().unwrap();
+        for refused in [
+            push(&wt, "recode-bot/x/a"),
+            push_to(&wt, "recode-bot/x/a", "fix"),
+            advance_base_and_push(&wt, repo.path(), "main", &head),
+        ] {
+            let error = refused.unwrap_err();
+            assert_eq!(error.code(), "outgoing_credential", "{error}");
+            assert!(error.to_string().contains("config.js"), "{error}");
+            assert!(!error.to_string().contains(&key), "{error}");
+        }
+        assert_eq!(there("recode-bot/x/a"), Some(clean.clone()));
+        assert_eq!(there("fix"), None);
+        assert_eq!(there("main"), Some(clean.clone()));
+        assert_eq!(resolve_base(repo.path(), "main").unwrap(), clean);
+    }
+
+    #[test]
+    fn a_release_does_not_take_a_commit_from_the_base_branch() {
+        let repo = repo();
+        let bare = tempfile::tempdir().unwrap();
+        git(bare.path(), &["init", "-q", "--bare"]).unwrap();
+        let address = bare.path().to_str().unwrap();
+        git(repo.path(), &["remote", "add", "origin", address]).unwrap();
+        let there = || rev_parse(bare.path(), "refs/heads/main").ok();
+        let base = resolve_base(repo.path(), "main").unwrap();
+        let wt = tempfile::tempdir().unwrap();
+        let wt = wt.path().join("wt");
+        ensure_worktree(repo.path(), &wt, "recode-bot/x/a", &base).unwrap();
+        std::fs::write(wt.join("a.txt"), "released\n").unwrap();
+        let release = commit_all(&wt, "release").unwrap().unwrap();
+
+        // Someone works on it while the release waits.
+        std::fs::write(repo.path().join("own.txt"), "own\n").unwrap();
+        let own = commit_all(repo.path(), "own").unwrap().unwrap();
+        let moved = || advance_base_and_push(&wt, repo.path(), "main", &release);
+        let error = moved().unwrap_err().to_string();
+        assert!(error.contains("`main` has commits"), "{error}");
+        assert_eq!(resolve_base(repo.path(), "main").unwrap(), own);
+        assert_eq!(there(), None);
+
+        git(repo.path(), &["reset", "-q", "--hard", &base]).unwrap();
+        moved().unwrap();
+        assert_eq!(resolve_base(repo.path(), "main").unwrap(), release);
+        assert_eq!(there(), Some(release.clone()));
+        // Again, after a restart. A newer one that has it stays.
+        moved().unwrap();
+        let newer = git(
+            repo.path(),
+            &["commit-tree", "-p", &release, "-m", "n", "HEAD^{tree}"],
+        );
+        let newer = newer.unwrap().trim().to_owned();
+        git(repo.path(), &["update-ref", "refs/heads/main", &newer]).unwrap();
+        moved().unwrap();
+        assert_eq!(resolve_base(repo.path(), "main").unwrap(), newer);
+
+        // Without a branch of that name, and where Git refuses to make one.
+        advance_base_and_push(&wt, repo.path(), "next", &release).unwrap();
+        assert_eq!(resolve_base(repo.path(), "next").unwrap(), release);
+        git(repo.path(), &["remote", "remove", "origin"]).unwrap();
+        let error = advance_base_and_push(&wt, repo.path(), "next/one", &release);
+        assert!(error.unwrap_err().to_string().contains("update-ref"));
+    }
+
+    #[test]
+    fn a_branch_named_like_a_key_is_not_pushed() {
+        let repo = repo();
+        let bare = tempfile::tempdir().unwrap();
+        git(bare.path(), &["init", "-q", "--bare"]).unwrap();
+        let address = bare.path().to_str().unwrap();
+        git(repo.path(), &["remote", "add", "origin", address]).unwrap();
+        let base = resolve_base(repo.path(), "main").unwrap();
+        let wt = tempfile::tempdir().unwrap();
+        let wt = wt.path().join("wt");
+        ensure_worktree(repo.path(), &wt, "recode-bot/x/a", &base).unwrap();
+        let key = format!("sk-ant-api03-{}", "A".repeat(48));
+        let error = push_to(&wt, "recode-bot/x/a", &key).unwrap_err();
+        assert_eq!(error.code(), "outgoing_credential", "{error}");
+        assert!(!error.to_string().contains(&key), "{error}");
+        assert_eq!(git(bare.path(), &["for-each-ref"]).unwrap(), "");
+    }
+
+    #[test]
+    fn only_the_files_of_the_commit_are_uploaded_and_none_with_a_key() {
+        let repo = repo();
+        let base = resolve_base(repo.path(), "main").unwrap();
+        let wt = tempfile::tempdir().unwrap();
+        let wt = wt.path().join("wt");
+        ensure_worktree(repo.path(), &wt, "recode-bot/x/a", &base).unwrap();
+        let key = format!("sk-ant-api03-{}", "A".repeat(48));
+        let line = format!("const k = '{key}';\n");
+        std::fs::write(wt.join(".gitignore"), "/build\n").unwrap();
+        let clean = commit_all(&wt, "clean").unwrap().unwrap();
+
+        // What a check left there, whether Git ignores it or not.
+        std::fs::create_dir(wt.join("build")).unwrap();
+        for left in ["build/app.js", "report.txt", "README.md"] {
+            std::fs::write(wt.join(left), &line).unwrap();
+        }
+        ready_to_upload(&wt, &clean).unwrap();
+        assert!(!wt.join("build").exists());
+        assert!(!wt.join("report.txt").exists());
+        let text = std::fs::read_to_string(wt.join("README.md")).unwrap();
+        assert_eq!(text, "hello\n");
+
+        std::fs::write(wt.join("app.js"), &line).unwrap();
+        let in_file = commit_all(&wt, "app").unwrap().unwrap();
+        git(&wt, &["reset", "-q", "--hard", &clean]).unwrap();
+        std::fs::write(wt.join("app.js"), "start()\n").unwrap();
+        let in_message = commit_all(&wt, &format!("use {key}")).unwrap().unwrap();
+        for (commit, place) in [(in_file, "app.js"), (in_message, "the message")] {
+            let error = ready_to_upload(&wt, &commit).unwrap_err();
+            assert_eq!(error.code(), "outgoing_credential", "{error}");
+            assert!(error.to_string().contains(place), "{error}");
+            assert!(!error.to_string().contains(&key), "{error}");
+        }
+    }
+
+    #[test]
     fn rejects_unsafe_branch_names() {
         for bad in ["", "-x", "a..b", "a/", "a b", "a;b"] {
             assert!(!valid_branch(bad), "{bad}");
@@ -410,9 +558,12 @@ pub(crate) mod tests {
         std::fs::write(wt.join("feature.txt"), "committed\n").unwrap();
         commit_all(&wt, "add feature").unwrap().unwrap();
         std::fs::write(wt.join("verify_temp.log"), "junk\n").unwrap();
+        std::fs::create_dir(wt.join("fixture")).unwrap();
+        git(&wt.join("fixture"), &["init", "-q"]).unwrap();
         std::fs::write(wt.join("README.md"), "dirty\n").unwrap();
         clean_worktree(&wt).unwrap();
         assert!(!wt.join("verify_temp.log").exists());
+        assert!(!wt.join("fixture").exists());
         assert_eq!(
             std::fs::read_to_string(wt.join("README.md")).unwrap(),
             "hello\n"
@@ -422,5 +573,25 @@ pub(crate) mod tests {
             "committed\n"
         );
         assert_eq!(commit_all(&wt, "nothing").unwrap(), None);
+    }
+
+    #[test]
+    fn work_in_a_repository_of_its_own_is_not_taken_for_committed() {
+        let repo = repo();
+        let base = resolve_base(repo.path(), "main").unwrap();
+        let wt_root = tempfile::tempdir().unwrap();
+        let wt = wt_root.path().join("wt");
+        ensure_worktree(repo.path(), &wt, "recode-bot/x/inner", &base).unwrap();
+        let site = wt.join("site");
+        std::fs::create_dir(&site).unwrap();
+        git(&site, &["init", "-q"]).unwrap();
+        // Without a commit in it Git would refuse it by itself. With one it takes a link to it for the work.
+        std::fs::write(site.join("page.html"), "work\n").unwrap();
+        git(&site, &["add", "-A"]).unwrap();
+        let who = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
+        git(&site, &[&who[..], &["commit", "-q", "-m", "page"]].concat()).unwrap();
+        let error = commit_all(&wt, "site").unwrap_err();
+        assert!(error.to_string().contains("site"), "{error}");
+        assert_eq!(rev_parse(&wt, "HEAD").unwrap(), base);
     }
 }

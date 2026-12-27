@@ -42,7 +42,7 @@ Markers: `[ ]` (`pending`), `[~]` (`running`), `[x]` (`pass`), `[!]` (`fail`), `
   - `/access [ask | project | full]`: say or change [what the agent may do without asking](REFERENCE.md#how-much-the-agent-may-do), for this conversation and the next ones.
   - `/until <check-command> [--lock-tests] [--sandboxed] [--minutes N]` (or `/until off`): arm or disarm the autonomous Keep-Rolling verification loop mid-conversation.
   - `/web` (or `/studio`): teleport the active saved conversation directly into Web / Desktop Studio with auto-resume.
-  - `/undo [list | id]` and `/redo`: revert or re-apply per-turn file and `.recode/app-db.json` checkpoints (stored outside the repo so `git status` stays clean, even in non-Git projects).
+  - `/undo [list | id]` and `/redo`: revert or re-apply the files of a turn, not an app's saved data (stored outside the repo so `git status` stays clean, even in non-Git projects). Refused while a turn runs in the project, also in another process. A turn in which Recodeing was killed goes back [up to the call that was running](REFERENCE.md#taking-back-a-turn), and you are told which one that was. `recode undo` does the same [from the command line](REFERENCE.md#taking-back-a-turn).
   - `/rewind [n] [chat]`: go back to before one of your messages, [files included](#going-back-with-rewind).
   - `/checklist`, `/checklist load <FILE>`, `/checklist pass|fail|run|skip|reset <ID> [evidence]`.
 - MCP: `/mcp` lists this conversation's MCP servers, and `/mcp off <server>` or `/mcp on <server>` turns one off or on for it (see [turning a server off for one conversation](MCP_GUIDE.md#turn-a-server-off-for-one-conversation)).
@@ -70,9 +70,13 @@ You can still go back in the conversation only.
 **Limits:** what commands did outside the project stays done: a database, a push, a commit, an installed package.
 What you changed in a file while a turn was running counts as that turn's. Files over 512 KB, or beyond the first 1,500
 files or 16 MB of a project, are not kept; one that changed is named and left as it is. Files go back at most 100 turns.
-Folders such as `node_modules`, `target` and `dist`, and changes from version 1.29.1 or earlier, are not covered. A message sent
+Of a turn in which Recodeing was killed, what the call that was running changed is not known: it stays, and you are told.
+Folders such as `node_modules`, `target` and `dist` are not covered [when Git ignores them](REFERENCE.md#taking-back-a-turn) or the
+project has no repository, nor are changes from version 1.31.0 or earlier. A message sent
 while the agent was working cannot be chosen. The new conversation counts what the old one spent toward a
-[spend ceiling](REFERENCE.md#spend-ceiling). Another session at work in the same project does not notice that files went back.
+[spend ceiling](REFERENCE.md#spend-ceiling). Files do not go back while a turn runs in the project, in this window or
+another one; the conversation alone can. A turn started with `--no-save` elsewhere is not noticed, and an idle session in
+the same project does not notice that files went back.
 
 ## Expose Any TUI over MCP (`recode mcp serve`)
 

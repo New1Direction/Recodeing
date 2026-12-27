@@ -11,8 +11,8 @@
 //! What was taken back goes on the redo stack as one entry, so `/redo` brings all of it back.
 
 use super::{
-    Change, State, TurnFileDelta, TurnUndoEntry, TurnUndoJournal, apply, load_journal, now_ms,
-    project_bucket_dir, save_journal,
+    Change, CutOff, Missed, Opened, Plan, State, TurnFileDelta, TurnUndoEntry, TurnUndoJournal,
+    now_ms, order, project_bucket_dir, read_journal, unfinished,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -33,16 +33,20 @@ pub struct RewoundFiles {
     pub files: Vec<String>,
     /// Changed by one of the turns, but too large or too many to have been kept. They stay as they are.
     pub missed: Vec<String>,
+    /// One for each of the turns that was cut off, so that not all it did may be known.
+    pub cut_off: Vec<CutOff>,
 }
 
 /// Which files the turns changed. Nothing is written, and whether they can be brought back is not
 /// checked. `Err` says why it is not known.
 pub fn files_since(root: &Path, undo_dir: &Path, since: Since<'_>) -> Result<RewoundFiles, String> {
-    let journal = load_journal(&project_bucket_dir(undo_dir, root));
+    let bucket = project_bucket_dir(undo_dir, root);
+    let journal = read_journal(&bucket).map_err(|e| e.to_string())?;
     let turns = turns_since(&journal, since)?;
     Ok(RewoundFiles {
         files: net(&turns).into_iter().map(|net| net.change.path).collect(),
         missed: missed_since(&journal, since),
+        cut_off: cut_off(&turns),
     })
 }
 
@@ -54,50 +58,72 @@ pub fn rewind_files(
     label: &str,
 ) -> Result<RewoundFiles, String> {
     let bucket = project_bucket_dir(undo_dir, root);
-    let mut journal = load_journal(&bucket);
-    let turns = turns_since(&journal, since)?;
-    let missed = missed_since(&journal, since);
-    if turns.is_empty() {
-        let files = Vec::new();
-        return Ok(RewoundFiles { files, missed });
+    let opened = Opened::with_waiting(&bucket).map_err(|e| e.to_string())?;
+    if turns_since(opened.journal(), since)?.is_empty() {
+        // Nothing to take back, so nothing is written.
+        return Ok(RewoundFiles {
+            missed: missed_since(opened.journal(), since),
+            ..RewoundFiles::default()
+        });
     }
+    let opened = opened.or_wait(&bucket, root, "rewinding")?;
+    opened.move_files(root, "rewound", |journal| {
+        take_back(root, journal, since, label, order::next(&bucket))
+    })
+}
+
+fn take_back(
+    root: &Path,
+    journal: &mut TurnUndoJournal,
+    since: Since<'_>,
+    label: &str,
+    order: u64,
+) -> Result<Plan<RewoundFiles>, String> {
+    let turns = turns_since(journal, since)?;
+    let missed = missed_since(journal, since);
+    let cut_off = cut_off(&turns);
     let nets = net(&turns);
-    let blobs = bucket.join("blobs");
-    let between: Vec<String> = nets
-        .iter()
-        .filter(|net| net.changed_between && !is_back(root, &net.change))
-        .map(|net| format!("`{}`", net.change.path))
-        .collect();
-    if !between.is_empty() {
-        return Err(format!(
-            "{} changed between two of the agent's turns, and going back would lose that, so nothing \
-             was rewound.",
-            between.join(", ")
-        ));
-    }
+    nothing_between(root, &nets)
+        .map_err(|error| unfinished::refusal(error, turns.iter().copied()))?;
     let changes: Vec<Change> = nets.into_iter().map(|net| net.change).collect();
-    apply(root, &blobs, &changes, "rewound")?;
 
     let ts = now_ms();
     let taken: BTreeSet<&str> = turns.iter().map(|turn| turn.id.as_str()).collect();
     let entry = TurnUndoEntry {
         id: format!("rewind-{ts}"),
         created_ms: ts,
+        order,
         label: label.to_owned(),
         files: changes.iter().map(delta).collect(),
         touches_app_db: turns.iter().any(|turn| turn.touches_app_db),
         message: None,
         turns: turns.iter().map(|turn| (*turn).clone()).collect(),
+        cut_off: None,
     };
+    let turns = entry.turns.clone();
     let left = journal.undo_stack.iter();
     let left = left.filter(|entry| !taken.contains(entry.id.as_str()));
     journal.undo_stack = left.cloned().collect();
     // What was undone before belongs to a state that is gone now.
     journal.redo_stack.clear();
     journal.push_redo(entry);
-    save_journal(&bucket, &journal)?;
-    let files = changes.into_iter().map(|change| change.path).collect();
-    Ok(RewoundFiles { files, missed })
+    let files = changes.iter().map(|change| change.path.clone()).collect();
+    Ok(Plan {
+        changes,
+        turns,
+        result: RewoundFiles {
+            files,
+            missed,
+            cut_off,
+        },
+    })
+}
+
+fn cut_off(turns: &[&TurnUndoEntry]) -> Vec<CutOff> {
+    turns
+        .iter()
+        .filter_map(|turn| turn.cut_off.clone())
+        .collect()
 }
 
 fn turns_since<'a>(
@@ -123,13 +149,58 @@ fn turns_since<'a>(
     Ok(turns.filter(|entry| mine(&entry.message)).collect())
 }
 
-fn missed_since(journal: &TurnUndoJournal, since: Since<'_>) -> Vec<String> {
-    let mine = |message: &Option<String>| {
-        let message = message.as_ref();
-        message.is_none_or(|message| since.messages.contains(message))
+/// How many files are named in one sentence.
+const NAMED: usize = 5;
+
+/// What to say about files that cannot be taken back, if there are any. A name that ends with `/` is a
+/// folder nobody could look at.
+pub fn missed_text(files: &[String]) -> Option<String> {
+    let (folders, files): (Vec<&String>, Vec<&String>) =
+        files.iter().partition(|name| name.ends_with('/'));
+    let files = first_ones(&files).map(|files| {
+        format!(
+            "These files were changed too and stay as they are, because there is no copy of them (too \
+             large, a link, or the disk was full): {files}."
+        )
+    });
+    let folders = first_ones(&folders).map(|folders| {
+        format!(
+            "Whether something in these folders was changed too is not known, because they could not \
+             be read or hold too many files: {folders}."
+        )
+    });
+    let said: Vec<String> = files.into_iter().chain(folders).collect();
+    (!said.is_empty()).then(|| said.join(" "))
+}
+
+/// The first few names and how many more there are.
+fn first_ones(names: &[&String]) -> Option<String> {
+    let first: Vec<String> = names.iter().take(NAMED).map(|n| format!("`{n}`")).collect();
+    let more = match names.len().saturating_sub(NAMED) {
+        0 => String::new(),
+        more => format!(" and {more} more"),
     };
-    let turns = journal.missed.iter();
-    let turns = turns.filter(|turn| turn.created_ms >= since.from_ms && mine(&turn.message));
+    (!names.is_empty()).then(|| format!("{}{more}", first.join(", ")))
+}
+
+pub(super) fn nothing_to_undo(missed: &[String]) -> String {
+    let nothing = "Nothing to undo in this project yet.".to_owned();
+    let said: Vec<String> = std::iter::once(nothing)
+        .chain(missed_text(missed))
+        .collect();
+    said.join(" ")
+}
+
+fn missed_since(journal: &TurnUndoJournal, since: Since<'_>) -> Vec<String> {
+    let is_since = |turn: &&Missed| match &turn.message {
+        Some(message) => since.messages.contains(message),
+        None => turn.created_ms >= since.from_ms,
+    };
+    names(journal.missed.iter().filter(is_since))
+}
+
+/// The files of all of these, each once.
+pub(super) fn names<'a>(turns: impl Iterator<Item = &'a Missed>) -> Vec<String> {
     let files: BTreeSet<&String> = turns.flat_map(|turn| &turn.files).collect();
     files.into_iter().cloned().collect()
 }
@@ -169,6 +240,24 @@ fn net(turns: &[&TurnUndoEntry]) -> Vec<Net> {
     // A file that ends as it began needs nothing, unless somebody changed it on the way.
     let same = |net: &Net| net.change.target.blob == net.change.expected.blob;
     files.into_values().filter(|net| !same(net)).collect()
+}
+
+/// Refuses when somebody changed one of the files between two of the turns.
+fn nothing_between(root: &Path, nets: &[Net]) -> Result<(), String> {
+    let changed = nets
+        .iter()
+        .filter(|net| net.changed_between && !is_back(root, &net.change));
+    let changed: Vec<String> = changed
+        .map(|net| format!("`{}`", net.change.path))
+        .collect();
+    if changed.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "{} changed between two of the agent's turns, and going back would lose that, so nothing \
+         was rewound.",
+        changed.join(", ")
+    ))
 }
 
 /// Whether the file is already as it was before the turns.

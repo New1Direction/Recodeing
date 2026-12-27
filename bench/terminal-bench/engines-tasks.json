@@ -1,0 +1,1129 @@
+{
+ "seed": 20261226,
+ "datasets": [
+  {
+   "name": "terminal-bench/terminal-bench-2-1",
+   "ref": "sha256:7d7bdc1cbedad549fc1140404bd4dc45e5fd0ea7c4186773687d177ad3a0699a",
+   "tasks": 89,
+   "taken": 89
+  },
+  {
+   "name": "swe-bench/swe-bench-verified",
+   "ref": "sha256:b934b0cc3dc800fe945eaf9f1623329db97ee3133c706d20644524c7759fb341",
+   "tasks": 500,
+   "taken": 131
+  }
+ ],
+ "probe": {
+  "name": "swe-bench/sympy__sympy-17655",
+  "ref": "sha256:55cefaf2a0c6f2e7bc3c6b6cdef59dc617d561cfcf84c64ec2b71eed8d327d55",
+  "source": "swe-bench/swe-bench-verified"
+ },
+ "smoke": {
+  "name": "hello-world/hello-world",
+  "ref": "sha256:38d7a077f07fbee8efc78db5dec9a72f82e727510ad1dcfeac0b55fa845256b7",
+  "source": "harbor/hello-world"
+ },
+ "tasks": [
+  {
+   "name": "terminal-bench/custom-memory-heap-crash",
+   "ref": "sha256:61e021e0304c9818a9be2c9173c8a0938ce5d136e95c5422e099f1fdb2dc080e",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/hf-model-inference",
+   "ref": "sha256:01370f37e61286f920dfca1e471496640ebcc8d06e1cc48d874c790715dbd4ad",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/compile-compcert",
+   "ref": "sha256:22bde2a73d62fa46f5ab96f710561a72e8d1aa4266f008605a17f174622ad785",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/fix-code-vulnerability",
+   "ref": "sha256:d31348aa16b533a15f013420e4d9726dc529e6086adc7d6d48067d22cc18fe71",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/filter-js-from-html",
+   "ref": "sha256:2d1496b6fc62adeccdba7a56f4bc24e5ef265840434d2011234ed20b6c240759",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/portfolio-optimization",
+   "ref": "sha256:d112f8945600f18ec47bbbe76935dc05953173cc3d0a375a7aa2712b091584e4",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/crack-7z-hash",
+   "ref": "sha256:99cbb2269f6bd112d3387fd01cb6900118fe4aded3f75a8d656580a8296a1ae5",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/sqlite-with-gcov",
+   "ref": "sha256:9f9bd57fbf9f4831e9031755e83aea6b9d60d2b2d54e8a12d48cff4dca3c231d",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/winning-avg-corewars",
+   "ref": "sha256:a9f2c630fb7d656e96f3a42ade600a8abcb500631d153d62d5ceb2df073bc256",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/write-compressor",
+   "ref": "sha256:d9ddd9a8e925e2c566b37b2492cbf995afecefe58874e4043ef78d7f3c892c7e",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/cobol-modernization",
+   "ref": "sha256:e03aa03965eee48c9f772d566ff9bcd741fceeac9693123f82a13fdd46be0d88",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/protein-assembly",
+   "ref": "sha256:c491d45acce234e1aa1d44dcc6778c55fcf875e9eb254b8dd3ae5ef58119621b",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/qemu-alpine-ssh",
+   "ref": "sha256:60b7050b0e0aa51641208cf65766743d340e59575db2c4d2f8628240846c2a28",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/reshard-c4-data",
+   "ref": "sha256:a402bbfede73dd04168d697de9b9146026f69e14c8cd333b6a91fc87e44ecd4b",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/path-tracing",
+   "ref": "sha256:cf56094c881a488b27e9f204a638a7e78ed7d55e12dc3064108c93357190314c",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/polyglot-c-py",
+   "ref": "sha256:25570ccacf63f573a252eaa2a9c62ee8b55f5aa228cc803b5beb39dd6d8afeb7",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/overfull-hbox",
+   "ref": "sha256:3c3b16e4b2de5fea90ca98db242b155a6843f9cc4dfd00be3479985a34bab4f7",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/build-cython-ext",
+   "ref": "sha256:35dc561790e73f13e59837828ac0863c0893edc6b71d42cf7d58656c843adf12",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/dna-assembly",
+   "ref": "sha256:e41a8e94d86019949b08d3b5f88a85f6d943ba0fd85d5e1d5ebb95cb8f66223f",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/build-pov-ray",
+   "ref": "sha256:4f08dab602fe2e9e2f42051cc6aef684a88cf2822e8b499b3ca19e670759fddb",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/rstan-to-pystan",
+   "ref": "sha256:592f15f75751f3c4999c3d05087f2f8b2a4dbaaedbfad5a30ae54058b80b925f",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/adaptive-rejection-sampler",
+   "ref": "sha256:bcaa2399985cd57666018025846289ab25e193ae0dd8fb7f0ffab2410c24d4de",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/financial-document-processor",
+   "ref": "sha256:63dc43a15d9ec401613016e9114d1a93ec860eea63b2db02abfe8060deea30fb",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/cancel-async-tasks",
+   "ref": "sha256:a3d048d351136e48070696cda8bb79660dfd74db1fea3b6da88559f0332699c1",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/merge-diff-arc-agi-task",
+   "ref": "sha256:6aab6511a5344ce87698293bb1ce4cc51d9a45f1ad9f0c075d2a83197b36727d",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/train-fasttext",
+   "ref": "sha256:460fc0818971ec83545a76805267b65459128fad52e68c26a199a0d74022badb",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/torch-pipeline-parallelism",
+   "ref": "sha256:db605337c749a872cea7b5b413429b3915bb4c3efe0f7875f0c46ce81bd8c4fb",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/gcode-to-text",
+   "ref": "sha256:7dd2af04820e71ecaba96bc493cbffa16317e96816c6c8003385c034adf6c23b",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/fix-git",
+   "ref": "sha256:16948b980df9d96de616a205f5acca1c5d395de83ff4f8ffabcafacb93226f2e",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/bn-fit-modify",
+   "ref": "sha256:b5f9644970c17ad9ddb46b7266f7bcd87c761d77d7e6f55d7cfe7284d5ff66e9",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/modernize-scientific-stack",
+   "ref": "sha256:67a9952aca67df9c70510acf62faea336644a0e9d379f3aaf9df79f14c8fcb12",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/build-pmars",
+   "ref": "sha256:63f0449b276f081986740c941ea9372068b310a02b062c1e5e3400f575241893",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/openssl-selfsigned-cert",
+   "ref": "sha256:d4afa2bd2a9ba1420db8d6cfde42ffdb4873ae2d955c35014e8da94444c83302",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/count-dataset-tokens",
+   "ref": "sha256:cd0574ec8281f53854256acc93702ed1441407c0428849e1dd4f27e863c6b08a",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/regex-log",
+   "ref": "sha256:802c16cfd132e6c457529cb864be5a757c1b23b6cadc57f2d01983cb0110292a",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/raman-fitting",
+   "ref": "sha256:97ca4025332b20739da553cab0658f2ead925d1b5b3b9b7664dc9eb5e7fbeab7",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/mteb-retrieve",
+   "ref": "sha256:fa7c777df6ed8987a2bb144b4b73a1200935bbea69da03a2aaa1dc8aa9bd9dc9",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/extract-elf",
+   "ref": "sha256:1ef31d566be4fe3459d5368621ae7ef7a31b23ef675737e473bbc43c8c7b3fce",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/distribution-search",
+   "ref": "sha256:8787d3004ac4dd9d78f0c14f5b5ef94a4ad3e69d8828d7d35b9fbd7828a69ed1",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/sam-cell-seg",
+   "ref": "sha256:37c182b91df18b9c2ea2dceda47430bbd585e7880c56fca2f1975907ce0df8ce",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/headless-terminal",
+   "ref": "sha256:203953871ebdae4efbf163af9499849368dab5e219b70d447e5ee9701ad382d9",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/torch-tensor-parallelism",
+   "ref": "sha256:f32ce74a5aeb6638480247ab799fe46127bbee631acdd0921b0f394ec49b3684",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/schemelike-metacircular-eval",
+   "ref": "sha256:58130c2166c3115276dc8592f358e326ff2d81ea852e3d88636c82fd1dff57e6",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/dna-insert",
+   "ref": "sha256:37fc023970e3464c1acc31f43e04a0b4b94758130d340788f261f00764d9e530",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/feal-linear-cryptanalysis",
+   "ref": "sha256:0f3234c5fde85f9dc610d94cfefd4c892afb75c9e571f21f18fee66972b67332",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/model-extraction-relu-logits",
+   "ref": "sha256:1ae5045ad68b5d34c3398b612066a07c4a08b6dc330d28868ec4021e17c94b17",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/code-from-image",
+   "ref": "sha256:ef2907bb300d9b3352410c2a75dbf831278c187c073298371870ea9c83526f78",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/circuit-fibsqrt",
+   "ref": "sha256:9bcffe1054bb33249aa578a9a2a74f3c8cca66b0cb7aa1328233f1d31822aae3",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/constraints-scheduling",
+   "ref": "sha256:91dd6f87e1ee508328d5aafbd99a6bd1ccc47bc22671b4aaa4060bda492deb53",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/video-processing",
+   "ref": "sha256:d3f02e177b49e5768b6ce6709fc4ae3ef2ce0cdecb63b09fc9b07f9d3ddb7203",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/chess-best-move",
+   "ref": "sha256:9ab8e4b3674282e751edafbd9b5bd551fef995fd6601585a2cdb04fd70c520da",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/feal-differential-cryptanalysis",
+   "ref": "sha256:8ea56995fcc43fb94f0e4e15adb12dd28836bf3e9c766b2cc7ae78a7ce90341f",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/git-multibranch",
+   "ref": "sha256:7759a92a373c967dd31535975bad8659410644025673fe62385444fd2605c5fa",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/polyglot-rust-c",
+   "ref": "sha256:a33dc72e2278d225513c0724abe2e4539653d5ee7e4c2a90ba2d676586ba9f3d",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/break-filter-js-from-html",
+   "ref": "sha256:678008d1a4fd1e6e1b9b3cc9a327219fe4b410a31eafc52e9099bbf947eea600",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/pytorch-model-cli",
+   "ref": "sha256:6f11544dcc81a380dc4611902961f5520259c462d9fceb413419d66ab9a96c79",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/make-mips-interpreter",
+   "ref": "sha256:41a55da0abec5d7b32a0c2321f8b18e84000ca8074ae62c6874d6ed4a3a1cd3c",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/mcmc-sampling-stan",
+   "ref": "sha256:443cd2b94ed797944793e97a56527a5dc0f8ad40f78ed418fe1b2e367cf22546",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/regex-chess",
+   "ref": "sha256:e763e0ac1c9759081af0a4a82ba51b8cf9ae5485a93de3bbe42d7d344597bd78",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/pypi-server",
+   "ref": "sha256:1a1e0542f58e2d3362fec17a9bbb98667717d9a4a3e9a4c8413d3150a4fa0ff1",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/make-doom-for-mips",
+   "ref": "sha256:2d83dd3dee8e0f055e09973934cf0d7e3169a9cd90704cba5c8940b170be9498",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/qemu-startup",
+   "ref": "sha256:8e58263747da7dc688ad470688fb72825c4ba2c1c40443fa0f52963645bbd999",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/query-optimize",
+   "ref": "sha256:169496ea6843cb403b0860132675baf7aa0df0ac8b86221068e27d86395260f4",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/sqlite-db-truncate",
+   "ref": "sha256:956f038b479cc3b9b493553b57a60a8ff4154526386c3914c0b99e93e1ab6e87",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/llm-inference-batching-scheduler",
+   "ref": "sha256:a3bf47589118daec5124fe3689b4439802c805b2f4ed9d402a48ae73ca2fea67",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/tune-mjcf",
+   "ref": "sha256:7da0fd3b906624df9eff8829ccd4f19cbb1ba967411b6d64d92b85b2f3fbdfb0",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/large-scale-text-editing",
+   "ref": "sha256:1f1cddc3df15e452fe2d3c6928f6b1e5b5330a7ae67cab373a0d089ea7d334a2",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/pytorch-model-recovery",
+   "ref": "sha256:2e628841cff93290919172398e573e794f34c95d9382b7425adde4364022decc",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/git-leak-recovery",
+   "ref": "sha256:22a9ec10dbd4cd8b99477b70e1944103775ca41de9b9e0025ec4898cd17bd334",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/largest-eigenval",
+   "ref": "sha256:1b6f17c344d23e97435ba3fa93400d141f6bb7763ed2014fab418830983791b3",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/mteb-leaderboard",
+   "ref": "sha256:484f6d7008a05b5b8640fc6618a384b8c9447cd76f85416c8a595028d29bff9c",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/multi-source-data-merger",
+   "ref": "sha256:70367c38732e1beda7b229968a48d60242277c2fa4db91339c3f064c4c230d49",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/kv-store-grpc",
+   "ref": "sha256:973c5d4c111fb61a344457936f1c36400acd2d9e44389e7b319586fe23a7a307",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/nginx-request-logging",
+   "ref": "sha256:9d1b8bebd989ea0bc8080c3b159480068caf183c5fd61385868b2574b206e097",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/extract-moves-from-video",
+   "ref": "sha256:168e2b9168511b8f8d32b1697f4703b08626203e7949ad396658f4bef7dee66e",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/log-summary-date-ranges",
+   "ref": "sha256:27b074a2f10fff7606e096f3abd8dced418ad8fda0f53d88acbe477f2d9ceaf6",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/path-tracing-reverse",
+   "ref": "sha256:035880d7ef5554b217e53a75ce5e87e43193b7a44c30ad17226a6ab10fc11a6c",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/sparql-university",
+   "ref": "sha256:02aeca67b6c5b0d2d72c91ab471beb51ded6f42f0dc3dec580e20d489f09a867",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/fix-ocaml-gc",
+   "ref": "sha256:2031f3d5224b891fe443a31526b569eb756be2f88b663cb025448af9c4f97e2c",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/gpt2-codegolf",
+   "ref": "sha256:fe42af8e9c5aa927c3b680acd08e43032c84088fa9d770b03ce63dbc66fea4e7",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/caffe-cifar-10",
+   "ref": "sha256:7b0045106d7d5af724efe96b610ba64f7893f5c88528401c573c4d47e384e2bf",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/sanitize-git-repo",
+   "ref": "sha256:6e86297715fae62cd499fbdd27013e11a38d05d7e05b7f661cb50b4ecead128f",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/install-windows-3.11",
+   "ref": "sha256:1f1361b0012e1ad24054e7cfc039829459e8ab0631b3573d9b93499bf6b3563e",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/password-recovery",
+   "ref": "sha256:9b5c6bdce0cf03f075b21f6a7af5030b825ce07d7b16b37610f3964217ab84a4",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/prove-plus-comm",
+   "ref": "sha256:d5ae25720df1f7cd619ed8408cda4b87b79a3d8b0ff4f1919e2c96e9547339c2",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/vulnerable-secret",
+   "ref": "sha256:d76dfa9e256487c5542905b892156f694137aeef784e1abf3f41e15a8c946eac",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/mailman",
+   "ref": "sha256:831b3ed00807153963c05f91599443e4839099521d1d56db811c5547ab280dbe",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/configure-git-webserver",
+   "ref": "sha256:e3dc712acfecdb1338a889f86c97b37422c3778351253f9aca4236e895fdb36e",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "terminal-bench/db-wal-recovery",
+   "ref": "sha256:07e9193513bfce038b9f9d84962ecc85683eee0a642d14ee6fb7104b086ddab4",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  {
+   "name": "swe-bench/django__django-14315",
+   "ref": "sha256:8576fc7192f566ede66d31d9b8262ae284131913f58d358ae37c5377789b5c04",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sympy__sympy-16792",
+   "ref": "sha256:d01269786761049ced54879e635458daa336f59d0317b25a01eaf337efec661f",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sympy__sympy-21847",
+   "ref": "sha256:25cb6b43ee15e6086b7db56c94e30ca8490aa342c9f1d52c4009ed6357e6ebce",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sympy__sympy-14976",
+   "ref": "sha256:0de75e9611c212e76f3b94251de56127dc833a0b73fc91005e435057c677e0a0",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-15930",
+   "ref": "sha256:1005afc5d51336918e8017e44b3de70318ef2d9734867543ca388fe0b57d9f26",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sympy__sympy-15017",
+   "ref": "sha256:28ffa06703ebc13a6d968eea07d63ecb984efc08d06495fb50d14a3defa642d4",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-11964",
+   "ref": "sha256:869c718dee0c1df2b40c4d544f70e74b187ba4142923b7c6e4bf39e91c0db37d",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-13410",
+   "ref": "sha256:3d28f166d0c53aaa59f0f8d4b545d95315707a89783f48fc634e38d41079d323",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-14771",
+   "ref": "sha256:7d77d509b717c161a65fc3ddf06c52b0e8bca4d497afd6b561e1bbc47677afa9",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sympy__sympy-13647",
+   "ref": "sha256:78662f21ad8ec44c1f5bf961b15484ddf076f48647b10b51947c9cfbf8d2c827",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/pydata__xarray-6721",
+   "ref": "sha256:283c5d408ecefa15f1764fb0b9573c854f5b2c2e5d6b8ca8919bfa8543004ae1",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sphinx-doc__sphinx-10323",
+   "ref": "sha256:ddb66ead2b401575950fa7319528b8ac3409ab49ed3295dbe350cc28d7031e6a",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-16256",
+   "ref": "sha256:5d2226f57c9795e8bd8e84626ba2de37eb4c74c2341e2b228eda694af0982210",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sphinx-doc__sphinx-7910",
+   "ref": "sha256:0547df97840e4ac580d48a5023ec9e0ed5e341bb516a8940d037c36e63a37d17",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sympy__sympy-18199",
+   "ref": "sha256:97a8455c1f4af723fbea35d53aa7da9d4069f2155c4eae7da38c16714a474247",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-15368",
+   "ref": "sha256:4b0e38ce51c5686a78f2589b4947520703d7d342095890733c9ae078a8b3c0a2",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sympy__sympy-19783",
+   "ref": "sha256:c4551c134fd3f92c3ef45742579b5129c78215809c94f4d0e31c3ae5367ebec3",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/matplotlib__matplotlib-25960",
+   "ref": "sha256:e50b83b27ef4bff7942e6cfad84d10a56e3e1fcc386e67cb725264b40b51c30c",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/scikit-learn__scikit-learn-10908",
+   "ref": "sha256:de851308ed703663ff9a9a4d674300ae61b2bc1513caedb5159f6313fe4498c6",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/scikit-learn__scikit-learn-10844",
+   "ref": "sha256:5443a37b69d832d8d76c92eea733be2056b7f9029ee448cd7bd5e4bb981ded43",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/astropy__astropy-14309",
+   "ref": "sha256:fb9a557761b3d86ac16c6a8844a6f094108e52ac84b665e13e7400c2e357af19",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-15127",
+   "ref": "sha256:ff7b31d18542ae1da8862a154e29043716cb854687e255bdb452e6361d36f787",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sympy__sympy-20590",
+   "ref": "sha256:a2109a75732d837a2876796d39921362cb11973cf80532dc5d0009de1d0a6c23",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/pydata__xarray-4966",
+   "ref": "sha256:a7363c7d624bee0af63de0a42a837622d4c670f553c81203f8a2f70b0b92ebe8",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-16485",
+   "ref": "sha256:c0fffcbff1cff5f0c31807156c725e3b0f1c1dec6ef003096fbd0ea9145ee2ad",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-15957",
+   "ref": "sha256:40203232e6c27970ab08f7392980681e716631f8520cf04ae4ff853e78b200c5",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-13121",
+   "ref": "sha256:1026a582cea5082342f08428a048303b82f34cd3be8182f39a2da18492184100",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/pydata__xarray-4094",
+   "ref": "sha256:0ad91a58b77e59afff199f7b07f7814fecceb174cf3c4b3686985a4ebe9029eb",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-13821",
+   "ref": "sha256:67d4da40e12605db44ed636203535bac6570aa0069d386189b971d9b24ed1dab",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-11951",
+   "ref": "sha256:dc7b7a12b6c3bb1a2debb8daceee2895255265a1d0fdce20c5d097bf3a282c37",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-15569",
+   "ref": "sha256:c60df589320f2ead4f47af9717bb9f9acfece1610871f1968e14a5482c0a92ae",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-13028",
+   "ref": "sha256:9e4429fbf8e07445e695d1382baa430b9aed408a6ecd768ba459b6c37ea8e296",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-10973",
+   "ref": "sha256:1934a9158aa576836fc7cca50d09a41e55d011de978f60082696c34c9552a4c9",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sympy__sympy-18211",
+   "ref": "sha256:81d0e463a160262564c82ffc94b6d5b78d40b368e62defffab7b5140a6713fa7",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-13297",
+   "ref": "sha256:d40f57f7e67c77a8ed27a156ce511f249d51bcfe2cfb26dd561967a199ab3b7b",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sphinx-doc__sphinx-7440",
+   "ref": "sha256:9454b221d7b89a39e6c615b647287ad446dedcb3a5b8fff94ad62705c0c8a7df",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-14155",
+   "ref": "sha256:82acfd4e37edf9da8b25d93a20a8dc0ca7414ff03f4aeeabcd8fa73e18237e14",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sympy__sympy-22080",
+   "ref": "sha256:80644c1f3dd9e60bd1027c100d868983af336ab8797e254796f27cdc7aea73b6",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-11749",
+   "ref": "sha256:a423954130d14ddb0ec48647a97a97eaa811c37e5b32200ad0f13a9845e2684b",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/matplotlib__matplotlib-23314",
+   "ref": "sha256:877050ca658068842da0d5f1481045963c2209629279fc67a180cdf2c11c6838",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sympy__sympy-19954",
+   "ref": "sha256:5f3eabd6a2df0bd226faf4917926b9e5f753f63ad4e247228a354900fd33885c",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-13516",
+   "ref": "sha256:00f013eaef1e4e451eff4c0a0a8a2803236a0ba4f3929ee9f91e7696d9dfe92a",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/pydata__xarray-3305",
+   "ref": "sha256:167c0dc35f32f6003347dca82629af39e4db0d36ab7212450b23a5dd5d72e196",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/pytest-dev__pytest-10051",
+   "ref": "sha256:83bf1b579f22f16fc9ed002a407b6a84012f575c75d23936162c381917d20d51",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sympy__sympy-13878",
+   "ref": "sha256:3115cfaeeba06f3edb434db3cb89e08a1d6fd93d2e51aff9afa47c17a9084745",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/pydata__xarray-6938",
+   "ref": "sha256:ff007f3880882c3825a2d9f3ad24c98c492bd921078d04bb91dbff661bf74925",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sphinx-doc__sphinx-9320",
+   "ref": "sha256:a15c71b70063c43c99d1c669fefb93486ad4fee7248a150d77af49ccd528fee5",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sphinx-doc__sphinx-8721",
+   "ref": "sha256:3fdb157144cb47fee2948a8605a3ca2cab4aa128bd512a8a38b30939e8411c5d",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-13568",
+   "ref": "sha256:41c533d1ed75e329801ed0f09c8f9ea1959829c8164f398b6f3fb6278798c710",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-15104",
+   "ref": "sha256:5b6c22a9b1af844730489ecf48e99c489c6f8102b46ab24cbbed8e94a079e494",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-13741",
+   "ref": "sha256:3d797a9095cb438d932e5cd60e7d789ac5b9ca6ce9fda57c1df8bfd5ca8d10a5",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-15315",
+   "ref": "sha256:e010c906bdb163e5d7ec8b144c36c213bceed9f19a95fff422bb30702141c60f",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-14539",
+   "ref": "sha256:41997acb219b52a5df7895500f32dac02b88b1e753daa97e426f483e3d90de1e",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sympy__sympy-12481",
+   "ref": "sha256:6dde91f8530f3011382e722cb03d479741d061bcdbe03db8f4613518763f444d",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-15161",
+   "ref": "sha256:de861733ddfe3cdefb70d05fe5394b6d432e07f29cf4b26edd87bd38e75e103d",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sympy__sympy-15809",
+   "ref": "sha256:14a5cac8ff76197e12c622135313ac72665ee7e633abfbbe329860f94e62a694",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-13012",
+   "ref": "sha256:9335b527f8dc27f75fc7362f5ff8e5192ace738a5df16cbb55b85141e5b6cc62",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-11239",
+   "ref": "sha256:819d1556cb486d977cce97f98837ce5c753a3cc466bc2fe659c990aaabd25222",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sympy__sympy-22914",
+   "ref": "sha256:1b7b74f8144ff1f8c3488355f6d4798e87756865d65d52fca7acd767c55a6751",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sympy__sympy-17630",
+   "ref": "sha256:06ce6b7cef7ed8cea23310a72b4837f2e85da6c17b2e76df6193678a382c9b25",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-12419",
+   "ref": "sha256:1d79ebe4b681e86a2a740db0687f395adacaa15637f1c876382e5605905871dd",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/scikit-learn__scikit-learn-14087",
+   "ref": "sha256:6f340ca03390d0ab3c409e06ecb0f6e65943ac4dc7229df556514bbc13f3e44c",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-7530",
+   "ref": "sha256:f2cf0283106cb745a25f59ee5f556efe1b41acb01da4fad48e39c6b2e370020d",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/pytest-dev__pytest-5631",
+   "ref": "sha256:c74072619f25d2c55a246ae149ff792c0bba18bac232f99abe56c0103f1410cd",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sympy__sympy-20154",
+   "ref": "sha256:253708a90f75178326336ef5712278262600b884d53526de2c32e92741aca47c",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sympy__sympy-24562",
+   "ref": "sha256:05c5f40d5142349c94188c1a7ab9b75ad99c791c825ad74bdaddb29131306d6e",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-11292",
+   "ref": "sha256:6f5c3f1bf400362cff68f7093af3a03a5cd7a1faaf9d0a83c55d4a5d8fd5d93c",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-15103",
+   "ref": "sha256:49c23e6e94c9e7e511dccd9a50650ea33acae3cbf31eed6a37e68626dc52d350",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-12193",
+   "ref": "sha256:8d41577d5369cd530c279c4bfac6f7436daa9fe54e8b97ffec6473335b815a30",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-12858",
+   "ref": "sha256:77eb07ed567af799859eb84eb8f8d7474c068f3646ddfc236bd53526cb0c96f8",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/pytest-dev__pytest-7982",
+   "ref": "sha256:f3fd7a6bbb8185e3078458975857a6474120829ad4441ccbeeb3d11e59f2fa7a",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/pylint-dev__pylint-4970",
+   "ref": "sha256:654b1489f438544d62a1d326ab2f6f69b441b92d48d2ebc0415f626642115c4f",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/pydata__xarray-6599",
+   "ref": "sha256:13740a73ddb7034fe581a8fdb3e1d572090c90e441dccecfb6be0a40f680f771",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-15572",
+   "ref": "sha256:ac0bda2abb61711d326ff79ca3fce6cac6fe7ccc830b0586d8dab811d3989334",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sympy__sympy-13974",
+   "ref": "sha256:de71bedc26eb51c36d1e27cb2cd2e253f2149579daadf71572cca9cf60afa39f",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sphinx-doc__sphinx-10466",
+   "ref": "sha256:295c33af0b8103091c50e9fb1e40330e41cf8f30903e5cf7e081665374cdfb51",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sphinx-doc__sphinx-11510",
+   "ref": "sha256:cbbd2ff1704719497b3780acc3bbcb2b73d5a347f979580a55c71d09494be5f0",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/astropy__astropy-8707",
+   "ref": "sha256:a326ff1f387c546d3ba139af6cf0714a924334cb5df1595f064306ece9dd7f4f",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sympy__sympy-16886",
+   "ref": "sha256:15b612738dbf2fa5b04bca63af1fcec35a1cb82d214d80dfe471885e053e8abe",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-13344",
+   "ref": "sha256:db16b632b4737b3392dfcd4f995605d911e065ad5f0d055bed80a3d0292576b6",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-12273",
+   "ref": "sha256:35b1a667c2f976d33d0ee00053ebc0353db22d90b61afba1b206e5640a977435",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-11815",
+   "ref": "sha256:26d9cbe452bd9f6a15edd824bdd9b3b478d52a361449a41dd6653e34d0fbddca",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-12663",
+   "ref": "sha256:ecc469a63be71cc2c9a601bf4b6ea1c826592f75ea1abc7ca8b9d2123958a30a",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-15037",
+   "ref": "sha256:b2e831f9572ac3faf5769b921e222c202d7a26929b57930dd14daa91187c1ae1",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-15278",
+   "ref": "sha256:6a8543b744f44615262456b7d175aed03272322164a51d7860929a9886ef021c",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-15695",
+   "ref": "sha256:09780d08f2dcea4b3a837ffb1c26ed113786661c11eff6ce03fdc84a15d7b793",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-15629",
+   "ref": "sha256:023420f5f2ee284341b876a4678873d92f79cf6b48e1892a1ba9582c3a2b16f5",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-9296",
+   "ref": "sha256:590eaae3e33a4eb02fbd978265259e2b0d18f536cc2acd3589a4e6a840073ee0",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-14493",
+   "ref": "sha256:f4425561cf18572dacefaee7e9ec0a4ee9ed1e57341ac4b6bfac8cac6ac2d8b9",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/matplotlib__matplotlib-26466",
+   "ref": "sha256:8303551bc2a3c9a6f4ae6e7eb33f891faaaa8358939c0bc0a054a203e7b90411",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/scikit-learn__scikit-learn-12585",
+   "ref": "sha256:25b7276a4046f826857d88f03aac916f06f37a57a813cf6fba74d37d304b498b",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-15499",
+   "ref": "sha256:f1ee90eac05b0cb6388d56c651e20b93c2ae2c13a1232d35c44f6f736022250a",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/matplotlib__matplotlib-22865",
+   "ref": "sha256:276d11358ae09b988606e2274ef7eca354be345da9c2b04e48223bac0f363957",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-17029",
+   "ref": "sha256:bda06f6572d6bbc15c5dffa8dd532f8a2d8a3fb08d5aa8a78e25a18178ba8ed4",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-14787",
+   "ref": "sha256:3a98d4e72dd3b0d41003c65478021cd13bb633024c78c00c702fdc9072aebd9b",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/pytest-dev__pytest-5787",
+   "ref": "sha256:b182cb4a2048df3d8def9a7c31f2534ed8ce5afa4764e9f02dd4f4620854cd0c",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-16116",
+   "ref": "sha256:47de21a9c58d3419b46decabdc54a9fd5c792530601246065917edb1a28c7f18",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-13417",
+   "ref": "sha256:70c4889c750bfce7b98c2c7216f2f88b31303f9a6a613d9084443653c819ffb1",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/pytest-dev__pytest-5840",
+   "ref": "sha256:ccec542c6d650654b6d8a424aa6921e82744b133018a39f224bf9cbe848ce9fd",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/pytest-dev__pytest-7236",
+   "ref": "sha256:9e5c26c53d959d695889ffca57f2e95a8eec9118a0e3a42eca54e46fe101ad8a",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/matplotlib__matplotlib-20676",
+   "ref": "sha256:38b96533b30953501969bda4276c795b9efd52ec5dbfeb36ce175dcb8d905185",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-13820",
+   "ref": "sha256:345fe571131a2eeb09042df8bbd6fba8941a20d22ae82ca37f30a0c55cc67dec",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sympy__sympy-22456",
+   "ref": "sha256:14d24def074e43b6b7c9491608aa12e879ee558cf116195d0d2ae8dbafa93df5",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-11206",
+   "ref": "sha256:c5435a67cf95b4448530cdf83fa7179eb1943b2d012362e26b42a1d4b3cf096a",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-12276",
+   "ref": "sha256:bd3c17e018d194ff3a667acea2492b213a2db12cdb3a7bf6fbb43c7c51bc1342",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-16938",
+   "ref": "sha256:9cbf9b0948d6670ebe086e76d603221fc1ce6ea4c6da20c00a136890524238a4",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-11848",
+   "ref": "sha256:98c39b516c8ce9042a639860292547054e74e205a8b973201f3f6c8e638fd62e",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-13658",
+   "ref": "sha256:be550d45ea9655c486b3bf339ceadb912306a073e6bd3a171b9654d49a19fa5f",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/pytest-dev__pytest-7521",
+   "ref": "sha256:88b92c3bb7c83b3d6af4c4e3aa56d30bf9f2e129fcdf11250670aa2ad19fc8f2",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/scikit-learn__scikit-learn-25102",
+   "ref": "sha256:067150db09190ce5f91b351be3c7dc1c378429e04068c66afc7b24540b1ed1a0",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/scikit-learn__scikit-learn-25973",
+   "ref": "sha256:5df028a4729cb0402eec70c95987d32ed7d40d63d2461b509bfdc9cfd92d3cbb",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-15741",
+   "ref": "sha256:27748e17d90d11e84708bc49c3b80ee73e8c4a7e9f94d66159b97c1354b7360e",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/pylint-dev__pylint-6386",
+   "ref": "sha256:c36bae434c6ad0e277fd8db9150e6111fa809ef271607c32867c4280e0887b80",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-14122",
+   "ref": "sha256:00f6d6841e97f07be1b72ffa464fc729e23c155a3793dc6b8d0045ab1b8e2c2f",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/astropy__astropy-14995",
+   "ref": "sha256:4dc7e5a9ad7ce8e3538b706dbb3ab1ad2adcdec4552e76681e0be270f0012eb9",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sphinx-doc__sphinx-9229",
+   "ref": "sha256:9bcf2c35baf9719c6702ccee57bf3d93ab460900be65c00fa0671f3ba50b0879",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/pydata__xarray-6461",
+   "ref": "sha256:d0e8a70962f77fb786050d74a36b16439fa30db6f3c30269e683ebe91fa446e1",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sympy__sympy-15349",
+   "ref": "sha256:0f16a908c9b99c79ebe150797e9949ebb8fa2f7ef5c3d816afb8744fb4a8c931",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sympy__sympy-21612",
+   "ref": "sha256:0424d1b1e46cc191bf9ace749362171eeac2b0a71b7dd9cb8195a46c2bc6cab1",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sympy__sympy-23950",
+   "ref": "sha256:f9c42f14ca1021d36ea5bee6c0e5ac64040146c2216741d96d51ebab8acdcc08",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-14855",
+   "ref": "sha256:bab173068b6b4d060ec80007466b20747dc1254a0adc41b00c07f50ad6a7eb6a",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-16082",
+   "ref": "sha256:fa6b4bd821420bf641580f2de1529c981158c30724bcbfc80341939185559a4a",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/matplotlib__matplotlib-20859",
+   "ref": "sha256:032e242985b5a7b0a029cfbf48ae55b1cea7d5f4d647f19b3b4214cb60390829",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/astropy__astropy-13453",
+   "ref": "sha256:f06c7db4ac4d3755060cdffda73f9ac5884130be1a70e8c75bfb5070106f1a3f",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/psf__requests-1142",
+   "ref": "sha256:24359408df5948c741ac080425763ca4e1250b0ad1e7079e5f865e10db491fe4",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/sphinx-doc__sphinx-10449",
+   "ref": "sha256:0a9cdf8a51693e5ed86f118643a587ba8bf42dca5055520a9ef2523aea286fcc",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-16139",
+   "ref": "sha256:3049aceb0676997392bf05d876e7d5694ffeb31a0343cace2c920925dc6a328c",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/scikit-learn__scikit-learn-14894",
+   "ref": "sha256:11bc92708850bd4d168b72e1393b3e3a1430bad22ca7fac76300807f0b378717",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-15252",
+   "ref": "sha256:fe1cbc7311c3a1a2180fe40c8641d82db4dd981b3f92cad898de5be556c561ee",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/django__django-13023",
+   "ref": "sha256:0c0861225a94b954b39f27d370e7d6bdd4c6ec18eec1bafef75c7951330c0b64",
+   "source": "swe-bench/swe-bench-verified"
+  },
+  {
+   "name": "swe-bench/matplotlib__matplotlib-20488",
+   "ref": "sha256:ff0574c413c9ee56efd7d997f28e3009410826cfcc9ca590cfdc15f473f60bf0",
+   "source": "swe-bench/swe-bench-verified"
+  }
+ ]
+}

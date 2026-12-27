@@ -8,6 +8,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::post;
+use recode_gate::programs;
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -107,7 +108,8 @@ async fn snap_screen(
     if interactive {
         cmd.arg("-i");
     }
-    cmd.arg(&dest).stdin(Stdio::null());
+    // After the time it would go on, and wait for a click that nobody expects any more.
+    cmd.arg(&dest).stdin(Stdio::null()).kill_on_drop(true);
 
     let ok = tokio::time::timeout(Duration::from_secs(45), cmd.status())
         .await
@@ -337,32 +339,20 @@ async fn extract_url_blueprint(
         let shot_arg = format!("--screenshot={}", shot_abs.display());
         let profile = std::env::temp_dir().join(format!("recode-bp-{}", now_ms()));
         let data_arg = format!("--user-data-dir={}", profile.display());
-        let status = tokio::time::timeout(
-            Duration::from_secs(12),
-            Command::new(browser)
-                .args([
-                    "--headless=new",
-                    "--disable-gpu",
-                    "--hide-scrollbars",
-                    "--no-first-run",
-                    "--window-size=1280,840",
-                    &data_arg,
-                    &shot_arg,
-                    &url_str,
-                ])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status(),
-        )
-        .await;
+        let mut shot = Command::new(browser);
+        shot.args([
+            "--headless=new",
+            "--disable-gpu",
+            "--hide-scrollbars",
+            "--no-first-run",
+            "--window-size=1280,840",
+            &data_arg,
+            &shot_arg,
+            &url_str,
+        ]);
+        let shot = programs::output_within(&mut shot, Duration::from_secs(12)).await;
         let _ = fs::remove_dir_all(&profile);
-        if status
-            .ok()
-            .and_then(Result::ok)
-            .is_some_and(|s| s.success())
-            && shot_abs.is_file()
-        {
+        if shot.is_ok_and(|out| out.status.success()) && shot_abs.is_file() {
             screenshot_rel = Some(format!(".recode/attachments/{fname}"));
         }
     }

@@ -7,13 +7,13 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
+use recode_gate::programs::Program;
 use recode_tape::redact::redact_string;
 use serde::Serialize;
 use serde_json::json;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
-use tokio::process::Child;
 
 const MAX_LOG_LINES: usize = 160;
 const MAX_LINE_CHARS: usize = 480;
@@ -131,11 +131,11 @@ fn spawn_pipe_reader<R: AsyncRead + Unpin + Send + 'static>(reader: R, stream: &
     });
 }
 
-pub(crate) fn attach_child_pipes(child: &mut Child) {
-    if let Some(stdout) = child.stdout.take() {
+pub(crate) fn attach_child_pipes(child: &mut Program) {
+    if let Some(stdout) = child.take_stdout() {
         spawn_pipe_reader(stdout, "stdout");
     }
-    if let Some(stderr) = child.stderr.take() {
+    if let Some(stderr) = child.take_stderr() {
         spawn_pipe_reader(stderr, "stderr");
     }
 }

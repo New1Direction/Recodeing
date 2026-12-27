@@ -111,6 +111,23 @@ static size_t utf8_sequence(sv s, size_t at) {
   return 0;
 }
 
+bool is_utf8(sv bytes) {
+  for (size_t i = 0; i < bytes.size();) {
+    u64 eight = 0;
+    if (i + sizeof eight <= bytes.size()) {
+      memcpy(&eight, bytes.data() + i, sizeof eight);
+      if ((eight & 0x8080808080808080u) == 0) {
+        i += sizeof eight;
+        continue;
+      }
+    }
+    size_t len = utf8_sequence(bytes, i);
+    if (len == 0) return false;
+    i += len;
+  }
+  return true;
+}
+
 std::string to_utf8(sv bytes) {
   std::string out;
   out.reserve(bytes.size());
@@ -294,6 +311,15 @@ sv dir_name(sv path) {
   return slash == 0 ? path.substr(0, 1) : path.substr(0, slash);
 }
 sv base_name(sv path) { return path.substr(path.rfind('/') + 1); }
+
+static i64 in_ns(const timespec &at) { return static_cast<i64>(at.tv_sec) * 1000000000 + at.tv_nsec; }
+#ifdef __APPLE__
+i64 mtime_ns(const struct stat &info) { return in_ns(info.st_mtimespec); }
+i64 ctime_ns(const struct stat &info) { return in_ns(info.st_ctimespec); }
+#else
+i64 mtime_ns(const struct stat &info) { return in_ns(info.st_mtim); }
+i64 ctime_ns(const struct stat &info) { return in_ns(info.st_ctim); }
+#endif
 
 std::vector<std::string> list_dir(const std::string &path) {
   std::vector<std::string> names;

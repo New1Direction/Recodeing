@@ -18,14 +18,13 @@ use recode_bots::commands;
 use recode_bots::model::{Bot, BotState, NewBot};
 use recode_bots::notify;
 use recode_bots::store::bots::{self, BotUpdate};
-use recode_ext::settings;
+use recode_core::Coded;
+use recode_core::spend_ceiling::Offered;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-
-const MAX_RECENT_WORKSPACES: usize = 12;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum RepoSpec {
@@ -33,7 +32,8 @@ pub(crate) enum RepoSpec {
         clone_url: String,
         slug: String,
         is_github: bool,
-        display: String,
+        /// `owner/name` on GitHub, where the pull requests of its bot go.
+        github: Option<String>,
     },
     Local {
         path: PathBuf,
@@ -114,46 +114,78 @@ pub(crate) fn parse_repo_spec(raw: &str) -> Result<RepoSpec, String> {
         return Err("Repository URL must not contain spaces or start with '-'.".into());
     }
 
-    // Explicit HTTPS URL
-    if let Some(rest) = trimmed.strip_prefix("https://") {
-        let (host, path) = rest
-            .split_once('/')
-            .ok_or_else(|| "HTTPS repo URL must include a repository path.".to_owned())?;
-        if host.is_empty() || path.trim_matches('/').is_empty() {
-            return Err("HTTPS repo URL must include host and repository name.".into());
-        }
-        let last = path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
-        let slug = sanitize_slug(last)
-            .ok_or_else(|| "Could not derive a clean folder name from repo URL.".to_owned())?;
-        let is_github = host.eq_ignore_ascii_case("github.com");
-        let clone_url = if trimmed.ends_with(".git") {
-            trimmed.to_owned()
-        } else {
-            format!("{}.git", trimmed.trim_end_matches('/'))
-        };
-        return Ok(RepoSpec::Remote {
-            clone_url,
-            slug,
-            is_github,
-            display: trimmed.trim_end_matches(".git").to_owned(),
-        });
+    if let Some(address) = trimmed.strip_prefix("https://") {
+        return repo_at(address);
     }
 
-    // GitHub owner/repo shorthand
     let parts: Vec<&str> = trimmed.trim_matches('/').split('/').collect();
-    if parts.len() == 2 && valid_github_segment(parts[0]) && valid_github_segment(parts[1]) {
-        let owner = parts[0];
-        let repo = parts[1].trim_end_matches(".git");
-        let slug = sanitize_slug(repo).ok_or_else(|| "Invalid repository name.".to_owned())?;
-        return Ok(RepoSpec::Remote {
-            clone_url: format!("https://github.com/{owner}/{repo}.git"),
-            slug,
-            is_github: true,
-            display: format!("{owner}/{repo}"),
-        });
+    if let [owner, name] = parts[..]
+        && valid_github_segment(owner)
+        && valid_github_segment(name)
+    {
+        return on_github(owner, name, "");
     }
 
     Err("Enter `owner/repo`, an `https://` Git URL, or an existing folder path.".into())
+}
+
+/// The repository at an `address` without its `https://`.
+fn repo_at(address: &str) -> Result<RepoSpec, String> {
+    // What a browser adds.
+    let address = address.split(['?', '#']).next().unwrap_or_default();
+    let (place, path) = address
+        .split_once('/')
+        .ok_or_else(|| "HTTPS repo URL must include a repository path.".to_owned())?;
+    if path.contains('@') {
+        // Otherwise a part of the login would be taken for the path, and be shown.
+        return Err("There is an `@` after the first `/`. In a login, write `/` as `%2F`.".into());
+    }
+    // A login can stand before the host. Only Git needs it.
+    let host = place.rsplit_once('@').map_or(place, |(_, host)| host);
+    let login = &place[..place.len() - host.len()];
+    let path = path.trim_matches('/');
+    if host.is_empty() || path.is_empty() {
+        return Err("HTTPS repo URL must include host and repository name.".into());
+    }
+    if is_github(host) {
+        // What comes after the name is a page of the repository.
+        let mut parts = path.split('/');
+        return match (parts.next(), parts.next()) {
+            (Some(owner), Some(name)) => on_github(owner, name, login),
+            _ => Err("A GitHub address needs an owner and a repository name.".into()),
+        };
+    }
+    let slug = path.rsplit('/').next().and_then(sanitize_slug);
+    let slug =
+        slug.ok_or_else(|| "Could not derive a clean folder name from repo URL.".to_owned())?;
+    Ok(RepoSpec::Remote {
+        clone_url: format!("https://{place}/{path}"),
+        slug,
+        is_github: false,
+        github: None,
+    })
+}
+
+fn is_github(host: &str) -> bool {
+    let host = host.strip_suffix(":443").unwrap_or(host);
+    ["github.com", "www.github.com"]
+        .iter()
+        .any(|own| host.eq_ignore_ascii_case(own))
+}
+
+/// `login` is empty, or ends with the `@` that stands before the host.
+fn on_github(owner: &str, name: &str, login: &str) -> Result<RepoSpec, String> {
+    let name = name.strip_suffix(".git").unwrap_or(name);
+    if !valid_github_segment(owner) || !valid_github_segment(name) {
+        return Err("Invalid GitHub owner or repository name.".into());
+    }
+    let slug = sanitize_slug(name).ok_or_else(|| "Invalid repository name.".to_owned())?;
+    Ok(RepoSpec::Remote {
+        clone_url: format!("https://{login}github.com/{owner}/{name}.git"),
+        slug,
+        is_github: true,
+        github: Some(format!("{owner}/{name}")),
+    })
 }
 
 fn projects_root_dir() -> Result<PathBuf, String> {
@@ -200,9 +232,53 @@ fn probe_gh_auth() -> (bool, Option<String>) {
     (true, user)
 }
 
+/// `said` without the login that `address` has.
+fn without_login(said: &str, address: &str) -> String {
+    let place = address.split('/').nth(2).unwrap_or_default();
+    match place.rsplit_once('@') {
+        Some((login, _)) => said.replace(&format!("{login}@"), ""),
+        None => said.to_owned(),
+    }
+}
+
+/// The host and the path of a Git address in one form, for comparing two of them: without a login, a port and `.git`.
+/// `git@host:owner/name` is one too.
+fn place_of(address: &str) -> Option<String> {
+    let (rest, between) = match address.split_once("://") {
+        Some((_, rest)) => (rest, '/'),
+        None => (address, ':'),
+    };
+    let (place, path) = rest.split_once(between)?;
+    let host = place.rsplit_once('@').map_or(place, |(_, host)| host);
+    let host = host.split(':').next().unwrap_or_default();
+    let path = path.trim_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    Some(if is_github(host) {
+        format!("github.com/{}", path.to_ascii_lowercase())
+    } else {
+        format!("{}/{path}", host.to_ascii_lowercase())
+    })
+}
+
+/// Whether the repository in `folder` has a remote at `address`.
+fn is_a_clone_of(folder: &Path, address: &str) -> bool {
+    let remotes = ["config", "--get-regexp", r"^remote\..*\.url$"];
+    let known = recode_tape::checkout::git(folder, &remotes).unwrap_or_default();
+    let wanted = place_of(address);
+    let mut addresses = known.lines().filter_map(|line| line.split_once(' '));
+    wanted.is_some() && addresses.any(|(_, address)| place_of(address) == wanted)
+}
+
 fn clone_into(clone_url: &str, dest: &Path, is_github: bool) -> Result<(), String> {
     if dest.join(".git").exists() {
-        return Ok(());
+        if is_a_clone_of(dest, clone_url) {
+            return Ok(());
+        }
+        // Its bot would work on the files of one repository and open pull requests on another.
+        return Err(format!(
+            "Folder {} holds another repository. To use that one, add it by its folder. To add this one, move that folder away first.",
+            dest.display()
+        ));
     }
     if dest.exists() {
         return Err(format!(
@@ -224,6 +300,7 @@ fn clone_into(clone_url: &str, dest: &Path, is_github: bool) -> Result<(), Strin
             .args(["--", "--depth", "1"])
             .output()
     } else {
+        // Not `checkout::git`: it would ask at the terminal of the dashboard for a login.
         Command::new("git")
             .env("GIT_TERMINAL_PROMPT", "0")
             .args(["clone", "--depth", "1", "--", clone_url])
@@ -235,7 +312,7 @@ fn clone_into(clone_url: &str, dest: &Path, is_github: bool) -> Result<(), Strin
     if output.status.success() {
         return Ok(());
     }
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    let stderr = without_login(String::from_utf8_lossy(&output.stderr).trim(), clone_url);
     if stderr.contains("Authentication failed")
         || stderr.contains("could not read Username")
         || stderr.contains("Repository not found")
@@ -259,22 +336,7 @@ async fn switch_active_workspace(state: &Arc<Shared>, canonical: PathBuf) {
 
     let _ = tokio::task::spawn_blocking(move || {
         let Some(dirs) = dirs_opt else { return };
-        let mut recent = settings::load(&dirs, None, None)
-            .map(|l| l.merged_untrusted().ui.recent_workspaces.clone())
-            .unwrap_or_default();
-        recent.retain(|p| p != &canonical_str && p != &prev_str);
-        if prev_str != canonical_str && PathBuf::from(&prev_str).is_dir() {
-            recent.insert(0, prev_str);
-        }
-        recent.insert(0, canonical_str);
-        recent.truncate(MAX_RECENT_WORKSPACES);
-        if let Ok(val) = serde_json::to_value(&recent) {
-            let _ = settings::write_setting(
-                &dirs.settings_file(),
-                &["ui", "recent_workspaces"],
-                Some(&val),
-            );
-        }
+        crate::workspace_api::keep_as_recent(&dirs, &canonical_str, Some(&prev_str));
     })
     .await;
 
@@ -284,10 +346,8 @@ async fn switch_active_workspace(state: &Arc<Shared>, canonical: PathBuf) {
 fn project_summary(bot: &Bot, active_path: &str) -> Value {
     let cap_usd = bot
         .cloud
-        .orbd
-        .max_micro_usd_per_task
-        .map(|m| (m as f64) / 1_000_000.0)
-        .unwrap_or(5.0);
+        .worker_cap_micro_usd()
+        .map(|m| (m as f64) / 1_000_000.0);
     json!({
         "bot_id": bot.id,
         "name": bot.name,
@@ -339,6 +399,13 @@ pub(crate) async fn list_projects(
     .await
 }
 
+/// What one task of a project may be allowed to spend.
+const TASK_CEILING: Offered = Offered {
+    default: 5_000_000,
+    least: 500_000,
+    most: 100_000_000,
+};
+
 #[derive(Deserialize)]
 struct AddProjectBody {
     repo: String,
@@ -368,6 +435,16 @@ pub(crate) async fn add_project(
     body: Bytes,
 ) -> Response {
     let req: AddProjectBody = guard!(parse(&state, &headers, &body));
+    let max_micro_usd = match TASK_CEILING.read(req.spend_cap_usd) {
+        Ok(cap) => cap,
+        Err(error) => {
+            return json_response(
+                &state,
+                StatusCode::BAD_REQUEST,
+                json!({ "error": error.to_string(), "code": error.code() }),
+            );
+        }
+    };
     let spec = match parse_repo_spec(&req.repo) {
         Ok(s) => s,
         Err(msg) => {
@@ -375,7 +452,7 @@ pub(crate) async fn add_project(
         }
     };
 
-    let (canonical, slug, repo_display) = match spec {
+    let (canonical, slug, github) = match spec {
         RepoSpec::Local { path, slug } => {
             let Ok(canon) = std::fs::canonicalize(&path) else {
                 return json_response(
@@ -397,7 +474,7 @@ pub(crate) async fn add_project(
             clone_url,
             slug,
             is_github,
-            display,
+            github,
         } => {
             let root = match projects_root_dir() {
                 Ok(r) => r,
@@ -430,7 +507,7 @@ pub(crate) async fn add_project(
                 }
             }
             let canon = std::fs::canonicalize(&dest).unwrap_or(dest);
-            (canon, slug, Some(display))
+            (canon, slug, github)
         }
     };
 
@@ -441,8 +518,6 @@ pub(crate) async fn add_project(
         .filter(|s| !s.is_empty())
         .unwrap_or(&slug)
         .to_owned();
-    let spend_usd = req.spend_cap_usd.unwrap_or(5.0).clamp(0.5, 100.0);
-    let max_micro_usd = (spend_usd * 1_000_000.0).round() as u64;
     let delivery_mode = parse_delivery_mode(req.delivery_mode.as_deref());
     let switch_active = req.switch_active.unwrap_or(true);
     let project_path = canonical.display().to_string();
@@ -475,11 +550,10 @@ pub(crate) async fn add_project(
             .unwrap_or_default();
 
         let apply_cloud_prefs = |cloud: &mut CloudConfig| {
-            cloud.orbd.max_micro_usd_per_task = Some(max_micro_usd);
-            if let Some(day) = cloud.orbd.max_micro_usd_per_day
-                && day < max_micro_usd
-            {
-                cloud.orbd.max_micro_usd_per_day = Some(max_micro_usd);
+            // A project that is added again keeps the caps it has. One that is named holds, and is refused
+            // when the cap for a day does not cover it.
+            if req.spend_cap_usd.is_some() || cloud.worker_cap_micro_usd().is_none() {
+                cloud.orbd.max_micro_usd_per_task = Some(max_micro_usd);
             }
             cloud.delivery.mode = delivery_mode;
             if delivery_mode != DeliveryMode::PrOnly
@@ -516,7 +590,7 @@ pub(crate) async fn add_project(
                 responsibility:
                     "Project assistant: coordinate tasks, preview links and always-on apps.".into(),
                 project_path: project_path_for_db.clone(),
-                repos: repo_display.into_iter().collect(),
+                repos: github.into_iter().collect(),
                 cloud: Some(cloud),
                 ..NewBot::default()
             };
@@ -606,7 +680,71 @@ pub(crate) async fn activate_project(
 
 #[cfg(test)]
 mod tests {
-    use super::{RepoSpec, parse_repo_spec};
+    use super::{RepoSpec, clone_into, parse_repo_spec};
+
+    #[test]
+    fn a_login_in_an_address_goes_to_git_and_nowhere_else() {
+        let typed = "https://me:not-a-real-token@github.com/owner/name.git";
+        assert_eq!(
+            parse_repo_spec(typed),
+            Ok(RepoSpec::Remote {
+                clone_url: typed.into(),
+                slug: "name".into(),
+                is_github: true,
+                github: Some("owner/name".into()),
+            })
+        );
+        let elsewhere = parse_repo_spec("https://git.example/owner/name").unwrap();
+        assert!(matches!(elsewhere, RepoSpec::Remote { github: None, .. }));
+        // Nobody listens there.
+        let folder = tempfile::tempdir().unwrap();
+        let address = "https://me:not-a-real-token@127.0.0.1:1/owner/name.git";
+        let refused = clone_into(address, &folder.path().join("name"), false).unwrap_err();
+        assert!(refused.contains("127.0.0.1"), "{refused}");
+        assert!(!refused.contains("not-a-real-token"), "{refused}");
+    }
+
+    #[test]
+    fn the_address_of_a_page_on_github_names_its_repository() {
+        for typed in [
+            "https://www.github.com/owner/name",
+            "https://GitHub.com:443/owner/name.git/",
+            "https://github.com/owner/name?tab=readme-ov-file",
+            "https://github.com/owner/name#readme",
+            "https://github.com/owner/name/tree/main/src",
+        ] {
+            assert_eq!(
+                parse_repo_spec(typed),
+                parse_repo_spec("owner/name"),
+                "{typed}"
+            );
+        }
+        assert!(parse_repo_spec("https://github.com/owner").is_err());
+        // A login that was not written as an address needs it.
+        let refused = parse_repo_spec("https://me:not/a-real-token@github.com/owner/name");
+        assert!(!refused.unwrap_err().contains("a-real-token"));
+    }
+
+    #[test]
+    fn a_folder_with_another_repository_is_not_taken_for_the_one_that_was_asked_for() {
+        let folder = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| recode_tape::checkout::git(folder.path(), args).unwrap();
+        git(&["init", "-q"]);
+        let add = |address: &str| clone_into(address, folder.path(), true);
+        let wanted = "https://github.com/alice/app.git";
+        assert!(add(wanted).unwrap_err().contains("another repository"));
+        git(&["remote", "add", "origin", "https://github.com/bob/app"]);
+        assert!(add(wanted).unwrap_err().contains("another repository"));
+        // A fork has the one it came from as a second remote.
+        for address in [
+            "git@github.com:Alice/app.git",
+            "ssh://git@github.com:22/alice/app",
+        ] {
+            git(&["remote", "add", "upstream", address]);
+            assert_eq!(add(wanted), Ok(()), "{address}");
+            git(&["remote", "remove", "upstream"]);
+        }
+    }
 
     #[test]
     fn parses_github_shorthand_https_and_rejects_flags() {
@@ -616,7 +754,7 @@ mod tests {
                 clone_url: "https://github.com/New1Direction/pretexter.git".into(),
                 slug: "pretexter".into(),
                 is_github: true,
-                display: "New1Direction/pretexter".into(),
+                github: Some("New1Direction/pretexter".into()),
             }
         );
         assert_eq!(
@@ -625,7 +763,7 @@ mod tests {
                 clone_url: "https://github.com/New1Direction/Recodeing.git".into(),
                 slug: "Recodeing".into(),
                 is_github: true,
-                display: "https://github.com/New1Direction/Recodeing".into(),
+                github: Some("New1Direction/Recodeing".into()),
             }
         );
         assert!(parse_repo_spec("--upload-pack=evil").is_err());

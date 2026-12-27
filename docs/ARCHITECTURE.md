@@ -24,31 +24,95 @@ retains pre-existing `unsafe` OS calls; new unsafe code belongs in `recode-ffi`.
 
 ## Crates
 
-Arrows point at what a crate may depend on. Nothing depends upward.
+Every crate has a level: the contracts (`recode-core`, `recode-kernel`), the parts, the runtime (`recode-agent`), the
+interfaces (`recode-tui`, `recode-server`, `recode-acp`) and the programs, `orbd` among them. A crate may depend on the
+levels under its own, and parts on each other. Interfaces may not depend on each other, so a rule two of them need has
+to live in a part. [`scripts/crate_deps.py`](../scripts/crate_deps.py) checks that, and keeps this drawing and the last
+column of the table true. An arrow means that a crate of one level uses a crate of the other.
+
+<!-- drawn by scripts/crate_deps.py --update -->
+```mermaid
+flowchart TD
+    program["<b>Programs</b><br/>orbd, recode, wasm, xtask"]
+    interface["<b>Interfaces</b><br/>acp (optional), server (optional), tui"]
+    runtime["<b>Runtimes</b><br/>agent"]
+    part["<b>Parts</b><br/>orbd-runner, bots (optional), decider, ext, ffi, gate, line, llm, mcp, press, store, studio (optional), tape, tools"]
+    contract["<b>Contracts</b><br/>core, kernel"]
+    native["<b>native/</b> in C11, <b>engine/</b> in C++20"]
+    solo["<b>recode-solo</b>, an agent of its own in C++20"]
+    program --> interface
+    program --> runtime
+    program --> part
+    program --> contract
+    interface --> runtime
+    interface --> part
+    interface --> contract
+    runtime --> part
+    runtime --> contract
+    part --> contract
+    part -- recode-ffi --> native
+    solo --> native
+```
+<!-- end of the drawing -->
 
 | Crate | Job | Depends on |
 | --- | --- | --- |
-| `recode-core` | Types and traits. No I/O | nothing internal |
-| `recode-ffi` | Builds `native/` and `engine/`; safe wrappers | nothing internal |
+| `recode-core` | Types and traits. No I/O | nothing |
+| `recode-ffi` | Builds `native/` and `engine/`; safe wrappers | core |
 | `recode-kernel` | Decisions as pure functions: no `std`, no heap, no `unsafe`, no dependencies. So far the run budget ([KERNEL.md](KERNEL.md)) | nothing |
-| `recode-llm` | Provider adapters over raw HTTP (Anthropic, OpenAI Responses, Chat Completions, Gemini), ChatGPT plan sign-in (`chatgpt`), local Claude & Gemini CLI harnesses (`claude-agent`, `gemini-agent`), one provider setup for every front end (`connect`), SSE framing and repair, routing, mock provider | core |
-| `recode-tape` | `korg-ledger@v1` writer and verifier, content refs, `recode-redact@v1` | core, ffi |
+| `recode-llm` | Provider adapters over raw HTTP (Anthropic, OpenAI Responses, Chat Completions, Gemini), ChatGPT plan sign-in (`chatgpt`), local Claude & Gemini CLI harnesses (`claude-agent`, `gemini-agent`), one provider setup for every front end (`connect`), SSE framing and repair, routing, mock provider | core, gate |
+| `recode-tape` | `korg-ledger@v1` writer and verifier, content refs, `recode-redact@v1`, the look at what a push sends, commits and merges that lose no work | core, ffi |
 | `recode-store` | SQLite: takes, messages, runs, the reel, full-text search | core |
-| `recode-gate` | The pipeline every tool call crosses | core |
+| `recode-gate` | The pipeline every tool call crosses | core, ffi |
 | `recode-ext` | Settings files, charts, riffs (on disk and built in, with matching and composition), presets, pedals | core |
 | `recode-studio` | The engines behind the built-in riffs: charts, diagrams, scroll scenes, page measurements, evidence checks, experiments, image providers, web reading. Decides no permission | core |
-| `recode-mcp` | MCP client behind one small trait | core |
-| `recode-decider` | Optional adapter and offline evaluator for a local closed-choice server. Not wired into the agent or the `recode` binary; see its README for limits | core |
-| `recode-tools` | The built-in tools (`docs/TOOLS.md`) and rack tools | core, ffi, ext, tape |
-| `recode-agent` | The loop: turns, dispatch, punch-in, bounce, overdubs, players | all of the above |
+| `recode-mcp` | MCP client behind one small trait | core, ext, ffi, tape |
+| `recode-decider` | Adapter and offline evaluator for a local closed-choice server. The dashboard's `Auto` mode asks it which way to route a prompt; the agent does not use it. See its README for limits | core |
+| `recode-tools` | The built-in tools (`docs/TOOLS.md`) | core, ext, ffi, tape |
+| `recode-press` | Pressings: pages agents publish, kept with every version and served sandboxed | core, tape |
+| `recode-bots` | Persistent coding agents: one lasting conversation, a lead agent and a controller | core, ffi, tape |
+| `recode-agent` | The loop: turns, dispatch, punch-in, bounce, overdubs, players | core, ext, ffi, gate, kernel, llm, mcp, press, store, studio (optional), tape, tools |
 | `recode-line` | Line out (`recode-line@v1`) | core |
-| `recode-tui` | The terminal UI | core, ffi |
-| `recode-server` | Loopback-only, single-session browser bridge for the live line protocol | core, line, store, ext, llm (ChatGPT plan sign-in, Claude & Gemini CLI probes, model lists, and the Oracle and Librarian requests through `connect`) |
-| `recode` | The binary: argument parsing and wiring | everything |
+| `recode-tui` | The terminal UI | agent, core, ext, mcp, tape, tools |
+| `recode-server` | Loopback-only, single-session browser bridge for the live line protocol | bots, core, decider, ext, ffi, gate, kernel, line, llm, mcp, press, store, tape, tools |
+| `recode-acp` | Recodeing as an Agent Client Protocol agent, for editors, over stdio | agent, core, ext, gate, tape |
+| `recode` | The binary: argument parsing and wiring | acp (optional), agent, bots (optional), core, ext, ffi, gate, line, llm, mcp, press, server (optional), store, tape, tools, tui |
+| `recode-wasm` | The coding harness inside the in-browser build: files in memory, diffs, checkpoints | nothing |
+| `xtask` | Build chores. None yet | nothing |
+| `orbd` | The workspace runtime in `orbd/`: durable goals, host control and workspaces. Hides secrets and reads commands by the rules of the crates above; where it answers otherwise, `orbd/tests/shared_rules.rs` names the case | orbd-runner, core, gate, tape |
+| `orbd-runner` | Runs allowlisted build and test jobs for `orbd` on another computer. Rust only, so that it builds there without a C compiler | nothing |
 
 `recode-core::paths::sensitive_project_component` and `sensitive_project_path` supply conservative
 shared checks for swarm copies and VM packaging. They are not exhaustive secret detectors; both
 paths also scan file contents for recognized credentials before writing their copies.
+
+
+## What keeps it so
+
+CI runs those that need no build on every pull request and on every push to `main`, whatever changed
+(`scripts/check-light.sh`), and the others when what they look at changed. `scripts/check.sh` runs all but `check-ui.sh` and the last
+two here. Each names the file and says what to do. The tests of `orbd` that start containers need a computer that is
+thrown away afterwards: [the Docker workflow](../.github/workflows/orbd-docker.yml) runs them on a disposable GitHub runner
+for pull requests from this repository that change the runtime, its container image or the workflow. Maintainers
+can also start it manually.
+
+| Check | Fails when |
+| --- | --- |
+| [`crate_deps.py`](../scripts/crate_deps.py) | A crate depends on a level above its own, or an interface on another interface; the drawing or the table above is out of date |
+| [`feature_map.py`](../scripts/feature_map.py), and a test in `crates/recode` | A command, flag, setting, tool, route, provider, crate or source file belongs to no feature in [features.json](features.json); something in the core depends on something experimental; a feature names the wrong part of the build, or no test |
+| [`check-ui.sh`](../scripts/check-ui.sh), in CI | The page's TypeScript has a type error, or a built page file is not what its source gives. It needs `bun` and the network, so `check.sh` leaves it out |
+| [`experimental_uses.py`](../scripts/experimental_uses.py) | Stable code begins to use a module that only experimental features have. It reads the source; the uses from before are [listed](../scripts/experimental-uses-baseline.txt), and that list may only get shorter |
+| [`released_names.py`](../scripts/released_names.py) | A feature, a name that the last release gave people or other programs, or a member of Solo's protocol is gone without a word on what to use instead; a new optional or experimental feature states no limits or no test |
+| [`page_calls.py`](../scripts/page_calls.py) | The dashboard page asks for an address that the server does not have |
+| Solo's end-to-end tests, with [`spec.py`](../solo/tests/spec.py) | An event, a method or a receipt differs from [its specification](../spec/recode-solo-v1.md). `recode-line@v1` is held to its own by golden files |
+| [`file_lines.py`](../scripts/file_lines.py) | A source, style or page file over 800 lines grows |
+| [`test_error_codes.py`](../scripts/test_error_codes.py) | An error type has no code, or a crate gets one more function for others that answers with a plain text for an error |
+| [`upgrade_check.py`](../scripts/upgrade_check.py), with a build | What an earlier release saved does not open, reads differently or cannot go on |
+| [`budgets.py`](../bench/budgets.py), with a release build | A program got larger, uses more memory, sends a longer first request or starts slower. Every build that has figures in [budgets.json](../bench/budgets.json) is compared |
+
+**To add a feature:** write its entry in [features.json](features.json): its tier, the part of the build that holds it,
+what it depends on, its tests and, outside the core, its limits. If it can be left out of a build, it needs an entry in
+`crates/recode/src/optional.rs` too, so that a build without it says so.
 
 ## One turn
 
@@ -62,7 +126,7 @@ paths also scan file contents for recognized credentials before writing their co
    its untrusted name or reply and stops before exposing the reply or running its tools. It checks
    stop details as well as message content for recognized credentials before storing either.
 4. When the reply ends with tool calls, each call crosses the gate. The gate can allow it, change
-   its input, block it with a reason, ask the person, or let a pedal answer for it.
+   its input, block it with a reason, or ask the person.
 5. Allowed calls run, in parallel where their effects allow. Commands go through the C process
    runner, inside a booth when one is configured. Searches and edits go through the C++ engine.
 6. Every result goes back in **one** user message, in call order. In a live JSON session, queued
@@ -78,7 +142,7 @@ paths also scan file contents for recognized credentials before writing their co
 | What | Path |
 | --- | --- |
 | User settings | `~/.config/recode/settings.json` |
-| User riffs, presets, rack, pedals | `~/.config/recode/{riffs,presets,rack,pedals}/` |
+| User riffs, presets | `~/.config/recode/{riffs,presets}/` |
 | Project settings | `<project>/.recode/settings.json` |
 | Project riffs, presets, checks | `<project>/.recode/{riffs,presets,checks}/`; skills can be inspected offline, selected by path, or discovered with an opt-in flag |
 | Guidance | `AGENTS.md` in every directory from the working directory up to `$HOME`, plus `~/.config/recode/AGENTS.md` |
@@ -97,13 +161,22 @@ paths also scan file contents for recognized credentials before writing their co
 | Contract | Where it is defined | Used for |
 | --- | --- | --- |
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
-| `recode-redact@v1` | `crates/recode-tape/src/redact.rs`, and the same rules in `solo/src/redact.cpp` | Redaction before hashing: `korg-redact@v1`, the korg repository's spec, except that a reference to a secret and a number of up to four digits are left alone |
+| `recode-redact@v1` | `crates/recode-tape/src/redact.rs`, and the same rules in `solo/src/redact.cpp`. Test cases for both: `crates/recode-tape/tests/recode-redact-v1.json` | Redaction before hashing: `korg-redact@v1`, the korg repository's spec, except that a reference to a secret and a number of up to four digits are left alone. A stricter look (`redact/strict.rs`, `strict_cases` in the same file) is for text made to be shown or searched: proof cards, the pull request of a walk away, the search index of `orbd` |
+| `recode-guarded-files@v1` | `crates/recode-tape/tests/recode-guarded-files-v1.json`; the rules are in `crates/recode-gate/src/guarded.rs` and `solo/src/guard.cpp` | Test cases for both engines: which files the file tools may not write or read, and where the two differ |
+| `recode-key-stores@v1` | `crates/recode-tape/tests/recode-key-stores-v1.json`; the same two files | Test cases for both engines: which files a command in the sandbox may not read |
+| `recode-command-guard@v1` | `crates/recode-tape/tests/recode-command-guard-v1.json`; the rules are in `crates/recode-gate/src/command.rs` with its folder `command/`, and in `solo/src/harm.cpp` | Test cases for both engines: which command lines run, ask or are refused in each mode, and where the two differ |
+| `recode-retries@v1` | `crates/recode-tape/tests/recode-retries-v1.json`; the rules are in `crates/recode-llm/src/http.rs` and `http/failure.rs` and `solo/src/client.cpp` | Test cases for both engines: whether a request that a provider answers with an error is sent again, after what wait, and where the two differ |
+| `recode-prices@v1` | `crates/recode-tape/tests/recode-prices-v1.json`; the rules are in `crates/recode-llm/src/caps.rs` and `solo/src/models.cpp` | Test cases for both engines: what a request costs, from the counts a provider reports |
+| `recode-dollars@v1` | `crates/recode-tape/tests/recode-dollars-v1.json`; the rules are in `crates/recode-core/src/dollars.rs`, `crates/recode-server/ui/dollars.js` and `solo/src/models.cpp` | Test cases for both engines and the page: how an amount of dollars is written for people |
+| `recode-run-budget@v1` | `crates/recode-tape/tests/recode-run-budget-v1.json`; the rules are in `crates/recode-kernel/src/budget.rs` and `solo/src/client.cpp` | Test cases for both engines: which requests a run may still send, and where the two differ |
+| `recode-going-back@v1` | `crates/recode-tape/tests/recode-going-back-v1.json`; the rules are in `crates/recode-ext/src/turn_undo.rs` with its folder `turn_undo/`, and in `solo/src/restore.cpp` | Test cases for both engines: which files are as before after turns are taken back, which stay because a person changed them, and where the two differ |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v56` | `crates/recode/src/line.rs` | Built-in dashboard, provider options, JSON, multi-file edits, steering, questions, skills, history, delegation, handoff and MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-cli-capabilities@v59` | `crates/recode/src/line/capabilities.rs` | Built-in dashboard, provider options, JSON, multi-file edits, steering, questions, skills, history, delegation, handoff, MCP and recovery capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-undo@v1` | `crates/recode/src/undo_cli.rs` | What `recode undo --json` and `recode redo --json` did, refused or listed: turn IDs, the start of the person's message, and file names, never file contents |
 | `recode-chatgpt-auth@v1` | `crates/recode-llm/src/chatgpt/store.rs` | The ChatGPT plan sign-in file: host id, issued client id and tokens, owner-only; plain text, no keychain, not checked with OpenAI when read |
 | `recode-claude-agent@v1` | `crates/recode-llm/src/claude_agent/mod.rs` | Non-secret Claude plan (`claude-agent`) connection state and cached model metadata; credentials stay in Claude Code |
 | `recode-gemini-agent@v1` | `crates/recode-llm/src/gemini_agent/mod.rs` | Non-secret Gemini plan (`gemini-agent`) connection state and cached model metadata; credentials stay in Gemini CLI |
-| `recode-dashboard@v2` | `crates/recode-server/src/lib.rs` | Redacted selected startup settings, local bridge lifecycle and input errors alongside `recode-line@v1`; no provider readiness verification, remote or multi-session control |
+| `recode-dashboard@v2` | `crates/recode-server/src/session_socket.rs` | Redacted selected startup settings, local bridge lifecycle and input errors alongside `recode-line@v1`; no provider readiness verification, remote or multi-session control |
 | `recode-editor-context@v1` | `crates/recode/src/dashboard.rs` | One bounded, explicitly selected editor excerpt for review before inclusion in a task; redaction is not guaranteed to find every secret |
 | `recode-patch-review@v3` | `crates/recode-tools/src/files/patch.rs` | A paged preview and optional content-bound ID for the multi-file edit tool, including the rendered redacted diff; v1 and v2 IDs require a new preview. The ID is not authentication or proof of review |
 | `recode-patch-preview-cli@v1` | `crates/recode/src/patch_review.rs` | Offline, user-requested JSON wrapper for one guarded preview page; not authentication or proof of review |
@@ -133,8 +206,8 @@ paths also scan file contents for recognized credentials before writing their co
 | `recode-mcp-project-trust-inspection@v1`, `recode-mcp-project-trust-result@v1` | `crates/recode/src/mcp.rs` | Offline review and updates to scoped project MCP trust |
 | `recode-mcp-approval-result@v1` | `crates/recode/src/mcp.rs` | Offline result of recording a reviewed project-server approval |
 | `recode-mcp-revocation-result@v1` | `crates/recode/src/mcp.rs` | Offline result of removing a stored project-server approval |
-| `recode-pedal@v1` | `spec/recode-pedal-v1.md` | Pedals: JSON-RPC over a child process's stdin and stdout |
-| `recode-rack@v1` | `spec/recode-rack-v1.md` | Rack tools: an executable that describes itself and runs |
+| `recode-pedal@v1` | `spec/recode-pedal-v1.md` | Pedals: JSON-RPC over a child process's stdin and stdout. A specification: nothing starts one yet |
+| `recode-rack@v1` | `spec/recode-rack-v1.md` | Rack tools: an executable that describes itself and runs. A specification: nothing starts one yet |
 | `recode-eval@v2`, `recode-project-eval@v3`, `recode-code-eval@v4` | `crates/recode-agent/src/eval.rs` | Results from the default, multi-file, and VM-backed C comparison suites; configuration numbers are compared exactly, and observed hard-linked project files and uncertain VM exits remain unscored |
 | `recode-fixture-comparison-input@v2`, `recode-fixture-comparison@v3` | `crates/recode/src/evaluation.rs` | Offline preparation and operator-described two-agent comparison with per-pair self-reported metric differences; separates unscored pairs and does not authenticate run conditions |
 | `recode-worker-batch@v1`, `@v2`, `@v3`, `recode-worker-report@v1`, `@v2`, `@v3`, `recode-worker-snapshot@v1` | `crates/recode-agent/src/swarm/workers.rs` | Bounded local read-only dispatch, results and snapshot identities; v2 adds file discovery and long-line continuation, and v3 adds fuzzy file ranking; no network transport |
@@ -142,7 +215,7 @@ paths also scan file contents for recognized credentials before writing their co
 | `recode-swarm-plan@v4` | `crates/recode-agent/src/swarm/handoff.rs` | Input to the reviewed plan ID, including the check-comparison result, copied-context paths and modes, and bounded clean-content fingerprints; older plan IDs require a fresh review |
 | `recode-swarm-handoff@v1` | `crates/recode-agent/src/swarm/handoff.rs` | JSON view of a reviewed local plan, file hashes, check status, and bounded diff; not authenticated |
 | `recode-swarm-context@v3` | `crates/recode-agent/src/swarm/handoff.rs` | Optional bounded comparison of unchanged copied files with the target project; reports unbound contents and does not bind the result; unauthenticated and non-atomic |
-| `recode-swarm-inspection@v1` | `crates/recode/src/main.rs` | JSON view of local phase and application journals, summary availability, and a redacted preview; not authenticated |
+| `recode-swarm-inspection@v1` | `crates/recode/src/swarm_inspect.rs` | JSON view of local phase and application journals, summary availability, and a redacted preview; not authenticated |
 | `recode-canvas@v1` | `crates/recode-server/src/jam/canvas.rs` | The log of a swarm's shared canvas: one JSON object a line, only added to; not authenticated |
 | `recode-helper-batch@v2` | `crates/recode-agent/src/delegate.rs` | Ordered results from a bounded batch of read-only helpers sharing a filtered local snapshot: each row `ok` with its report, or `failed` with a code |
 | `recode-edit-proposal@v5` | `crates/recode-agent/src/delegate.rs` | Bounded untrusted helper diff, usage and separate content and permission-bit source comparisons; no automatic source application or authentication |
@@ -286,8 +359,9 @@ The plan report contains metadata, not source text or a dollar-cost estimate.
   sees its types and it can be replaced.
 - **Gain is fixed per take.** Changing models mid-take discards the prompt cache and the
   reasoning the previous model signed.
-- **Default gate mode is `free`.** The agent acts without asking. A thin floor always applies:
-  guarded files and hard-blocked commands. Anything stricter is one setting away.
+- **Default gate mode is `workspace`.** The agent works inside the project without asking, and asks
+  before it writes outside it or runs a destructive or outward-facing command. A thin floor applies
+  in every mode: guarded files and hard-blocked commands. `ask` and `free` are one setting away.
 - **Bounce replaces history with a summary in a new request chain, never by editing stored
   messages.** The full conversation stays in the store and on the tape.
 - **Project executable configuration must not run before project trust.** Settings can start

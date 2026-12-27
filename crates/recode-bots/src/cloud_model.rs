@@ -27,7 +27,11 @@ impl WorkerBackendKind {
     }
 }
 
-/// Settings for executing a bot's workers inside colocated `orbd`.
+/// The cap of a worker whose bot sets none, where one is needed. A lower daily cap takes its place.
+pub const DEFAULT_WORKER_CAP_MICRO_USD: u64 = 2_000_000;
+
+/// Settings for executing a bot's workers inside colocated `orbd`. The two spend caps hold for
+/// workers on either backend.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OrbdConfig {
@@ -37,9 +41,11 @@ pub struct OrbdConfig {
     pub project: Option<String>,
     /// Optional existing orb name; when empty, one is provisioned deterministically per task.
     pub orb: Option<String>,
-    /// Hard spend cap per worker attempt, in micro-USD (`1_000_000` = $1.00).
+    /// Spend cap per worker attempt, in micro-USD (`1_000_000` = $1.00). A local worker is given
+    /// it as its spend ceiling.
     pub max_micro_usd_per_task: Option<u64>,
-    /// Hard daily spend cap across all `orbd` runs for this bot, in micro-USD.
+    /// Daily spend cap across this bot's workers, in micro-USD. The lead agent's runs are not
+    /// counted.
     pub max_micro_usd_per_day: Option<u64>,
     /// Allowed HTTPS host suffixes through `orbd`'s auditing egress proxy.
     pub allow_egress: Vec<String>,
@@ -207,12 +213,32 @@ pub fn valid_http_url(url: &str) -> bool {
 }
 
 impl CloudConfig {
+    /// The most one worker attempt may cost, in micro-USD. `None` when nothing limits it: a local
+    /// worker of a bot with no cap at all. With only a daily cap a worker still needs one of its
+    /// own, or what it takes from the day could not be known.
+    pub fn worker_cap_micro_usd(&self) -> Option<u64> {
+        let needs_one =
+            self.backend == WorkerBackendKind::Orbd || self.orbd.max_micro_usd_per_day.is_some();
+        let default = match self.orbd.max_micro_usd_per_day {
+            Some(day_cap) => day_cap.min(DEFAULT_WORKER_CAP_MICRO_USD),
+            None => DEFAULT_WORKER_CAP_MICRO_USD,
+        };
+        self.orbd
+            .max_micro_usd_per_task
+            .or(needs_one.then_some(default))
+    }
+
     pub fn validate(&self) -> Result<()> {
         if let Some(cap) = self.orbd.max_micro_usd_per_task
             && cap == 0
         {
             return Err(BotsError::invalid(
                 "orbd.max_micro_usd_per_task must be above zero",
+            ));
+        }
+        if self.orbd.max_micro_usd_per_day == Some(0) {
+            return Err(BotsError::invalid(
+                "orbd.max_micro_usd_per_day must be above zero; pause the bot to stop its workers",
             ));
         }
         if let (Some(task_cap), Some(day_cap)) = (
@@ -419,7 +445,11 @@ impl ReleaseState {
             Integrating => matches!(next, Staging | Failed | Cancelled),
             Staging => matches!(next, AwaitingPromote | Promoting | Failed | Cancelled),
             AwaitingPromote => matches!(next, Promoting | Cancelled | Failed),
-            Promoting => matches!(next, CheckingHealth | Live | RollingBack | Failed),
+            // Back to waiting when the base branch cannot be moved yet.
+            Promoting => matches!(
+                next,
+                AwaitingPromote | CheckingHealth | Live | RollingBack | Failed
+            ),
             CheckingHealth => matches!(next, Live | RollingBack | Failed),
             Live => matches!(next, RollingBack),
             RollingBack => matches!(next, RolledBack | Failed),
@@ -619,6 +649,47 @@ mod tests {
 
         cfg.delivery.token_env = Some("VERCEL_TOKEN".into());
         assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn a_worker_has_a_cap_wherever_one_is_needed() {
+        let cap = |backend, per_task, per_day| {
+            CloudConfig {
+                backend,
+                orbd: OrbdConfig {
+                    max_micro_usd_per_task: per_task,
+                    max_micro_usd_per_day: per_day,
+                    ..OrbdConfig::default()
+                },
+                ..CloudConfig::default()
+            }
+            .worker_cap_micro_usd()
+        };
+        let default = Some(DEFAULT_WORKER_CAP_MICRO_USD);
+        for backend in [WorkerBackendKind::Local, WorkerBackendKind::Orbd] {
+            assert_eq!(cap(backend, Some(7), None), Some(7));
+            assert_eq!(cap(backend, Some(7), Some(9)), Some(7));
+            assert_eq!(cap(backend, None, Some(9_000_000)), default);
+        }
+        // One that is lower than the default would otherwise never let a worker start.
+        for backend in [WorkerBackendKind::Local, WorkerBackendKind::Orbd] {
+            assert_eq!(cap(backend, None, Some(1_000_000)), Some(1_000_000));
+        }
+        assert_eq!(cap(WorkerBackendKind::Orbd, None, None), default);
+        assert_eq!(cap(WorkerBackendKind::Local, None, None), None);
+    }
+
+    #[test]
+    fn a_daily_cap_of_zero_is_refused_by_name() {
+        let config = CloudConfig {
+            orbd: OrbdConfig {
+                max_micro_usd_per_day: Some(0),
+                ..OrbdConfig::default()
+            },
+            ..CloudConfig::default()
+        };
+        let error = config.validate().unwrap_err().to_string();
+        assert!(error.contains("orbd.max_micro_usd_per_day"), "{error}");
     }
 
     #[test]

@@ -5,6 +5,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use recode_gate::programs::Program;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::VecDeque;
@@ -12,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, Command};
+use tokio::process::{ChildStdin, Command};
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
@@ -88,7 +89,7 @@ struct CliInner {
     next_seq: u64,
     lines: VecDeque<CliLine>,
     stdin: Option<ChildStdin>,
-    child: Option<Child>,
+    child: Option<Program>,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -264,8 +265,7 @@ impl CliManager {
             let _ = s.shutdown().await;
         }
         if let Some(mut c) = child.take() {
-            let _ = c.kill().await;
-            let _ = c.wait().await;
+            c.stop().await;
         }
         for handle in tasks {
             handle.abort();
@@ -309,22 +309,20 @@ impl CliManager {
 
         cmd.current_dir(&cwd)
             .env("TERM", "xterm-256color")
-            .stdin(if is_turn {
-                Stdio::null()
-            } else {
-                Stdio::piped()
-            })
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
+            .stderr(Stdio::piped());
+        let input = if is_turn {
+            Stdio::null()
+        } else {
+            Stdio::piped()
+        };
 
-        let mut child = cmd
-            .spawn()
+        let mut child = Program::start(&mut cmd, input)
             .map_err(|err| format!("Could not launch {}: {err}", tool.label()))?;
 
-        let stdin = child.stdin.take();
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
+        let stdin = child.take_stdin();
+        let stdout = child.take_stdout();
+        let stderr = child.take_stderr();
 
         {
             let mut guard = self.inner.lock().await;
@@ -507,12 +505,17 @@ impl CliManager {
     }
 }
 
+/// The level that another program gets. Our sandbox does not hold it, so where the person asks for no questions but
+/// keeps the sandbox, it keeps its own limits.
 fn current_gate(state: &Shared) -> String {
-    state
-        .permission_state
-        .lock()
-        .map(|g| g.gate_mode.clone())
-        .unwrap_or_else(|_| "ask".to_string())
+    let Ok(chosen) = state.permission_state.lock() else {
+        return "ask".to_string();
+    };
+    if chosen.free_in_sandbox() {
+        "workspace".to_string()
+    } else {
+        chosen.gate_mode.clone()
+    }
 }
 
 pub(crate) async fn get_status(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
@@ -656,7 +659,24 @@ pub(crate) async fn clear_cli(State(state): State<Arc<Shared>>, headers: HeaderM
 
 #[cfg(test)]
 mod tests {
-    use super::{CliTool, cli_args, gate_note};
+    use super::{CliTool, cli_args, current_gate, gate_note};
+    use crate::permissions_api::PermissionState;
+
+    /// Our sandbox does not hold another program, so without it there only Full Access may lift its own limits.
+    #[tokio::test]
+    async fn no_questions_in_the_sandbox_is_not_full_access_for_another_program() {
+        let state = crate::tests::test_state("demo", None);
+        for (gate, booth, expected) in [
+            ("free", "required", "workspace"),
+            ("free", "auto", "workspace"),
+            ("free", "off", "free"),
+            ("workspace", "off", "workspace"),
+            ("ask", "required", "ask"),
+        ] {
+            *state.permission_state.lock().unwrap() = PermissionState::at_start(gate, booth);
+            assert_eq!(current_gate(&state), expected, "{gate} {booth}");
+        }
+    }
 
     #[test]
     fn pi_is_a_known_tool_and_shell_names_are_not() {

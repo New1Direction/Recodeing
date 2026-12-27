@@ -10,12 +10,17 @@ pub const DAEMON: &str = "recoded";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Prefix of every environment variable the product reads.
 pub const ENV_PREFIX: &str = "RECODE_";
+
+/// Set for the program that does a Walk Away run, to the id of the run. Nobody is there to ask.
+pub const WALKAWAY_RUN_ENV: &str = "RECODE_WALKAWAY_RUN_ID";
 /// Directory name under the user's config, data and cache roots.
 pub const USER_DIR: &str = "recode";
 /// Directory name inside a project.
 pub const PROJECT_DIR: &str = ".recode";
 /// Settings file name (JSON with comments allowed).
 pub const SETTINGS_FILE: &str = "settings.json";
+/// The saved conversations, in the data folder.
+pub const DATABASE_FILE: &str = "recode.db";
 /// The lockbox of named secrets, in the data directory.
 pub const SECRETS_FILE: &str = "secrets.json";
 /// The ChatGPT plan sign-in, in the data directory.

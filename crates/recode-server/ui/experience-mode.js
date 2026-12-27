@@ -184,8 +184,11 @@
           promptEl.dispatchEvent(new Event("input", { bubbles: true }));
           promptEl.focus();
         }
-        return;
-      } catch {}
+      } catch (error) {
+        // The page made in the browser is no way out here: the dashboard's policy forbids a blob: frame.
+        globalThis.showMagicToast?.("The app was not created", error.message, "error");
+      }
+      return;
     }
 
     globalThis.RecodeRebotHome?.close?.();

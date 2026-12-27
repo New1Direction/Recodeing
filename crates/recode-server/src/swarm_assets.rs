@@ -17,6 +17,8 @@ static SWARMS_CSS: CachedAsset = CachedAsset::new("swarms.css", include_bytes!("
 pub(crate) fn swarm_routes() -> Router<Arc<Shared>> {
     Router::new()
         .merge(swarm_api::jam::routes())
+        .route("/swarms.js", get(swarms_js))
+        .route("/swarms.css", get(swarms_css))
         .route("/swarms-flow.js", get(swarms_flow_js))
         .route(
             "/api/swarms",
@@ -41,7 +43,7 @@ pub(crate) fn swarm_routes() -> Router<Arc<Shared>> {
         )
 }
 
-pub(crate) async fn swarms_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+async fn swarms_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(
         &headers,
         &state,
@@ -60,6 +62,6 @@ async fn swarms_flow_js(State(state): State<Arc<Shared>>, headers: HeaderMap) ->
     )
 }
 
-pub(crate) async fn swarms_css(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+async fn swarms_css(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(&headers, &state, "text/css; charset=utf-8", &SWARMS_CSS)
 }

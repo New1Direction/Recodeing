@@ -1,0 +1,76 @@
+{
+  "policy": "recode-hooks@v1",
+  "note": "What the answer of a hook means. A no is never lost: exit code 2, any `block` or `deny`, `continue: false`, and an answer that cannot be read all stop what the hook was asked about. A hook that did not come to an answer (it failed, ran too long, was killed or could not be started) is a warning to the person and stops nothing. exit: the exit code, or signal, timeout or spawn; cut: it printed more than the 1 MiB that is kept. block: the reason; context: text for the model; warning: a part of what the person is told; allow and ask: about the person's approval of a tool call; what is left out does not happen. Read by crates/recode-gate/tests/shared_hooks.rs and solo/tests/test_rules.cpp. why: needed wherever the two differ. `written` is about reading the hooks themselves. Not in here: updatedInput, which only recode knows, and SessionStart, which only Solo knows and no hook can stop.",
+  "kept_bytes": 1048576,
+  "kept_characters": 20000,
+  "cases": [
+    {"name": "Silence is a yes", "event": "PreToolUse", "exit": 0, "out": " \n ", "err": "noise", "rust": {}, "solo": {}},
+    {"name": "An empty object is a yes", "event": "PreToolUse", "exit": 0, "out": "{}", "rust": {}, "solo": {}},
+    {"name": "Exit code 2 is a no, with what it wrote to standard error", "event": "PreToolUse", "exit": 2, "out": "ignored", "err": "  no force pushes here\n", "rust": {"block": "no force pushes here"}, "solo": {"block": "no force pushes here"}},
+    {"name": "Exit code 2 without a word", "event": "Stop", "exit": 2, "rust": {"block": "the hook exited with status 2 and gave no reason"}, "solo": {"block": "the hook exited with status 2 and gave no reason"}},
+    {"name": "Exit code 2 counts whatever it printed", "event": "UserPromptSubmit", "exit": 2, "out": "{\"decision\": \"approve\", \"additionalContext\": \"x\"}", "err": "stop", "rust": {"block": "stop"}, "solo": {"block": "stop"}},
+    {"name": "Exit code 2 counts also when the rest was cut", "event": "PreToolUse", "exit": 2, "out": "{\"a\": \"", "cut": true, "err": "stop", "rust": {"block": "stop"}, "solo": {"block": "stop"}},
+
+    {"name": "A decision to block", "event": "PostToolUse", "exit": 0, "out": "{\"decision\": \"block\", \"reason\": \" tests must pass first \"}", "rust": {"block": "tests must pass first"}, "solo": {"block": "tests must pass first"}},
+    {"name": "A decision in capitals and without a reason", "event": "PreToolUse", "exit": 0, "out": "  {\"decision\": \"BLOCK\"}  ", "rust": {"block": "the hook blocked and gave no reason"}, "solo": {"block": "the hook blocked and gave no reason"}},
+    {"name": "The nested form of other agents", "event": "PreToolUse", "exit": 0, "out": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"nope\"}}", "rust": {"block": "nope"}, "solo": {"block": "nope"}},
+    {"name": "A nested no beside a yes at the top", "event": "PreToolUse", "exit": 0, "out": "{\"decision\": \"approve\", \"reason\": \"fine\", \"hookSpecificOutput\": {\"permissionDecision\": \"Deny\", \"permissionDecisionReason\": \"nope\"}}", "rust": {"block": "nope"}, "solo": {"block": "nope"}},
+    {"name": "A nested no beside nothing at the top", "event": "PreToolUse", "exit": 0, "out": "{\"decision\": null, \"hookSpecificOutput\": {\"decision\": \"block\", \"reason\": \"nope\"}}", "rust": {"block": "nope"}, "solo": {"block": "nope"}},
+    {"name": "A no at the top beside a nested yes", "event": "PreToolUse", "exit": 0, "out": "{\"decision\": \"block\", \"hookSpecificOutput\": {\"permissionDecision\": \"allow\", \"permissionDecisionReason\": \"fine\"}}", "rust": {"block": "the hook blocked and gave no reason"}, "solo": {"block": "the hook blocked and gave no reason"}},
+    {"name": "Do not continue", "event": "UserPromptSubmit", "exit": 0, "out": "{\"continue\": false, \"stopReason\": \"the build is locked\"}", "rust": {"block": "the build is locked"}, "solo": {"block": "the build is locked"}},
+    {"name": "Do not continue, about a call", "event": "PreToolUse", "exit": 0, "out": "{\"continue\": false, \"decision\": \"approve\"}", "rust": {"block": "the hook blocked and gave no reason"}, "solo": {"block": "the hook blocked and gave no reason"}},
+    {"name": "Do not continue, when the agent is about to stop, lets it stop", "event": "Stop", "exit": 0, "out": "{\"continue\": false, \"decision\": \"block\", \"reason\": \"more\"}", "rust": {}, "solo": {}},
+    {"name": "Continue", "event": "PreToolUse", "exit": 0, "out": "{\"continue\": true, \"suppressOutput\": true}", "rust": {}, "solo": {}},
+
+    {"name": "An answer that was cut", "event": "PreToolUse", "exit": 0, "out": "{\"decision\": \"block\", \"reason\": \"no no", "cut": true, "rust": {"block": "the hook printed more than the 1048576 bytes that are kept, so its answer cannot be read"}, "solo": {"block": "the hook printed more than the 1048576 bytes that are kept, so its answer cannot be read"}},
+    {"name": "Text that was cut", "event": "Stop", "exit": 0, "out": "checked a.txt\nchecked b", "cut": true, "rust": {"block": "the hook printed more than the 1048576 bytes that are kept, so its answer cannot be read"}, "solo": {"block": "the hook printed more than the 1048576 bytes that are kept, so its answer cannot be read"}},
+    {"name": "An answer that is not whole", "event": "PreToolUse", "exit": 0, "out": "{\"decision\": \"block\", \"reason\": \"no", "rust": {"block": "the hook's answer begins like JSON and is not valid JSON, so it cannot be read"}, "solo": {"block": "the hook's answer begins like JSON and is not valid JSON, so it cannot be read"}},
+    {"name": "Two answers", "event": "PostToolUse", "exit": 0, "out": "{\"decision\": \"approve\"}\n{\"decision\": \"block\"}", "rust": {"block": "the hook's answer begins like JSON and is not valid JSON, so it cannot be read"}, "solo": {"block": "the hook's answer begins like JSON and is not valid JSON, so it cannot be read"}},
+    {"name": "JSON with a comma too many", "event": "UserPromptSubmit", "exit": 0, "out": "{\"decision\": \"block\",}", "rust": {"block": "the hook's answer begins like JSON and is not valid JSON, so it cannot be read"}, "solo": {"block": "the hook's answer begins like JSON and is not valid JSON, so it cannot be read"}},
+
+    {"name": "A yes", "event": "PreToolUse", "exit": 0, "out": "{\"decision\": \"approve\"}", "rust": {}, "solo": {"allow": true}, "why": "a hook of recode cannot approve what the gate wants asked"},
+    {"name": "A nested yes", "event": "PreToolUse", "exit": 0, "out": "{\"hookSpecificOutput\": {\"permissionDecision\": \"allow\"}}", "rust": {}, "solo": {"allow": true}, "why": "as above"},
+    {"name": "Ask the person", "event": "PreToolUse", "exit": 0, "out": "{\"hookSpecificOutput\": {\"permissionDecision\": \"ask\", \"permissionDecisionReason\": \"is that wise?\"}}", "rust": {"warning": "answered `ask`"}, "solo": {"ask": "is that wise?"}, "why": "recode has no way yet to ask because a hook wants it, and says so"},
+    {"name": "Ask the person, and yes", "event": "PreToolUse", "exit": 0, "out": "{\"decision\": \"approve\", \"hookSpecificOutput\": {\"permissionDecision\": \"ask\"}}", "rust": {"warning": "answered `ask`"}, "solo": {"ask": "a hook wants you to decide"}, "why": "as above"},
+    {"name": "A word that is no decision", "event": "PreToolUse", "exit": 0, "out": "{\"decision\": \"maybe\"}", "rust": {"warning": "answered `maybe`"}, "solo": {"warning": "answered `maybe`"}},
+
+    {"name": "Text for the model", "event": "PostToolUse", "exit": 0, "out": "{\"additionalContext\": \"the build is red\"}", "rust": {"context": "the build is red"}, "solo": {"context": "the build is red"}},
+    {"name": "Nested text for the model", "event": "UserPromptSubmit", "exit": 0, "out": "{\"hookSpecificOutput\": {\"additionalContext\": \"the build is red\"}}", "rust": {"context": "the build is red"}, "solo": {"context": "the build is red"}},
+    {"name": "Text that is only blanks", "event": "PostToolUse", "exit": 0, "out": "{\"additionalContext\": \"  \"}", "rust": {}, "solo": {}},
+    {"name": "Text that is not text", "event": "PostToolUse", "exit": 0, "out": "{\"additionalContext\": 5}", "rust": {"warning": "sent `additionalContext` that is not a string"}, "solo": {"warning": "sent `additionalContext` that is not a string"}},
+
+    {"name": "Half of an escaped pair", "event": "PostToolUse", "exit": 0, "out": "{\"additionalContext\": \"\\ud83d!\"}", "rust": {"block": "the hook's answer begins like JSON and is not valid JSON, so it cannot be read"}, "solo": {"context": "\ufffd!"}, "why": "to Rust's reader it is no JSON; Solo puts U+FFFD in its place"},
+
+    {"name": "Plain text", "event": "PostToolUse", "exit": 0, "out": "checked 14 files", "rust": {"warning": "printed output that is not a JSON object"}, "solo": {"warning": "printed output that is not a JSON object"}},
+    {"name": "JSON that is no object", "event": "PreToolUse", "exit": 0, "out": "[1,2]", "rust": {"warning": "printed output that is not a JSON object"}, "solo": {"warning": "printed output that is not a JSON object"}},
+    {"name": "A line that looks like the start of a list", "event": "Stop", "exit": 0, "out": "[lint] all good", "rust": {"warning": "printed output that is not a JSON object"}, "solo": {"warning": "printed output that is not a JSON object"}},
+    {"name": "Plain text about a message", "event": "UserPromptSubmit", "exit": 0, "out": "the build is red\n", "rust": {"warning": "printed output that is not a JSON object"}, "solo": {"context": "the build is red"}, "why": "Solo takes it for the model, as the agents do whose hooks.json it reads"},
+
+    {"name": "Another exit code", "event": "PreToolUse", "exit": 1, "out": "{\"decision\": \"block\"}", "err": "oops\nmore", "rust": {"warning": "exited with status 1: oops; only status 2 blocks, so it did not block"}, "solo": {"warning": "exited with status 1: oops; only status 2 blocks, so it did not block"}},
+    {"name": "Another exit code and too much output", "event": "PreToolUse", "exit": 3, "out": "{\"a", "cut": true, "rust": {"warning": "exited with status 3; only status 2 blocks, so it did not block"}, "solo": {"warning": "exited with status 3; only status 2 blocks, so it did not block"}},
+    {"name": "Ended by a signal", "event": "UserPromptSubmit", "exit": "signal", "rust": {"warning": "was ended by a signal; it did not block"}, "solo": {"warning": "was ended by a signal; it did not block"}},
+    {"name": "Too slow", "event": "Stop", "exit": "timeout", "rust": {"warning": "did not finish within 1000 ms and was stopped; it did not block"}, "solo": {"warning": "did not finish within 1000 ms and was stopped; it did not block"}},
+    {"name": "It could not be started", "event": "PreToolUse", "exit": "spawn", "rust": {"warning": "could not be started (No such file or directory); it did not block"}, "solo": {"warning": "could not be started (No such file or directory); it did not block"}},
+
+    {"name": "A no, and then a yes under the same name", "event": "PreToolUse", "exit": 0, "out": "{\"decision\": \"block\", \"decision\": \"approve\"}", "rust": {}, "solo": {"block": "the hook's answer names `decision` twice, so it cannot be read"}, "why": "recode takes the last, as most programs do; to Solo it is an answer that cannot be read"},
+    {"name": "A yes, and then a no under the same name", "event": "PreToolUse", "exit": 0, "out": "{\"decision\": \"approve\", \"d\\u0065cision\": \"block\"}", "rust": {"block": "the hook blocked and gave no reason"}, "solo": {"block": "the hook's answer names `decision` twice, so it cannot be read"}, "why": "as above; both stop it"}
+  ],
+
+  "written_note": "What becomes of a hook as a person wrote it. In recode it stands in `gate.hooks` with `event`, `matcher`, `command` and `timeout_ms`, in Solo in hooks.json under its event, with `timeout`; limit_s is that in seconds. runs: whether it is run when the tool write_file is about to be, or at its event where that has no tool. refused: recode does not start, and this is a part of what it says. told: Solo starts, and this is a part of what it says. Not in here: what only the form of hooks.json can get wrong, such as `type`.",
+  "written": [
+    {"name": "For every tool", "event": "PreToolUse", "command": "true", "rust": {"runs": true}, "solo": {"runs": true}},
+    {"name": "A star is every tool", "event": "PreToolUse", "matcher": "*", "command": "true", "rust": {"runs": true}, "solo": {"runs": true}},
+    {"name": "An empty matcher is every tool", "event": "PostToolUse", "matcher": "", "command": "true", "rust": {"runs": true}, "solo": {"runs": true}},
+    {"name": "One of several", "event": "PreToolUse", "matcher": "patch|write_file", "command": "true", "rust": {"runs": true}, "solo": {"runs": true}},
+    {"name": "Another tool", "event": "PreToolUse", "matcher": "patch", "command": "true", "rust": {"runs": false}, "solo": {"runs": false}},
+    {"name": "Blanks around the matcher do not count", "event": "PreToolUse", "matcher": " write_file ", "command": "true", "rust": {"runs": true}, "solo": {"runs": true}},
+    {"name": "A part of a name is not the name", "event": "PreToolUse", "matcher": "write", "command": "true", "rust": {"runs": false}, "solo": {"runs": false, "told": "`write` fits no tool"}, "why": "recode does not know every tool when it reads its settings: a connection can add some"},
+    {"name": "Case counts", "event": "PreToolUse", "matcher": "Write_File", "command": "true", "rust": {"runs": false}, "solo": {"runs": false, "told": "`Write_File` fits no tool"}, "why": "as above"},
+    {"name": "A matcher that is no regular expression", "event": "PreToolUse", "matcher": "write_file(", "command": "true", "rust": {"refused": "`matcher`"}, "solo": {"runs": true}, "why": "Solo runs it for every tool, since it may say no, and says so then"},
+    {"name": "A matcher says nothing where there is no tool", "event": "Stop", "matcher": "patch", "command": "true", "rust": {"runs": true}, "solo": {"runs": true}},
+    {"name": "An event in another case", "event": "preToolUse", "command": "true", "rust": {"refused": "`preToolUse`"}, "solo": {"runs": false, "told": "`preToolUse`"}, "why": "hooks.json is shared with agents that have more events, so Solo says which it does not have and goes on"},
+    {"name": "An event of another agent", "event": "SubagentStop", "command": "true", "rust": {"refused": "`SubagentStop`"}, "solo": {"runs": false, "told": "`SubagentStop`"}, "why": "as above"},
+    {"name": "An empty command", "event": "Stop", "command": "  ", "rust": {"refused": "`command` is empty"}, "solo": {"runs": false, "told": "no `command`"}, "why": "as above"},
+    {"name": "No time at all", "event": "Stop", "command": "true", "limit_s": 0, "rust": {"refused": "`timeout_ms` is 0"}, "solo": {"runs": true, "told": "`timeout`"}, "why": "Solo gives it the usual 60 seconds, since it may say no"}
+  ]
+}

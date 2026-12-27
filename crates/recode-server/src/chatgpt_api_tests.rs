@@ -5,23 +5,7 @@ use recode_llm::chatgpt::AuthStore;
 use recode_llm::chatgpt::testkit::{FakeOpenAi, follow_authorize};
 use std::path::PathBuf;
 use tempfile::TempDir;
-
-#[test]
-fn the_browser_page_escapes_its_text_and_says_the_tab_can_close() {
-    let html = page("Sign-in not finished", "ChatGPT said <b>\"no\"</b> & left.");
-    assert!(html.contains("&lt;b&gt;&quot;no&quot;&lt;/b&gt; &amp; left."));
-    assert!(html.contains("You can close this tab."));
-    assert!(!html.contains("<script"));
-}
-
-#[test]
-fn callback_queries_keep_only_the_four_known_fields() {
-    let params = callback_params("code=abc&state=s%201&client_id=oaiapp_x&scope=a+b&other=1");
-    assert_eq!(params.code.as_deref(), Some("abc"));
-    assert_eq!(params.state.as_deref(), Some("s 1"));
-    assert_eq!(params.client_id.as_deref(), Some("oaiapp_x"));
-    assert_eq!(params.error, None);
-}
+use tokio::net::TcpStream;
 
 #[test]
 fn failure_messages_are_plain_and_carry_no_internals() {
@@ -176,62 +160,6 @@ async fn port_is_closed(port: u16) -> bool {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     false
-}
-
-#[tokio::test]
-async fn terminal_sign_in_saves_the_account_and_reads_the_plan_models() {
-    let fake = FakeOpenAi::start().await;
-    let dir = tempfile::tempdir().unwrap();
-    let store = dir.path().join("chatgpt-auth.json");
-    let shown = Arc::new(Mutex::new(None::<String>));
-    let seen = shown.clone();
-    let signed = terminal_sign_in(
-        fake.endpoints(),
-        0,
-        SIGN_IN_TIMEOUT,
-        store.clone(),
-        move |url| {
-            *seen.lock().unwrap() = Some(url.to_string());
-            let url = url.to_string();
-            tokio::spawn(async move {
-                let callback = follow_authorize(&url).await;
-                reqwest::Client::builder()
-                    .no_proxy()
-                    .build()
-                    .unwrap()
-                    .get(&callback)
-                    .send()
-                    .await
-                    .unwrap();
-            });
-        },
-    )
-    .await
-    .expect("the sign-in finishes");
-    let url = shown.lock().unwrap().clone().unwrap();
-    assert!(url.starts_with(&format!("{}/api/accounts/authorize?", fake.base_url())));
-    assert!(store.is_file());
-    assert!(!signed.models.is_empty(), "{signed:?}");
-    assert!(port_is_closed(callback_port(&url)).await);
-}
-
-#[tokio::test]
-async fn terminal_sign_in_names_a_busy_port() {
-    let fake = FakeOpenAi::start().await;
-    let dir = tempfile::tempdir().unwrap();
-    let held = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-    let port = held.local_addr().unwrap().port();
-    let error = terminal_sign_in(
-        fake.endpoints(),
-        port,
-        SIGN_IN_TIMEOUT,
-        dir.path().join("a.json"),
-        |_| panic!("no address is shown when the port is busy"),
-    )
-    .await
-    .unwrap_err();
-    assert!(error.contains(&format!("Port {port}")), "{error}");
-    assert!(!dir.path().join("a.json").exists());
 }
 
 #[tokio::test]

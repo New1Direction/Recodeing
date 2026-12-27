@@ -12,11 +12,8 @@ difference between them is `--unplugged`. See README.md.
 
 from __future__ import annotations
 
-import json
-import os
 import re
 import shlex
-from pathlib import Path
 from typing import Any, override
 
 from pydantic import Field
@@ -27,16 +24,18 @@ from harbor.agents.installed.base import (
     ApiInternalServerError,
     ApiOverloadedError,
     ApiRateLimitError,
-    BaseInstalledAgent,
     ModelNotFoundError,
     NetworkConnectionError,
     UnknownApiError,
     UnsupportedModelParametersError,
-    with_prompt_template,
 )
-from harbor.agents.options import InstalledAgentOptions
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
+
+import outcomes
+import tally
+from engine_agent import EXIT_MARK as EXIT_MARK  # test_recodeing_agent.py reads it here
+from engine_agent import EngineAgent, EngineOptions
 from outcomes import CONFIGURATION_ERRORS, CONFIGURATION_EXIT
 
 RELEASES = "https://github.com/New1Direction/Recodeing/releases/download"
@@ -44,12 +43,9 @@ DEFAULT_VERSION = "1.5.5"
 STREAM_LOG = "recode.jsonl"
 STDERR_LOG = "recode.stderr"
 EXIT_LOG = "recode.exit"
-EXIT_MARK = "recode-exit:"
 ERROR_CODE = re.compile(r'"error_code":"([a-z_]+)"')
 METER_PREFIX = "[meter]"
 MICRO_USD = 1_000_000
-# Recodeing's provider names, and the variable each one reads its key from.
-PROVIDER_KEYS = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
 # Failures that are not the model's outcome, as the Harbor exception whose policy leaves the trial
 # without a valid reward, so it is counted as an error and never as a task the model failed.
 # Configuration codes not named here raise UnsupportedModelParametersError.
@@ -59,6 +55,7 @@ FAILURES: dict[str, type[Exception]] = {
     "unknown_model": ModelNotFoundError,
     "bad_model_ref": ModelNotFoundError,
     "spend_unknown": ModelNotFoundError,
+    "spend_unpriced": ModelNotFoundError,
     "rate_limited": ApiRateLimitError,
     "overloaded": ApiOverloadedError,
     "provider_error": ApiInternalServerError,
@@ -67,6 +64,7 @@ FAILURES: dict[str, type[Exception]] = {
     "stream_error": ApiConnectionClosedError,
     "outcome_unknown": ApiConnectionClosedError,
     "meter_unavailable": UnknownApiError,
+    "spend_meter_unavailable": UnknownApiError,
 }
 
 INSTALL_SCRIPT = """set -eu
@@ -88,12 +86,10 @@ recode --version
 """
 
 
-class RecodeingOptions(InstalledAgentOptions):
+class RecodeingOptions(EngineOptions):
     unplugged: bool = Field(default=False, description="Run with --unplugged.")
-    max_cost_usd: float | None = Field(
-        default=None,
-        gt=0,
-        description="Spend ceiling for one trial, in US dollars (limits.max_cost_micro_usd).",
+    save: bool = Field(
+        default=False, description="Save the conversation, as `recode` does without --no-save."
     )
     mock_script: str | None = Field(
         default=None,
@@ -101,12 +97,14 @@ class RecodeingOptions(InstalledAgentOptions):
     )
 
 
-class Recodeing(BaseInstalledAgent):
-    """Installs the released `recode` binary and runs one headless turn per task."""
+class Recodeing(EngineAgent):
+    """Installs the released `recode` binary, or a host build, and runs one headless turn per task."""
 
     options_model = RecodeingOptions
-    # Outside the task's workspace, so the agent's settings and take never mix with the task.
-    RECODE_HOME_DIR = "/tmp/recode-home"
+    PROGRAM = "recode"
+    STREAM_LOG = STREAM_LOG
+    STDERR_LOG = STDERR_LOG
+    EXIT_LOG = EXIT_LOG
 
     @staticmethod
     @override
@@ -114,71 +112,44 @@ class Recodeing(BaseInstalledAgent):
         return "recodeing"
 
     @override
-    def get_version_command(self) -> str | None:
-        return "recode --version"
-
-    @override
-    def parse_version(self, stdout: str) -> str:
-        return stdout.strip().removeprefix("recode").strip()
-
-    @property
-    def settings(self) -> RecodeingOptions:
-        return self.options
-
-    @override
-    async def install(self, environment: BaseEnvironment) -> None:
-        await self.ensure_system_dependencies(
-            environment, ("curl", "tar", "coreutils", "ca_certificates")
-        )
+    async def install_release(self, environment: BaseEnvironment) -> None:
         base = f"{RELEASES}/v{self._version or DEFAULT_VERSION}"
         await self.exec_as_root(environment, command=INSTALL_SCRIPT.format(base=base))
 
     @override
     async def configure(self, environment: BaseEnvironment) -> None:
-        home = self.RECODE_HOME_DIR
-        await self.exec_as_agent(environment, command=f"mkdir -p {shlex.quote(home)}/config")
+        await super().configure(environment)
         if self.settings.mock_script:
             await environment.upload_file(self.settings.mock_script, self._remote_mock_path())
-            return
-        if self.settings.max_cost_usd is not None:
-            limits = {
-                "limits": {"max_cost_micro_usd": round(self.settings.max_cost_usd * MICRO_USD)}
-            }
-            await self._upload_config_text(
-                environment,
-                content=json.dumps(limits),
-                remote_path=f"{home}/config/settings.json",
-                filename="settings.json",
-            )
 
     @override
-    @with_prompt_template
-    async def run(
-        self,
-        instruction: str,
-        environment: BaseEnvironment,
-        context: AgentContext,
-    ) -> None:
-        command = self._recode_command(instruction)
-        env = {
-            "RECODE_HOME": self.RECODE_HOME_DIR,
-            "RECODE_PRESS_AUTOSTART": "0",
-            **self._key_env(),
-        }
-        logs = self.environment_logs_dir
-        result = await self.exec_as_agent(
-            environment,
-            command=(
-                f"{command} >{shlex.quote(str(logs / STREAM_LOG))} "
-                f"2>{shlex.quote(str(logs / STDERR_LOG))}; "
-                f'code=$?; echo "$code" >{shlex.quote(str(logs / EXIT_LOG))}; '
-                f'echo "{EXIT_MARK}$code"; '
-                f'{{ grep -o \'"error_code":"[a-z_]*"\' {shlex.quote(str(logs / STREAM_LOG))} '
-                "|| true; } | tail -n 1"
-            ),
-            env=env,
-        )
-        exit_code, error_code = _exit_code(result.stdout), _error_code(result.stdout)
+    def engine_settings(self) -> dict[str, dict[str, Any]]:
+        if self.settings.mock_script:
+            return {}
+        found: dict[str, Any] = {}
+        if self.settings.max_cost_usd is not None:
+            ceiling = round(self.settings.max_cost_usd * MICRO_USD)
+            found["limits"] = {"max_cost_micro_usd": ceiling}
+        if self.settings.env_names:
+            found["booth"] = {"env_allow": self.settings.env_names}
+        return {"settings.json": found} if found else {}
+
+    @override
+    def engine_env(self) -> dict[str, str]:
+        return {**super().engine_env(), "RECODE_PRESS_AUTOSTART": "0"}
+
+    @override
+    def key_env(self) -> dict[str, str]:
+        return {} if self.settings.mock_script else super().key_env()
+
+    @staticmethod
+    @override
+    def last_words(log: str, err: str) -> str:
+        return f'{{ grep -o \'"error_code":"[a-z_]*"\' {log} || true; }} | tail -n 1'
+
+    @override
+    def raise_if_outside(self, exit_code: int | None, printed: str) -> None:
+        error_code = _error_code(printed)
         failure = _failure(exit_code, error_code)
         if failure is not None:
             raise failure(
@@ -187,9 +158,19 @@ class Recodeing(BaseInstalledAgent):
             )
 
     @override
+    def stop_word(self, lines: list[dict[str, Any]], exit_code: int) -> str:
+        result = _result(lines)
+        code = result.get("error_code")
+        return outcomes.stop_of_recode(code, exit_code, str(result.get("error") or ""))
+
+    @override
+    def read_tally(self, lines: list[dict[str, Any]]) -> tally.Tally:
+        return tally.of_recode(lines)
+
+    @override
     def populate_context_post_run(self, context: AgentContext) -> None:
-        lines = _read_stream(self.logs_dir / STREAM_LOG)
-        result = next((line for line in reversed(lines) if line.get("type") == "result"), {})
+        lines = self.event_lines()
+        result = _result(lines)
         usage = result.get("usage") or {}
         context.n_input_tokens = _total_input(usage)
         context.n_cache_tokens = usage.get("cache_read_input_tokens")
@@ -197,9 +178,11 @@ class Recodeing(BaseInstalledAgent):
         context.cost_usd = result.get("total_cost_usd")
         meters = [line for line in lines if line.get("subtype") == "meter"]
         last_meter_cost = meters[-1].get("total_cost_usd") if meters else None
+        shared = self.shared_metadata(lines)
         context.metadata = {
+            **shared,
             "unplugged": self.settings.unplugged,
-            "recode_exit": _read_exit(self.logs_dir / EXIT_LOG),
+            "recode_exit": shared["exit"],
             "result_subtype": result.get("subtype"),
             "is_error": result.get("is_error"),
             "error_code": result.get("error_code"),
@@ -213,58 +196,32 @@ class Recodeing(BaseInstalledAgent):
             ),
         }
 
-    def _recode_command(self, instruction: str) -> str:
-        parts = [
-            "recode",
-            "--no-save",
-            "--stream-json",
-            "-x",
-            instruction,
-            "--booth",
-            "off",
-            "--gate",
-            "free",
-        ]
-        if self.settings.mock_script:
+    @override
+    def engine_command(self, instruction: str) -> str:
+        options = self.settings
+        parts = ["recode"] if options.save else ["recode", "--no-save"]
+        parts += ["--stream-json", "-x", instruction, "--booth", "off", "--gate", "free"]
+        if options.mock_script:
             parts += ["--mock", self._remote_mock_path()]
         else:
-            provider, model = self._provider_and_model()
+            provider, model = self.provider_and_model()
             parts += ["--provider", provider, "--model", model]
-        if self.settings.unplugged:
+        if options.reasoning_effort:
+            parts += ["--effort", options.reasoning_effort]
+        if options.max_output is not None:
+            parts += ["--output-per-request", str(options.max_output)]
+        if options.max_steps is not None:
+            parts += ["--max-requests", str(options.max_steps)]
+        if options.unplugged:
             parts.append("--unplugged")
         return shlex.join(parts)
-
-    def _provider_and_model(self) -> tuple[str, str]:
-        provider, _, model = (self.model_name or "").partition("/")
-        if provider not in PROVIDER_KEYS or not model:
-            known = ", ".join(sorted(PROVIDER_KEYS))
-            raise ModelNotFoundError(
-                f"model must be <provider>/<model> with provider one of: {known}"
-            )
-        return provider, model
-
-    def _key_env(self) -> dict[str, str]:
-        if self.settings.mock_script:
-            return {}
-        provider, _ = self._provider_and_model()
-        name = PROVIDER_KEYS[provider]
-        key = os.environ.get(name)
-        if not key:
-            raise AgentAuthenticationError(f"set {name} in the environment that runs harbor")
-        return {name: key}
 
     def _remote_mock_path(self) -> str:
         return str(self.environment_logs_dir / "mock.json")
 
 
-def _exit_code(stdout: str | None) -> int | None:
-    for line in reversed((stdout or "").splitlines()):
-        if line.startswith(EXIT_MARK):
-            try:
-                return int(line.removeprefix(EXIT_MARK))
-            except ValueError:
-                return None
-    return None
+def _result(lines: list[dict[str, Any]]) -> dict[str, Any]:
+    return next((line for line in reversed(lines) if line.get("type") == "result"), {})
 
 
 def _error_code(stdout: str | None) -> str | None:
@@ -278,27 +235,6 @@ def _failure(exit_code: int | None, error_code: str | None) -> type[Exception] |
     if exit_code == CONFIGURATION_EXIT or error_code in CONFIGURATION_ERRORS:
         return UnsupportedModelParametersError
     return None
-
-
-def _read_exit(path: Path) -> int | None:
-    try:
-        return int(path.read_text().strip())
-    except (OSError, ValueError):
-        return None
-
-
-def _read_stream(path: Path) -> list[dict[str, Any]]:
-    if not path.is_file():
-        return []
-    lines = []
-    for raw in path.read_text(errors="replace").splitlines():
-        try:
-            parsed = json.loads(raw)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(parsed, dict):
-            lines.append(parsed)
-    return lines
 
 
 def _total_input(usage: dict[str, Any]) -> int | None:

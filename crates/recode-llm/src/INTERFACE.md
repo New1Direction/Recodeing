@@ -229,6 +229,13 @@ so is a tool call whose whole `input` is a string. The mock does not check that 
 a `patch` call; any tool result that prints `Review ID: ` and 64 lowercase hexadecimal characters
 counts. No other value from an earlier tool result can be copied into a call.
 
+## Models offered by name (`offers.rs`)
+
+`offers::offers(Choice)` lists the models of one connection for a menu, `offers::default_model(Choice)` is
+the one meant when nobody names one, and `offers::pick_first(Choice)` is what the dashboard switches to
+when an account was just connected. A name in a menu, a default or a page that is in none of its lists
+fails `tests/it/offered_models.rs`. Limits: it is a starting point and not what an account can use.
+
 ## Model facts (`caps.rs`)
 
 | Item | Meaning |
@@ -392,6 +399,9 @@ of a single event, longer than 64 MiB ends the stream with `LlmError::Stream`.
   project the person has not approved. Nothing warns about a plain `http://` base URL on
   another machine either.
 - Server-tool activity produces no stream events (there is no `StreamEvent` for it).
+- The counts of a reply only grow while it arrives. For Anthropic the output is known only from
+  `message_delta`; the number in `message_start` is from before the reply. The cases, shared with
+  Solo, are in `crates/recode-tape/tests/recode-reply-counts-v1.json`.
 - `usage.iterations` (fallback and compaction betas) is not summed into `Usage`.
 - Fast-tier (`Tempo::Brisk`) requests have no price, so their cost is reported as unknown.
 - Nothing here has been run against a live provider.

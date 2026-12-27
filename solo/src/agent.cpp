@@ -1,6 +1,7 @@
 // The life of an agent: starting, resuming, going back, forking, settings, and describing itself.
 #include "agent.hpp"
 
+#include <sys/stat.h>
 #include <sys/utsname.h>
 
 #include <algorithm>
@@ -139,6 +140,7 @@ Status Agent::load() {
   for (const std::string &item : state_.items) add_wire(item, plain);
   // How the last turn went is asked for after a restart as well.
   last_status_ = state_.turns.empty() ? std::string() : state_.turns.back().status;
+  last_receipt_ = state_.turns.empty() ? std::string() : state_.turns.back().receipt;
   last_text_.clear();
   for (size_t i = state_.items.size(); i-- > 0 && last_text_.empty();) {
     Json item(state_.items[i]);
@@ -151,6 +153,21 @@ Status Agent::load() {
   measured_tokens_ = 0;
   if (plain) ledger_.clear();  // what a file said is no longer in front of the model
   return ok();
+}
+
+std::vector<std::string> config_problems() {
+  std::vector<std::string> out;
+  std::string path = cat({config_home(), "/solo.json"});
+  if (!exists(path)) return out;
+  auto text = read_file(path, 1u << 20);
+  auto config = text ? json_parse(*text) : Result<Json>(text.error());
+  if (!config) return out.push_back(cat({"nothing in ", path, " holds: ", config.error().message})), out;
+  if (auto twice = json_repeated(*config)) out.push_back(cat({path, " names `", to_utf8(*twice), "` twice; the first counts"}));
+  if (Json settings = (*config)["settings"]) {
+    Status good = Settings().read(settings);
+    if (!good) out.push_back(cat({"none of the settings in ", path, " holds: ", good.error().message}));
+  }
+  return out;
 }
 
 static std::vector<Rule> config_rules() {
@@ -172,7 +189,7 @@ Task<Result<std::shared_ptr<Agent>>> Agent::create(AgentOptions options, Emit em
   SOLO_CO_TRY(place, Workspace::open(o.workspace, o.store));
   agent->state_.settings = o.settings;
   if (Status connected = agent->connect_model(); !connected) co_return connected.error();
-  std::string id = make_id("solo");
+  std::string id = o.id.empty() ? make_id("solo") : o.id;
   agent->folder_ = cat({o.session_home.empty() ? sessions_home() : o.session_home, "/", id});
   if (Status made = make_dirs(cat({agent->folder_, "/out"})); !made) co_return made.error();
   Out first;
@@ -185,6 +202,7 @@ Task<Result<std::shared_ptr<Agent>>> Agent::create(AgentOptions options, Emit em
   if (!journal) co_return journal.error();
   agent->journal_ = std::move(*journal);
   agent->journal_.set_durable(!o.swarm_member);
+  if (Status here = co_await agent->arrive(place.root()); !here) co_return here.error();
   if (Status loaded = agent->load(); !loaded) co_return loaded.error();
   if (Status opened = agent->open_workspace(); !opened) co_return opened.error();
   (void)co_await agent->begin();
@@ -196,6 +214,8 @@ Task<Result<std::shared_ptr<Agent>>> Agent::resume(std::string id, Emit emit, st
   std::shared_ptr<Agent> agent(new Agent({}, std::move(emit)));
   agent->options_.interactive = interactive;
   agent->folder_ = file.folder;
+  struct stat info{};  // before anything is written to it here
+  if (stat(file.path.c_str(), &info) == 0) agent->last_seen_ = mtime_ns(info);
   auto journal = Journal::open(file.path, [](Json) {});
   // When a program is killed while it starts a command, that command holds the lock too until it runs.
   // So "busy" is believed only when it lasts.
@@ -205,6 +225,7 @@ Task<Result<std::shared_ptr<Agent>>> Agent::resume(std::string id, Emit emit, st
   }
   if (!journal) co_return journal.error();
   agent->journal_ = std::move(*journal);
+  if (Status here = co_await agent->arrive(workspace_of(id)); !here) co_return here.error();
   if (!changes.empty()) {
     auto folded = fold_journal(file.path);
     if (!folded) co_return folded.error();
@@ -222,6 +243,12 @@ Task<Result<std::shared_ptr<Agent>>> Agent::resume(std::string id, Emit emit, st
 
 Task<Unit> Agent::begin() {
   auto self = shared_from_this();
+  // Before a hook or anything else of this start can change files.
+  if (state_.going_back.to != 0) (void)co_await finish_rewind();
+  (void)co_await note_what_is_left();
+  // A request that was out when the program was stopped. Nobody knows what it came to, only the most.
+  bool unsettled = state_.sent.has_value();
+  if (unsettled) note_spent(state_.sent->spent({}, {}));
   budget_ = std::make_shared<Budget>(state_.settings.budget, options_.budget);
   budget_->restore(state_.requests, state_.tokens, state_.cost, state_.spend_exact, state_.cost_bounded);
   verify_left_ = state_.settings.verify_rounds;
@@ -229,6 +256,8 @@ Task<Unit> Agent::begin() {
   gate_.rules = config_rules();
   hooks_.load(state_.workspace);
   if (!options_.swarm_member) {
+    std::vector<std::string> problems = config_problems();
+    for (const std::string &problem : problems) notice(problem);
     size_t waiting = static_cast<size_t>(std::count_if(hooks_.all().begin(), hooks_.all().end(), [](const Hook &h) { return !h.trusted; }));
     if (waiting > 0) notice(cat({unum(waiting), " project hooks wait for your trust; see /hooks"}));
     if (hooks_.any("SessionStart")) {
@@ -247,7 +276,6 @@ Task<Unit> Agent::begin() {
   // A turn without an end was cut off by a crash. Say what is known of it, never run anything of
   // it again, and go on from there.
   bool interrupted = !state_.turns.empty() && state_.turns.back().status.empty();
-  if (int left = co_await stop_leftovers(); left > 0) notice(cat({"stopped ", num(left), " commands that an earlier run had left behind"}));
   if (interrupted) {
     size_t lost = state_.started.size();
     for (const auto &[call, name] : state_.results) lost -= state_.started.count(call);
@@ -258,23 +286,22 @@ Task<Unit> Agent::begin() {
       if (Status written = record(round); !written) notice(written.error().message);
       add_wire(item, !state_.digest.empty());
     }
-    std::string after;
-    if (state_.settings.snapshots) {
-      std::function<Result<Tree>()> work = [ws = *workspace_]() mutable { return ws.capture(); };
-      auto tree = co_await loop().offload(std::move(work));
-      if (tree) after = tree->id;
-    }
     Out end;
-    end.obj().kv("t", "end").kv("status", "interrupted").kv("after", after).kv("inexact", true).key("receipt").null().end();
+    end.obj().kv("t", "end").kv("status", "interrupted").kv("after", state_.turns.back().after).kv("inexact", true).key("receipt").null().end();
     if (Status written = record(end); !written) notice(written.error().message);
     (void)co_await journal_.sync();
-    notice(cat({"the last turn was cut off", lost > 0 ? cat({"; the outcome of ", unum(lost), " calls is unknown"}) : std::string()}));
+    notice(cat({"the last turn was cut off", lost > 0 ? cat({"; the outcome of ", unum(lost), " calls is unknown"}) : std::string(),
+                unsettled ? "; its last model request may have been paid for, and is counted as the most it can have used" : ""}));
   }
   arm_wakes();
-  if (interrupted && state_.settings.recover && !options_.swarm_member) {
-    (void)send("[The agent program stopped in the middle of the last turn and has been started again. See what state things "
-               "are in, then finish the work.]", false, "recovery");
+  // Also when an earlier start closed that turn and was itself cut off before it went on.
+  if ((interrupted || state_.cut_off) && state_.settings.recover && !options_.swarm_member) {
+    std::string names = still_running();
+    (void)send(cat({"[The agent program stopped in the middle of the last turn and has been started again. ",
+                    names.empty() ? std::string() : cat({"Something that a command had started is still running: ", names, ". It may go on changing files. "}),
+                    "See what state things are in, then finish the work.]"}), false, "recovery");
   }
+  return_unread();
   co_return Unit{};
 }
 
@@ -287,6 +314,7 @@ Task<Unit> Agent::close() {
   for (auto &[id, cancel] : watching_) cancel->fire();
   while (running_ || tasks_ > 0) (void)co_await loop().wait(running_ ? idle_ : tasks_done_);
   (void)co_await journal_.sync();
+  presence_.sign_out();
   co_return Unit{};
 }
 
@@ -306,34 +334,74 @@ Status Agent::not_busy() const {
 Status Agent::send(std::string text, bool now, std::string origin) {
   if (closing_) return fail("closing", {"the session is closing"});
   if (trim(text).empty()) return fail("empty", {"the message is empty"});
-  if (text.size() > (4u << 20)) return fail("too_large", {"the message is larger than 4 MiB"});
-  if (origin == "user") verify_left_ = state_.settings.verify_rounds;
-  inbox_.push_back({to_utf8(text), std::move(origin)});
-  if (running_) {
-    if (now) {
-      interrupt_ = true;
-      if (step_cancel_) step_cancel_->fire();
-    }
-    return ok();
+  if (text.size() > kMaxMessage) return fail("too_large", {"the message is larger than 4 MiB"});
+  Message message{to_utf8(text), std::move(origin)};
+  if (message.origin == "user") {
+    message.id = make_id("msg");
+    Out line;
+    line.obj().kv("t", "message").kv("id", message.id).kv("text", redact(message.text)).end();
+    SOLO_CHECK(record(line));
+    verify_left_ = state_.settings.verify_rounds;
+    spoken_to_ = true;
   }
-  running_ = true;
-  loop().spawn(held(shared_from_this(), run()));
+  queue(std::move(message), now);
   return ok();
+}
+
+void Agent::start() {
+  running_ = true;
+  presence_.note_the_end();
+  loop().spawn(held(shared_from_this(), run()));
+}
+
+void Agent::queue(Message message, bool now) {
+  if (closing_) return;  // what must not be lost is in the journal
+  inbox_.push_back(std::move(message));
+  held_ = false;
+  if (!running_) return start();
+  if (!now) return;
+  interrupt_ = true;
+  if (step_cancel_) step_cancel_->fire();
+}
+
+void Agent::hold(Message message) {
+  inbox_.push_back(std::move(message));
+  held_ = true;
+}
+
+void Agent::put_back(Message message) {
+  inbox_.push_front(std::move(message));
+  held_ = true;
+}
+
+// What the person sent to a solo that was stopped before the agent had read it. It starts a turn, as it would
+// have; but where a start is not to begin work by itself, it goes along with the next message.
+void Agent::return_unread() {
+  if (state_.unread.empty()) return;
+  bool goes = state_.settings.recover;
+  std::string quoted;
+  for (const Unread &message : state_.unread) {
+    sv text = trim(message.text);
+    sv shown = text.substr(0, utf8_floor(text, 200));
+    quoted += cat({quoted.empty() ? "" : ", ", "\"", shown, shown.size() < text.size() ? " [cut]" : "", "\""});
+    Message again{message.text, "user", {}, message.id};
+    goes ? queue(std::move(again)) : hold(std::move(again));
+  }
+  size_t count = state_.unread.size();
+  notice(cat({count == 1 ? std::string("a message") : cat({unum(count), " messages"}), " from you had not been read when solo stopped, and ",
+              count == 1 ? "goes" : "go", " to the agent ", goes ? "now" : "with your next one", ": ", quoted}));
 }
 
 // After something that kept turns from starting: what arrived meanwhile starts one now.
 void Agent::release() {
   running_ = false;
-  if (!inbox_.empty() && !closing_) {
-    running_ = true;
-    loop().spawn(held(shared_from_this(), run()));
-  } else {
-    idle_.notify_all();
-  }
+  if (!inbox_.empty() && !held_ && !closing_) return start();
+  idle_.notify_all();
 }
 
 void Agent::cancel() {
-  inbox_.clear();
+  std::deque<Message> dropped = std::exchange(inbox_, {});
+  for (const Message &message : dropped) settle(message);  // not wanted later either
   if (turn_cancel_) turn_cancel_->fire();
 }
 
@@ -363,6 +431,11 @@ static std::string restored_json(const Restored &restored, sv dropped) {
   return out.take();
 }
 
+void Agent::warn_of_leftovers() {
+  if (std::string names = still_running(); !names.empty())
+    notice(cat({"started by a command and still running: ", names, "; so what was put back may not stay as it is"}));
+}
+
 Task<Result<std::string>> Agent::rewind(u64 n, bool files, bool exact) {
   auto self = shared_from_this();
   if (Status idle = not_busy(); !idle) co_return idle.error();
@@ -370,24 +443,7 @@ Task<Result<std::string>> Agent::rewind(u64 n, bool files, bool exact) {
   running_ = true;  // nothing else may start meanwhile
   Restored restored;
   if (files || exact) {
-    std::vector<TurnSpan> spans;
-    std::string target = state_.turns[n - 1].before, missing;
-    for (size_t i = n - 1; i < state_.turns.size(); i++) {
-      const Turn &turn = state_.turns[i];
-      if (!turn.before.empty() && !turn.after.empty()) {
-        spans.push_back({turn.before, turn.after});
-      } else if (turn.effects) {
-        missing = unum(turn.n);  // it did something, and there is no telling what
-      }
-    }
-    if (exact && target.empty()) missing = unum(n);
-    std::function<Result<Restored>()> work = [ws = *workspace_, spans, target, exact]() mutable -> Result<Restored> {
-      if (!exact) return ws.undo(spans);
-      SOLO_TRY(tree, ws.load(target));
-      return ws.restore(tree);
-    };
-    Result<Restored> done = fail("no_snapshot", {"turn ", missing, " has no snapshot, so its files cannot be taken back; `chat` goes back without them"});
-    if (missing.empty()) done = co_await loop().offload(std::move(work));
+    auto done = co_await take_back(n, exact);
     if (!done) {
       release();
       co_return done.error();
@@ -395,14 +451,10 @@ Task<Result<std::string>> Agent::rewind(u64 n, bool files, bool exact) {
     restored = std::move(*done);
   }
   std::string dropped = state_.turns[n - 1].text;
-  Out out;
-  out.obj().kv("t", "rewind").kv("to", n).kv("safety", restored.safety).end();
-  Status written = journal_.append(out.text());
-  if (written) written = co_await journal_.sync();
-  if (written) written = load();
-  ledger_.clear();
+  Status written = co_await forget_turns(n, restored.safety);
   release();
   if (!written) co_return written.error();
+  if (files || exact) warn_of_leftovers();
   co_return restored_json(restored, dropped);
 }
 
@@ -445,8 +497,9 @@ Task<Result<std::string>> Agent::fork(u64 n, std::string folder) {
   }
   copied = Journal::read(journal_.path(), [&](Json line) {
     sv type = line["t"].plain();
-    // What was spent and waited for stays with the original.
-    if (type == "session" || type == "used" || type == "wake") return true;
+    // What is waited for, or not read yet, stays with the original. What was spent counts here too: a
+    // fork goes on with the same work, and does not give the money back.
+    if (type == "session" || type == "wake" || type == "message") return true;
     return bool(journal->append(line.raw()));
   });
   if (copied && n != 0) {
@@ -474,6 +527,7 @@ Task<Result<std::string>> Agent::restore(std::string snapshot, std::vector<std::
   ledger_.clear();
   release();
   if (!done) co_return done.error();
+  warn_of_leftovers();
   co_return restored_json(*done, "");
 }
 
@@ -535,12 +589,7 @@ Status Agent::set(Json changes) {
 
 size_t Agent::history_bytes() const { return wire_bytes_; }
 
-std::string Agent::last_receipt() const {
-  for (size_t i = state_.turns.size(); i-- > 0;) {
-    if (!state_.turns[i].receipt.empty()) return state_.turns[i].receipt;
-  }
-  return "null";
-}
+std::string Agent::last_receipt() const { return last_receipt_.empty() ? "null" : last_receipt_; }
 
 std::vector<std::string> Agent::receipts() const {
   std::vector<std::string> out;
@@ -563,7 +612,7 @@ void Agent::describe(Out &out) const {
   out.key("context").obj().kv("bytes", wire_bytes_);
   out.kv("tokens", measured_items_ > 0 ? std::optional<u64>(measured_tokens_) : std::nullopt);
   out.kv("window", window != 0 ? std::optional<u64>(window) : std::nullopt).end();
-  out.kv("journal_bytes", journal_.size()).kv("waiting", commands_.size() + state_.wakes.size());
+  out.kv("journal_bytes", journal_.size()).kv("waiting", commands_.size() + static_cast<size_t>(std::count_if(state_.wakes.begin(), state_.wakes.end(), [](const Wake &wake) { return wake.due.empty(); })));
   if (!github_.empty()) out.kraw("github", github_);
   out.end();
 }
@@ -582,7 +631,7 @@ void Agent::describe_waiting(Out &out) const {
   for (const auto &[id, command] : commands_)
     out.obj().kv("id", id).kv("kind", "command").kv("subject", command->command).kv("pid", command->pid).kv("ms", mono_ms() - command->started).end();
   for (const Wake &wake : state_.wakes) {
-    if (wake.kind == "command") continue;
+    if (wake.kind == "command" || !wake.due.empty()) continue;
     out.obj().kv("id", wake.id).kv("kind", wake.kind).kv("subject", wake.subject).kv("note", wake.note);
     if (wake.at != 0) out.kv("at", iso_time(wake.at));
     out.end();
@@ -593,7 +642,7 @@ void Agent::describe_waiting(Out &out) const {
 HookContext Agent::hook_context(const TurnWork *turn) const {
   // Claude Code's names for the modes, which existing hooks test for.
   sv mode = gate_.mode == GateMode::ask ? "default" : gate_.mode == GateMode::workspace ? "acceptEdits" : "bypassPermissions";
-  return {state_.id, turn != nullptr ? unum(turn->n) : std::string(), state_.workspace, journal_.path(), state_.settings.model, std::string(mode)};
+  return {state_.id, turn != nullptr ? unum(turn->n) : std::string(), state_.workspace, journal_.path(), state_.settings.model, std::string(mode), cat({folder_, "/out"})};
 }
 
 }  // namespace solo

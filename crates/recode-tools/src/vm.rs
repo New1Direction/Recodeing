@@ -7,9 +7,10 @@
 //! the existing process runner enforces a wall-clock timeout. Model-written code is never run when
 //! asset verification, VM startup, or the guest result protocol fails.
 
+use crate::{TestRoom, command::OUTPUT_OMITTED};
 #[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
 use ignore::WalkBuilder;
-use recode_core::{Coded, Display, ToolOutput};
+use recode_core::{CancellationToken, Coded, Display, ToolOutput};
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use recode_ffi::{NativeError, ProcessOptions};
 use serde::Deserialize;
@@ -230,30 +231,29 @@ fn read_asset(asset: &Asset, limit: u64) -> Result<Vec<u8>, VmError> {
     Ok(bytes)
 }
 
-/// Run one user-requested command without host mounts or a network device.
-pub fn run_vm_check(config: &VmConfig, root: &Path, command: &str, timeout_ms: u64) -> ToolOutput {
-    run(config, root, root, command, timeout_ms, None)
-}
-
-pub(crate) fn run(
-    config: &VmConfig,
-    root: &Path,
-    cwd: &Path,
-    command: &str,
-    timeout_ms: u64,
-    cancel: Option<&recode_core::CancellationToken>,
-) -> ToolOutput {
-    match execute(config, root, cwd, command, timeout_ms, cancel) {
-        Ok((code, stdout, dropped)) => completed_result(command, code, &stdout, dropped),
-        Err(error) => ToolOutput::error(format!("VM check did not complete: {error}")).with_data(
-            json!({"booth":"vm","outcome_unknown":matches!(error, VmError::OutcomeUnknown)}),
-        ),
+impl TestRoom for VmConfig {
+    /// Without host mounts or a network device.
+    fn run(
+        &self,
+        root: &Path,
+        cwd: &Path,
+        command: &str,
+        timeout_ms: u64,
+        cancel: Option<&CancellationToken>,
+    ) -> ToolOutput {
+        match execute(self, root, cwd, command, timeout_ms, cancel) {
+            Ok((code, stdout, dropped)) => completed_result(command, code, &stdout, dropped),
+            Err(error) => ToolOutput::error(format!("VM check did not complete: {error}")).with_data(
+                json!({"booth":"vm","outcome_unknown":matches!(error, VmError::OutcomeUnknown)}),
+            ),
+        }
     }
 }
 
 fn completed_result(command: &str, code: i32, stdout: &str, dropped: u64) -> ToolOutput {
     let incomplete = dropped > 0;
-    let safe = crate::command::whole_or_omitted(stdout, incomplete);
+    // Where the gap is, is not known.
+    let safe = if incomplete { OUTPUT_OMITTED } else { stdout };
     let text = format!(
         "disposable VM (no host mount or network device)\nexit code {code}\n--- output ---\n{safe}"
     );
@@ -278,7 +278,7 @@ fn execute(
     cwd: &Path,
     command: &str,
     timeout_ms: u64,
-    cancel: Option<&recode_core::CancellationToken>,
+    cancel: Option<&CancellationToken>,
 ) -> Result<(i32, String, u64), VmError> {
     #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     {
@@ -1029,7 +1029,7 @@ mod tests {
         let config_path = temp.path().join("vm.json");
         fs::write(&config_path, config.to_string()).unwrap();
         let config = VmConfig::from_file(&config_path).unwrap();
-        let result = run_vm_check(&config, &project, "true", 1000);
+        let result = config.run(&project, &project, "true", 1000, None);
         assert!(result.is_error);
         assert_eq!(result.data["outcome_unknown"], false);
         assert!(result.text().contains("credential-like"));
@@ -1037,7 +1037,7 @@ mod tests {
         assert!(!sentinel.exists());
         fs::remove_file(project.join("file")).unwrap();
         fs::write(project.join(".env"), "short value").unwrap();
-        let sensitive_path = run_vm_check(&config, &project, "true", 1000);
+        let sensitive_path = config.run(&project, &project, "true", 1000, None);
         assert!(sensitive_path.is_error);
         assert_eq!(sensitive_path.data["outcome_unknown"], false);
         assert!(sensitive_path.text().contains("sensitive path"));

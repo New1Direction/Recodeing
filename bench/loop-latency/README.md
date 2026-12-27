@@ -7,6 +7,7 @@ machine or costs money.
 | File | What it does |
 | --- | --- |
 | `loop.py` | Runs whole loops through real `recode` binaries and times them, taking turns between the binaries. With `--trace` it counts system calls with `strace` instead |
+| `short.py` | Times one short turn, from start to end, in a small and a large project. On macOS it also counts instructions, which hardly depend on what else runs |
 | `growth.py` | Times what Recodeing adds to each model request while one conversation grows to 2.5 MB. A server on this machine plays the model |
 | `spawn.c` | Times the native layer's start of one command while the host holds 0 to 2,048 MiB |
 
@@ -16,6 +17,10 @@ python3 bench/loop-latency/loop.py --program before=/path/to/old/recode --progra
 
 ```bash
 python3 bench/loop-latency/loop.py --program after=/path/to/recode --trace --files 300
+```
+
+```bash
+python3 bench/loop-latency/short.py --program before=/path/to/old/recode --program after=/path/to/new/recode
 ```
 
 ```bash

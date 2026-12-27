@@ -20,6 +20,7 @@ fn run(project: &Path, args: &[&str]) -> Output {
         .env("HOME", project)
         .env("OPENAI_API_KEY", "should-never-reach-orbd")
         .env("RECODE_MODEL", "existing-local-model")
+        .envs(std::env::var_os("TMPDIR").map(|temp| ("TMPDIR", temp)))
         .args(args)
         .output()
         .unwrap()

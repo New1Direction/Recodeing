@@ -23,6 +23,8 @@
 //! | [`rules`] | Rules from settings |
 //! | [`hooks`] | The hook protocol |
 //! | [`runner`] | How hooks and delegates are started, behind a trait |
+//! | [`programs`] | Starting any other program so that all of it can be stopped |
+//! | [`end_signals`] | Hearing that this program is asked to end |
 //! | [`approvals`] | Approvals remembered for the rest of a take |
 //! | [`outside_sandbox`] | Commands that ask to leave the sandbox, and what "always" covers |
 //! | [`record`] | Records for the tape |
@@ -52,17 +54,20 @@
 pub mod approvals;
 pub mod command;
 pub mod dump_guard;
+pub mod end_signals;
 pub mod error;
 pub mod gate;
 pub mod guarded;
 pub mod hooks;
 pub mod outside_sandbox;
 pub mod paths;
+pub mod programs;
 mod question;
 pub mod record;
 pub mod rules;
 pub mod runner;
 pub mod shell;
+#[cfg(feature = "labs")]
 pub mod telemetry;
 
 pub use approvals::{Approvals, CommandKey};

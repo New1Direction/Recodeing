@@ -10,6 +10,12 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["labs"]
+# The features behind the labs switch (src/labs.rs): remote agents, Walk Away, phone pairing, shared rooms and preview
+# links. `recode` asks for it by name, so its standard build has none of them.
+labs = ["recode-core/labs", "recode-store/labs", "recode-gate/labs", "recode-press/labs"]
+
 [dependencies]
 recode-core.workspace = true
 recode-kernel.workspace = true
@@ -27,6 +33,7 @@ recode-decider.workspace = true
 recode-press.workspace = true
 axum.workspace = true
 which.workspace = true
+base64.workspace = true
 bytes = "1"
 flate2.workspace = true
 futures-util.workspace = true
@@ -36,6 +43,7 @@ reqwest.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha1.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
@@ -46,8 +54,59 @@ tracing.workspace = true
 # A private folder for the copy of a toolbox script that runs.
 tempfile.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+# Has two files change places in one step, and says whose files are written (src/changes_api/snapshot).
+# tempfile already builds it.
+rustix = { workspace = true, features = ["fs", "process"] }
+
 [dev-dependencies]
 aws-lc-rs.workspace = true
 recode-llm = { workspace = true, features = ["testkit"] }
 reqwest.workspace = true
 tempfile.workspace = true
+
+# Tests of the labs features. A build without them has labs_http, which says what it answers instead.
+
+[[test]]
+name = "cloud_amp_parity"
+required-features = ["labs"]
+
+[[test]]
+name = "cloud_orb_multiplayer_http"
+required-features = ["labs"]
+
+[[test]]
+name = "first_principles_http"
+required-features = ["labs"]
+
+[[test]]
+name = "phone_pair_http"
+required-features = ["labs"]
+
+[[test]]
+name = "remote_agents_http"
+required-features = ["labs"]
+
+[[test]]
+name = "walkaway_failures"
+required-features = ["labs"]
+
+[[test]]
+name = "walkaway_gates"
+required-features = ["labs"]
+
+[[test]]
+name = "walkaway_http_gate"
+required-features = ["labs"]
+
+[[test]]
+name = "walkaway_push"
+required-features = ["labs"]
+
+[[test]]
+name = "walkaway_races"
+required-features = ["labs"]
+
+[[test]]
+name = "walkaway_spend"
+required-features = ["labs"]

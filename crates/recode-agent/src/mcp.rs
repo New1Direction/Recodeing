@@ -6,7 +6,8 @@
 //! provider's prompt cache still holds. [`Snapshot::named`] turns such a call into a call of the tool
 //! itself before anything records, checks or shows it.
 
-use crate::{AgentError, require_clean};
+use crate::agent::ToolChoice;
+use crate::{Agent, AgentError, require_clean};
 use async_trait::async_trait;
 use recode_core::config::Settings;
 use recode_core::{
@@ -119,6 +120,8 @@ pub(super) fn prepare_request_scan(request: &mut Value) {
 pub(super) struct Snapshot {
     pub specs: Vec<ToolSpec>,
     pub external: HashMap<String, McpTool>,
+    /// The person switched `use_mcp_tool` off, so no tool is reached through it.
+    way_is_off: bool,
 }
 
 pub(super) fn find_mcp_tools_spec() -> ToolSpec {
@@ -167,7 +170,7 @@ impl Snapshot {
     /// call of the MCP tool it names. Only MCP tools are reached this way. Any other name leaves the
     /// call as it is, and it is answered with an error.
     fn named(&self, call: ToolCall) -> ToolCall {
-        if call.name != "use_mcp_tool" {
+        if call.name != "use_mcp_tool" || self.way_is_off {
             return call;
         }
         let Some(name) = call.input.get("tool").and_then(Value::as_str) else {
@@ -202,17 +205,26 @@ impl Snapshot {
     }
 
     /// `off` names servers this conversation turned off: their tools are left out and their
-    /// state is not checked.
+    /// state is not checked. `choice` leaves out the tools that the settings switch off.
     pub fn capture(
         mut specs: Vec<ToolSpec>,
         hub: Option<&Hub>,
         off: &BTreeSet<String>,
+        choice: &ToolChoice,
     ) -> Result<Self, AgentError> {
+        let riff_tools = Agent::riff_tool_names();
+        specs.retain(|spec| match spec.name.as_str() {
+            "use_riff_tool" => choice.keeps_way("use_riff_tool", &riff_tools),
+            // A research helper has some of them under their own names.
+            name if riff_tools.contains(&name) => choice.keeps_behind("use_riff_tool", name),
+            name => choice.keeps(name),
+        });
         let mut external = HashMap::new();
         let mut names: HashSet<String> = specs.iter().map(|spec| spec.name.clone()).collect();
         let mut deferred_any = false;
         if let Some(hub) = hub {
-            let tools = hub.ready_tools_except(off).map_err(catalog_error)?;
+            let mut tools = hub.ready_tools_except(off).map_err(catalog_error)?;
+            tools.retain(|tool| choice.keeps_behind("use_mcp_tool", &tool.spec().name));
             if tools.len() > MAX_TOOLS {
                 return Err(AgentError::Session(format!(
                     "the MCP tool catalog exceeds the limit of {MAX_TOOLS} tools"
@@ -258,10 +270,15 @@ impl Snapshot {
             }
         }
         if deferred_any && !names.contains("find_mcp_tools") {
-            specs.push(find_mcp_tools_spec());
-            specs.push(use_mcp_tool_spec());
+            let behind: Vec<&str> = external.keys().map(String::as_str).collect();
+            let ways = [find_mcp_tools_spec(), use_mcp_tool_spec()].into_iter();
+            specs.extend(ways.filter(|way| choice.keeps_way(&way.name, &behind)));
         }
-        Ok(Self { specs, external })
+        Ok(Self {
+            specs,
+            external,
+            way_is_off: choice.is_off("use_mcp_tool"),
+        })
     }
 }
 

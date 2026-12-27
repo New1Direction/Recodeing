@@ -5,6 +5,7 @@
 //! `.json`, `.svg`), attaches `recode-app-sdk.js` and the active workspace `RecodeDB` seed, and
 //! returns a clean JSON bundle ready for direct browser/desktop upload without `gh`/`wrangler`.
 
+use super::super::ship_release::web_release;
 use crate::chat_visuals_assets::app_db_api;
 use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::extract::{Query, State};
@@ -13,10 +14,11 @@ use axum::response::Response;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::Arc;
 
-const MAX_TEXT_FILE_BYTES: u64 = 384 * 1024;
+const MAX_TEXT_FILE_BYTES: usize = 384 * 1024;
 const MAX_TOTAL_TEXT_BYTES: usize = 1280 * 1024;
 const MAX_EXPORT_FILES: usize = 22;
 
@@ -26,6 +28,9 @@ pub(super) struct ExportBundleQuery {
     slug: Option<String>,
     #[serde(default)]
     allow_secret_override: Option<bool>,
+    /// The `confirm` of a refusal, separated by commas.
+    #[serde(default)]
+    confirm_public_keys: String,
 }
 
 fn is_text_web_asset(path: &Path) -> bool {
@@ -39,46 +44,43 @@ fn is_text_web_asset(path: &Path) -> bool {
         })
 }
 
-fn collect_web_files(
-    root: &Path,
-    cur: &Path,
-    out: &mut Map<String, Value>,
-    total_bytes: &mut usize,
-) {
-    let Ok(entries) = fs::read_dir(cur) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if out.len() >= MAX_EXPORT_FILES {
-            return;
-        }
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') || matches!(name.as_str(), "node_modules" | "target" | "AGENTS.md")
-        {
+/// The text files of the web app at `root`, by their path, and a line for each file that stays behind.
+fn collect_web_files(root: &Path) -> std::io::Result<(Map<String, Value>, Vec<String>)> {
+    let release = web_release(root)?;
+    let mut left_out = release.left_out_lines();
+    let mut files = Map::new();
+    let mut total_bytes = 0_usize;
+    // The page itself first: nothing else may take its place under the limits.
+    let (first, rest): (Vec<_>, Vec<_>) = release
+        .files
+        .iter()
+        .partition(|file| file.as_os_str() == "index.html");
+    for file in first.into_iter().chain(rest) {
+        let hidden = file.iter().any(|part| part.as_bytes().starts_with(b"."));
+        if hidden || file.ends_with("AGENTS.md") {
             continue;
         }
-        let path = entry.path();
-        let Ok(meta) = fs::symlink_metadata(&path) else {
+        let name = file.to_string_lossy().into_owned();
+        let bytes = fs::read(root.join(file))?;
+        let size = bytes.len();
+        let reason = if !is_text_web_asset(file) {
+            "it is not a text file of a page"
+        } else if size > MAX_TEXT_FILE_BYTES {
+            "it is larger than 384 KB"
+        } else if files.len() >= MAX_EXPORT_FILES {
+            "an export has 22 files at most"
+        } else if total_bytes + size > MAX_TOTAL_TEXT_BYTES {
+            "an export has 1.25 MB at most"
+        } else if let Ok(text) = String::from_utf8(bytes) {
+            total_bytes += size;
+            files.insert(name, Value::String(text));
             continue;
+        } else {
+            "it is not UTF-8 text"
         };
-        if meta.file_type().is_symlink() {
-            continue;
-        }
-        if meta.is_dir() {
-            collect_web_files(root, &path, out, total_bytes);
-        } else if meta.is_file() && meta.len() <= MAX_TEXT_FILE_BYTES && is_text_web_asset(&path) {
-            let Ok(rel) = path.strip_prefix(root) else {
-                continue;
-            };
-            let rel_key = rel.to_string_lossy().replace('\\', "/");
-            if let Ok(text) = fs::read_to_string(&path)
-                && total_bytes.saturating_add(text.len()) <= MAX_TOTAL_TEXT_BYTES
-            {
-                *total_bytes = total_bytes.saturating_add(text.len());
-                out.insert(rel_key, Value::String(text));
-            }
-        }
+        left_out.push(format!("{name}: {reason}"));
     }
+    Ok((files, left_out))
 }
 
 pub(super) async fn export_web_bundle(
@@ -91,16 +93,13 @@ pub(super) async fn export_web_bundle(
     }
     let project = state.current_project();
     let rep = super::super::ship_preflight::compute_preflight(&project).await;
-    if !rep.secret_scan_clean && !query.allow_secret_override.unwrap_or(false) {
-        return json_response(
-            &state,
-            StatusCode::CONFLICT,
-            json!({
-                "error": "secrets_detected",
-                "message": "Pre-flight secret scan flagged potential credentials. Clean them before publishing.",
-                "findings": rep.secret_findings,
-            }),
-        );
+    let is_overridden = query.allow_secret_override.unwrap_or(false);
+    let agreed = query.confirm_public_keys.split(',').map(str::to_owned);
+    let agreed: Vec<_> = agreed.collect();
+    if let Some(refused) =
+        super::super::unpublishable(&state, &project, &rep, is_overridden, &agreed)
+    {
+        return refused;
     }
     let Some(web_root) = super::super::ship_preflight::detect_web_root(&project) else {
         return json_response(
@@ -115,9 +114,14 @@ pub(super) async fn export_web_bundle(
 
     let slug =
         super::super::ship_preflight::slugify(query.slug.as_deref().unwrap_or(&rep.suggested_slug));
-    let mut files = Map::new();
-    let mut total_bytes = 0usize;
-    collect_web_files(&web_root, &web_root, &mut files, &mut total_bytes);
+    let (mut files, left_out) = match collect_web_files(&web_root) {
+        Ok(collected) => collected,
+        Err(error) => {
+            let message = format!("The web app's files could not be read: {error}");
+            let answer = json!({ "error": "export_failed", "message": message });
+            return json_response(&state, StatusCode::INTERNAL_SERVER_ERROR, answer);
+        }
+    };
     if !files.contains_key("index.html") {
         return json_response(
             &state,
@@ -126,9 +130,12 @@ pub(super) async fn export_web_bundle(
         );
     }
 
-    let sdk_js = app_db_api::export_portable_sdk_bundle_js(&state, &slug, true, true, None);
+    let seed = match app_db_api::workspace_seed(&state) {
+        Ok(seed) => seed,
+        Err(refusal) => return refusal.answer(&state),
+    };
+    let sdk_js = app_db_api::build_portable_sdk_bundle(&slug, Some(seed.clone()), true, None);
     files.insert("recode-app-sdk.js".into(), Value::String(sdk_js));
-    let db_seed = app_db_api::export_workspace_db_json(&state);
 
     json_response(
         &state,
@@ -138,10 +145,8 @@ pub(super) async fn export_web_bundle(
             "slug": slug,
             "title": rep.project_name,
             "files": files,
-            "seed": {
-                "kv": db_seed.get("kv").cloned().unwrap_or_else(|| json!({})),
-                "collections": db_seed.get("collections").cloned().unwrap_or_else(|| json!({})),
-            },
+            "left_out": left_out,
+            "seed": seed,
         }),
     )
 }

@@ -6,6 +6,11 @@
 //! Document + Key-Value database with real-time Server-Sent Events (`EventSource`) sync across
 //! devices and tabs—zero Postgres, Supabase, or API-key setup required.
 
+#[path = "app_db_api/database.rs"]
+mod database;
+use database::{Refusal, project_slug};
+pub(crate) use database::{is_another_project, marked_slug, store, workspace_seed};
+
 use crate::{
     Shared, api_authenticated, host_matches, json_response, origin_matches, secret_eq,
     status_response,
@@ -17,9 +22,8 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use serde::Deserialize;
+use serde_json::{Value, json};
 use std::convert::Infallible;
 use std::fs;
 use std::io::Read;
@@ -40,16 +44,6 @@ fn bus() -> &'static broadcast::Sender<String> {
         let (tx, _) = broadcast::channel(128);
         tx
     })
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-struct AppDatabaseFile {
-    slug: String,
-    updated_unix: u64,
-    #[serde(default)]
-    kv: BTreeMap<String, Value>,
-    #[serde(default)]
-    collections: BTreeMap<String, Vec<Map<String, Value>>>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -98,7 +92,7 @@ fn random_doc_id() -> String {
     format!("doc_{}", now_unix())
 }
 
-pub(crate) fn slugify_project(project: &Path) -> String {
+fn slugify_project(project: &Path) -> String {
     let raw = project
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
@@ -131,7 +125,7 @@ fn clean_ident(raw: &str, fallback: &str) -> String {
 
 fn resolve_effective_slug(state: &Shared, requested: &str) -> String {
     if requested == "workspace" || requested == "current" {
-        slugify_project(&state.current_project())
+        project_slug(state)
     } else {
         clean_ident(requested, "workspace")
     }
@@ -145,48 +139,6 @@ fn db_file_path(state: &Shared, slug: &str) -> Option<PathBuf> {
             .join("app-dbs")
             .join(format!("{slug}.json")),
     )
-}
-
-fn load_db(state: &Shared, slug: &str) -> AppDatabaseFile {
-    let Some(path) = db_file_path(state, slug) else {
-        return AppDatabaseFile {
-            slug: slug.to_owned(),
-            ..AppDatabaseFile::default()
-        };
-    };
-    let Ok(bytes) = fs::read(path) else {
-        return AppDatabaseFile {
-            slug: slug.to_owned(),
-            ..AppDatabaseFile::default()
-        };
-    };
-    let mut db = serde_json::from_slice::<AppDatabaseFile>(&bytes).unwrap_or_default();
-    db.slug = slug.to_owned();
-    db
-}
-
-fn save_db(state: &Shared, slug: &str, db: &mut AppDatabaseFile) -> Result<(), String> {
-    let path = db_file_path(state, slug).ok_or_else(|| "storage unavailable".to_string())?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
-        }
-    }
-    db.slug = slug.to_owned();
-    db.updated_unix = now_unix();
-    let payload = serde_json::to_vec_pretty(db).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, payload).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-    }
-    fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
-    Ok(())
 }
 
 fn cookie_share_key(headers: &HeaderMap, slug: &str) -> Option<String> {
@@ -266,7 +218,7 @@ fn preview_may_use_workspace_db(
     {
         return false;
     }
-    slug == slugify_project(&state.current_project())
+    slug == project_slug(state)
         && headers
             .get(header::REFERER)
             .and_then(|v| v.to_str().ok())
@@ -288,28 +240,9 @@ fn emit_change(slug: &str, kind: &str, target: &str) {
 
 #[path = "app_db_sdk.rs"]
 mod app_db_sdk;
+use app_db_sdk::SDK_JS;
 pub(crate) use app_db_sdk::{CLOUDFLARE_WORKER_KV_JS, CloudDbConfig, SUPABASE_SCHEMA_SQL};
-use app_db_sdk::{SDK_JS, build_portable_sdk_bundle};
-
-pub(crate) fn export_portable_sdk_bundle_js(
-    state: &Shared,
-    slug: &str,
-    include_seed: bool,
-    static_only: bool,
-    cloud_db: Option<&CloudDbConfig>,
-) -> String {
-    let seed = if include_seed {
-        let ws_slug = slugify_project(&state.current_project());
-        let db = load_db(state, &ws_slug);
-        Some(json!({
-            "kv": db.kv,
-            "collections": db.collections,
-        }))
-    } else {
-        None
-    };
-    build_portable_sdk_bundle(slug, seed, static_only, cloud_db)
-}
+pub(crate) use app_db_sdk::{build_portable_sdk_bundle, is_public_key};
 
 async fn serve_sdk_js() -> Response {
     (
@@ -323,17 +256,6 @@ async fn serve_sdk_js() -> Response {
         .into_response()
 }
 
-pub(crate) fn export_workspace_db_json(state: &Shared) -> Value {
-    let ws_slug = slugify_project(&state.current_project());
-    let db = load_db(state, &ws_slug);
-    json!({
-        "slug": ws_slug,
-        "updated_unix": db.updated_unix,
-        "kv": db.kv,
-        "collections": db.collections,
-    })
-}
-
 async fn export_workspace_db_http(
     State(state): State<Arc<Shared>>,
     headers: HeaderMap,
@@ -341,15 +263,22 @@ async fn export_workspace_db_http(
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    json_response(&state, StatusCode::OK, export_workspace_db_json(&state))
+    let slug = project_slug(&state);
+    match database::read(&state, &slug) {
+        Ok(db) => json_response(&state, StatusCode::OK, json!(db)),
+        Err(refusal) => refusal.answer(&state),
+    }
 }
 
 async fn inspect_workspace_db(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let slug = slugify_project(&state.current_project());
-    let db = load_db(&state, &slug);
+    let slug = project_slug(&state);
+    let db = match database::read(&state, &slug) {
+        Ok(db) => db,
+        Err(refusal) => return refusal.answer(&state),
+    };
     let summary: Vec<Value> = db
         .collections
         .iter()
@@ -425,7 +354,10 @@ async fn list_docs(
         return status_response(&state, StatusCode::FORBIDDEN);
     }
     let col = clean_ident(&raw_col, "items");
-    let db = load_db(&state, &slug);
+    let db = match database::read(&state, &slug) {
+        Ok(db) => db,
+        Err(refusal) => return refusal.answer(&state),
+    };
     let items = db.collections.get(&col).cloned().unwrap_or_default();
     json_response(
         &state,
@@ -460,40 +392,31 @@ async fn insert_doc(
         );
     };
     let col = clean_ident(&raw_col, "items");
-    let mut db = load_db(&state, &slug);
-    if !db.collections.contains_key(&col) && db.collections.len() >= MAX_COLLECTIONS {
-        return json_response(
-            &state,
-            StatusCode::CONFLICT,
-            json!({ "error": "too_many_collections" }),
-        );
-    }
-    let rows = db.collections.entry(col.clone()).or_default();
-    if rows.len() >= MAX_DOCS_PER_COLLECTION {
-        return json_response(
-            &state,
-            StatusCode::CONFLICT,
-            json!({ "error": "collection_full" }),
-        );
-    }
-    let now = now_unix();
-    let id = obj
-        .get("id")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .map(|s| clean_ident(s, &random_doc_id()))
-        .unwrap_or_else(random_doc_id);
-    obj.insert("id".into(), Value::String(id));
-    obj.insert("created_at".into(), json!(now));
-    obj.insert("updated_at".into(), json!(now));
-    rows.push(obj.clone());
-    if let Err(e) = save_db(&state, &slug, &mut db) {
-        return json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "db_save_failed", "message": e }),
-        );
-    }
+    let inserted = database::update(&state, &slug, |db| {
+        if !db.collections.contains_key(&col) && db.collections.len() >= MAX_COLLECTIONS {
+            return Err(Refusal::Full("too_many_collections"));
+        }
+        let rows = db.collections.entry(col.clone()).or_default();
+        if rows.len() >= MAX_DOCS_PER_COLLECTION {
+            return Err(Refusal::Full("collection_full"));
+        }
+        let now = now_unix();
+        let id = obj
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| clean_ident(s, &random_doc_id()))
+            .unwrap_or_else(random_doc_id);
+        obj.insert("id".into(), Value::String(id));
+        obj.insert("created_at".into(), json!(now));
+        obj.insert("updated_at".into(), json!(now));
+        rows.push(obj.clone());
+        Ok(obj)
+    });
+    let obj = match inserted {
+        Ok(obj) => obj,
+        Err(refusal) => return refusal.answer(&state),
+    };
     emit_change(&slug, "insert", &col);
     json_response(&state, StatusCode::OK, json!({ "ok": true, "item": obj }))
 }
@@ -524,30 +447,27 @@ async fn update_doc(
         );
     };
     let col = clean_ident(&raw_col, "items");
-    let mut db = load_db(&state, &slug);
-    let Some(rows) = db.collections.get_mut(&col) else {
-        return status_response(&state, StatusCode::NOT_FOUND);
-    };
-    let Some(existing) = rows
-        .iter_mut()
-        .find(|d| d.get("id").and_then(Value::as_str) == Some(doc_id.as_str()))
-    else {
-        return status_response(&state, StatusCode::NOT_FOUND);
-    };
-    for (k, v) in patch {
-        if k != "id" && k != "created_at" {
-            existing.insert(k, v);
+    let updated = database::update(&state, &slug, |db| {
+        let existing = db
+            .collections
+            .get_mut(&col)
+            .and_then(|rows| {
+                rows.iter_mut()
+                    .find(|d| d.get("id").and_then(Value::as_str) == Some(doc_id.as_str()))
+            })
+            .ok_or(Refusal::NotFound)?;
+        for (k, v) in patch {
+            if k != "id" && k != "created_at" {
+                existing.insert(k, v);
+            }
         }
-    }
-    existing.insert("updated_at".into(), json!(now_unix()));
-    let updated_copy = existing.clone();
-    if let Err(e) = save_db(&state, &slug, &mut db) {
-        return json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "db_save_failed", "message": e }),
-        );
-    }
+        existing.insert("updated_at".into(), json!(now_unix()));
+        Ok(existing.clone())
+    });
+    let updated_copy = match updated {
+        Ok(doc) => doc,
+        Err(refusal) => return refusal.answer(&state),
+    };
     emit_change(&slug, "update", &col);
     json_response(
         &state,
@@ -567,21 +487,17 @@ async fn delete_doc(
         return status_response(&state, StatusCode::FORBIDDEN);
     }
     let col = clean_ident(&raw_col, "items");
-    let mut db = load_db(&state, &slug);
-    let Some(rows) = db.collections.get_mut(&col) else {
-        return status_response(&state, StatusCode::NOT_FOUND);
-    };
-    let before = rows.len();
-    rows.retain(|d| d.get("id").and_then(Value::as_str) != Some(doc_id.as_str()));
-    if rows.len() == before {
-        return status_response(&state, StatusCode::NOT_FOUND);
-    }
-    if let Err(e) = save_db(&state, &slug, &mut db) {
-        return json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "db_save_failed", "message": e }),
-        );
+    let deleted = database::update(&state, &slug, |db| {
+        let rows = db.collections.get_mut(&col).ok_or(Refusal::NotFound)?;
+        let before = rows.len();
+        rows.retain(|d| d.get("id").and_then(Value::as_str) != Some(doc_id.as_str()));
+        if rows.len() == before {
+            return Err(Refusal::NotFound);
+        }
+        Ok(())
+    });
+    if let Err(refusal) = deleted {
+        return refusal.answer(&state);
     }
     emit_change(&slug, "delete", &col);
     json_response(&state, StatusCode::OK, json!({ "deleted": true }))
@@ -598,7 +514,10 @@ async fn get_kv(
         return status_response(&state, StatusCode::FORBIDDEN);
     }
     let clean_key = clean_ident(&key, "default");
-    let db = load_db(&state, &slug);
+    let db = match database::read(&state, &slug) {
+        Ok(db) => db,
+        Err(refusal) => return refusal.answer(&state),
+    };
     let val = db.kv.get(&clean_key).cloned().unwrap_or(Value::Null);
     json_response(
         &state,
@@ -634,21 +553,15 @@ async fn put_kv(
     };
     let val = parsed.get("value").cloned().unwrap_or(parsed);
     let clean_key = clean_ident(&key, "default");
-    let mut db = load_db(&state, &slug);
-    if !db.kv.contains_key(&clean_key) && db.kv.len() >= MAX_KV_KEYS {
-        return json_response(
-            &state,
-            StatusCode::CONFLICT,
-            json!({ "error": "too_many_kv_keys" }),
-        );
-    }
-    db.kv.insert(clean_key.clone(), val.clone());
-    if let Err(e) = save_db(&state, &slug, &mut db) {
-        return json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "db_save_failed", "message": e }),
-        );
+    let saved = database::update(&state, &slug, |db| {
+        if !db.kv.contains_key(&clean_key) && db.kv.len() >= MAX_KV_KEYS {
+            return Err(Refusal::Full("too_many_kv_keys"));
+        }
+        db.kv.insert(clean_key.clone(), val.clone());
+        Ok(())
+    });
+    if let Err(refusal) = saved {
+        return refusal.answer(&state);
     }
     emit_change(&slug, "kv", &clean_key);
     json_response(

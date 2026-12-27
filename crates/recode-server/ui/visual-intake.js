@@ -78,7 +78,7 @@
     return setIco(b, iconName, label, 13);
   }
 
-  function openAnnotator(initialImgUrl = "") {
+  function openAnnotator(initialImgUrl = "", initialNote = "") {
     closeModal();
     const wrap = make("div", "rebot-sheet");
     const card = make("div", "rebot-sheet-card rc-bake-modal-card");
@@ -160,23 +160,19 @@
         bgImage = img;
         redraw();
       };
-      const tok = token();
-      if (url.startsWith("/api/attachments/") && tok) {
-        fetch(url, { headers: { Authorization: `Bearer ${tok}` }, credentials: "same-origin" })
-          .then((r) => r.blob())
-          .then((b) => { img.src = URL.createObjectURL(b); })
-          .catch(() => {});
-      } else {
-        img.src = url;
-      }
+      img.onerror = () => { noteEl.textContent = "No picture: it could not be loaded."; };
+      img.src = url;
     }
 
+    const noteEl = make("span", "rebot-card-meta");
+    noteEl.textContent = initialNote;
+    noteEl.setAttribute("role", "status");
     const snapMacBtn = icoBtn("camera", "Snap Mac Region", "button secondary btn-xs", async (b) => {
       b.disabled = true;
       try {
-        const res = await api("POST", "/api/visual/snap-screen", { interactive: true });
-        if (res.ok && res.attachment_url) loadImgUrl(res.attachment_url);
-      } catch {} finally { b.disabled = false; }
+        loadImgUrl(await snapScreen());
+        noteEl.textContent = "";
+      } catch (err) { noteEl.textContent = `No picture: ${err.message}`; } finally { b.disabled = false; }
     }, "Select any region on your Mac screen to annotate");
 
     const snapAppBtn = icoBtn("image", "Snap App Preview", "button quiet btn-xs", async (b) => {
@@ -184,9 +180,10 @@
       try {
         const audit = await api("POST", "/api/visual/audit", { synthesize: false });
         if (audit.screenshot_path) {
-          loadImgUrl(`/api/project/media/file?path=${encodeURIComponent(audit.screenshot_path)}`);
+          loadImgUrl(await projectImageUrl(audit.screenshot_path));
         }
-      } catch {} finally { b.disabled = false; }
+        noteEl.textContent = audit.screenshot_path ? "" : "No picture: the preview could not be captured.";
+      } catch (err) { noteEl.textContent = `No picture: ${err.message}`; } finally { b.disabled = false; }
     }, "Capture your live workspace preview onto the canvas");
 
     const fileIn = make("input", null);
@@ -246,6 +243,7 @@
       colorWrap,
       undoBtn,
       clearBtn,
+      noteEl,
     );
 
     let dragShape = null;
@@ -325,9 +323,22 @@
   async function snapScreenAndAnnotate() {
     openAnnotator("");
     try {
-      const res = await api("POST", "/api/visual/snap-screen", { interactive: true });
-      if (res.ok && res.attachment_url) openAnnotator(res.attachment_url);
-    } catch {}
+      openAnnotator(await snapScreen());
+    } catch (err) {
+      openAnnotator("", `No picture: ${err.message}`);
+    }
+  }
+
+  /** Lets the person pick a part of the screen, and gives the address that shows it. */
+  async function snapScreen() {
+    const res = await api("POST", "/api/visual/snap-screen", { interactive: true });
+    if (!res.ok) throw new Error(res.message || "The screen was not captured.");
+    return projectImageUrl(res.relative_path);
+  }
+
+  /** The address that shows an image file of the project. It works for a short time. */
+  async function projectImageUrl(path) {
+    return (await api("POST", "/api/media/ticket", { path })).url;
   }
 
   async function extractUrlBlueprint(url, captureScreenshot = false) {
@@ -340,6 +351,8 @@
   globalThis.RecodeVisualIntake = {
     openAnnotator,
     snapScreenAndAnnotate,
+    snapScreen,
     extractUrlBlueprint,
+    projectImageUrl,
   };
 })();

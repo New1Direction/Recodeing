@@ -30,14 +30,33 @@
   let sharedLinkEl = null;
   let feedbackEl = null;
 
+  /** The status line. What the Mac could not read is "unknown", never zero. */
+  function pulseLine(p) {
+    const counted = (n, what) => (n == null ? `${what} unknown` : `${n} ${what}`);
+    return [
+      p.project_name || "project unknown",
+      p.branch || "branch unknown",
+      p.changed_files == null ? "changed files unknown" : `${p.changed_files} changed`,
+      counted(p.orbs_count, "remote agents"),
+      counted(p.pins_count, "pins"),
+      counted(p.runtime_errors, "runtime errors"),
+    ].join(" · ");
+  }
+
+  /** What to say about a check of the pins, as `/api/pins/verify` answered it. */
+  function pinsLine({ ok, total, passed }) {
+    const text = total === 0
+      ? "No Behavioral Pins configured yet."
+      : `Pins verified: ${passed}/${total} passed.`;
+    return { good: ok === true, text };
+  }
+
   async function refreshPulse() {
     try {
       const p = await api("GET", "/remote-api/pulse");
       if (statusEl) statusEl.textContent = `● ${p.device_label || "Paired"}`;
       if (pulseMetaEl) {
-        pulseMetaEl.textContent =
-          `${p.project_name} · ${p.branch} · ${p.changed_files} changed · ` +
-          `${p.orbs_count} remote agents · ${p.pins_count} pins · ${p.runtime_errors} runtime errors`;
+        pulseMetaEl.textContent = pulseLine(p);
       }
       if (previewLinkEl) {
         previewLinkEl.hidden = false;
@@ -110,7 +129,7 @@
         input.value = "";
         feedbackEl.className = "stat ok";
         feedbackEl.textContent = mode === "orb"
-          ? "✓ Remote agent started from your Mac."
+          ? "✓ Your Mac is starting the remote agent. The dashboard shows how it goes."
           : "✓ Delivered to your Mac conversation.";
         await refreshPulse();
       } catch (err) {
@@ -131,12 +150,10 @@
       feedbackEl.textContent = "Verifying Behavioral Pins…";
       try {
         const res = await api("POST", "/remote-api/pins-verify", {});
-        const total = Number(res.total || 0);
-        const passed = Number(res.passed || 0);
-        feedbackEl.className = res.all_passed ? "stat ok" : "stat err";
-        feedbackEl.textContent = total === 0
-          ? "No Behavioral Pins configured yet."
-          : `Pins verified: ${passed}/${total} passed.`;
+        if (res.error) throw new Error(res.message || res.error);
+        const { good, text } = pinsLine(res);
+        feedbackEl.className = good ? "stat ok" : "stat err";
+        feedbackEl.textContent = text;
       } catch (err) {
         feedbackEl.className = "stat err";
         feedbackEl.textContent = `Pin check failed: ${err.message}`;
@@ -149,6 +166,8 @@
     refreshPulse();
     setInterval(refreshPulse, 4000);
   }
+
+  globalThis.RecodePhoneRemote = { pulseLine, pinsLine };
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", mount, { once: true });

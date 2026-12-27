@@ -92,6 +92,13 @@
     return "PR";
   }
 
+  // A project whose workers have no cap says so, instead of showing one that nobody set.
+  function formatSpendCap(usd) {
+    if (usd === null || usd === undefined) return "No spend cap";
+    const { text, micro } = globalThis.RecodeDollars;
+    return `${text(micro(usd), "exact").replace(/\.00$/, "")} cap`;
+  }
+
   function openAddProjectModal(projectsData, onRefresh) {
     const form = make("form", "rebot-form");
     const repoIn = inputEl("owner/repo or https://github.com/you/app", {
@@ -333,8 +340,7 @@
       const pill = make("span", `bots-pill tone-${p.active ? "ok" : "run"}`, p.active ? "Active" : "Ready");
       top.append(make("strong", "rebot-card-title", p.name), pill);
       card.append(top);
-      const cap = Number(p.spend_cap_usd || 5).toFixed(0);
-      const meta = `$${cap} cap · ${formatShipMode(p.delivery_mode)}${p.alerts_enabled ? " · Alerts on" : ""}`;
+      const meta = `${formatSpendCap(p.spend_cap_usd)} · ${formatShipMode(p.delivery_mode)}${p.alerts_enabled ? " · Alerts on" : ""}`;
       card.append(make("div", "rebot-card-meta", meta));
       if (!p.active) {
         const acts = make("div", "rebot-card-actions");
@@ -381,6 +387,7 @@
   globalThis.RecodeCloudOnboard = {
     generatePrivateNtfyUrl,
     formatShipMode,
+    formatSpendCap,
     buildProjectsPanel,
     buildAlertsChip,
     openAddProject: async (onRefresh) => {

@@ -7,26 +7,44 @@
 //! display settings that the page clamps before use.
 //!
 //! Limits: per-project materials are keyed by the project's path, so moving a project loses
-//! its override. The file is rewritten whole on every save.
+//! its override. The file is rewritten whole on every save. While it is damaged it is left as it is,
+//! and every request here answers with what is wrong.
 
+use crate::state_reply::{Refusal, respond};
 use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::body::Bytes;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use serde::Deserialize;
+use recode_ext::state_file::{self, StateFile};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 const MAX_STATE_BYTES: usize = 256 * 1024;
 const MAX_PROJECTS: usize = 256;
 
-fn materials_file(state: &Shared) -> Option<PathBuf> {
-    state
-        .resolve_dirs()
-        .map(|dirs| dirs.config.join("materials.json"))
+/// The stored document. What this version does not know stays in it.
+#[derive(Default, Serialize, Deserialize)]
+struct Store {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    global: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    projects: Option<Map<String, Value>>,
+    #[serde(flatten)]
+    other: Map<String, Value>,
+}
+
+fn materials_file(state: &Shared) -> Option<StateFile> {
+    let dirs = state.resolve_dirs()?;
+    Some(StateFile::private(dirs.config.join("materials.json")))
+}
+
+pub(crate) fn store(state: &Shared) -> Option<state_file::Store> {
+    let what = "the surface materials you chose";
+    Some(state_file::Store::of::<Store>(what, materials_file(state)?))
 }
 
 fn project_key(project: &Path) -> String {
@@ -34,33 +52,6 @@ fn project_key(project: &Path) -> String {
         .unwrap_or_else(|_| project.to_path_buf())
         .to_string_lossy()
         .into_owned()
-}
-
-/// The stored document, or an empty one when the file is missing or unreadable.
-fn read_store(file: &Path) -> Map<String, Value> {
-    fs::read_to_string(file)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default()
-}
-
-fn write_store(file: &Path, store: &Map<String, Value>) -> Result<(), String> {
-    if let Some(parent) = file.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|error| format!("Could not create settings folder: {error}"))?;
-    }
-    let body = serde_json::to_string_pretty(store)
-        .map_err(|error| format!("Could not encode materials: {error}"))?;
-    fs::write(file, body).map_err(|error| format!("Could not save materials: {error}"))
-}
-
-fn projects_of(store: &Map<String, Value>) -> Map<String, Value> {
-    store
-        .get("projects")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default()
 }
 
 fn unavailable(state: &Shared) -> Response {
@@ -81,13 +72,14 @@ pub(crate) async fn get_materials(
     let Some(file) = materials_file(&state) else {
         return unavailable(&state);
     };
-    let store = read_store(&file);
-    let project = projects_of(&store).remove(&project_key(&state.current_project()));
-    json_response(
-        &state,
-        StatusCode::OK,
-        json!({ "ok": true, "global": store.get("global"), "project": project }),
-    )
+    let key = project_key(&state.current_project());
+    let found = file.read().map(|store: Store| {
+        let project = store
+            .projects
+            .and_then(|mut projects| projects.remove(&key));
+        json!({ "ok": true, "global": store.global, "project": project })
+    });
+    respond(&state, found.map_err(Refusal::from))
 }
 
 #[derive(Deserialize)]
@@ -120,45 +112,27 @@ pub(crate) async fn save_materials(
             json!({ "error": "bad_request", "message": "Expected scope (global or project) and a materials object under 256 KB." }),
         );
     };
-    let store = read_store(&file);
-    let updated: Map<String, Value> = if request.scope == "global" {
-        store
-            .into_iter()
-            .filter(|(key, _)| key != "global")
-            .chain(std::iter::once(("global".to_string(), request.state)))
-            .collect()
-    } else {
-        let key = project_key(&state.current_project());
-        let projects = projects_of(&store);
+    let key = (request.scope == "project").then(|| project_key(&state.current_project()));
+    let saved = file.update(|store: &mut Store| {
+        let Some(key) = key else {
+            store.global = Some(request.state);
+            return Ok(json!({ "ok": true }));
+        };
+        let projects = store.projects.get_or_insert_default();
         if projects.len() >= MAX_PROJECTS && !projects.contains_key(&key) {
-            return json_response(
-                &state,
-                StatusCode::BAD_REQUEST,
-                json!({ "error": "full", "message": "Too many projects have their own materials; remove one first." }),
-            );
+            return Err(too_many_projects());
         }
-        let projects: Map<String, Value> = projects
-            .into_iter()
-            .filter(|(name, _)| name != &key)
-            .chain(std::iter::once((key.clone(), request.state)))
-            .collect();
-        store
-            .into_iter()
-            .filter(|(name, _)| name != "projects")
-            .chain(std::iter::once((
-                "projects".to_string(),
-                Value::Object(projects),
-            )))
-            .collect()
-    };
-    match write_store(&file, &updated) {
-        Ok(()) => json_response(&state, StatusCode::OK, json!({ "ok": true })),
-        Err(message) => json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "write_failed", "message": message }),
-        ),
-    }
+        projects.insert(key, request.state);
+        Ok(json!({ "ok": true }))
+    });
+    respond(&state, saved)
+}
+
+fn too_many_projects() -> Refusal {
+    Refusal::Other(
+        StatusCode::BAD_REQUEST,
+        json!({ "error": "full", "message": "Too many projects have their own materials; remove one first." }),
+    )
 }
 
 #[derive(Deserialize)]
@@ -185,26 +159,10 @@ pub(crate) async fn delete_materials(
     let Some(file) = materials_file(&state) else {
         return unavailable(&state);
     };
-    let store = read_store(&file);
     let key = project_key(&state.current_project());
-    let projects: Map<String, Value> = projects_of(&store)
-        .into_iter()
-        .filter(|(name, _)| name != &key)
-        .collect();
-    let updated: Map<String, Value> = store
-        .into_iter()
-        .filter(|(name, _)| name != "projects")
-        .chain(std::iter::once((
-            "projects".to_string(),
-            Value::Object(projects),
-        )))
-        .collect();
-    match write_store(&file, &updated) {
-        Ok(()) => json_response(&state, StatusCode::OK, json!({ "ok": true })),
-        Err(message) => json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "write_failed", "message": message }),
-        ),
-    }
+    let removed = file.update(|store: &mut Store| {
+        store.projects.get_or_insert_default().remove(&key);
+        Ok(json!({ "ok": true }))
+    });
+    respond(&state, removed)
 }

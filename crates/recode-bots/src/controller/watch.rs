@@ -1,8 +1,8 @@
 //! Watching live runs: finished, gone, out of time, or no longer wanted.
 
-use super::{Controller, START_GRACE_MS};
+use super::{Controller, ORBD_START_GRACE_MS, START_GRACE_MS};
 use crate::error::Result;
-use crate::model::{Run, TaskState};
+use crate::model::{Bot, Run, TaskState};
 use crate::proc;
 use crate::store::{events, runs, tasks};
 use std::path::PathBuf;
@@ -70,6 +70,14 @@ impl Controller {
 
     fn watch_orbd_run(&mut self, run: &Run, now: i64) -> Result<()> {
         let bot = crate::store::bots::get(&self.conn, &run.bot_id)?;
+        let attached = match run.external_id {
+            Some(_) => Ok(false),
+            None => self.attach_orbd_run(run, &bot),
+        };
+        if matches!(attached, Ok(true)) {
+            // The next pass watches it, or stops it.
+            return Ok(());
+        }
         if let Some(reason) = self.stop_reason(run, now)? {
             let _ = self.orbd.cancel(run, &bot);
             self.report.stopped += 1;
@@ -87,8 +95,9 @@ impl Controller {
             }
             return Ok(());
         }
+        attached?;
         if run.external_id.is_none() {
-            if now - run.started_at_ms < START_GRACE_MS {
+            if now - run.started_at_ms < ORBD_START_GRACE_MS {
                 return Ok(());
             }
             return self.lose_run(run, now);
@@ -121,6 +130,39 @@ impl Controller {
                 self.finish_orbd_run(&refreshed, &bot, now)
             }
         }
+    }
+
+    /// Find a run on `orbd` whose id was not recorded: the controller that started it ended
+    /// first, or is still at it. Returns whether it was found.
+    fn attach_orbd_run(&mut self, run: &Run, bot: &Bot) -> Result<bool> {
+        let Some(task_id) = &run.task_id else {
+            return Ok(false);
+        };
+        let task = tasks::get(&self.conn, task_id)?;
+        let Some(external_id) = self.orbd.find(run, bot, &task)? else {
+            return Ok(false);
+        };
+        crate::db::immediate(&mut self.conn, |tx| {
+            runs::mark_external_running(tx, &run.id, &external_id, None)?;
+            if task.state == TaskState::Provisioning {
+                tasks::transition(tx, task_id, TaskState::Provisioning, TaskState::Running)?;
+            }
+            events::append(
+                tx,
+                &events::NewEvent {
+                    bot_id: &run.bot_id,
+                    task_id: Some(task_id),
+                    kind: "task_started",
+                    actor: events::actor::CONTROLLER,
+                    text: &format!(
+                        "Found orbd cloud worker {external_id} for \"{}\" again.",
+                        task.title
+                    ),
+                    ..events::NewEvent::default()
+                },
+            )?;
+            Ok(true)
+        })
     }
 
     fn stop_reason(&self, run: &Run, now: i64) -> Result<Option<StopReason>> {
@@ -208,7 +250,7 @@ impl Controller {
         };
         let task = tasks::get(&self.conn, task_id)?;
         let from = task.state;
-        if matches!(from, TaskState::Running | TaskState::Verifying) {
+        if waits_for_a_run(from) {
             let reason = format!("{} {note}", run_label(run));
             crate::db::immediate(&mut self.conn, |tx| {
                 tasks::fail(tx, task_id, from, &reason)?;
@@ -238,7 +280,7 @@ impl Controller {
         };
         let task = tasks::get(&self.conn, task_id)?;
         let from = task.state;
-        if !matches!(from, TaskState::Running | TaskState::Verifying) {
+        if !waits_for_a_run(from) {
             return Ok(());
         }
         let reason = format!("{} timed out", run_label(run));
@@ -258,6 +300,15 @@ impl Controller {
             Ok(())
         })
     }
+}
+
+/// Whether a task in this state is waiting for a run. It is still `Provisioning` when the
+/// controller that started the run ended before it could say so.
+fn waits_for_a_run(state: TaskState) -> bool {
+    matches!(
+        state,
+        TaskState::Provisioning | TaskState::Running | TaskState::Verifying
+    )
 }
 
 fn run_label(run: &Run) -> &'static str {

@@ -15,13 +15,14 @@ use axum::extract::{Path as AxumPath, RawQuery, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
+use recode_gate::programs::Program;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::net::TcpStream;
-use tokio::process::{Child, Command};
+use tokio::process::Command;
 
 #[path = "dev_server_logs.rs"]
 pub(crate) mod dev_server_logs;
@@ -44,7 +45,7 @@ const MAX_PROXY_BODY_BYTES: usize = 16 * 1024 * 1024;
 struct ManagedDevChild {
     project: PathBuf,
     command_label: String,
-    child: Child,
+    child: Program,
 }
 
 fn managed_slot() -> &'static Mutex<Option<ManagedDevChild>> {
@@ -209,6 +210,14 @@ async fn get_dev_servers(State(state): State<Arc<Shared>>, headers: HeaderMap) -
     )
 }
 
+/// Stops the dev server that the dashboard started, with what it started. Whether there was one.
+pub(crate) async fn stop_managed() -> bool {
+    let held = managed_slot().lock().ok().and_then(|mut slot| slot.take());
+    let Some(mut held) = held else { return false };
+    held.child.stop().await;
+    true
+}
+
 async fn post_start_dev_server(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::UNAUTHORIZED);
@@ -222,6 +231,8 @@ async fn post_start_dev_server(State(state): State<Arc<Shared>>, headers: Header
         );
     };
 
+    // The new one is likely to want the same port.
+    stop_managed().await;
     {
         let Ok(mut guard) = managed_slot().lock() else {
             return json_response(
@@ -230,21 +241,18 @@ async fn post_start_dev_server(State(state): State<Arc<Shared>>, headers: Header
                 json!({ "error": "dev server lock poisoned" }),
             );
         };
-        if let Some(mut existing) = guard.take() {
-            let _ = existing.child.start_kill();
-        }
         dev_server_logs::clear_logs();
-        let spawned = Command::new(&bin)
+        let mut command = Command::new(&bin);
+        command
             .args(&args)
             .current_dir(&project)
             .env("HOST", "127.0.0.1")
             .env("BROWSER", "none")
             .env("CI", "true")
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true)
-            .spawn();
-        match spawned {
+            .stderr(std::process::Stdio::piped());
+        // Held open and never written to: some dev servers end when there is nothing more to read.
+        match Program::start(&mut command, std::process::Stdio::piped()) {
             Ok(mut child) => {
                 dev_server_logs::attach_child_pipes(&mut child);
                 *guard = Some(ManagedDevChild {
@@ -287,13 +295,7 @@ async fn post_stop_dev_server(State(state): State<Arc<Shared>>, headers: HeaderM
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::UNAUTHORIZED);
     }
-    let mut stopped = false;
-    if let Ok(mut guard) = managed_slot().lock()
-        && let Some(mut existing) = guard.take()
-    {
-        let _ = existing.child.start_kill();
-        stopped = true;
-    }
+    let stopped = stop_managed().await;
     json_response(
         &state,
         StatusCode::OK,

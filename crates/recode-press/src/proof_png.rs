@@ -5,10 +5,11 @@
 //! RGBA8), slice-fill (`memset`) rects, compile-time CRC32 table, zero external font files,
 //! zero `unsafe`, and guaranteed secret/path redaction before drawing.
 
-use crate::proof_card::{format_duration_ms, format_signed_micro_usd, redact_proof_card};
+use crate::proof_card::{format_duration_ms, redact_proof_card, spend_of_cap};
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
-use recode_core::walkaway::{ProofCardPayload, WalkAwayRunState, format_micro_usd, tests_line};
+use recode_core::dollars::{Digits, dollars, dollars_change};
+use recode_core::walkaway::{ProofCardPayload, WalkAwayRunState, tests_line};
 use std::io::Write;
 
 /// Output PNG width in pixels (16:9 high-DPI card).
@@ -158,14 +159,7 @@ pub(crate) fn render_proof_card_png_pre_redacted(clean: &ProofCardPayload) -> Ve
     canvas.draw_text(60, 128, &truncate_ascii(&subtitle, 84), 2, MUTED, 84);
 
     // Receipt strip: 4 crisp metric tiles (zero overlap)
-    let spend_val = match clean.spent_micro_usd {
-        Some(s) => format!(
-            "{} / {}",
-            format_micro_usd(s),
-            format_micro_usd(clean.cap_micro_usd)
-        ),
-        None => format!("UNKNOWN / {}", format_micro_usd(clean.cap_micro_usd)),
-    };
+    let spend_val = spend_of_cap(clean, "UNKNOWN");
     let duration_val = format_duration_ms(clean.duration_ms);
     let tests_val = if clean.tests_passed == 0 && clean.tests_failed == 0 {
         clean.tests_status.to_ascii_uppercase()
@@ -207,7 +201,20 @@ pub(crate) fn render_proof_card_png_pre_redacted(clean: &ProofCardPayload) -> Ve
         canvas.fill_rect(tx, 166, 258, 86, PANEL_BG);
         canvas.stroke_rect(tx, 166, 258, 86, 1, BORDER);
         canvas.draw_text(tx + 14, 180, label, 2, MUTED, 19);
-        canvas.draw_text(tx + 14, 212, &truncate_ascii(val, 19), 2, *color, 19);
+        // A value too long for the tile is drawn smaller: a cap must not lose its last digits.
+        let (scale, most) = if val.chars().count() > 19 {
+            (1, 38)
+        } else {
+            (2, 19)
+        };
+        canvas.draw_text(
+            tx + 14,
+            212,
+            &truncate_ascii(val, most),
+            scale,
+            *color,
+            most,
+        );
     }
 
     // Spend progress bar across width
@@ -227,7 +234,7 @@ pub(crate) fn render_proof_card_png_pre_redacted(clean: &ProofCardPayload) -> Ve
         let delta_line = format!(
             "CLIMB RACE MODE  //  COST DELTA {}   LATENCY DELTA {}",
             race.cost_delta_micro_usd
-                .map(format_signed_micro_usd)
+                .map(|delta| dollars_change(delta, Digits::Cents))
                 .unwrap_or_else(|| "N/A".to_string()),
             race.latency_delta_ms
                 .map(|d| format!("{d:+}MS"))
@@ -262,7 +269,7 @@ pub(crate) fn render_proof_card_png_pre_redacted(clean: &ProofCardPayload) -> Ve
 
             let spend = arm
                 .spent_micro_usd
-                .map(format_micro_usd)
+                .map(|spent| dollars(spent, Digits::Cents))
                 .unwrap_or_else(|| "UNKNOWN".to_string());
             let row1 = format!(
                 "SPEND: {spend}   TIME: {}",

@@ -1,5 +1,8 @@
 # recode-pedal@v1
 
+> **Status:** a specification. No version of Recodeing starts a pedal yet, and a session whose
+> settings name one says that they have no effect.
+
 A **pedal** is a small program that sits in the agent's signal chain. It sees each tool call before
 it runs and each result after, and it can pass, change or block them. A pedal can also add tools
 and board commands.

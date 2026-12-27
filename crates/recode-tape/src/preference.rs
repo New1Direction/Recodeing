@@ -134,13 +134,8 @@ pub fn make_pair_id(seed: &str, now_ms: u64) -> String {
 
 /// Deterministic repository fingerprint combining workspace directory name hash and `HEAD` SHA.
 pub fn repo_fingerprint_for(root: &Path) -> String {
-    let head = std::process::Command::new("git")
-        .args(["-C", &root.to_string_lossy(), "rev-parse", "HEAD"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_else(|| "no-head".to_string());
+    let head = crate::checkout::git(root, &["rev-parse", "HEAD"])
+        .map_or_else(|_| "no-head".to_string(), |head| head.trim().to_string());
     let name = root
         .file_name()
         .and_then(|n| n.to_str())

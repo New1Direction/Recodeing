@@ -10,6 +10,11 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["vm-room"]
+# The disposable Linux test room in QEMU (`VmConfig`), for `--swarm-vm` and `--eval-vm`. Experimental.
+vm-room = []
+
 [dependencies]
 recode-core.workspace = true
 recode-ffi.workspace = true

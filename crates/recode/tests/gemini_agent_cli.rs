@@ -1,6 +1,8 @@
 //! `--provider gemini-agent` from the command line, against `FakeGemini`. Nothing here
 //! runs the real `gemini` CLI, touches the network, or reads the real `~/.gemini` directory.
 
+mod common;
+
 use recode_llm::gemini_agent::testkit::{FakeGemini, FakeScenario};
 use serde_json::json;
 use std::fs;
@@ -12,7 +14,7 @@ fn command(home: &Path, project: &Path) -> Command {
     command
         .current_dir(project)
         .env_clear()
-        .env("HOME", home)
+        .envs(common::home(home))
         .env("RECODE_HOME", home.join("recode-home"))
         .env("PATH", "/usr/bin:/bin");
     command

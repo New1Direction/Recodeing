@@ -3,6 +3,7 @@
 use super::exec::FixtureConfig;
 use super::git::FinishLineRequest;
 use super::handle::LaunchWalkAwayRequest;
+use super::level::Level;
 use crate::{CachedAsset, Shared, api_authenticated, asset_cached, json_response, status_response};
 use axum::Router;
 use axum::body::Body;
@@ -12,6 +13,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use futures_util::Stream;
+use recode_core::dollars::micro_usd;
 use recode_core::walkaway::{OverrideScope, RunEvent, WALKAWAY_CONTRACT};
 use serde::Deserialize;
 use serde_json::json;
@@ -23,8 +25,6 @@ use tokio::sync::broadcast::error::RecvError;
 
 static WALKAWAY_CSS: CachedAsset =
     CachedAsset::new("walkaway.css", include_bytes!("../ui/walkaway.css"));
-static WALKAWAY_JS: CachedAsset =
-    CachedAsset::new("walkaway.js", include_bytes!("../ui/walkaway.js"));
 static WALKAWAY_APP_JS: CachedAsset =
     CachedAsset::new("walkaway-app.js", include_bytes!("../ui/walkaway-app.js"));
 static WALKAWAY_DRAWER_JS: CachedAsset = CachedAsset::new(
@@ -40,12 +40,9 @@ static WALKAWAY_PROOF_JS: CachedAsset = CachedAsset::new(
 pub(crate) fn router() -> Router<Arc<Shared>> {
     Router::new()
         .route("/walkaway.css", get(walkaway_css))
-        .route("/walkaway.js", get(walkaway_js))
         .route("/walkaway-app.js", get(walkaway_app_js))
         .route("/walkaway-drawer.js", get(walkaway_drawer_js))
         .route("/walkaway-proof.js", get(walkaway_proof_js))
-        .route("/api/providers/detect", get(detect_providers))
-        .route("/api/providers/detect/refresh", post(refresh_providers))
         .route("/api/walkaway/runs", get(list_runs))
         .route("/api/walkaway/launch", post(launch_walkaway))
         .route("/api/walkaway/stream", get(stream_events))
@@ -69,15 +66,6 @@ pub(crate) fn router() -> Router<Arc<Shared>> {
 
 async fn walkaway_css(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(&headers, &state, "text/css; charset=utf-8", &WALKAWAY_CSS)
-}
-
-async fn walkaway_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset_cached(
-        &headers,
-        &state,
-        "text/javascript; charset=utf-8",
-        &WALKAWAY_JS,
-    )
 }
 
 async fn walkaway_app_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
@@ -107,41 +95,15 @@ async fn walkaway_proof_js(State(state): State<Arc<Shared>>, headers: HeaderMap)
     )
 }
 
-async fn detect_providers(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    if !api_authenticated(&headers, &state, false) {
-        return status_response(&state, StatusCode::UNAUTHORIZED);
-    }
-    let mgr = state.walkaway_manager.clone();
-    match tokio::task::spawn_blocking(move || mgr.detect_providers(false)).await {
-        Ok(report) => json_response(&state, StatusCode::OK, json!(report)),
-        Err(e) => json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": e.to_string() }),
-        ),
-    }
-}
-
-async fn refresh_providers(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    if !api_authenticated(&headers, &state, true) {
-        return status_response(&state, StatusCode::UNAUTHORIZED);
-    }
-    let mgr = state.walkaway_manager.clone();
-    match tokio::task::spawn_blocking(move || mgr.detect_providers(true)).await {
-        Ok(report) => json_response(&state, StatusCode::OK, json!(report)),
-        Err(e) => json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": e.to_string() }),
-        ),
-    }
-}
-
 async fn list_runs(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::UNAUTHORIZED);
     }
-    let runs = state.walkaway_manager.list_runs();
+    if let Err(why) = state.labs.walkaway().check_store() {
+        let body = json!({ "error": why, "code": "walkaway_store_unavailable" });
+        return json_response(&state, StatusCode::INTERNAL_SERVER_ERROR, body);
+    }
+    let runs = state.labs.walkaway().list_runs();
     json_response(
         &state,
         StatusCode::OK,
@@ -168,7 +130,9 @@ async fn launch_walkaway(
         }
     };
     let project = state.current_project();
-    match state.walkaway_manager.launch(&project, req).await {
+    let level = Some(Level::of(&state));
+    let runs = state.labs.walkaway();
+    match runs.launch_at(&project, req, level).await {
         Ok(runs) => json_response(
             &state,
             StatusCode::CREATED,
@@ -186,7 +150,7 @@ async fn get_run(
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::UNAUTHORIZED);
     }
-    match state.walkaway_manager.get_run(&id) {
+    match state.labs.walkaway().get_run(&id) {
         Some(detail) => json_response(&state, StatusCode::OK, json!(detail)),
         None => json_response(
             &state,
@@ -204,25 +168,19 @@ async fn delete_run(
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::UNAUTHORIZED);
     }
-    let mgr = state.walkaway_manager.clone();
-    let id_for_task = id.clone();
-    match tokio::task::spawn_blocking(move || mgr.archive_and_prune(&id_for_task)).await {
-        Ok(Ok(true)) => json_response(
+    let mgr = state.labs.walkaway().clone();
+    match mgr.discard(&id).await {
+        Ok(true) => json_response(
             &state,
             StatusCode::OK,
             json!({ "ok": true, "archived": id }),
         ),
-        Ok(Ok(false)) => json_response(
+        Ok(false) => json_response(
             &state,
             StatusCode::NOT_FOUND,
             json!({ "error": "run not found" }),
         ),
-        Ok(Err(err)) => json_response(&state, StatusCode::BAD_REQUEST, json!({ "error": err })),
-        Err(e) => json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": e.to_string() }),
-        ),
+        Err(err) => json_response(&state, StatusCode::CONFLICT, json!({ "error": err })),
     }
 }
 
@@ -261,34 +219,30 @@ async fn resume_run(
     };
 
     let current_cap = state
-        .walkaway_manager
+        .labs
+        .walkaway()
         .get_run(&id)
         .map(|d| d.run.fuse.cap_micro_usd)
         .unwrap_or(0);
 
     let new_cap = req
         .new_cap_micro_usd
-        .or_else(|| {
-            req.new_cap_usd
-                .filter(|v| v.is_finite() && *v > 0.0)
-                .map(|v| (v * 1_000_000.0).round() as u64)
-        })
+        .or_else(|| req.new_cap_usd.and_then(micro_usd).filter(|cap| *cap > 0))
         .or_else(|| {
             req.bump_delta_micro_usd
                 .map(|d| current_cap.saturating_add(d))
         })
         .or_else(|| {
             req.bump_delta_usd
-                .filter(|v| v.is_finite() && *v > 0.0)
-                .map(|v| current_cap.saturating_add((v * 1_000_000.0).round() as u64))
+                .and_then(micro_usd)
+                .filter(|more| *more > 0)
+                .map(|more| current_cap.saturating_add(more))
         })
         .unwrap_or(0);
 
-    match state
-        .walkaway_manager
-        .bump_cap_and_resume(&id, new_cap, req.fixture)
-        .await
-    {
+    let level = Some(Level::of(&state));
+    let runs = state.labs.walkaway();
+    match runs.resume_at(&id, new_cap, req.fixture, level).await {
         Ok(run) => json_response(&state, StatusCode::OK, json!({ "run": run })),
         Err(err) => json_response(&state, StatusCode::BAD_REQUEST, json!({ "error": err })),
     }
@@ -333,7 +287,8 @@ async fn apply_override(
         );
     };
     match state
-        .walkaway_manager
+        .labs
+        .walkaway()
         .apply_override(&id, &req.source, &req.target, scope)
     {
         Ok(run) => json_response(&state, StatusCode::OK, json!({ "run": run })),
@@ -357,7 +312,8 @@ async fn get_audit(
         return status_response(&state, StatusCode::UNAUTHORIZED);
     }
     match state
-        .walkaway_manager
+        .labs
+        .walkaway()
         .get_audit(&id, query.verdict.as_deref())
     {
         Some(entries) => json_response(&state, StatusCode::OK, json!({ "entries": entries })),
@@ -377,7 +333,7 @@ async fn get_diff(
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::UNAUTHORIZED);
     }
-    let mgr = state.walkaway_manager.clone();
+    let mgr = state.labs.walkaway().clone();
     match tokio::task::spawn_blocking(move || mgr.get_diff(&id)).await {
         Ok(Ok(diff)) => json_response(&state, StatusCode::OK, json!(diff)),
         Ok(Err(err)) => json_response(&state, StatusCode::NOT_FOUND, json!({ "error": err })),
@@ -412,7 +368,7 @@ async fn finish_run(
             }
         }
     };
-    let mgr = state.walkaway_manager.clone();
+    let mgr = state.labs.walkaway().clone();
     match tokio::task::spawn_blocking(move || mgr.finish_run(&id, &req)).await {
         Ok(Ok(res)) => json_response(&state, StatusCode::OK, json!(res)),
         Ok(Err(err)) => json_response(&state, StatusCode::BAD_REQUEST, json!({ "error": err })),
@@ -432,7 +388,7 @@ async fn pick_winner(
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::UNAUTHORIZED);
     }
-    let mgr = state.walkaway_manager.clone();
+    let mgr = state.labs.walkaway().clone();
     match tokio::task::spawn_blocking(move || mgr.pick_race_winner(&id)).await {
         Ok(Ok(run)) => json_response(&state, StatusCode::OK, json!({ "run": run })),
         Ok(Err(err)) => json_response(&state, StatusCode::BAD_REQUEST, json!({ "error": err })),
@@ -452,7 +408,7 @@ async fn get_proof_card(
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::UNAUTHORIZED);
     }
-    match state.walkaway_manager.get_proof_card(&id) {
+    match state.labs.walkaway().get_proof_card(&id) {
         Some(card) => json_response(&state, StatusCode::OK, json!(card)),
         None => json_response(
             &state,
@@ -470,7 +426,7 @@ async fn get_proof_card_png(
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::UNAUTHORIZED);
     }
-    match state.walkaway_manager.render_proof_png(&id) {
+    match state.labs.walkaway().render_proof_png(&id) {
         Ok(png) => Response::builder()
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, "image/png")
@@ -489,7 +445,7 @@ async fn get_proof_card_html(
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::UNAUTHORIZED);
     }
-    match state.walkaway_manager.render_proof_html(&id) {
+    match state.labs.walkaway().render_proof_html(&id) {
         Ok(html) => Response::builder()
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
@@ -510,7 +466,7 @@ async fn stream_events(State(state): State<Arc<Shared>>, headers: HeaderMap) -> 
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::UNAUTHORIZED);
     }
-    let rx = state.walkaway_manager.subscribe();
+    let rx = state.labs.walkaway().subscribe();
     let stream = coalesced_event_stream(rx);
     Sse::new(stream)
         .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))

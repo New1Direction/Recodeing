@@ -10,150 +10,27 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
 use recode_core::theme::ThemePack;
-use serde::Serialize;
 use serde_json::json;
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
-/// Compact row for an active or recent take in `recode top`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct MonitorAgentRow {
-    pub take_id: String,
-    pub title: String,
-    pub project: String,
-    pub model: String,
-    pub state: String,
-    pub updated_ms: i64,
-    pub tokens_label: String,
-    pub cost_label: String,
-    pub cache_hit_label: String,
+mod view;
+pub use view::*;
+
+fn count_or_unknown(count: Option<u64>) -> String {
+    count.map_or_else(|| "unknown".to_owned(), |count| count.to_string())
 }
 
-/// Compact spend and prompt-cache row per model call channel (`main`, `helper`, etc.).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct MonitorChannelSpendRow {
-    pub channel: String,
-    pub calls: u64,
-    pub cost_label: String,
-    pub cache_hit_label: String,
-}
-
-/// Aggregated spend and cache hit summary for `recode top` and status bars.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct MonitorCostSummary {
-    pub total_cost_label: String,
-    pub recent_1h_cost_label: String,
-    pub cache_hit_pct: Option<u8>,
-    pub cache_hit_label: String,
-    pub by_channel: Vec<MonitorChannelSpendRow>,
-}
-
-impl Default for MonitorCostSummary {
-    fn default() -> Self {
-        Self {
-            total_cost_label: "—".to_string(),
-            recent_1h_cost_label: "—".to_string(),
-            cache_hit_pct: None,
-            cache_hit_label: "—".to_string(),
-            by_channel: Vec::new(),
-        }
-    }
-}
-
-/// Active bot run row in `recode top`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct MonitorBotRow {
-    pub bot_name: String,
-    pub kind: String,
-    pub state: String,
-    pub project: String,
-    pub pid: Option<i64>,
-    pub started_at_ms: i64,
-    pub note: String,
-}
-
-/// Recent or open tool invocation row.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct MonitorToolRow {
-    pub tool: String,
-    pub outcome: String,
-    pub duration_ms: Option<i64>,
-    pub take_id: String,
-    pub intent_ms: i64,
-}
-
-/// Repeat failure hotspot row aggregated per tool.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct MonitorFailureRow {
-    pub tool: String,
-    pub failures: u64,
-    pub total_calls: u64,
-    pub last_failed_ms: i64,
-}
-
-/// Named local storage bucket so ballooning directories stand out immediately.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct MonitorStorageBucket {
-    pub label: String,
-    pub path: String,
-    pub bytes: u64,
-    pub truncated: bool,
-    pub note: String,
-}
-
-/// Managed worktree row shown in storage/worktrees pane.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct MonitorWorktreeRow {
-    pub name: String,
-    pub project: String,
-    pub branch: String,
-    pub bytes: u64,
-    pub truncated: bool,
-    pub age_days: Option<u64>,
-    pub dirty: bool,
-    pub merged: bool,
-}
-
-/// Complete view model shared by `recode top`, `recode status`, and `recode status --bar`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct MonitorView {
-    pub generated_ms: i64,
-    pub theme_id: String,
-    pub telemetry: String,
-    pub active_runs: u64,
-    pub active_bots: u64,
-    pub open_tool_calls: u64,
-    pub total_tool_failures: u64,
-    pub agents: Vec<MonitorAgentRow>,
-    pub bots: Vec<MonitorBotRow>,
-    pub recent_tools: Vec<MonitorToolRow>,
-    pub failure_hotspots: Vec<MonitorFailureRow>,
-    pub storage: Vec<MonitorStorageBucket>,
-    pub worktrees: Vec<MonitorWorktreeRow>,
-    pub total_storage_bytes: u64,
-    pub cost: MonitorCostSummary,
-}
-
-/// Format byte sizes in compact binary units (B / KiB / MiB / GiB).
-pub fn format_bytes(bytes: u64) -> String {
-    const KIB: f64 = 1024.0;
-    const MIB: f64 = KIB * 1024.0;
-    const GIB: f64 = MIB * 1024.0;
-    let b = bytes as f64;
-    if b >= GIB {
-        format!("{:.2} GiB", b / GIB)
-    } else if b >= MIB {
-        format!("{:.1} MiB", b / MIB)
-    } else if b >= KIB {
-        format!("{:.1} KiB", b / KIB)
-    } else {
-        format!("{bytes} B")
-    }
+/// A cost for a status bar. Waybar reads its text as markup, where the `<` of `<$0.0001` opens a tag.
+fn cost_for_a_bar(label: &str) -> String {
+    label.replace('<', "under ")
 }
 
 /// Render an Omarchy / Waybar / SketchyBar JSON status payload (`"return-type": "json"`).
 pub fn render_waybar_json(view: &MonitorView) -> serde_json::Value {
-    let active_total = view.active_runs.saturating_add(view.active_bots);
+    let active_total = view
+        .active_runs
+        .saturating_add(view.active_bots.unwrap_or(0));
     let disk = format_bytes(view.total_storage_bytes);
 
     let base_text = if active_total > 0 {
@@ -165,7 +42,7 @@ pub fn render_waybar_json(view: &MonitorView) -> serde_json::Value {
     };
     let mut text = base_text;
     if view.cost.total_cost_label != "—" {
-        let _ = write!(text, " · {}", view.cost.total_cost_label);
+        let _ = write!(text, " · {}", cost_for_a_bar(&view.cost.total_cost_label));
     }
     if view.cost.cache_hit_pct.is_some() {
         let _ = write!(text, " · {} cache", view.cost.cache_hit_label);
@@ -195,10 +72,10 @@ pub fn render_waybar_json(view: &MonitorView) -> serde_json::Value {
         "Recodeing ({})\nRuns: {} active | Bots: {} active | Tools in-flight: {}\nSpend: {} (1h: {}) | Cache hit: {}\nTool errors: {} | Telemetry: {}\nStorage: {} (top: {})",
         view.theme_id,
         view.active_runs,
-        view.active_bots,
+        count_or_unknown(view.active_bots),
         view.open_tool_calls,
-        view.cost.total_cost_label,
-        view.cost.recent_1h_cost_label,
+        cost_for_a_bar(&view.cost.total_cost_label),
+        cost_for_a_bar(&view.cost.recent_1h_cost_label),
         view.cost.cache_hit_label,
         view.total_tool_failures,
         view.telemetry,
@@ -221,7 +98,7 @@ pub fn render_plain_text(view: &MonitorView) -> String {
         out,
         "Recodeing Monitor  |  Active: {} agents, {} bots  |  In-flight tools: {}  |  Failures: {}  |  Spend: {} (1h: {})  |  Cache: {}  |  Telemetry: OFF ({})  |  Disk: {}",
         view.active_runs,
-        view.active_bots,
+        count_or_unknown(view.active_bots),
         view.open_tool_calls,
         view.total_tool_failures,
         view.cost.total_cost_label,
@@ -421,7 +298,11 @@ pub(crate) fn draw_monitor(
         Span::styled(format!("({})  ", view.theme_id), Style::default().fg(muted)),
         Span::styled("Active: ", Style::default().fg(muted)),
         Span::styled(
-            format!("{} agents · {} bots  ", view.active_runs, view.active_bots),
+            format!(
+                "{} agents · {} bots  ",
+                view.active_runs,
+                count_or_unknown(view.active_bots)
+            ),
             Style::default().fg(text).add_modifier(Modifier::BOLD),
         ),
         Span::styled("Tools: ", Style::default().fg(muted)),
@@ -770,162 +651,4 @@ where
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
-
-    fn sample_view(active_runs: u64, failures: u64) -> MonitorView {
-        MonitorView {
-            generated_ms: 1000,
-            theme_id: "omarchy".into(),
-            telemetry: "off (none built in)".into(),
-            active_runs,
-            active_bots: 0,
-            open_tool_calls: usize::from(active_runs > 0) as u64,
-            total_tool_failures: failures,
-            agents: vec![MonitorAgentRow {
-                take_id: "tk_1".into(),
-                title: "Refactor parser".into(),
-                project: "/tmp/repo".into(),
-                model: "claude-sonnet-5-5".into(),
-                state: if active_runs > 0 {
-                    "running".into()
-                } else {
-                    "idle".into()
-                },
-                updated_ms: 999,
-                tokens_label: "—".into(),
-                cost_label: "—".into(),
-                cache_hit_label: "—".into(),
-            }],
-            bots: Vec::new(),
-            recent_tools: vec![MonitorToolRow {
-                tool: "shell".into(),
-                outcome: if failures > 0 {
-                    "error".into()
-                } else {
-                    "ok".into()
-                },
-                duration_ms: Some(120),
-                take_id: "tk_1".into(),
-                intent_ms: 900,
-            }],
-            failure_hotspots: if failures > 0 {
-                vec![MonitorFailureRow {
-                    tool: "shell".into(),
-                    failures,
-                    total_calls: failures + 1,
-                    last_failed_ms: 900,
-                }]
-            } else {
-                Vec::new()
-            },
-            storage: vec![MonitorStorageBucket {
-                label: "Worktrees".into(),
-                path: "/tmp/repo/.recode/worktrees".into(),
-                bytes: 2 * 1024 * 1024,
-                truncated: false,
-                note: "1 worktree".into(),
-            }],
-            worktrees: vec![MonitorWorktreeRow {
-                name: "thr-1".into(),
-                project: "repo".into(),
-                branch: "recode/thr-1".into(),
-                bytes: 2 * 1024 * 1024,
-                truncated: false,
-                age_days: Some(3),
-                dirty: false,
-                merged: true,
-            }],
-            total_storage_bytes: 2 * 1024 * 1024,
-            cost: MonitorCostSummary::default(),
-        }
-    }
-
-    #[test]
-    fn format_bytes_formats_binary_units() {
-        assert_eq!(format_bytes(512), "512 B");
-        assert_eq!(format_bytes(2048), "2.0 KiB");
-        assert_eq!(format_bytes(3 * 1024 * 1024), "3.0 MiB");
-        assert_eq!(format_bytes(2 * 1024 * 1024 * 1024), "2.00 GiB");
-    }
-
-    #[test]
-    fn waybar_json_reports_idle_active_and_error_states() {
-        let idle = render_waybar_json(&sample_view(0, 0));
-        assert_eq!(idle["alt"], "idle");
-        assert_eq!(idle["class"], json!(["idle"]));
-        assert!(idle["text"].as_str().unwrap().contains("idle"));
-
-        let active = render_waybar_json(&sample_view(2, 0));
-        assert_eq!(active["alt"], "active");
-        assert_eq!(active["class"], json!(["active"]));
-        assert!(active["text"].as_str().unwrap().contains("2 active"));
-
-        let err = render_waybar_json(&sample_view(0, 3));
-        assert_eq!(err["alt"], "error");
-        assert_eq!(err["class"], json!(["idle", "error"]));
-        assert!(err["tooltip"].as_str().unwrap().contains("Telemetry: off"));
-    }
-
-    #[test]
-    fn plain_text_and_tui_backend_render_cleanly() {
-        let view = sample_view(1, 2);
-        let text = render_plain_text(&view);
-        assert!(text.contains("Telemetry: OFF"));
-        assert!(text.contains("tok=—"));
-        assert!(text.contains("2/3 failed"));
-        assert!(text.contains("2.0 MiB"));
-
-        let backend = TestBackend::new(120, 36);
-        let mut terminal = Terminal::new(backend).unwrap();
-        let theme = ThemePack::builtin_default();
-        terminal
-            .draw(|frame| draw_monitor(frame, &view, &theme, 0))
-            .unwrap();
-    }
-
-    #[test]
-    fn waybar_json_and_tui_surface_spend_and_cache_hit_metrics() {
-        let mut view = sample_view(1, 0);
-        view.agents[0].cost_label = "$0.1234".into();
-        view.agents[0].cache_hit_label = "80%".into();
-        view.cost = MonitorCostSummary {
-            total_cost_label: "$0.4200".into(),
-            recent_1h_cost_label: "$0.1500".into(),
-            cache_hit_pct: Some(82),
-            cache_hit_label: "82%".into(),
-            by_channel: vec![MonitorChannelSpendRow {
-                channel: "main".into(),
-                calls: 6,
-                cost_label: "$0.4000".into(),
-                cache_hit_label: "84%".into(),
-            }],
-        };
-
-        let bar = render_waybar_json(&view);
-        let text = bar["text"].as_str().unwrap();
-        assert!(text.contains("$0.4200"));
-        assert!(text.contains("82% cache"));
-        assert!(
-            bar["tooltip"]
-                .as_str()
-                .unwrap()
-                .contains("Spend: $0.4200 (1h: $0.1500) | Cache hit: 82%")
-        );
-
-        let plain = render_plain_text(&view);
-        assert!(plain.contains("Spend: $0.4200 (1h: $0.1500)"));
-        assert!(plain.contains("Cache: 82%"));
-        assert!(plain.contains("Spend by Channel:"));
-        assert!(plain.contains("main"));
-
-        let backend = TestBackend::new(120, 36);
-        let mut terminal = Terminal::new(backend).unwrap();
-        let theme = ThemePack::builtin_default();
-        terminal
-            .draw(|frame| draw_monitor(frame, &view, &theme, 0))
-            .unwrap();
-    }
-}
+mod tests;

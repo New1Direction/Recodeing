@@ -3,13 +3,12 @@
 use crate::model_picker::LocalPicker;
 use crate::sanitize::redact_and_sanitize;
 use crate::state::{AppState, ModalPrompt, UiAction};
+use recode_agent::recovery::{
+    NOTHING_TO_GO_BACK_TO, REWIND_USAGE, RewindCommand, point_line, rewind_command,
+};
 use recode_core::{Message, Question, QuestionKind};
 
-/// Most messages listed. `/rewind <n>` reaches older ones.
-pub const REWIND_POINTS_SHOWN: usize = 12;
-/// Of what a person wrote. An entry of the list has to fit on one line of a small terminal.
-const LONGEST_TEXT: usize = 36;
-const USAGE: &str = "Usage: /rewind to choose, or /rewind <n> [chat] to go back to before your n-th message, counted from the last. With `chat` your files stay as they are.";
+pub use recode_agent::recovery::{REWIND_POINTS_SHOWN, RewindRequest, RewindTo};
 
 /// One of the person's messages, as the picker shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,41 +22,6 @@ pub struct TuiRewindPoint {
     pub files: Option<usize>,
 }
 
-/// Which message to go back to.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RewindTo {
-    Message(String),
-    /// Counted from the last one, which is 1.
-    Back(usize),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RewindRequest {
-    pub to: RewindTo,
-    /// Whether the project's files go back too.
-    pub files: bool,
-}
-
-/// The first line of what a person wrote, cut to fit a list or a sentence.
-pub(crate) fn short(text: &str) -> String {
-    let clean = redact_and_sanitize(text);
-    let line = clean.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut cut: String = line.chars().take(LONGEST_TEXT).collect();
-    if cut.len() < line.len() {
-        cut.push('…');
-    }
-    cut
-}
-
-fn files_text(files: Option<usize>) -> String {
-    match files {
-        None => "files stay".into(),
-        Some(0) => "no files".into(),
-        Some(1) => "1 file".into(),
-        Some(count) => format!("{count} files"),
-    }
-}
-
 impl AppState {
     pub(crate) fn rewind_slash(&mut self, arg: &str) -> UiAction {
         if self.status.running {
@@ -67,34 +31,27 @@ impl AppState {
             );
             return UiAction::None;
         }
-        let words: Vec<&str> = arg.split_whitespace().collect();
-        let (number, files) = match words[..] {
-            [] => return UiAction::OpenRewindPicker,
-            [number] => (number, true),
-            [number, "chat"] => (number, false),
-            _ => ("", true),
-        };
-        let Some(back) = number.parse().ok().filter(|back| *back > 0) else {
-            self.push_notice(USAGE, true);
-            return UiAction::None;
-        };
-        UiAction::Rewind(RewindRequest {
-            to: RewindTo::Back(back),
-            files,
-        })
+        match rewind_command(arg) {
+            Some(RewindCommand::List) => UiAction::OpenRewindPicker,
+            Some(RewindCommand::Go(request)) => UiAction::Rewind(request),
+            None => {
+                self.push_notice(REWIND_USAGE, true);
+                UiAction::None
+            }
+        }
     }
 
     /// Show the messages to choose from, newest first.
     pub fn open_rewind_picker(&mut self, mut points: Vec<TuiRewindPoint>) {
         if points.is_empty() {
-            self.push_notice("There is no message of yours to go back to yet.", false);
+            self.push_notice(NOTHING_TO_GO_BACK_TO, false);
             return;
         }
         let older = points.len().saturating_sub(REWIND_POINTS_SHOWN);
         points.truncate(REWIND_POINTS_SHOWN);
         let line = |point: &TuiRewindPoint| {
-            let files = files_text(point.files);
-            format!("{}  ({} · {files})", short(&point.text), point.age)
+            let text = redact_and_sanitize(&point.text);
+            point_line(&text, &point.age, point.files)
         };
         let mut detail = String::from("Enter also takes back the files changed since.");
         if older > 0 {

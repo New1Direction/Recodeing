@@ -22,8 +22,8 @@ and answer the database question. You can also explore **Files** (`⌘L` to send
 quality. No AI provider is contacted. The demo uses a separate temporary project and deletes it
 when the listener exits normally. Keep the launching terminal open; after the session ends, press
 Ctrl-C there to stop the listener. Add `--exit-after-session` to stop the listener automatically
-when the one browser session ends. An abrupt process termination may leave the temporary directory
-behind. Starting another session requires running the command again.
+when the one browser session ends. Closing the terminal ends it like Ctrl-C does. If it is killed (`SIGKILL`), the
+temporary directory stays behind. Starting another session requires running the command again.
 
 The demo still requires a built `recode` binary; it is not an installer or a new-project wizard.
 For a custom script, `recode dashboard --project /path/to/project --mock script.json` runs a
@@ -141,10 +141,13 @@ To change a value yourself, ⌥-click the part of the page: **Pick and Set** lis
 style it with file and line, and **Save** writes your values into that rule in the folder's
 file. See [Pick and Set](MATERIALS.md#pick-and-set).
 
+The page's main script is written in parts, the files in the `dashboard` folder there. The page gets them as one
+`/dashboard.js`, joined in the order of their names, so an error in the browser counts its lines over all of them.
+
 **Limits:** Live UI covers the page only. A change to the server, the agent or the Mac app still
 needs a rebuild, and the page's files must match the running build: a page that calls an API
 this build lacks fails the same way a mismatched release would. The folder is checked once at
-startup: if it is not a folder, or it lacks `index.html` or `dashboard.js`, the server refuses to
+startup: if it is not a folder, or it lacks `index.html` or `dashboard/01-start.js`, the server refuses to
 start and says why. After that, only the page's own files are read, each by its fixed name,
 never through a symbolic link, and at most 16 MB each. A file that cannot be read is an error the
 page shows, never the built-in copy. Files are read in full on every request, which suits one
@@ -168,6 +171,8 @@ The dashboard's permission mode is passed to each tool in the way that tool supp
 
 Pi does not ask before it uses a tool, so the mode is applied by taking tools away. The session
 log says which limit applied.
+
+With "no questions" and the sandbox on, they get what Workspace gives them, as Recodeing's sandbox does not reach them.
 
 **Limits:** These tools are other programs. Recodeing starts them and shows their output; it
 does not check what they run, and their work does not appear in the work receipt. Outside Free
@@ -227,6 +232,183 @@ shows only the new text. Up to 20 files and 300 lines per side are drawn; a long
 it is shortened and opens **Full request**, which is always exact. Calls other than edits and
 commands show their exact input. Verified with `crates/recode-server/tests/change-review.test.cjs`
 and a scripted session at 390 and 1280 pixels wide.
+
+### Looking at a project does not run its programs
+
+A project's `.git/config` can name programs for Git to run: filters, hooks, and ways to compare, merge or
+fetch files. So can the files it includes and the settings of its submodules. A folder you downloaded with
+its `.git` brings all of them along. To show your changes, the guided tour, the check before shipping, or
+the diff of a worktree, swarm worker or bake-off entry, the dashboard runs Git with those switched off, and
+Git fetches nothing. What your own Git settings name still runs, such as Git LFS set up for all your
+projects. Only hooks do not, not even your own.
+
+Limits:
+
+- What you start yourself and what changes files or commits runs the project's filters and hooks, as Git
+  does: commit, push, reverting a whole file, merging, a run in a worktree, and the look right before
+  those. Without its filter, a project with git-crypt would commit its secrets as plain text. The diff at
+  the end of a Walk Away run is made the same way.
+- When only the project names a file's filter (`git-crypt`, `nbstripout --install`,
+  `git lfs install --local`), the file can show as changed when it is not, and a single hunk of it cannot
+  be staged or reverted. The whole file can.
+- Edits inside a submodule are not shown. That it is at another commit is.
+- When the project's Git has only a part of its files (`git clone --filter`), what is missing is not shown.
+- This needs Git 2.31. An older one still runs the project's filters, and before 2.26 no changes are shown.
+- Which settings can run a program was checked in the lists of Git 2.50 and 2.54. A later Git can add one.
+
+Verified with `crates/recode-server/src/changes_api/checkpoint_tests/programs.rs`, with Git 2.50 and 2.54.
+
+### Checkpoints
+
+`/checkpoint [note]`, or **Checkpoint** in **Changes**, saves the project's files as they are, byte for
+byte: the ones Git tracks and the new ones. `/rewind` puts the files of the chosen checkpoint back, with
+the permission bits they had then: a file you made readable for everyone since is private again, and so is
+a private folder that was deleted since. Neither changes your repository: what is staged, its commits and
+its objects stay as they are.
+
+**A rewind can be undone.** Before it writes anything, it saves every file it is about to change, ignored
+ones too, in a checkpoint of its own, named after where you went back to. If that copy cannot be made,
+the rewind does not start. It also does not start when the checkpoint is no longer complete, when one of
+the files changes at that moment, or when it would have to delete something of yours, such as a folder
+that now has the name of a file in the checkpoint.
+
+**It does not remove files made after the checkpoint.** They stay, and the message says how many there
+are. If you made a new file where the checkpoint has one by the same name, that one is written, and yours is
+in the copy. Files are removed in one case only: when you undo a rewind, those which that rewind had brought
+back go again, as long as each has the content it was brought back with. Folders that this leaves empty go
+with them, also one that you had made yourself.
+
+**What you save while it writes stays.** Right before each single file it looks again, and it removes the old
+one only when its content was read once more and is in the copy. If an editor or a program saved, made or
+deleted that file at this moment, the rewind stops there, leaves that file as it is, and puts back what it had
+written until then.
+
+**When it stops or fails on the way**, for example in a folder you may not write to, it puts the files it
+changed back as they were, with the same care: one that something else has written to, deleted or made private
+since then is left as it is. The message names the files that are not as they were before, the first ten and
+how many more there are, and the checkpoint that has them. When Recodeing is killed in the middle, that
+checkpoint is marked in the list.
+
+**A file or folder that cannot be read** is not in a checkpoint, and the message names it. A rewind leaves it
+as it is and names it too, also when the checkpoint has a file by that name: what is there now could not be
+saved first. Such a file is never taken for deleted, or for unchanged.
+
+**The agent and a rewind keep out of each other's way.** A rewind does not start while the agent is
+working. A message you send during a rewind, from any tab or the phone, waits for it. After 20 seconds it
+is refused with a notice, and is back in the message box with its images. Closing the tab does not stop a
+rewind. **Undo Turn** and **Redo Turn** keep to the same rules, and wait for a rewind. A `recode` at work in
+a terminal or an editor holds all three off as well, and a turn that begins there waits for them.
+
+Checkpoints are kept for each project in Recodeing's data folder (`checkpoints/`), where only you can open
+them, and are still there after a restart. The newest 20 you saved are listed, and apart from them the
+newest 20 that rewinds and [bake-offs](#keep-a-variant-of-a-bake-off) made and the newest 20 that
+[reverts](#take-back-a-file-a-hunk-or-a-line) made, so saving more never pushes out a copy you may need to
+undo a rewind.
+
+Limits:
+
+- It needs a Git repository. A commit is not needed.
+- New files that look private (`.env`, keys), are over 8 MiB or go past 64 MiB together are not in a
+  checkpoint; the message counts them. Files Git ignores and does not track are not in it either, and are
+  not counted. Repositories inside the project, submodules too, are not saved.
+- Of what a file or folder has besides its content, only the permission bits are kept, not its owner,
+  extended attributes or access lists. The right to run as its owner or group (setuid, setgid) comes back
+  only when the file was yours and in the group that your new files get there, as with `cp -p`.
+- Empty folders are not kept. A folder that is still there keeps the permission bits it has now. One that is
+  gone comes back with those it had; from a checkpoint of 1.31.0 or earlier, which does not know them, only
+  you can open it.
+- Where upper and lower case are not told apart, as on most Macs, a file you renamed from `a.txt` to
+  `A.txt` gets its old content back, and its name can be in either form.
+- What your last commit has is not copied but read from your repository. If you drop that commit and Git
+  deletes it, the checkpoint is refused as a whole.
+- An editor, or a program started from the dashboard, can write to the same files during a rewind. So can a
+  `recode` of 1.31.0 or earlier, one started with `--no-save`, and one whose turn has waited five seconds for
+  the rewind. What they save stops it, as said above. One thing is lost: what a program writes into a file
+  that it had opened before the rewind replaced it, such as a log that is kept open. That goes into the old
+  file, which is gone.
+- When something else saves the same file twice at the very same moment, one of the two stays beside it
+  as `.recode-…`, and the message names it.
+- Two files change places in one step where the disk can do that, as a Mac's own disk and most Linux disks
+  can. Elsewhere a file is missing for a moment while it is replaced. On a disk that can neither do that nor
+  give a file a second name, a rewind stops at the first file and changes nothing.
+- When Recodeing is killed while it writes a file, the new file or the old one can stay beside it, named
+  `.recode-…`. Look into it before you delete it. After a power cut right after a rewind, files can be empty:
+  go back to the checkpoint once more.
+- A project you move starts with an empty list. The checkpoints of a project you delete stay in the data
+  folder until you delete them.
+- In the in-browser build, checkpoints are in the page's memory and are gone when you close it.
+
+Verified with `crates/recode-server/src/changes_api/checkpoint_tests.rs`, the tests in the folder of that
+name, `crates/recode-server/src/changes_api/snapshot/tests.rs`, the tests in its folder, and
+`crates/recode-server/tests/checkpoints.test.cjs`. There a program writes to a file at each moment that
+matters. A full disk, and a disk on which files cannot change places, are only imitated.
+
+### Take back a file, a hunk or a line
+
+**Revert**, **Revert hunk** and **Undo** at a line in **Changes** take back what they stand beside, and
+**Delete** removes a new file. **Stage hunk** puts one hunk into Git's index.
+
+**Only what you see is changed.** Each request says which state of the file the page shows. If you, an editor
+or the agent changed the file since, or it was committed or staged, nothing is done, and the list is drawn
+again. So is one that changes at the very moment it is written: it is written with the same care as in a
+[rewind](#checkpoints). A page that was open since before an update has to be reloaded once.
+
+**It can be undone.** The file is copied first, and the message says which checkpoint has the copy: `Before
+reverting src/main.rs`. Going back to that one touches no other file. When no copy can be made, nothing is
+done. That is so for a new file over 8 MiB, and for one that cannot be read.
+
+**Lines end as they do in the file**, and its other bytes stay as they are, also when it is not UTF-8. When a
+part of the changes does not fit the file line by line, as in a file in UTF-16, it is refused and you can
+revert the whole file. That brings the file back as Git would write it, with line ends and filters. It keeps
+the permission bits it has now, except those that say whether it can be run.
+
+A revert waits for a rewind that is under way, for up to 20 seconds. It does not wait for the agent.
+
+Limits:
+
+- The copy has the file, not what was staged of it. When something else was staged, the message says so.
+- When you revert a file while the agent is working, **Undo Turn** takes the revert for a part of that turn.
+- A new link and a repository inside the project are not deleted here.
+- A new file goes together with the folders that this leaves empty. They come back with the copy.
+- When Git converts the line ends of a file and only those changed, the page does not show it, and a request
+  is not refused because of it.
+- Only the first 40 changed files are listed, so only they can be reverted here.
+- When the project is a folder of a larger repository, only the files in that folder are listed and can be
+  reverted or staged. The panel says how many others have changed, as a commit takes them along.
+- The in-browser build keeps no copy and does not look whether the file changed. The message there says that
+  it cannot be undone.
+
+Verified with `crates/recode-server/src/changes_api/checkpoint_tests/reverts.rs`, the tests in
+`crates/recode-server/src/changes_api/part.rs`, and `crates/recode-server/tests/reverts.test.cjs`.
+
+### Keep a variant of a bake-off
+
+**Keep Variant** brings what that variant changed since the bake-off started into your project: files that it
+wrote, added or deleted, links as links, and whether a file can be run. Every other file stays as it is.
+
+**Your own work is not replaced without a word.** When you changed or deleted one of the same files since, or
+made one by the same name, nothing is changed and the files are named. **Apply anyway** then replaces them as
+they are at that moment. If one changes again before you click, you are asked once more.
+
+**It can be undone.** Your project is saved in a [checkpoint](#checkpoints) first, `Before keeping variant A`,
+with every file that is about to change. It is written with the same care as a rewind: when it cannot be
+finished, what was written is put back.
+
+It waits for a rewind that is under way, and it is refused while the agent works. A variant can be kept only
+in the project that the bake-off was started in. The dialog shows the newest bake-off of the open project.
+A folder that is a part of a larger repository gets no bake-off; open the folder of that repository.
+
+Limits:
+
+- Files that Git ignores, new files in `node_modules` or `target`, everything in `.recode`, and a repository
+  inside the project are not taken over. The message names them.
+- What you have staged stays as it was.
+- The variants are in a temporary folder, which the system cleans. When files are missing there that the
+  variant committed, it is refused and the message says how to bring them back. If the variant could not be
+  committed, they look as if it had deleted them. The checkpoint has them.
+
+Verified with `crates/recode-server/src/changes_api/checkpoint_tests/winners.rs` and
+`crates/recode-server/tests/bakeoff.test.cjs`.
 
 ### Review and tidy the changes
 
@@ -508,6 +690,42 @@ running. If the server fails to start, the dashboard prints one warning and the 
 isn't running. The gallery's frame is not sandboxed, because the gallery is Recodeing's own page; the
 pages inside it are, by the gallery.
 
+## When a file of Recodeing's is damaged
+
+A file that cannot be understood, for example after a crash or an edit by hand, is never written
+over. Whatever needs it says which line of which file is wrong, and a strip at the top of the page
+names the file. You can repair it in an editor, or press **Set aside and start fresh**: the file is
+renamed beside itself to `NAME.damaged-YYYY-MM-DD-HHMMSS` (UTC), never deleted, and its feature
+starts empty. To go back, repair the renamed file and give it its old name. A file of 0 bytes counts
+as empty, because nothing in it can be lost.
+
+This covers automations, their runs and approvals, pins, lessons, routines, bake-offs, published
+apps, collected page errors, the wallpaper choice, materials, the Trace Vault's settings, the undo
+journal, the two files with your saved keys, the MCP servers and projects you approved, the list of
+remote agents and the keys of their services, and the database of the open project's app. What is
+saved about a Claude or Gemini plan can always be found out again: when it is damaged, the Models
+panel says so and **Connect** saves it anew.
+
+Limits: only the open project and Recodeing's own files are looked at. A file that cannot be opened
+at all, for example because of its permissions, is reported by the feature that needs it, and cannot
+be set aside. The terminal has no such button. Keys in a file that was set aside have to be entered
+again; the renamed file still holds the old ones. After the undo journal was set aside, `/rewind` to
+before that moment is refused. That is noted first, so it is also refused when setting it aside then fails.
+A remote agent that still runs when its list is set aside goes on, and can only be stopped where it runs.
+The database of an app can belong to another project whose folder has the same name. After the keys that
+you agreed to publish were set aside, you are asked about each of them again.
+
+When `.recode` in a project is a link to a folder outside it, automations and routines are read and
+saved there, so checkouts can share them. A damaged file there is reported but not set aside, because
+it may be another program's, and an old `.recode/aside/` is not moved.
+
+### What the dashboard could not save
+
+When a model you choose cannot be saved, for example because the settings file is damaged or its folder is
+read-only, the choice holds until Recodeing ends, and the page says so. What nobody waits for, such as the list
+of recent projects, is a line that starts with `recode:` in the terminal the dashboard runs in. The Mac app
+writes those lines to `~/Library/Logs/Recodeing.log` and does not show them.
+
 ## Local access and limits
 
 The listener binds only to `127.0.0.1`. It checks the exact host and browser origin and requires a
@@ -535,7 +753,9 @@ as the same user. Do not expose or proxy the listener to a network.
 An automation's command is approved when you create or edit it in the dashboard, or press
 **Run now** on its row. Approvals are stored in your Recodeing data directory, never in the
 project, so `.recode/automations.json` from a cloned repository cannot approve itself; its jobs
-show as not approved and are skipped.
+show as not approved and are skipped. While `.recode/automations.json` or
+`.recode/automation_runs.json` cannot be read, nothing scheduled runs, and the dashboard says which
+line is wrong. The list of automations is still shown when only the runs cannot be read.
 
 The built-in browser, **Field**, accepts only `http` and `https` addresses and refuses link-local
 and cloud-metadata addresses, including their IPv6-mapped forms. A `deny` policy, global or for
@@ -576,16 +796,18 @@ popover (and **`⌘K`**) while keeping active status badges (**📌 Pins**, **�
 - **✨ New App & Built-In Full-Stack Store (`/api/apps/*`, `/recode-app-sdk.js`):** Scaffolds a
   runnable application in `~/RecodeingApps/<slug>` without requiring an existing Git repository,
   opens a live split preview with **🎯 Tap to Edit** and closed-loop runtime error capture
-  (`/api/telemetry/runtime`), and provides zero-setup per-app JSON collections, key-value state,
-  append-only events, and live Server-Sent Events sync stored in `.recode/app-db.json` (`0600`).
+  (`/api/telemetry/runtime`), and provides zero-setup per-app JSON collections, key-value state and
+  live Server-Sent Events sync, stored in Recodeing's data folder (`app-dbs/<name>.json`, `0600`).
 - **📸 Screen Snap & 🌐 URL Blueprint Cloner (`/api/intake/*`):** Captures an interactive macOS
   screen region (`screencapture -i`) or fetches a public `http`/`https` page's structural design
   tokens (colors, fonts, headings, landmarks) into an HTML5 annotation canvas before attaching the
   annotated image and brief to the composer.
 - **⚡ 2x Parallel Bake-Off (`/api/bakeoff/*`):** Runs two isolated Git worktrees side by side with
-  live preview frames and promotes the chosen variant cleanly onto the workspace branch.
+  live preview frames, and brings [what the chosen variant changed](#keep-a-variant-of-a-bake-off) into
+  the project.
 - **☁️ Remote agents, Git-Bundle Teleportation, and Triggers (`/api/orbs/*`):** Launches an agent in
-  an isolated Debian/Ubuntu environment (local Docker, remote SSH Docker host, or Fly.io Machine),
+  an isolated Debian/Ubuntu environment (a remote SSH Docker host or a Fly.io Machine), or in a
+  Git worktree on this computer,
   exports and imports dirty working trees without mutating `HEAD` or the user's index via a
   temporary `GIT_INDEX_FILE` Git bundle, and starts an agent for each GitHub, Linear, or generic
   webhook sent to a trigger's URL. The URL carries a secret token, and the token is all that is
@@ -610,8 +832,11 @@ popover (and **`⌘K`**) while keeping active status badges (**📌 Pins**, **�
   across context auto-compaction, streams redacted live command output (`/api/tools/live`), and runs
   secret/verification preflight checks before publishing a static bundle or opening a pull request.
 
-**Limits:** `/recode-app-sdk.js` collections cap payloads at 256 KiB per write and store JSON on
-local disk (`.recode/app-db.json`), not a multi-node SQL cluster. URL Blueprint cloning blocks
+**Limits:** `/recode-app-sdk.js` takes 32 KB per document or value, 500 documents in a collection, 32
+collections and 200 keys, and keeps each app's data in one JSON file on local disk, not a multi-node
+SQL cluster. The file is outside the project, so Git, `/undo` and `/rewind` do not touch it. Its name is
+the project folder's; a second project with the same folder name gets a file and a published address of
+its own. URL Blueprint cloning blocks
 loopback, link-local, RFC1918 private, and `.local`/`.internal` hosts (SSRF guard) and extracts CSS
 and HTML tokens rather than executing third-party JavaScript. Interactive screen capture requires
 macOS Screen Recording permission. The SSH and Fly.io remote agent drivers and GitHub PR creation
@@ -630,8 +855,9 @@ name are read under the new one. The tools the page offers WebMCP agents are now
 page itself, so they are choices recorded by the server, not checks it can verify. The browser
 address filter allows `localhost` and private-network addresses on purpose, and it does not check
 where a hostname resolves or where a site redirects. Field moves `.recode/aside/` only while
-`.recode/field/` does not exist; it never merges the two, and if the move fails it reports the
-error instead of using the old folder. The old `recode.aside_*` tool names and `/aside` are gone.
+`.recode/field/` does not exist and `.recode` is not a link; it never merges the two, and if the move
+fails it reports the error instead of using the old folder. The old `recode.aside_*` tool names and
+`/aside` are gone.
 `!command` and approved automations run on your machine with your permissions, outside the command
 booth. The confirmation is a prompt shown by the same page that sends the
 command, so it guards against surprises, not against someone who already holds the private link.

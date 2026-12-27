@@ -148,31 +148,12 @@ impl Agent {
             ..recode_core::CallFacts::default()
         };
         let (can_ask, approvals) = gate_channels;
-        let outcome = self
-            .check_call(
-                GateRequest::new(call, spec, &facts)
-                    .cwd(&self.root)
-                    .can_ask(can_ask || approvals.is_some()),
-            )
-            .await;
-        let decision = self
-            .resolve_gate(outcome.decision, call, ask, approvals, cancel)
-            .await;
-        match decision {
-            Decision::Allow => {}
-            Decision::Block { code, message, by } => {
-                return Ok(gate_blocked(code.as_str(), &message, &by));
-            }
-            Decision::Ask { .. } => {
-                return Ok(ToolOutput::error(
-                    "approval is required before running search_subagent",
-                ));
-            }
-            Decision::AllowModified { .. } => {
-                return Ok(ToolOutput::error(
-                    "modified search_subagent calls are not supported",
-                ));
-            }
+        let request = GateRequest::new(call, spec, &facts);
+        let refused = self
+            .admit(request, (can_ask, approvals), ask, cancel)
+            .await?;
+        if let Some(refused) = refused {
+            return Ok(refused);
         }
 
         let mut sub = self.helper_agent(self.helper_model(), &self.root)?;

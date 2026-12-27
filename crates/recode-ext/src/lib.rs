@@ -8,7 +8,10 @@
 //! | [`riffs`] | Skills (`SKILL.md` directories): find them, list them, load one. |
 //! | [`riff_book`] | The riffs on disk and the built-in ones together: sections, composition, and which riffs fit a request. |
 //! | [`presets`] | Saved prompts: find them and fill in their arguments. |
+//! | [`lessons`] | What was learned about a project and checked, recorded by the agent and in the dashboard. |
 //! | [`sandboxes`] | Sandbox presets: built-in, yours and the project's, with what a project may not decide held back. |
+//! | [`replace`] | Giving a place another file without losing what somebody saves meanwhile. |
+//! | [`state_file`] | Recodeing's own JSON state files: a missing one is empty, a damaged one is an error and is never written over, and changes at once are all kept. |
 //! | [`toolbox`] | A project's toolbox scripts: find them and read their bytes, for a trust check before a run. |
 //!
 //! Rack tools and pedals belong to this crate too and live in their own modules.
@@ -29,19 +32,24 @@
 //!   caller.
 
 pub mod access;
+pub mod allowed_outside;
 pub mod builtin_riffs;
 pub mod charts;
 pub mod jsonc;
+pub mod lessons;
 pub mod mcp_catalog;
 pub mod presets;
+pub mod replace;
 pub mod riff_book;
 pub mod riffs;
 pub mod sandboxes;
 pub mod secrets;
 pub mod settings;
+pub mod state_file;
 pub mod themes;
 pub mod toolbox;
 pub mod turn_undo;
+pub mod watch_lock;
 
 mod frontmatter;
 mod fsutil;

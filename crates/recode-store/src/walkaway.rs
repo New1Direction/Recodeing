@@ -213,11 +213,12 @@ ON CONFLICT(id) DO UPDATE SET
     proof_card_json = excluded.proof_card_json,
     race_json = excluded.race_json,
     error_message = excluded.error_message,
-    archived = excluded.archived,
+    archived = MAX(archived, excluded.archived),
     updated_ms = excluded.updated_ms";
 
 impl Store {
     /// Insert or update a Walk Away run snapshot in one atomic write transaction.
+    /// An archived run stays archived: its program may still be ending, and what it saves then comes later.
     pub fn upsert_walkaway_run(&self, run: &StoredWalkAwayRun) -> Result<()> {
         let allowlist_json = serde_json::to_string(&run.egress_allowlist)
             .map_err(|err| StoreError::Corrupt(err.to_string()))?;
@@ -616,7 +617,7 @@ mod tests {
                 worktree_path: "/tmp/project/.recode/worktrees/wa-01".to_string(),
                 branch: "recode/fix-retry-bug-01".to_string(),
                 base_commit: Some("deadbeef".to_string()),
-                spent_micro_usd: 100_000,
+                spent_micro_usd: Some(100_000),
                 cap_micro_usd: 100_000,
                 completed_requests: 3,
                 failed_requests: 0,

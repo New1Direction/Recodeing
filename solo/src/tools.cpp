@@ -11,6 +11,7 @@
 #include <mutex>
 #include <thread>
 
+#include "guard.hpp"
 #include "recode_engine.h"
 #include "recode_native.h"
 #include "redact.hpp"
@@ -94,9 +95,15 @@ struct Opened {
   u32 mode = 0644;
 };
 
+std::optional<Error> guarded(const std::string &root, const std::string &path) {
+  Guard guard = guard_of(root, path);
+  if (guard == Guard::none) return std::nullopt;
+  return fail("guarded", {path, guard == Guard::keys ? " may hold credentials" : " decides what runs or is trusted later", ", so the tools do not open it"});
+}
+
 // Opens a regular file under the project without following any link on the way.
 Result<Opened> open_text(const std::string &root, const std::string &path) {
-  if (is_guarded(path)) return fail("guarded", {path, " may hold credentials, so the tools do not open it"});
+  if (auto why = guarded(root, path)) return *why;
   int32_t dir = -1, fd = -1;
   if (rcn_open_directory(root.c_str(), &dir) != RCN_OK) return sys_error("cannot open the project", rcn_last_errno());
   rcn_status status = rcn_open_regular_beneath(dir, path.c_str(), &fd);
@@ -126,8 +133,8 @@ Result<Opened> open_text(const std::string &root, const std::string &path) {
   return out;
 }
 
-bool readable(const Gate &gate, const std::string &path) {
-  return !is_guarded(path) && gate.check("read_file", Effect::read, path).kind == Verdict::Kind::allow;
+bool readable(const std::string &root, const Gate &gate, const std::string &path) {
+  return guard_of(root, path) == Guard::none && gate.check("read_file", Effect::read, path).kind == Verdict::Kind::allow;
 }
 
 ToolResult read_tool(Json args, const Workspace &ws) {
@@ -283,7 +290,7 @@ ToolResult search_tool(Json args, const Workspace &ws, const Gate &gate) {
   auto files = ws.files();
   if (!files) return rce_regex_free(regex), tool_error(files.error().message);
   std::erase_if(*files, [&](const std::string &path) {
-    return !filter(path) || !readable(gate, path) || gate.check("search_code", Effect::read, path).kind != Verdict::Kind::allow;
+    return !filter(path) || !readable(ws.root(), gate, path) || gate.check("search_code", Effect::read, path).kind != Verdict::Kind::allow;
   });
 
   // Every match is counted, but only so many are kept, or one pattern in one generated file
@@ -570,7 +577,7 @@ ToolResult commit(std::vector<Pending> files, const Workspace &ws, const Ledger 
 
 Result<Pending> load_pending(const Workspace &ws, sv given) {
   SOLO_TRY(path, inside(ws.root(), given));
-  if (is_guarded(path)) return fail("guarded", {path, " may hold credentials, so the tools do not write it"});
+  if (auto why = guarded(ws.root(), path)) return *why;
   Pending file;
   file.path = path;
   if (exists(cat({ws.root(), "/", path}))) {
@@ -688,19 +695,6 @@ Result<std::string> inside(const std::string &root, sv path) {
   std::string out(parts[0]);
   for (size_t i = 1; i < parts.size(); i++) out += cat({"/", parts[i]});
   return out;
-}
-
-bool is_guarded(sv path) {
-  std::string name = lower(base_name(path));
-  if (name == ".env" || name.starts_with(".env.")) {
-    return !name.ends_with(".example") && !name.ends_with(".sample") && !name.ends_with(".template");
-  }
-  for (sv whole : {sv(".netrc"), sv(".npmrc"), sv(".pypirc"), sv("credentials.json"), sv("secrets.json"), sv(".git-credentials"),
-                   sv("id_rsa"), sv("id_ed25519"), sv("id_ecdsa"), sv("id_dsa")})
-    if (name == whole) return true;
-  for (sv end : {sv(".pem"), sv(".key"), sv(".p12"), sv(".pfx"), sv(".jks"), sv(".keystore")})
-    if (name.ends_with(end)) return true;
-  return false;
 }
 
 std::vector<std::string> call_subjects(sv name, Json args, const std::string &root) {

@@ -118,6 +118,7 @@ fn sample_req(dir: &Path) -> WorkerRequest {
         branch: "recode-bot/bot_1/task_1".into(),
         worktree: dir.to_path_buf(),
         run_dir: dir.to_path_buf(),
+        spend_cap_micro_usd: 1_500_000,
     }
 }
 
@@ -196,4 +197,166 @@ fn submit_poll_and_collect_extracts_cost_diff_and_portal() {
         outcome.preview_url.as_deref(),
         Some("https://box.tail.ts.net:7900/p/abc123")
     );
+}
+
+/// `orbd agent list` prints text for people, without the submission key.
+#[test]
+fn submit_finds_its_accepted_run_in_the_text_that_orbd_prints() {
+    struct Host {
+        root_goal: &'static str,
+        started: Mutex<u32>,
+    }
+    impl OrbdExec for Host {
+        fn run(&self, _home: &Path, args: &[String]) -> Result<String> {
+            match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+                ["agent", "list"] => Ok(
+                    "run-aaaaaaaaaa  another-orb      Completed        turns=3   tools=9    $0.1000  Fix it\n\
+                     run-bbbbbbbbbb  rbot-bot1-task1  Running          turns=0   tools=0    $0.0000  You are a worker\n"
+                        .into(),
+                ),
+                ["agent", "status", "run-bbbbbbbbbb"] => Ok(serde_json::json!({
+                    "run": "run-bbbbbbbbbb", "root_goal_id": self.root_goal, "state": "Running"
+                })
+                .to_string()),
+                ["agent", "start", ..] => {
+                    *self.started.lock().unwrap() += 1;
+                    Ok("run-cccccccccc\n".into())
+                }
+                ["agent", "status", other] => panic!("{other} is in another orb"),
+                _ => Ok("done".into()),
+            }
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let req = sample_req(dir.path());
+    let submit = |root_goal| {
+        let host = Arc::new(Host {
+            root_goal,
+            started: Mutex::new(0),
+        });
+        let taken = OrbdBackend::new(host.clone()).submit(&req).unwrap();
+        let started = *host.started.lock().unwrap();
+        (taken.external_id, taken.reattached, started)
+    };
+    assert_eq!(
+        submit("rbot:bot_1:task_1:a1"),
+        ("run-bbbbbbbbbb".into(), true, 0)
+    );
+    // An earlier attempt in the same orb is another run.
+    assert_eq!(
+        submit("rbot:bot_1:task_1:a0"),
+        ("run-cccccccccc".into(), false, 1)
+    );
+}
+
+/// An `orbd` whose one run finished with this usage.
+struct Reports(serde_json::Value);
+
+impl OrbdExec for Reports {
+    fn run(&self, _home: &Path, args: &[String]) -> Result<String> {
+        match args
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .as_slice()
+        {
+            ["agent", "list"] => Ok("[]".into()),
+            ["create", ..] => Ok("created".into()),
+            ["agent", "start", ..] => Ok("run_orbd_1\n".into()),
+            ["agent", "status", id] => Ok(serde_json::json!({
+                "run": id, "state": "Failed", "reason": "a model call was lost", "usage": self.0
+            })
+            .to_string()),
+            other => Err(BotsError::Process(format!("not faked: {other:?}"))),
+        }
+    }
+}
+
+/// What a run that ended with `usage` cost, as the bot records it.
+fn recorded_cost(usage: serde_json::Value) -> Option<i64> {
+    let dir = tempfile::tempdir().unwrap();
+    let req = sample_req(dir.path());
+    let run = Run {
+        id: "run_worker_1".into(),
+        bot_id: req.bot.id.clone(),
+        task_id: Some(req.task.id.clone()),
+        kind: "worker".into(),
+        attempt: 1,
+        dir: dir.path().display().to_string(),
+        pid: None,
+        state: "running".into(),
+        exit_code: None,
+        epoch: 1,
+        cursor: 0,
+        reserved_requests: 10,
+        used_requests: None,
+        usage: serde_json::json!({}),
+        deadline_at_ms: 0,
+        started_at_ms: 0,
+        heartbeat_at_ms: 0,
+        ended_at_ms: None,
+        note: None,
+        backend: "orbd".into(),
+        external_id: Some("run_orbd_1".into()),
+        submission_key: Some(req.submission_key.clone()),
+        cost_micro_usd: None,
+        preview_url: None,
+    };
+    OrbdBackend::new(Arc::new(Reports(usage)))
+        .collect(&run, &req.bot, &req.task)
+        .unwrap()
+        .cost_micro_usd
+}
+
+#[test]
+fn a_lost_model_call_counts_at_the_most_it_could_have_cost() {
+    use serde_json::json;
+    let cost = |usage| recorded_cost(usage);
+    assert_eq!(
+        cost(json!({"cost_usd": 0.0425, "lost_cost_upper_usd": 0.0312})),
+        Some(73_700)
+    );
+    assert_eq!(
+        cost(json!({"cost_usd": 0.0425, "lost_cost_upper_usd": 0.0})),
+        Some(42_500)
+    );
+    // A figure that cannot be read makes the whole cost unknown, not smaller.
+    for unreadable in [json!(null), json!("0.03"), json!(-0.03)] {
+        assert_eq!(
+            cost(json!({"cost_usd": 0.0425, "lost_cost_upper_usd": unreadable})),
+            None
+        );
+    }
+}
+
+/// An `orbd` whose command starting with these words fails.
+struct FailsAt(&'static [&'static str]);
+
+impl OrbdExec for FailsAt {
+    fn run(&self, _home: &Path, args: &[String]) -> Result<String> {
+        let words: Vec<_> = args.iter().map(String::as_str).collect();
+        if words.starts_with(self.0) {
+            return Err(BotsError::Process("orbd command timed out".into()));
+        }
+        Ok(match words[..] {
+            ["agent", "list"] => "[]".into(),
+            _ => "run_orbd_1\n".into(),
+        })
+    }
+}
+
+#[test]
+fn a_failure_says_whether_a_run_may_have_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let req = sample_req(dir.path());
+    let failure = |at: &'static [&'static str]| {
+        OrbdBackend::new(Arc::new(FailsAt(at)))
+            .submit(&req)
+            .unwrap_err()
+    };
+    let error = failure(&["create"]);
+    assert!(matches!(error, BotsError::Environment(_)), "{error}");
+    // The command that starts and bills the run may have done so before it failed.
+    let error = failure(&["agent", "start"]);
+    assert!(matches!(error, BotsError::Process(_)), "{error}");
 }

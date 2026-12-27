@@ -8,7 +8,6 @@ Engine::Engine(bool interactive) : interactive_(interactive) {
   auto text = read_file(cat({config_home(), "/solo.json"}), 1u << 20);
   auto config = text ? json_parse(*text) : Result<Json>(Error{});
   if (config) set_max_in_flight(static_cast<int>(std::min<u64>((*config)["max_in_flight"].count().value_or(64), 4096)));
-  if (text && !config) fprintf(stderr, "recode-solo: solo.json is not valid JSON and is ignored\n");
 }
 
 // --- events ---------------------------------------------------------------------------------------
@@ -76,6 +75,7 @@ Result<std::shared_ptr<Agent>> Engine::agent(Json params) {
 Task<Result<std::string>> Engine::call(sv method, std::string params) {
   auto parsed = json_parse(params.empty() ? sv("{}") : sv(params));
   if (!parsed || !parsed->is_object()) co_return fail("bad_params", {"`params` must be an object"});
+  if (auto twice = json_repeated(*parsed)) co_return fail("repeated_name", {"`params` names `", *twice, "` twice"});
   for (const Method &known : methods()) {
     if (known.name == method) co_return co_await known.run(*this, *parsed);
   }
@@ -90,8 +90,20 @@ Task<std::string> Engine::handle(std::string line) {
     out.key("id").null().key("error").obj().kv("code", "bad_json").kv("message", "a request is one JSON object on one line").end().end();
     co_return out.take();
   }
-  Json id = (*request)["id"];
-  out.kraw("id", id ? id.raw() : sv("null"));
+  std::vector<std::string> names;
+  request->members([&](std::string name, Json) { names.push_back(std::move(name)); });
+  std::sort(names.begin(), names.end());
+  auto twice = std::adjacent_find(names.begin(), names.end());
+  Json id = twice == names.end() || *twice != "id" ? (*request)["id"] : Json();
+  out.kraw("id", id && is_utf8(id.raw()) ? id.raw() : sv("null"));
+  if (!is_utf8(line)) {  // mended, it would ask for something else
+    out.key("error").obj().kv("code", "bad_json").kv("message", "a request is UTF-8, and this one holds a byte that is not").end().end();
+    co_return out.take();
+  }
+  if (twice != names.end()) {
+    out.key("error").obj().kv("code", "repeated_name").kv("message", cat({"a request names `", *twice, "` twice"})).end().end();
+    co_return out.take();
+  }
   Json params = (*request)["params"];
   auto result = co_await call((*request)["method"].str(), std::string(params ? params.raw() : sv("{}")));
   if (result) {
@@ -156,9 +168,7 @@ Task<Answer> do_session_open(Engine &engine, Json params) {
   if (params["continue"].boolean()) {
     std::string here = params["workspace"].str();
     char *real = realpath(here.empty() ? "." : here.c_str(), nullptr);
-    for (const SessionInfo &one : list_sessions(200)) {
-      if (real != nullptr && one.workspace == real && resume.empty()) resume = one.id;
-    }
+    if (real != nullptr && resume.empty()) resume = last_session_in(real);
     free(real);
     if (resume.empty()) co_return fail("no_session", {"there is no earlier session in this folder"});
   }
@@ -181,6 +191,7 @@ Task<Answer> do_session_open(Engine &engine, Json params) {
     if (settings.is_object()) {
       if (Status read = options.settings.read(settings); !read) co_return read.error();
     }
+    options.id = *id = make_id("solo");  // events come before the session is there
     agent = co_await Agent::create(std::move(options), engine.agent_emit(id));
   }
   if (!agent) co_return agent.error();
@@ -197,7 +208,7 @@ Task<Answer> do_session_list(Engine &engine, Json params) {
   Out out;
   out.arr();
   for (const SessionInfo &one : sessions) {
-    out.obj().kv("id", one.id).kv("workspace", one.workspace).kv("created", one.created).kv("modified", iso_time(one.modified));
+    out.obj().kv("id", one.id).kv("workspace", one.workspace).kv("created", one.created).kv("modified", iso_time(static_cast<u64>(one.modified_ns / 1000000)));
     out.kv("model", one.model).kv("turns", one.turns).kv("text", one.first_text).kv("open", engine.agents.count(one.id) != 0).end();
   }
   out.end();

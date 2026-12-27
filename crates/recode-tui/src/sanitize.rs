@@ -1,4 +1,15 @@
-//! Terminal output sanitization and credential redaction for the TUI.
+//! How text is made fit for the screen: sanitization, credential redaction and short paths.
+
+use std::path::Path;
+
+/// A path as shown on screen: the home folder becomes `~`, anything else is left as it is.
+pub(crate) fn display_path(path: &Path, home: Option<&Path>) -> String {
+    match home.and_then(|home| path.strip_prefix(home).ok()) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
 
 fn is_bidi_or_format_control(ch: char) -> bool {
     matches!(

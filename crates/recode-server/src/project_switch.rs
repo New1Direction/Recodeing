@@ -57,9 +57,6 @@ pub(crate) async fn open_project(state: &Arc<Shared>, folder: PathBuf) {
     if let Ok(mut guard) = state.project_dir.write() {
         guard.clone_from(&folder);
     }
-    if let Ok(mut guard) = state.checkpoints.lock() {
-        guard.clear();
-    }
     let dirs = state.resolve_dirs();
     let named = tokio::task::spawn_blocking(move || named_helper(dirs.as_ref(), &folder)).await;
     let helper = match state.routing_state.lock() {

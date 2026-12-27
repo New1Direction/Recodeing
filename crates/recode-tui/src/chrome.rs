@@ -9,6 +9,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Padding, Paragraph, Wrap};
+use recode_core::work_mode::WorkMode;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -34,12 +35,7 @@ const ART_MIN_HEIGHT: u16 = 14;
 
 /// The plain name shown for a stored mode id (`rush`, `smart`, `deep`, `plan`).
 pub(crate) fn mode_label(mode: &str) -> &'static str {
-    match mode {
-        "deep" => "Thorough",
-        "plan" => "Plan",
-        "rush" => "Quick",
-        _ => "Standard",
-    }
+    WorkMode::from_name(mode).map_or("Standard", WorkMode::label)
 }
 
 /// A token count in a few characters: `950`, `9.5K`, `500K`, `1M`, `1.2M`.
@@ -66,7 +62,7 @@ fn session_summary(status: &StatusInfo) -> String {
         summary.push_str(" · ");
         summary.push_str(mode_label(&status.mode));
     }
-    if let Some(gate) = gate_words(&status.gate_mode) {
+    if let Some(gate) = gate_words(status.gate_in_force()) {
         summary.push_str(" · ");
         summary.push_str(&gate);
     }
@@ -92,7 +88,7 @@ pub(crate) const UNPLUGGED_TAG: &str = "unplugged";
 /// what must stay on screen.
 pub(crate) fn safety_label(status: &StatusInfo) -> String {
     let mut parts: Vec<String> = Vec::new();
-    if let Some(gate) = gate_words(&status.gate_mode) {
+    if let Some(gate) = gate_words(status.gate_in_force()) {
         parts.push(gate);
     }
     if let Some(network) = &status.network {

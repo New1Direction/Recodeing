@@ -9,7 +9,9 @@ use crate::headless::{
 use crate::sanitize::redact_and_sanitize;
 use crate::state::{AppState, UiAction};
 use crate::{ModelSwitchHook, TuiTakeOption, TuiUntilSpec, WebTeleportHook};
+use recode_agent::programs::{self, RunError};
 use recode_agent::{Agent, KeepRolling};
+use recode_core::CancellationToken;
 use std::time::Duration;
 
 pub(super) fn apply_model_switch(
@@ -27,9 +29,12 @@ pub(super) fn apply_model_switch(
         return;
     };
     match outcome {
-        Ok((provider, conn, model)) => {
-            agent.switch_model(provider, &conn, &model);
-            state.apply_switched_model(&conn, &model);
+        Ok(new) => {
+            agent.switch_model(new.provider, &new.connection, &new.model);
+            state.apply_switched_model(&new.connection, &new.model);
+            if let Some(why) = new.not_saved {
+                state.push_notice(&why, true);
+            }
         }
         Err(reason) => {
             state.push_notice(&format!("Could not switch model: {reason}"), true);
@@ -119,79 +124,6 @@ pub(super) fn apply_web_teleport(state: &mut AppState, teleporter: &WebTeleportH
     }
 }
 
-pub(super) fn apply_undo_action(
-    workspace_root: &std::path::Path,
-    state: &mut AppState,
-    arg: Option<&str>,
-) {
-    if arg == Some("list") {
-        let st = recode_agent::turn_undo::status(workspace_root, None);
-        if st.undo_entries.is_empty() && st.redo_entries.is_empty() {
-            state.push_notice(
-                "No per-turn undo snapshots recorded in this project yet.",
-                false,
-            );
-            return;
-        }
-        let mut lines = vec![format!(
-            "Undo stack ({}) · Redo stack ({}):",
-            st.undo_entries.len(),
-            st.redo_entries.len()
-        )];
-        for entry in st.undo_entries.iter().rev().take(6) {
-            lines.push(format!(
-                "  {} — {} ({} file(s){})",
-                entry.id,
-                entry.label,
-                entry.files.len(),
-                if entry.touches_app_db {
-                    " + App DB"
-                } else {
-                    ""
-                }
-            ));
-        }
-        state.push_notice(&lines.join("\n"), false);
-        return;
-    }
-    match recode_agent::turn_undo::undo_latest(workspace_root, None, arg) {
-        Ok(out) => {
-            let preview: Vec<&str> = out
-                .files_changed
-                .iter()
-                .map(String::as_str)
-                .take(5)
-                .collect();
-            state.push_notice(
-                &format!(
-                    "↩ Undid {} ({} file(s) restored: {}). Run `/redo` to re-apply.",
-                    out.id,
-                    out.files_changed.len(),
-                    preview.join(", ")
-                ),
-                false,
-            );
-        }
-        Err(msg) => state.push_notice(&msg, true),
-    }
-}
-
-pub(super) fn apply_redo_action(workspace_root: &std::path::Path, state: &mut AppState) {
-    match recode_agent::turn_undo::redo_latest(workspace_root, None) {
-        Ok(out) => {
-            state.push_notice(
-                &format!(
-                    "↪ Redid {} ({} file(s) re-applied).",
-                    out.id,
-                    out.files_changed.len()
-                ),
-                false,
-            );
-        }
-        Err(msg) => state.push_notice(&msg, true),
-    }
-}
-
 pub(super) fn collect_workspace_files(root: &std::path::Path, limit: usize) -> Vec<String> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
@@ -228,31 +160,42 @@ pub(super) fn collect_workspace_files(root: &std::path::Path, limit: usize) -> V
     out
 }
 
-pub(super) async fn run_inline_shell(root: &std::path::Path, cmd: &str) -> (String, bool) {
-    let fut = tokio::process::Command::new("sh")
-        .arg("-c")
-        .arg(cmd)
-        .current_dir(root)
-        .output();
-    match tokio::time::timeout(std::time::Duration::from_secs(15), fut).await {
-        Ok(Ok(output)) => {
-            let mut combined = String::from_utf8_lossy(&output.stdout).into_owned();
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            if !stderr.trim().is_empty() {
-                if !combined.is_empty() && !combined.ends_with('\n') {
-                    combined.push('\n');
-                }
-                combined.push_str(&stderr);
-            }
-            if combined.len() > 6000 {
-                combined.truncate(6000);
-                combined.push_str("\n...[truncated]");
-            }
-            (combined, output.status.success())
-        }
-        Ok(Err(err)) => (format!("failed to run `{cmd}`: {err}"), false),
-        Err(_) => (format!("command timed out after 15s: `{cmd}`"), false),
+/// How long a command that the person typed may take.
+const SHELL_LIMIT: Duration = Duration::from_secs(15);
+/// How much of what it printed is shown.
+const SHELL_OUTPUT_SHOWN: usize = 6000;
+
+/// What the command `cmd` printed, and whether it went well. It is stopped with everything it started when it takes
+/// too long, and when the program is asked to end.
+pub(super) async fn run_inline_shell(
+    root: &std::path::Path,
+    cmd: &str,
+    stop: &CancellationToken,
+) -> (String, bool) {
+    let mut command = tokio::process::Command::new("sh");
+    command.arg("-c").arg(cmd).current_dir(root);
+    match programs::output_unless(&mut command, stop.cancelled(), SHELL_LIMIT).await {
+        Ok(Some(output)) => (shown_output(&output), output.status.success()),
+        Ok(None) => (format!("command stopped: `{cmd}`"), false),
+        Err(RunError::Timeout { .. }) => (format!("command timed out after 15s: `{cmd}`"), false),
+        Err(err) => (format!("failed to run `{cmd}`: {err}"), false),
     }
+}
+
+fn shown_output(output: &std::process::Output) -> String {
+    let mut combined = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !stderr.trim().is_empty() {
+        if !combined.is_empty() && !combined.ends_with('\n') {
+            combined.push('\n');
+        }
+        combined.push_str(&stderr);
+    }
+    if combined.len() > SHELL_OUTPUT_SHOWN {
+        combined.truncate(combined.floor_char_boundary(SHELL_OUTPUT_SHOWN));
+        combined.push_str("\n...[truncated]");
+    }
+    combined
 }
 
 pub(super) fn handle_bridge_envelope(
@@ -379,3 +322,7 @@ pub(super) fn handle_bridge_envelope(
         }
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "helpers_tests.rs"]
+mod tests;

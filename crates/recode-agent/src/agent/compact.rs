@@ -32,6 +32,39 @@ impl Agent {
         })
     }
 
+    /// Compacts in the middle of a turn when the next request, with `result_bytes` more of tool results, would
+    /// pass the limit. `last_context` is the size and the window that the last reply reported, and the new size
+    /// afterwards.
+    pub(super) async fn compact_if_due(
+        &mut self,
+        last_context: &mut Option<(u64, u64)>,
+        result_bytes: usize,
+        on_update: &mut impl FnMut(Update<'_>),
+        on_observation: &mut impl FnMut(TurnObservation<'_>),
+        cancel: &CancellationToken,
+    ) {
+        let Some((used, window)) = *last_context else {
+            return;
+        };
+        let Some(ceiling) = self.effective_compact_ceiling(window) else {
+            return;
+        };
+        let projected = used.saturating_add(u64::try_from(result_bytes / 4).unwrap_or(0));
+        if cancel.is_cancelled() || projected < ceiling {
+            return;
+        }
+        if let Ok((before, after)) = self.auto_compact(projected, cancel).await {
+            *last_context = Some((after, window));
+            on_observation(TurnObservation::Bounced {
+                before_tokens: Some(before),
+                after_tokens: Some(after),
+            });
+            on_update(Update::Notice(
+                "Mid-turn automatic context compaction completed.",
+            ));
+        }
+    }
+
     pub(crate) async fn auto_compact(
         &mut self,
         used: u64,
@@ -183,6 +216,8 @@ impl Agent {
             cancel,
         )
         .await?;
+        // The summary was paid for the take that is left.
+        let counted = self.count_before_leaving().await?;
         let handoff_msg =
             compaction::build_summary_message("[Recodeing handoff summary]", goal, &summary)?;
         let preserved_harness: Vec<Message> = self
@@ -240,6 +275,8 @@ impl Agent {
                 Ok((child, context))
             })
             .await?;
+            self.takes_left
+                .extend(counted.map(|counted| (session.take.clone(), counted)));
             session.take = child.id.clone();
             self.overdubs_counted = Some(recode_store::Totals::default());
             self.messages = context;
@@ -261,12 +298,29 @@ impl Agent {
 
     /// Count against the budget what the take spent outside this process's requests: before this
     /// process, on a resumed take's first look, and in overdub takes, such as the dashboard's
-    /// Oracle and Librarian, since the last look. A spend ceiling covers all of it.
+    /// Oracle and Librarian, since the last look. A spend ceiling covers all of it; only the latter
+    /// is a part of what this run cost.
     pub(crate) async fn count_spend_elsewhere(&mut self) -> Result<(), AgentError> {
+        self.count_spend().await.map(|_| ())
+    }
+
+    /// What the take has cost, once all of it is in the budget. `None` when nothing of it was counted: there is
+    /// no budget, or the take had no turn here.
+    pub(crate) async fn count_before_leaving(
+        &mut self,
+    ) -> Result<Option<budget::TakeSpend>, AgentError> {
+        if self.overdubs_counted.is_none() {
+            return Ok(None);
+        }
+        self.count_spend().await
+    }
+
+    async fn count_spend(&mut self) -> Result<Option<budget::TakeSpend>, AgentError> {
         let (Some(budget), Some(session)) = (&self.budget, &self.session) else {
-            return Ok(());
+            return Ok(None);
         };
         let take = session.take.clone();
+        let before = self.takes_left.get(&take).copied();
         let (own, overdubs, settled) = blocking(session.store.clone(), move |db| {
             Ok((
                 db.take(&take)?.totals,
@@ -275,10 +329,17 @@ impl Agent {
             ))
         })
         .await?;
-        let (usage, cost) =
-            budget::uncounted_spend(&own, &overdubs, &settled, self.overdubs_counted.as_ref());
-        budget.record_elsewhere(usage.as_ref(), cost)?;
+        let spent = budget::TakeSpend::of(&own, &overdubs, &settled);
+        let (usage, cost) = match (before, &self.overdubs_counted) {
+            // Back again. What it had cost when the agent left is counted.
+            (Some(before), None) => (Some(recode_core::Usage::default()), spent.since(before)),
+            (_, counted) => budget::uncounted_spend(&own, &overdubs, &settled, counted.as_ref()),
+        };
+        match self.overdubs_counted {
+            Some(_) => budget.record_elsewhere(usage.as_ref(), cost)?,
+            None => budget.record_spend(cost)?,
+        }
         self.overdubs_counted = Some(overdubs);
-        Ok(())
+        Ok(Some(spent))
     }
 }

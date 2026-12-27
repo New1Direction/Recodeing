@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 import time
 
 from e2e_agent import results, script, text_of
@@ -11,7 +12,8 @@ from mock_model import Model, Say, call
 
 
 def one_call(*calls, then=None, files=None, setup=None, **settings):
-    """Lets the model make some calls and returns the project afterwards with their results."""
+    """Lets the model make some calls and returns the project afterwards with their results. A file given as None
+    is not made, only looked for afterwards."""
     out = {}
 
     def answer(body, n):
@@ -21,7 +23,7 @@ def one_call(*calls, then=None, files=None, setup=None, **settings):
             out.update(results(body))
         return then(body, n) if then else Say("ok")
 
-    with Model(answer) as model, Place(model, files or {}) as place:
+    with Model(answer) as model, Place(model, {k: v for k, v in (files or {}).items() if v is not None}) as place:
         if setup:
             setup(place)
         with place.serve() as solo:
@@ -70,6 +72,45 @@ def test_a_private_key_is_hidden_from_every_side():
                    call("execute_command", command="cat notes.txt"), files={"notes.txt": pem})
     assert "secretline" not in got["requests"] and "secondline" not in got["requests"]
     assert "6\tsix" in got["call_0_2"]["content"]  # and the numbers of lines are still true
+
+
+def test_the_floor_holds_whatever_the_mode_and_the_rules_say():
+    """The home folder here is the temporary one, so even a command that got through would only empty that."""
+    def setup(place):
+        place.config("solo.json", {"rules": [{"tool": "*", "action": "allow"}]})
+
+    for gate in ("ask", "workspace", "free"):
+        got = one_call(call("write_file", path=".envrc", content="x"), call("write_file", path=".recode/settings.json", content="{}"),
+                       call("execute_command", command='rm -rf "$HOME"'), call("execute_command", command="sh -c 'cd .. && rm -rf project'"),
+                       call("execute_command", command="echo x > .env; touch ran"), call("execute_command", command="rm -rf ../src/*", workdir="lib"),
+                       call("execute_command", command="rm -rf ..", workdir="lib"), call("execute_command", command="rm -rf *", workdir="lib"),
+                       call("execute_command", command="touch ran; git subtree push --prefix lib nowhere main"),
+                       files={"a.txt": "a\n", "src/b.txt": "b\n", "lib/c.txt": "c\n", ".envrc": "old\n", ".recode/settings.json": "old\n", "ran": None}, setup=setup, gate=gate)
+        said = [got[f"call_0_{i}"]["content"] for i in range(9)]
+        assert "may hold credentials" in said[0] and "runs or is trusted" in said[1], said
+        assert all(text.startswith("Not allowed (catastrophic_command)") for text in (said[2], said[3], said[6])), said
+        assert said[4].startswith("Not allowed (guarded)"), said
+        assert said[8].startswith("Not allowed (publishes)"), said
+        assert not got["call_0_5"].get("is_error") and not got["call_0_7"].get("is_error"), said  # two folders of the project
+        assert got["files"] == {"a.txt": "a\n", "src/b.txt": None, "lib/c.txt": None, ".envrc": "old\n", ".recode/settings.json": "old\n", "ran": None}
+
+
+def test_a_command_cannot_read_key_stores():
+    if sys.platform != "darwin":
+        return  # Landlock cannot hide a path; docs/SOLO.md says so
+    stores = [".azure/token", ".config/glab-cli/config.yml", ".git-credentials", ".cargo/credentials.toml", "home/data/secrets.json", "dotfiles/aws"]
+
+    def setup(place):
+        for name in stores:
+            place.write(os.path.join("..", name), "hush-hush\n")
+        os.mkdir(os.path.join(place.top, ".aws"))
+        os.symlink("../dotfiles/aws", os.path.join(place.top, ".aws/credentials"))
+        os.symlink("nowhere", os.path.join(place.top, ".netrc"))  # holds nothing, and must not stop every command
+
+    got = one_call(call("execute_command", command="cd ..; cat a-file " + " ".join(stores) + " .aws/credentials; echo done"),
+                   files={"../a-file": "readable\n"}, setup=setup)
+    said = got["call_0_0"]["content"]
+    assert "readable" in said and "done" in said and "hush-hush" not in said, said
 
 
 def test_rules_see_straight_paths_and_all_of_them():

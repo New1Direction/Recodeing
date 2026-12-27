@@ -323,6 +323,21 @@ async fn no_model_is_asked_when_its_worst_case_does_not_fit_under_the_spend_ceil
 }
 
 #[tokio::test]
+async fn no_model_is_asked_while_the_settings_file_cannot_be_read() {
+    let dashboard = dashboard(Some(1_000_000), true).await;
+    let whole = dashboard.settings.to_string();
+    std::fs::write(&dashboard.settings_file, &whole[..whole.len() - 1]).unwrap();
+
+    let refused = dashboard
+        .post("/api/agents/oracle", json!({ "question": "parser?" }))
+        .await;
+
+    assert_eq!(refused["engine"], "local", "{refused}");
+    assert_eq!(refused["model_error"]["code"], "invalid_settings");
+    assert_eq!(dashboard.asked().len(), 0);
+}
+
+#[tokio::test]
 async fn fifty_asks_at_once_send_only_the_requests_whose_worst_cases_fit() {
     use futures_util::StreamExt;
     let gate = Arc::new(tokio::sync::Semaphore::new(1));

@@ -4,6 +4,7 @@
 //! optionally synthesizes an architectural answer through [`crate::oracle_model`].
 
 use crate::oracle_model::{self, Ask};
+use crate::worktree_commit::look;
 use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::Router;
 use axum::body::Bytes;
@@ -11,12 +12,12 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
+use recode_gate::programs::{self, RunError};
 use recode_tape::redact::redact_string;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::process::Command;
@@ -258,6 +259,7 @@ async fn query_external_repo(
         let _ = fs::remove_dir_all(&repo_dir);
     }
     if !repo_dir.join(".git").exists() {
+        // Not `worktree_commit::git`: a server that does not answer is given up after a while, and Git asks nobody.
         let mut cmd = Command::new("git");
         if display.starts_with("local:") {
             cmd.args(["-c", "protocol.file.allow=always"]);
@@ -271,27 +273,24 @@ async fn query_external_repo(
         cmd.arg("--")
             .arg(&clone_url)
             .arg(&repo_dir)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let cloned = tokio::time::timeout(CLONE_TIMEOUT, cmd.output()).await;
-        match cloned {
-            Err(_) => {
+            .env("GIT_TERMINAL_PROMPT", "0");
+        // Git takes away what it had cloned when it is asked to end, so the next question starts anew.
+        match programs::output_within(&mut cmd, CLONE_TIMEOUT).await {
+            Err(RunError::Timeout { .. }) => {
                 return json_response(
                     &state,
                     StatusCode::GATEWAY_TIMEOUT,
                     json!({ "error": "clone_timeout", "message": "Cloning upstream repository timed out." }),
                 );
             }
-            Ok(Err(e)) => {
+            Err(e) => {
                 return json_response(
                     &state,
                     StatusCode::BAD_GATEWAY,
                     json!({ "error": "clone_failed", "message": format!("git failed: {e}") }),
                 );
             }
-            Ok(Ok(out)) if !out.status.success() => {
+            Ok(out) if !out.status.success() => {
                 let err_txt = String::from_utf8_lossy(&out.stderr);
                 let last = err_txt
                     .lines()
@@ -304,7 +303,7 @@ async fn query_external_repo(
                     json!({ "error": "clone_failed", "message": format!("Could not clone {display}: {last}") }),
                 );
             }
-            Ok(Ok(_)) => {}
+            Ok(_) => {}
         }
     }
 
@@ -364,35 +363,14 @@ async fn query_external_repo(
 }
 
 async fn git_short_line(dir: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .await
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
-        .filter(|s| !s.is_empty())
+    let line = look(dir, args).await.ok()?;
+    let line = line.trim();
+    (!line.is_empty()).then(|| line.to_owned())
 }
 
 async fn git_log_lines(dir: &Path) -> Vec<String> {
-    let Ok(out) = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["log", "-n", "6", "--oneline"])
-        .stdin(Stdio::null())
-        .output()
-        .await
-    else {
-        return Vec::new();
-    };
-    if !out.status.success() {
-        return Vec::new();
-    }
-    String::from_utf8_lossy(&out.stdout)
+    let log = look(dir, &["log", "-n", "6", "--oneline"]).await;
+    log.unwrap_or_default()
         .lines()
         .map(|l| redact_string(l.trim()).0)
         .filter(|l| !l.is_empty())

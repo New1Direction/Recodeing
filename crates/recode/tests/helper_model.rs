@@ -123,3 +123,35 @@ async fn the_helper_is_that_of_the_open_project_unless_the_person_chose_one() {
     dash.switch_to("other").await;
     assert_eq!(shown(&dash).await, "my-helper");
 }
+
+#[tokio::test]
+async fn a_choice_that_cannot_be_saved_holds_and_the_person_is_told() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dash = Dashboard::with(|top, command| {
+        command.stderr(std::fs::File::create(top.join("stderr")).unwrap());
+    });
+    let dash = dash.await;
+    let folder = dash.top.path().join("state/config");
+    std::fs::create_dir_all(&folder).unwrap();
+    let writable = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode));
+    writable(0o500).unwrap();
+
+    let models = helper("helper-model");
+    let (status, chosen) = dash.call("orchestrator/models", models).await;
+    let next = json!({"provider": "anthropic", "model": "another"});
+    let (switched_status, switched) = dash.call("model", next).await;
+    dash.switch_to("other").await;
+    writable(0o700).unwrap();
+
+    assert_eq!((status, switched_status), (200, 200), "{switched}");
+    assert_eq!(chosen["subagent_model"], "helper-model");
+    assert_eq!(switched["model"], "another");
+    for answer in [&chosen, &switched] {
+        let why = answer["not_saved"].as_str().unwrap();
+        assert!(why.contains("settings.json"), "{why}");
+    }
+    // Nobody waits for an answer about the list of last projects.
+    let logged = std::fs::read_to_string(dash.top.path().join("stderr")).unwrap();
+    let is_told = |line: &str| line.starts_with("recode: ") && line.contains("settings.json");
+    assert!(logged.lines().any(is_told), "{logged}");
+}

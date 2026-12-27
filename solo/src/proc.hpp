@@ -14,6 +14,7 @@ struct Command {
   std::string cwd;
   u64 timeout_ms = 0;  // 0 = none
   std::string input;   // written to stdin, then closed; empty = /dev/null
+  std::string note;    // the file that puts it on record while it runs, see leftover.hpp; empty = none
 };
 
 struct Exit {
@@ -24,13 +25,15 @@ struct Exit {
   bool timed_out = false;
   bool cancelled = false;
   u64 wall_ms = 0;
-  bool good() const { return exited && code == 0; }
+  // Many programs exit with 0 when they are told to stop; that says nothing about what they were to do.
+  bool good() const { return exited && code == 0 && !timed_out && !cancelled; }
   std::string describe() const;
 };
 
 using OnOutput = std::function<void(bool is_stderr, sv bytes)>;
 
-// Runs a command to its end. Cancelling stops its whole group and still waits for the exit.
+// Runs a command to its end. Cancelling stops its whole group and still waits for the exit. One with a
+// `note` leaves nothing of its session behind; what left the session is then under still_running(note).
 Task<Exit> run_command(Command command, OnOutput on_output, Cancel *cancel, std::function<void(i64 pid)> on_start = {});
 
 // Runs a program of ours (git, gh) and returns its stdout, at most `limit` bytes of it.
@@ -52,9 +55,6 @@ std::vector<std::string> full_env();
 // When a process began, as the system counts it; empty when there is none with that number. Together
 // with the number it names one process for good, since numbers are used again.
 std::string process_birth(i64 pid);
-// Kills what a command of an earlier run of this program has left running: its whole group, if the
-// process is still the one that was noted. Waits until it is gone. Returns whether there was one.
-Task<bool> stop_leftover(i64 pid, std::string birth);
 
 // Seconds of CPU used by finished children, and the largest resident size of any one, in KiB.
 struct ChildUsage {

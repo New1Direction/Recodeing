@@ -98,6 +98,10 @@ pub struct Output {
     pub text: String,
     #[serde(default)]
     pub error: Option<serde_json::Value>,
+    /// Set when the run came to its end and failed for a reason of its own, such as an approval
+    /// nobody was there to give.
+    #[serde(default)]
+    pub code: Option<String>,
     #[serde(default)]
     pub usage: Option<Usage>,
 }
@@ -107,6 +111,9 @@ pub struct Usage {
     pub requests: Option<i64>,
     pub input_tokens: Option<i64>,
     pub output_tokens: Option<i64>,
+    /// What the run cost, when the cost of every request in it is known.
+    #[serde(default)]
+    pub spent_micro_usd: Option<i64>,
 }
 
 impl Output {

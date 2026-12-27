@@ -1,7 +1,6 @@
 #include "proc.hpp"
 
 #include <fcntl.h>
-#include <signal.h>
 #include <sys/resource.h>
 #include <unistd.h>
 
@@ -12,6 +11,7 @@
 #include <libproc.h>
 #endif
 
+#include "leftover.hpp"
 #include "recode_native.h"
 
 extern char **environ;
@@ -41,6 +41,8 @@ Task<Exit> run_command(Command command, OnOutput on_output, Cancel *cancel, std:
     result.cancelled = true;
     co_return result;
   }
+  if (!command.note.empty()) result.spawn_errno = put_on_record(command.note, command.argv);
+  if (result.spawn_errno != 0) co_return result;
   auto argv = pointers(command.argv);
   auto envp = pointers(command.env);
   rcn_spawn_opts opts{};
@@ -54,6 +56,7 @@ Task<Exit> run_command(Command command, OnOutput on_output, Cancel *cancel, std:
   rcn_proc *proc = nullptr;
   if (rcn_status status = rcn_proc_spawn(&opts, &proc); status != RCN_OK) {
     result.spawn_errno = status == RCN_E_SYS ? rcn_last_errno() : EINVAL;
+    if (!command.note.empty()) unlink(command.note.c_str());
     co_return result;
   }
   if (on_start) on_start(rcn_proc_pid(proc));
@@ -109,6 +112,8 @@ Task<Exit> run_command(Command command, OnOutput on_output, Cancel *cancel, std:
   i64 ignored = 0;
   if (rcn_proc_wait_fd(proc, &fd, &ignored) == RCN_OK) loop().forget(fd);
   rcn_proc_free(proc);
+  // That ended its group. What it started in groups of their own ends here, and then the record goes.
+  if (!command.note.empty()) (void)co_await stop_leftover(command.note, true);
   co_return result;
 }
 
@@ -183,14 +188,6 @@ std::string process_birth(i64 pid) {
   for (int field = 3; field < 22; field++) rest.remove_prefix(std::min(rest.find(' ') + 1, rest.size()));
   return std::string(rest.substr(0, rest.find(' ')));
 #endif
-}
-
-Task<bool> stop_leftover(i64 pid, std::string birth) {
-  if (pid <= 1 || birth.empty() || process_birth(pid) != birth) co_return false;
-  // It leads a group of its own, made when it was started.
-  if (kill(static_cast<pid_t>(-pid), SIGKILL) != 0) co_return false;
-  for (int i = 0; i < 200 && process_birth(pid) == birth; i++) (void)co_await loop().sleep(5);
-  co_return true;
 }
 
 ChildUsage child_usage() {

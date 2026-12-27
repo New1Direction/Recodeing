@@ -75,6 +75,11 @@ impl Fixture {
 
     /// Standard input is never a terminal here, so nothing can be asked.
     fn run_with_stdin(&self, args: &[&str], input: Option<&[u8]>) -> Output {
+        self.run_as(&[], args, input)
+    }
+
+    /// With these variables as well.
+    fn run_as(&self, variables: &[(&str, &str)], args: &[&str], input: Option<&[u8]>) -> Output {
         let mut child = Command::new(env!("CARGO_BIN_EXE_recode"))
             .args(["--no-save", "--mock", &self.script()])
             .args(args)
@@ -83,6 +88,7 @@ impl Fixture {
             .env("HOME", &self.root)
             .env("RECODE_HOME", self.recode_home())
             .env("PATH", "/usr/bin:/bin")
+            .envs(variables.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -212,6 +218,48 @@ fn an_explicit_ask_keeps_its_exit_status() {
     assert!(!fx.changed("marker"));
     assert!(stderr.contains("permission mode: ask (flag)"), "{stderr}");
     assert!(!stderr.contains("approval_unavailable)"), "{stderr}");
+}
+
+/// Nobody watches such a run. That it did nothing must show in how it ended.
+#[test]
+fn a_walk_away_run_that_was_refused_something_has_failed_at_a_chosen_level_too() {
+    // Leaving the sandbox needs an answer at every level.
+    let outside = r#"{"format":"recode-mock@v1","steps":[
+        {"tool_calls":[{"name":"execute_command","input":{"command":"echo hi > hi.txt","outside_sandbox":true}}]},
+        {"text":"Finished."}]}"#;
+    let (more, full) = (
+        "start it at a level that allows more",
+        "only with Full Access",
+    );
+    for (level, script, untouched, way_out) in [
+        ("ask", WRITE_THEN_RUN, "marker", more),
+        ("free", outside, "hi.txt", full),
+    ] {
+        let fx = Fixture::new(script);
+        let args = ["--gate", level, "--stream-json", "-x", "Write the file"];
+        let output = fx.run_as(&[("RECODE_WALKAWAY_RUN_ID", "wa-1")], &args, None);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{level}: {}",
+            text(&output.stderr)
+        );
+        assert!(!fx.changed(untouched), "{level}");
+        let stdout = text(&output.stdout);
+        let result: serde_json::Value =
+            serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
+        assert_eq!(result["error_code"], "approval_unavailable", "{result}");
+        let why = result["error"].as_str().unwrap();
+        assert!(why.contains(way_out), "{why}");
+    }
+}
+
+#[test]
+fn an_empty_name_of_a_walk_away_run_is_none() {
+    let fx = Fixture::new(WRITE_THEN_RUN);
+    let args = ["--gate", "ask", "-x", "Write the file"];
+    let output = fx.run_as(&[("RECODE_WALKAWAY_RUN_ID", "")], &args, None);
+    assert!(output.status.success(), "{}", text(&output.stderr));
 }
 
 #[test]

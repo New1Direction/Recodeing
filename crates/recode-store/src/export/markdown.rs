@@ -13,6 +13,7 @@ use super::TakeExport;
 use crate::claims::SettledClaim;
 use crate::takes::Totals;
 use crate::time::rfc3339_utc;
+use recode_core::dollars::{Digits, dollars, grouped};
 use recode_core::{Block, ImageSource, Message, MessageKind, Part, Role, Usage};
 use std::fmt::Write as _;
 
@@ -20,28 +21,6 @@ use std::fmt::Write as _;
 const INPUT_PREVIEW_CHARS: usize = 200;
 /// The longest piece of tool output shown on a tool-result line, in characters.
 const OUTPUT_PREVIEW_CHARS: usize = 120;
-
-/// `1234567` as `1,234,567`.
-fn grouped(number: u64) -> String {
-    let digits = number.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
-}
-
-/// Micro-dollars as dollars: at least two decimals, at most six, no trailing zeros beyond two.
-fn usd(micro: u64) -> String {
-    let mut fraction = format!("{:06}", micro % 1_000_000);
-    while fraction.len() > 2 && fraction.ends_with('0') {
-        fraction.pop();
-    }
-    format!("${}.{fraction}", grouped(micro / 1_000_000))
-}
 
 /// The first `limit` characters of `text` on one line, with `…` if anything was cut.
 fn preview(text: &str, limit: usize) -> String {
@@ -249,10 +228,10 @@ pub(super) fn markdown(export: &TakeExport, overdubs: &Totals) -> String {
     rows.push((
         "Cost",
         match (totals.cost_micro_usd(), totals.known_cost_micro_usd) {
-            (Some(cost), _) => usd(cost),
+            (Some(cost), _) => dollars(cost, Digits::Exact),
             (None, Some(known)) => format!(
                 "unknown: at least {}, and {unpriced} request{} with no known cost",
-                usd(known),
+                dollars(known, Digits::Exact),
                 if unpriced == 1 { "" } else { "s" }
             ),
             (None, None) => "unknown".to_string(),
@@ -354,20 +333,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn numbers_are_grouped() {
-        assert_eq!(grouped(0), "0");
-        assert_eq!(grouped(999), "999");
-        assert_eq!(grouped(1_000), "1,000");
-        assert_eq!(grouped(1_234_567), "1,234,567");
-    }
-
-    #[test]
     fn dollars_keep_two_to_six_decimals() {
-        assert_eq!(usd(0), "$0.00");
-        assert_eq!(usd(1_500_000), "$1.50");
-        assert_eq!(usd(12_345), "$0.012345");
-        assert_eq!(usd(10_800), "$0.0108");
-        assert_eq!(usd(1_234_000_000), "$1,234.00");
+        assert_eq!(dollars(0, Digits::Exact), "$0.00");
+        assert_eq!(dollars(1_500_000, Digits::Exact), "$1.50");
+        assert_eq!(dollars(12_345, Digits::Exact), "$0.012345");
+        assert_eq!(dollars(10_800, Digits::Exact), "$0.0108");
+        assert_eq!(dollars(1_234_000_000, Digits::Exact), "$1,234.00");
     }
 
     #[test]

@@ -18,7 +18,8 @@ std::string clip(sv text, size_t limit) {
 Task<Unit> Agent::run() {
   auto self = shared_from_this();
   tasks_++;
-  while (!inbox_.empty() && !closing_) {
+  while (!inbox_.empty() && !held_ && !closing_) {
+    if (std::all_of(inbox_.begin(), inbox_.end(), [](const Message &m) { return m.origin == "wake"; }) && !may_wake()) break;
     Message next = std::move(inbox_.front());
     inbox_.pop_front();
     (void)co_await run_turn(std::move(next));
@@ -51,46 +52,102 @@ Task<Unit> Agent::take_before(std::shared_ptr<TurnWork> turn) {
   co_return Unit{};
 }
 
+// The item names what it delivers: after a crash the journal then says that the agent was told.
+Status Agent::add_message(const Message &message, sv text) {
+  Out item;
+  item.obj().kv("role", "user").kv("text", redact(text)).end();
+  Out line;
+  line.obj().kv("t", "item").kraw("item", item.text());
+  if (!message.wake.empty()) line.kv("wake", message.wake);
+  if (!message.id.empty()) line.kv("message", message.id);
+  line.end();
+  SOLO_CHECK(record(line));
+  if (!message.wake.empty()) settle(message);  // for earlier versions, which look for this instead
+  add_wire(item.text(), !state_.digest.empty());
+  return ok();
+}
+
+// The person's hooks see what the person says before the agent does. One can stop it, or add to it.
+Task<bool> Agent::admit(const Message &message, std::string &text) {
+  if (message.origin != "user" || !hooks_.any("UserPromptSubmit")) co_return true;
+  Out fields;
+  fields.kv("prompt", text);
+  HookResult result = co_await hooks_.run("UserPromptSubmit", "", fields.take(), hook_context(nullptr), turn_cancel_.get());
+  if (turn_cancel_->fired()) {  // before the hook had let it through: not for the agent
+    if (!closing_) settle(message);
+    co_return false;
+  }
+  for (const std::string &failure : result.failures) notice(failure);
+  if (result.blocked) {
+    notice(cat({"a hook stopped this message: ", result.reason}));
+    settle(message);
+    co_return false;
+  }
+  if (!result.context.empty()) text += cat({"\n\n[From a hook]\n", result.context});
+  co_return true;
+}
+
+// What came in while the last round ran, or before the first one. How many of them the agent now has.
+Task<Result<size_t>> Agent::read_messages() {
+  size_t read = 0;
+  while (!inbox_.empty() && !turn_cancel_->fired()) {  // what comes after that is for the next turn
+    Message steer = std::move(inbox_.front());
+    inbox_.pop_front();
+    std::string text = steer.text;
+    if (!co_await admit(steer, text)) continue;
+    if (Status written = add_message(steer, text); !written) {
+      put_back(std::move(steer));
+      co_return written.error();
+    }
+    read++;
+    Out told;
+    told.kv("origin", steer.origin).kv("text", clip(redact(steer.text), 4000));
+    emit("steer", told);
+  }
+  co_return read;
+}
+
+// The message began no turn, so there is nothing to account for, and the turn before it is not its answer.
+void Agent::no_turn(sv why) {
+  last_status_ = why;
+  last_receipt_.clear();
+}
+
 Task<Unit> Agent::run_turn(Message first) {
   auto turn = std::make_shared<TurnWork>();
   turn_cancel_ = std::make_unique<Cancel>(life_.get());
   submitted_.clear();
   last_text_.clear();
   interrupt_ = false;
+  std::vector<std::string> problems = hooks_.problems();
+  for (const std::string &problem : problems) notice(problem);
 
   std::string text = first.text;
-  if (hooks_.any("UserPromptSubmit") && first.origin == "user") {
-    Out fields;
-    fields.kv("prompt", text);
-    HookResult result = co_await hooks_.run("UserPromptSubmit", "", fields.take(), hook_context(nullptr), turn_cancel_.get());
-    for (const std::string &failure : result.failures) notice(failure);
-    if (result.blocked) {
-      notice(cat({"a hook stopped this message: ", result.reason}));
-      last_status_ = "blocked";
-      co_return Unit{};
-    }
-    if (!result.context.empty()) text += cat({"\n\n[From a hook]\n", result.context});
+  if (!co_await admit(first, text)) {
+    no_turn(turn_cancel_->fired() ? "cancelled" : "blocked");
+    co_return Unit{};
   }
 
   Out begin;
   begin.obj().kv("t", "turn").kv("n", state_.turns.size() + 1).kv("origin", first.origin).kv("at", iso_time(wall_ms())).end();
-  Status written = record(begin);
+  if (Status begun = record(begin); !begun) {
+    notice(cat({"no turn was begun: ", begun.error().message}));
+    put_back(std::move(first));
+    no_turn("error");
+    co_return Unit{};
+  }
   turn->n = state_.turns.size();
   turn->origin = first.origin;
-  Out item;
-  item.obj().kv("role", "user").kv("text", redact(text)).end();
-  Out line;
-  line.obj().kv("t", "item").kraw("item", item.text()).end();
-  if (written) written = record(line);
-  add_wire(item.text(), !state_.digest.empty());
+  Status written = add_message(first, text);
 
   Out started;
-  started.kv("turn", turn->n).kv("origin", turn->origin).kv("text", clip(first.text, 4000));
+  started.kv("turn", turn->n).kv("origin", turn->origin).kv("text", clip(redact(first.text), 4000));
   emit("turn.start", started);
   std::string status = "error";
   if (!written) {
     turn->error = written.error().message;
     turn->before_taken = true;
+    put_back(std::move(first));
   } else {
     if (state_.settings.snapshots) {
       loop().spawn(held(shared_from_this(), take_before(turn)));
@@ -111,20 +168,9 @@ Task<std::string> Agent::rounds(TurnWork &turn) {
       turn.error = cat({"the limit of ", num(state_.settings.max_rounds), " model requests in one turn is reached"});
       co_return "round_limit";
     }
-    // Messages that came in while the last round ran.
-    while (round > 0 && !inbox_.empty()) {
-      Message steer = std::move(inbox_.front());
-      inbox_.pop_front();
-      Out item;
-      item.obj().kv("role", "user").kv("text", redact(steer.text)).end();
-      Out line;
-      line.obj().kv("t", "item").kraw("item", item.text()).end();
-      if (Status written = record(line); !written) co_return turn.error = written.error().message, "error";
-      add_wire(item.text(), !state_.digest.empty());
-      Out told;
-      told.kv("origin", steer.origin).kv("text", clip(steer.text, 4000));
-      emit("steer", told);
-    }
+    if (auto read = co_await read_messages(); !read) co_return turn.error = read.error().message, "error";
+    // What would start another round must not wait in the queue then: it would start another turn.
+    const bool is_last = round + 1 >= state_.settings.max_rounds;
     interrupt_ = false;
     step_cancel_ = std::make_unique<Cancel>(turn_cancel_.get());
 
@@ -144,7 +190,18 @@ Task<std::string> Agent::rounds(TurnWork &turn) {
     }
 
     ModelReply &reply = outcome.reply;
-    reply.text = to_utf8(reply.text);
+    if (std::string shapes = shapes_in_calls(reply); !shapes.empty()) {
+      emit("text.reset", Out());
+      if (turn.withheld == kMostWithheld || is_last) {
+        turn.error = cat({"the model wrote what looks like a credential into a call ", num(turn.withheld + 1), " times (", shapes, "); nothing of these replies was saved or run"});
+        co_return "withheld";
+      }
+      notice(cat({"The reply held what looks like a credential (", shapes, "), so it was not saved or run. Asking for another one (",
+                  num(++turn.withheld), " of ", num(kMostWithheld), ")."}));
+      inbox_.push_front({ask_without(shapes), "guard"});
+      continue;
+    }
+    take_secrets_out(reply);
     if (trim(reply.text).empty() && reply.calls.empty()) {
       if (reply.stop == Stop::refusal) co_return turn.error = "the model declined to answer", "refused";
       if (reply.stop == Stop::length) co_return turn.error = "the reply was cut off before it said anything", "length";
@@ -159,7 +216,7 @@ Task<std::string> Agent::rounds(TurnWork &turn) {
     if (Status written = record(line); !written) co_return turn.error = written.error().message, "error";
     add_wire(item.text(), !state_.digest.empty());
     if (reply.usage.prompt() && reply.usage.output) {
-      measured_tokens_ = *reply.usage.prompt() + *reply.usage.output;
+      measured_tokens_ = plus(*reply.usage.prompt(), *reply.usage.output);
       measured_items_ = wire_.size();
     }
     if (!trim(reply.text).empty()) last_text_ = reply.text;
@@ -168,13 +225,23 @@ Task<std::string> Agent::rounds(TurnWork &turn) {
       if (reply.stop == Stop::pause) continue;
       if (reply.stop == Stop::length) co_return turn.error = "the reply reached the output limit", "length";
       if (reply.stop == Stop::refusal) co_return turn.error = "the model declined to go on", "refused";
-      if (!inbox_.empty()) continue;
+      if (!inbox_.empty()) {
+        if (is_last) continue;  // they are for the next turn
+        auto read = co_await read_messages();
+        if (!read) co_return turn.error = read.error().message, "error";
+        if (*read > 0 || turn_cancel_->fired()) continue;  // otherwise a hook stopped them all: nothing to ask
+      }
       if (hooks_.any("Stop") && !stop_hook_ran) {
         stop_hook_ran = true;  // once: a hook that always objects must not keep the agent for ever
         Out fields;
         fields.kv("stop_hook_active", false).kv("last_assistant_message", clip(last_text_, 20000));
         HookResult result = co_await hooks_.run("Stop", "", fields.take(), hook_context(&turn), turn_cancel_.get());
         for (const std::string &failure : result.failures) notice(failure);
+        if (turn_cancel_->fired()) co_return "cancelled";
+        if (result.blocked && is_last) {
+          turn.error = cat({"the limit of ", num(state_.settings.max_rounds), " model requests in one turn is reached, and a hook wants more before the agent stops: ", result.reason});
+          co_return "round_limit";
+        }
         if (result.blocked) {
           inbox_.push_front({cat({"[A hook wants more before you stop]\n", result.reason}), "hook"});
           continue;
@@ -218,6 +285,24 @@ Task<std::string> Agent::rounds(TurnWork &turn) {
   }
 }
 
+// On disk before the request leaves: after a crash the journal then says that it may have been paid for.
+Task<Status> Agent::note_send(Budget::Hold hold) {
+  Out out;
+  out.obj().kv("t", "send").kv("tokens", hold.tokens).kv("cost_micro_usd", hold.cost).end();
+  if (Status written = record(out); !written) co_return written.error();
+  co_return co_await journal_.sync();
+}
+
+void Agent::note_spent(const Spent &spent) {
+  Out out;
+  out.obj().kv("t", "used").kv("requests", 1).kv("tokens", spent.tokens).kv("cost_micro_usd", spent.cost);
+  out.kv("exact", spent.exact).kv("bounded", spent.cost_bounded).end();
+  if (Status written = record(out); !written) {
+    notice(written.error().message);
+    state_.fold(Json(out.text()));  // it was spent, whether or not that could be saved
+  }
+}
+
 Task<ModelOutcome> Agent::ask(TurnWork &turn) {
   // Shorten the conversation before it fills the window rather than after a refusal.
   const ModelInfo *model = model_info(state_.settings.model);
@@ -228,7 +313,7 @@ Task<ModelOutcome> Agent::ask(TurnWork &turn) {
     return bytes;
   };
   u64 fixed = measured_items_ > 0 ? measured_tokens_ : head_->size() / 3;
-  if (window != 0 && fixed + later_bytes() / 3 + state_.settings.max_output > window - window / 10) (void)co_await compact();
+  if (window != 0 && plus(plus(fixed, later_bytes() / 3), state_.settings.max_output) > window - window / 10) (void)co_await compact();
 
   ModelRequest request;
   request.connection = &*connection_;
@@ -239,20 +324,35 @@ Task<ModelOutcome> Agent::ask(TurnWork &turn) {
   request.max_output = state_.settings.max_output;
   request.resend_unknown = state_.settings.resend_unknown;
   // No tokenizer makes more than one token of a byte, so bytes bound what was not counted yet.
-  request.input_bound = (measured_items_ > 0 ? measured_tokens_ : head_->size() + 1000) + later_bytes();
+  request.input_bound = plus(measured_items_ > 0 ? measured_tokens_ : head_->size() + 1000, later_bytes());
+  request.before = [this](Budget::Hold hold) { return note_send(hold); };
+  request.after = [this](const Spent &spent) { note_spent(spent); };
   bool shown = false;
-  std::function<void(sv)> on_text = [this, &shown](sv text) {
+  Redactor redactor(false, true);
+  auto show = [this, &shown](std::string safe) {
+    if (safe.empty()) return;
     shown = true;
     Out out;
-    out.kv("text", to_utf8(text));
+    out.kv("text", to_utf8(safe));
     emit("text", out);
   };
-  std::function<void(sv)> on_notice = [this, &shown](sv text) {
+  std::function<void(sv)> on_text = [&](sv text) {
+    std::string safe;
+    redactor.feed(text, safe);
+    show(std::move(safe));
+  };
+  std::function<void(sv)> on_notice = [&](sv text) {
     if (shown) emit("text.reset", Out());
     shown = false;
+    redactor = Redactor(false, true);
     notice(text);
   };
   ModelOutcome outcome = co_await ask_model(std::move(request), budget_, std::move(on_text), std::move(on_notice), step_cancel_.get());
+  if (outcome.kind == ModelOutcome::Kind::ok) {
+    std::string rest;
+    redactor.finish(rest);
+    show(std::move(rest));
+  }
 
   turn.requests += outcome.attempts;
   turn.resent += outcome.resent;
@@ -261,19 +361,19 @@ Task<ModelOutcome> Agent::ask(TurnWork &turn) {
   Usage usage;
   if (outcome.kind == ModelOutcome::Kind::ok) usage = outcome.reply.usage;
   turn.tokens_known &= outcome.exact;
-  turn.input += usage.input.value_or(0);
-  turn.output += usage.output.value_or(0);
-  turn.cache_read += usage.cache_read.value_or(0);
-  turn.cache_write += usage.cache_write.value_or(0);
+  auto add = [&](u64 &total, std::optional<u64> count) {
+    total = plus(total, count.value_or(0));
+    turn.tokens_known &= total != ~u64{0};  // at the largest number it stands for more
+  };
+  add(turn.input, usage.input);
+  add(turn.output, usage.output);
+  add(turn.cache_read, usage.cache_read);
+  add(turn.cache_write, usage.cache_write);
   std::optional<u64> cost = outcome.exact && outcome.cost_bounded ? std::optional<u64>(outcome.cost) : std::nullopt;
-  turn.cost += outcome.cost;
+  turn.cost = plus(turn.cost, outcome.cost);
   turn.cost_known &= cost.has_value();
   if (!turn.first_text_ms && outcome.first_text_ms != 0) turn.first_text_ms = mono_ms() - turn.started - outcome.total_ms + outcome.first_text_ms;
   if (outcome.attempts > 0) {
-    Out used;
-    used.obj().kv("t", "used").kv("requests", outcome.attempts);
-    used.kv("tokens", outcome.tokens).kv("cost_micro_usd", outcome.cost).kv("exact", outcome.exact).kv("bounded", outcome.cost_bounded).end();
-    if (Status written = record(used); !written) notice(written.error().message);
     Out out;
     out.kv("input", usage.input).kv("output", usage.output).kv("cache_read", usage.cache_read).kv("cache_write", usage.cache_write);
     out.kv("cost_micro_usd", cost).kv("ms", outcome.total_ms);
@@ -347,24 +447,27 @@ Task<Status> Agent::own_place() {
 }
 
 Task<ToolResult> Agent::run_call(TurnWork &turn, Call call) {
-  if (turn_cancel_->fired() || (interrupt_ && step_cancel_->fired()))
-    co_return tool_error("Not run: the turn was interrupted first.");
+  if (stopped()) co_return not_run();
   const Tool *tool = find_tool(call.name);
   if (tool != nullptr && (options_.swarm_member ? !tool->swarm : call.name == "submit_result")) tool = nullptr;
   if (tool == nullptr) co_return tool_error(cat({"There is no tool named ", call.name, "."}));
   auto parsed = json_parse(call.args);
+  if (Json twice = parsed ? (*parsed)["repeated_name"] : Json())
+    co_return tool_error(cat({"Not run (repeated_name): the arguments name `", twice.str(), "` more than once, upper and lower case being the same here. Send the call again with each name once."}));
   if (!parsed || !parsed->is_object() || (*parsed)["invalid_json"])
     co_return tool_error("The arguments were not a JSON object. Send the call again.");
   Json args = *parsed;
   Effect effect = tool->effect;
   // Everything the call names is judged, and the strictest answer counts.
   std::vector<std::string> subjects = call_subjects(call.name, args, workspace_->root());
-  Verdict verdict = gate_.check(call.name, effect, subjects[0]);
+  auto folder = inside(workspace_->root(), args["workdir"].str());
+  std::string cwd = cat({workspace_->root(), "/", folder ? *folder : ""});
+  Verdict verdict = gate_.check(call.name, effect, subjects[0], workspace_->root(), cwd);
   for (size_t i = 1; i < subjects.size() && verdict.kind != Verdict::Kind::reject; i++) {
     Verdict one = gate_.check(call.name, effect, subjects[i]);
     if (static_cast<int>(one.kind) > static_cast<int>(verdict.kind)) verdict = one;
   }
-  if (verdict.kind == Verdict::Kind::reject) co_return tool_error(cat({"Not allowed: ", verdict.reason, "."}));
+  if (verdict.kind == Verdict::Kind::reject) co_return tool_error(cat({"Not allowed", verdict.code.empty() ? "" : cat({" (", verdict.code, ")"}), ": ", verdict.reason, "."}));
 
   bool allowed = false;
   if (hooks_.any("PreToolUse")) {
@@ -373,20 +476,27 @@ Task<ToolResult> Agent::run_call(TurnWork &turn, Call call) {
     HookResult hook = co_await hooks_.run("PreToolUse", call.name, fields.take(), hook_context(&turn), step_cancel_.get());
     for (const std::string &failure : hook.failures) notice(failure);
     if (hook.blocked) co_return tool_error(cat({"Blocked by a hook: ", hook.reason}));
-    allowed = hook.allowed;
+    if (hook.ask) verdict = {Verdict::Kind::ask, hook.reason};
+    allowed = hook.allowed && !hook.ask && !hook.cancelled;
   }
-  if (verdict.kind == Verdict::Kind::ask && !allowed && !co_await approve(call, subjects, verdict.reason))
-    co_return tool_error("The person did not allow this. Do not try to reach the same end another way; ask or go on without it.");
+  if (stopped()) co_return not_run();
+  if (verdict.kind == Verdict::Kind::ask && !allowed) {
+    bool yes = co_await approve(call, subjects, verdict.reason);
+    if (stopped()) co_return not_run();
+    if (!yes) co_return tool_error("The person did not allow this. Do not try to reach the same end another way; ask or go on without it.");
+  }
 
   if (effect != Effect::read) {
     while (!turn.before_taken) (void)co_await loop().wait(turn.before_done);
     if (Status place = co_await own_place(); !place) co_return tool_error(place.error().message);
+    if (stopped()) co_return not_run();
     // On disk before it happens: after a crash the journal then says that it may have.
     Out line;
     line.obj().kv("t", "call").kv("id", call.id).kv("name", call.name).end();
     Status written = record(line);
     if (written) written = co_await journal_.sync();
     if (!written) co_return tool_error(cat({"Not run: ", written.error().message}));
+    if (stopped()) co_return not_run();
   }
 
   ToolResult result;
@@ -420,6 +530,7 @@ Task<ToolResult> Agent::run_call(TurnWork &turn, Call call) {
     HookResult hook = co_await hooks_.run("PostToolUse", call.name, fields.take(), hook_context(&turn), step_cancel_.get());
     for (const std::string &failure : hook.failures) notice(failure);
     if (hook.blocked) result.text += cat({"\n[A hook objects: ", hook.reason, "]"});
+    if (hook.cancelled) result.text += "\n[A hook was stopped before it had looked at this.]";
     if (!hook.context.empty()) result.text += cat({"\n[From a hook: ", hook.context, "]"});
   }
   co_return result;
@@ -454,9 +565,23 @@ Task<bool> Agent::approve(const Call &call, std::vector<std::string> subjects, s
 
 // --- shortening -----------------------------------------------------------------------------------
 
+// The first item that the model was not yet asked with, or the call that such a result belongs to: from there on
+// nothing may be shortened. A turn that ended because it was all too long did ask, else the session would be stuck.
+static size_t first_unread(const SessionState &state) {
+  const std::vector<std::string> &items = state.items;
+  size_t at = items.size();
+  while (at > 0 && !Json(items[at - 1])["role"].is("assistant")) at--;
+  if (at > 0 && at < items.size() && Json(items[at])["role"].is("tool")) at--;
+  for (size_t i = 0; i < state.turns.size(); i++) {
+    size_t end = i + 1 < state.turns.size() ? state.turns[i + 1].first_item : state.item_count;
+    if (state.turns[i].status == "context_overflow" && end > state.keep) at = std::max(at, end - state.keep);
+  }
+  return at;
+}
+
 Task<bool> Agent::compact() {
   auto folded = fold_journal(journal_.path());
-  if (!folded || folded->items.size() < 4) co_return false;
+  if (!folded || folded->items.size() < 2) co_return false;
   const std::vector<std::string> &items = folded->items;
   const ModelInfo *model = model_info(state_.settings.model);
   u64 window = model != nullptr ? model->context : state_.settings.context;
@@ -472,8 +597,9 @@ Task<bool> Agent::compact() {
   if (keep == 0 || keep >= items.size()) {
     keep = items.size() - 1;
     while (keep > 0 && Json(items[keep])["role"].is("tool")) keep--;
-    if (keep == 0) co_return false;
   }
+  keep = std::min(keep, first_unread(*folded));
+  if (keep == 0) co_return false;
   size_t limit = static_cast<size_t>(std::clamp<u64>(window != 0 ? window / 4 : total / 10, 8000, 120000));
   Out out;
   out.obj().kv("t", "compact").kv("keep", folded->keep + keep).kv("digest", make_digest(items, keep, folded->digest, limit)).end();
@@ -523,12 +649,12 @@ void count_tests(sv output, Check &check) {
   check.tests_failed = sum({" failed", " failing"});
 }
 
-Task<Unit> Agent::run_checks(TurnWork &turn, bool changed) {
+Task<bool> Agent::run_checks(TurnWork &turn) {
   const Settings &s = state_.settings;
-  if (!changed || turn_cancel_->fired()) co_return Unit{};
   for (bool bench : {false, true}) {
     const std::string &line = bench ? s.bench : s.verify;
     if (line.empty()) continue;
+    if (turn_cancel_->fired()) co_return false;
     if (bench && !turn.checks.empty() && !turn.checks.back().passed && !s.verify.empty()) break;
     Check check;
     check.command = line;
@@ -543,6 +669,8 @@ Task<Unit> Agent::run_checks(TurnWork &turn, bool changed) {
       command.env = command_env();
       command.cwd = workspace_->root();
       command.timeout_ms = 1800000;
+      std::string id = make_id("check");
+      command.note = record_of(id);
       OnOutput on_output = [&](bool, sv bytes) {
         safe.clear();
         redactor.feed(bytes, safe);
@@ -551,8 +679,8 @@ Task<Unit> Agent::run_checks(TurnWork &turn, bool changed) {
       Out told;
       told.kv("command", line);
       emit("check.start", told);
-      exit = co_await run_command(std::move(command), std::move(on_output), turn_cancel_.get(), note_process("check"));
-      forget_process("check");
+      exit = co_await run_command(std::move(command), std::move(on_output), turn_cancel_.get());
+      (void)told_of_leftovers(id);
     }
     safe.clear();
     redactor.finish(safe);
@@ -568,11 +696,12 @@ Task<Unit> Agent::run_checks(TurnWork &turn, bool changed) {
         turn.bench = strtod(output.substr(begin, end + 1 - begin).c_str(), nullptr);
       }
       turn.bench_command = line;
-      break;
+      co_return !turn_cancel_->fired();
     }
     count_tests(output, check);
     turn.checks.push_back(check);
-    if (check.passed || turn_cancel_->fired() || closing_) continue;
+    if (turn_cancel_->fired()) co_return false;
+    if (check.passed) continue;
     if (verify_left_-- > 0) {
       inbox_.push_back({cat({"[The check `", line, "` failed after your turn (", exit.describe(), ")]\n", output}), "verify"});
     } else {
@@ -580,7 +709,7 @@ Task<Unit> Agent::run_checks(TurnWork &turn, bool changed) {
     }
     break;
   }
-  co_return Unit{};
+  co_return true;
 }
 
 Task<Unit> Agent::finish_turn(TurnWork &turn, std::string status) {
@@ -605,7 +734,7 @@ Task<Unit> Agent::finish_turn(TurnWork &turn, std::string status) {
     after = co_await loop().offload(std::move(work));
     if (!after.error.empty()) notice(cat({"no snapshot after this turn: ", after.error}));
   }
-  if (status == "done") (void)co_await run_checks(turn, !after.changes.empty());
+  if (status == "done" && !after.changes.empty() && !co_await run_checks(turn)) status = "cancelled";
 
   Out receipt;
   receipt.obj().kv("v", "recode-receipt@v1").kv("session", state_.id).kv("turn", turn.n).kv("origin", turn.origin).kv("status", status);
@@ -618,13 +747,14 @@ Task<Unit> Agent::finish_turn(TurnWork &turn, std::string status) {
   receipt.kv("cost_micro_usd", turn.cost_known ? std::optional<u64>(turn.cost) : std::nullopt);
   receipt.key("files").arr();
   for (const Change &change : after.changes) {
-    receipt.obj().kv("path", to_utf8(change.path)).kv("status", sv(&change.status, 1)).kv("added", change.added).kv("removed", change.removed).end();
+    auto known = [&](u64 lines) { return change.status == 'U' ? std::nullopt : std::optional<u64>(lines); };
+    receipt.obj().kv("path", to_utf8(change.path)).kv("status", sv(&change.status, 1)).kv("added", known(change.added)).kv("removed", known(change.removed)).end();
   }
   receipt.end().key("commands").arr();
   for (const CommandReport &report : turn.commands) {
     receipt.obj().kv("id", report.id).kv("command", clip(redact(report.command), 500)).kv("background", report.background);
     if (!report.background) {
-      receipt.kv("exit", report.exit.exited ? std::to_string(report.exit.code) : report.exit.describe());
+      receipt.kv("exit", report.exit.exited && !report.exit.timed_out && !report.exit.cancelled ? std::to_string(report.exit.code) : report.exit.describe());
       receipt.kv("ms", report.exit.wall_ms).kv("output_bytes", report.bytes);
     }
     receipt.end();
@@ -653,6 +783,7 @@ Task<Unit> Agent::finish_turn(TurnWork &turn, std::string status) {
   if (Status written = record(end); !written) notice(written.error().message);
   (void)co_await journal_.sync();
   last_status_ = status;
+  last_receipt_ = receipt.text();
   Out out;
   out.kv("turn", turn.n).kv("status", status).kraw("receipt", receipt.text());
   emit("turn.end", out);

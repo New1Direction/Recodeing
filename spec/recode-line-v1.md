@@ -323,9 +323,11 @@ withheld. Its `context_used` is the sum of fresh input, cache read and cache wri
 three were reported and the sum fits; otherwise it is `null`. The build's context window can be
 unknown or outdated. With missing counts, the sum of the reported input components is only a
 lower bound, not an exact size. Totals use the shared request budget and can be unknown while helper calls
-are in flight or after an uncertain outcome. A resumed take's lifetime total is unknown. The CLI
+are in flight or after an uncertain outcome. Of a resumed take the token totals are unknown. The CLI
 may send a final reconciliation meter when totals changed after the last completed request; this
-can clear a formerly known total. Actual cost is not calculated by the CLI.
+can clear a formerly known total. The cost is calculated from the counts and the prices this build
+knows, helpers included, and is not the provider's bill. For a resumed take it is what all of the take has cost,
+and `null` when a part of that is not known.
 
 ```json
 {"type":"system","subtype":"meter","usage":{"input_tokens":5200,"output_tokens":null,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":null},"total_usage":{"input_tokens":5200,"output_tokens":null,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":null},"total_cost_usd":null,"total_cost_micro_usd":null,"context_used":5200,"context_window":200000,"parent_tool_use_id":null,"session_id":"tk_01k742sg00040g2081040g2081"}

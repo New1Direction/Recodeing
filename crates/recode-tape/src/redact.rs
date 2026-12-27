@@ -30,6 +30,12 @@
 //! - A real password of one to four digits after `=` or `:` is not found.
 //! - A label such as `"password": "Passwort"` is a finding: it has the shape of a passphrase.
 //! - The value of an object member named like a secret is always a finding, a reference too.
+//! - A password without a user in an address (`redis://:PASSWORD@host`), one with `/` or `[` in it, a token in
+//!   place of the user and a private key of PuTTY or PGP are not found, nor is a key of a service such as GitLab,
+//!   npm or Stripe that stands alone. A new rule here would also apply to what was saved before: a conversation is
+//!   sent only if all of it is clean, so one that has such a text could never go on. The look at what goes out
+//!   ([`crate::outgoing`]) knows the first four. [`redact_strict`] knows all of them: use it for a text that is made
+//!   for others or for a search and is not sent to a model again.
 //!
 //! A chained event cannot be redacted after it is hashed (that is tampering), so
 //! a producer MUST run [`redact`] on the record before hashing and
@@ -45,6 +51,12 @@ use regex::{Captures, Regex, RegexSet};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::sync::OnceLock;
+
+mod strict;
+#[cfg(test)]
+mod tests;
+
+pub use strict::{redact_strict, redact_strict_and};
 
 /// Policy identifier recorded on every redacted event.
 pub const POLICY: &str = "recode-redact@v1";
@@ -127,15 +139,30 @@ pub fn is_sensitive_key(key: &str) -> bool {
 }
 
 type Replacer = fn(&Captures) -> String;
-/// Whether a match, in the text it was found in, holds no secret after all.
-type Harmless = fn(&Captures, &str) -> bool;
+/// Whether a match, with what comes after it in its line, holds no secret after all.
+type Harmless = fn(&Captures, &mut Line) -> bool;
 
 struct Rule {
     id: &'static str,
     pat: String,
-    re: Regex,
+    /// Compiled when the rule first has something to replace: see [`Rule::regex`].
+    re: OnceLock<Regex>,
     repl: Replacer,
     harmless: Harmless,
+}
+
+impl Rule {
+    /// The rule's own expression. [`rule_set`] holds every rule and says which ones match, and most
+    /// runs never see a credential, so each rule is compiled only once it is needed. Compiling all
+    /// eleven costs about twice as much as compiling the set.
+    #[expect(
+        clippy::expect_used,
+        reason = "fixed literal patterns; a test compiles every one"
+    )]
+    fn regex(&self) -> &Regex {
+        self.re
+            .get_or_init(|| Regex::new(&self.pat).expect("korg-redact@v1 pattern compiles"))
+    }
 }
 
 /// Reads of an environment variable, up to the variable's name.
@@ -179,9 +206,10 @@ fn place_patterns() -> &'static [Regex; 2] {
         );
         // What may follow: brackets, then the end of the word, or the end of a text it is in.
         let end = r#"[)\]}]*(?:$|[ \t\r,;]|["'`][)\]}]*(?:$|[ \t\r,;]))"#;
-        // After a read: calls such as `.trim()`, brackets, then anything but another text.
+        // After a read: calls such as `.trim()`, brackets, then anything but another text. That part can be
+        // long, so it is looked at apart from this ([`Line::has_text_after`]).
         let calls = format!(r"[!?]?(?:\.{name}(?:\(\))?[!?]?)*[)\]}}]*");
-        let rest = r#"(?:$|[,;]|[ \t\r][^"'`,;]*(?:$|[,;]))"#;
+        let rest = r"(?:$|[,;]|([ \t\r]))";
         let quoted = format!(r#"(?:"{name}"|'{name}')"#);
         let (mut plain, mut closed) = (Vec::new(), Vec::new());
         for read in ENV_READS {
@@ -204,38 +232,89 @@ fn place_patterns() -> &'static [Regex; 2] {
     })
 }
 
-/// Whether the value that `rest` begins with says where a secret is, or is a small number, and so is
-/// no secret itself. See the [module](self) table.
-fn names_a_place(rest: &str) -> bool {
-    let line = rest.split('\n').next().unwrap_or(rest);
-    place_patterns()[0].is_match(line)
+/// Whether the value that begins at `at` says where a secret is, or is a small number, and so is no secret
+/// itself. See the [module](self) table.
+fn names_a_place(line: &mut Line, at: usize) -> bool {
+    let Some(found) = place_patterns()[0].captures(line.after(at)) else {
+        return false;
+    };
+    found
+        .get(1)
+        .is_none_or(|blank| !line.has_text_after(at + blank.end()))
+}
+
+/// The lines of a text, asked about for one match after the other. Where a line and an expression in it end is
+/// kept for the next match, so that a line is passed over once and not again for each match in it.
+struct Line<'t> {
+    text: &'t str,
+    /// Where the line ends, and the place that this was looked up for.
+    end: Option<(usize, usize)>,
+    /// The same, for the next mark that ends an expression or begins a quoted text.
+    mark: Option<(usize, usize)>,
+    /// How many bytes were passed over to find those.
+    passed: usize,
+}
+
+impl<'t> Line<'t> {
+    fn of(text: &'t str) -> Self {
+        Self {
+            text,
+            end: None,
+            mark: None,
+            passed: 0,
+        }
+    }
+
+    /// What `known` says for `at`, or where `is_it` holds first from there, or the end of the text.
+    fn next(
+        &mut self,
+        known: Option<(usize, usize)>,
+        at: usize,
+        is_it: fn(u8) -> bool,
+    ) -> (usize, usize) {
+        if let Some((from, end)) = known.filter(|(from, end)| (*from..=*end).contains(&at)) {
+            return (from, end);
+        }
+        let rest = &self.text.as_bytes()[at..];
+        let length = rest.iter().position(|byte| is_it(*byte));
+        let length = length.unwrap_or(rest.len());
+        self.passed += length;
+        (at, at + length)
+    }
+
+    /// The rest of the line from `at` on.
+    fn after(&mut self, at: usize) -> &'t str {
+        let found = self.next(self.end, at, |byte| byte == b'\n');
+        self.end = Some(found);
+        &self.text[at..found.1]
+    }
+
+    /// Whether a quoted text follows after `at` in the same expression.
+    fn has_text_after(&mut self, at: usize) -> bool {
+        let found = self.next(self.mark, at, |byte| b"\"'`,;\n".contains(&byte));
+        self.mark = Some(found);
+        let mark = self.text.as_bytes().get(found.1);
+        mark.is_some_and(|mark| b"\"'`".contains(mark))
+    }
 }
 
 fn is_reference(value: &str) -> bool {
     place_patterns()[1].is_match(value)
 }
 
-/// The text after capture group `group`, to its end.
-fn after<'t>(c: &Captures, text: &'t str, group: usize) -> &'t str {
-    c.get(group).map_or("", |found| &text[found.end()..])
-}
-
 // Leading "boundary": start of string or a non-[A-Za-z0-9_] char, captured and
 // re-emitted (the regex crate has no look-behind).
 const B: &str = r"(^|[^A-Za-z0-9_])";
 
-#[expect(
-    clippy::expect_used,
-    reason = "fixed literal patterns; the frozen-vector test compiles every one"
-)]
 fn rules() -> &'static [Rule] {
     static RULES: OnceLock<Vec<Rule>> = OnceLock::new();
     RULES.get_or_init(|| {
-        // Every pattern below is a fixed literal; the frozen-vector test compiles all of them.
         let r = |id: &'static str, pat: String, repl: Replacer| {
-            let re = Regex::new(&pat).expect("korg-redact@v1 pattern compiles");
             let harmless: Harmless = match id {
-                "env_assignment" => |c, text| names_a_place(after(c, text, 3)),
+                "env_assignment" => |c, line| {
+                    c.get(3)
+                        .is_some_and(|sign| names_a_place(line, sign.end()))
+                },
                 "json_secret_field" => |c, _| {
                     let value = c[0][c[1].len()..].trim_matches('"');
                     is_reference(value)
@@ -250,7 +329,7 @@ fn rules() -> &'static [Rule] {
             Rule {
                 id,
                 pat,
-                re,
+                re: OnceLock::new(),
                 repl,
                 harmless,
             }
@@ -341,6 +420,12 @@ fn marker_re() -> &'static Regex {
     M.get_or_init(|| Regex::new(r"^\[REDACTED:[a-z_]+\]$").expect("marker pattern"))
 }
 
+/// How many of the value-pattern rules this process has compiled. For tests.
+#[doc(hidden)]
+pub fn compiled_rules() -> usize {
+    rules().iter().filter(|r| r.re.get().is_some()).count()
+}
+
 /// Upper bound on rule-list passes. Real input reaches its fixed point in one or
 /// two passes; hitting the bound leaves the string unclean, which a producer's
 /// fail-closed gate (REDACTION.md R4) then refuses to persist.
@@ -354,6 +439,15 @@ pub fn has_value_findings(s: &str) -> bool {
 
 /// Borrow `s` directly when no rule matches; otherwise apply [`redact_string`].
 pub fn redact_string_cow<'a>(s: &'a str) -> (Cow<'a, str>, Vec<&'static str>) {
+    redact_and_tell(s, &mut |_, _| {})
+}
+
+/// [`redact_string_cow`], which gives `taken` each rule that matches and the text that it takes away. An
+/// earlier rule can have left its marker in that text.
+pub(crate) fn redact_and_tell<'a>(
+    s: &'a str,
+    taken: &mut dyn FnMut(&'static str, &str),
+) -> (Cow<'a, str>, Vec<&'static str>) {
     let initial = rule_set().matches(s);
     if !initial.matched_any() {
         return (Cow::Borrowed(s), Vec::new());
@@ -374,12 +468,19 @@ pub fn redact_string_cow<'a>(s: &'a str) -> (Cow<'a, str>, Vec<&'static str>) {
         let mut changed = false;
         for &idx in &matched_indices {
             let rule = &all_rules[idx];
-            let new = rule.re.replace_all(cur.as_ref(), |c: &Captures| {
-                if (rule.harmless)(c, cur.as_ref()) {
-                    c[0].to_string()
-                } else {
-                    (rule.repl)(c)
+            // The character before the match is there to find it, and is put back.
+            let has_before = rule.pat.starts_with(B);
+            let mut line = Line::of(cur.as_ref());
+            let new = rule.regex().replace_all(cur.as_ref(), |c: &Captures| {
+                if (rule.harmless)(c, &mut line) {
+                    return c[0].to_string();
                 }
+                let new = (rule.repl)(c);
+                if new != c[0] {
+                    let before = c.get(1).filter(|_| has_before).map_or(0, |c| c.len());
+                    taken(rule.id, &c[0][before..]);
+                }
+                new
             });
             if new.as_ref() != cur.as_ref() {
                 if !fired.contains(&rule.id) {

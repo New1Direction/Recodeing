@@ -3,11 +3,10 @@
 //! Environment variables always take precedence over saved lockbox entries so existing workflows
 //! and CI sandboxes stay unchanged while interactive users never need shell exports.
 
-use crate::fsutil::{ReadError, read_text};
+use crate::fsutil::read_text;
+use crate::state_file::{StateFile, StateFileError, Store};
 use recode_core::paths::Dirs;
 use std::collections::BTreeMap;
-use std::io::Write;
-use std::path::Path;
 
 const MAX_SECRETS_BYTES: u64 = 64 * 1024;
 
@@ -22,6 +21,14 @@ pub const ALLOWED_SECRET_KEYS: &[&str] = &[
     "OPENROUTER_API_KEY",
     "LOCAL_API_KEY",
 ];
+
+fn lockbox_file(dirs: &Dirs) -> StateFile {
+    StateFile::private(dirs.secrets_file())
+}
+
+pub fn store(dirs: &Dirs) -> Store {
+    Store::of::<BTreeMap<String, String>>("the saved provider keys", lockbox_file(dirs))
+}
 
 fn valid_key(key: &str) -> bool {
     ALLOWED_SECRET_KEYS.contains(&key)
@@ -72,79 +79,29 @@ pub fn mask(value: &str) -> String {
     format!("{prefix}…{suffix}")
 }
 
-fn ensure_owner_dir(dir: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dir)
-        .map_err(|err| format!("Could not create lockbox directory: {err}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
-            .map_err(|err| format!("Could not secure lockbox directory permissions: {err}"))?;
-    }
-    Ok(())
-}
-
-/// Store or remove one allowlisted credential atomically in `0600` `secrets.json`.
+/// Store or remove one allowlisted credential in the owner-only `secrets.json`. A lockbox that
+/// cannot be read or understood is left as it is, so the other credentials in it are not lost.
 pub fn set(dirs: &Dirs, key: &str, value: Option<&str>) -> Result<(), String> {
     if !valid_key(key) {
         return Err(format!("Unsupported credential key `{key}`."));
     }
+    let secret = value.map(str::trim).filter(|v| !v.is_empty());
+    if secret.is_some_and(|v| v.len() > 4096 || v.chars().any(char::is_control)) {
+        return Err("Credential contains invalid characters or exceeds length limit.".into());
+    }
     let path = dirs.secrets_file();
-    if let Some(parent) = path.parent() {
-        ensure_owner_dir(parent)?;
+    if std::fs::metadata(&path).is_ok_and(|file| file.len() > MAX_SECRETS_BYTES) {
+        return Err("Lockbox file exceeds size limit.".into());
     }
-
-    let mut map = match read_text(&path, MAX_SECRETS_BYTES) {
-        Ok(file) if !file.truncated => {
-            serde_json::from_str::<BTreeMap<String, String>>(&file.text).unwrap_or_default()
-        }
-        Ok(_) => return Err("Lockbox file exceeds size limit.".into()),
-        Err(ReadError::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
-        Err(_) => return Err("Could not read existing lockbox file.".into()),
-    };
-
-    match value.map(str::trim).filter(|v| !v.is_empty()) {
-        Some(secret) => {
-            if secret.len() > 4096 || secret.chars().any(char::is_control) {
-                return Err(
-                    "Credential contains invalid characters or exceeds length limit.".into(),
-                );
-            }
-            map.insert(key.to_string(), secret.to_string());
-        }
-        None => {
-            map.remove(key);
-        }
-    }
-
-    let serialized = serde_json::to_string_pretty(&map)
-        .map_err(|err| format!("Could not serialize lockbox: {err}"))?;
-
-    let tmp_path = path.with_extension("json.tmp");
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let mut file = opts
-        .open(&tmp_path)
-        .map_err(|err| format!("Could not write temporary lockbox file: {err}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
-    }
-    file.write_all(serialized.as_bytes())
-        .and_then(|_| file.write_all(b"\n"))
-        .and_then(|_| file.sync_all())
-        .map_err(|err| format!("Could not flush lockbox file: {err}"))?;
-    drop(file);
-
-    std::fs::rename(&tmp_path, &path)
-        .map_err(|err| format!("Could not update lockbox file: {err}"))?;
-    Ok(())
+    lockbox_file(dirs)
+        .update(|lockbox: &mut BTreeMap<String, String>| {
+            match secret {
+                Some(secret) => lockbox.insert(key.to_owned(), secret.to_owned()),
+                None => lockbox.remove(key),
+            };
+            Ok::<(), StateFileError>(())
+        })
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -159,6 +116,23 @@ mod tests {
             data: tmp.path().join("data"),
             cache: tmp.path().join("cache"),
         }
+    }
+
+    #[test]
+    fn a_damaged_lockbox_is_not_replaced_by_the_one_new_key() {
+        let tmp = TempDir::new().unwrap();
+        let dirs = dirs_in(&tmp);
+        set(&dirs, "OPENAI_API_KEY", Some("sk-proj-1234567890abcd")).unwrap();
+        let path = dirs.secrets_file();
+        // One comma too many, as after an edit by hand.
+        let edited = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("\n}", ",\n}");
+        std::fs::write(&path, &edited).unwrap();
+
+        let error = set(&dirs, "GEMINI_API_KEY", Some("AIza-1234567890abcd")).unwrap_err();
+        assert!(!error.contains("sk-proj"), "{error}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
     }
 
     #[test]

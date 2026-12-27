@@ -4,10 +4,11 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { dashboardScript } = require("./page_script.cjs");
 
 /** dashboard.js's runToolboxTool and showToolboxReview, against a fake document and fetch. */
 function toolbox(responses) {
-  const source = fs.readFileSync(path.join(__dirname, "../ui/dashboard.js"), "utf8");
+  const source = dashboardScript();
   const start = source.indexOf("async function runToolboxTool(");
   const end = source.indexOf("async function runChangesReview(", start);
   assert.ok(start > 0 && end > start, "the toolbox functions were not found");

@@ -36,6 +36,9 @@ use std::time::Duration;
 
 pub const LOOP_TS: &str = include_str!("../agent/loop.ts");
 
+#[cfg(test)]
+#[path = "coder_effect_tests.rs"]
+mod effect_tests;
 #[path = "engine.rs"]
 pub mod engine;
 #[path = "pilot.rs"]
@@ -1986,19 +1989,17 @@ impl ToolCtx<'_> {
             "privileged" => {
                 let cmd = args["command"].as_str().unwrap_or("");
                 match parse_effect(cmd) {
-                    Some(Ok(Effect::GitPush { src, dst })) => {
-                        let Some(remote) = &self.run.push_remote else {
+                    Some(Ok(Effect::GitPush { dst, .. })) => {
+                        if self.run.push_remote.is_none() {
                             return self.complete(row, &json!({ "is_error": true, "output": "pushes are not enabled for this run" }), None);
-                        };
+                        }
                         if !dst.starts_with(&self.run.push_prefix) {
                             return self.complete(row, &json!({ "is_error": true, "output": format!("push denied by policy: branch must start with {}", self.run.push_prefix) }), None);
                         }
-                        let _ = remote;
                         self.tx(|c| {
                             c.execute("UPDATE agent_tool_calls SET state = 'Probing' WHERE run_id = ?1 AND call_id = ?2", params![self.run.id, row.call_id])?;
                             Ok(())
                         })?;
-                        let _ = src;
                         Ok(Step::Pending)
                     }
                     Some(Ok(Effect::Connector { kind, params: p })) => {
@@ -2416,6 +2417,7 @@ fn h_tool(ctx: &Ctx, b: &Value) -> Result<Value> {
 
 pub mod effects {
     use super::*;
+    use crate::approved_push::{self, Outcome};
 
     pub fn connector(home: &Path, kind: &str) -> Result<Option<(String, Option<String>)>> {
         let path = home.join("connectors.toml");
@@ -2435,24 +2437,6 @@ pub mod effects {
         Ok(Some((cmd, status)))
     }
 
-    enum Reconcile {
-        Applied(String),
-        NotApplied,
-        Unknown(String),
-    }
-
-    fn git(args: &[&str]) -> Result<String> {
-        let o = Command::new("git").args(args).output()?;
-        if !o.status.success() {
-            bail!(
-                "git {}: {}",
-                args.join(" "),
-                String::from_utf8_lossy(&o.stderr).trim()
-            );
-        }
-        Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
-    }
-
     fn connector_io(cmd: &str, input: &Value, key: &str) -> Result<(bool, String)> {
         let mut child = Command::new("bash")
             .arg("-c")
@@ -2462,11 +2446,12 @@ pub mod effects {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
-        child
+        // The command need not read all of it. How it ends says how it went.
+        let given = input.to_string();
+        let _ = child
             .stdin
             .take()
-            .unwrap()
-            .write_all(input.to_string().as_bytes())?;
+            .map(|mut to| to.write_all(given.as_bytes()));
         let o = child.wait_with_output()?;
         Ok((
             o.status.success(),
@@ -2480,34 +2465,20 @@ pub mod effects {
         ))
     }
 
-    fn reconcile(
-        home: &Path,
-        kind: &str,
-        p: &Value,
-        input: &Value,
-        key: &str,
-    ) -> Result<Reconcile> {
+    fn reconcile(home: &Path, kind: &str, p: &Value, input: &Value, key: &str) -> Result<Outcome> {
         if kind == "git_push" {
-            let remote = p["remote"].as_str().context("remote")?;
-            let branch = p["branch"].as_str().context("branch")?;
-            let out = git(&["ls-remote", remote, &format!("refs/heads/{branch}")])?;
-            let sha = out.split_whitespace().next().unwrap_or("");
-            return Ok(if sha == p["commit"].as_str().unwrap_or("-") {
-                Reconcile::Applied(format!("remote {branch} already at {sha}"))
-            } else {
-                Reconcile::NotApplied
-            });
+            return approved_push::look(&run_dir(home, input["run"].as_str().context("run")?), p);
         }
         let Some((_, Some(status))) = connector(home, kind)? else {
-            return Ok(Reconcile::Unknown(format!(
+            return Ok(Outcome::Unknown(format!(
                 "connector {kind} has no status command"
             )));
         };
         let (ok, out) = connector_io(&status, input, key)?;
         Ok(match (ok, out.lines().next().unwrap_or("")) {
-            (true, "done") => Reconcile::Applied(out),
-            (true, "absent") => Reconcile::NotApplied,
-            _ => Reconcile::Unknown(format!("status said: {out}")),
+            (true, "done") => Outcome::Done(out),
+            (true, "absent") => Outcome::Failed(out),
+            _ => Outcome::Unknown(format!("status said: {out}")),
         })
     }
 
@@ -2518,59 +2489,17 @@ pub mod effects {
         p: &Value,
         input: &Value,
         key: &str,
-    ) -> Result<(bool, String)> {
+    ) -> Result<Outcome> {
         if kind == "git_push" {
-            let mirror = run_dir(home, &run.id).join("push.git");
-            if !mirror.exists() {
-                git(&["init", "-q", "--bare", &mirror.to_string_lossy()])?;
-            }
-            let m = mirror.to_string_lossy().to_string();
-            let bundle = p["bundle"].as_str().context("bundle")?;
-            if sha256_file(Path::new(bundle))? != p["bundle_sha256"].as_str().unwrap_or("") {
-                bail!("push bundle changed after approval");
-            }
-            git(&[
-                "-C",
-                &m,
-                "fetch",
-                "-q",
-                bundle,
-                "+refs/orbd/push:refs/orbd/push",
-            ])?;
-            let commit = p["commit"].as_str().context("commit")?;
-            if git(&["-C", &m, "rev-parse", "refs/orbd/push"])? != commit {
-                bail!("bundle does not contain the approved commit");
-            }
-            let remote = p["remote"].as_str().context("remote")?;
-            let branch = p["branch"].as_str().context("branch")?;
-            let o = Command::new("git")
-                .args([
-                    "-C",
-                    &m,
-                    "push",
-                    "-q",
-                    remote,
-                    &format!("{commit}:refs/heads/{branch}"),
-                ])
-                .output()?;
-            let msg = format!(
-                "{}{}",
-                String::from_utf8_lossy(&o.stdout),
-                String::from_utf8_lossy(&o.stderr)
-            )
-            .trim()
-            .to_string();
-            return Ok((
-                o.status.success(),
-                if o.status.success() {
-                    format!("pushed {commit} to {remote} {branch}")
-                } else {
-                    msg
-                },
-            ));
+            return approved_push::send(&run_dir(home, &run.id), p);
         }
         let (cmd, _) = connector(home, kind)?.context("connector disappeared")?;
-        connector_io(&cmd, input, key)
+        let (ok, out) = connector_io(&cmd, input, key)?;
+        Ok(if ok {
+            Outcome::Done(out)
+        } else {
+            Outcome::Failed(out)
+        })
     }
 
     pub(super) fn execute(tc: &ToolCtx, row: &ToolRow, kind: &str, p: &Value) -> Result<Step> {
@@ -2600,11 +2529,15 @@ pub mod effects {
                     None,
                 );
             }
-            Some((s, _)) if s == "Ambiguous" => return Ok(Step::Stop("Paused".into())),
+            // We ended before the run was told to wait.
+            Some((s, why)) if s == "Ambiguous" => {
+                return unknown(tc, row, kind, &key, &why.unwrap_or_default());
+            }
+            Some((_, Some(asked))) if asked == approved_push::ASKED_AGAIN => {}
             Some(_) => {
                 // Executing: we may have crashed during or after the effect.
-                match reconcile(&tc.ctx.home, kind, p, &input, &key)? {
-                    Reconcile::Applied(msg) => {
+                match Outcome::of(reconcile(&tc.ctx.home, kind, p, &input, &key)) {
+                    Outcome::Done(msg) => {
                         return finish(
                             tc,
                             row,
@@ -2614,17 +2547,8 @@ pub mod effects {
                             false,
                         );
                     }
-                    Reconcile::NotApplied => {}
-                    Reconcile::Unknown(why) => {
-                        tc.tx(|c| {
-                            c.execute("UPDATE agent_effects SET state = 'Ambiguous', result = ?1 WHERE idempotency_key = ?2", params![why, key])?;
-                            Ok(())
-                        })?;
-                        return tc.ambiguous(
-                            row,
-                            &format!("external effect {kind} may have happened: {why}"),
-                        );
-                    }
+                    Outcome::Failed(_) => {}
+                    Outcome::Unknown(why) => return unknown(tc, row, kind, &key, &why),
                 }
             }
             None => {
@@ -2641,15 +2565,30 @@ pub mod effects {
         crash::point("effect.before_execute");
         tc.tx(|c| {
             c.execute(
-                "UPDATE agent_effects SET executions = executions + 1 WHERE idempotency_key = ?1",
+                "UPDATE agent_effects SET executions = executions + 1, result = NULL WHERE idempotency_key = ?1",
                 [&key],
             )?;
             Ok(())
         })?;
-        let (ok, out) = perform(&tc.ctx.home, run, kind, p, &input, &key)
-            .unwrap_or_else(|e| (false, format!("{e:#}")));
+        let outcome = perform(&tc.ctx.home, run, kind, p, &input, &key)
+            .unwrap_or_else(|e| Outcome::Failed(format!("{e:#}")));
         crash::point("effect.after_execute");
-        finish(tc, row, &key, ok, &out, true)
+        match outcome {
+            Outcome::Done(out) => finish(tc, row, &key, true, &out, true),
+            Outcome::Failed(out) => finish(tc, row, &key, false, &out, true),
+            Outcome::Unknown(why) => unknown(tc, row, kind, &key, &why),
+        }
+    }
+
+    /// A person has to say what became of it.
+    fn unknown(tc: &ToolCtx, row: &ToolRow, kind: &str, key: &str, why: &str) -> Result<Step> {
+        let noted =
+            "UPDATE agent_effects SET state = 'Ambiguous', result = ?1 WHERE idempotency_key = ?2";
+        tc.tx(|c| Ok(c.execute(noted, params![why, key])?))?;
+        tc.ambiguous(
+            row,
+            &format!("external effect {kind} may have happened: {why}"),
+        )
     }
 
     fn finish(
@@ -4112,7 +4051,9 @@ pub fn resume(conn: &Connection, run_id: &str, resolve: Option<(&str, &str)>) ->
         }
         match how {
             "retry" => {
-                tx.execute("UPDATE agent_tool_calls SET state = 'Intent', attempt = attempt + 1, orb_task_id = NULL WHERE run_id = ?1 AND call_id = ?2", params![run_id, call])?;
+                // What was approved stays approved: nobody can be asked about the same call twice.
+                tx.execute("UPDATE agent_tool_calls SET state = iif(EXISTS (SELECT 1 FROM agent_approvals WHERE run_id = ?1 AND call_id = ?2 AND state = 'Approved'), 'AwaitingApproval', 'Intent'), attempt = attempt + 1, orb_task_id = NULL WHERE run_id = ?1 AND call_id = ?2", params![run_id, call])?;
+                tx.execute("UPDATE agent_effects SET state = 'Executing', result = ?3 WHERE run_id = ?1 AND call_id = ?2 AND state = 'Ambiguous'", params![run_id, call, crate::approved_push::ASKED_AGAIN])?;
             }
             "fail" | "applied" => {
                 let out = if how == "fail" {
@@ -4452,7 +4393,7 @@ mod tests {
                 let path = path.clone();
                 std::thread::spawn(move || {
                     let c = db::open_with(&path, HOST_MIGRATIONS).unwrap();
-                    c.pragma_update(None, "busy_timeout", 10_000).unwrap();
+                    c.pragma_update(None, "busy_timeout", 60_000).unwrap(); // nobody pauses here, unlike in real use
                     for i in 0..150 {
                         emit(&c, "run-x", "g", "t", json!({ "t": t, "i": i })).unwrap();
                         append_msg(&c, "run-x", "user", Some("m"), None, None).unwrap();

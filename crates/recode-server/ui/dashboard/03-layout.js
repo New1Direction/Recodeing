@@ -1,0 +1,418 @@
+
+function setStatus(label, description = "One local agent session") {
+  wallpaper?.setStatus(label);
+  if (label === "Ready" && ui.state.textContent === "Working") wallpaper?.turnFinished();
+  ui.state.textContent = label;
+  ui.state.classList.toggle("is-idle", /^(ready|starting|preparing)$/i.test(String(label || "").trim()));
+  ui["summary-state"].textContent = label;
+  ui["summary-detail"].textContent = description;
+}
+
+let pendingAttachments = [];
+const ralphState = { active: false, goal: "", iter: 0, max: 5, lastAssistantText: "" };
+
+function syncComposerReadyState() {
+  if (!ui.composer) return;
+  const hasInput = Boolean(ui.prompt?.value?.trim() || pendingAttachments.length > 0);
+  ui.composer.classList.toggle("has-input", hasInput);
+}
+
+/**
+ * What the composer says while it cannot send. A connection that dropped after it worked is not a
+ * missing link: the last run may have finished or not, and nothing is sent again by itself.
+ */
+function offlineWords(ended, hadConnection) {
+  if (ended) {
+    return {
+      placeholder: "Session ended — start a new session or click Use Browser OS",
+      bar: "This server session ended.",
+    };
+  }
+  if (hadConnection) {
+    return {
+      placeholder: "Disconnected — reload the page to rejoin the session",
+      bar: "Connection lost. Whether the last run finished is unknown, and nothing is resent. Reload the page to rejoin, and check the chat before sending again.",
+    };
+  }
+  return {
+    placeholder: "Session link expired or missing — open the terminal link or click Use Browser OS",
+    bar: "Session link expired or missing after server restart.",
+  };
+}
+
+function controls() {
+  const locked = !connected || !ready || finishing || ended;
+  ui.send.disabled = locked;
+  ui.send.title = active ? "Steer (Enter) · queue for after (⌘Enter)" : "Send (Enter)";
+  if (ui["send-later"]) {
+    ui["send-later"].hidden = !active;
+    ui["send-later"].disabled = locked;
+  }
+  ui.cut.disabled = !connected || !firstSent || !active || ended;
+  ui.finish.disabled = !connected || !firstSent || finishing || ended;
+  ui.delivery.disabled = locked;
+  ui.prompt.disabled = locked;
+  if (ui["composer-attach-btn"]) ui["composer-attach-btn"].disabled = locked;
+  if (ui["composer-at-btn"]) ui["composer-at-btn"].disabled = locked;
+  if (ui["composer-slash-btn"]) ui["composer-slash-btn"].disabled = locked;
+  if (ui["orchestrator-btn"]) {
+    ui["orchestrator-btn"].disabled = locked || active;
+  }
+  ui.composer?.classList.toggle("is-disabled", locked);
+  ui.composer?.classList.toggle("is-streaming", active && connected && !ended);
+  syncTypingIndicator();
+  if (ui["composer-mic-btn"]) ui["composer-mic-btn"].disabled = locked;
+  if (ui.prompt) {
+    if (!locked) {
+      ui.prompt.placeholder = "Ask anything… (@ files, / commands, ! shell)";
+    } else if (ended || (authChecked && !connected)) {
+      ui.prompt.placeholder = offlineWords(ended, hadSessionConnection).placeholder;
+    } else {
+      ui.prompt.placeholder = "Connecting to session…";
+    }
+  }
+  const showOfflineBar = !standaloneBrowserOs && ((authChecked && !connected) || ended);
+  if (ui["composer-offline-bar"]) {
+    ui["composer-offline-bar"].hidden = !showOfflineBar;
+  }
+  if (showOfflineBar && ui["composer-offline-msg"]) {
+    ui["composer-offline-msg"].textContent = offlineWords(ended, hadSessionConnection).bar;
+  }
+  syncComposerReadyState();
+}
+
+function renderOrchestratorUi(mode) {
+  const normalized = mode === "fast" ? "rush" : mode === "team" ? "deep" : mode;
+  const key = ORCHESTRATORS[normalized] ? normalized : "smart";
+  activeOrchestrator = key;
+  if (ui.composer) ui.composer.dataset.orchMode = key;
+  globalThis.__recodeSessionPrefs = { mode: key, effort: activeEffort };
+  const spec = ORCHESTRATORS[key];
+
+  if (ui["orchestrator-label"]) ui["orchestrator-label"].textContent = spec.label;
+  if (ui["top-orch-pill"]) {
+    ui["top-orch-pill"].textContent = spec.label;
+    ui["top-orch-pill"].hidden = sessionMode !== "live";
+  }
+  if (ui["insp-orch-tag"]) ui["insp-orch-tag"].textContent = spec.label;
+  if (ui["insp-orch-desc"]) ui["insp-orch-desc"].textContent = spec.desc;
+
+  if (ui["insp-orch-roles"]) {
+    ui["insp-orch-roles"].replaceChildren();
+    for (const role of spec.roles) {
+      const li = document.createElement("li");
+      li.className = "pipeline-role-item";
+      const textWrap = document.createElement("div");
+      const name = document.createElement("strong");
+      name.textContent = role.name;
+      const desc = document.createElement("span");
+      desc.textContent = role.desc;
+      textWrap.append(name, desc);
+      li.append(textWrap);
+      ui["insp-orch-roles"].append(li);
+    }
+  }
+
+  document.querySelectorAll(".orch-choice").forEach((btn) => {
+    const selected = btn.dataset.orch === key;
+    btn.classList.toggle("active", selected);
+    btn.setAttribute("aria-checked", selected ? "true" : "false");
+  });
+  updatePipelineExtras();
+}
+
+function closeOrchestratorMenu() {
+  if (!ui["orchestrator-menu"] || !ui["orchestrator-btn"]) return;
+  ui["orchestrator-menu"].hidden = true;
+  ui["orchestrator-btn"].setAttribute("aria-expanded", "false");
+}
+
+function setLabsExpanded(expanded) {
+  if (ui["rail-labs-list"]) ui["rail-labs-list"].hidden = !expanded;
+  if (ui["rail-labs-toggle"]) {
+    ui["rail-labs-toggle"].setAttribute("aria-expanded", expanded ? "true" : "false");
+  }
+}
+
+function getViewMap() {
+  return {
+    session: { nav: ui["nav-session"], panel: ui["session-view"], label: "Chat", shortLabel: "Chat" },
+    sessions: {
+      nav: ui["nav-sessions"],
+      panel: ui["saved-sessions-view"],
+      label: "History",
+      shortLabel: "History",
+    },
+    swarm: { nav: ui["nav-swarm"], panel: ui["swarm-view"], label: "Rules & Tools", shortLabel: "Rules" },
+    labs: { nav: ui["nav-labs"], panel: ui["labs-view"], label: "Arena & Automations", shortLabel: "Arena" },
+    sandbox: { nav: ui["nav-sandbox"], panel: ui["sandbox-view"], label: "Sandbox", shortLabel: "Sandbox" },
+    cli: { nav: ui["nav-cli"], panel: ui["cli-view"], label: "CLI", shortLabel: "CLI" },
+    field: { nav: ui["nav-field"], panel: ui["field-view"], label: "Browser", shortLabel: "Browser" },
+    files: { nav: ui["nav-files"], panel: ui["files-view"], label: "Files", shortLabel: "Files" },
+    bots: { nav: ui["nav-bots"], panel: ui["bots-view"], label: "Bots", shortLabel: "Bots" },
+    swarms: { nav: ui["nav-swarms"], panel: ui["swarms-view"], label: "Swarms", shortLabel: "Swarms" },
+    pressings: { nav: ui["nav-pressings"], panel: ui["pressings-view"], label: "Pressings", shortLabel: "Pressings" },
+  };
+}
+
+function ensureViewLoaded(view) {
+  if (view === "bots") {
+    void globalThis.RecodeBots?.open();
+  }
+  if (view === "swarms") {
+    openSwarms();
+  }
+  if (view === "pressings") openPressings();
+  if (view === "sessions") {
+    loadSavedTakes();
+    void loadThreads();
+  }
+  if (view === "swarm") {
+    void loadToolbox();
+    void loadOrchestratorConfig();
+    void loadLearnSuggestions();
+    void loadGateConfig();
+  }
+  if (view === "labs") {
+    void loadOrchestratorConfig();
+    void loadAutomations();
+  }
+  if (view === "sandbox") void loadSandboxStatus();
+  if (view === "cli") void loadCliStatus();
+  if (view === "field") {
+    void loadFieldStatus();
+    void loadFieldMemory();
+    void loadFieldRoutines();
+    renderDashboardWebMcpTools();
+  }
+  if (view === "files") {
+    void loadFilesList();
+  }
+}
+
+function closeSplitMenu() {
+  if (!ui["split-menu"] || !ui["split-trigger"]) return;
+  ui["split-menu"].hidden = true;
+  ui["split-trigger"].setAttribute("aria-expanded", "false");
+}
+
+// Where the sidebar button sat while the sidebar was open, so hiding the sidebar does not move it.
+let railToggleLeftWhenOpen = null;
+
+function syncRailVisibility() {
+  const collapsed = Boolean(layoutState.railCollapsed);
+  const toggle = ui["rail-toggle"];
+  const bar = toggle?.closest(".topbar");
+  const isDesktop = window.innerWidth > 780;
+  if (toggle && appShell && !appShell.classList.contains("rail-collapsed")) {
+    const left = toggle.getBoundingClientRect().left;
+    if (left > 0) railToggleLeftWhenOpen = left;
+  }
+  if (appShell) appShell.classList.toggle("rail-collapsed", collapsed);
+  if (bar) {
+    // The button stays under the pointer: the top bar grows to the left under it instead.
+    bar.style.paddingLeft = "";
+    if (collapsed && isDesktop && railToggleLeftWhenOpen !== null) {
+      const shift = railToggleLeftWhenOpen - toggle.getBoundingClientRect().left;
+      if (shift > 0) {
+        const base = Number.parseFloat(getComputedStyle(bar).paddingLeft) || 0;
+        bar.style.paddingLeft = `${base + shift}px`;
+      }
+    }
+  }
+  if (ui["rail-toggle"]) {
+    const isNarrow = window.innerWidth <= 780;
+    const expanded = isNarrow
+      ? Boolean(appShell?.classList.contains("mobile-rail-open"))
+      : !collapsed;
+    ui["rail-toggle"].setAttribute("aria-expanded", expanded ? "true" : "false");
+    ui["rail-toggle"].classList.toggle("active", expanded);
+  }
+}
+
+function syncInspectorVisibility() {
+  const show = inspectorPinned === true;
+  if (appShell) appShell.classList.toggle("inspector-collapsed", !show);
+  if (ui["inspector-toggle"]) {
+    ui["inspector-toggle"].setAttribute("aria-expanded", show ? "true" : "false");
+    ui["inspector-toggle"].classList.toggle("active", show);
+  }
+}
+
+function syncSplitLayout() {
+  const map = getViewMap();
+  const canSplit = window.innerWidth > 980;
+  let secondary = canSplit && layoutState.splitView && layoutState.splitView !== currentView
+    ? layoutState.splitView
+    : null;
+  if (layoutState.splitView === currentView && canSplit) {
+    secondary = null;
+  }
+  const viewsEl = ui["workspace-views"];
+  if (viewsEl) {
+    viewsEl.classList.toggle("is-split", Boolean(secondary));
+  }
+  if (ui["split-bar"]) ui["split-bar"].hidden = !secondary;
+  if (ui["splitter-pane"]) ui["splitter-pane"].hidden = !secondary;
+  if (ui["split-swap-choice"]) ui["split-swap-choice"].hidden = !secondary;
+  if (ui["split-close-choice"]) ui["split-close-choice"].hidden = !secondary;
+
+  for (const [key, item] of Object.entries(map)) {
+    const isPrimary = key === currentView;
+    const isSecondary = key === secondary;
+    if (item.nav) {
+      item.nav.classList.toggle("active", isPrimary);
+      item.nav.setAttribute("aria-selected", isPrimary ? "true" : "false");
+      item.nav.classList.toggle("is-split-secondary", isSecondary);
+    }
+    if (item.panel) {
+      item.panel.hidden = !(isPrimary || isSecondary);
+      item.panel.classList.toggle("pane-primary", isPrimary && Boolean(secondary));
+      item.panel.classList.toggle("pane-secondary", isSecondary);
+    }
+  }
+
+  if (ui["split-label"]) {
+    ui["split-label"].textContent = secondary ? `Split: ${map[secondary]?.shortLabel || secondary}` : "Split";
+  }
+  if (ui["split-trigger"]) {
+    ui["split-trigger"].classList.toggle("active", Boolean(secondary));
+  }
+  if (ui["split-bar-label"] && secondary) {
+    const leftName = map[currentView]?.label || currentView;
+    const rightName = map[secondary]?.label || secondary;
+    ui["split-bar-label"].textContent = `${leftName}  |  ${rightName}`;
+  }
+  document.querySelectorAll(".split-choice").forEach((btn) => {
+    btn.classList.toggle("active", Boolean(secondary && btn.dataset.splitTarget === secondary));
+  });
+}
+
+function applyLayoutState() {
+  const root = document.documentElement;
+  root.style.setProperty("--rail-width", `${layoutState.railWidth}px`);
+  root.style.setProperty("--inspector-width", `${layoutState.inspectorWidth}px`);
+  root.style.setProperty("--split-ratio", `${layoutState.splitRatio}%`);
+  root.style.setProperty("--field-ratio", `${layoutState.fieldRatio}%`);
+  syncRailVisibility();
+  syncInspectorVisibility();
+  syncSplitLayout();
+}
+
+function toggleRail() {
+  if (window.innerWidth <= 780 && appShell) {
+    appShell.classList.toggle("mobile-rail-open");
+    syncRailVisibility();
+    return;
+  }
+  layoutState.railCollapsed = !layoutState.railCollapsed;
+  applyLayoutState();
+  saveLayoutState();
+}
+
+function toggleInspector() {
+  const currentlyShown = !appShell?.classList.contains("inspector-collapsed");
+  inspectorPinned = !currentlyShown;
+  layoutState.inspectorPinned = inspectorPinned;
+  syncInspectorVisibility();
+  saveLayoutState();
+}
+
+function toggleFocusMode() {
+  const bothHidden = layoutState.railCollapsed && appShell?.classList.contains("inspector-collapsed");
+  if (bothHidden) {
+    layoutState.railCollapsed = false;
+    inspectorPinned = false;
+  } else {
+    layoutState.railCollapsed = true;
+    inspectorPinned = false;
+  }
+  layoutState.inspectorPinned = inspectorPinned;
+  applyLayoutState();
+  saveLayoutState();
+}
+
+function resetLayoutSizes() {
+  layoutState.railWidth = LAYOUT_DEFAULTS.railWidth;
+  layoutState.railCollapsed = false;
+  layoutState.inspectorWidth = LAYOUT_DEFAULTS.inspectorWidth;
+  layoutState.splitRatio = LAYOUT_DEFAULTS.splitRatio;
+  layoutState.fieldRatio = LAYOUT_DEFAULTS.fieldRatio;
+  inspectorPinned = null;
+  layoutState.inspectorPinned = null;
+  applyLayoutState();
+  saveLayoutState();
+}
+
+function setSplitView(targetView) {
+  closeSplitMenu();
+  if (!targetView || targetView === "off" || targetView === "none") {
+    layoutState.splitView = null;
+    syncSplitLayout();
+    saveLayoutState();
+    return;
+  }
+  if (targetView === "swap") {
+    swapSplitPanes();
+    return;
+  }
+  if (targetView === currentView) {
+    if (layoutState.splitView && layoutState.splitView !== currentView) {
+      swapSplitPanes();
+    } else {
+      setStatus("Split pane", "Choose a different tab to open side-by-side");
+    }
+    return;
+  }
+  layoutState.splitView = targetView;
+  if (inspectorPinned === true) {
+    inspectorPinned = false;
+    layoutState.inspectorPinned = false;
+    syncInspectorVisibility();
+  }
+  syncSplitLayout();
+  ensureViewLoaded(targetView);
+  saveLayoutState();
+}
+
+function swapSplitPanes() {
+  if (!layoutState.splitView || layoutState.splitView === currentView) return;
+  const oldPrimary = currentView;
+  const oldSecondary = layoutState.splitView;
+  currentView = oldSecondary;
+  layoutState.splitView = oldPrimary;
+  const map = getViewMap();
+  if (ui["breadcrumb-view"] && map[currentView]) {
+    ui["breadcrumb-view"].textContent = map[currentView].label;
+  }
+  syncInspectorVisibility();
+  syncSplitLayout();
+  saveLayoutState();
+}
+
+function switchView(view) {
+  const previousView = currentView;
+  if (view !== currentView) {
+    inspectorPinned = layoutState.inspectorPinned;
+  }
+  if (layoutState.splitView === view && previousView !== view) {
+    layoutState.splitView = previousView;
+  }
+  if (view === "labs") {
+    setLabsExpanded(true);
+  }
+  currentView = view;
+  if (appShell) appShell.classList.remove("mobile-rail-open");
+  const map = getViewMap();
+  if (ui["breadcrumb-view"] && map[view]) {
+    ui["breadcrumb-view"].textContent =
+      view === "session" && activeThreadTitle ? activeThreadTitle : map[view].label;
+  }
+  syncInspectorVisibility();
+  syncSplitLayout();
+  ensureViewLoaded(view);
+  if (layoutState.splitView && layoutState.splitView !== view) {
+    ensureViewLoaded(layoutState.splitView);
+  }
+  saveLayoutState();
+}

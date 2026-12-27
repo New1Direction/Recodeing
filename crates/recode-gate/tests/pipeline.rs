@@ -72,11 +72,7 @@ impl ProgramRunner for FakeRunner {
 }
 
 fn exit(code: i32, stdout: &str, stderr: &str) -> Result<RunOutput, RunError> {
-    Ok(RunOutput {
-        exit_code: Some(code),
-        stdout: stdout.to_string(),
-        stderr: stderr.to_string(),
-    })
+    Ok(RunOutput::new(Some(code), stdout, stderr))
 }
 
 struct World {
@@ -1038,14 +1034,7 @@ async fn a_delegate_that_cannot_answer_is_a_rejection() {
             }),
             "lost contact",
         ),
-        (
-            Ok(RunOutput {
-                exit_code: None,
-                stdout: String::new(),
-                stderr: String::new(),
-            }),
-            "ended by a signal",
-        ),
+        (Ok(RunOutput::new(None, "", "")), "ended by a signal"),
     ];
     for (reply, needle) in failures {
         world.runner.on("policy-helper", reply);
@@ -1192,6 +1181,13 @@ async fn a_hook_blocks_by_exit_status_or_by_decision() {
     assert_eq!(block_code(&outcome), Some(BlockCode::HookBlock));
     assert!(block_message(&outcome).contains("Run the tests first."));
 
+    // An answer that broke off may have been a no.
+    let broken = exit(0, "{\"decision\": \"blo", "");
+    world.runner.on("check-command", broken);
+    let outcome = run_command(&gate, &world, "ls").await;
+    assert_eq!(block_code(&outcome), Some(BlockCode::HookBlock));
+    assert!(block_message(&outcome).contains("not valid JSON"));
+
     // The matcher keeps the command hook away from file tools.
     world.runner.on("check-edit", exit(0, "", ""));
     let outcome = write_file(&gate, &world, &world.root.join("a.rs")).await;
@@ -1246,7 +1242,6 @@ async fn hook_failures_warn_and_do_not_block() {
         ),
         (exit(1, "", "Traceback (most recent call last)"), "status 1"),
         (exit(0, "checked: looks fine", ""), "not a JSON object"),
-        (exit(0, "{\"decision\": \"blo", ""), "not a JSON object"),
         (exit(0, "\u{0}\u{1}garbage\u{7f}", ""), "not a JSON object"),
         (exit(0, r#"{"additionalContext": 42}"#, ""), "not a string"),
     ];

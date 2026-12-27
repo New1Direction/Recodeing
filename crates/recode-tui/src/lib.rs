@@ -18,9 +18,10 @@ pub mod runtime;
 pub mod sanitize;
 pub mod state;
 mod transcript;
+mod work_mode;
 
 pub use access::{AccessHook, AccessNow};
-pub use runtime::{TuiError, run};
+pub use runtime::{TuiError, leave_screen, run};
 
 /// One switchable provider + model entry shown in `/model`.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -30,9 +31,17 @@ pub struct TuiModelOption {
     pub label: String,
 }
 
+/// What a conversation goes on with after `/model`.
+pub struct SwitchedModel {
+    pub provider: std::sync::Arc<dyn recode_core::Provider>,
+    pub connection: String,
+    pub model: String,
+    /// Why the next start does not know of it, if it does not.
+    pub not_saved: Option<String>,
+}
+
 /// Result of resolving and building a live provider backend for `/model`.
-pub type TuiModelSwitchOutcome =
-    Result<(std::sync::Arc<dyn recode_core::Provider>, String, String), String>;
+pub type TuiModelSwitchOutcome = Result<SwitchedModel, String>;
 
 type SwitchFn =
     dyn Fn(&str, &str, &[TuiModelOption]) -> TuiModelSwitchOutcome + Send + Sync + 'static;
@@ -153,4 +162,8 @@ pub struct TuiConfig {
     pub access: AccessHook,
     /// Live Studio launcher invoked when the user runs `/web` (`/studio`).
     pub web_teleporter: WebTeleportHook,
+    /// Whether this program has the dashboard, so that advice may send a person there.
+    pub has_dashboard: bool,
+    /// Cancelled when the program is asked to end: the turn stops, and the screen closes.
+    pub stop: recode_core::CancellationToken,
 }

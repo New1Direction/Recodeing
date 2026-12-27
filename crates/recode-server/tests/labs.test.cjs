@@ -14,7 +14,7 @@ const read = (file) => fs.readFileSync(path.join(UI, file), "utf8");
 const FEATURES = [{ key: "shared_rooms", name: "Shared rooms", limit: "Anyone who has a room's link can read that thread and post to it." }];
 
 /** A page with the switch's elements, and a server that holds the choice. */
-function makePage({ enabled = false, setForThisRun = false, serverDown = false } = {}) {
+function makePage({ enabled = false, setForThisRun = false, serverDown = false, notBuilt = null } = {}) {
   const server = { enabled, calls: [] };
   const listeners = {};
   const element = (extra = {}) => ({
@@ -56,7 +56,7 @@ function makePage({ enabled = false, setForThisRun = false, serverDown = false }
       }
       return {
         ok: true,
-        json: async () => ({ enabled: server.enabled, set_for_this_run: setForThisRun, features: FEATURES }),
+        json: async () => ({ enabled: server.enabled, not_built: notBuilt, set_for_this_run: setForThisRun, features: FEATURES }),
       };
     },
   };
@@ -69,6 +69,16 @@ function makePage({ enabled = false, setForThisRun = false, serverDown = false }
   };
   return { labs: sandbox.RecodeLabs, root, elements, server, settle, flip };
 }
+
+test("a build without labs features says so beside a switch that cannot be turned", async () => {
+  const page = makePage({ notBuilt: "This build of recode has no labs features." });
+  await page.settle();
+
+  assert.equal(page.elements["labs-switch"].disabled, true);
+  assert.equal(page.elements["labs-switch-note"].textContent, "This build of recode has no labs features.");
+  assert.equal(page.elements["labs-switch-note"].hidden, false);
+  assert.equal(page.root.dataset.labs, "off");
+});
 
 test("a labs feature does not start while the switch is off", async () => {
   const page = makePage({ enabled: false });

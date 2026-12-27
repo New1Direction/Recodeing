@@ -37,6 +37,9 @@ pub(crate) fn valid_browser_policy(raw: &str) -> Option<&'static str> {
 pub(crate) struct PermissionState {
     pub(crate) gate_mode: String,
     pub(crate) browser_policy: String,
+    /// What the person chose for the browser itself, if they did. The level gives it something else at times.
+    #[serde(skip)]
+    pub(crate) browser_choice: Option<&'static str>,
     pub(crate) full_access_confirmed: bool,
     pub(crate) ultraspeed: bool,
     pub(crate) no_push: bool,
@@ -62,6 +65,7 @@ impl PermissionState {
             } else {
                 "ask".to_string()
             },
+            browser_choice: None,
             full_access_confirmed: full,
             ultraspeed: false,
             unplugged: false,
@@ -70,12 +74,12 @@ impl PermissionState {
 
     /// The agent asks nothing, and its commands stay in the sandbox: the person's settings say so,
     /// and nobody chose Full Access here.
-    fn free_in_sandbox(&self) -> bool {
+    pub(crate) fn free_in_sandbox(&self) -> bool {
         self.gate_mode == "free" && !self.full_access_confirmed
     }
 }
 
-fn gate_label_and_desc(mode: &str) -> (&'static str, &'static str) {
+pub(crate) fn gate_label_and_desc(mode: &str) -> (&'static str, &'static str) {
     match mode {
         "dev" => (
             "Dev Allowlist",
@@ -97,6 +101,17 @@ fn gate_label_and_desc(mode: &str) -> (&'static str, &'static str) {
             "Guarded · Ask",
             "Ask for confirmation before applying file edits, commands, or web actions.",
         ),
+    }
+}
+
+/// What the browser may do at the level `gate`, after the person made this `choice` for the browser itself. What they
+/// denied stays denied. What a level opened closes with it.
+fn browser_policy_at(gate: &str, choice: Option<&'static str>) -> &'static str {
+    match (gate, choice) {
+        (_, Some("deny")) => "deny",
+        ("free" | "full_auto", _) => "allow_all",
+        ("ask", _) | (_, None) => "ask",
+        (_, Some(choice)) => choice,
     }
 }
 
@@ -235,6 +250,13 @@ pub(crate) async fn set_permissions(
         Ok(mut guard) => {
             let mut changed = false;
             if let Some(gate) = requested_gate {
+                if requested_browser.is_none() {
+                    guard.browser_policy = browser_policy_at(gate, guard.browser_choice).to_owned();
+                    // Whoever goes back to being asked is asked about the browser at the next level too.
+                    guard.browser_choice = guard
+                        .browser_choice
+                        .filter(|choice| gate != "ask" || *choice == "deny");
+                }
                 if guard.gate_mode != gate || guard.free_in_sandbox() {
                     guard.gate_mode = gate.to_string();
                     changed = true;
@@ -242,11 +264,6 @@ pub(crate) async fn set_permissions(
                 guard.full_access_confirmed = gate == "free";
                 if gate == "full_auto" {
                     guard.no_push = true;
-                }
-                if requested_browser.is_none() && (gate == "free" || gate == "full_auto") {
-                    guard.browser_policy = "allow_all".to_string();
-                } else if requested_browser.is_none() && gate == "ask" {
-                    guard.browser_policy = "ask".to_string();
                 }
             }
             if let Some(ultraspeed) = body.ultraspeed
@@ -270,6 +287,7 @@ pub(crate) async fn set_permissions(
             }
             if let Some(policy) = requested_browser {
                 guard.browser_policy = policy.to_string();
+                guard.browser_choice = Some(policy);
             }
             (guard.clone(), changed)
         }
@@ -525,15 +543,13 @@ fn write_project_gate(
     crate::project_fs::create_project_dir(project, std::path::Path::new(".recode"))
         .and_then(|_| crate::project_fs::check_no_symlink(project, &relative))
         .and_then(|_| {
-            recode_ext::settings::write_setting(&path, &["gate", "hooks"], Some(&json!(hooks)))
-                .and_then(|()| {
-                    recode_ext::settings::write_setting(
-                        &path,
-                        &["gate", "rules"],
-                        Some(&json!(rules)),
-                    )
-                })
-                .map_err(|err| err.to_string())
+            recode_ext::settings::change_settings(&path, |_| {
+                vec![
+                    (vec!["gate", "hooks"], Some(json!(hooks))),
+                    (vec!["gate", "rules"], Some(json!(rules))),
+                ]
+            })
+            .map_err(|err| err.to_string())
         })
 }
 

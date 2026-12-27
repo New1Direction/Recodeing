@@ -3,13 +3,23 @@
 //!
 //! Never modifies the user's main checkout or dirty working tree.
 
-use recode_core::walkaway::{ProofCardPayload, format_micro_usd, tests_line};
+use recode_core::dollars::{Digits, dollars};
+use recode_core::walkaway::{ProofCardPayload, tests_line};
 use recode_press::proof_card::redact_proof_text;
+use recode_tape::{checkout, outgoing};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
+
+const OWN_NAME: &[&str] = &[
+    "-c",
+    "user.name=Recodeing Walk Away",
+    "-c",
+    "user.email=walkaway@recodeing.local",
+];
 
 fn repo_worktree_lock(git_root: &Path) -> Arc<Mutex<()>> {
     static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
@@ -30,7 +40,7 @@ pub struct ProvisionedWorktree {
 }
 
 /// Redacted inline diff summary for a worktree run.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorktreeDiffSummary {
     pub changed_files: Vec<String>,
     pub added: u64,
@@ -138,9 +148,11 @@ pub fn provision_worktree_in_repo(
     {
         let repo_lock = repo_worktree_lock(&ctx.git_root);
         let _guard = repo_lock.lock().unwrap_or_else(|p| p.into_inner());
-        if wt_path.exists() {
-            let _ = git_run(&ctx.git_root, &["worktree", "remove", "--force", &wt_str]);
-            let _ = std::fs::remove_dir_all(&wt_path);
+        if std::fs::symlink_metadata(&wt_path).is_ok() {
+            // Every run has a name of its own, so this is not what is left of an earlier try.
+            return Err(format!(
+                "failed to provision isolated worktree: {wt_str} is already there and may hold the work of another run"
+            ));
         }
         let mut last_err = String::new();
         let mut created = false;
@@ -197,14 +209,54 @@ pub fn provision_worktree_in_repo(
     })
 }
 
-/// Remove and prune a run's isolated worktree cleanly without touching the user's main checkout.
+/// Let the owner change the folders in `folder`, so that what is in them can be removed. Links are not followed.
+fn make_folders_writable(folder: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut folders = vec![folder.to_path_buf()];
+        while let Some(folder) = folders.pop() {
+            let Ok(found) = std::fs::symlink_metadata(&folder) else {
+                continue;
+            };
+            if !found.is_dir() {
+                continue;
+            }
+            let mode = found.permissions().mode() | 0o700;
+            // Where this is refused, the removal says why.
+            let _ = std::fs::set_permissions(&folder, PermissionsExt::from_mode(mode));
+            let entries = std::fs::read_dir(&folder).into_iter().flatten().flatten();
+            folders.extend(entries.map(|entry| entry.path()));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = folder;
+}
+
+/// Remove a folder, also one with parts that are read-only, such as a cache of Go modules.
+fn remove_folder(folder: &Path) -> std::io::Result<()> {
+    let is_gone =
+        || std::fs::symlink_metadata(folder).is_err_and(|e| e.kind() == ErrorKind::NotFound);
+    if is_gone() || std::fs::remove_dir_all(folder).is_ok() {
+        return Ok(());
+    }
+    make_folders_writable(folder);
+    match std::fs::remove_dir_all(folder) {
+        Err(error) if !is_gone() => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Remove a run's worktree without touching the user's main checkout, and fail if its folder is still there
+/// then. Its branch goes too, unless it is checked out somewhere else.
 pub fn prune_worktree(
     repo_root: &Path,
     worktree_path: &Path,
     branch: &str,
     delete_branch: bool,
 ) -> Result<(), String> {
-    let git_root = resolve_git_root(repo_root)?;
+    // Without a repository, as when the project was moved away, there is only the folder.
+    let git_root = resolve_git_root(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
 
     // Safety guard: never remove the main repo root itself.
     let canon_root = std::fs::canonicalize(&git_root).unwrap_or_else(|_| git_root.clone());
@@ -217,16 +269,32 @@ pub fn prune_worktree(
     let repo_lock = repo_worktree_lock(&git_root);
     let _guard = repo_lock.lock().unwrap_or_else(|p| p.into_inner());
     let wt_str = worktree_path.to_string_lossy().to_string();
-    let _ = git_run(&git_root, &["worktree", "remove", "--force", &wt_str]);
-    if worktree_path.exists() {
-        let _ = std::fs::remove_dir_all(worktree_path);
+    if let Err(why) = git_run(&git_root, &["worktree", "remove", "--force", &wt_str])
+        && is_locked(&git_root, &canon_wt)
+    {
+        return Err(format!(
+            "its folder {wt_str} is locked, which `git worktree unlock` ends: {why}"
+        ));
     }
+    let removed = remove_folder(worktree_path);
     let _ = git_run(&git_root, &["worktree", "prune"]);
+    removed.map_err(|error| format!("its folder {wt_str} could not be removed: {error}"))?;
 
     if delete_branch && !branch.is_empty() && branch.starts_with("recode/") {
         let _ = git_run(&git_root, &["branch", "-D", branch]);
     }
     Ok(())
+}
+
+/// Whether someone told Git to keep the worktree in `folder` (`git worktree lock`).
+fn is_locked(git_root: &Path, folder: &Path) -> bool {
+    let list = git_stdout(git_root, &["worktree", "list", "--porcelain"]).unwrap_or_default();
+    list.split("\n\n").any(|worktree| {
+        let mut lines = worktree.lines();
+        let place = lines.next().and_then(|line| line.strip_prefix("worktree "));
+        place.is_some_and(|place| Path::new(place) == folder)
+            && lines.any(|line| line == "locked" || line.starts_with("locked "))
+    })
 }
 
 /// Collect a fast, secret-redacted inline diff for a worktree (working changes + commits since base).
@@ -237,56 +305,92 @@ pub fn collect_worktree_diff(
     if !worktree_path.exists() {
         return WorktreeDiffSummary::default();
     }
+    read_worktree_diff(worktree_path, base_commit).unwrap_or_else(|why| WorktreeDiffSummary {
+        diff_text: redact_proof_text(&format!("Git cannot show the changes: {why}")),
+        ..WorktreeDiffSummary::default()
+    })
+}
 
+/// The names of the changed files and the text of the changes, from what `git diff --raw --patch -z` printed. The text
+/// alone does not name a file that was deleted, or of which only the mode changed.
+fn names_and_patch(printed: &str) -> (Vec<&str>, &str) {
+    let mut names = Vec::new();
+    let mut rest = printed;
+    while let Some((about, after)) = rest
+        .strip_prefix(':')
+        .and_then(|rest| rest.split_once('\0'))
+    {
+        // A renamed or copied file has its old name first.
+        let is_pair = about
+            .rsplit(' ')
+            .next()
+            .is_some_and(|kind| kind.starts_with(['R', 'C']));
+        let mut parts = after.splitn(if is_pair { 3 } else { 2 }, '\0');
+        names.extend(parts.next().filter(|_| !is_pair).or_else(|| parts.next()));
+        rest = parts.next().unwrap_or_default();
+    }
+    (names, rest.strip_prefix('\0').unwrap_or(rest))
+}
+
+/// As [`collect_worktree_diff`].
+///
+/// # Errors
+///
+/// Git cannot tell.
+pub(super) fn read_worktree_diff(
+    worktree_path: &Path,
+    base_commit: Option<&str>,
+) -> Result<WorktreeDiffSummary, String> {
     let mut changed_files = Vec::new();
     let mut added = 0u64;
     let mut removed = 0u64;
     let mut combined_diff = String::new();
 
-    // 1. Tracked diff against base_commit (or HEAD) in ONE git spawn — parse changed files and
-    //    +/- line counts straight from unified diff output (eliminates redundant `--numstat` spawn).
+    // 1. Tracked diff against base_commit (or HEAD) in ONE git spawn: the names, then the text whose lines are
+    //    counted.
     let base_ref = base_commit.unwrap_or("HEAD");
-    if let Ok(diff_out) = git_stdout(worktree_path, &["diff", "--unified=3", base_ref]) {
-        for line in diff_out.lines() {
-            if let Some(rest) = line.strip_prefix("+++ b/") {
-                let clean = redact_proof_text(rest.trim());
-                if !clean.is_empty() && !changed_files.contains(&clean) {
-                    changed_files.push(clean);
-                }
-            } else if line.starts_with('+') && !line.starts_with("+++") {
-                added = added.saturating_add(1);
-            } else if line.starts_with('-') && !line.starts_with("---") {
-                removed = removed.saturating_add(1);
-            }
+    let named = ["diff", "--raw", "--patch", "--unified=3", "-z", base_ref];
+    let named = git_stdout(worktree_path, &named)?;
+    let (names, diff_out) = names_and_patch(&named);
+    for name in names {
+        let clean = redact_proof_text(name);
+        if !changed_files.contains(&clean) {
+            changed_files.push(clean);
         }
-        combined_diff.push_str(&diff_out);
     }
+    for line in diff_out.lines() {
+        if line.starts_with('+') && !line.starts_with("+++") {
+            added = added.saturating_add(1);
+        } else if line.starts_with('-') && !line.starts_with("---") {
+            removed = removed.saturating_add(1);
+        }
+    }
+    combined_diff.push_str(diff_out);
 
     // 2. Include untracked new files cleanly so newly created artifacts show in inline diff.
-    if let Ok(untracked) = git_stdout(
+    let untracked = git_stdout(
         worktree_path,
         &["ls-files", "--others", "--exclude-standard"],
-    ) {
-        for rel in untracked.lines().map(str::trim).filter(|l| !l.is_empty()) {
-            let clean_rel = redact_proof_text(rel);
-            if !changed_files.contains(&clean_rel) {
-                changed_files.push(clean_rel.clone());
-            }
-            let full = worktree_path.join(rel);
-            if let Ok(bytes) = std::fs::read(&full)
-                && bytes.len() <= 64 * 1024
-                && let Ok(text) = std::str::from_utf8(&bytes)
-            {
-                let line_count = text.lines().count() as u64;
-                added = added.saturating_add(line_count);
-                combined_diff.push_str(&format!(
-                    "\ndiff --git a/{rel} b/{rel}\nnew file mode 100644\n--- /dev/null\n+++ b/{rel}\n@@ -0,0 +1,{line_count} @@\n"
-                ));
-                for l in text.lines().take(200) {
-                    combined_diff.push('+');
-                    combined_diff.push_str(l);
-                    combined_diff.push('\n');
-                }
+    )?;
+    for rel in untracked.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let clean_rel = redact_proof_text(rel);
+        if !changed_files.contains(&clean_rel) {
+            changed_files.push(clean_rel.clone());
+        }
+        let full = worktree_path.join(rel);
+        if let Ok(bytes) = std::fs::read(&full)
+            && bytes.len() <= 64 * 1024
+            && let Ok(text) = std::str::from_utf8(&bytes)
+        {
+            let line_count = text.lines().count() as u64;
+            added = added.saturating_add(line_count);
+            combined_diff.push_str(&format!(
+                "\ndiff --git a/{rel} b/{rel}\nnew file mode 100644\n--- /dev/null\n+++ b/{rel}\n@@ -0,0 +1,{line_count} @@\n"
+            ));
+            for l in text.lines().take(200) {
+                combined_diff.push('+');
+                combined_diff.push_str(l);
+                combined_diff.push('\n');
             }
         }
     }
@@ -303,13 +407,13 @@ pub fn collect_worktree_diff(
         combined_diff.as_str()
     };
 
-    WorktreeDiffSummary {
+    Ok(WorktreeDiffSummary {
         changed_files,
         added,
         removed,
         diff_text: redact_proof_text(slice),
         truncated,
-    }
+    })
 }
 
 /// Build the pre-filled commit message and PR body including task summary + spend/egress receipt.
@@ -325,12 +429,13 @@ pub fn build_finish_receipt(
     gate_blocked: u64,
 ) -> (String, String, String) {
     let clean_title = redact_proof_text(title);
+    let spent = spent_micro_usd.map_or_else(
+        || "unknown".to_string(),
+        |spent| dollars(spent, Digits::Cents),
+    );
+    let cap = dollars(cap_micro_usd, Digits::Exact);
     let commit_msg = format!(
-        "{clean_title}\n\nSpend: {} / {} hard cap (recode-kernel)\nEgress: {egress_allowed} allowed · {egress_blocked} blocked (orbd) · {gate_blocked} gated (recode-gate)\n",
-        spent_micro_usd
-            .map(format_micro_usd)
-            .unwrap_or_else(|| "unknown".to_string()),
-        format_micro_usd(cap_micro_usd),
+        "{clean_title}\n\nSpend: {spent} / {cap} hard cap (recode-kernel)\nEgress: {egress_allowed} allowed · {egress_blocked} blocked (orbd) · {gate_blocked} gated (recode-gate)\n",
     );
     let pr_title = clean_title.clone();
     let test_line = card
@@ -338,11 +443,7 @@ pub fn build_finish_receipt(
         .unwrap_or_else(|| "not recorded".to_string());
     let prompt_excerpt: String = redact_proof_text(prompt).chars().take(600).collect();
     let pr_body = format!(
-        "## Summary\n{prompt_excerpt}\n\n## Verified Walk Away Receipt\n- **Hard Spend Fuse (`recode-kernel`):** {} / {}\n- **Egress Containment (`orbd`):** {egress_allowed} allowed · {egress_blocked} blocked\n- **Action Gate (`recode-gate`):** {gate_blocked} clipped\n- **Tests:** {test_line}\n",
-        spent_micro_usd
-            .map(format_micro_usd)
-            .unwrap_or_else(|| "unknown".to_string()),
-        format_micro_usd(cap_micro_usd),
+        "## Summary\n{prompt_excerpt}\n\n## Verified Walk Away Receipt\n- **Hard Spend Fuse (`recode-kernel`):** {spent} / {cap}\n- **Egress Containment (`orbd`):** {egress_allowed} allowed · {egress_blocked} blocked\n- **Action Gate (`recode-gate`):** {gate_blocked} clipped\n- **Tests:** {test_line}\n",
     );
     (commit_msg, pr_title, pr_body)
 }
@@ -394,26 +495,19 @@ pub fn execute_finish_line(
         });
     }
 
-    // Stage all changes inside the isolated worktree only.
-    git_run(worktree_path, &["add", "-A"])?;
-    let staged_status = git_stdout(worktree_path, &["status", "--porcelain"]).unwrap_or_default();
-    let commit_sha = if !staged_status.trim().is_empty() {
-        git_run(
-            worktree_path,
-            &[
-                "-c",
-                "user.name=Recodeing Walk Away",
-                "-c",
-                "user.email=walkaway@recodeing.local",
-                "commit",
-                "-m",
-                &commit_message,
-            ],
-        )?;
-        git_stdout(worktree_path, &["rev-parse", "--short", "HEAD"]).ok()
-    } else {
-        git_stdout(worktree_path, &["rev-parse", "--short", "HEAD"]).ok()
-    };
+    if !req.local_commit_only {
+        // Before the commit: its message is pushed as well.
+        outgoing::check_texts(&[
+            ("the commit message", &commit_message),
+            ("the title of the pull request", &pr_title),
+            ("the text of the pull request", &pr_body),
+        ])
+        .map_err(|refused| refused.to_string())?;
+    }
+
+    checkout::commit_all(worktree_path, branch, OWN_NAME, &commit_message)
+        .map_err(|why| format!("nothing was pushed: {why}. The run's folder is as it was"))?;
+    let commit_sha = git_stdout(worktree_path, &["rev-parse", "--short", "HEAD"]).ok();
 
     if req.local_commit_only {
         return Ok(FinishLineResult {
@@ -432,8 +526,9 @@ pub fn execute_finish_line(
     }
 
     // Push isolated branch to origin.
-    git_run(worktree_path, &["push", "-u", "origin", branch])
-        .map_err(|e| format!("committed locally, but git push failed: {e}"))?;
+    outgoing::check(worktree_path, &format!("refs/heads/{branch}"), "origin")
+        .and_then(|checked| checked.following().send())
+        .map_err(|e| format!("committed locally, but {e}"))?;
 
     // Open PR using local `gh` auth.
     let mut gh_args = vec![
@@ -491,6 +586,7 @@ fn resolve_git_root(dir: &Path) -> Result<PathBuf, String> {
     Ok(PathBuf::from(out.trim()))
 }
 
+/// Not [`checkout::git`]: the error names the command and has all that Git said.
 fn git_stdout(dir: &Path, args: &[&str]) -> Result<String, String> {
     let out = Command::new("git")
         .args(args)
@@ -498,8 +594,8 @@ fn git_stdout(dir: &Path, args: &[&str]) -> Result<String, String> {
         .output()
         .map_err(|e| format!("git {:?} failed to start: {e}", args))?;
     if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(format!("git {:?} failed: {stderr}", args));
+        let said = checkout::said_by(&out);
+        return Err(format!("git {args:?} failed: {said}"));
     }
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
@@ -507,3 +603,7 @@ fn git_stdout(dir: &Path, args: &[&str]) -> Result<String, String> {
 fn git_run(dir: &Path, args: &[&str]) -> Result<(), String> {
     git_stdout(dir, args).map(|_| ())
 }
+
+#[cfg(all(test, unix))]
+#[path = "walkaway_loss_tests.rs"]
+mod loss_tests;

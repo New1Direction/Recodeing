@@ -56,9 +56,14 @@ async fn a_refusal_hands_the_request_to_the_other_model_for_the_rest_of_the_sess
     ));
     let (mut agent, _temp) = agent_on(main.clone());
     agent.set_on_refusal(Some(switch_to(&other)));
+    assert_eq!(agent.model_in_use().unwrap(), ModelRef::new("mock", "opus"));
 
     let (result, notices) = turn(&mut agent, "install the app").await;
     result.unwrap();
+    assert_eq!(
+        agent.model_in_use().unwrap(),
+        ModelRef::new("deepseek", "deepseek-flash")
+    );
     assert_eq!(
         notices,
         vec![

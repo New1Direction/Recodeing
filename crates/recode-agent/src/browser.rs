@@ -2,10 +2,11 @@
 //! take pictures. Used by `verify_ui` and the riff tool `check_page`.
 //!
 //! It speaks the Chrome DevTools Protocol over a WebSocket to `127.0.0.1`, on a port the browser
-//! picks, with an empty profile that is deleted afterwards. The browser stops when [`Browser`] is
-//! dropped.
+//! picks, with an empty profile that is deleted afterwards. The browser and the processes it starts are
+//! killed when [`Browser`] is dropped, and when Recodeing ends.
 
 use base64::Engine;
+use recode_gate::programs::Program;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,18 +14,20 @@ use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::process::{Child, Command};
+use tokio::process::Command;
 
 const CDP_CMD_TIMEOUT: Duration = Duration::from_secs(8);
 /// How often to look for the port, 75 ms apart.
 const PORT_TRIES: usize = 40;
+/// How much is read from the browser at once. In a `Vec`: an array would make every wait for it larger.
+const READ_AT_ONCE: usize = 8 * 1024;
 const MAX_WS_FRAME_BYTES: usize = 16 * 1024 * 1024;
 
 /// A running browser and its one page.
 pub(crate) struct Browser {
     pub(crate) ws: LoopbackWs,
     // Dropped after the socket: the process first, then its profile folder.
-    _child: Child,
+    _program: Program,
     _profile: tempfile::TempDir,
 }
 
@@ -33,7 +36,8 @@ impl Browser {
     pub(crate) async fn open(bin: &Path, width: u32, height: u32) -> Result<Self, String> {
         let profile = recode_tools::private_tempdir("recode-cdp-", None)
             .map_err(|e| format!("temp profile failed: {e}"))?;
-        let child = Command::new(bin)
+        let mut command = Command::new(bin);
+        command
             .args([
                 "--headless=new",
                 "--disable-gpu",
@@ -46,12 +50,11 @@ impl Browser {
                 &format!("--user-data-dir={}", profile.path().display()),
                 "about:blank",
             ])
-            .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|e| format!("Failed spawning headless browser: {e}"))?;
+            .stderr(Stdio::null());
+        let program = Program::start(&mut command, Stdio::null())
+            .map_err(|e| format!("Failed spawning headless browser: {e}"))?
+            .killed_at_once();
 
         let port_file = profile.path().join("DevToolsActivePort");
         let mut port = None;
@@ -65,7 +68,7 @@ impl Browser {
             }
             tokio::time::sleep(Duration::from_millis(75)).await;
         }
-        // Dropping `child` on an early return stops the browser.
+        // Dropping `program` on an early return stops the browser.
         let port = port.ok_or("Headless Chromium did not publish DevToolsActivePort")?;
 
         let mut ws_path = Err("waiting for target".to_owned());
@@ -82,7 +85,7 @@ impl Browser {
         }
         Ok(Browser {
             ws,
-            _child: child,
+            _program: program,
             _profile: profile,
         })
     }
@@ -125,6 +128,10 @@ impl LoopbackWs {
     /// From now on the page can load files only from `project`, and there none whose name says it
     /// holds a secret. The browser runs outside the command sandbox, so without this a page could
     /// frame a key file and have it photographed for the model.
+    #[cfg_attr(
+        not(feature = "riff-tools"),
+        allow(dead_code, reason = "for the tools of riffs")
+    )]
     pub(crate) async fn keep_files_in(&mut self, project: &Path) -> Result<(), String> {
         let project = project
             .canonicalize()
@@ -295,7 +302,7 @@ impl LoopbackWs {
     }
 
     async fn ensure_bytes(&mut self, needed: usize) -> Result<(), String> {
-        let mut tmp = [0u8; 8192];
+        let mut tmp = vec![0u8; READ_AT_ONCE];
         while self.read_buf.len() < needed {
             let n = self
                 .stream
@@ -486,7 +493,7 @@ impl LoopbackWs {
 /// `Connection: close`, so waiting for the end of the stream could wait forever.
 async fn read_answer(stream: &mut TcpStream) -> std::io::Result<Vec<u8>> {
     let mut raw = Vec::new();
-    let mut part = [0u8; 4096];
+    let mut part = vec![0u8; READ_AT_ONCE];
     loop {
         if let Some(head) = raw.windows(4).position(|at| at == b"\r\n\r\n") {
             let length = String::from_utf8_lossy(&raw[..head])
@@ -543,4 +550,29 @@ pub(crate) fn first_line(s: &str) -> String {
         .chars()
         .take(180)
         .collect()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    /// As a browser has its pages in processes of their own.
+    #[tokio::test]
+    async fn a_browser_is_stopped_with_what_it_started() {
+        let folder = tempfile::tempdir().unwrap();
+        let [bin, begun, late] = ["browser", "begun", "late"].map(|name| folder.path().join(name));
+        let script = format!(
+            "#!/bin/sh\nsh -c 'touch \"{}\"; sleep 5; touch \"{}\"'\n",
+            begun.display(),
+            late.display()
+        );
+        fs::write(&bin, script).unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        let error = Browser::open(&bin, 800, 600).await.map(|_| ()).unwrap_err();
+        assert!(error.contains("DevToolsActivePort"), "{error}");
+        assert!(begun.exists());
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        assert!(!late.exists(), "it went on");
+    }
 }

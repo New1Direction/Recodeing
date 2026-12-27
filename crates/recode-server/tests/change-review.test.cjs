@@ -2,6 +2,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const review = require("../ui/change-review.js");
+const { dashboardScript } = require("./page_script.cjs");
 
 // A tiny stand-in for the DOM: enough for renderProposedChanges, with no innerHTML at all, so
 // anything rendered can only have gone in as text.
@@ -252,7 +253,7 @@ test("any other set of permission answers is refused", () => {
 });
 
 test("the dashboard checks a permission request's answers with the same rule", () => {
-  const dashboard = require("node:fs").readFileSync(require("node:path").join(__dirname, "../ui/dashboard.js"), "utf8");
+  const dashboard = dashboardScript();
   assert.match(dashboard, /RecodeChangeReview\?\.permissionAnswers\?\.\(q\.options\)/);
   // Without the helper the page still accepts the plain pair, and nothing else.
   assert.match(dashboard, /\?\? \(q\.options\.length === 2 && q\.options\[0\] === "Allow once" && q\.options\[1\] === "Deny"\)/);

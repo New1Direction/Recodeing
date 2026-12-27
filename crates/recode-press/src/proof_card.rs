@@ -1,27 +1,22 @@
 //! Verified Proof Cards published into Pressings on Walk Away run completion or halt.
 //!
-//! Every Proof Card is scrubbed of API keys, auth headers, and local user home paths before
-//! being serialized to HTML, JSON, or PNG.
+//! Every Proof Card is scrubbed of what has the shape of a secret, by the shared rules in
+//! `recode_tape::redact`, and of the names of home folders before it is serialized to HTML, JSON, or PNG.
+//!
+//! Limit: a secret that has no known shape and stands beside no name such as `token` stays.
 
 use crate::proof_png::render_proof_card_png_pre_redacted;
 use crate::{Kind, NewFile, Press, PressError, PublishRequest, Published};
+use recode_core::dollars::{Digits, dollars, dollars_change};
 use recode_core::walkaway::{
-    ClimbArmScore, ProofCardPayload, RaceComparisonPayload, WalkAwayRunState, format_micro_usd,
-    tests_line,
+    ClimbArmScore, ProofCardPayload, RaceComparisonPayload, WalkAwayRunState, tests_line,
 };
+use recode_tape::redact::redact_strict;
 use std::borrow::Cow;
 
-/// Scrub API keys, bearer tokens, private key headers, and local user home paths from text.
+/// `input` without anything that has the shape of a secret ([`redact_strict`]) and with `~` for each home folder.
 pub fn redact_proof_text(input: &str) -> String {
-    if input.is_empty() {
-        return String::new();
-    }
-    let mut cur: Cow<'_, str> = Cow::Borrowed(input);
-    cur = redact_user_paths_cow(cur);
-    cur = redact_private_key_blocks_cow(cur);
-    cur = redact_bearer_and_kv_secrets_cow(cur);
-    cur = redact_known_token_prefixes_cow(cur);
-    cur.into_owned()
+    redact_strict(&redact_user_paths_cow(Cow::Borrowed(input)))
 }
 
 /// Return a deep copy of `card` with every human-visible text field scrubbed of secrets and
@@ -117,14 +112,7 @@ fn render_proof_card_html_pre_redacted(clean: &ProofCardPayload) -> String {
         WalkAwayRunState::Failed | WalkAwayRunState::Cancelled => "bad",
         WalkAwayRunState::Running | WalkAwayRunState::Resumed => "info",
     };
-    let spend_text = match clean.spent_micro_usd {
-        Some(s) => format!(
-            "{} / {}",
-            format_micro_usd(s),
-            format_micro_usd(clean.cap_micro_usd)
-        ),
-        None => format!("unknown / {}", format_micro_usd(clean.cap_micro_usd)),
-    };
+    let spend_text = spend_of_cap(clean, "unknown");
     let duration_text = format_duration_ms(clean.duration_ms);
     let tests_text = tests_line(&clean.tests_status, clean.tests_passed, clean.tests_failed);
     let egress_text = format!(
@@ -317,7 +305,7 @@ fn render_race_html(race: &RaceComparisonPayload) -> String {
     let delta = format!(
         "Cost delta: {} · Latency delta: {}",
         race.cost_delta_micro_usd
-            .map(format_signed_micro_usd)
+            .map(|delta| dollars_change(delta, Digits::Cents))
             .unwrap_or_else(|| "n/a".to_string()),
         race.latency_delta_ms
             .map(|d| format!("{d:+}ms"))
@@ -337,7 +325,7 @@ fn render_arm_html(arm: &ClimbArmScore) -> String {
         .unwrap_or_else(|| "unscored".to_string());
     let spend = arm
         .spent_micro_usd
-        .map(format_micro_usd)
+        .map(|spent| dollars(spent, Digits::Cents))
         .unwrap_or_else(|| "unknown".to_string());
     let cls = if arm.winner { "arm winner" } else { "arm" };
     let crown = match arm.crown() {
@@ -347,10 +335,11 @@ fn render_arm_html(arm: &ClimbArmScore) -> String {
     format!(
         "<div class=\"{cls}\"><strong>{}/{}</strong><span class=\"muted\">{crown}</span>\
          <div class=\"meta\" style=\"margin-top:6px\"><span>Climb: <strong>{score}</strong></span>\
-         <span>Spend: {spend}</span><span>Time: {}</span>\
+         <span>Spend: {}</span><span>Time: {}</span>\
          <span>Tests: {}</span><span>Diff: +{}/-{}</span></div></div>",
         escape_html(&arm.provider),
         escape_html(&arm.model),
+        escape_html(&spend),
         escape_html(&format_duration_ms(arm.duration_ms)),
         escape_html(&arm.tests_line()),
         arm.diff_added,
@@ -369,10 +358,13 @@ pub(crate) fn format_duration_ms(ms: u64) -> String {
     }
 }
 
-pub(crate) fn format_signed_micro_usd(delta: i64) -> String {
-    let sign = if delta < 0 { "-" } else { "+" };
-    let abs = delta.unsigned_abs();
-    format!("{sign}{}", format_micro_usd(abs))
+/// What a run spent and its cap: `$1.84 / $5.00`. `unknown` is the word for a cost nobody knows.
+pub(crate) fn spend_of_cap(card: &ProofCardPayload, unknown: &str) -> String {
+    let spent = card.spent_micro_usd.map_or_else(
+        || unknown.to_string(),
+        |spent| dollars(spent, Digits::Cents),
+    );
+    format!("{spent} / {}", dollars(card.cap_micro_usd, Digits::Exact))
 }
 
 fn escape_html(s: &str) -> String {
@@ -480,135 +472,6 @@ fn replace_windows_user_path(input: &str) -> String {
     out
 }
 
-fn redact_private_key_blocks_cow(cur: Cow<'_, str>) -> Cow<'_, str> {
-    if !cur.contains("-----BEGIN ") {
-        return cur;
-    }
-    let input: &str = &cur;
-    let mut out = String::with_capacity(input.len());
-    let mut rest = input;
-    while let Some(start) = rest.find("-----BEGIN ") {
-        out.push_str(&rest[..start]);
-        let tail = &rest[start..];
-        if let Some(end_marker) = tail.find("-----END ") {
-            let after_end = &tail[end_marker..];
-            if let Some(nl) = after_end.find('\n') {
-                out.push_str("[REDACTED_PRIVATE_KEY]");
-                rest = &after_end[nl + 1..];
-                continue;
-            }
-            out.push_str("[REDACTED_PRIVATE_KEY]");
-            return Cow::Owned(out);
-        }
-        out.push_str("[REDACTED_PRIVATE_KEY]");
-        return Cow::Owned(out);
-    }
-    out.push_str(rest);
-    Cow::Owned(out)
-}
-
-fn redact_bearer_and_kv_secrets_cow(mut cur: Cow<'_, str>) -> Cow<'_, str> {
-    // Fast-path: none of these markers can match unless `:` or `=` or `Bearer ` appears.
-    if !cur.as_bytes().iter().any(|&b| b == b'=' || b == b' ') {
-        return cur;
-    }
-    for marker in [
-        "Authorization: Bearer ",
-        "authorization: bearer ",
-        "Bearer ",
-        "x-api-key: ",
-        "X-Api-Key: ",
-        "ANTHROPIC_API_KEY=",
-        "OPENAI_API_KEY=",
-        "GEMINI_API_KEY=",
-        "GITHUB_TOKEN=",
-        "GH_TOKEN=",
-        "AWS_SECRET_ACCESS_KEY=",
-        "api_key=",
-        "token=",
-        "secret=",
-    ] {
-        if cur.contains(marker) {
-            cur = Cow::Owned(redact_after_marker(&cur, marker));
-        }
-    }
-    cur
-}
-
-fn redact_after_marker(input: &str, marker: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut rest = input;
-    while let Some(idx) = rest.find(marker) {
-        out.push_str(&rest[..idx + marker.len()]);
-        let after = &rest[idx + marker.len()..];
-        let tok_len = after
-            .bytes()
-            .take_while(|b| {
-                !matches!(
-                    b,
-                    b' ' | b'\t' | b'\r' | b'\n' | b'"' | b'\'' | b',' | b';' | b')' | b'}'
-                )
-            })
-            .count();
-        if tok_len >= 6 {
-            out.push_str("[REDACTED]");
-            rest = &after[tok_len..];
-        } else {
-            rest = after;
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-fn redact_known_token_prefixes_cow(mut cur: Cow<'_, str>) -> Cow<'_, str> {
-    for (prefix, min_tail) in [
-        ("sk-ant-", 8_usize),
-        ("sk-proj-", 8),
-        ("sk-", 14),
-        ("github_pat_", 12),
-        ("ghp_", 12),
-        ("gho_", 12),
-        ("ghu_", 12),
-        ("ghs_", 12),
-        ("ghr_", 12),
-        ("AKIA", 16),
-        ("ASIA", 16),
-        ("AIza", 20),
-        ("xoxb-", 10),
-        ("xoxp-", 10),
-        ("xoxa-", 10),
-    ] {
-        if cur.contains(prefix) {
-            cur = Cow::Owned(replace_token_prefix(&cur, prefix, min_tail));
-        }
-    }
-    cur
-}
-
-fn replace_token_prefix(input: &str, prefix: &str, min_tail: usize) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut rest = input;
-    while let Some(idx) = rest.find(prefix) {
-        let prev_ok = idx == 0 || !rest.as_bytes()[idx - 1].is_ascii_alphanumeric();
-        out.push_str(&rest[..idx]);
-        let after = &rest[idx + prefix.len()..];
-        let tail_len = after
-            .bytes()
-            .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-            .count();
-        if prev_ok && tail_len >= min_tail {
-            out.push_str("[REDACTED]");
-            rest = &after[tail_len..];
-        } else {
-            out.push_str(prefix);
-            rest = after;
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -629,6 +492,55 @@ mod tests {
         assert!(!scrubbed.contains("/home/bob"));
         assert!(scrubbed.contains("~/dev/Recodeing/src/main.rs"));
         assert!(scrubbed.contains("~/work/app.rs"));
+    }
+
+    #[test]
+    fn hides_what_every_shared_case_says() {
+        let cases = include_str!("../../recode-tape/tests/recode-redact-v1.json");
+        let cases: serde_json::Value = serde_json::from_str(cases).unwrap();
+        for case in cases["strict_cases"].as_array().unwrap() {
+            let input = case["input"].as_str().unwrap();
+            let expected = case["output"].as_str().unwrap_or(input);
+            assert_eq!(redact_proof_text(input), expected, "{}", case["name"]);
+        }
+    }
+
+    #[test]
+    fn hides_keys_of_other_services_and_a_password_beside_its_name() {
+        for (before, secret) in [
+            ("password=", "hunter2"),
+            ("", "sk_live_0123456789abcdef"),
+            ("", "glpat-0123456789abcdef"),
+            ("", "npm_0123456789abcdefghij"),
+            ("", "hf_0123456789abcdefghij"),
+            ("postgres://", "app:hunter2@db.invalid/app"),
+        ] {
+            let shown = redact_proof_text(&format!("see {before}{secret} here"));
+            let hidden = secret.split('@').next().unwrap();
+            assert!(!shown.contains(hidden), "{shown}");
+            assert!(
+                shown.starts_with(&format!("see {before}[REDACTED:")),
+                "{shown}"
+            );
+            assert!(shown.ends_with(" here"), "{shown}");
+        }
+    }
+
+    #[test]
+    fn hides_a_secret_that_has_a_home_folder_in_or_beside_it() {
+        for (input, shown) in [
+            ("token=/home/bob/a1b2c3", "token=[REDACTED:named_secret]"),
+            (
+                "/Users/bob/x?token=a1b2c3",
+                "~/x?token=[REDACTED:named_secret]",
+            ),
+            (
+                "C:\\Users\\bob\\.env: npm_0123456789abcdefghij",
+                "~\\.env: [REDACTED:service_token]",
+            ),
+        ] {
+            assert_eq!(redact_proof_text(input), shown);
+        }
     }
 
     #[test]
@@ -674,5 +586,32 @@ mod tests {
         assert!(!html_part.text.contains("/Users/secretuser"));
         assert!(html_part.text.contains("$1.84 / $5.00"));
         assert!(html_part.text.contains("2 allowed"));
+
+        // A small cost is not shown as nothing, and a cap is shown as it is.
+        let race = serde_json::json!({
+            "race_id": "race-1", "cost_delta_micro_usd": -9_000, "latency_delta_ms": null,
+            "winner_run_id": null, "discarded_run_ids": [],
+            "arms": [{
+                "run_id": "wa-a", "provider": "claude", "model": "sonnet-4", "branch": "recode/a",
+                "worktree_path": "wt-a", "tests_passed": 0, "tests_failed": 0, "duration_ms": 0,
+                "spent_micro_usd": 50, "diff_files": 0, "diff_added": 0, "diff_removed": 0,
+                "egress_allowed": 0, "egress_blocked": 0, "winner": false,
+            }],
+        });
+        let small = ProofCardPayload {
+            spent_micro_usd: Some(9_000),
+            cap_micro_usd: 2_005_000,
+            race: Some(serde_json::from_value(race).unwrap()),
+            ..card.clone()
+        };
+        let html = render_proof_card_html(&small);
+        assert!(html.contains("$0.0090 / $2.005"), "{html}");
+        assert!(html.contains("Spend: &lt;$0.0001<"), "{html}");
+        assert!(html.contains("Cost delta: -$0.0090 "), "{html}");
+        let unknown = ProofCardPayload {
+            spent_micro_usd: None,
+            ..card
+        };
+        assert!(render_proof_card_html(&unknown).contains("unknown / $5.00"));
     }
 }

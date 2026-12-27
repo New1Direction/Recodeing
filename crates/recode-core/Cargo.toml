@@ -10,6 +10,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# What only Walk Away uses, which is behind the labs switch. A build that has it (`recode-server/labs`) asks for it.
+labs = []
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true

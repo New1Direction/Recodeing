@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const visuals = require("../ui/chat-visuals.js");
+const { dashboardScript } = require("./page_script.cjs");
 // Adds the diagram reader to `visuals`, as its script tag does in the page.
 require("../ui/chat-diagrams.js");
 
@@ -416,7 +417,7 @@ test("without chat-diagrams.js a diagram stays code and says so; charts still dr
 
 /** dashboard.js's renderMarkdown, with chat-visuals.js loaded, against the fake document. */
 function dashboardMarkdown() {
-  const source = fs.readFileSync(path.join(__dirname, "../ui/dashboard.js"), "utf8");
+  const source = dashboardScript();
   const start = source.indexOf("function inlineCopy(");
   const end = source.indexOf("\nfunction ", source.indexOf("function renderMarkdown(") + 25);
   const doc = fakeDocument();

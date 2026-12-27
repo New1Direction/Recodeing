@@ -33,6 +33,17 @@ pub struct PrRequest {
     pub body: String,
 }
 
+impl PrRequest {
+    /// Refuse it if a credential is in what GitHub would show.
+    pub fn check(&self) -> Result<()> {
+        recode_tape::outgoing::check_texts(&[
+            ("the title of the pull request", &self.title),
+            ("the text of the pull request", &self.body),
+        ])?;
+        Ok(())
+    }
+}
+
 /// An open issue.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Issue {
@@ -399,6 +410,7 @@ impl GitHub for GhCli {
     }
 
     fn create_pr(&self, repo: &str, request: &PrRequest) -> Result<PullRequest> {
+        request.check()?;
         gh(
             &[
                 "pr",

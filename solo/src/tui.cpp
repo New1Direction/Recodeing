@@ -11,6 +11,8 @@
 #include <cstring>
 #include <map>
 
+#include "provider.hpp"
+
 namespace solo {
 
 namespace {
@@ -290,7 +292,8 @@ struct Terminal {
       print(cat({"\n", kBold, who == "user" ? "you" : who, kReset, " ", plain(one_line(event["text"].str(), 2000))}));
     } else if (type == "steer") {
       flush_live();
-      print(cat({kBold, "you", kReset, kDim, " (read now) ", kReset, plain(one_line(event["text"].str(), 500))}));
+      std::string who = event["origin"].str();
+      print(cat({kBold, who == "user" ? "you" : who, kReset, kDim, " (read now) ", kReset, plain(one_line(event["text"].str(), 500))}));
     } else if (type == "call.start") {
       flush_live();
       Json args = event["args"];
@@ -315,7 +318,7 @@ struct Terminal {
     } else if (type == "approval.done") {
       approval.clear();
       draw_again();
-    } else if (type == "notice") {
+    } else if (type == "notice" || type == "swarm.notice") {
       flush_live();
       print(cat({kDim, "- ", plain(event["text"].str()), kReset}));
     } else if (type == "check.start") {
@@ -360,12 +363,11 @@ struct Terminal {
     if (files > 0) out += cat({" · ", num(files), files == 1 ? " file +" : " files +", num(added), " -", num(removed)});
     if (commands > 0) out += cat({" · ", num(commands), commands == 1 ? " command" : " commands", failed > 0 ? cat({", ", num(failed), " failed"}) : std::string()});
     if (tests > 0) out += cat({" · tests ", num(passed), "/", num(tests)});
-    i64 tokens = r["tokens"]["input"].integer() + r["tokens"]["output"].integer() + r["tokens"]["cache_read"].integer() + r["tokens"]["cache_write"].integer();
-    out += cat({" · ", r["tokens"]["known"].boolean() ? "" : "at least ", num(tokens), " tokens"});
+    u64 tokens = 0;
+    for (sv part : {sv("input"), sv("output"), sv("cache_read"), sv("cache_write")}) tokens = plus(tokens, r["tokens"][part].count().value_or(0));
+    out += cat({" · ", r["tokens"]["known"].boolean() && tokens != ~u64{0} ? "" : "at least ", unum(tokens), " tokens"});
     if (std::optional<u64> cost = r["cost_micro_usd"].count()) {
-      char text[32];
-      snprintf(text, sizeof text, " · $%.4f", static_cast<double>(*cost) / 1e6);
-      out += text;
+      out += cat({" · ", dollars(*cost, Digits::four)});
     } else {
       out += " · cost unknown";
     }

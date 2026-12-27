@@ -204,6 +204,15 @@ impl Controller {
             .integrated_commit
             .clone()
             .unwrap_or_else(|| rel.source_commit.clone());
+        // What the deployer uploads leaves this computer here, long before anything is pushed.
+        if let Err(refused) = git::ready_to_upload(&wt, &commit) {
+            let reason = match &refused {
+                BotsError::Outgoing(refused) => refused.reason(),
+                other => other.to_string(),
+            };
+            let reason = format!("nothing was uploaded, because {reason}");
+            return self.fail_release(bot, &task, rel, ReleaseState::Staging, &reason);
+        }
         let staged = match self.deployer.stage(&StageRequest {
             worktree: wt,
             commit: commit.clone(),
@@ -359,9 +368,12 @@ impl Controller {
             .unwrap_or(&rel.source_commit);
         let project = Path::new(&bot.project_path);
         let wt = self.release_worktree_dir(&bot.id, &rel.id);
-        if wt.exists()
-            && let Err(e) = git::advance_base_and_push(&wt, project, &bot.base_branch, commit)
-        {
+        // The commit is in the project's repository, also when somebody has cleared the folder away.
+        let from = if wt.exists() { wt.as_path() } else { project };
+        if let Err(e) = git::advance_base_and_push(from, project, &bot.base_branch, commit) {
+            if let BotsError::BaseInUse(why) = &e {
+                return self.hold_release(bot, &task, rel, why, now);
+            }
             return self.fail_release(
                 bot,
                 &task,
@@ -582,6 +594,73 @@ impl Controller {
                 title: &format!("Rolled back: {}", task.title),
                 body: &format!("Restored {prev_id}. {reason}"),
                 url: bot.cloud.delivery.production_url.as_deref(),
+            },
+        );
+        Ok(())
+    }
+
+    /// Something in a folder of the person is in the way of the base branch. The staged build is as good as
+    /// before, so the release waits for an approval, and nothing is lost by asking again.
+    fn hold_release(
+        &mut self,
+        bot: &Bot,
+        task: &Task,
+        rel: &Release,
+        why: &str,
+        now: i64,
+    ) -> Result<()> {
+        let title = format!("Release waits for you: {}", task.title);
+        let base = &bot.base_branch;
+        immediate(&mut self.conn, |tx| {
+            releases::transition(
+                tx,
+                &rel.id,
+                ReleaseState::Promoting,
+                ReleaseState::AwaitingPromote,
+            )?;
+            note(
+                tx,
+                bot,
+                &task.id,
+                "release_waiting",
+                &format!("Release for \"{}\" waits: {why}.", task.title),
+            )?;
+            inbox::create(
+                tx,
+                &inbox::NewItem {
+                    bot_id: &bot.id,
+                    task_id: Some(&task.id),
+                    kind: "promote_release",
+                    title: &title,
+                    why,
+                    recommendation: &format!(
+                        "Do that, then tap Approve: the same staged build goes on. Do not commit to {base} first, as this release does not fit on it then."
+                    ),
+                    alternatives: vec!["Reject".into()],
+                    target: serde_json::json!({
+                        "release_id": rel.id,
+                        "staged_url": rel.staged_url,
+                        "production_url": bot.cloud.delivery.production_url,
+                        "commit": rel.integrated_commit,
+                    }),
+                    action: Some(promote_action(rel)),
+                    after_text: "Pushes the verified commit to the base branch, promotes this exact staged build, and runs live production health checks with automatic rollback on failure.",
+                    ..inbox::NewItem::default()
+                },
+            )?;
+            Ok(())
+        })?;
+        push_alert(
+            &self.conn,
+            NewNotification {
+                bot_id: &bot.id,
+                task_id: Some(&task.id),
+                event_kind: "release_waiting",
+                // It can wait more than once, and each time is news.
+                dedupe_key: &format!("release_waiting:{}:{now}", rel.id),
+                title: &title,
+                body: why,
+                url: bot.cloud.notify.dashboard_url.as_deref(),
             },
         );
         Ok(())

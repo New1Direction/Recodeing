@@ -1,7 +1,7 @@
 //! Where the Mac app is installed and which version it is, for the readiness report and
 //! `recode update`, which warn when the app and the CLI differ.
 
-use crate::{dashboard, terminal_safe};
+use crate::terminal_safe;
 use std::path::{Path, PathBuf};
 
 pub(crate) fn find_installed_macos_app_in(candidates: &[PathBuf]) -> Option<PathBuf> {
@@ -20,9 +20,19 @@ pub(crate) fn find_installed_macos_app(home: Option<&Path>) -> Option<PathBuf> {
     find_installed_macos_app_in(&candidates)
 }
 
+/// Extract a `<string>` value for `<key>` from a macOS `Info.plist`.
+pub(crate) fn read_plist_string(plist_xml: &str, key: &str) -> Option<String> {
+    let needle = format!("<key>{key}</key>");
+    let (_, after_key) = plist_xml.split_once(&needle)?;
+    let (_, after_open) = after_key.split_once("<string>")?;
+    let (value, _) = after_open.split_once("</string>")?;
+    let trimmed = value.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
 pub(crate) fn macos_app_version(app_path: &Path) -> Option<String> {
     let xml = std::fs::read_to_string(app_path.join("Contents/Info.plist")).ok()?;
-    dashboard::read_plist_string(&xml, "CFBundleShortVersionString")
+    read_plist_string(&xml, "CFBundleShortVersionString")
 }
 
 pub(crate) fn print_local_install_summary(cli_version: &str, exe: Option<&Path>) {

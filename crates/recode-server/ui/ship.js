@@ -3,6 +3,11 @@
 // One Publish card (title + URL slug) with the local `.tar.gz` bundle export and the CLI deploy
 // in a `<details>` disclosure, plus the Developer Git / 5-Chapter PR tab in Pro Dev mode.
 (() => {
+  // The Worker checks no key: see `CLOUDFLARE_WORKER_KV_JS` in app_db_sdk.rs.
+  const WORKER_NOTE =
+    "Everyone who opens the app can read, change and delete all of its data: the Worker asks for no key. " +
+    "Keep nothing private in it.";
+
   const token = () => {
     try { return sessionStorage.getItem("recode-session-token") || ""; } catch { return ""; }
   };
@@ -19,7 +24,9 @@
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.message || data.error || `HTTP ${res.status}`);
+    if (!res.ok) {
+      throw Object.assign(new Error(data.message || data.error || `HTTP ${res.status}`), { data });
+    }
     return data;
   }
 
@@ -36,6 +43,29 @@
     if (title) b.title = title;
     if (onClick) b.addEventListener("click", () => onClick(b));
     return b;
+  }
+
+  // What was not published, or nothing.
+  function leftOut(res) {
+    const lines = Array.isArray(res.left_out) ? res.left_out : [];
+    if (lines.length === 0) return [];
+    return [make("span", null, `Not published: ${lines.join("; ")}`)];
+  }
+
+  // What went wrong. If it is only a key that everyone could read, a button asks for the same again with
+  // the person's word that this is meant. `again` gets what the server wants to hear.
+  function showProblem(out, before, err, again) {
+    out.replaceChildren(make("span", null, `${before}${err.message}`));
+    const { error, confirm } = err.data || {};
+    if (error === "public_token_unconfirmed" && Array.isArray(confirm) && confirm.length > 0) {
+      out.append(
+        btn("Everyone may read this key: publish", "button secondary btn-xs", (b) => {
+          b.disabled = true;
+          return again(confirm);
+        }),
+      );
+    }
+    out.hidden = false;
   }
 
   let modalEl = null;
@@ -69,7 +99,7 @@
       `rc-ship-preflight ${clean ? "is-clean" : "is-warn"}`,
       clean
         ? `Pre-flight secret scan clean · ${preflight.changed_files?.length || 0} uncommitted file(s) (+${preflight.insertions || 0} / -${preflight.deletions || 0})`
-        : `Credential pattern flagged: ${(preflight.secret_findings || []).join("; ")}`,
+        : `Secret scan: ${(preflight.secret_findings || []).join("; ")}`,
     );
   }
 
@@ -147,17 +177,15 @@
       const snapOut = make("div", "rc-ship-result");
       snapOut.hidden = true;
 
-      const snapBtn = icoBtn("ship", "Export Local Snapshot & .tar.gz", "button secondary btn-xs", async (b) => {
+      const snapshot = async (b, body) => {
         b.disabled = true;
         snapOut.hidden = true;
         try {
-          const res = await api("POST", "/api/ship/publish-app", {
-            slug: slugIn.value.trim(),
-            title: titleIn.value.trim(),
-          });
+          const res = await api("POST", "/api/ship/publish-app", body);
           snapOut.replaceChildren(
             make("strong", null, `Snapshot ready (${res.files_copied} files)`),
             make("code", "rc-ship-url", res.share_url),
+            ...leftOut(res),
           );
           const acts = make("div", "ft-nav-btns");
           const dlBtn = btn("Download .tar.gz", "button primary btn-xs", async () => {
@@ -180,12 +208,14 @@
           snapOut.append(acts);
           snapOut.hidden = false;
         } catch (err) {
-          snapOut.replaceChildren(make("span", null, err.message));
-          snapOut.hidden = false;
+          showProblem(snapOut, "", err, (keys) => snapshot(b, { ...body, confirm_public_keys: keys }));
         } finally {
           b.disabled = false;
         }
-      });
+      };
+      const snapBtn = icoBtn("ship", "Export Local Snapshot & .tar.gz", "button secondary btn-xs", (b) =>
+        snapshot(b, { slug: slugIn.value.trim(), title: titleIn.value.trim() }),
+      );
       snapRow.append(snapBtn);
       advBody.append(snapRow, snapOut);
 
@@ -225,10 +255,15 @@
       const cloudTokenIn = make("input", "rebot-input");
       cloudTokenIn.placeholder = "Optional anon key / token";
       cloudFields.append(cloudUrlIn, cloudTokenIn);
+      const dbNote = make("p", "rebot-card-meta rc-ship-db-note");
+      dbNote.setAttribute("role", "status");
+      dbNote.hidden = true;
 
       dbModeSel.addEventListener("change", () => {
         cloudFields.hidden = dbModeSel.value === "portable";
         provisionBtn.hidden = dbModeSel.value !== "recode_rest";
+        dbNote.hidden = provisionBtn.hidden;
+        dbNote.textContent = WORKER_NOTE;
       });
 
       const pubOut = make("div", "rc-ship-result");
@@ -242,43 +277,49 @@
             dry_run: false,
           });
           if (res?.cloud_db?.url) cloudUrlIn.value = res.cloud_db.url;
-        } catch {} finally {
+          dbNote.textContent = WORKER_NOTE;
+        } catch (err) {
+          dbNote.textContent = `The database was not set up: ${err.message}`;
+        } finally {
           provisionBtn.disabled = false;
         }
       });
 
-      deployBtn.addEventListener("click", async () => {
+      const deploy = async (body) => {
         deployBtn.disabled = true;
         pubOut.hidden = true;
         try {
-          const body = {
-            provider: provSel.value,
-            slug: slugIn.value.trim(),
-            title: titleIn.value.trim(),
-            include_db_seed: true,
-          };
-          if (dbModeSel.value !== "portable" && cloudUrlIn.value.trim()) {
-            body.cloud_db = {
-              kind: dbModeSel.value,
-              url: cloudUrlIn.value.trim(),
-              token: cloudTokenIn.value.trim() || undefined,
-            };
-          }
           const res = await api("POST", "/api/ship/deploy-public", body);
           pubOut.replaceChildren(
             make("strong", null, `Deployed via ${res.provider}`),
             make("code", "rc-ship-url", res.public_url),
+            ...leftOut(res),
           );
           pubOut.hidden = false;
         } catch (err) {
-          pubOut.replaceChildren(make("span", null, `Deploy error: ${err.message}`));
-          pubOut.hidden = false;
+          showProblem(pubOut, "Deploy error: ", err, (keys) => deploy({ ...body, confirm_public_keys: keys }));
         } finally {
           deployBtn.disabled = false;
         }
+      };
+      deployBtn.addEventListener("click", () => {
+        const body = {
+          provider: provSel.value,
+          slug: slugIn.value.trim(),
+          title: titleIn.value.trim(),
+          include_db_seed: true,
+        };
+        if (dbModeSel.value !== "portable" && cloudUrlIn.value.trim()) {
+          body.cloud_db = {
+            kind: dbModeSel.value,
+            url: cloudUrlIn.value.trim(),
+            token: cloudTokenIn.value.trim() || undefined,
+          };
+        }
+        return deploy(body);
       });
 
-      advBody.append(deployRow, dbModeRow, cloudFields, pubOut);
+      advBody.append(deployRow, dbModeRow, cloudFields, dbNote, pubOut);
     }
 
     advDetails.append(advSummary, advBody);
@@ -323,7 +364,7 @@
           push_remote: false,
         });
         resultBox.replaceChildren(
-          make("strong", null, `Committed on branch ${res.branch} (${res.commit_sha || "HEAD"})`),
+          make("strong", null, res.note || `Committed on branch ${res.branch}`),
         );
         resultBox.hidden = false;
       } catch (err) {
@@ -370,7 +411,7 @@
           resultBox.append(make("strong", null, "GitHub Pull Request Created "), a);
         } else {
           resultBox.append(
-            make("span", null, res.note || `Committed on ${res.branch} (${res.commit_sha}).`),
+            make("span", null, res.note || `Committed on branch ${res.branch}`),
           );
         }
       } catch (err) {

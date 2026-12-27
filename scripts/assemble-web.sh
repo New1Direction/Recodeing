@@ -31,6 +31,7 @@ mkdir -p "$APP/wasm"
 # The browser app.
 cp "$UI/index.html" "$UI"/*.css "$UI"/*.js "$UI/manifest.webmanifest" "$UI/orb.png" \
   "$UI/space-grotesk.woff2" "$APP/"
+cat "$UI"/dashboard/*.js >"$APP/dashboard.js"  # one script in parts: src/page_script.rs
 cp "$UI/wasm/recode_wasm.js" "$UI/wasm/recode_wasm_bg.wasm" "$APP/wasm/"
 
 # The app's page uses root paths (/dashboard.css) for the local server. The site lives under a

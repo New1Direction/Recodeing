@@ -359,6 +359,18 @@ async fn portals_tap_to_comment_puck_home_and_boxes_work_end_to_end() {
             .iter()
             .any(|p| p["name"] == "AppTwo" && p["active"] == true)
     );
+    // The list shows the cap that holds, and none for a bot that has none.
+    let cap_of = |bot_id: &str| {
+        projects_list["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["bot_id"] == bot_id)
+            .unwrap()["spend_cap_usd"]
+            .clone()
+    };
+    assert_eq!(cap_of(&app2_bot_id), json!(10.0));
+    assert_eq!(cap_of(&bot_id), Value::Null);
 
     let act_res = client
         .post(format!(

@@ -2,50 +2,14 @@
 //! and what a resumed take counts.
 
 use recode_agent::Agent;
-use recode_agent::budget::{RunBudget, RunLimits};
 use recode_llm::{MockError, MockProvider, MockScript, MockStep};
 use recode_store::Store;
 use serde_json::json;
 use std::fs;
 use std::sync::Arc;
 
-/// A mock whose every model charges nothing for input and two micro-dollars per output token, so
-/// a request's worst case is twice its output cap: 200 under [`ceiling`].
-fn priced(steps: Vec<MockStep>) -> Arc<MockProvider> {
-    let mut script = MockScript::new().with_caps(recode_core::ModelCaps {
-        price: Some(recode_core::model::Price {
-            input: 0,
-            output: 2_000_000,
-            cache_read: 0,
-            cache_write: 0,
-        }),
-        ..recode_core::ModelCaps::default()
-    });
-    script.steps = steps;
-    Arc::new(MockProvider::new("mock", script))
-}
-
-/// 100 tokens in and 100 out: 200 micro-dollars on the priced mock, its worst case.
-fn costs_200(step: MockStep) -> MockStep {
-    step.with_usage(recode_core::Usage {
-        input: Some(100),
-        output: Some(100),
-        ..recode_core::Usage::default()
-    })
-}
-
-fn ceiling(limit: u64) -> Arc<RunBudget> {
-    Arc::new(
-        RunBudget::new(RunLimits {
-            max_requests: 10,
-            output_per_request: 100,
-            max_requested_output: None,
-        })
-        .unwrap()
-        .with_spend_limit(Some(limit))
-        .unwrap(),
-    )
-}
+mod common;
+use common::{ceiling, costs_200, priced, up_to};
 
 fn last_error(store: &Store, take: &recode_core::TakeId) -> Option<String> {
     store.runs(take).unwrap().last().unwrap().error_code.clone()
@@ -464,78 +428,6 @@ async fn a_second_ear_review_counts_its_cost_toward_the_spend_ceiling() {
     assert_eq!(shared.spent_micro_usd, Some(200), "settled with the take");
 }
 
-#[cfg(unix)]
-#[tokio::test]
-async fn under_a_spend_ceiling_a_cli_worker_helper_is_refused_before_it_starts() {
-    use recode_agent::cli_worker::{ExternalCliKind, ExternalCliWorkerConfig};
-    use std::os::unix::fs::PermissionsExt;
-
-    for (tool, input) in [
-        (
-            "delegate_investigation",
-            json!({"kind": "code", "task": "Where is the status kept?"}),
-        ),
-        ("delegate_edit", json!({"task": "Update status.txt"})),
-    ] {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("project");
-        let home = dir.path().join("home");
-        fs::create_dir_all(&root).unwrap();
-        fs::create_dir(&home).unwrap();
-        fs::write(root.join("status.txt"), "initial\n").unwrap();
-        // A CLI worker that leaves a mark when it starts. It reports no cost, as none do.
-        let started = dir.path().join("started");
-        let script = dir.path().join("mock-claude");
-        fs::write(
-            &script,
-            format!(
-                "#!/bin/sh\ntouch '{}'\necho 'status.txt:1'\n",
-                started.display()
-            ),
-        )
-        .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-        let lead = priced(vec![
-            costs_200(MockStep::tool(tool, input)),
-            costs_200(MockStep::text("Lead done.")),
-        ]);
-        let mut agent = Agent::new(lead.clone(), "model", &root, &home).unwrap();
-        agent.set_budget(ceiling(10_000));
-        let dirs = recode_core::paths::Dirs {
-            home: home.clone(),
-            config: home.join("config"),
-            data: home.join("data"),
-            cache: home.join("cache"),
-        };
-        agent.enable_readonly_delegation(dirs.clone());
-        agent.enable_edit_delegation(dirs);
-        let mut cli = ExternalCliWorkerConfig::new(ExternalCliKind::Claude);
-        cli.binary_override = Some(script);
-        agent.set_external_cli_worker(cli);
-
-        let mut results = Vec::new();
-        agent
-            .turn("Use a helper", |update| {
-                if let recode_agent::Update::ToolResult(output) = update {
-                    results.push(output.clone());
-                }
-            })
-            .await
-            .unwrap();
-
-        assert_eq!(results.len(), 1, "{tool}");
-        assert!(results[0].is_error, "{tool}: {}", results[0].text());
-        assert_eq!(
-            results[0].data["code"],
-            "spend_unmetered",
-            "{tool}: {}",
-            results[0].text()
-        );
-        assert!(!started.exists(), "{tool}: the CLI worker never started");
-        assert_eq!(lead.request_count(), 2, "{tool}");
-    }
-}
-
 #[tokio::test]
 async fn after_a_handoff_what_the_oracle_spent_for_either_take_is_counted_in_full() {
     let dir = tempfile::tempdir().unwrap();
@@ -545,6 +437,7 @@ async fn after_a_handoff_what_the_oracle_spent_for_either_take_is_counted_in_ful
         costs_200(MockStep::text("Second.")),
         costs_200(MockStep::text("The summary.")),
         costs_200(MockStep::text("Third.")),
+        costs_200(MockStep::text("Fourth.")),
     ]);
     let budget = ceiling(1_000_000);
     let mut agent = Agent::new(provider.clone(), "model", dir.path(), dir.path()).unwrap();
@@ -574,6 +467,13 @@ async fn after_a_handoff_what_the_oracle_spent_for_either_take_is_counted_in_ful
     // Three turns and the summary at 200 each, and the 650 the Oracle spent.
     assert_eq!(provider.request_count(), 4);
     assert_eq!(budget.usage().unwrap().spent_micro_usd, Some(1_450));
+
+    // Back in the parent, only what came since is new.
+    spend_elsewhere(&store, &parent, asked(), Some(70));
+    agent.resume_saved_take(parent.as_str()).await.unwrap();
+    agent.turn("Go on", |_| {}).await.unwrap();
+    let usage = budget.usage().unwrap();
+    assert_eq!(usage.take_spent_micro_usd, Some(Some(1_720)));
 }
 
 #[tokio::test]
@@ -587,21 +487,9 @@ async fn a_resumed_take_counts_what_its_second_ear_spent_before_with_or_without_
             ..recode_core::Usage::default()
         }));
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let spend_limit = || {
-            Arc::new(
-                RunBudget::new(RunLimits {
-                    max_requests: 10,
-                    output_per_request: 100,
-                    max_requested_output: None,
-                })
-                .unwrap()
-                .with_spend_limit(limit)
-                .unwrap(),
-            )
-        };
         let mut agent = Agent::new(lead, "lead-model", &root, dir.path()).unwrap();
         agent.set_second_ear_backend(ear.clone(), "ear-model");
-        agent.set_budget(spend_limit());
+        agent.set_budget(up_to(limit));
         let take = agent.attach_store(store.clone(), None).await.unwrap();
         agent.turn("Add ok()", |_| {}).await.unwrap();
         assert_eq!(ear.request_count(), 1, "{limit:?}");
@@ -609,7 +497,7 @@ async fn a_resumed_take_counts_what_its_second_ear_spent_before_with_or_without_
 
         // A new process resumes the take; its lead costs nothing.
         let (next, _) = free_lead(dir.path());
-        let budget = spend_limit();
+        let budget = up_to(limit);
         let mut resumed = Agent::new(next, "lead-model", &root, dir.path()).unwrap();
         resumed.set_budget(budget.clone());
         resumed
@@ -620,49 +508,104 @@ async fn a_resumed_take_counts_what_its_second_ear_spent_before_with_or_without_
 
         // The first process's review cost 200; the resumed turn's lead is free and has no
         // Second Ear.
-        assert_eq!(
-            budget.usage().unwrap().spent_micro_usd,
-            Some(200),
-            "{limit:?}"
-        );
+        let usage = budget.usage().unwrap();
+        assert_eq!(usage.take_spent_micro_usd, Some(Some(200)), "{limit:?}");
+        assert_eq!(usage.spent_micro_usd, Some(0), "{limit:?}");
     }
 }
 
 #[tokio::test]
-async fn under_a_spend_ceiling_a_web_search_with_no_most_uses_is_capped_and_its_fees_counted() {
-    use recode_agent::budget::SERVER_TOOL_USES_UNDER_A_CEILING;
-    use recode_core::ServerTool;
-    use recode_llm::caps::WEB_SEARCH_FEE_MICRO_USD;
-
+async fn going_back_to_a_conversation_counts_what_it_had_cost_only_once() {
     let dir = tempfile::tempdir().unwrap();
-    let unbounded = vec![ServerTool::WebSearch { max_uses: None }];
-    let fees = u64::from(SERVER_TOOL_USES_UNDER_A_CEILING) * WEB_SEARCH_FEE_MICRO_USD;
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let says = |text: &str| costs_200(MockStep::text(text));
+    let mut agent = Agent::new(
+        priced(vec![says("Other.")]),
+        "model",
+        dir.path(),
+        dir.path(),
+    )
+    .unwrap();
+    let other = agent.attach_store(store.clone(), None).await.unwrap();
+    agent.turn("Something else", |_| {}).await.unwrap();
+    drop(agent);
 
-    // The tokens fit (a worst case of 200) but the searches it may run do not.
-    let tight = priced(vec![costs_200(MockStep::text("Not sent."))]);
-    let mut agent = Agent::new(tight.clone(), "model", dir.path(), dir.path()).unwrap();
-    agent.set_server_tools(unbounded.clone());
-    agent.set_budget(ceiling(fees));
-    assert!(agent.turn("Search", |_| {}).await.is_err());
-    assert_eq!(tight.request_count(), 0);
+    let provider = priced(vec![
+        says("One."),
+        says("Two."),
+        says("Three."),
+        says("Four."),
+    ]);
+    let mut agent = Agent::new(provider, "model", dir.path(), dir.path()).unwrap();
+    let budget = ceiling(10_000);
+    agent.set_budget(budget.clone());
+    let first = agent.attach_store(store.clone(), None).await.unwrap();
+    agent.turn("Begin", |_| {}).await.unwrap();
+    // Nothing has looked at this before the agent goes away.
+    spend_elsewhere(&store, &first, recode_core::Usage::default(), Some(3));
 
-    // With room for both, the request goes out with the uses its worst case counted.
-    let roomy = priced(vec![costs_200(MockStep::text("Sent."))]);
-    let mut agent = Agent::new(roomy.clone(), "model", dir.path(), dir.path()).unwrap();
-    agent.set_server_tools(unbounded.clone());
-    agent.set_budget(ceiling(fees + 200));
-    agent.turn("Search", |_| {}).await.unwrap();
-    assert_eq!(
-        roomy.last_request().unwrap().server_tools,
-        vec![ServerTool::WebSearch {
-            max_uses: Some(SERVER_TOOL_USES_UNDER_A_CEILING)
-        }]
-    );
+    agent.resume_saved_take(other.as_str()).await.unwrap();
+    agent.turn("Go on", |_| {}).await.unwrap();
+    let usage = budget.usage().unwrap();
+    assert_eq!(usage.spent_micro_usd, Some(403));
+    assert_eq!(usage.take_spent_micro_usd, Some(Some(603)));
 
-    // With no ceiling, nothing is held, and the provider's own limit stands.
-    let free = priced(vec![costs_200(MockStep::text("Sent."))]);
-    let mut agent = Agent::new(free.clone(), "model", dir.path(), dir.path()).unwrap();
-    agent.set_server_tools(unbounded.clone());
-    agent.turn("Search", |_| {}).await.unwrap();
-    assert_eq!(free.last_request().unwrap().server_tools, unbounded);
+    spend_elsewhere(&store, &first, recode_core::Usage::default(), Some(5));
+    agent.resume_saved_take(first.as_str()).await.unwrap();
+    agent.turn("Go on", |_| {}).await.unwrap();
+    let usage = budget.usage().unwrap();
+    assert_eq!(usage.take_spent_micro_usd, Some(Some(808)));
+
+    // Once more to each, with nothing new in them.
+    agent.resume_saved_take(other.as_str()).await.unwrap();
+    agent.turn("Go on", |_| {}).await.unwrap();
+    let usage = budget.usage().unwrap();
+    assert_eq!(usage.take_spent_micro_usd, Some(Some(1_008)));
+}
+
+#[tokio::test]
+async fn a_resumed_run_costs_what_it_cost_and_not_what_its_take_had_cost_before() {
+    for limit in [None, Some(1_000)] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let first = priced(vec![costs_200(MockStep::text("First."))]);
+        let mut agent = Agent::new(first, "model", dir.path(), dir.path()).unwrap();
+        let before = up_to(limit);
+        agent.set_budget(before.clone());
+        let take = agent.attach_store(store.clone(), None).await.unwrap();
+        agent.turn("Hi", |_| {}).await.unwrap();
+        let usage = before.usage().unwrap();
+        assert_eq!(usage.spent_micro_usd, Some(200), "{limit:?}");
+        assert_eq!(usage.take_spent_micro_usd, None, "{limit:?}: a new take");
+        drop(agent);
+
+        let costs_20 = |text: &str| {
+            MockStep::text(text).with_usage(recode_core::Usage {
+                input: Some(1),
+                output: Some(10),
+                ..recode_core::Usage::default()
+            })
+        };
+        let next = priced(vec![costs_20("Second."), costs_20("Third.")]);
+        let budget = up_to(limit);
+        let mut resumed = Agent::new(next, "model", dir.path(), dir.path()).unwrap();
+        resumed.set_budget(budget.clone());
+        resumed
+            .attach_store(store.clone(), Some(take.to_string()))
+            .await
+            .unwrap();
+        resumed.turn("Go on", |_| {}).await.unwrap();
+
+        let usage = budget.usage().unwrap();
+        assert_eq!(usage.output_tokens, Some(10), "{limit:?}");
+        assert_eq!(usage.spent_micro_usd, Some(20), "{limit:?}");
+        assert_eq!(usage.take_spent_micro_usd, Some(Some(220)), "{limit:?}");
+
+        // What the dashboard's Oracle asks for the take while the run lasts is in both.
+        spend_elsewhere(&store, &take, recode_core::Usage::default(), Some(5));
+        resumed.turn("Go on", |_| {}).await.unwrap();
+        let usage = budget.usage().unwrap();
+        assert_eq!(usage.spent_micro_usd, Some(45), "{limit:?}");
+        assert_eq!(usage.take_spent_micro_usd, Some(Some(245)), "{limit:?}");
+    }
 }

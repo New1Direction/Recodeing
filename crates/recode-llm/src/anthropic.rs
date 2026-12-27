@@ -81,6 +81,7 @@
 
 use crate::caps::{self, Vendor};
 use crate::conn::ConnectionSpec;
+use crate::counts;
 use crate::http::{
     Flow, FrameDecoder, HttpFailure, HttpOptions, Transport, Verdict, classify_generic, decode_sse,
     looks_like_context_overflow, set_extra_headers, set_header,
@@ -844,30 +845,6 @@ impl Decoder {
         }
     }
 
-    /// Overwrite the counts that are present. The API reports running totals, not increments.
-    fn merge_usage(&mut self, usage: &Value) -> bool {
-        let mut changed = false;
-        let mut set = |slot: &mut Option<u64>, pointer: &str| {
-            if let Some(count) = usage.pointer(pointer).and_then(Value::as_u64) {
-                *slot = Some(count);
-                changed = true;
-            }
-        };
-        set(&mut self.usage.input, "/input_tokens");
-        set(&mut self.usage.output, "/output_tokens");
-        set(&mut self.usage.cache_read, "/cache_read_input_tokens");
-        set(&mut self.usage.cache_write, "/cache_creation_input_tokens");
-        set(
-            &mut self.usage.reasoning,
-            "/output_tokens_details/thinking_tokens",
-        );
-        set(
-            &mut self.usage.web_searches,
-            "/server_tool_use/web_search_requests",
-        );
-        changed
-    }
-
     fn on_message_start(&mut self, event: &Value, out: &mut Vec<StreamEvent>) {
         self.started = true;
         let message = event.get("message").unwrap_or(&Value::Null);
@@ -880,7 +857,7 @@ impl Decoder {
             model: self.model.clone(),
         });
         if let Some(usage) = message.get("usage")
-            && self.merge_usage(usage)
+            && counts::anthropic(&mut self.usage, usage, true)
         {
             out.push(StreamEvent::Usage { usage: self.usage });
         }
@@ -1073,7 +1050,7 @@ impl Decoder {
             }
         }
         if let Some(usage) = event.get("usage")
-            && self.merge_usage(usage)
+            && counts::anthropic(&mut self.usage, usage, false)
         {
             out.push(StreamEvent::Usage { usage: self.usage });
         }

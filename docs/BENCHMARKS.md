@@ -46,13 +46,14 @@ Live runs record `accounting: "live_provider_metered"` using exact provider-repo
 
 ## Efficiency Mechanisms Verified
 
-1. **Invariant session `effort` (`crates/recode-agent/src/agent/run_turn.rs`):** Stops flipping top-level `request.effort` mid-turn, preventing repeated KV prefix invalidation on Anthropic/OpenAI/Gemini and preventing `claude-agent` subprocess kill/respawn cycles.
+1. **Invariant session `effort` (`crates/recode-agent/src/agent/request.rs`):** Stops flipping top-level `request.effort` mid-turn, preventing repeated KV prefix invalidation on Anthropic/OpenAI/Gemini and preventing `claude-agent` subprocess kill/respawn cycles.
 2. **Provider cache breakpoints & key hygiene (`crates/recode-llm/src/prefix_meter.rs`, `openai_chat_impl.rs`, `openai_responses_impl.rs`):** Places OpenRouter Anthropic `cache_control` breakpoints on the trailing tool schema and trailing user/tool message, strips historical DeepSeek `reasoning_content` strictly prior to the active user turn, and scopes OpenAI Responses `prompt_cache_key` by `(model, instructions, tools, take_id)`.
 3. **Cache-safe insertion-time `read_file` deduplication (`crates/recode-agent/src/read_dedup.rs`):** Tracks `(path, offset, limit, sha256)` in the current uncompacted window and replaces identical unchanged large re-reads (`>= 1 KiB`) with a compact pointer without mutating earlier messages; invalidated on writes/deletes and cleared on compaction.
 4. **Default command output capping (`crates/recode/src/bench_cli.rs`):** Caps inline command stdout/stderr at 12 KiB (4 KiB head + 8 KiB tail) with full redacted overflow logs written to cache.
 
 ## Limits
 
+- A number that a provider did not report is shown as unknown, never as 0, and no saving is computed from it.
 - `--offline` mode (`accounting: "offline_prefix_simulated"`) replays deterministic scripted tool trajectories through the real `Agent`, `recode-tools`, `RunBudget`, and on-disk shell graders, estimating tokens at `bytes / 4` and simulating prefix cache hits via longest-common-prefix (LCP) matching on 64-token blocks. It proves harness-level prefix stability, read deduplication, and output capping—not live model reasoning quality or exact vendor tokenizer counts.
 - Live runs (`--provider ...`) measure real model behavior and provider billing, but subscription-plan connections (`chatgpt`, `claude-agent`, `gemini-agent`) may report `unpriced` when the plan endpoint does not expose per-token API spend.
 - Real-world savings depend on repo file sizes, how often a model re-reads unchanged files, command log verbosity, and provider cache TTL/pricing spreads.

@@ -1,6 +1,7 @@
 //! The tools on offer, for whoever registers them.
 
 use super::*;
+use crate::tool::McpTool;
 
 impl Slot {
     /// Whether this server's tools can be offered as they are listed: it runs with a current

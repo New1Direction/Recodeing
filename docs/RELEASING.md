@@ -20,6 +20,8 @@ those six, `SHA256SUMS`, and `recode-provenance.sigstore.json`, the signed build
    install lines; edit them on GitHub to say more.
 6. Copy the four `sha256` lines of `packaging/homebrew/recode.rb` from the release's `SHA256SUMS`,
    and merge that in a pull request too.
+   In the same pull request, run `python3 scripts/released_names.py --update v1.6.0`: from then on a
+   command, flag, setting, variable or format of this release cannot go away unnoticed.
 
 `node scripts/version.cjs` with no arguments lists its commands: `print`, `check`, `set` and
 `notes`. CI runs `check` on every push, so a version left behind in one file fails there, with

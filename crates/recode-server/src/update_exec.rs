@@ -11,6 +11,7 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
+use recode_gate::programs::{self, RunError};
 use serde::Deserialize;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -43,6 +44,9 @@ fn is_dir_writable(dir: &Path) -> bool {
     }
 }
 
+/// How long an installer may take. After that it is stopped, so that it changes nothing behind the next attempt.
+const INSTALL_LIMIT: Duration = Duration::from_secs(180);
+
 async fn download_or_copy_installer(dest: &Path) -> Result<(), String> {
     if let Ok(local_script) = std::env::var("RECODE_UPDATE_TEST_INSTALLER") {
         let trimmed = local_script.trim();
@@ -52,18 +56,17 @@ async fn download_or_copy_installer(dest: &Path) -> Result<(), String> {
             return Ok(());
         }
     }
-    let status = tokio::time::timeout(
-        Duration::from_secs(30),
-        Command::new("curl")
-            .args(["-fsSL", "--proto", "=https", "--tlsv1.2", "-o"])
-            .arg(dest)
-            .arg(INSTALLER_URL)
-            .stdin(Stdio::null())
-            .status(),
-    )
-    .await
-    .map_err(|_| "timed out downloading Recodeing installer".to_owned())?
-    .map_err(|e| format!("cannot run curl to download installer: {e}"))?;
+    let mut curl = Command::new("curl");
+    curl.args(["-fsSL", "--proto", "=https", "--tlsv1.2", "-o"])
+        .arg(dest)
+        .arg(INSTALLER_URL);
+    let status = programs::output_within(&mut curl, Duration::from_secs(30))
+        .await
+        .map_err(|error| match error {
+            RunError::Timeout { .. } => "timed out downloading Recodeing installer".to_owned(),
+            error => format!("cannot run curl to download installer: {error}"),
+        })?
+        .status;
     if !status.success() {
         return Err(format!("installer download failed ({status})"));
     }
@@ -71,16 +74,11 @@ async fn download_or_copy_installer(dest: &Path) -> Result<(), String> {
 }
 
 async fn probe_binary_version(bin: &Path) -> Option<String> {
-    let out = tokio::time::timeout(
-        Duration::from_secs(5),
-        Command::new(bin)
-            .arg("--version")
-            .stdin(Stdio::null())
-            .output(),
-    )
-    .await
-    .ok()?
-    .ok()?;
+    let mut probe = Command::new(bin);
+    probe.arg("--version");
+    let out = programs::output_within(&mut probe, Duration::from_secs(5))
+        .await
+        .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -140,8 +138,25 @@ pub(super) async fn post_apply(
             json!({ "error": "An update is already running." }),
         );
     }
-    let _guard = AtomicFlagGuard(&UPDATE_IN_PROGRESS);
+    let guard = AtomicFlagGuard(&UPDATE_IN_PROGRESS);
+    // Not in the request: a page that is closed or loaded again would stop the installer in the middle.
+    let own = Arc::clone(&state);
+    let installed = tokio::spawn(async move {
+        let _guard = guard;
+        install(&own, validated_version).await
+    });
+    installed.await.unwrap_or_else(|error| {
+        let said = format!("the update ended unexpectedly: {error}");
+        json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": said }),
+        )
+    })
+}
 
+/// Installs `version`, or the newest one, over what runs here.
+async fn install(state: &Shared, version: Option<String>) -> Response {
     let previous_version = display_version(env!("CARGO_PKG_VERSION"));
     let exe = state.config.executable.as_path();
     let channel = detect_channel(Some(exe));
@@ -169,7 +184,7 @@ pub(super) async fn post_apply(
         Ok(t) => t,
         Err(e) => {
             return json_response(
-                &state,
+                state,
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({ "error": format!("cannot create temporary update folder: {e}") }),
             );
@@ -179,27 +194,21 @@ pub(super) async fn post_apply(
     let mut combined_log = String::new();
     let mut updated_bin_path = cli_install_dir.join("recode");
 
-    if channel == "homebrew" && validated_version.is_none() {
-        let brew_out = match tokio::time::timeout(
-            Duration::from_secs(180),
-            Command::new("brew")
-                .args(["upgrade", "recode"])
-                .stdin(Stdio::null())
-                .output(),
-        )
-        .await
-        {
-            Ok(Ok(out)) => out,
-            Ok(Err(e)) => {
+    if channel == "homebrew" && version.is_none() {
+        let mut brew = Command::new("brew");
+        brew.args(["upgrade", "recode"]);
+        let brew_out = match programs::output_within(&mut brew, INSTALL_LIMIT).await {
+            Ok(out) => out,
+            Err(e @ (RunError::Spawn { .. } | RunError::Io { .. })) => {
                 return json_response(
-                    &state,
+                    state,
                     StatusCode::BAD_GATEWAY,
                     json!({ "error": format!("failed to invoke `brew upgrade recode`: {e}") }),
                 );
             }
-            Err(_) => {
+            Err(RunError::Timeout { .. }) => {
                 return json_response(
-                    &state,
+                    state,
                     StatusCode::GATEWAY_TIMEOUT,
                     json!({ "error": "`brew upgrade recode` timed out after 180s" }),
                 );
@@ -209,7 +218,7 @@ pub(super) async fn post_apply(
         combined_log.push_str(&String::from_utf8_lossy(&brew_out.stderr));
         if !brew_out.status.success() && !combined_log.contains("already installed") {
             return json_response(
-                &state,
+                state,
                 StatusCode::BAD_GATEWAY,
                 json!({
                     "error": format!("`brew upgrade recode` failed ({})", brew_out.status),
@@ -223,18 +232,14 @@ pub(super) async fn post_apply(
             let script = temp.path().join("install.sh");
             let scratch_bin = temp.path().join("scratch-bin");
             let _ = std::fs::create_dir_all(&scratch_bin);
+            let mut install = Command::new("sh");
+            install
+                .arg(&script)
+                .env("RECODE_INSTALL_DIR", &scratch_bin)
+                .env("RECODE_APP_DIR", &app_parent_dir)
+                .env("RECODE_NO_MODIFY_PATH", "1");
             if download_or_copy_installer(&script).await.is_ok()
-                && let Ok(Ok(app_out)) = tokio::time::timeout(
-                    Duration::from_secs(180),
-                    Command::new("sh")
-                        .arg(&script)
-                        .env("RECODE_INSTALL_DIR", &scratch_bin)
-                        .env("RECODE_APP_DIR", &app_parent_dir)
-                        .env("RECODE_NO_MODIFY_PATH", "1")
-                        .stdin(Stdio::null())
-                        .output(),
-                )
-                .await
+                && let Ok(app_out) = programs::output_within(&mut install, INSTALL_LIMIT).await
             {
                 combined_log.push('\n');
                 combined_log.push_str(&String::from_utf8_lossy(&app_out.stdout));
@@ -243,29 +248,28 @@ pub(super) async fn post_apply(
     } else {
         let script = temp.path().join("install.sh");
         if let Err(err) = download_or_copy_installer(&script).await {
-            return json_response(&state, StatusCode::BAD_GATEWAY, json!({ "error": err }));
+            return json_response(state, StatusCode::BAD_GATEWAY, json!({ "error": err }));
         }
         let mut cmd = Command::new("sh");
         cmd.arg(&script)
             .env("RECODE_INSTALL_DIR", &cli_install_dir)
             .env("RECODE_APP_DIR", &app_parent_dir)
-            .env("RECODE_NO_MODIFY_PATH", "1")
-            .stdin(Stdio::null());
-        if let Some(ref tag) = validated_version {
+            .env("RECODE_NO_MODIFY_PATH", "1");
+        if let Some(ref tag) = version {
             cmd.env("RECODE_VERSION", tag);
         }
-        let out = match tokio::time::timeout(Duration::from_secs(180), cmd.output()).await {
-            Ok(Ok(o)) => o,
-            Ok(Err(e)) => {
+        let out = match programs::output_within(&mut cmd, INSTALL_LIMIT).await {
+            Ok(out) => out,
+            Err(e @ (RunError::Spawn { .. } | RunError::Io { .. })) => {
                 return json_response(
-                    &state,
+                    state,
                     StatusCode::INTERNAL_SERVER_ERROR,
                     json!({ "error": format!("cannot run installer script: {e}") }),
                 );
             }
-            Err(_) => {
+            Err(RunError::Timeout { .. }) => {
                 return json_response(
-                    &state,
+                    state,
                     StatusCode::GATEWAY_TIMEOUT,
                     json!({ "error": "installer timed out after 180s" }),
                 );
@@ -275,7 +279,7 @@ pub(super) async fn post_apply(
         combined_log.push_str(&String::from_utf8_lossy(&out.stderr));
         if !out.status.success() {
             return json_response(
-                &state,
+                state,
                 StatusCode::BAD_GATEWAY,
                 json!({
                     "error": format!("Recodeing installer exited with {}", out.status),
@@ -293,10 +297,10 @@ pub(super) async fn post_apply(
 
     let installed_version = probe_binary_version(&updated_bin_path)
         .await
-        .or_else(|| validated_version.as_deref().map(display_version))
+        .or_else(|| version.as_deref().map(display_version))
         .unwrap_or_else(|| previous_version.clone());
 
-    if let Some(dirs) = resolve_dirs(&state) {
+    if let Some(dirs) = resolve_dirs(state) {
         let cf = dirs.cache.join(CACHE_FILE_NAME);
         let next = UpdateCache {
             checked_at_ms: now_ms(),
@@ -307,7 +311,7 @@ pub(super) async fn post_apply(
     }
 
     json_response(
-        &state,
+        state,
         StatusCode::OK,
         json!({
             "ok": true,
@@ -370,6 +374,18 @@ fn resolve_relaunch_binary(state: &Shared) -> PathBuf {
     }
     PathBuf::from("recode")
 }
+
+/// Asks the program `$1` to end, looks `$2` times whether it has, and becomes the rest of the arguments.
+const RELAUNCH: &str = r#"
+sleep 0.2
+kill -INT "$1" 2>/dev/null
+i=0
+while kill -0 "$1" 2>/dev/null && [ "$i" -lt "$2" ]; do sleep 0.1; i=$((i+1)); done
+shift 2
+exec "$@"
+"#;
+/// How long it sleeps between two looks.
+const LOOK_EVERY: Duration = Duration::from_millis(100);
 
 pub(super) async fn post_relaunch(
     State(state): State<Arc<Shared>>,
@@ -442,12 +458,15 @@ pub(super) async fn post_relaunch(
     let port_arg = port.to_string();
     let project_arg = project.display().to_string();
 
+    // The old one stops what it runs first, and has its own limit for that.
+    let looks = (crate::LONGEST_END.as_millis() / LOOK_EVERY.as_millis() + 1).to_string();
     let mut helper = std::process::Command::new("/bin/sh");
     helper
         .arg("-c")
-        .arg("sleep 0.2; kill -INT \"$1\" 2>/dev/null || true; i=0; while kill -0 \"$1\" 2>/dev/null && [ \"$i\" -lt 50 ]; do sleep 0.1; i=$((i+1)); done; shift; bin=\"$1\"; shift; exec \"$bin\" \"$@\"")
+        .arg(RELAUNCH)
         .arg("recode-relaunch")
         .arg(&old_pid)
+        .arg(&looks)
         .arg(&new_bin)
         .arg("dashboard")
         .arg("--port")

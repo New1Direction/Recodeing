@@ -1,13 +1,17 @@
 //! Pre-flight secret scan, Git workspace metrics, and 5-Chapter File-Tour PR Markdown generator
 //! for `ship_api.rs`.
 
-use recode_tape::redact::redact_string;
-use std::fs;
+use super::ship_consent::KeysInFiles;
+use super::ship_release::{GitChanges, all_files, git_changes, scan, scan_to_publish, web_release};
+use recode_tape::outgoing::shown_path;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::Duration;
 use tokio::process::Command;
 
-const MAX_SCAN_FILE_BYTES: u64 = 256 * 1024;
+/// A commit can wait for the tests in a hook, and for a person who signs it.
+const GIT_LIMIT: Duration = Duration::from_secs(10 * 60);
 
 pub(super) struct PreflightReport {
     pub(super) project_name: String,
@@ -21,7 +25,14 @@ pub(super) struct PreflightReport {
     pub(super) insertions: u64,
     pub(super) deletions: u64,
     pub(super) secret_scan_clean: bool,
+    /// In anything that a commit, a push or a published web app would send.
     pub(super) secret_findings: Vec<String>,
+    /// In what a commit and a push would send.
+    pub(super) git_findings: Vec<String>,
+    /// What stops the web app from being published.
+    pub(super) publish_findings: Vec<String>,
+    /// Keys in the web app's files that are asked about before it is published.
+    pub(super) public_keys: KeysInFiles,
     pub(super) suggested_commit_message: String,
     pub(super) suggested_pr_title: String,
     pub(super) suggested_pr_body: String,
@@ -51,19 +62,26 @@ pub(super) fn slugify(raw: &str) -> String {
 }
 
 pub(super) async fn run_git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .await
-        .map_err(|e| e.to_string())?;
+    let mut command = Command::new("git");
+    command.arg("-C").arg(dir).args(args);
+    finish(command).await
+}
+
+/// Run Git for the check before shipping, which happens before anybody asked for anything.
+async fn look(dir: &Path, args: &[&str]) -> Result<String, String> {
+    finish(crate::project_git::look(dir, args).await).await
+}
+
+async fn finish(command: Command) -> Result<String, String> {
+    let out = super::ship_run::output(command, GIT_LIMIT).await?;
+    let [printed, said] =
+        [&out.stdout, &out.stderr].map(|bytes| String::from_utf8_lossy(bytes).trim().to_owned());
     if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
+        return Ok(printed);
     }
+    // `git commit` says on its output what is wrong, and a Git that was killed says nothing.
+    let reason = [said, printed].into_iter().find(|text| !text.is_empty());
+    Err(reason.unwrap_or_else(|| format!("git ended with {}", out.status)))
 }
 
 pub(super) fn detect_web_root(project: &Path) -> Option<PathBuf> {
@@ -104,79 +122,99 @@ fn chapter_for_path(path: &str) -> &'static str {
     }
 }
 
-fn scan_workspace_secrets(project: &Path, candidate_files: &[String]) -> Vec<String> {
-    let mut findings = Vec::new();
-    if candidate_files.is_empty() {
-        scan_dir_for_secrets(project, project, &mut findings, 0);
-        return findings;
-    }
-    for rel in candidate_files {
-        let full = project.join(rel);
-        check_single_file_secrets(&full, rel, &mut findings);
-    }
-    findings
+/// One line for each file that has a credential, or that could not be checked.
+#[derive(Default)]
+struct Findings {
+    /// In what a commit and a push would send.
+    in_git: Vec<String>,
+    /// What stops publishing: those in the web app, and those of a commit beside it.
+    to_publish: Vec<String>,
+    /// Keys in the web app that the person is asked about instead.
+    public_keys: KeysInFiles,
 }
 
-fn scan_dir_for_secrets(base: &Path, cur: &Path, findings: &mut Vec<String>, depth: usize) {
-    if depth > 4 || findings.len() >= 15 {
-        return;
+impl Findings {
+    fn failed(what: &str, error: &std::io::Error) -> Self {
+        let mut findings = Self::default();
+        findings.add(&format!("{what}: not checked ({error})"));
+        findings
     }
-    let Ok(entries) = fs::read_dir(cur) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if matches!(
-            name.as_str(),
-            ".git" | ".recode" | "node_modules" | "target"
-        ) || name.starts_with(".env")
-        {
-            continue;
-        }
-        let path = entry.path();
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if meta.file_type().is_symlink() {
-            continue;
-        }
-        if meta.is_dir() {
-            scan_dir_for_secrets(base, &path, findings, depth + 1);
-        } else if meta.is_file()
-            && let Ok(rel) = path.strip_prefix(base)
-        {
-            check_single_file_secrets(&path, &rel.to_string_lossy(), findings);
-        }
+
+    fn add(&mut self, line: &str) {
+        self.in_git.push(line.to_owned());
+        self.to_publish.push(line.to_owned());
+    }
+
+    fn all(&self) -> Vec<String> {
+        let asked = self.public_keys.values().flatten().map(|file| {
+            let file = shown_path(&file.to_string_lossy());
+            format!("{file}: a database key meant for everyone, asked about before it is published")
+        });
+        let found = self.in_git.iter().chain(&self.to_publish).cloned();
+        let all: BTreeSet<_> = found.chain(asked).collect();
+        all.into_iter().collect()
     }
 }
 
-fn check_single_file_secrets(full: &Path, rel_label: &str, findings: &mut Vec<String>) {
-    let Ok(meta) = fs::symlink_metadata(full) else {
-        return;
-    };
-    if !meta.is_file() || meta.len() > MAX_SCAN_FILE_BYTES {
-        return;
+async fn find_secrets(
+    project: &Path,
+    is_git_repo: bool,
+    has_remote: bool,
+    changes: GitChanges,
+) -> Findings {
+    let changed = changes.uncommitted.into_iter();
+    let mut files: BTreeSet<_> = changed.chain(changes.unpushed).collect();
+    // Without a repository nothing says what would stay here. With one, Git does: a file that it ignores
+    // or that the remote has is not sent, and must not stop a push.
+    if !is_git_repo {
+        match all_files(project) {
+            Ok(all) => files.extend(all),
+            Err(error) => return Findings::failed("The project's files", &error),
+        }
     }
-    let Ok(text) = fs::read_to_string(full) else {
-        return;
-    };
-    let (_, found) = redact_string(&text);
-    if !found.is_empty() {
-        findings.push(format!(
-            "{rel_label}: {} credential pattern(s) detected",
-            found.len()
-        ));
+    let mut web = BTreeSet::new();
+    if let Some(root) = detect_web_root(project) {
+        let below = root.strip_prefix(project).unwrap_or(Path::new(""));
+        match web_release(&root) {
+            Ok(release) => web.extend(release.files.iter().map(|file| below.join(file))),
+            Err(error) => return Findings::failed("The web app's files", &error),
+        }
+    }
+    let origin = has_remote.then_some("origin");
+    let beside = files.difference(&web).cloned().collect();
+    let in_git = scan(project, files, origin).await;
+    let mut to_publish = Vec::new();
+    if !in_git.is_empty() {
+        to_publish = scan_to_publish(project, beside, origin).await.0;
+    }
+    // What `origin` has already is no news to it, and still is to whoever opens the web app.
+    let (in_web, public_keys) = scan_to_publish(project, web, None).await;
+    to_publish.extend(in_web);
+    Findings {
+        in_git,
+        to_publish,
+        public_keys,
     }
 }
 
-fn draft_file_tour_pr_markdown(title: &str, files: &[String], ins: u64, del: u64) -> String {
+fn draft_file_tour_pr_markdown(
+    title: &str,
+    files: &[String],
+    (ins, del): (u64, u64),
+    flagged: usize,
+) -> String {
+    let scan = if flagged == 0 {
+        "Passed".to_owned()
+    } else {
+        format!("Flagged {flagged} file(s)")
+    };
     let mut grouped: std::collections::BTreeMap<&'static str, Vec<&str>> =
         std::collections::BTreeMap::new();
     for f in files {
         grouped.entry(chapter_for_path(f)).or_default().push(f);
     }
     let mut md = format!(
-        "## Summary\n\n{title}\n\n- **Changed files:** {} (`+{ins}` / `-{del}`)\n- **Pre-flight secret scan:** Passed\n\n## 5-Chapter Architectural File Tour\n",
+        "## Summary\n\n{title}\n\n- **Changed files:** {} (`+{ins}` / `-{del}`)\n- **Pre-flight secret scan:** {scan}\n\n## 5-Chapter Architectural File Tour\n",
         files.len()
     );
     if grouped.is_empty() {
@@ -203,27 +241,27 @@ pub(super) async fn compute_preflight(project: &Path) -> PreflightReport {
 
     let mut branch = "main".to_owned();
     let mut has_remote = false;
-    let mut changed_files = Vec::new();
+    let mut changes = GitChanges::default();
+    let mut git_failed = None;
     let mut insertions = 0u64;
     let mut deletions = 0u64;
 
     if is_git_repo {
-        if let Ok(b) = run_git(project, &["rev-parse", "--abbrev-ref", "HEAD"]).await
-            && !b.is_empty()
-        {
-            branch = b;
-        }
-        if let Ok(rem) = run_git(project, &["remote"]).await {
+        // It may have no commit yet. Without a branch it is called `HEAD`, as Git does.
+        let head = look(project, &["symbolic-ref", "-q", "HEAD"]).await;
+        let head = head.unwrap_or_default();
+        branch = head
+            .strip_prefix("refs/heads/")
+            .unwrap_or("HEAD")
+            .to_owned();
+        if let Ok(rem) = look(project, &["remote"]).await {
             has_remote = !rem.trim().is_empty();
         }
-        if let Ok(porcelain) = run_git(project, &["status", "--porcelain"]).await {
-            for line in porcelain.lines() {
-                if line.len() > 3 {
-                    changed_files.push(line[3..].trim().to_owned());
-                }
-            }
+        match git_changes(project, has_remote).await {
+            Ok(found) => changes = found,
+            Err(error) => git_failed = Some(format!("The changed files: not checked ({error})")),
         }
-        if let Ok(numstat) = run_git(project, &["diff", "--numstat", "HEAD"]).await {
+        if let Ok(numstat) = look(project, &["diff", "--numstat", "HEAD"]).await {
             for line in numstat.lines() {
                 let mut parts = line.split_whitespace();
                 if let (Some(a), Some(d)) = (parts.next(), parts.next()) {
@@ -243,7 +281,16 @@ pub(super) async fn compute_preflight(project: &Path) -> PreflightReport {
         .await
         .is_ok_and(|s| s.success());
 
-    let secret_findings = scan_workspace_secrets(project, &changed_files);
+    let changed_files: Vec<_> = changes
+        .uncommitted
+        .iter()
+        .map(|file| file.to_string_lossy().into_owned())
+        .collect();
+    let mut findings = find_secrets(project, is_git_repo, has_remote, changes).await;
+    if let Some(failed) = git_failed {
+        findings.add(&failed);
+    }
+    let secret_findings = findings.all();
     let secret_scan_clean = secret_findings.is_empty();
 
     let suggested_commit_message = if changed_files.is_empty() {
@@ -257,8 +304,12 @@ pub(super) async fn compute_preflight(project: &Path) -> PreflightReport {
         )
     };
     let suggested_pr_title = suggested_commit_message.clone();
-    let suggested_pr_body =
-        draft_file_tour_pr_markdown(&suggested_pr_title, &changed_files, insertions, deletions);
+    let suggested_pr_body = draft_file_tour_pr_markdown(
+        &suggested_pr_title,
+        &changed_files,
+        (insertions, deletions),
+        findings.in_git.len(),
+    );
 
     PreflightReport {
         project_name,
@@ -273,6 +324,9 @@ pub(super) async fn compute_preflight(project: &Path) -> PreflightReport {
         deletions,
         secret_scan_clean,
         secret_findings,
+        git_findings: findings.in_git,
+        publish_findings: findings.to_publish,
+        public_keys: findings.public_keys,
         suggested_commit_message,
         suggested_pr_title,
         suggested_pr_body,

@@ -5,6 +5,7 @@
 //! Git-backed project under `~/RecodeingApps/<slug>`, switch the active workspace to it, and
 //! preview/click-to-edit the live running web app directly beside Chat.
 
+use crate::worktree_commit::git;
 use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::Router;
 use axum::body::Bytes;
@@ -12,7 +13,6 @@ use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use recode_ext::settings;
 use serde::Deserialize;
 use serde_json::json;
 use std::fs;
@@ -299,20 +299,9 @@ async fn create_new_app(
         );
     }
 
-    let _ = Command::new("git")
-        .arg("-C")
-        .arg(&app_dir)
-        .arg("init")
-        .stdin(Stdio::null())
-        .output()
-        .await;
-    let _ = Command::new("git")
-        .arg("-C")
-        .arg(&app_dir)
-        .args(["add", "."])
-        .stdin(Stdio::null())
-        .output()
-        .await;
+    let _ = git(&app_dir, &["init"]).await;
+    let _ = git(&app_dir, &["add", "."]).await;
+    // Not `worktree_commit::git`: the names are in the environment, which wins over what the person has set there.
     let _ = Command::new("git")
         .arg("-C")
         .arg(&app_dir)
@@ -334,26 +323,15 @@ async fn create_new_app(
         .to_owned();
 
     if let Some(dirs) = state.resolve_dirs() {
-        let mut recent = settings::load(&dirs, None, None)
-            .map(|l| l.merged_untrusted().ui.recent_workspaces.clone())
-            .unwrap_or_default();
-        recent.retain(|p| p != &canonical_str);
-        recent.insert(0, canonical_str.clone());
-        recent.truncate(12);
-        if let Ok(val) = serde_json::to_value(&recent) {
-            let _ = settings::write_setting(
-                &dirs.settings_file(),
-                &["ui", "recent_workspaces"],
-                Some(&val),
-            );
-        }
+        let opened = canonical_str.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::workspace_api::keep_as_recent(&dirs, &opened, None);
+        })
+        .await;
     }
 
     if let Ok(mut guard) = state.project_dir.write() {
         *guard = canonical;
-    }
-    if let Ok(mut cp) = state.checkpoints.lock() {
-        cp.clear();
     }
     if let Some(manager) = state.live_manager.clone() {
         let _ = manager.start_fresh_take(&state).await;

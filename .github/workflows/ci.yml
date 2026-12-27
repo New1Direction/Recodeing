@@ -24,6 +24,8 @@ jobs:
       kernel: ${{ steps.filter.outputs.kernel }}
       docs: ${{ steps.filter.outputs.docs }}
       release_scripts: ${{ steps.filter.outputs.release_scripts }}
+      budgets: ${{ steps.filter.outputs.budgets }}
+      documents: ${{ steps.filter.outputs.documents }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,8 +46,13 @@ jobs:
               - 'examples/**'
               - 'packages/**'
               - 'site/**'
+              - 'spec/**'
               - 'install.sh'
               - '.github/workflows/ci.yml'
+            budgets:
+              - 'bench/**'
+              - 'solo/bench/**'
+              - 'solo/tests/mock_model.py'
             llm:
               - 'Cargo.toml'
               - 'Cargo.lock'
@@ -62,6 +69,10 @@ jobs:
               - 'docs/**'
               - 'docs-site/**'
               - '.github/workflows/ci.yml'
+            documents:
+              - 'docs/**'
+              - 'README.md'
+              - 'SECURITY.md'
             release_scripts:
               - 'install.sh'
               - 'packaging/homebrew/recode.rb'
@@ -75,6 +86,24 @@ jobs:
               - 'packages/recodeing/**'
               - '.github/ISSUE_TEMPLATE/first-run.yml'
               - '.github/workflows/ci.yml'
+
+  # On every pull request, whatever it changes: the lists, budgets and documents that these read are in folders
+  # that build nothing.
+  light:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: scripts/check-light.sh
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.10
+      - run: scripts/check-ui.sh
 
   fast-checks:
     needs: changes
@@ -105,6 +134,32 @@ jobs:
         with:
           node-version: '24'
       - run: scripts/check.sh
+
+  # The Rust tests that read the documents and the feature list, for a pull request that changes nothing else.
+  # `fast-checks` runs them in every other case.
+  documents:
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.documents == 'true' && needs.changes.outputs.rust != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # `cargo test` is content when a name matches no test. nextest fails then.
+      - uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14
+        with:
+          tool: nextest@0.9.152
+      - run: cargo nextest run --locked -p recode-ext --lib documented
+      - run: cargo nextest run --locked -p recode --bin recode feature_map_tests
+      - run: cargo nextest run --locked -p recode --test docs_flags
+      - run: cargo nextest run --locked -p recode --test hostile_tasks the_page
 
   # tests/e2e: the debug binaries driven through pipes and a PTY against mock model servers on
   # 127.0.0.1, with a temp home per test; no network and no real model. Tests that launch Chrome
@@ -153,6 +208,39 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: scripts/lint.sh
+
+  # Release builds, as people get them: no larger, hungrier or slower to start than bench/budgets.json
+  # allows, and what earlier releases saved still opens (scripts/upgrade_check.py). A scripted model
+  # answers. The compiler is pinned, because another one builds a program of another size: raise it on
+  # purpose, with `bench/budgets.py --update`.
+  release-build:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.budgets == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { features: full, budget: recode, releases: "--release v1.6.0 --release v1.28.0 --release v1.29.1 --release v1.31.0" }
+          - { features: standard, budget: recode-standard, releases: "--release v1.29.1 --release v1.31.0" }
+          - { features: minimal, budget: recode-minimal, releases: "--release v1.29.1 --release v1.31.0" }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.features }}
+      - name: Build
+        run: cargo build --release --locked -p recode --bin recode --no-default-features --features ${{ matrix.features }}
+      - name: Size, memory, first request and start
+        run: python3 -B bench/budgets.py ${{ matrix.budget }} target/release/recode
+      - name: Conversations of earlier releases
+        run: python3 -B scripts/upgrade_check.py --new target/release/recode ${{ matrix.releases }}
 
   # The C native layer and the C++ engine run their own test programs, built with
   # AddressSanitizer and UndefinedBehaviorSanitizer and with warnings as errors (AGENTS.md). Cargo
@@ -231,6 +319,35 @@ jobs:
           toolchain: 1.92.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo check --locked --workspace --all-targets
+
+  # The builds of `recode` that leave parts out ("Smaller builds" in docs/REFERENCE.md). Every other job
+  # builds the full one, which cannot show that a part is reached from outside its own module.
+  smaller-builds:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [minimal, standard, labs]
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.build }}
+      - run: cargo test --locked -p recode --no-default-features --features ${{ matrix.build }}
+      # The dashboard without the features behind its Labs switch.
+      - if: matrix.build == 'standard'
+        run: cargo test --locked -p recode-server --no-default-features
 
   # recode-kernel must build for targets with no operating system, and a static library of every
   # kernel step must need nothing from outside it: no allocator and no C library.

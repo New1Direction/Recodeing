@@ -6,6 +6,7 @@
 //! outperforms a failed or noisier attempt.
 
 use crate::worktree::{WorktreeDiff, WorktreeLease};
+use recode_gate::programs::{self, RunError};
 use recode_tape::preference::{
     CandidateTrace, PREFERENCE_SCHEMA, PreferencePair, append_preference_pair, audit_diff_hygiene,
     count_critical_findings, detect_repo_verify_command, make_pair_id, rank_candidates,
@@ -14,7 +15,6 @@ use recode_tape::preference::{
 use recode_tape::redact::redact_string;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::process::Command;
@@ -103,22 +103,10 @@ async fn run_verify_command(
     timeout_secs: u64,
 ) -> (bool, Option<i32>, String) {
     let mut cmd = Command::new("sh");
-    cmd.args(["-lc", cmd_text])
-        .current_dir(worktree)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let Ok(child) = cmd.spawn() else {
-        return (
-            false,
-            None,
-            format!("Failed to execute verify command `{cmd_text}`"),
-        );
-    };
+    cmd.args(["-lc", cmd_text]).current_dir(worktree);
     let dur = Duration::from_secs(timeout_secs.clamp(5, 300));
-    match tokio::time::timeout(dur, child.wait_with_output()).await {
-        Ok(Ok(out)) => {
+    match programs::output_within(&mut cmd, dur).await {
+        Ok(out) => {
             let stdout = String::from_utf8_lossy(&out.stdout);
             let stderr = String::from_utf8_lossy(&out.stderr);
             let combined = match (stdout.trim().is_empty(), stderr.trim().is_empty()) {
@@ -130,12 +118,17 @@ async fn run_verify_command(
             let clean = truncate_utf8_bytes(&redact_string(&combined).0, 6 * 1024);
             (out.status.success(), out.status.code(), clean)
         }
-        Ok(Err(err)) => (false, None, format!("Verify command error: {err}")),
-        Err(_) => (
+        Err(RunError::Timeout { .. }) => (
             false,
             None,
             format!("Verify command timed out after {}s", dur.as_secs()),
         ),
+        Err(RunError::Spawn { .. }) => (
+            false,
+            None,
+            format!("Failed to execute verify command `{cmd_text}`"),
+        ),
+        Err(err) => (false, None, format!("Verify command error: {err}")),
     }
 }
 

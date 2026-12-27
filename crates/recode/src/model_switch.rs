@@ -1,6 +1,7 @@
 //! Connected model discovery and live in-session `/model` switching for the TUI, plain REPL, and
 //! local Dashboard.
 
+use crate::optional::{Feature, NotBuilt};
 use crate::{
     ProviderArg, make_provider_with_settings, provider_arg_name, resolve_credential, resolve_model,
     sign_in,
@@ -9,8 +10,33 @@ use recode_core::Provider;
 use recode_core::config::Settings;
 use recode_core::paths::Dirs;
 use recode_llm::connect::Choice;
-use recode_tui::{ModelSwitchHook, TuiModelOption, TuiModelSwitchOutcome};
+use recode_llm::offers;
+use recode_tui::{ModelSwitchHook, SwitchedModel, TuiModelOption, TuiModelSwitchOutcome};
 use std::sync::Arc;
+
+/// List every model that `recode_llm::offers` has for a connection.
+fn push_offers(push: &mut impl FnMut(&str, &str, &str), connection: Choice) {
+    for offer in offers::offers(connection) {
+        push(connection.as_str(), offer.model, offer.label);
+    }
+}
+
+/// The connections that can be used with the keys a person has, in the order the list shows them.
+fn connections_with_keys(has_key: impl Fn(&str) -> bool) -> impl Iterator<Item = Choice> {
+    let keys: [(Choice, &[&str]); 5] = [
+        (
+            Choice::Anthropic,
+            &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
+        ),
+        (Choice::Openai, &["OPENAI_API_KEY"]),
+        (Choice::Gemini, &["GEMINI_API_KEY", "GOOGLE_API_KEY"]),
+        (Choice::Deepseek, &["DEEPSEEK_API_KEY"]),
+        (Choice::Openrouter, &["OPENROUTER_API_KEY"]),
+    ];
+    keys.into_iter()
+        .filter(move |(_, names)| names.iter().any(|name| has_key(name)))
+        .map(|(connection, _)| connection)
+}
 
 /// Discover every switchable provider + model currently connected on this machine (including
 /// Claude plan, Gemini plan, ChatGPT plan, API keys, custom settings models, and local servers).
@@ -55,9 +81,7 @@ pub(crate) fn discover_tui_models(
                 }
             }
             if added == 0 {
-                push("claude-agent", "opus", "Claude Opus (plan)");
-                push("claude-agent", "sonnet", "Claude Sonnet (plan)");
-                push("claude-agent", "haiku", "Claude Haiku (plan)");
+                push_offers(&mut push, Choice::ClaudeAgent);
             }
         }
 
@@ -83,51 +107,12 @@ pub(crate) fn discover_tui_models(
         if let Ok(record) = recode_llm::chatgpt::AuthStore::new(dirs.chatgpt_auth_file()).load()
             && record.usable_tokens().is_ok()
         {
-            push("chatgpt", "gpt-5.4", "GPT-5.4 (ChatGPT plan)");
-            push("chatgpt", "gpt-5.3-codex", "GPT-5.3 Codex (ChatGPT plan)");
-            push("chatgpt", "gpt-5.4-mini", "GPT-5.4 Mini (ChatGPT plan)");
+            push_offers(&mut push, Choice::Chatgpt);
         }
     }
 
-    if resolve_credential("ANTHROPIC_API_KEY").is_some()
-        || resolve_credential("ANTHROPIC_AUTH_TOKEN").is_some()
-    {
-        push("anthropic", "claude-opus-5-6", "Claude Opus 5.6");
-        push("anthropic", "claude-sonnet-5-6", "Claude Sonnet 5.6");
-        push("anthropic", "claude-opus-5-5", "Claude Opus 5.5");
-        push("anthropic", "claude-sonnet-5-5", "Claude Sonnet 5.5");
-        push("anthropic", "claude-haiku-5-5", "Claude Haiku 5.5");
-    }
-    if resolve_credential("OPENAI_API_KEY").is_some() {
-        push("openai", "gpt-6-sol", "GPT-6 Sol");
-        push("openai", "gpt-5", "GPT-5");
-        push("openai", "gpt-5-mini", "GPT-5 Mini");
-    }
-    if resolve_credential("GEMINI_API_KEY").is_some()
-        || resolve_credential("GOOGLE_API_KEY").is_some()
-    {
-        push("gemini", "gemini-4-neon", "Gemini 4 Neon");
-        push("gemini", "gemini-4-hydrogen", "Gemini 4 Hydrogen");
-        push("gemini", "gemini-2.5-pro", "Gemini 2.5 Pro");
-        push("gemini", "gemini-2.5-flash", "Gemini 2.5 Flash");
-        push("gemini", "gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite");
-    }
-    if resolve_credential("DEEPSEEK_API_KEY").is_some() {
-        push("deepseek", "deepseek-flash", "DeepSeek V4.1 Flash");
-        push("deepseek", "deepseek-chat", "DeepSeek Chat");
-        push("deepseek", "deepseek-reasoner", "DeepSeek Reasoner");
-    }
-    if resolve_credential("OPENROUTER_API_KEY").is_some() {
-        push(
-            "openrouter",
-            "anthropic/claude-sonnet-4",
-            "Claude Sonnet 4 (OpenRouter)",
-        );
-        push(
-            "openrouter",
-            "deepseek/deepseek-v4.1-flash-1214",
-            "DeepSeek V4.1 Flash (OpenRouter)",
-        );
+    for connection in connections_with_keys(|key| resolve_credential(key).is_some()) {
+        push_offers(&mut push, connection);
     }
 
     if let Some(cfg) = settings {
@@ -150,13 +135,14 @@ pub(crate) fn discover_tui_models(
                 .ok()
                 .is_some_and(|u| !u.trim().is_empty())
         {
-            push("local", "qwen2.5-coder:14b", "Local Qwen 2.5 Coder 14B");
+            push_offers(&mut push, Choice::Local);
         }
     }
 
     out
 }
 
+#[cfg(feature = "dashboard")]
 pub(crate) fn discover_server_models(
     active_provider: &str,
     active_model: Option<&str>,
@@ -277,12 +263,28 @@ pub(crate) fn switch_live_backend(
         None => make_provider_with_settings(prov_arg, None, settings)
             .map_err(|err| format!("{err:#}"))?,
     };
-    if mock.is_none()
-        && let Ok(dirs) = Dirs::from_env()
-    {
-        let _ = sign_in::save_default(&dirs, prov_arg, &model);
-    }
-    Ok((backend, conn_name, model))
+    // What a scripted model is called is no choice to keep.
+    let not_saved = match mock {
+        Some(_) => None,
+        None => not_kept(prov_arg, &model),
+    };
+    Ok(SwitchedModel {
+        provider: backend,
+        connection: conn_name,
+        model,
+        not_saved,
+    })
+}
+
+/// Saves the choice for the next start and says why that failed, if it did.
+fn not_kept(provider: ProviderArg, model: &str) -> Option<String> {
+    let saved = Dirs::from_env()
+        .map_err(anyhow::Error::from)
+        .and_then(|dirs| sign_in::save_default(&dirs, provider, model));
+    let why = saved.err()?;
+    Some(format!(
+        "This choice is forgotten when Recodeing ends: {why:#}"
+    ))
 }
 
 pub(crate) fn build_tui_hook(
@@ -302,6 +304,11 @@ pub(crate) fn build_tui_hook(
 
 pub(crate) fn build_web_teleport_hook(project: std::path::PathBuf) -> recode_tui::WebTeleportHook {
     recode_tui::WebTeleportHook::new(move |take_id, provider, model| {
+        if !Feature::Dashboard.is_built() {
+            let asked = "/web".to_owned();
+            let feature = Feature::Dashboard;
+            return Err(NotBuilt { feature, asked }.to_string());
+        }
         let exe = std::env::current_exe()
             .map_err(|e| format!("cannot resolve recode executable: {e}"))?;
         let mut cmd = std::process::Command::new(&exe);
@@ -359,18 +366,63 @@ pub(crate) fn handle_repl_model_command(
         return;
     }
     match switch_live_backend(target, repl_provider, &avail, settings, mock) {
-        Ok((backend, conn, m)) => {
-            agent.switch_model(backend, &conn, &m);
-            *repl_provider = conn;
-            *repl_model = m;
+        Ok(new) => {
+            agent.switch_model(new.provider, &new.connection, &new.model);
+            *repl_provider = new.connection;
+            *repl_model = new.model;
             eprintln!(
                 "[switched active model to {} / {}]",
                 terminal_safe(repl_provider),
                 terminal_safe(repl_model)
             );
+            if let Some(why) = new.not_saved {
+                eprintln!("[{}]", terminal_safe(&why));
+            }
         }
         Err(err) => {
             eprintln!("[could not switch model: {}]", terminal_safe(&err));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The terminal offered no `o3` and only two of the four OpenRouter models that the dashboard has.
+    #[test]
+    fn with_a_key_the_terminal_offers_every_model_of_its_table() {
+        let listed = |key: &str| -> Vec<(String, String)> {
+            let mut out = Vec::new();
+            let mut push = |provider: &str, model: &str, _: &str| {
+                out.push((provider.to_owned(), model.to_owned()));
+            };
+            for connection in connections_with_keys(|name| name == key) {
+                push_offers(&mut push, connection);
+            }
+            out
+        };
+        for (key, first, also) in [
+            ("OPENAI_API_KEY", "openai/gpt-6-sol", "openai/gpt-6.3-astra"),
+            (
+                "OPENROUTER_API_KEY",
+                "openrouter/anthropic/claude-sonnet-5.6",
+                "openrouter/deepseek/deepseek-r1-0528",
+            ),
+            (
+                "GOOGLE_API_KEY",
+                "gemini/gemini-4-neon",
+                "gemini/gemini-4-hydrogen",
+            ),
+        ] {
+            let models: Vec<_> = listed(key)
+                .into_iter()
+                .map(|(provider, model)| format!("{provider}/{model}"))
+                .collect();
+            // The first is what `/model openai` switches to.
+            assert_eq!(models[0], first);
+            assert!(models.iter().any(|model| model == also), "{also}");
+        }
+        assert!(listed("NO_SUCH_KEY").is_empty());
     }
 }

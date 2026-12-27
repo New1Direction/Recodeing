@@ -18,11 +18,15 @@ const MAX_LOG: usize = 256 * 1024;
 
 fn run_end<'a>(code: i64, output: Option<&Output>, note: Option<&'a str>) -> runs::RunEnd<'a> {
     let usage = output.and_then(|o| o.usage.as_ref());
+    // `recode` counts the requests that were answered. A run that an error cut short may have sent
+    // one more, so its reservation stays.
+    let all_answered = output.is_some_and(|o| o.ok || o.code.is_some());
     runs::RunEnd {
         state: "exited",
         exit_code: Some(code),
-        used_requests: usage.and_then(|u| u.requests),
+        used_requests: usage.filter(|_| all_answered).and_then(|u| u.requests),
         usage: usage.and_then(|u| serde_json::to_value(u).ok()),
+        cost_micro_usd: usage.and_then(|u| u.spent_micro_usd),
         note,
     }
 }
@@ -281,6 +285,23 @@ impl Controller {
         Ok(())
     }
 
+    /// Commit everything in `worktree`. When that is refused, a note beside it keeps [`Controller::sweep_worktrees`]
+    /// from removing the only copy of the work, also after a restart.
+    fn commit_or_keep(&self, bot: &Bot, task: &Task, worktree: &Path, message: &str) -> Result<()> {
+        let note = self.kept_note(&bot.id, &task.id);
+        let Err(refused) = git::commit_all(worktree, message) else {
+            return match std::fs::remove_file(&note) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+                _ => Ok(()),
+            };
+        };
+        std::fs::write(&note, refused.to_string())?;
+        Err(BotsError::Kept {
+            why: refused.to_string(),
+            folder: worktree.display().to_string(),
+        })
+    }
+
     /// Commit what the worker changed and check it against the task's limits.
     fn capture_patch(&mut self, bot: &Bot, task: &Task, run: &Run) -> Result<Capture> {
         let worktree = self.worktree_dir(&bot.id, &task.id);
@@ -288,10 +309,8 @@ impl Controller {
             .base_commit
             .clone()
             .ok_or_else(|| BotsError::invalid("task has no base commit"))?;
-        git::commit_all(
-            &worktree,
-            &format!("{}\n\nRecodeing bot task {}", task.title, task.id),
-        )?;
+        let message = format!("{}\n\nRecodeing bot task {}", task.title, task.id);
+        self.commit_or_keep(bot, task, &worktree, &message)?;
         let head = git::rev_parse(&worktree, "HEAD")?;
         if head == base {
             return Ok(Capture::default());
@@ -438,6 +457,7 @@ impl Controller {
             state: "exited",
             exit_code: Some(code),
             used_requests: Some(0),
+            cost_micro_usd: Some(0),
             ..runs::RunEnd::default()
         };
         if task.state != TaskState::Verifying {
@@ -548,6 +568,7 @@ impl Controller {
             exit_code: Some(if outcome.ok { 0 } else { 1 }),
             used_requests: outcome.used_requests,
             usage: Some(outcome.usage.clone()),
+            cost_micro_usd: outcome.cost_micro_usd,
             note: outcome.error.as_deref(),
         };
         if task.state != TaskState::Running {
@@ -702,6 +723,33 @@ pub(crate) fn outside_scope(scope: &[String], files: &[String]) -> Result<Vec<St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_cut_short_reports_its_cost_and_keeps_its_requests_reserved() {
+        let recorded = |line: &str| {
+            let end = run_end(1, agent::parse_output(line).as_ref(), None);
+            (end.used_requests, end.cost_micro_usd)
+        };
+        let usage = r#""usage":{"requests":2,"spent_micro_usd":400}"#;
+        assert_eq!(
+            recorded(&format!(r#"{{"ok":true,{usage}}}"#)),
+            (Some(2), Some(400))
+        );
+        assert_eq!(
+            recorded(&format!(r#"{{"ok":false,"error":"stopped",{usage}}}"#)),
+            (None, Some(400))
+        );
+        let refused = r#""code":"approval_unavailable","error":"refused""#;
+        assert_eq!(
+            recorded(&format!(r#"{{"ok":false,{refused},{usage}}}"#)),
+            (Some(2), Some(400))
+        );
+        let unknown = r#""usage":{"requests":2,"spent_micro_usd":null}"#;
+        assert_eq!(
+            recorded(&format!(r#"{{"ok":false,"error":"lost",{unknown}}}"#)),
+            (None, None)
+        );
+    }
 
     #[test]
     fn scope_check_finds_files_outside() {

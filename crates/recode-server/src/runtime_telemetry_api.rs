@@ -4,7 +4,10 @@
 //! and failing `fetch`/`XHR` network responses from Live App Preview (`/app-preview/*`) and
 //! Portals so the Split Preview HUD and `/api/visual/audit` can feed exact stack traces back to
 //! the agent for 1-click repair.
+//!
+//! A damaged file of errors is left as it is until the person clears the errors, which removes it.
 
+use crate::state_reply::{Refusal, respond};
 use crate::{
     Shared, api_authenticated, host_matches, json_response, origin_matches, status_response,
 };
@@ -14,10 +17,12 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::Response;
 use axum::routing::get;
+use recode_ext::state_file::{StateFile, StateFileError, Store};
 use recode_tape::redact::redact_string;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -96,43 +101,26 @@ fn telemetry_file(state: &Shared, project: &Path) -> Option<PathBuf> {
     )
 }
 
-pub(crate) fn load_project_errors(state: &Shared, project: &Path) -> Vec<RuntimeErrorEntry> {
-    let Some(path) = telemetry_file(state, project) else {
-        return Vec::new();
-    };
-    let Ok(bytes) = fs::read(path) else {
-        return Vec::new();
-    };
-    serde_json::from_slice::<Vec<RuntimeErrorEntry>>(&bytes).unwrap_or_default()
+/// The errors of the project's previews. A file that cannot be read is an error: nobody may take it
+/// for a project without errors.
+pub(crate) fn load_project_errors(
+    state: &Shared,
+    project: &Path,
+) -> Result<Vec<RuntimeErrorEntry>, StateFileError> {
+    telemetry_file(state, project).map_or(Ok(Vec::new()), |path| StateFile::private(path).read())
 }
 
-fn save_project_errors(state: &Shared, project: &Path, entries: &[RuntimeErrorEntry]) {
-    let Some(path) = telemetry_file(state, project) else {
-        return;
-    };
-    let Some(parent) = path.parent() else {
-        return;
-    };
-    if fs::create_dir_all(parent).is_err() {
-        return;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
-    }
-    let Ok(payload) = serde_json::to_vec_pretty(entries) else {
-        return;
-    };
-    let tmp = path.with_extension("json.tmp");
-    if fs::write(&tmp, payload).is_ok() {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-        }
-        let _ = fs::rename(&tmp, path);
-    }
+pub(crate) fn store(state: &Shared) -> Option<Store> {
+    let path = telemetry_file(state, &state.current_project())?;
+    let what = "the errors that the previews of this project reported";
+    Some(Store::of::<Vec<RuntimeErrorEntry>>(
+        what,
+        StateFile::private(path),
+    ))
+}
+
+fn telemetry_path(state: &Shared) -> Result<PathBuf, Refusal> {
+    telemetry_file(state, &state.current_project()).ok_or(Refusal::NoFolder)
 }
 
 /// Allow telemetry POSTs from either authenticated API callers or same-origin `/app-preview`
@@ -176,15 +164,12 @@ async fn list_telemetry(State(state): State<Arc<Shared>>, headers: HeaderMap) ->
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let project = state.current_project();
-    let errors = load_project_errors(&state, &project);
-    json_response(
+    let errors = load_project_errors(&state, &state.current_project());
+    respond(
         &state,
-        StatusCode::OK,
-        json!({
-            "count": errors.len(),
-            "errors": errors,
-        }),
+        errors
+            .map(|errors| json!({ "count": errors.len(), "errors": errors }))
+            .map_err(Refusal::from),
     )
 }
 
@@ -224,28 +209,10 @@ async fn record_telemetry(
         }
         _ => "runtime_error".to_owned(),
     };
-    let clean_msg: String = redact_string(msg).0.chars().take(480).collect();
-    let project = state.current_project();
-    let mut entries = load_project_errors(&state, &project);
-
-    // Deduplicate identical consecutive error spam.
-    if let Some(last) = entries.last_mut()
-        && last.kind == kind
-        && last.message == clean_msg
-    {
-        last.timestamp_unix = now_unix();
-        save_project_errors(&state, &project, &entries);
-        return json_response(
-            &state,
-            StatusCode::OK,
-            json!({ "ok": true, "deduped": true, "count": entries.len() }),
-        );
-    }
-
     let entry = RuntimeErrorEntry {
-        id: format!("rt_{}_{}", now_unix(), entries.len() + 1),
+        id: String::new(),
         kind,
-        message: clean_msg,
+        message: redact_string(msg).0.chars().take(480).collect(),
         source: clean_opt(req.source, 240),
         line: req.line,
         column: req.column,
@@ -253,26 +220,47 @@ async fn record_telemetry(
         status: req.status,
         timestamp_unix: now_unix(),
     };
-    entries.push(entry.clone());
-    if entries.len() > MAX_STORED_ERRORS {
-        let drop_n = entries.len() - MAX_STORED_ERRORS;
-        entries.drain(0..drop_n);
+    match record_error(&state, entry) {
+        Ok(noted) => json_response(&state, StatusCode::OK, noted),
+        // A preview page is not the person.
+        Err(refusal) => refusal.answer_visitor(&state),
     }
-    save_project_errors(&state, &project, &entries);
-    json_response(
-        &state,
-        StatusCode::OK,
-        json!({ "ok": true, "count": entries.len(), "entry": entry }),
-    )
+}
+
+fn record_error(state: &Shared, entry: RuntimeErrorEntry) -> Result<Value, Refusal> {
+    let file = StateFile::private(telemetry_path(state)?);
+    file.update(|entries| Ok(add_error(entries, entry)))
+}
+
+/// Adds the error, or only notes the time when it is the same as the last one.
+fn add_error(entries: &mut Vec<RuntimeErrorEntry>, mut entry: RuntimeErrorEntry) -> Value {
+    if let Some(last) = entries.last_mut()
+        && last.kind == entry.kind
+        && last.message == entry.message
+    {
+        last.timestamp_unix = entry.timestamp_unix;
+        return json!({ "ok": true, "deduped": true, "count": entries.len() });
+    }
+    entry.id = format!("rt_{}_{}", entry.timestamp_unix, entries.len() + 1);
+    entries.push(entry.clone());
+    entries.drain(..entries.len().saturating_sub(MAX_STORED_ERRORS));
+    json!({ "ok": true, "count": entries.len(), "entry": entry })
 }
 
 async fn clear_telemetry(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let project = state.current_project();
-    if let Some(path) = telemetry_file(&state, &project) {
-        let _ = fs::remove_file(path);
+    respond(&state, clear_errors(&state))
+}
+
+/// The person throws all of it away, so this is how a damaged file goes too.
+fn clear_errors(state: &Shared) -> Result<Value, Refusal> {
+    let path = telemetry_path(state)?;
+    match fs::remove_file(&path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(Refusal::from(format!(
+            "The runtime errors could not be cleared: {error}"
+        ))),
+        _ => Ok(json!({ "cleared": true })),
     }
-    json_response(&state, StatusCode::OK, json!({ "cleared": true }))
 }

@@ -622,7 +622,7 @@ function runWasmPosixSingle(cmd: string, wasmApi: any): {
     }
   } else if (bin === "grep" || bin === "rg") {
     const q = (parts[1] || "").replace(/^["']|["']$/g, "").toLowerCase();
-    const hits = [];
+    const hits: string[] = [];
     for (const f of listFiles()) {
       const read = JSON.parse(wasmApi.ws_read_file(f));
       if (!read?.ok) continue;

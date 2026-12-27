@@ -1,0 +1,4 @@
+{"steps": [
+  {"text": "I will write the file.", "calls": [{"name": "execute_command", "args": {"command": "printf 'Hello, world!\\n' > hello.txt && cat hello.txt"}}]},
+  {"text": "Wrote hello.txt."}
+]}

@@ -6,9 +6,12 @@
 
 use crate::fsutil::read_text;
 use crate::settings;
+use crate::state_file::{StateFile, StateFileError, Store};
 use recode_core::config::McpServer;
 use recode_core::paths::Dirs;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -206,6 +209,14 @@ pub fn valid_server_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
+fn lockbox_file(data_dir: &Path) -> StateFile {
+    StateFile::private(data_dir.join(MCP_SECRETS_FILE))
+}
+
+pub fn store(data_dir: &Path) -> Store {
+    Store::of::<BTreeMap<String, String>>("the saved keys of MCP servers", lockbox_file(data_dir))
+}
+
 pub fn load_mcp_secrets(data_dir: &Path) -> BTreeMap<String, String> {
     let path = data_dir.join(MCP_SECRETS_FILE);
     let Ok(file) = read_text(&path, MAX_MCP_SECRETS_BYTES) else {
@@ -237,33 +248,16 @@ pub fn save_mcp_secret(data_dir: &Path, key: &str, value: &str) -> Result<(), St
     if trimmed.is_empty() || trimmed.len() > 8192 {
         return Err("secret value must be non-empty and at most 8 KiB".into());
     }
-    fs::create_dir_all(data_dir).map_err(|e| format!("cannot create data dir: {e}"))?;
-    let mut map = load_mcp_secrets(data_dir);
-    map.insert(key.to_owned(), trimmed.to_owned());
-    let body = serde_json::to_vec_pretty(&map).map_err(|e| e.to_string())?;
     let path = data_dir.join(MCP_SECRETS_FILE);
-    let tmp = data_dir.join(format!("{MCP_SECRETS_FILE}.tmp.{}", std::process::id()));
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = fs::OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .write(true)
-            .mode(0o600)
-            .open(&tmp)
-            .map_err(|e| format!("cannot create lockbox file: {e}"))?;
-        f.write_all(&body)
-            .map_err(|e| format!("cannot write lockbox file: {e}"))?;
-        f.sync_all()
-            .map_err(|e| format!("cannot sync lockbox file: {e}"))?;
+    if fs::metadata(&path).is_ok_and(|file| file.len() > MAX_MCP_SECRETS_BYTES) {
+        return Err(format!("`{MCP_SECRETS_FILE}` exceeds its size limit"));
     }
-    #[cfg(not(unix))]
-    {
-        fs::write(&tmp, &body).map_err(|e| format!("cannot write lockbox file: {e}"))?;
-    }
-    fs::rename(&tmp, &path).map_err(|e| format!("cannot commit lockbox file: {e}"))
+    lockbox_file(data_dir)
+        .update(|lockbox: &mut BTreeMap<String, String>| {
+            lockbox.insert(key.to_owned(), trimmed.to_owned());
+            Ok::<(), StateFileError>(())
+        })
+        .map_err(|error| error.to_string())
 }
 
 pub fn install_preset(
@@ -294,20 +288,22 @@ pub fn set_server_disabled(dirs: &Dirs, name: &str, disabled: bool) -> Result<()
     if !valid_server_name(name) {
         return Err(format!("invalid MCP server name `{name}`"));
     }
-    let loaded = settings::load(dirs, None, None).map_err(|e| e.to_string())?;
-    let user_settings = loaded.merged_untrusted();
-    if !user_settings.mcp.servers.contains_key(name) {
-        return Err(format!(
-            "MCP server `{name}` is not configured in personal settings"
-        ));
+    let is_known = Cell::new(false);
+    settings::change_settings(&dirs.settings_file(), |held| {
+        is_known.set(held["mcp"]["servers"][name].is_object());
+        let flag = (
+            vec!["mcp", "servers", name, "disabled"],
+            Some(json!(disabled)),
+        );
+        if is_known.get() { vec![flag] } else { vec![] }
+    })
+    .map_err(|e| format!("cannot update settings.json: {e}"))?;
+    if is_known.get() {
+        return Ok(());
     }
-    let flag = serde_json::Value::Bool(disabled);
-    settings::write_setting(
-        &dirs.settings_file(),
-        &["mcp", "servers", name, "disabled"],
-        Some(&flag),
-    )
-    .map_err(|e| format!("cannot update settings.json: {e}"))
+    Err(format!(
+        "MCP server `{name}` is not configured in personal settings"
+    ))
 }
 
 pub fn remove_personal_server(dirs: &Dirs, name: &str) -> Result<(), String> {
@@ -321,6 +317,17 @@ pub fn remove_personal_server(dirs: &Dirs, name: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_damaged_lockbox_is_not_replaced_by_the_one_new_secret() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(MCP_SECRETS_FILE);
+        let edited = "{\"POSTGRES_URL\": \"postgresql://u:p@localhost/db\",}";
+        fs::write(&path, edited).unwrap();
+        let error = save_mcp_secret(dir.path(), "LINEAR_API_KEY", "lin_api_1234").unwrap_err();
+        assert!(!error.contains("postgresql"), "{error}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), edited);
+    }
 
     #[test]
     fn install_toggle_and_remove_preset_store_secret_in_lockbox_not_settings() {
@@ -352,5 +359,29 @@ mod tests {
             .merged_untrusted()
             .clone();
         assert!(!after.mcp.servers.contains_key("github"));
+    }
+
+    /// Another process has the settings when the server is to be switched off, and removes it first.
+    #[cfg(unix)]
+    #[test]
+    fn a_server_that_is_removed_meanwhile_does_not_come_back_when_it_is_switched_off() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().to_string_lossy().into_owned();
+        let dirs = Dirs::resolve(|k| (k == "RECODE_HOME").then(|| root.clone())).unwrap();
+        let file = dirs.settings_file();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, r#"{"mcp":{"servers":{"files":{"command":"x"}}}}"#).unwrap();
+        let other = std::fs::File::open(file.parent().unwrap()).unwrap();
+        other.lock().unwrap();
+        std::thread::scope(|threads| {
+            let switched = threads.spawn(|| set_server_disabled(&dirs, "files", true));
+            // Until it waits for the other process, which nothing tells.
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            std::fs::write(&file, r#"{"mcp":{"servers":{}}}"#).unwrap();
+            other.unlock().unwrap();
+            assert!(switched.join().unwrap().is_err());
+        });
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(text, r#"{"mcp":{"servers":{}}}"#);
     }
 }

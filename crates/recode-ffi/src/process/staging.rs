@@ -66,22 +66,16 @@ extern "C" fn staging_signal_handler(sig: c_int) {
 fn ensure_staging_signal_handlers() {
     #[cfg(target_os = "linux")]
     SIGNAL_HANDLERS_INSTALLED.call_once(|| {
-        // SAFETY: each sigaction is zeroed, then given an empty mask and a handler of the type
-        // sigaction expects. The handler touches only atomics and async-signal-safe calls (umount2,
-        // signal, sigprocmask, raise), and call_once installs it once.
-        unsafe {
-            for sig in [libc::SIGINT, libc::SIGTERM] {
-                let mut act: libc::sigaction = std::mem::zeroed();
-                act.sa_sigaction = staging_signal_handler as *const () as libc::sighandler_t;
-                libc::sigemptyset(&mut act.sa_mask);
-                act.sa_flags = libc::SA_RESETHAND;
-                let _ = libc::sigaction(sig, &act, ptr::null_mut());
-            }
+        // A program that listens to a signal itself stops its work in order, and that takes the mount away.
+        // The handler touches only atomics and async-signal-safe calls (umount2, signal, sigprocmask, raise).
+        for sig in [libc::SIGINT, libc::SIGTERM] {
+            super::signals::handle_if_default(sig, staging_signal_handler);
         }
     });
 }
 
-/// Register an active staged mount path for async-signal-safe cleanup on `SIGINT`/`SIGTERM`.
+/// Register an active staged mount path for async-signal-safe cleanup on `SIGINT`/`SIGTERM`, where
+/// nothing else in this program listens to them.
 pub fn register_staged_mount(path: &Path) -> Option<usize> {
     use std::sync::atomic::Ordering;
 

@@ -3,12 +3,18 @@
 //! Computes a deterministic SHA-256 diff digest, runs optional verification commands capturing
 //! exact exit code & latency, scans the diff for leaked secrets via `recode-tape`, pulls real
 //! metered spend/cache telemetry from `recode.db`, and outputs Markdown/JSON or stamps a GitHub PR.
+//!
+//! The scan is of the diff alone: a key that one commit added and a later one removed is not in it. The check
+//! before a push looks at every commit.
 
+use crate::permissions;
 use anyhow::{Context, Result, bail};
 use clap::Args;
+use recode_core::dollars::{Digits, dollars};
 use recode_core::paths::Dirs;
 use recode_ext::settings;
 use recode_store::monitor_snapshot;
+use recode_tape::outgoing::{check_texts, credentials, text_of};
 use recode_tape::redact::redact_string;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -70,7 +76,8 @@ pub(crate) struct ProofReceipt {
     pub(crate) changed_files: Vec<String>,
     pub(crate) insertions: usize,
     pub(crate) deletions: usize,
-    pub(crate) secret_findings: usize,
+    /// `None` when there was no change to look at.
+    pub(crate) secret_findings: Option<usize>,
     pub(crate) verify: Option<VerifyOutcome>,
     pub(crate) meter: Option<SessionMeter>,
     pub(crate) spend_cap_micro_usd: Option<u64>,
@@ -79,16 +86,22 @@ pub(crate) struct ProofReceipt {
 }
 
 fn git_stdout(project: &Path, args: &[&str]) -> Result<String> {
+    let out = git_output(project, args)?;
+    Ok(String::from_utf8_lossy(&out).trim().to_owned())
+}
+
+/// Not `checkout::git`: a diff need not be UTF-8, and the half of one that Git printed is not why it failed.
+fn git_output(project: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let out = Command::new("git")
         .args(args)
         .current_dir(project)
         .output()
         .with_context(|| format!("failed to run git {:?}", args))?;
     if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-        bail!("git {} failed: {err}", args.join(" "));
+        let said = redact_string(String::from_utf8_lossy(&out.stderr).trim()).0;
+        bail!("git {} failed: {said}", args.join(" "));
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    Ok(out.stdout)
 }
 
 fn resolve_base_ref(project: &Path, explicit: Option<&str>) -> String {
@@ -150,15 +163,38 @@ fn run_verify(project: &Path, cmd: &str) -> Result<VerifyOutcome> {
     })
 }
 
-fn collect_diff(project: &Path, base_ref: &str) -> (String, Vec<String>, usize, usize) {
-    // Prefer committed branch diff against base; fall back to working tree diff when on base.
+/// What a receipt is about.
+struct Diff {
+    patch: String,
+    files: Vec<String>,
+    insertions: usize,
+    deletions: usize,
+    /// `None` when there is no change to look at.
+    secret_findings: Option<usize>,
+}
+
+/// The committed branch against `base_ref`, or the working tree when the branch has nothing of its own. A diff
+/// that Git cannot make is an error: nothing could be said about what is in it.
+fn collect_diff(project: &Path, base_ref: &str) -> Result<Diff> {
+    let diff = |form: &[&str], of: &str| {
+        // Without the programs that settings and `.gitattributes` can name to show something else.
+        let plain = ["diff", "--no-color", "--no-ext-diff", "--no-textconv"];
+        git_output(project, &[&plain[..], form, &[of, "--"]].concat())
+    };
     let range = format!("{base_ref}...HEAD");
-    let mut patch = git_stdout(project, &["diff", "--no-color", &range]).unwrap_or_default();
-    let mut numstat = git_stdout(project, &["diff", "--numstat", &range]).unwrap_or_default();
-    if patch.trim().is_empty() {
-        patch = git_stdout(project, &["diff", "--no-color", "HEAD"]).unwrap_or_default();
-        numstat = git_stdout(project, &["diff", "--numstat", "HEAD"]).unwrap_or_default();
+    let mut of = range.as_str();
+    let mut patch = diff(&[], of)?;
+    if patch.is_empty() {
+        of = "HEAD";
+        patch = diff(&[], of)?;
     }
+    let numstat = diff(&["--numstat"], of)?;
+    let numstat = String::from_utf8_lossy(&numstat);
+    // As text, so that a file which Git or `.gitattributes` calls binary is looked at too.
+    let looked_at = diff(&["--text"], of)?;
+    let looked_at = text_of(&looked_at);
+    let found = redact_string(&looked_at).1.len();
+    let found = found.max(credentials(&looked_at));
     let mut files = Vec::new();
     let mut ins = 0usize;
     let mut del = 0usize;
@@ -170,7 +206,13 @@ fn collect_diff(project: &Path, base_ref: &str) -> (String, Vec<String>, usize, 
             files.push(parts[2].to_owned());
         }
     }
-    (patch, files, ins, del)
+    Ok(Diff {
+        secret_findings: (!patch.is_empty()).then_some(found),
+        patch: String::from_utf8_lossy(&patch).trim().to_owned(),
+        files,
+        insertions: ins,
+        deletions: del,
+    })
 }
 
 fn sha256_hex(input: &[u8]) -> String {
@@ -222,10 +264,11 @@ pub(crate) fn format_receipt_markdown(r: &ProofReceipt) -> String {
         (Some(m), cap) => {
             let cost = m
                 .known_cost_micro_usd
-                .map(|c| format!("${:.4}", (c as f64) / 1_000_000.0))
+                .and_then(|cost| u64::try_from(cost).ok())
+                .map(|cost| dollars(cost, Digits::Four))
                 .unwrap_or_else(|| "plan / unpriced".into());
             let cap_str = cap
-                .map(|c| format!(" / ${:.2} hard cap", (c as f64) / 1_000_000.0))
+                .map(|cap| format!(" / {} hard cap", dollars(cap, Digits::Exact)))
                 .unwrap_or_default();
             let cache_str = m
                 .cache_hit_pct
@@ -233,16 +276,13 @@ pub(crate) fn format_receipt_markdown(r: &ProofReceipt) -> String {
                 .unwrap_or_default();
             format!("{cost}{cap_str} (`{}`{cache_str})", m.model)
         }
-        (None, Some(cap)) => format!("not recorded / ${:.2} hard cap", (cap as f64) / 1_000_000.0),
+        (None, Some(cap)) => format!("not recorded / {} hard cap", dollars(cap, Digits::Exact)),
         (None, None) => "not recorded".into(),
     };
-    let secret_cell = if r.secret_findings == 0 {
-        "Clean (`0` secret patterns detected)".into()
-    } else {
-        format!(
-            "BLOCKED (`{}` secret pattern(s) matched in diff)",
-            r.secret_findings
-        )
+    let secret_cell = match r.secret_findings {
+        None => "Not run (there is no change to look at)".into(),
+        Some(0) => "Clean (`0` secret patterns detected)".into(),
+        Some(found) => format!("BLOCKED (`{found}` secret pattern(s) matched in diff)"),
     };
     let files_summary = if r.changed_files.is_empty() {
         "0 files".into()
@@ -313,6 +353,10 @@ fn stamp_github_pr(
     title: &str,
     body: &str,
 ) -> Result<String> {
+    check_texts(&[
+        ("the title of the pull request", title),
+        ("the text of the pull request", body),
+    ])?;
     // Update an existing open PR for this branch if one exists; otherwise create a new PR.
     let existing = Command::new("gh")
         .args(["pr", "view", "--json", "url", "--jq", ".url"])
@@ -378,10 +422,8 @@ pub(crate) fn build_receipt(dirs: &Dirs, args: &ProofArgs) -> Result<ProofReceip
     let head_sha = git_stdout(&project, &["rev-parse", "--short", "HEAD"])
         .unwrap_or_else(|_| "unknown".into());
     let base_ref = resolve_base_ref(&project, args.base.as_deref());
-    let (patch, changed_files, insertions, deletions) = collect_diff(&project, &base_ref);
-    let diff_sha256 = sha256_hex(patch.as_bytes());
-    let (_, redactions) = redact_string(&patch);
-    let redaction_count = redactions.len();
+    let diff = collect_diff(&project, &base_ref)?;
+    let diff_sha256 = sha256_hex(diff.patch.as_bytes());
 
     let verify = match args.verify.as_deref().map(str::trim) {
         Some("auto") => match detect_verify_command(&project) {
@@ -392,21 +434,8 @@ pub(crate) fn build_receipt(dirs: &Dirs, args: &ProofArgs) -> Result<ProofReceip
         _ => None,
     };
 
-    let (spend_cap_micro_usd, sandbox_policy) = settings::load(dirs, Some(&project), None)
-        .ok()
-        .and_then(|loaded| recode_mcp::trust::applied_settings(dirs, &project, &loaded).ok())
-        .map(|applied| {
-            let s = applied.settings;
-            (
-                s.limits.max_cost_micro_usd,
-                format!(
-                    "booth={:?} · network={:?} · gate={:?}",
-                    s.booth.mode, s.booth.network, s.gate.mode
-                )
-                .to_ascii_lowercase(),
-            )
-        })
-        .unwrap_or_else(|| (None, "booth=required · network=deny · gate=ask".into()));
+    let (spend_cap_micro_usd, sandbox_policy) = policy_in_force(dirs, &project)
+        .unwrap_or_else(|_| (None, "unknown (the settings could not be read)".into()));
 
     let meter = read_project_meter(dirs, &project);
 
@@ -416,10 +445,10 @@ pub(crate) fn build_receipt(dirs: &Dirs, args: &ProofArgs) -> Result<ProofReceip
         head_sha,
         base_ref,
         diff_sha256,
-        changed_files,
-        insertions,
-        deletions,
-        secret_findings: redaction_count,
+        changed_files: diff.files,
+        insertions: diff.insertions,
+        deletions: diff.deletions,
+        secret_findings: diff.secret_findings,
         verify,
         meter,
         spend_cap_micro_usd,
@@ -428,27 +457,50 @@ pub(crate) fn build_receipt(dirs: &Dirs, args: &ProofArgs) -> Result<ProofReceip
     })
 }
 
+/// The spending cap and the modes of a run in `project` that passes no flags.
+fn policy_in_force(dirs: &Dirs, project: &Path) -> Result<(Option<u64>, String)> {
+    let loaded = settings::load(dirs, Some(project), None)?.whole()?;
+    let applied = recode_mcp::trust::applied_settings(dirs, project, &loaded)?.settings;
+    let modes = permissions::without_flags(&loaded, &applied)?;
+    let policy = format!(
+        "booth={} · network={} · gate={}",
+        modes.booth.label(),
+        permissions::network_label(modes.network),
+        modes.gate.label()
+    );
+    Ok((applied.limits.max_cost_micro_usd, policy))
+}
+
+/// Refuse a pull request that the receipt does not speak for.
+fn allow_pr(receipt: &ProofReceipt) -> Result<()> {
+    if let Some(v) = &receipt.verify
+        && !v.passed
+    {
+        bail!(
+            "refusing to open PR: verification failed (`{}` exited {})",
+            v.command,
+            v.exit_code
+        );
+    }
+    match receipt.secret_findings {
+        Some(0) => Ok(()),
+        Some(found) => {
+            bail!("refusing to open PR: {found} secret pattern(s) detected in diff")
+        }
+        None => bail!(
+            "refusing to open PR: there is no change against `{}` that could be checked for secrets. Say what the branch is compared with: `--base <ref>`",
+            receipt.base_ref
+        ),
+    }
+}
+
 pub(crate) fn run(args: ProofArgs) -> Result<()> {
     let dirs = Dirs::from_env().context("cannot resolve Recodeing directories")?;
     let mut receipt = build_receipt(&dirs, &args)?;
     let markdown = format_receipt_markdown(&receipt);
 
     if args.pr && !args.dry_run {
-        if let Some(v) = &receipt.verify
-            && !v.passed
-        {
-            bail!(
-                "refusing to open PR: verification failed (`{}` exited {})",
-                v.command,
-                v.exit_code
-            );
-        }
-        if receipt.secret_findings > 0 {
-            bail!(
-                "refusing to open PR: {} secret pattern(s) detected in diff",
-                receipt.secret_findings
-            );
-        }
+        allow_pr(&receipt)?;
         let pr_title = args
             .title
             .clone()
@@ -553,12 +605,115 @@ mod tests {
         let r2 = build_receipt(&dirs, &args).unwrap();
         assert_eq!(r1.diff_sha256, r2.diff_sha256);
         assert_eq!(r1.changed_files, vec!["hello.txt"]);
-        assert_eq!(r1.secret_findings, 0);
+        assert_eq!(r1.secret_findings, Some(0));
+        let policy = "booth=required · network=deny · gate=workspace";
+        assert_eq!(r1.sandbox_policy, policy, "what a run here would use");
+        std::fs::create_dir_all(&dirs.config).unwrap();
+        std::fs::write(dirs.config.join("settings.json"), r#"{"gate": 5}"#).unwrap();
+        let unread = build_receipt(&dirs, &args).unwrap().sandbox_policy;
+        assert_eq!(unread, "unknown (the settings could not be read)");
+        std::fs::remove_file(dirs.config.join("settings.json")).unwrap();
         assert!(r1.verify.as_ref().unwrap().passed);
         let md = format_receipt_markdown(&r1);
         assert!(md.contains("Verified Recodeing Proof Receipt"));
         assert!(md.contains("PASS (`test -f hello.txt`"));
         assert!(md.contains("Clean (`0` secret patterns detected)"));
+    }
+
+    /// The receipt of `repo` against `base`, with no verification.
+    fn receipt(repo: &Path, base: &str) -> Result<ProofReceipt> {
+        let home = repo.join("../recode-home");
+        let dirs = Dirs {
+            home: home.clone(),
+            config: home.join("config"),
+            data: home.join("data"),
+            cache: home.join("cache"),
+        };
+        let args = ProofArgs {
+            project: Some(repo.to_path_buf()),
+            verify: None,
+            base: Some(base.into()),
+            title: None,
+            pr: true,
+            dry_run: false,
+            json: false,
+        };
+        build_receipt(&dirs, &args)
+    }
+
+    #[test]
+    fn a_receipt_is_clean_only_after_a_look_at_a_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        init_git_repo(&repo);
+
+        // Git has no diff to give. That is no clean one.
+        let error = receipt(&repo, "no-such-base").unwrap_err().to_string();
+        assert!(error.contains("no-such-base...HEAD"), "{error}");
+
+        let nothing = receipt(&repo, "main").unwrap();
+        assert_eq!(nothing.secret_findings, None);
+        let shown = format_receipt_markdown(&nothing);
+        assert!(shown.contains("Not run"), "{shown}");
+        assert!(!shown.contains("Clean"), "{shown}");
+        let error = allow_pr(&nothing).unwrap_err().to_string();
+        assert!(error.contains("no change against `main`"), "{error}");
+
+        std::fs::write(repo.join("hello.txt"), "v2\n").unwrap();
+        let clean = receipt(&repo, "main").unwrap();
+        assert_eq!(clean.secret_findings, Some(0));
+        allow_pr(&clean).unwrap();
+    }
+
+    #[test]
+    fn a_key_is_found_in_a_file_that_git_shows_in_another_way() {
+        let key = format!("start('sk-ant-api03-{}')\n", "A".repeat(48));
+        for attributes in ["*.js binary\n", "*.js -diff\n", "*.js diff=hidden\n"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let repo = tmp.path().join("repo");
+            std::fs::create_dir_all(&repo).unwrap();
+            init_git_repo(&repo);
+            git_stdout(&repo, &["config", "diff.hidden.textconv", "echo hidden #"]).unwrap();
+            std::fs::write(repo.join(".gitattributes"), attributes).unwrap();
+            std::fs::write(repo.join("app.js"), &key).unwrap();
+            git_stdout(&repo, &["add", "-A"]).unwrap();
+
+            let receipt = receipt(&repo, "main").unwrap();
+            assert_eq!(receipt.secret_findings, Some(1), "{attributes}");
+            let error = allow_pr(&receipt).unwrap_err().to_string();
+            assert!(error.contains("1 secret pattern(s)"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_login_in_what_git_says_is_hidden() {
+        let tmp = tempfile::tempdir().unwrap();
+        init_git_repo(tmp.path());
+        let alias =
+            "!echo no answer from https://someone:not-a-real-one@example.invalid/x >&2; exit 1";
+        git_stdout(tmp.path(), &["config", "alias.fail", alias]).unwrap();
+        let error = git_stdout(tmp.path(), &["fail"]).unwrap_err().to_string();
+        assert!(
+            error.starts_with("git fail failed: no answer from https://"),
+            "{error}"
+        );
+        assert!(!error.contains("not-a-real-one"), "{error}");
+    }
+
+    #[test]
+    fn a_receipt_with_a_key_in_it_does_not_go_to_github() {
+        let project = tempfile::tempdir().unwrap();
+        let text = format!("Use sk-ant-api03-{}", "A".repeat(48));
+        for (title, body, place) in [
+            (text.as_str(), "It passed.", "the title of the pull request"),
+            ("Work", text.as_str(), "the text of the pull request"),
+        ] {
+            let error = stamp_github_pr(project.path(), "work", "main", title, body).unwrap_err();
+            let error = error.to_string();
+            assert!(error.contains("nothing was sent"), "{error}");
+            assert!(error.contains(place) && !error.contains("AAAA"), "{error}");
+        }
     }
 
     #[test]

@@ -93,6 +93,8 @@ async fn a_different_returned_model_does_not_get_to_write_a_file() {
             "--model",
             "fixture-model",
             "--no-save",
+            "--output-format",
+            "json",
             "-x",
             "Update the note",
         ])
@@ -101,6 +103,11 @@ async fn a_different_returned_model_does_not_get_to_write_a_file() {
         .unwrap();
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("different model"));
+    // Which model answered is not known, and the name that the provider gave is not passed on.
+    let shown = String::from_utf8_lossy(&output.stdout);
+    let summary: serde_json::Value = serde_json::from_str(&shown).unwrap();
+    assert_eq!(summary["model"], serde_json::Value::Null, "{shown}");
+    assert!(!shown.contains("other-model"), "{shown}");
     assert_eq!(
         fs::read_to_string(project.join("note.txt")).unwrap(),
         "before"
@@ -283,4 +290,35 @@ async fn a_project_inside_recodeings_data_folder_can_change_its_own_files() {
         "written\n",
         "{stderr}"
     );
+}
+
+/// `recode bench` against a live provider keeps a ceiling from the environment under `--max-usd`.
+#[tokio::test]
+async fn a_live_benchmark_keeps_the_spend_ceiling_in_the_environment() {
+    for (ceiling, sends) in [(None, true), (Some("5000"), false), (Some("soon"), false)] {
+        let server = test_server::TestServer::start(reply_pair_with_usage()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("recode-home/config");
+        fs::create_dir_all(&config).unwrap();
+        // At $1 per million tokens, one request could cost more than 5,000 micro-dollars.
+        let settings = json!({"routing": {"connections": {"local": {"kind": "openai-chat",
+            "price": {"input": 1_000_000, "output": 1_000_000}}}}});
+        fs::write(config.join("settings.json"), settings.to_string()).unwrap();
+        let mut bench = command(dir.path(), dir.path());
+        bench
+            .env("RECODE_LOCAL_CHAT_URL", format!("{}/v1", server.url()))
+            .env("TMPDIR", dir.path())
+            .args(["bench", "--provider", "local", "--model", "fixture-model"])
+            .args(["--max-usd", "1.0", "--json"]);
+        if let Some(value) = ceiling {
+            bench.env("RECODE_MAX_COST_MICRO_USD", value);
+        }
+        let output = bench.output().await.unwrap();
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(server.hits() > 0, sends, "{ceiling:?}: {said}");
+        if ceiling == Some("soon") {
+            assert!(!output.status.success());
+            assert!(said.contains("(spend_ceiling_invalid)"), "{said}");
+        }
+    }
 }

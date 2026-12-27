@@ -41,9 +41,10 @@ before showing or acting on that reply; an alias reported under a different ID a
 check. Provider routing changes that are not reported cannot be detected. Calls to hosted services
 can send project information and incur charges.
 
-Enter `/help` in an interactive session to list its commands, `/help`, `/paste`, `/handoff`,
-`/mcp` (see [turning a server off for one conversation](MCP_GUIDE.md#turn-a-server-off-for-one-conversation))
-and `/quit`, then the riffs you can run by name (see [running a riff by name](#running-a-riff-by-name)).
+Enter `/help` in an interactive session to list its commands, `/help`, `/model`, `/paste`, `/handoff`,
+`/mcp` (see [turning a server off for one conversation](MCP_GUIDE.md#turn-a-server-off-for-one-conversation)),
+`/undo`, `/redo` and `/rewind` (see [taking back a turn](#taking-back-a-turn)) and `/quit`, then the
+riffs you can run by name (see [running a riff by name](#running-a-riff-by-name)).
 A line that is only a slash and letters, such as a mistyped `/hlep`, is treated as a command and
 is not sent to the model, unless it names a riff, which then runs. Lines with anything else, such
 as `/src/main.rs is the entry point`, are prompts. **Limits:** there are no other slash commands in
@@ -76,8 +77,9 @@ conversation. Recognized credential patterns are redacted before the answer is s
 but redaction does not catch every secret; terminal
 input may also be echoed. The mock script demonstrates the interface, not model judgment.
 
-Run `recode --doctor` before starting to check whether the selected provider's key is present, the
-model is configured, and the command shell and Git appear to be available. For OpenAI use
+Run `recode --doctor` before starting to check which provider and model a run with the same flags
+would use, whether its key is present, from the environment or saved with `recode setup`, and whether
+the command shell and Git appear to be available. For OpenAI use
 `recode --doctor --provider openai --model YOUR_OPENAI_MODEL`. It never prints key values or contacts
 a provider; a configured key or model may still be invalid or unavailable.
 
@@ -90,7 +92,8 @@ ask (`-x`, piped prompts, `--output-format json`, `--stream-json` without `--liv
 the actions that need a question at once instead of waiting. When the mode is the default only
 because none was chosen and such a run refused an action, it ends with exit status 1 and the code
 `approval_unavailable`, naming the flags that let it act: `--gate free` (acts without asking,
-subject to the built-in floor) or `--full-auto`. An explicitly chosen mode keeps exit status 0.
+subject to the built-in floor) or `--full-auto`. An explicitly chosen mode keeps exit status 0,
+except in a [Walk Away run](STUDIO_AND_CLOUD.md#what-a-walk-away-run-may-do), which nobody watches.
 `--swarm` and `--worktree-task` with no chosen mode work in their own copies under the
 `workspace` rules.
 
@@ -128,8 +131,9 @@ that is already open at its next start. After `/access` takes a conversation out
 `booth.writable` count again from the next start. **Dev Allowlist** and **Full Auto** on the page last until the
 dashboard stops.
 
-The first line on stderr says which mode and booth a run uses and where each came from: `flag`,
-`full-auto`, `your settings` or `default`. The order is: `--full-auto`, then `--gate` and
+When you chose any of them, the first line on stderr says which mode and booth a run uses and where
+each came from: `flag`, `full-auto`, `your settings` or `default`. A run with only defaults prints no
+such line. `recode team status` shows what a run without flags would use. The order is: `--full-auto`, then `--gate` and
 `--booth`, then `gate.mode` and `booth.mode` in your own settings file, then the default. A
 project's `.recode/settings.json` cannot set either; they are ignored there, with a notice. A
 `gate.mode` of `bypass` in settings is refused (`gate_mode_unsupported`).
@@ -340,6 +344,103 @@ saves each time. `--search-takes` with a filter alone shows those too.
 `--list-takes` redacts recognized credential patterns, replaces terminal control characters, and
 shortens long fields; it may still reveal other private information in project paths.
 
+## Taking back a turn
+
+Each saved turn keeps the project's files as they were before it. You can take back what it changed,
+in the project in the current folder, also after a one-shot run:
+
+```sh
+recode undo
+recode undo --list
+recode undo TURN_ID
+recode redo
+```
+
+`recode undo` takes back the newest turn, and `recode redo` puts the files of the last undo forward
+again. `--list` shows the recorded turns, the newest first, with the ID that `recode undo` takes.
+Nothing is sent to a model. All of the turn's files go back or none does. It is refused, with exit
+code 1 and the reason on stderr, when:
+
+- there is nothing to undo or redo, or no turn with that ID;
+- a file of the turn changed since, because undoing would lose that work;
+- a turn is running in the project, or in a folder around it or inside it, in any window or process. Going back with `/rewind` waits for it too,
+  when files would move;
+- the list of turns is damaged. The message names the line. The list is left as it is, and turns that end
+  or are killed until it is put right are entered then.
+
+When Recodeing is killed in the middle of a turn, by a crash or a power cut, that turn can still be
+undone up to the call that was running. The list marks it `cut off`. What that last call changed was not
+recorded: it stays, and the undo names the tool, so that you can look. While the disk is full no call can be
+recorded, and then the undo names every one since the last that was. A turn that was killed in its
+first call has nothing to put back. Then `recode undo` says so and fails, and the next one takes back
+the turn before it. What you saved after the crash is never taken for the turn's work.
+
+A changed file of which there is no copy cannot go back, because it was too large, it is or was a link, or the
+disk was full. The undo names such files, and so do `--list`, `/rewind` and the answer that there is nothing to undo. A name that
+ends with `/` is a folder that could not be read, such as the data folder of a database that Docker made, or
+one with too many files to keep the names of. Whether a turn changed something in it is not known. Everything
+else in the project is recorded and goes back as usual.
+
+Folders called `target`, `node_modules`, `.next`, `dist`, `.venv`, `__pycache__`, `.turbo` or `coverage`
+mostly hold what a program can make again. They are passed over when Git ignores them, before the turn or
+after it, so what a turn changed there stays and is not named. One that Git does not ignore, such as a `dist` you commit or
+`src/target`, is looked at after the rest of the project. All of it goes back when it has room beside the
+other files, and otherwise what changed there is named. Recodeing reads the `.gitignore` files,
+`.git/info/exclude` and your own list of ignored files for all repositories for this, and does not start Git.
+
+The files and the list change together. When the disk is full, or the list cannot be saved for another reason,
+nothing goes back and the message says so. A file that you save in that moment stays as you saved it, and is
+named. If Recodeing is killed while files go back, the turn is still on the
+list, and the next `recode undo` finishes it.
+
+Several programs can look at the turns of a project at once, for example after a crash. One at a time
+changes the list or moves files, and the others wait up to five seconds for it.
+
+`--json` prints one `recode-undo@v1` object on stdout. After an undo or redo it has `ok`, `action`,
+`id`, `label` (the start of your message), `files` and `app_db`; with `--list` it has `undo` and
+`redo`, each a list of turns. A turn that was cut off also has `cut_off`, with the tool that was running
+as `during`, or `null` when none was. When what several calls changed is not known, `calls` lists all of them
+there, and `note_lost` is `true` when the note of what they had changed is missing or damaged. `not_kept` names changed files without a copy, and folders in doubt with a `/` at the end, and is only
+there when there are any. A refusal is `{"ok": false}` with a `code` and a `message`, and the
+exit code is still 1. The codes are `nothing_to_undo`, `nothing_to_redo`, `undo_not_found`,
+`undo_refused`, `redo_refused`, `turn_cut_off`, `turn_running`, `project_error`, `state_file_damaged` and
+`state_file_unreadable` for the list of turns, and those of the saved conversations when they cannot be read.
+
+The same undo is at hand while you work, with the same words and refusals:
+
+| Where | Commands |
+| --- | --- |
+| Terminal UI | `/undo [list\|ID]`, `/redo`, [`/rewind`](AGENT_TUI.md#going-back-with-rewind) |
+| Plain terminal session | `/undo [list\|ID]`, `/redo`, `/rewind [n] [chat]` |
+| Editors over ACP | `/undo [list\|ID]`, `/redo` |
+
+In a plain session `/rewind` lists your messages. `/rewind 2` goes back to before the second one from
+the end, with the files the agent's turns changed since, and `/rewind 2 chat` leaves the files alone.
+Your message is printed, to send again as you like, and so is the `recode --resume` command for the
+conversation as it was.
+
+**Limits:** a turn with `--no-save` is not recorded. Each file is looked at right before it is replaced, and what
+is saved to it between the two is lost. For a turn that was cut off, a file that a tool
+gave its old time back counts as unchanged, and after a power cut the last calls before it can be
+missing. When the disk is full or its file system has no locks, a killed turn leaves nothing to undo. The
+dashboard undoes a turn that was cut off, and does not say so. The current folder is the project: a folder
+inside it has its own turns. A turn running with `--no-save` in another process is not noticed, nor is one
+of 1.31.0 or earlier by the dashboard. A turn that starts while files go back waits five seconds, and then
+starts all the same, and one in a folder around the project or inside it does not wait. A file that a turn
+moved into the project, or out of a folder that is passed over, counts as made by it: undoing removes it, and
+`recode redo` brings it back until the next turn. What a turn changed through a
+link that leads out of the project is not noticed, nor is a change of a file's permissions alone, and empty folders stay
+as they are. In a project with several `.recode/app-db.json` files, a turn that 1.31.0 or earlier
+recorded can name the wrong one; `recode redo` brings back what its undo replaced. The names
+of 100,000 files that are not kept are known; the folders beyond are in doubt. In folders with one of the names
+above it is 2,000 names each and 10,000 in all. In a project without a repository of its own, also one that is a
+folder inside a repository, those folders are always passed over, and so is a file that Git tracks in a folder it
+ignores. A turn that changed nothing but
+files in such a folder is not listed. The last 100 turns of a
+project are kept. What commands did outside the project stays done, and files over 512 KB, or
+beyond the first 1,500 files or 16 MB of a project, are not kept. A turn that fails ends a plain
+session, so only the terminal UI can go back past it.
+
 ## Hooks
 
 A hook is a program of yours that runs at a fixed point of a turn. It is set in `gate.hooks`:
@@ -360,16 +461,28 @@ A hook is a program of yours that runs at a fixed point of a turn. It is set in 
 
 The command runs with `sh -c`, outside the sandbox, and reads a JSON object on standard input:
 `hook_event_name`, and `prompt`, `tool_name`, `tool_input`, `tool_response` or `stop_hook_active`
-where they apply. The reason is what it writes to standard error. With status 0 it can print
-`{"additionalContext": "…"}` to add text for the model. Any other status, a timeout (30 seconds
-unless `timeout_ms` says otherwise) or other output is a warning to you and blocks nothing.
-`matcher` is a regular expression for the whole tool name.
+where they apply. `matcher` is a regular expression for the whole tool name. What its answer means:
+
+| The hook | What happens |
+| --- | --- |
+| Exits with status 2 | No. The reason is what it writes to standard error |
+| Exits with 0 and prints JSON with `"decision": "block"` or `"permissionDecision": "deny"`, at the top or in `hookSpecificOutput`, or `"continue": false` | No, with `reason`. For `Stop`, `"continue": false` lets the agent end its turn |
+| Exits with 0 and prints more than 1 MiB, or something that begins with `{` and is not valid JSON | No, since what it says cannot be known |
+| Exits with 0 and prints `{"additionalContext": "…"}` | The text goes to the model |
+| Exits with any other status, takes too long (30 seconds unless `timeout_ms` says otherwise), is killed or cannot be started | A warning to you. Nothing is blocked |
+| Exits with 0 and prints anything else | Nothing is blocked. You get a warning, unless it printed nothing or an approval |
+
+So a hook that must be able to say no has to exit with 2 or answer, also when something goes wrong in
+it: write `check || exit 2`. [Solo](SOLO.md#hooks) has the same rules, and both are tested against
+`crates/recode-tape/tests/recode-hooks-v1.json`.
 
 **Limits:** `PostToolUse` runs only for calls that `PreToolUse` hooks see, so not for tools without a
 permission check, such as `load_riff`. A file that a hook changes has to be read again before the
 model can replace it whole. `Stop` hooks do not run when a turn is cancelled, fails or reaches a
 limit, or when you closed a question. Helpers and swarm workers run without hooks, except research
-helpers, which have `PreToolUse` and `PostToolUse`. A hook cannot approve a call or change its input.
+helpers, which have `PreToolUse` and `PostToolUse`. A hook cannot approve a call, have you asked
+(`ask` is a warning) or change its input. A hook that has ended while something it started still
+holds its output open is waited for until its time is over; then its answer counts.
 What a hook prints is redacted before the model sees it.
 
 ## Running a riff by name
@@ -494,8 +607,8 @@ bundled files, or start bundled programs or servers. Front matter accepts
 fields, including `allowed-tools` and `model`, are refused. Of the front matter, only the name and
 description are sent to the model; `license`, `compatibility` and `metadata` are neither sent nor
 enforced. The normal permission mode still applies to actions the model chooses to take: the
-default `ask` mode asks first, or refuses when nobody can be asked; with `--gate free` it can run
-commands without asking.
+default `workspace` mode runs commands in the sandbox and asks before a destructive or outward-facing
+one, or refuses it when nobody can be asked; `--gate ask` asks before each.
 
 **Inventory limits:** Listing is an explicit Unix-only, project-only scan. It does not read skill
 bodies, check YAML, activate skills, start programs, or scan personal skill directories. It
@@ -538,7 +651,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v56` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v59` JSON object describing the built-in
 JSON input and output limits, questions, skills, and delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -556,7 +669,7 @@ The discovery object's fields are:
 | `model_providers` | Provider choices, local endpoint restrictions, and model-substitution behavior. |
 | `file_edits` | Multi-file edit tool, bounds and preflight, atomicity, path and credential limitations. |
 | `json_input` | The flag, total-byte and message limits, text-only restriction, delivery rule, EOF requirement and support for controls. Duplicate keys are rejected. |
-| `json_output` | The flag, line and queue limits, per-request usage meters, context-window reporting, response progress, and whether a result may be missing after an output failure. Lifetime usage on resume and actual cost are unknown. |
+| `json_output` | The flag, line and queue limits, per-request usage meters, context-window reporting, response progress, and whether a result may be missing after an output failure. On resume the tokens of the whole take are unknown, and the cost is that of the whole take. It is calculated from known prices, and is not the provider's bill. |
 | `live_json_input` | The live-input flag, byte and queue limits, EOF behavior and supported controls. |
 | `delegation` | The read-only helper flag, project access, parallel batches, and sandbox and background limits; points to `editable_delegation` for editable proposals. |
 | `questions` | The choice tool, option limits, terminal availability, and what happens when an answer is unavailable. |
@@ -567,6 +680,7 @@ The discovery object's fields are:
 | `editable_delegation` | The opt-in editable helper, its proposal format and limits, and whether it applies changes. |
 | `mcp` | Offline inventory and inspection, local approval and revocation, their limits, and whether they start servers or integrate tools into the agent. |
 | `project_settings` | How an untrusted `.recode/settings.json` is treated, key by key, and the commands and flag that trust it. |
+| `recovery` | The undo and redo commands and their JSON format, what is refused, the plain session's commands, the resume flag, and what ACP offers. |
 
 A one-shot run can write [`recode-line@v1`](../spec/recode-line-v1.md) JSON lines to stdout,
 with diagnostics on stderr:
@@ -590,8 +704,9 @@ When some counts are missing, the sum of the known input counts is only a lower 
 exact context size.
 An extra meter can reconcile final shared-budget totals after a later failure or helper work; its
 last-request and context fields are unknown. On resume the latest request's usage can be known
-while the saved take's lifetime total remains unknown. Limits in the build can be outdated, and
-these values don't guarantee that the next request will fit. No actual cost is calculated.
+while the tokens of the whole saved take remain unknown; the cost is that of the whole take. It is
+calculated from the prices this build knows, and is not the provider's bill. Limits in the build can be
+outdated, and these values don't guarantee that the next request will fit.
 
 The final `result` reports success or failure. Tool result IDs match the
 assistant's tool calls. Direction controls are JSON-escaped so viewing the output cannot apply
@@ -606,9 +721,9 @@ providers buffer responses, so it can arrive late or not at all.
 **Limits:** This version requires `-x`, `--stream-input` or `--live-input`; it does not support local swarms or
 emit live token deltas. Responses are buffered and checked before they are written. For a new
 take or unsaved run, final usage includes parent and helper requests; a token field is null if any
-admitted request did not report it or its outcome is unknown. On a resumed take, lifetime usage
-remains null because earlier helper usage is not fully recorded. Cost remains unknown; cost
-reservations are not actual charges. A line over 1 MiB or a queue of 32 lines that cannot drain
+admitted request did not report it or its outcome is unknown. On a resumed take the token totals are null, because only
+the cost of earlier requests is recorded; the cost is that of the whole take, or null when a part of it is not known. What
+helpers cost in a take saved by a version that did not record it is missing there. Cost reservations are not actual charges. A line over 1 MiB or a queue of 32 lines that cannot drain
 stops the turn; work already started may have taken effect.
 A closed pipe stops the run; a reader that stops consuming output can leave it waiting on the
 writer. When output cannot be written, the stream may end without a `result` line. Errors before
@@ -1180,6 +1295,8 @@ database can be migrated even with `--no-save`, and SQLite work and memory are n
 page limits. Cancellation waits for an in-progress read to return. The flags must be supplied
 again on resume and are unavailable to swarm roles.
 
+### Ending a run
+
 In a normal terminal session or swarm run, Ctrl-C requests cancellation of active model calls and
 commands and waits for running command process groups to stop before exiting. A request may already
 have reached the provider, and a command may already have changed files; no action is retried or
@@ -1188,8 +1305,27 @@ phase has an unknown outcome. File operations and snapshot copies in progress ar
 and descendants that leave a command's process group may survive. With the opt-in `batch_read`
 tool, the coordinator finishes its wait; a worker read that timed out may still be running. Ctrl-C
 at an idle prompt exits. At an approval prompt it exits before that tool starts; review earlier
-changes. This handling is not yet wired to evaluation, standalone worker batches, or swarm
-plan/apply commands. A turn or swarm stopped this way is not resumed.
+changes. Worktree tasks (`--worktree-task`) stop in the same way: what each one had changed stays on its
+branch, no further task starts, and nothing more is merged. This handling is not yet wired to evaluation,
+standalone worker batches, or swarm plan/apply commands: these end at once, and a hook or check that runs
+then goes on. A turn or swarm stopped this way is not resumed.
+
+A run that is asked to end in another way does the same: when its terminal is closed, and at `SIGTERM`, which `kill`,
+a service manager and a cancelled job send. It then ends with exit code 129 or 143. If its work is not over after four
+seconds, it stops what still runs, its MCP servers and a `git push` too, and ends. `recode ci fix` ends its repair in the
+same way, after six seconds at the latest, and begins no commit and no push then. `recode acp` stops what it runs and ends with exit code 0. So does
+`recode dashboard`, which gives up its port first, and is gone after 20 seconds at the latest. A run started with
+`nohup` goes on when the terminal is closed. Nothing can be stopped when `recode` itself is killed with `SIGKILL`.
+A `recode` that a command of another one's model started has two seconds: if its own command does not listen to
+`SIGTERM`, that one goes on.
+
+Checks, hooks, helpers, threads and shell lines are stopped together with what they started: when their time is up,
+when you stop them, and when Recodeing ends. They are asked first and have five seconds to put their things in order,
+or four when a run was asked to end. What they had started and left running when they ended by themselves goes on. A
+check of `--until`, a thread, a swarm, a pin or an automation has not ended while something it started still holds its
+output open.
+They run in a process group of their own, so they cannot ask you anything in the terminal, and Ctrl-C there reaches
+Recodeing, which stops them.
 
 ## Inspect MCP configuration
 
@@ -1307,7 +1443,21 @@ If approval or revocation output fails after the write, inspect the recorded
 state before trying again. The library is available to developers with its own
 [limits](../crates/recode-mcp/src/INTERFACE.md#limits).
 
+### A settings file that cannot be used
+
+Your spend ceiling, rules and hooks are in `settings.json`, so a run does not go on without a file that is there. When
+yours or the project's is not valid JSON, is not an object, is larger than 1 MiB or cannot be read, `recode` names the
+file, the line and the reason, and ends before anything is sent (`settings_parse_error`, `settings_not_object`,
+`settings_too_large`, `settings_unreadable`). `recode bench`, `recode proof` and an editor's session do the same. The
+dashboard starts, asks before every change, and says why when it starts and in the gate editor; a run from it stops as
+above. No file at all, and an empty one, are fine.
+
+A setting that no version knows, such as `limts`, is ignored. The start of a run names it with its line, up to five of
+them.
+
 ### Trust a project's settings file
+
+Every setting with its default, and every `RECODE_*` environment variable, is in [Settings](SETTINGS.md).
 
 A project's `.recode/settings.json` can set anything your own settings file can, but some keys
 take effect only once you trust that exact file. Until then your own value is used and every run
@@ -1449,8 +1599,8 @@ run. IDs are not authentication and do not bind server executable contents, file
 environment-variable values.
 
 Only selected servers start. Their tools are offered to the normal agent and cross its permission
-gate. `--gate free` allows external tool calls without a question; `workspace` and the default
-`ask` require approval for each external call unless a rule or remembered approval allows it.
+gate. `--gate free` allows external tool calls without a question; `ask` and the default
+`workspace` require approval for each external call unless a rule or remembered approval allows it.
 In one-shot and queued JSON modes, calls requiring approval are refused. Live JSON can approve
 one call at a time as described above.
 
@@ -1553,7 +1703,7 @@ Recognized credentials in tool metadata are refused; text results are redacted b
 or storage, but the detector cannot find every secret and does not inspect image contents. Server
 questions are declined, progress is not forwarded, and other host operations are unavailable.
 Tools run sequentially. Server processes run outside the command booth and may access resources
-the gate cannot inspect. `--gate free` allows external calls; the default `ask` and `workspace`
+the gate cannot inspect. `--gate free` allows external calls; `ask` and the default `workspace`
 ask unless approval is unavailable or other configured policy allows them. A failed or interrupted
 dispatched call can have an unknown outcome and stops the turn without retry. The error names
 the tool and may include a stable MCP error code, without repeating free-form server error text.
@@ -1575,10 +1725,45 @@ recode acp --model YOUR_MODEL
 ```
 
 It takes the terminal's `--provider`, `--model`, `--gate`, `--booth`, `--no-push`, `--thinking`,
-`--no-save` and `--mock` flags, with the same defaults (`ask` and `required`, unless your own
-settings choose), so each change is approved in the editor. Project settings wait for trust as
-in a terminal run. Stdout carries only ACP messages. Editor setup, what works and the limits (it has not yet
+`--no-save` and `--mock` flags, with the same defaults (`workspace` and `required`, unless your own
+settings choose). `--gate ask` has each change approved in the editor. Project settings wait for trust as
+in a terminal run. A saved conversation can be opened again (`session/load`), and `/undo` and `/redo`
+work as prompts. Stdout carries only ACP messages. Editor setup, what works and the limits (it has not yet
 been tried in Zed or T3 Code) are in [ACP.md](ACP.md).
+
+## Smaller builds
+
+The released `recode` has every part. When you build it yourself you can leave parts out:
+
+```sh
+cargo build --release -p recode --bin recode --no-default-features --features standard
+```
+
+| Build | Has | Leaves out |
+| --- | --- | --- |
+| `minimal` | The agent in the terminal, with every provider, limit and sandbox, the tools for code, and `recode mcp` | `acp`, `dashboard`, `cloud`, `labs`, `riff-tools`, `vm-room` |
+| `standard` | `minimal`, editors over ACP, the dashboard with its bots and swarms, and the tools of riffs | `cloud`, `labs`, `vm-room` |
+| `labs` | `minimal` and the dashboard with remote agents, Walk Away and the features behind its Labs switch: phone pairing, shared rooms, jam links and preview links | `acp`, `cloud`, `riff-tools`, `vm-room` |
+| `full` (the default) | Everything | Nothing |
+
+You can also name the parts themselves: `--features acp`, or `--features standard,labs`. `cloud` and `labs` bring
+`dashboard` with them. `riff-tools` is what
+the [built-in riffs](RIFFS.md) use to draw charts, diagrams, scenes and pictures, to check pages and sources, to read
+the web, and to run research and trials. `vm-room` is the experimental Linux test room of `--swarm-vm` and `--eval-vm`.
+
+A part that was left out is not hidden. Its command or flag says which part is missing and ends with exit code 2
+(`feature_not_built`), `recode --doctor` lists it, and the `build` section of `recode capabilities` lists
+what this program has and lacks. A riff that names a missing tool says so to the model in the tool's place, and so does
+a call of it. Advice, such as that of `recode setup` or of an error about a missing key, names only what the build has.
+Without `labs` the Labs switch stays off and says why, the routes of all six answer `501 feature_not_built`, and a
+dashboard does not start with `RECODE_LABS=1`. `recode update` replaces a smaller build with the released one, which has
+every part.
+
+**Limits:** what a program has is decided when it is compiled; it cannot load a part later. On Linux
+(x86-64), a release build of `minimal` has 30.7 MB, `standard` 51.7 MB and `full` 54.3 MB: `cloud`, `labs` and
+`vm-room` are small, so `standard` is for leaving them out, not for saving space. The Mac app needs the
+dashboard. The pages of the labs features are in every dashboard: without `labs` nothing starts them. What the program
+lists as its database tables, and the data that a labs feature saved, stay as they are in every build.
 
 ## Offline demo
 
@@ -1692,7 +1877,7 @@ The final report is limited to 16 KiB; omitted report text is not retained. Tool
 need verification. The task and relevant file contents can reach your chosen model provider and
 incur charges. Temporary copies are normally deleted but may remain after interruption or a crash.
 The temporary copy lies outside the project, in the system temporary folder (`TMPDIR`, or `/tmp`).
-One-shot `ask`, the default, cannot approve writing it. `--gate workspace` allows it, except when
+One-shot `--gate ask` cannot approve writing it. The default, `workspace`, allows it, except when
 that temporary folder holds your home folder: the gate then does not treat it as temporary, asks
 about it, and a one-shot run refuses it. The scripted examples above pass `--gate free`, which
 allows it either way. The
@@ -1725,6 +1910,18 @@ these that is set:
 settings load, naming the key and the file that set it. The `bounce`, `scope`, `sleeve` and
 `aside` channels were removed. A `max_output_tokens` of 0, on a channel or on a `gain.modes`
 entry, stops Recodeing the same way: it must be at least 1.
+
+A model that `--fast-model` names (or `RECODE_FAST_MODEL`) and that cannot be used, because its
+provider has no key for example, stops the run before anything is sent, also with `--worktree-task`.
+So does the partner of `--pair`. A helper, review or escalation model that settings or the other
+variables name does not stop it: the run says on stderr that the model is left out and why, and goes
+on without it. `--second-ear` with no second model set says that there is no review.
+
+Worktree tasks (`--worktree-task`) choose the model of their helpers the same way. They do not use
+`--second-ear`, `--verify-before-done`, `--on-refusal` or the review of changes that `--pair` turns
+on. A swarm run and an evaluation have one model, the one that leads: they use none of these, nor
+the partner of `--pair`, `--fast-model`, `--needle` or `--effort`. Each names on stderr, before it
+starts, which of the options you gave it does not use.
 
 **Limits:** Only `anthropic`, `openai` and `gemini` have a built-in Needle model; on another
 connection `--needle` prints a notice and helpers use the conversation's model. So does a Needle
@@ -2021,7 +2218,8 @@ the turn. In the dashboard and the Mac app, **Keep rolling** beside the message 
 and the time limit for the chat's agent, and **Turn off** clears them.
 
 Limits: by default the check runs on your machine as you, outside the sandbox, with the environment
-commands get; pass `--until-sandboxed` to run the check inside the OS sandbox booth instead. Pass
+commands get; pass `--until-sandboxed` to run the check inside the OS sandbox booth instead, also with
+`--booth off`. Where the sandbox cannot be had, the check does not run and the turn stops. Pass
 `--lock-tests` (also usable without `--until`) to snapshot SHA-256 digests of existing test and
 verifier files (`tests/`, `*.test.*`, `*.spec.*`, `test_*.py`, `*_test.rs`, `verify.sh`) before the
 turn starts, automatically restore tampered test files, and reject newly added skip markers
@@ -2125,9 +2323,19 @@ compaction and `/handoff`, and second-model reviews (`--pair`), count the same w
 not count toward `--max-requests`: a review whose worst case does not fit is not sent, and the
 turn stops with `spend_limit` after the lead's work. Helpers that run through an external CLI worker
 (`ui.external_cli_worker`) report no cost, so under a ceiling they are not started: the helper call
-fails with `spend_unmetered` and the turn goes on without them. The ceiling applies to normal conversations, the terminal UI, the
+fails with `spend_unmetered` and the turn goes on without them. Without a ceiling they run, and the
+cost and the tokens of the run are unknown from then on. That stays with a saved conversation, so it
+cannot go on under a ceiling later. The ceiling applies to normal conversations, the terminal UI, the
 desktop app, `--eval` (each evaluation run on its own), swarms (one ceiling shared by all roles),
 and `--worktree-task` (one ceiling shared by all tasks).
+
+The ceiling is for the whole conversation; what a run says it cost is that run alone. In the summary
+of `--output-format json`, `usage.spent_micro_usd` is what the run cost, as its token counts are what
+the run used. When it went on with a saved conversation (`--resume`), `usage.take_spent_micro_usd` is
+there too: what that conversation has cost in all, this run included, which is what the ceiling is held
+against. Each is `null` when a part of it is unknown. The `cost` in the line that a run with
+`--max-requests` or another limit ends with is the run's as well. `--stream-json` says what the
+whole conversation has cost.
 
 The dashboard's `/oracle` and `/librarian` ask the session's own provider and model, and each
 request is saved in an overdub take of the open conversation: a child take hidden from the plain
@@ -2142,6 +2350,47 @@ after `limits.dashboard_ask_timeout_ms` (15000, so 15 s, by default; it must be 
 project may only lower it). The request is abandoned, not sent again, and since the provider may
 have done the work, its cost is unknown: under a ceiling, the conversation's next request is
 refused with `spend_unknown`.
+
+### A ceiling from outside
+
+`RECODE_MAX_COST_MICRO_USD` in the environment is an upper bound on the setting, in the same unit. It is for
+whoever starts `recode` for someone else: the dashboard sets it for a remote agent on this computer, and a bot for
+a local worker whose task has a cap. A remote agent elsewhere is started with `--max-cost`. A dashboard that was itself
+started with the variable gives no remote agent and no Walk Away run a higher limit than that.
+
+| Setting | Variable | Ceiling |
+| --- | --- | --- |
+| none | not set | none |
+| none | 500000 | 500000 |
+| 2000000 | 500000 | 500000 |
+| 500000 | 2000000 | 500000 |
+
+It can lower the ceiling, never raise it. The value must be a whole number, at least 1, in digits alone. An empty
+value, `0`, a sign, a fraction or a number too large to hold stops the run before any request with
+`spend_ceiling_invalid`; the message names the variable and does not repeat its value. `0` is
+refused because the setting refuses it too: it means neither "spend nothing" nor "no ceiling".
+
+It holds wherever the setting does, in editor sessions (`recode acp`) as well, and it bounds
+`--max-usd` of `recode bench` with a live provider. `recode compact draft` and `draft-paged` count
+no spend, so with the variable set they send nothing and stop with `spend_unmetered`.
+
+**Limits.** The bound is on each take, not on a sum: two runs started with the same value may each
+spend it. `recode` v1.31.0 and older ignore the variable. `recode
+proof` and `recode team status` show the ceiling in the settings, not the variable.
+
+### How amounts are written
+
+An amount that is not zero never reads as zero, in the terminal, in the dashboard and in Solo: a cost of
+$0.009 is `$0.0090`, and one below a hundredth of a cent is `<$0.0001`. From one cent on, costs have two
+decimals. Costs of single requests, the monitor, benchmarks and evaluations have four, and the line that
+says what a run used has six where four would drop a part. A ceiling is never rounded: a ceiling of
+2005000 is `$2.005`.
+
+**Limits.** Costs with two or four decimals are rounded to the nearest, so rounded costs may not add up to
+their rounded total. `micro-USD` in a message and `_micro_usd` in JSON are whole micro-dollars and are not
+rounded. `orbd` writes its own amounts.
+
+### When a cost is unknown
 
 Under a ceiling, a request to a model with no price is not sent, since the most it could cost is
 unknown: the run stops with `spend_unpriced`. Declare a price, as above. When a request's cost
@@ -2162,10 +2411,15 @@ byte of input as a token, where most text takes three or four bytes a token, and
 cap, at the dearer of the input and cache-write rates, so a request can be refused well before the
 spend itself reaches the ceiling: raise the ceiling, or lower `--output-per-request`, if one is
 refused that you expect to fit. An image counts as 5,000 tokens and a document by its size, which
-covers most PDFs but not every one. With `web.search` set to `provider`, each search the
-provider may run in a request counts at its fee, $10 for 1,000 searches, a web fetch the same;
-under a ceiling, a request may run 5. The search results the provider reads in are billed
-as input and are not in the worst case: with those, the total can pass the ceiling. List prices can be out of date
+covers most PDFs but not every one. With `web.search` set to `provider`, the model reads what was
+found again after each search in a request, and no provider says how long that can be. So each search
+counts at its fee, $10 for 1,000 searches, and as the model's whole context window; a web fetch the
+same. A request offers 5 searches, or 1, or none, whichever still fits under the ceiling. When none
+fits, a notice says so and the turn goes on without the provider's search; with a window of a million
+tokens at $5 a million that is so below about $5. The ChatGPT plan takes no limit on the searches of
+a request, so under a ceiling it gets none, and so does a model whose context window is not known. The
+`search_web` riff tool has no such cost. A
+model that goes on asking after its last search is not counted. List prices can be out of date
 and leave out taxes, fees and discounts, so the total is not your provider's bill; set a
 provider-side spending limit where you need a hard cap. With a saved take, what helpers,
 summaries and second-model reviews cost is kept in its database with their claims, with or without a
@@ -2236,6 +2490,8 @@ limit for that CLI invocation. Normal turns allow up to 100 requests by default;
 `--max-requests` above 100 raises that per-turn ceiling to the chosen shared maximum, unless
 [`limits.max_steps`](#turn-limits) is set. Lower limits
 still stop the run at the chosen number, and swarm roles retain their separate eight-request limits.
+The tasks of `--worktree-task` share one budget too: each of these limits, and the cost reservation
+below, is for all tasks together. A task that reaches one ends with an error, and what it had changed is on its branch.
 Budgets are not persisted across a resumed conversation or a new invocation; the
 [spend ceiling](#spend-ceiling) is the one exception. Long conversations can
 still exceed a provider's context limit; automatic compaction is not yet implemented. When the
@@ -2684,6 +2940,8 @@ entire evaluation; it is split equally across all attempts before starting. The 
 requests per attempt. `--max-requested-output` is split the same way when supplied. Use
 `--eval-json` for a versioned JSON report. The command exits unsuccessfully after producing
 the report if an attempt could not be scored; a scored failure is not an infrastructure error.
+The report ends with what all attempts cost together. When the cost of some attempts is unknown, it
+says "at least" and the sum of the others.
 
 The default fixtures check JSON values, unchanged inputs, and an exact C source edit as text;
 they do not compile or run model-written code and can reject equivalent C solutions. The default

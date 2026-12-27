@@ -48,6 +48,7 @@ static void test_commands_carry_what_was_typed() {
   CHECK_EQ(params("/rewind 3 chat"), std::string(R"({"session":"S","turn":3,"files":false,"exact":false})"));
   CHECK_EQ(params("/diff s_a src/x"), std::string(R"({"session":"S","from":"s_a","path":"src/x"})"));
   CHECK_EQ(params("/budget 2.5"), std::string(R"({"session":"S","settings":{"max_cost_micro_usd":2500000}})"));
+  CHECK_EQ(params("/budget 2.01"), std::string(R"({"session":"S","settings":{"max_cost_micro_usd":2010000}})"));
   CHECK_EQ(params("/set verify cargo test --all"), std::string(R"({"session":"S","settings":{"verify":"cargo test --all"}})"));
   CHECK_EQ(params("/model openai:gpt-6-sol"), std::string(R"({"session":"S","settings":{"provider":"openai","model":"gpt-6-sol"}})"));
   CHECK_EQ(params("/wake 60 tea is ready"), std::string(R"({"session":"S","event":"timer","seconds":60,"note":"tea is ready"})"));
@@ -83,6 +84,34 @@ static void test_settings_round_trip() {
   }
 }
 
+// A request is on record before it goes out. One whose outcome is not counts as the most it can have used.
+static void test_a_request_without_an_outcome_counts_in_full() {
+  auto after = [](std::initializer_list<sv> records) {
+    SessionState state;
+    for (sv record : records) state.fold(*json_parse(record));
+    return state;
+  };
+  constexpr sv turn = R"({"t":"turn","origin":"user"})", end = R"({"t":"end","status":"interrupted"})";
+  constexpr sv send = R"({"t":"send","tokens":5000,"cost_micro_usd":700})", unpriced = R"({"t":"send","tokens":5000,"cost_micro_usd":null})";
+  constexpr sv used = R"({"t":"used","requests":1,"tokens":120,"cost_micro_usd":20,"exact":true,"bounded":true})";
+
+  SessionState good = after({turn, send, used, end});
+  CHECK(good.requests == 1 && good.tokens == 120 && good.cost == 20 && good.spend_exact && good.cost_bounded);
+  // A version that does not know `send` closed the turn and went on. Its `used` is of another request.
+  SessionState lost = after({turn, send, end, turn, used, end});
+  CHECK_EQ(lost.requests, 2);
+  CHECK_EQ(lost.tokens, 5120);
+  CHECK_EQ(lost.cost, 720);
+  CHECK(!lost.spend_exact && lost.cost_bounded);
+  // Without a price there is no most, and nothing that comes later makes the total known again.
+  SessionState unknown = after({turn, unpriced, end, turn, send, used, end});
+  CHECK(!unknown.spend_exact && !unknown.cost_bounded);
+  // Counts too large to add up stay at the largest number, so a ceiling does not go on from almost nothing.
+  constexpr sv most = R"({"t":"used","requests":1,"tokens":18446744073709551615,"cost_micro_usd":18446744073709551615,"exact":true,"bounded":true})";
+  SessionState huge = after({turn, most, used, end});
+  CHECK(huge.tokens == ~u64{0} && huge.cost == ~u64{0});
+}
+
 static void test_the_gate() {
   Gate gate;
   using Kind = Verdict::Kind;
@@ -116,6 +145,7 @@ int main() {
   RUN(test_every_method_has_a_command);
   RUN(test_commands_carry_what_was_typed);
   RUN(test_settings_round_trip);
+  RUN(test_a_request_without_an_outcome_counts_in_full);
   RUN(test_the_gate);
   RUN(test_display_width);
   return check_done("protocol");

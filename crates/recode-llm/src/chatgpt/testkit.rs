@@ -73,6 +73,8 @@ pub struct FakeState {
     pub refresh_error: Option<(u16, String)>,
     /// Wait this long before answering a refresh.
     pub refresh_delay: Duration,
+    /// Wait this long before answering the exchange of a code.
+    pub code_delay: Duration,
     /// Status, content type and body for `POST /v1/responses`.
     pub responses: (u16, String, Vec<u8>),
     /// Status and body for `GET /v1/models`.
@@ -279,6 +281,7 @@ impl FakeOpenAi {
             bad_signature: false,
             refresh_error: None,
             refresh_delay: Duration::ZERO,
+            code_delay: Duration::ZERO,
             responses: (
                 200,
                 "text/event-stream".into(),
@@ -399,12 +402,12 @@ async fn serve(
     };
     let delay = {
         let state = state.lock().expect("the fake's state is not poisoned");
-        let is_refresh = request.path == "/api/accounts/oauth/token"
-            && form(&request.body).get("grant_type").map(String::as_str) == Some("refresh_token");
-        if is_refresh {
-            state.refresh_delay
-        } else {
-            Duration::ZERO
+        let grant = form(&request.body).get("grant_type").cloned();
+        match grant.as_deref() {
+            _ if request.path != "/api/accounts/oauth/token" => Duration::ZERO,
+            Some("refresh_token") => state.refresh_delay,
+            Some("authorization_code") => state.code_delay,
+            _ => Duration::ZERO,
         }
     };
     if !delay.is_zero() {

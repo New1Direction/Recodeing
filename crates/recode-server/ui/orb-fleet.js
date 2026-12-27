@@ -22,6 +22,11 @@
     return data;
   }
 
+  const capText = (usd) => {
+    const { text, micro } = globalThis.RecodeDollars;
+    return text(micro(usd), "exact");
+  };
+
   function make(tag, cls, text) {
     const el = document.createElement(tag);
     if (cls) el.className = cls;
@@ -206,7 +211,9 @@
     }
 
     const list = make("div", "rebot-list");
-    for (const o of orbs.slice(0, 12)) {
+    // One that may still spend is always here, however old it is: this is where it can be stopped.
+    const mayRun = (o) => ["RUNNING", "PROVISIONING", "UNKNOWN"].includes(o.status);
+    for (const o of orbs.filter((one, i) => i < 12 || mayRun(one))) {
       const card = make("article", "rebot-card");
       const top = make("div", "rebot-card-top");
       top.append(
@@ -216,7 +223,7 @@
       const meta = make(
         "div",
         "rebot-card-meta",
-        `Branch ${o.branch} · Cap $${Number(o.spend_cap_usd || 0).toFixed(2)} · ${o.close_laptop_safe ? "Safe to close laptop" : "Local worktree"}`,
+        `Branch ${o.branch} · Cap ${capText(o.spend_cap_usd)} · ${o.close_laptop_safe ? "Safe to close laptop" : "Local worktree"}`,
       );
       const logBox = make("pre", "ft-lib-snippet");
       logBox.hidden = true;
@@ -232,19 +239,29 @@
           b.disabled = true;
           try {
             const res = await api("POST", `/api/orbs/${encodeURIComponent(o.id)}/sync`, {});
-            closeModal();
-            globalThis.RecodeFileTour?.open?.(res.tour_range || `HEAD..${o.branch}`);
+            const tour = () => {
+              closeModal();
+              globalThis.RecodeFileTour?.open?.(res.tour_range || `HEAD..${o.branch}`);
+            };
+            if ((res.branch || o.branch) === o.branch && !res.other_branches?.length) { tour(); return; }
+            // The work is not, or not only, on the branch this card names: the person has to read where.
+            logBox.textContent = res.message;
+            logBox.hidden = false;
+            b.replaceWith(btn("Tour Branch", "button secondary btn-xs", tour));
           } catch (e) {
             logBox.textContent = e.message;
             logBox.hidden = false;
           } finally { b.disabled = false; }
         }, "Import the agent's commits into your local repo and open the 5-chapter File Tour"),
       );
-      if (o.status === "RUNNING" || o.status === "PROVISIONING") {
+      if (mayRun(o)) {
         acts.append(btn("Stop", "button secondary btn-xs", async () => {
-          await api("POST", `/api/orbs/${encodeURIComponent(o.id)}/stop`, {});
+          const res = await api("POST", `/api/orbs/${encodeURIComponent(o.id)}/stop`, {}).catch((e) => ({ message: e.message }));
           await refreshTopbarBadge();
-          await renderTab(body, "");
+          if (!res.message) { await renderTab(body, ""); return; }
+          // It may still run, and spend: the person has to read this.
+          logBox.textContent = res.message;
+          logBox.hidden = false;
         }));
       }
       card.append(top, meta, acts, logBox);
@@ -289,7 +306,7 @@
       const top = make("div", "rebot-card-top");
       top.append(
         make("div", "rebot-card-title", `${t.kind} · ${t.label_or_filter || "any"}`),
-        make("span", "ft-chapter-pill", `$${Number(t.spend_cap_usd || 5).toFixed(2)}/agent`),
+        make("span", "ft-chapter-pill", `${capText(t.spend_cap_usd)}/agent`),
       );
       const whUrl = `${location.origin}/api/orbs/webhook/${t.webhook_token}`;
       const acts = make("div", "rebot-card-actions");
@@ -335,12 +352,13 @@
     const flyReg = field("Fly.io Region (e.g. iad, ord, lax, fra)", { value: cfg.fly_region || "iad" });
     const flyTok = field("Fly.io API Token (stored in 0600 lockbox, optional if `fly auth` signed in)", { type: "password" });
     const sshHost = field("Remote SSH Docker Host (e.g. ubuntu@box.tail.ts.net)", { value: cfg.ssh_host || "" });
+    const image = field("Container image that has recode (see packaging/orb/Dockerfile)", { value: cfg.orb_image || "" });
     const fleetUrl = field("Hosted Fleet API URL (e.g. https://fleet.example.com)", { value: cfg.hosted_endpoint || "" });
     const fleetTok = field("Hosted Fleet Bearer Token (0600 lockbox)", { type: "password" });
     const saveB = btn("Save Zero-Setup Fleet Config", "button primary", null);
     saveB.type = "submit";
 
-    form.append(defSel, flyApp, flyReg, flyTok, sshHost, fleetUrl, fleetTok, saveB);
+    form.append(defSel, flyApp, flyReg, flyTok, sshHost, image, fleetUrl, fleetTok, saveB);
     form.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       saveB.disabled = true;
@@ -351,6 +369,7 @@
           fly_region: flyReg.value,
           fly_api_token: flyTok.value || undefined,
           ssh_host: sshHost.value,
+          orb_image: image.value,
           hosted_endpoint: fleetUrl.value,
           hosted_api_token: fleetTok.value || undefined,
         });

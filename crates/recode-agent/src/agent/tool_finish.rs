@@ -16,9 +16,7 @@ impl Agent {
         on_observation: &mut impl FnMut(TurnObservation<'_>),
     ) -> Result<Block, AgentError> {
         if cancel.is_cancelled() {
-            return Err(AgentError::Stop(
-                "the turn was interrupted; review any changes before continuing".into(),
-            ));
+            return Err(crate::check_run::interrupted());
         }
         for part in &mut output.parts {
             if let Part::Text { text } = part {
@@ -246,67 +244,42 @@ impl Agent {
         } else {
             spec
         };
-        let outcome = self
-            .check_call(
-                GateRequest::new(call, gate_spec, &facts)
-                    .cwd(&self.root)
-                    .can_ask(can_ask || approvals.is_some()),
-            )
-            .await;
-        let decision = self
-            .resolve_gate(outcome.decision, call, ask, approvals, cancel)
-            .await;
-        match decision {
-            Decision::Allow => {
-                if cancel.is_some_and(CancellationToken::is_cancelled) {
-                    return Err(AgentError::Stop(
-                        "the turn was interrupted before the tool ran".into(),
-                    ));
-                }
-                // Everything in the scratch folder was made during this session.
-                if scratch.is_none()
-                    && let Some(refusal) = self.refusal_until_read(&prepared)
-                {
-                    self.call_runs(call, false);
-                    return Ok(BuiltinPrepared::Finish(ToolOutput::error(refusal)));
-                }
-                let mut options = self.execution.clone();
-                if let Some(cancel) = cancel {
-                    options.cancel = Some(cancel.clone());
-                }
-                // The gate allowed a call that asked to leave the sandbox: the person said yes
-                // to this call, or had already allowed its programs.
-                options.outside_sandbox_approved = facts.outside_sandbox;
-                // Only tools that may spawn a sandboxed command need credential-store deny lists.
-                let needs_command_unreadable = match call.name.as_str() {
-                    "execute_command" | "write_file" => true,
-                    "patch" => call.input.get("dry_run").and_then(Value::as_bool) == Some(false),
-                    _ => false,
-                };
-                options.unreadable_paths = if needs_command_unreadable {
-                    self.gate.command_unreadable()
-                } else {
-                    Vec::new()
-                };
-                let guard = self.guarded.clone();
-                let normalizer = recode_gate::paths::PathNormalizer::new(&self.root);
-                options.read_allowed = Some(Arc::new(move |path| {
-                    guard.check(&normalizer.normalize(path)).is_none()
-                }));
-                Ok(BuiltinPrepared::Run(Box::new(prepared), options, call_root))
-            }
-            Decision::Block { code, message, by } => Ok(BuiltinPrepared::Finish(gate_blocked(
-                code.as_str(),
-                &message,
-                &by,
-            ))),
-            Decision::Ask { .. } => Ok(BuiltinPrepared::Finish(ToolOutput::error(
-                "approval is not available in this version",
-            ))),
-            Decision::AllowModified { .. } => Ok(BuiltinPrepared::Finish(ToolOutput::error(
-                "modified tool calls are not supported in this version",
-            ))),
+        let request = GateRequest::new(call, gate_spec, &facts);
+        let refused = self.admit(request, (can_ask, approvals), ask, cancel);
+        if let Some(refused) = refused.await? {
+            return Ok(BuiltinPrepared::Finish(refused));
         }
+        // Everything in the scratch folder was made during this session.
+        if scratch.is_none()
+            && let Some(refusal) = self.refusal_until_read(&prepared)
+        {
+            self.call_runs(call, false);
+            return Ok(BuiltinPrepared::Finish(ToolOutput::error(refusal)));
+        }
+        let mut options = self.execution.clone();
+        if let Some(cancel) = cancel {
+            options.cancel = Some(cancel.clone());
+        }
+        // The gate allowed a call that asked to leave the sandbox: the person said yes
+        // to this call, or had already allowed its programs.
+        options.outside_sandbox_approved = facts.outside_sandbox;
+        // Only tools that may spawn a sandboxed command need credential-store deny lists.
+        let needs_command_unreadable = match call.name.as_str() {
+            "execute_command" | "write_file" => true,
+            "patch" => call.input.get("dry_run").and_then(Value::as_bool) == Some(false),
+            _ => false,
+        };
+        options.unreadable_paths = if needs_command_unreadable {
+            self.gate.command_unreadable()
+        } else {
+            Vec::new()
+        };
+        let guard = self.guarded.clone();
+        let normalizer = recode_gate::paths::PathNormalizer::new(&self.root);
+        options.read_allowed = Some(Arc::new(move |path| {
+            guard.check(&normalizer.normalize(path)).is_none()
+        }));
+        Ok(BuiltinPrepared::Run(Box::new(prepared), options, call_root))
     }
 
     pub(crate) fn handle_find_mcp_tools(&self, call: &ToolCall, specs: &[ToolSpec]) -> ToolOutput {

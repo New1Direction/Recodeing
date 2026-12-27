@@ -2,6 +2,32 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [Unreleased]
+
+**Before updating from 1.31.0, bot users should [copy their bots database](https://github.com/New1Direction/Recodeing/blob/main/docs/BOTS.md#storage).** Opening it upgrades `bots.db` from schema 4 to 5. Version 1.31.0 cannot reopen the upgraded file. See the [upgrade guide](https://github.com/New1Direction/Recodeing/blob/main/docs/UPGRADING.md) for rollback instructions and changes affecting scripts.
+
+### Added
+
+- Use `recode undo --list` to see recent turns. Run `recode undo` or `recode redo` in that project to restore its files. Add `--json` for scripts. The plain terminal also accepts `/undo`, `/redo` and `/rewind`.
+- Editors using ACP can reopen a saved conversation and undo or redo a turn.
+- Start a session with `--no-secret-reads` to apply the credential file restrictions independently of the permission mode.
+
+### Changed
+
+- The terminal and dashboard share model choices, work modes and spending limits. Under a limit, Recodeing stops before contacting a model with no known price. Missing usage and cost are shown as unknown.
+- The standard build still includes the dashboard and remote agents. Custom builds can leave out the `labs` and `vm-room` features. The CLI identifies a missing feature when a command needs it.
+- The `recode capabilities` output now uses `recode-cli-capabilities@v59` and lists the features in the build. Scripts should handle unknown model names and unobserved costs as `null`.
+- The workspace runtime separates approvals, tool execution, recovery and verification behind the existing agent interface.
+
+### Fixed
+
+- A run stops before sending a request if it cannot read or parse the settings file. A missing file still uses the defaults.
+- Solo carries spending limits across restarts and accounts for interrupted calls when it recovers a session.
+- The installer keeps the previous CLI and Mac app recoverable during upgrades. Homebrew selects the requested build on both Mac and Linux.
+- Undo refuses to replace a file edited since the turn. It also stops if another turn is running in an overlapping folder. It can restore only recorded changes inside the project.
+- Settings and approval updates retain concurrent changes. Recovery keeps track of approved operations across interruptions and asks the operator when it cannot confirm an outcome.
+- Exports, project histories and the dashboard handle interrupted sessions and partial results more consistently.
+
 ## [1.31.0] - 2026-12-26
 
 Version 1.30.0 was never published. Its changes are in this one.

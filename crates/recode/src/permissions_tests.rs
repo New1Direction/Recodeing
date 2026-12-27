@@ -210,7 +210,7 @@ fn the_users_own_settings_are_honoured() {
     );
     // A chosen mode is never treated as the default.
     assert!(p.cannot_ask_notice(false).is_none());
-    assert!(p.unasked_watch(false).is_none());
+    assert!(p.unasked_watch(false, false).is_none());
 }
 
 #[test]
@@ -232,17 +232,19 @@ fn a_run_that_cannot_ask_is_told_which_flag_lets_it_act() {
     // The default edits the project without asking, so there is nothing to warn about.
     let p = nothing_chosen();
     assert!(p.cannot_ask_notice(false).is_none());
-    assert!(p.unasked_watch(false).is_some());
-    assert!(p.unasked_watch(true).is_none());
+    assert!(p.unasked_watch(false, false).is_some());
+    assert!(p.unasked_watch(true, false).is_none());
 
     let explicit = resolve(false, Some(GateArg::Ask), None, UserChoice::default()).unwrap();
     assert!(explicit.cannot_ask_notice(false).is_none());
-    assert!(explicit.unasked_watch(false).is_none());
+    assert!(explicit.unasked_watch(false, false).is_none());
+    assert!(explicit.unasked_watch(false, true).is_some());
+    assert!(explicit.unasked_watch(true, true).is_none());
 }
 
 #[test]
 fn refusals_end_the_run_with_a_coded_error_naming_the_flags() {
-    let watch = nothing_chosen().unasked_watch(false).unwrap();
+    let watch = nothing_chosen().unasked_watch(false, false).unwrap();
     assert_eq!(watch.failure(), None);
     watch.observe(&ToolOutput::ok("fine"));
     watch.observe(&ToolOutput::error("other").with_data(json!({
@@ -292,7 +294,7 @@ fn a_default_booth_that_cannot_start_says_what_failed_and_which_flag_runs_withou
         can_loopback: false,
         detail: "none: Landlock unavailable (Function not implemented), seccomp no".into(),
     };
-    let notice = p.booth_notice(&broken).unwrap();
+    let notice = p.booth_notice(&broken, false).unwrap();
     assert!(notice.contains("Landlock unavailable"), "{notice}");
     assert!(notice.contains("--booth off"), "{notice}");
     let working = BoothProbe {
@@ -300,12 +302,14 @@ fn a_default_booth_that_cannot_start_says_what_failed_and_which_flag_runs_withou
         can_loopback: true,
         detail: "seatbelt".into(),
     };
-    assert!(p.booth_notice(&working).is_none());
+    assert!(p.booth_notice(&working, false).is_none());
     assert!(p.booth_unavailable_hint().unwrap().contains("--booth off"));
 
     // A booth someone chose behaves as before: no hint to turn it off.
     let chosen = resolve(false, None, Some(BoothArg::Required), UserChoice::default()).unwrap();
-    assert!(chosen.booth_notice(&broken).is_none());
+    assert!(chosen.booth_notice(&broken, false).is_none());
+    let notice = chosen.booth_notice(&broken, true).unwrap();
+    assert!(notice.contains("Full Access"), "{notice}");
     assert!(chosen.booth_unavailable_hint().is_none());
 }
 
@@ -333,4 +337,67 @@ fn selected_mcp_servers_start_under_the_default_booth_but_not_a_required_one() {
     assert!(error.contains("--booth off"), "{error}");
     let off = resolve(false, None, Some(BoothArg::Off), UserChoice::default()).unwrap();
     assert!(off.mcp_check(true).unwrap().is_none());
+}
+
+fn blocked(blocks: Blocks, base: &GateSettings, gate: GateArg) -> (bool, bool, bool) {
+    let gate = blocks.add_to(base, gate);
+    (
+        gate.deny_secret_reads,
+        gate.block_git_push,
+        gate.block_giant_dumps,
+    )
+}
+
+/// The dashboard asks for the stricter reads of `dev` in a mode that asks first.
+#[test]
+fn reads_of_credential_files_can_be_refused_in_every_mode() {
+    let flag = Blocks {
+        no_secret_reads: true,
+        ..Blocks::default()
+    };
+    let base = GateSettings::default();
+    for gate in [
+        GateArg::Free,
+        GateArg::Workspace,
+        GateArg::Dev,
+        GateArg::Ask,
+    ] {
+        assert!(flag.add_to(&base, gate).deny_secret_reads, "{gate:?}");
+        assert_eq!(flag.add_to(&base, gate).mode, mode_of(gate));
+    }
+    assert!(
+        !Blocks::default()
+            .add_to(&base, GateArg::Ask)
+            .deny_secret_reads
+    );
+    assert!(flag.any() && !Blocks::default().any());
+    assert_eq!(flag.summary(), "; no-secret-reads");
+}
+
+#[test]
+fn a_flag_adds_a_block_and_takes_none_away() {
+    let strict = GateSettings {
+        deny_secret_reads: true,
+        block_git_push: true,
+        block_giant_dumps: true,
+        ..GateSettings::default()
+    };
+    let none = Blocks::default();
+    assert_eq!(blocked(none, &strict, GateArg::Free), (true, true, true));
+    let full_auto = Blocks {
+        full_auto: true,
+        ..none
+    };
+    let open = GateSettings {
+        deny_secret_reads: false,
+        block_git_push: false,
+        block_giant_dumps: false,
+        ..GateSettings::default()
+    };
+    assert_eq!(blocked(none, &open, GateArg::Free), (false, false, false));
+    assert_eq!(blocked(none, &open, GateArg::Dev), (true, false, false));
+    assert_eq!(
+        blocked(full_auto, &open, GateArg::Free),
+        (true, true, false)
+    );
 }

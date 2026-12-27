@@ -3,6 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const activity = require("../ui/chat-activity.js");
+const { dashboardScript } = require("./page_script.cjs");
 
 test("a command reads as one plain line, shortened, with the whole command kept", () => {
   const command = `cd ../Recodeing && grep -rn "max_requests" crates | head -12\necho done\n${"x".repeat(200)}`;
@@ -131,7 +132,7 @@ test("a step still running when its turn ended says it has no result, never done
 function inlineMarkdown() {
   const fs = require("node:fs");
   const path = require("node:path");
-  const source = fs.readFileSync(path.join(__dirname, "../ui/dashboard.js"), "utf8");
+  const source = dashboardScript();
   const start = source.indexOf("function inlineCopy(");
   const end = source.indexOf("function renderTableRow(", start);
   const blockEnd = end > -1 ? end : source.indexOf("\nfunction ", source.indexOf("function renderMarkdown(") + 25);
@@ -247,7 +248,7 @@ test("fenced code blocks include a Copy input control without polluting textCont
 function meterLinePage() {
   const fs = require("node:fs");
   const path = require("node:path");
-  const source = fs.readFileSync(path.join(__dirname, "../ui/dashboard.js"), "utf8");
+  const source = dashboardScript();
   const fn = (name) => {
     const start = source.indexOf(`\nfunction ${name}(`);
     assert.ok(start > -1, `dashboard.js has ${name}`);

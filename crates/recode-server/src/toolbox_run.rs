@@ -13,11 +13,11 @@
 //! - Where the temporary folder does not allow running programs, the copy cannot start.
 
 use recode_ext::toolbox::ToolboxScript;
+use recode_gate::programs::Program;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::time::Duration;
-use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 /// How long a script may run.
@@ -35,7 +35,7 @@ const SPAWN_RETRY_DELAY: Duration = Duration::from_millis(20);
 pub(crate) enum RunError {
     /// The copy could not be written, or started.
     Spawn,
-    /// It ran longer than [`RUN_TIMEOUT`] and was stopped.
+    /// It ran longer than [`RUN_TIMEOUT`] and was stopped, with what it started.
     Timeout,
 }
 
@@ -87,15 +87,13 @@ pub(crate) async fn run(
 
 async fn run_copy(project: &Path, program: &Path, payload: &[u8]) -> Result<Output, RunError> {
     let mut attempt = 1;
-    let mut child = loop {
+    let started = loop {
         let mut cmd = Command::new(program);
         cmd.current_dir(project)
-            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        match cmd.spawn() {
-            Ok(child) => break child,
+            .stderr(Stdio::piped());
+        match Program::start(&mut cmd, Stdio::piped()) {
+            Ok(started) => break started,
             Err(error)
                 if error.raw_os_error() == Some(TEXT_FILE_BUSY) && attempt < SPAWN_ATTEMPTS =>
             {
@@ -108,13 +106,8 @@ async fn run_copy(project: &Path, program: &Path, payload: &[u8]) -> Result<Outp
             }
         }
     };
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(payload).await;
-    }
-    match tokio::time::timeout(RUN_TIMEOUT, child.wait_with_output()).await {
-        Ok(Ok(out)) => Ok(out),
-        _ => Err(RunError::Timeout),
-    }
+    let ended = started.output_within(payload, RUN_TIMEOUT).await;
+    ended.map_err(|_| RunError::Timeout)
 }
 
 #[cfg(all(test, unix))]

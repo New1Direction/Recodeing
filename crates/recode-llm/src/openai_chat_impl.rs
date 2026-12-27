@@ -1,6 +1,7 @@
 //! Live SSE streaming and buffered JSON fallback for OpenAI-compatible Chat Completions.
 
 use crate::conn::ConnectionSpec;
+use crate::counts;
 use crate::http::{
     Flow, FrameDecoder, Transport, classify_generic, decode_sse, set_extra_headers, set_header,
 };
@@ -287,41 +288,6 @@ fn request_body(request: &ModelRequest, openrouter_anthropic: bool) -> Result<Va
     Ok(body)
 }
 
-fn parse_usage(value: &Value) -> Result<Option<Usage>, LlmError> {
-    let Some(usage_obj) = value.get("usage").filter(|u| !u.is_null()) else {
-        return Ok(None);
-    };
-    let total = usage_obj.get("prompt_tokens").and_then(Value::as_u64);
-    let cached = usage_obj
-        .pointer("/prompt_tokens_details/cached_tokens")
-        .and_then(Value::as_u64)
-        .or_else(|| {
-            usage_obj
-                .get("prompt_cache_hit_tokens")
-                .and_then(Value::as_u64)
-        });
-    let fresh = match (total, cached) {
-        (Some(total), Some(cached)) => Some(
-            total
-                .checked_sub(cached)
-                .ok_or_else(|| invalid_reply("reports more cached than prompt tokens"))?,
-        ),
-        (Some(total), None) => Some(total),
-        (None, _) => None,
-    };
-    Ok(Some(Usage {
-        input: fresh,
-        output: usage_obj.get("completion_tokens").and_then(Value::as_u64),
-        cache_read: cached,
-        cache_write: None,
-        reasoning: usage_obj
-            .pointer("/completion_tokens_details/reasoning_tokens")
-            .and_then(Value::as_u64),
-        // Chat Completions requests carry no provider tools.
-        web_searches: None,
-    }))
-}
-
 fn classify_stop(
     reason: &str,
     has_tool_calls: bool,
@@ -439,7 +405,9 @@ fn response(value: Value, requested_model: &str) -> Result<Completion, LlmError>
     if let Some(text) = &refusal {
         blocks.push(Block::text(text));
     }
-    let usage = parse_usage(&value)?.unwrap_or_default();
+    let usage = counts::chat(&value, Usage::default())
+        .map_err(invalid_reply)?
+        .unwrap_or_default();
     let mut message = Message::assistant(blocks);
     message.origin = Some(Origin {
         family: FAMILY.into(),
@@ -758,7 +726,8 @@ impl FrameDecoder for OpenAiChatDecoder {
             self.model = Some(model.to_owned());
         }
 
-        if let Some(usage) = parse_usage(&value)? {
+        let known = self.usage.unwrap_or_default();
+        if let Some(usage) = counts::chat(&value, known).map_err(invalid_reply)? {
             self.ensure_started(out);
             self.usage = Some(usage);
             out.push(StreamEvent::Usage { usage });
@@ -767,7 +736,8 @@ impl FrameDecoder for OpenAiChatDecoder {
         let Some(choices) = value.get("choices").and_then(Value::as_array) else {
             return Ok(Flow::Continue);
         };
-        if choices.is_empty() {
+        if choices.is_empty() || self.finish_reason.is_some() {
+            // After the last choice only counts may come: more of one is a reply that is repeated.
             return Ok(Flow::Continue);
         }
         let choice = &choices[0];

@@ -1,5 +1,5 @@
-//! What runs when the model finishes a reply, before the turn may end: verify-before-done's nudge
-//! and keep rolling.
+//! What runs when the model finishes a reply, before the turn may end: verify-before-done's nudge,
+//! the second ear and keep rolling.
 //!
 //! Keep rolling ([`crate::KeepRolling`]) runs the person's check in the project folder after each
 //! finished reply. A pass ends the turn. A failure goes back to the model as the next step, with
@@ -8,15 +8,15 @@
 //! starts with `NEEDS YOU`, when two rounds in a row change no files and the check fails the same
 //! way, or when the turn's requests run out.
 //!
-//! Limits: the check runs on this machine with `sh -c`, outside the sandbox, with the environment
-//! commands get; it is the person's own command, as `ui.verify_command` is. Only the last 6 KiB of
+//! Limits: the check runs on this machine with `sh -c`, outside the sandbox unless the person asks for
+//! it there, with the environment commands get ([`crate::check_run`]). Only the last 6 KiB of
 //! its output reaches the model, and none when the check was stopped. Files changed by shell
 //! commands, rather than by the edit tools, do not count as a change. The model is told not to
 //! weaken the check or its tests; nothing enforces that. The time limit is checked between replies,
 //! so a turn can run past it by one reply and one check.
 
+use crate::check_run::{self, CheckRun};
 use crate::*;
-use std::process::Stdio;
 use std::time::Duration;
 
 /// The most model requests a keep-rolling turn may make, so it ends even with a long time limit.
@@ -36,7 +36,7 @@ const CHECK_TIMEOUT_MIN: Duration = Duration::from_secs(60);
 pub(crate) struct Rolling {
     config: Option<KeepRolling>,
     test_lock: Option<crate::test_lock::TestLockSnapshot>,
-    _undo_guard: Option<crate::turn_undo::TurnUndoGuard>,
+    undo_guard: Option<crate::turn_undo::TurnUndoGuard>,
     lock_violations: u8,
     started: Instant,
     /// Where the current round's messages start.
@@ -47,28 +47,76 @@ pub(crate) struct Rolling {
     stalled: u8,
 }
 
-/// One run of the check.
-struct CheckRun {
-    passed: bool,
-    exit_code: Option<i32>,
-    /// Set when the check was stopped for taking too long.
-    timed_out: bool,
-    output: String,
-    seconds: u64,
-}
-
-impl CheckRun {
-    /// How the check ended, in words; an exit code that was not observed is not shown as one.
-    fn ending(&self) -> String {
-        match (self.exit_code, self.timed_out) {
-            (Some(code), _) => format!("exit {code}"),
-            (None, true) => format!("stopped after {} s", self.seconds),
-            (None, false) => "ended by a signal, exit code unknown".to_string(),
-        }
+/// Something that may change files is about to run in this turn. If Recodeing is killed, the turn can
+/// be undone up to here.
+pub(crate) fn call_begins(rolling: &mut Option<Rolling>, tool: &str, effect: Effect) {
+    if effect != Effect::ReadOnly
+        && let Some(guard) = undo_guard(rolling)
+    {
+        guard.call_begins(tool);
     }
 }
 
+/// It has ended, and so have the hooks that run after it.
+pub(crate) fn call_ended(rolling: &mut Option<Rolling>, effect: Effect) {
+    if effect != Effect::ReadOnly
+        && let Some(guard) = undo_guard(rolling)
+    {
+        guard.call_ended();
+    }
+}
+
+fn undo_guard(rolling: &mut Option<Rolling>) -> Option<&mut crate::turn_undo::TurnUndoGuard> {
+    rolling.as_mut()?.undo_guard.as_mut()
+}
+
 impl Agent {
+    /// Asks the second ear about what the turn changed since message `from`. `true` when it wants something changed:
+    /// the model was told, and the turn goes on. `reviewed` is set once it was asked, and it is asked once a turn.
+    pub(super) async fn second_ear_objects(
+        &mut self,
+        from: usize,
+        reviewed: &mut bool,
+        on_update: &mut impl FnMut(Update<'_>),
+        cancel: &CancellationToken,
+    ) -> Result<bool, AgentError> {
+        if *reviewed
+            || self.second_ear_backend.is_none()
+            || !matches!(self.profile, AgentProfile::Normal)
+        {
+            return Ok(false);
+        }
+        let receipt = recode_tape::receipt::extract_receipt(&self.messages[from..]);
+        if receipt.files_modified.is_empty() {
+            return Ok(false);
+        }
+        *reviewed = true;
+        let turn_goal = crate::second_ear::turn_goal(&self.messages);
+        let Some((ear_model, changes_required, report)) = self
+            .run_second_ear_review(&receipt.files_modified, &turn_goal, cancel)
+            .await?
+        else {
+            return Ok(false);
+        };
+        if !changes_required {
+            on_update(Update::Notice(&format!(
+                "Second Ear ({ear_model}): Verdict READY — diff audited ({} file(s)).",
+                receipt.files_modified.len()
+            )));
+            return Ok(false);
+        }
+        let msg = Message::user(format!(
+            "[Recodeing Second Ear review by {ear_model}]\n{report}\n\nAddress the blocking findings above and re-verify before finishing."
+        ))
+        .with_kind(recode_core::MessageKind::Harness);
+        self.append_message(&msg).await?;
+        self.messages.push(msg);
+        on_update(Update::Notice(&format!(
+            "Second Ear ({ear_model}): CHANGES REQUIRED — handing blocking findings back to lead model."
+        )));
+        Ok(true)
+    }
+
     /// Verify-before-done: after a reply that edited files with no passing check since, ask the
     /// model once to run one. Returns whether it asked.
     pub(crate) async fn nudge_to_verify(
@@ -161,7 +209,7 @@ impl Agent {
         Ok(Some(Rolling {
             config,
             test_lock,
-            _undo_guard: undo_guard,
+            undo_guard,
             lock_violations: 0,
             started: Instant::now(),
             round_start: self.messages.len(),
@@ -169,6 +217,31 @@ impl Agent {
             last_failure: None,
             stalled: 0,
         }))
+    }
+
+    /// Runs the person's check. It may change files, as a call of the model may.
+    async fn check(
+        &self,
+        run: &mut Rolling,
+        config: &KeepRolling,
+        timeout: Duration,
+        cancel: &CancellationToken,
+    ) -> Result<CheckRun, AgentError> {
+        if let Some(guard) = &mut run.undo_guard {
+            guard.call_begins("the check");
+        }
+        let command = &config.command;
+        let check = if config.sandboxed {
+            let options = &self.execution;
+            check_run::in_sandbox(&self.root, command, timeout, options, Some(cancel)).await?
+        } else {
+            let allowed = &self.execution.env_allow;
+            check_run::as_the_person(&self.root, command, timeout, allowed, Some(cancel)).await?
+        };
+        if let Some(guard) = &mut run.undo_guard {
+            guard.call_ended();
+        }
+        Ok(check)
     }
 
     /// Runs test-lock verification and the keep-rolling check after a finished reply.
@@ -221,25 +294,7 @@ impl Agent {
         on_update(Update::Notice(&format!(
             "Keep rolling: running `{shown}` (round {round})."
         )));
-        let check = if config.sandboxed {
-            run_check_sandboxed(
-                &self.root,
-                &config.command,
-                timeout,
-                &self.execution,
-                cancel,
-            )
-            .await?
-        } else {
-            run_check(
-                &self.root,
-                &config.command,
-                timeout,
-                &self.execution.env_allow,
-                cancel,
-            )
-            .await?
-        };
+        let check = self.check(run, &config, timeout, cancel).await?;
         if check.passed {
             on_update(Update::Notice(&format!(
                 "Keep rolling: `{shown}` passed in round {round}."
@@ -343,143 +398,6 @@ fn fence_for(text: &str) -> String {
     "`".repeat(longest.max(2) + 1)
 }
 
-/// Runs the check inside Recodeing's OS sandbox booth (`Booth::Required` or `Booth::Auto`).
-async fn run_check_sandboxed(
-    root: &Path,
-    command: &str,
-    timeout: Duration,
-    base_exec: &recode_tools::ExecutionOptions,
-    cancel: &CancellationToken,
-) -> Result<CheckRun, AgentError> {
-    let started = Instant::now();
-    let timeout_ms = u64::try_from(timeout.as_millis())
-        .unwrap_or(1_800_000)
-        .min(1_800_000);
-    let call = ToolCall {
-        id: "keep_rolling_check".into(),
-        name: "execute_command".into(),
-        input: serde_json::json!({
-            "command": command,
-            "timeout_ms": timeout_ms,
-        }),
-    };
-    let prepared = recode_tools::prepare(&call, root)
-        .map_err(|e| AgentError::Rolling(format!("cannot prepare sandboxed check: {e}")))?;
-    let mut opts = base_exec.clone();
-    opts.cancel = Some(cancel.clone());
-    let root_buf = root.to_path_buf();
-    let output = tokio::task::spawn_blocking(move || prepared.run_with(&root_buf, &opts))
-        .await
-        .map_err(|e| AgentError::Rolling(format!("sandboxed check worker failed: {e}")))?;
-    if cancel.is_cancelled() {
-        return Err(AgentError::Stop(
-            "the turn was interrupted; review any changes before continuing".into(),
-        ));
-    }
-    let seconds = started.elapsed().as_secs();
-    let exit_code = output
-        .data
-        .get("exit_code")
-        .and_then(|v| v.as_i64())
-        .and_then(|c| i32::try_from(c).ok());
-    let timed_out = output
-        .data
-        .get("timed_out")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    Ok(CheckRun {
-        passed: !output.is_error && exit_code == Some(0),
-        exit_code,
-        timed_out,
-        output: output.text(),
-        seconds,
-    })
-}
-
-/// Runs the check in `root` with `sh -c`, its output and errors in one stream. On timeout or
-/// cancel the check's whole process group is stopped.
-async fn run_check(
-    root: &Path,
-    command: &str,
-    timeout: Duration,
-    env_allow: &recode_tools::EnvAllow,
-    cancel: &CancellationToken,
-) -> Result<CheckRun, AgentError> {
-    let started = Instant::now();
-    // What the agent's own commands get, so that a check passes here where it passes there.
-    let mut environment = recode_tools::command_environment();
-    env_allow.add_to(&mut environment);
-    // The full path matters: with a changed environment and a bare name, Rust starts the child with
-    // fork, to look the name up in the child, and that copies the page tables of this process.
-    let mut cmd = tokio::process::Command::new("/bin/sh");
-    // `exec 2>&1` first, so errors land in order with the output.
-    cmd.arg("-c")
-        .arg(format!("exec 2>&1\n{command}"))
-        .current_dir(root)
-        .env_clear()
-        .envs(environment)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    #[cfg(unix)]
-    cmd.process_group(0);
-    let child = cmd
-        .spawn()
-        .map_err(|error| AgentError::Rolling(format!("cannot start the check: {error}")))?;
-    let group = child.id();
-    let waited = tokio::select! {
-        _ = cancel.cancelled() => None,
-        waited = tokio::time::timeout(timeout, child.wait_with_output()) => Some(waited),
-    };
-    let seconds = started.elapsed().as_secs();
-    match waited {
-        Some(Ok(Ok(output))) => Ok(CheckRun {
-            passed: output.status.success(),
-            exit_code: output.status.code(),
-            timed_out: false,
-            output: env_allow
-                .secrets()
-                .hide(&String::from_utf8_lossy(&output.stdout)),
-            seconds,
-        }),
-        Some(Ok(Err(error))) => Err(AgentError::Rolling(format!(
-            "the check could not be waited for: {error}"
-        ))),
-        Some(Err(_)) => {
-            stop_group(group);
-            Ok(CheckRun {
-                passed: false,
-                exit_code: None,
-                timed_out: true,
-                output: "(the check was stopped for taking too long; its output was not kept)"
-                    .to_string(),
-                seconds,
-            })
-        }
-        None => {
-            stop_group(group);
-            Err(AgentError::Stop(
-                "the turn was interrupted; review any changes before continuing".into(),
-            ))
-        }
-    }
-}
-
-/// Stops the check's process group, children included. The group has the check's id because it
-/// was started with `process_group(0)`.
-fn stop_group(group: Option<u32>) {
-    let Some(group) = group.filter(|id| *id > 1) else {
-        return;
-    };
-    let _ = std::process::Command::new("/bin/kill")
-        .args(["-KILL", "--", &format!("-{group}")])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -504,91 +422,9 @@ mod tests {
         assert_eq!(output_tail("short\n"), "short");
     }
 
-    /// Whether `pid` is still running, waiting up to two seconds for it to go.
-    fn still_running(pid: &str) -> bool {
-        for _ in 0..40 {
-            let alive = std::process::Command::new("/bin/kill")
-                .args(["-0", pid])
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|status| status.success());
-            if !alive {
-                return false;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        true
-    }
-
-    #[tokio::test]
-    async fn a_check_that_takes_too_long_is_stopped_with_its_children() {
-        let temp = tempfile::tempdir().unwrap();
-        let pid_file = temp.path().join("child.pid");
-        let command = format!("sleep 30 & echo $! > '{}'; wait", pid_file.display());
-        let cancel = CancellationToken::new();
-        let none = recode_tools::EnvAllow::default();
-        let run = run_check(
-            temp.path(),
-            &command,
-            Duration::from_millis(500),
-            &none,
-            &cancel,
-        )
-        .await
-        .unwrap();
-        assert!(run.timed_out && !run.passed);
-        assert_eq!(run.exit_code, None);
-        assert!(run.ending().starts_with("stopped after"));
-        let pid = std::fs::read_to_string(&pid_file).unwrap();
-        assert!(!still_running(pid.trim()), "the check's child kept running");
-    }
-
-    #[tokio::test]
-    async fn a_cancelled_check_stops_the_turn() {
-        let temp = tempfile::tempdir().unwrap();
-        let cancel = CancellationToken::new();
-        cancel.cancel();
-        let none = recode_tools::EnvAllow::default();
-        let result = run_check(
-            temp.path(),
-            "sleep 30",
-            Duration::from_secs(60),
-            &none,
-            &cancel,
-        )
-        .await;
-        assert!(matches!(result, Err(AgentError::Stop(_))));
-    }
-
     #[test]
     fn the_fence_is_longer_than_any_backticks_in_the_output() {
         assert_eq!(fence_for("plain"), "```");
         assert_eq!(fence_for("a ```` b"), "`````");
-    }
-
-    /// The check gets the variables that the agent's commands get. Cargo sets this one for tests.
-    #[tokio::test]
-    async fn the_check_gets_the_variables_a_person_named() {
-        let temp = tempfile::tempdir().unwrap();
-        let cancel = CancellationToken::new();
-        let command = "test -n \"$CARGO_PKG_NAME\"";
-        for (names, passes) in [(vec![], false), (vec!["CARGO_PKG_NAME".to_string()], true)] {
-            let allowed = recode_tools::EnvAllow::new(&names).unwrap();
-            let limit = Duration::from_secs(20);
-            let run = run_check(temp.path(), command, limit, &allowed, &cancel).await;
-            assert_eq!(run.unwrap().passed, passes, "{names:?}");
-        }
-        // What it holds is not in the output that the model gets.
-        let name = "CARGO_PKG_DESCRIPTION";
-        let allowed = recode_tools::EnvAllow::new(&[name.to_string()]).unwrap();
-        let limit = Duration::from_secs(20);
-        let run = run_check(
-            temp.path(),
-            "echo \"at $CARGO_PKG_DESCRIPTION\"",
-            limit,
-            &allowed,
-            &cancel,
-        );
-        assert_eq!(run.await.unwrap().output, format!("at [REDACTED:{name}]\n"));
     }
 }

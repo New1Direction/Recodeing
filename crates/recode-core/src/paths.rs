@@ -11,7 +11,9 @@
 
 use crate::error::CoreError;
 use crate::ids::TakeId;
-use crate::names::{CHATGPT_AUTH_FILE, PROJECT_DIR, SECRETS_FILE, SETTINGS_FILE, USER_DIR};
+use crate::names::{
+    CHATGPT_AUTH_FILE, DATABASE_FILE, PROJECT_DIR, SECRETS_FILE, SETTINGS_FILE, USER_DIR,
+};
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
@@ -65,7 +67,7 @@ impl Dirs {
 
     /// The SQLite database that indexes takes.
     pub fn db_file(&self) -> PathBuf {
-        self.data.join("recode.db")
+        self.data.join(DATABASE_FILE)
     }
 
     /// Named secrets (the lockbox). Mode `0600`.

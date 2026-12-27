@@ -15,13 +15,16 @@
 //!
 //! Limits: a wallpaper can still use CPU, GPU and memory; the page pauses it when hidden but
 //! cannot bound its cost. Browsers decide which video codecs play. A ticket lasts until the
-//! dashboard exits. Uploads are held in memory while they are written.
+//! dashboard exits. Uploads are held in memory while they are written. While `selection.json` is
+//! damaged it is left as it is: the library is still listed, but nothing can be chosen or deleted.
 
+use crate::state_reply::{Refusal, error_view, respond};
 use crate::{Shared, api_authenticated, host_matches, json_response, status_response};
 use axum::body::Bytes;
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use recode_ext::state_file::{StateFile, StateFileError, Store};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
@@ -201,21 +204,32 @@ fn list_items(dir: &Path) -> Vec<serde_json::Value> {
         .collect()
 }
 
-fn read_selection(dir: &Path) -> Selection {
-    fs::read_to_string(dir.join(SELECTION_FILE))
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Selection>(&raw).ok())
-        .unwrap_or_default()
-        .sanitized()
+fn selection_file(dir: &Path) -> StateFile {
+    StateFile::private(dir.join(SELECTION_FILE))
 }
 
-fn write_selection(dir: &Path, selection: &Selection) -> Result<(), String> {
-    fs::create_dir_all(dir)
-        .map_err(|error| format!("Could not create wallpapers folder: {error}"))?;
-    let body = serde_json::to_string_pretty(selection)
-        .map_err(|error| format!("Could not encode selection: {error}"))?;
-    fs::write(dir.join(SELECTION_FILE), body)
-        .map_err(|error| format!("Could not save selection: {error}"))
+pub(crate) fn store(state: &Shared) -> Option<Store> {
+    let file = selection_file(&wallpapers_dir(state)?);
+    Some(Store::of::<Selection>("the wallpaper you chose", file))
+}
+
+fn read_selection(dir: &Path) -> Result<Selection, StateFileError> {
+    Ok(selection_file(dir).read::<Selection>()?.sanitized())
+}
+
+/// A deleted wallpaper cannot stay selected.
+fn deselect(dir: &Path, name: &str) -> Result<Selection, StateFileError> {
+    let selected = format!("file:{name}");
+    let selection = read_selection(dir)?;
+    if selection.source != selected {
+        return Ok(selection);
+    }
+    selection_file(dir).update(|held: &mut Selection| {
+        if held.source == selected {
+            held.source = "none".to_string();
+        }
+        Ok(held.clone().sanitized())
+    })
 }
 
 pub(crate) async fn list_wallpapers(
@@ -228,16 +242,18 @@ pub(crate) async fn list_wallpapers(
     let Some(dir) = wallpapers_dir(&state) else {
         return unavailable(&state);
     };
-    json_response(
-        &state,
-        StatusCode::OK,
-        json!({
-            "ok": true,
-            "items": list_items(&dir),
-            "selection": read_selection(&dir),
-            "max_bytes": MAX_WALLPAPER_BYTES,
-        }),
-    )
+    let selection = read_selection(&dir);
+    let mut listed = json!({
+        "ok": true,
+        "items": list_items(&dir),
+        "selection": selection.as_ref().ok(),
+        "max_bytes": MAX_WALLPAPER_BYTES,
+    });
+    // The library does not depend on which wallpaper was chosen.
+    if let Err(error) = selection {
+        listed["selection_error"] = error_view(&error);
+    }
+    json_response(&state, StatusCode::OK, listed)
 }
 
 #[derive(Deserialize)]
@@ -318,6 +334,10 @@ pub(crate) async fn delete_wallpaper(
             json!({ "error": "not_found", "message": "No such wallpaper." }),
         );
     };
+    // Asked first, because the choice of a wallpaper that is gone could not be cleared.
+    if let Err(error) = read_selection(&dir) {
+        return Refusal::from(error).answer(&state);
+    }
     if let Err(error) = fs::remove_file(&path) {
         return json_response(
             &state,
@@ -328,26 +348,9 @@ pub(crate) async fn delete_wallpaper(
     if let Ok(mut tickets) = state.wallpaper_manager.tickets.lock() {
         tickets.retain(|_, ticket_name| ticket_name != &name);
     }
-    // A deleted wallpaper cannot stay selected.
-    let selection = read_selection(&dir);
-    if selection.source == format!("file:{name}") {
-        let cleared = Selection {
-            source: "none".to_string(),
-            ..selection
-        };
-        if let Err(message) = write_selection(&dir, &cleared) {
-            return json_response(
-                &state,
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({ "error": "write_failed", "message": message }),
-            );
-        }
-    }
-    json_response(
-        &state,
-        StatusCode::OK,
-        json!({ "ok": true, "items": list_items(&dir), "selection": read_selection(&dir) }),
-    )
+    let left = deselect(&dir, &name)
+        .map(|selection| json!({ "ok": true, "items": list_items(&dir), "selection": selection }));
+    respond(&state, left.map_err(Refusal::from))
 }
 
 pub(crate) async fn save_selection(
@@ -370,18 +373,11 @@ pub(crate) async fn save_selection(
     {
         return bad_request(&state, "That wallpaper is not in the library.");
     }
-    match write_selection(&dir, &selection) {
-        Ok(()) => json_response(
-            &state,
-            StatusCode::OK,
-            json!({ "ok": true, "selection": selection }),
-        ),
-        Err(message) => json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "write_failed", "message": message }),
-        ),
-    }
+    let saved = selection_file(&dir).update(|held: &mut Selection| {
+        held.clone_from(&selection);
+        Ok(json!({ "ok": true, "selection": selection }))
+    });
+    respond(&state, saved)
 }
 
 /// Hand the page a path that serves this one file, so no secret goes into a media URL.

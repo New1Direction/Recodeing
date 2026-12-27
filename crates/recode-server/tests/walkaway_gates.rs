@@ -132,7 +132,7 @@ async fn gate2_runaway_loop_trips_fuse_persists_checkpoint_and_resumes_to_comple
         );
         let cp = blown.checkpoint.as_ref().expect("checkpoint persisted");
         assert_eq!(cp.completed_requests, 3);
-        assert_eq!(cp.spent_micro_usd, 90_000);
+        assert_eq!(cp.spent_micro_usd, Some(90_000));
         assert_eq!(cp.worktree_path, worktree_path);
         mgr.shutdown_all();
     }

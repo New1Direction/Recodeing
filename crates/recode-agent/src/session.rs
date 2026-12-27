@@ -1,9 +1,9 @@
 //! Persisted takes, using the store's append-only messages and intent journal.
 
 use crate::AgentError;
-use crate::budget::BudgetError;
-use recode_core::{Block, Gain, Message, ModelRef, Role, RunId, TakeId};
-use recode_store::{NewTake, RunRecord, RunState, Store};
+use crate::reopen::{self, ReopenError};
+use recode_core::{Block, Gain, Message, ModelRef, Role, TakeId};
+use recode_store::{NewTake, RunState, Store};
 use recode_tape::redact::redact_string;
 use std::collections::HashMap;
 use std::path::Path;
@@ -72,41 +72,27 @@ pub(crate) async fn attach(
     let (take, messages, ends, notice) = blocking(store.clone(), move |db| {
         // From here on `Running` means running: the runs of dead processes are `Interrupted`.
         db.recover()?;
-        let mut notice = None;
-        let take = if let Some(id) = resume {
-            let take = db.resolve_take(&id)?;
-            if take.project_root != root {
-                return Err(AgentError::Session(
-                    "a saved conversation must resume in its original project".into(),
-                ));
+        let (take, notice) = match resume {
+            Some(id) => reopen_take(db, &id, &root)?,
+            None => {
+                let new = NewTake::new(root.clone(), root, Gain::Hot, chosen_model);
+                (db.create_take(&new)?.id, None)
             }
-            let runs = db.runs(&take.id)?;
-            if runs.iter().any(|run| run.state == RunState::Running) {
-                return Err(AgentError::Session("this conversation is at work in another process; wait for it or stop it there".into()));
-            }
-            let died = |id: &RunId| runs.iter().any(|run| run.id == *id && run.state == RunState::Interrupted);
-            if db.open_tool_calls(Some(&take.id))?.iter().any(|call| !died(&call.run)) {
-                return Err(AgentError::Session("this conversation has an interrupted tool call with an unknown outcome; start a new conversation".into()));
-            }
-            if runs.last().is_some_and(|run| !may_continue_after(run)) {
-                return Err(AgentError::Session("the last turn did not finish safely; start a new conversation".into()));
-            }
-            if let Some(run) = runs.last().filter(|run| run.state == RunState::Interrupted) {
-                notice = Some(crate::reopen::close(db, &take.id, run)?);
-            }
-            take
-        } else {
-            db.create_take(&NewTake::new(root.clone(), root, Gain::Hot, chosen_model))?
         };
-        let messages: Vec<Message> = db.context(&take.id)?.into_iter().map(|stored| stored.message).collect();
+        let context = db.context(&take)?.into_iter();
+        let messages: Vec<Message> = context.map(|stored| stored.message).collect();
         // Versions up to 1.29.0 left the last calls of a turn at its limit without an answer.
-        if messages.last().is_some_and(|last| !last.tool_calls().is_empty()) {
-            return Err(AgentError::Session("the last turn did not finish safely; start a new conversation".into()));
+        let last = messages.last();
+        if last.is_some_and(|last| !last.tool_calls().is_empty()) {
+            return Err(ReopenError::Unfinished.into());
         }
-        for message in &messages { crate::require_clean(&serde_json::to_value(message)?)?; }
-        let ends = call_ends(db, &take.id)?;
-        Ok((take.id, messages, ends, notice))
-    }).await?;
+        for message in &messages {
+            crate::require_clean(&serde_json::to_value(message)?)?;
+        }
+        let ends = call_ends(db, &take)?;
+        Ok((take, messages, ends, notice))
+    })
+    .await?;
     Ok(Attached {
         session: Session { store, take, model },
         messages,
@@ -115,20 +101,15 @@ pub(crate) async fn attach(
     })
 }
 
-/// Whether a conversation can take another message after its last run: the run finished, was
-/// refused because the conversation changed first, was stopped by a run limit before its next
-/// request, or its process died ([`crate::reopen`] then says what is not known). A turn that failed
-/// while the program was watching is refused: it stopped for a reason a person has to look at.
-fn may_continue_after(run: &RunRecord) -> bool {
-    match run.state {
-        RunState::Finished | RunState::Interrupted => true,
-        RunState::Failed => run.error_code.as_deref().is_some_and(|code| {
-            code == "history_changed"
-                || BudgetError::stopped_before_sending(code)
-                || crate::agent::ended_by_a_limit(code)
-        }),
-        RunState::Running => false,
-    }
+/// The saved conversation whose ID starts with `id`, if it can go on in the project at `root`,
+/// and what to tell the person when a crash cut its last turn off.
+fn reopen_take(db: &Store, id: &str, root: &str) -> Result<(TakeId, Option<String>), AgentError> {
+    let take = db.resolve_take(id)?;
+    let runs = reopen::check(db, &take, root)?;
+    let cut_off = runs.last();
+    let cut_off = cut_off.filter(|run| run.state == RunState::Interrupted);
+    let notice = cut_off.map(|run| reopen::close(db, &take.id, run));
+    Ok((take.id, notice.transpose()?))
 }
 
 pub(crate) async fn list_project_takes(

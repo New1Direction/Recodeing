@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { dashboardScript } = require("./page_script.cjs");
 
 const UI_DIR = path.join(__dirname, "..", "ui");
 
@@ -220,7 +221,7 @@ test("connectedAccounts lists the accounts that are connected, and nothing else"
 });
 
 test("the page asks for an account before it starts a turn that can only fail", () => {
-  const dash = fs.readFileSync(path.join(UI_DIR, "dashboard.js"), "utf8");
+  const dash = dashboardScript();
   const start = dash.indexOf("async function submitPromptText(");
   const body = dash.slice(start, dash.indexOf("\nui.composer.addEventListener(", start));
   const gate = body.indexOf("RecodeAgentReady?.connectedAccounts?.(providersState).length === 0");
@@ -238,7 +239,7 @@ test("the page asks for an account before it starts a turn that can only fail", 
 });
 
 test("the first account connected becomes the model in use", () => {
-  const dash = fs.readFileSync(path.join(UI_DIR, "dashboard.js"), "utf8");
+  const dash = dashboardScript();
   const start = dash.indexOf("async function activateConnectedProviderIfInterrupted(");
   const body = dash.slice(start, dash.indexOf("\nfunction ", start + 1));
   // Before, this ran only after a failed send, so connecting first and then sending still failed.
@@ -249,19 +250,57 @@ test("the first account connected becomes the model in use", () => {
   assert.ok(only < body.indexOf("await switchModel("), "the check decides whether to switch");
 });
 
+test("a plan that was just connected starts with the model the server prefers, else with its first", async () => {
+  const dash = dashboardScript();
+  const start = dash.indexOf("async function activateConnectedProviderIfInterrupted(");
+  const body = dash.slice(start, dash.indexOf("\nfunction ", start + 1));
+  const switched = async (provider, models, pick_first) => {
+    const calls = [];
+    const page = vm.createContext({
+      calls,
+      sessionMode: "live",
+      finishing: true,
+      ended: false,
+      availableModels: [],
+      ui: {},
+      window: {},
+      providersState: { models: models.map((model) => ({ provider, model, connected: true })), pick_first },
+      switchModel: async (...args) => calls.push(args.join("/")),
+      mergeAvailableModels: () => [],
+    });
+    await vm.runInContext(`${body}; activateConnectedProviderIfInterrupted(${JSON.stringify(provider)})`, page);
+    return calls;
+  };
+  const picks = { chatgpt: ["gpt-6.1-sol"], "claude-agent": ["opus", "sonnet", "haiku"] };
+  assert.deepEqual(await switched("chatgpt", ["gpt-6.2-sol", "gpt-6.1-sol"], picks), ["chatgpt/gpt-6.1-sol"]);
+  assert.deepEqual(await switched("claude-agent", ["haiku", "sonnet"], picks), ["claude-agent/sonnet"]);
+  // A key has no preference, and an answer without the list decides nothing.
+  assert.deepEqual(await switched("openai", ["gpt-5", "gpt-6-sol"], picks), ["openai/gpt-5"]);
+  assert.deepEqual(await switched("chatgpt", ["gpt-6.2-sol", "gpt-6.1-sol"], undefined), ["chatgpt/gpt-6.2-sol"]);
+});
+
+test("the comparison lists only models the server named, and runs nothing without one", async () => {
+  const dash = dashboardScript();
+  const start = dash.indexOf("function syncArenaMixSelects(");
+  const body = dash.slice(start, dash.indexOf("const container = ui[\"arena-results\"];", start));
+  assert.doesNotMatch(body, /model: "/, "no model is named in the page");
+  assert.match(body, /if \(!providersState\) await loadProviders\(false\);/);
+  assert.ok(body.indexOf("if (!mA || !mB) {") < body.indexOf('fetch("/api/arena/run"'));
+});
+
 test("the first screen's connect card names plan sign-in, in plain words", () => {
   const html = fs.readFileSync(path.join(UI_DIR, "index.html"), "utf8");
   const card = html.slice(html.indexOf('id="onboarding-card"'), html.indexOf('id="onboarding-actions"'));
   assert.match(card, /Sign in with your Claude, ChatGPT or Gemini plan, or add an API key\./);
   assert.doesNotMatch(card, /WebGPU/);
   assert.match(html, /id="onboarding-connect"[^>]*>\s*Connect a model\s*</);
-  const dash = fs.readFileSync(path.join(UI_DIR, "dashboard.js"), "utf8");
+  const dash = dashboardScript();
   assert.doesNotMatch(dash, /Connect Claude \/ OpenAI \/ OpenRouter/);
   assert.match(dash, /getElementById\("onboarding-connect"\)\?\.addEventListener\("click", openModelsModal\);/);
 });
 
 test("an API key or local server connected first is treated the same as a plan sign-in", () => {
-  const dash = fs.readFileSync(path.join(UI_DIR, "dashboard.js"), "utf8");
+  const dash = dashboardScript();
   const start = dash.indexOf("async function connectProvider(");
   const body = dash.slice(start, dash.indexOf("\nasync function ", start + 1));
   const call = body.indexOf("if (!payload.clear) await activateConnectedProviderIfInterrupted(payload.provider);");

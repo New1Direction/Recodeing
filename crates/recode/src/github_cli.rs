@@ -5,6 +5,7 @@
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
+use recode_core::dollars::{Digits, dollars, micro_usd};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -86,6 +87,16 @@ fn yaml_single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
+/// The ceiling as the workflow file holds it: a plain number, `7.50`, that the action reads. It is not
+/// rounded, so the action keeps the ceiling that was asked for.
+fn plain_dollars(max_usd: f64) -> Result<String> {
+    let Some(micro) = micro_usd(max_usd).filter(|micro| (10_000..=1_000_000_000).contains(micro))
+    else {
+        bail!("--max-usd must be between 0.01 and 1000.00");
+    };
+    Ok(dollars(micro, Digits::Exact).replace(['$', ','], ""))
+}
+
 pub(crate) fn render_workflow_yaml(
     max_usd: f64,
     verify: &str,
@@ -93,9 +104,7 @@ pub(crate) fn render_workflow_yaml(
     action_ref: &str,
     autofix_ci: bool,
 ) -> Result<String> {
-    if !max_usd.is_finite() || max_usd <= 0.0 || max_usd > 1000.0 {
-        bail!("--max-usd must be between 0.01 and 1000.00");
-    }
+    let max_usd = plain_dollars(max_usd)?;
     let clean_provider = provider.trim().to_ascii_lowercase();
     if !matches!(
         clean_provider.as_str(),
@@ -148,7 +157,7 @@ pub(crate) fn render_workflow_yaml(
         with:\n\
           mode: autofix-ci\n\
           provider: {provider_q}\n\
-          max_usd: '{max_usd:.2}'\n\
+          max_usd: '{max_usd}'\n\
           verify_command: {verify_q}\n"
         )
     } else {
@@ -211,7 +220,7 @@ jobs:\n\
         with:\n\
           mode: respond\n\
           provider: {provider_q}\n\
-          max_usd: '{max_usd:.2}'\n\
+          max_usd: '{max_usd}'\n\
           verify_command: {verify_q}\n\
           allowed_associations: 'OWNER,MEMBER,COLLABORATOR'\n\
 {autofix_job}",
@@ -312,7 +321,8 @@ pub(crate) fn run(args: GithubArgs) -> Result<()> {
                 "  - PR Proof Receipt: runs on every pull_request (zero LLM API key required)"
             );
             println!(
-                "  - @recode Agent: responds to OWNER/MEMBER/COLLABORATOR `@recode <task>` comments (cap: ${max_usd:.2})"
+                "  - @recode Agent: responds to OWNER/MEMBER/COLLABORATOR `@recode <task>` comments (cap: ${})",
+                plain_dollars(max_usd)?
             );
             println!(
                 "  - Next step: add `{secret_name}` in GitHub -> Settings -> Secrets and variables -> Actions, then commit `.github/workflows/recode.yml`."
@@ -394,5 +404,25 @@ mod tests {
         assert!(status.autofix_ci_trigger);
         assert_eq!(status.configured_max_usd.as_deref(), Some("7.50"));
         assert_eq!(status.configured_provider.as_deref(), Some("openai"));
+    }
+
+    #[test]
+    fn a_ceiling_is_written_as_it_was_asked_for() {
+        let written = |max_usd| {
+            render_workflow_yaml(max_usd, "auto", "anthropic", "main", false)
+                .map(|text| extract_yaml_input(&text, "max_usd").unwrap())
+        };
+        assert_eq!(written(5.0).unwrap(), "5.00");
+        assert_eq!(
+            written(0.015).unwrap(),
+            "0.015",
+            "two decimals made 0.01 or 0.02 of it"
+        );
+        assert_eq!(
+            written(1000.0).unwrap(),
+            "1000.00",
+            "the action reads a plain number"
+        );
+        assert!(written(0.004).is_err(), "it was written as 0.00");
     }
 }

@@ -12,6 +12,7 @@ use crate::git;
 use crate::github::{GitHub, PrRequest, PullRequest};
 use crate::model::{Bot, Task, TaskState};
 use crate::store::{events, inbox, ops, tasks};
+use recode_core::dollars::{Digits, dollars};
 use rusqlite::Connection;
 use std::path::Path;
 
@@ -100,6 +101,16 @@ impl Controller {
         if let Some(why) = self.base_conflict(bot, task, head)? {
             return self.block(bot, task, &why);
         }
+        let pr = PrRequest {
+            head: branch.clone(),
+            base: bot.base_branch.clone(),
+            title: task.title.clone(),
+            body: pr_body(bot, task),
+        };
+        // Before the push, so that no branch is left there without a pull request.
+        if let Err(refused) = pr.check() {
+            return self.block(bot, task, &refused.to_string());
+        }
         ops::attempt(&self.conn, &op.id)?;
         let worktree = self.worktree_dir(&bot.id, &task.id);
         if let Err(e) = self.github.push(&worktree, branch) {
@@ -123,12 +134,6 @@ impl Controller {
             "uncertain",
             &serde_json::json!({"stage": "create"}),
         )?;
-        let pr = PrRequest {
-            head: branch.clone(),
-            base: bot.base_branch.clone(),
-            title: task.title.clone(),
-            body: pr_body(bot, task),
-        };
         match self.github.create_pr(repo, &pr) {
             Ok(pr) => self.published(bot, task, &op.id, &pr),
             Err(e) => {
@@ -338,7 +343,7 @@ fn pr_body(bot: &Bot, task: &Task) -> String {
         .cloud
         .orbd
         .max_micro_usd_per_task
-        .map(|m| format!("${:.2} hard cap", (m as f64) / 1_000_000.0))
+        .map(|cap| format!("{} hard cap", dollars(cap, Digits::Exact)))
         .unwrap_or_else(|| "default policy".to_owned());
     let backend = bot.cloud.backend.as_str();
     let files = if task.changed_files.is_empty() {

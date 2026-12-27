@@ -245,6 +245,35 @@ async fn qr_phone_pairing_single_use_ticket_remote_proxy_and_revocation_work_end
         "Make the header sticky on mobile viewports"
     );
 
+    // The phone starts a remote agent, and the dashboard has it.
+    let started = no_redirect_client
+        .post(format!("{bridge_origin}/remote-api/prompt"))
+        .header("Cookie", &session_cookie)
+        .header("Host", &bridge_host)
+        .header("Origin", &bridge_origin)
+        .json(&json!({ "prompt": "Add a streak counter", "mode": "orb" }))
+        .send()
+        .await
+        .expect("start a remote agent");
+    assert_eq!(started.status(), reqwest::StatusCode::OK);
+    let started: Value = started.json().await.expect("started json");
+    assert_eq!(started["dispatched"], "orb", "{started}");
+    let agent = started["orb"]["id"].as_str().expect("the agent's id");
+    let agents: Value = no_redirect_client
+        .get(format!("{origin}/api/orbs"))
+        .header("Authorization", &auth_hdr)
+        .send()
+        .await
+        .expect("agents")
+        .json()
+        .await
+        .expect("agents json");
+    assert_eq!(agents["orbs"][0]["id"], agent, "{agents}");
+    assert_eq!(
+        agents["orbs"][0]["driver"], "local_orb",
+        "it runs on the Mac"
+    );
+
     // 6. Revoking the device immediately blocks its session cookie; stopping bridge closes session
     let st_now: Value = no_redirect_client
         .get(format!("{origin}/api/phone-pair"))

@@ -11,7 +11,7 @@
 //! Limits: the door speaks plain HTTP, so on a network you do not trust use Tailscale. A link
 //! lasts [`LIFETIME`]. Links are not saved: closing the dashboard ends them.
 
-use super::{HOST, http, locked, send};
+use super::{HOST, guests, locked, send};
 use crate::Shared;
 use crate::chat_visuals_assets::phone_pair_api::{detect_lan_ipv4, detect_tailscale_hosts};
 use serde_json::{Value, json};
@@ -189,7 +189,7 @@ async fn open_door(state: &Arc<Shared>) -> Result<Vec<String>, String> {
             shut: shut.clone(),
         });
     }
-    let router = http::guest_routes()
+    let router = guests::guest_routes()
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             crate::labs::gate,

@@ -66,7 +66,7 @@ When `~/.config/omarchy/current/theme/colors.toml` exists (or `OMARCHY_THEME_DIR
 
 ## Managed Worktree Lifecycle (`recode worktrees`)
 
-Dashboard threads default to isolated worktrees (`isolated_worktree: true`), and merging or rejecting a thread (`POST /api/threads/{id}/merge` or `/reject` unless `"cleanup": false`) or deleting it cleans up its temporary worktree automatically.
+Dashboard threads default to isolated worktrees (`isolated_worktree: true`), and merging or rejecting a thread (`POST /api/threads/{id}/merge` or `/reject` unless `"cleanup": false`) or deleting it cleans up its temporary worktree and branch automatically. When a thread has work that is nowhere else, deleting it removes nothing and the page asks first. Over HTTP, `DELETE /api/threads/{id}` answers with the code `unsaved_work`, and goes on with `?discard_work=true`. Rejecting a thread is a decision to drop its work, and does not ask.
 
 To inspect or prune leftover worktrees in `<project>/.recode/worktrees/`:
 
@@ -76,8 +76,8 @@ recode worktrees prune --project . --dry-run
 recode worktrees prune --project . --days 7 --merged
 ```
 
-- Clean worktrees older than `--days` (default: `ui.worktree_auto_prune_days` from `~/.config/recode/settings.json`, or `7` days when unset) or already merged into `HEAD` (`--merged`) are removed along with `recode/*` temporary branches.
-- Worktrees with uncommitted changes (`dirty`) are skipped unless `--force` is passed.
+- Clean worktrees older than `--days` (default: `ui.worktree_auto_prune_days` from `~/.config/recode/settings.json`, or `7` days when unset) or already merged into `HEAD` (`--merged`) are removed along with `recode/*` temporary branches. A branch that never had a commit of its own does not count as merged: its folder can be that of a thread that is running.
+- Worktrees with work that is nowhere else are skipped unless `--force` is passed: with uncommitted changes (`skipped_dirty`), with commits that are on no branch and have no tag (`skipped_commits`), with a Git repository of their own or unpushed work in a submodule (`skipped_repository`), and those that Git cannot read (`skipped_unknown`). So are worktrees that you locked with `git worktree lock` (`skipped_locked`).
 
 ## Limits
 

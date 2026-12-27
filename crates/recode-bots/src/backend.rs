@@ -24,6 +24,8 @@ pub struct WorkerRequest {
     pub branch: String,
     pub worktree: PathBuf,
     pub run_dir: PathBuf,
+    /// The most the attempt may cost, in micro-USD. The backend has to keep it.
+    pub spend_cap_micro_usd: u64,
 }
 
 /// Returned once the backend has accepted (or idempotently reattached to) a run.
@@ -71,8 +73,17 @@ pub struct BackendOutcome {
 
 /// Durable execution backend for cloud bot workers (such as `orbd`).
 pub trait WorkerBackend: Send + Sync {
-    /// Submit a bounded task attempt idempotently on `req.submission_key`.
+    /// Submit a bounded task attempt idempotently on `req.submission_key`. An error of kind
+    /// `Invalid` or `Environment` says that nothing was started, so it cost nothing; after any
+    /// other, whether a run started is unknown.
     fn submit(&self, req: &WorkerRequest) -> Result<Submission>;
+
+    /// The backend's id of the run that an earlier [`WorkerBackend::submit`] started for `run`, if
+    /// it has one. For a run whose id was never recorded, because its controller ended before.
+    /// Without a look-up of its own a backend finds none, and such a run counts as lost.
+    fn find(&self, _run: &Run, _bot: &Bot, _task: &Task) -> Result<Option<String>> {
+        Ok(None)
+    }
 
     /// Poll a live run for progress, spend, preview URL, or completion.
     fn poll(&self, run: &Run, bot: &Bot) -> Result<BackendStatus>;

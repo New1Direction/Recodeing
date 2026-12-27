@@ -8,6 +8,7 @@ use super::{
     ClaudeAccountInfo, ClaudeAgentConfig, ClaudeAgentError, ClaudeModelInfo, ClaudeProbeResult,
     EXECUTABLE_ENV, MINIMUM_VERSION,
 };
+use recode_gate::programs::Program;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -145,21 +146,24 @@ pub async fn probe(config: &ClaudeAgentConfig) -> Result<ClaudeProbeResult, Clau
     if let Some(cwd) = &config.cwd {
         cmd.current_dir(cwd);
     }
-    cmd.stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
-    let mut child = cmd.spawn().map_err(|err| ClaudeAgentError::Spawn {
-        message: err.to_string(),
-    })?;
+    let program =
+        Program::start(&mut cmd, Stdio::piped()).map_err(|err| ClaudeAgentError::Spawn {
+            message: err.to_string(),
+        })?;
+    let mut program = program.killed_at_once();
 
-    let mut stdin = child.stdin.take().ok_or_else(|| ClaudeAgentError::Spawn {
-        message: "claude stdin pipe unavailable".to_string(),
-    })?;
-    let stdout = child.stdout.take().ok_or_else(|| ClaudeAgentError::Spawn {
-        message: "claude stdout pipe unavailable".to_string(),
-    })?;
+    let mut stdin = program
+        .take_stdin()
+        .ok_or_else(|| ClaudeAgentError::Spawn {
+            message: "claude stdin pipe unavailable".to_string(),
+        })?;
+    let stdout = program
+        .take_stdout()
+        .ok_or_else(|| ClaudeAgentError::Spawn {
+            message: "claude stdout pipe unavailable".to_string(),
+        })?;
 
     let req_id = "probe-init";
     let init_line = serde_json::to_string(&build_initialize_request(
@@ -220,7 +224,6 @@ pub async fn probe(config: &ClaudeAgentConfig) -> Result<ClaudeProbeResult, Clau
     })?;
 
     drop(stdin);
-    let _ = child.kill().await;
-    let _ = child.wait().await;
+    program.stop().await;
     result
 }

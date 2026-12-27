@@ -22,7 +22,7 @@ Use a dedicated, disposable Linux development machine first. You need:
 
 | Requirement | Why |
 |---|---|
-| Git, a current stable Rust toolchain supporting edition 2024, a C compiler and `pkg-config` | Build `orbd` and bundled SQLite |
+| Git, a current stable Rust toolchain supporting edition 2024, a C compiler, a C++20 compiler and `pkg-config` | Build `orbd`, bundled SQLite and Recodeing's native code, which the shared safety rules bring along |
 | Bun | Host-side coding loop and TypeScript tests; the orb image also includes Bun |
 | Docker Engine running and accessible to your non-root user | Build templates and run managed workspaces |
 | `nftables`, `sudo`, Linux bridge netfilter | Enforce the managed-orb network boundary |

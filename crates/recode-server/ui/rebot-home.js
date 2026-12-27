@@ -23,6 +23,15 @@
     swarm: { label: "Swarm", cta: "Launch swarm →", placeholder: "Describe a multi-part goal for parallel agents working in isolated branches…" },
     orb: { label: "Remote agent", cta: "Launch remote agent →", placeholder: "Describe a task for a remote agent on an isolated VM (safe to close your laptop)…" },
   };
+  /** A Walk Away run for the cards: its state, whether it is at work, and what it spent of its ceiling. */
+  function describeRun(run) {
+    const state = run.state || "unknown";
+    const tone = { COMPLETED: "ok", FUSE_BLOWN: "wait" }[state] || "run";
+    const { text } = globalThis.RecodeDollars;
+    const spend = `${text(run.fuse?.spent_micro_usd)} / ${text(run.fuse?.cap_micro_usd, "exact")}`;
+    return { state, tone, active: state === "RUNNING" || state === "RESUMED", spend };
+  }
+  globalThis.RecodeHomeRuns = { describe: describeRun };
   let homeOpen = false, pollTimer = null, sheetEl = null, cloudAvailable = null, runMode = "chat", draftText = "";
 
   function isCloudHost() {
@@ -465,8 +474,8 @@
       const row = Object.assign(make("button", "rebot-activity-row is-run"), { type: "button" });
       const ico = make("span", "rebot-activity-ico is-mint");
       ico.append(icon("branch", 14));
-      const spent = ((r.spend_cents || 0) / 100).toFixed(2), cap = ((r.cap_cents || 0) / 100).toFixed(2);
-      row.append(ico, make("span", "rebot-activity-title", r.title || r.prompt || r.id), make("span", "rebot-activity-meta", `${r.status || "WALK AWAY"} · $${spent}/$${cap}`), make("span", "rebot-activity-cta", "Inspect →"));
+      const run = describeRun(r);
+      row.append(ico, make("span", "rebot-activity-title", r.title || r.prompt || r.id), make("span", "rebot-activity-meta", `${run.state} · ${run.spend}`), make("span", "rebot-activity-cta", "Inspect →"));
       row.addEventListener("click", () => jumpTo("nav-walkaway"));
       list.append(row);
     }
@@ -499,10 +508,8 @@
 
     const work = makePanel("rebot-sec-work", "Active Work", btn("+ Walk Away", "button quiet btn-xs", () => jumpTo("nav-walkaway")));
     for (const r of runs.slice(0, 4)) {
-      const tone = r.status === "COMPLETED" ? "ok" : r.status === "FUSE_BLOWN" ? "wait" : "run";
-      const spent = ((r.spend_cents || 0) / 100).toFixed(2);
-      const cap = ((r.cap_cents || 0) / 100).toFixed(2);
-      work.list.append(makeCard(r.title || r.prompt || r.id, r.status || "active", tone, `Spend $${spent} / $${cap} · ${r.branch || "isolated worktree"}`));
+      const run = describeRun(r);
+      work.list.append(makeCard(r.title || r.prompt || r.id, run.state, run.tone, `Spend ${run.spend} · ${r.branch || "isolated worktree"}`));
     }
     for (const t of (home.working || []).slice(0, 4)) {
       work.list.append(makeCard(`${t.bot_name} · ${t.title}`, t.state || "working", "run"));
@@ -564,8 +571,8 @@
     const runs = Array.isArray(data.runs) ? data.runs : [];
     const takes = Array.isArray(data.takes) ? data.takes : [];
     const ws = data.workspaces || null;
-    const runningRuns = runs.filter((r) => r.status === "RUNNING" || r.status === "RESUMED");
-    const trippedRuns = runs.filter((r) => r.status === "FUSE_BLOWN");
+    const runningRuns = runs.filter((r) => describeRun(r).active);
+    const trippedRuns = runs.filter((r) => r.state === "FUSE_BLOWN");
     const needsCount = (counts.needs_you || 0) + (counts.staged_promote || 0) + trippedRuns.length;
     const activeWorkCount = (counts.working || 0) + runningRuns.length;
 

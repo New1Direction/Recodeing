@@ -3,9 +3,9 @@
 //! Stores bounded snapshots in RAM (zero disk bloat) so the agent can snapshot key files before a
 //! risky multi-file refactor and snap back cleanly if verification fails.
 
-use crate::{Agent, AgentError, gate_blocked};
+use crate::{Agent, AgentError};
 use recode_core::{Answer, CancellationToken, Effect, Question, ToolCall, ToolOutput, ToolSpec};
-use recode_gate::{Decision, GateRequest};
+use recode_gate::GateRequest;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
@@ -174,31 +174,11 @@ impl Agent {
         if matches!(input.action.as_str(), "save" | "list") {
             check_spec.effect = Effect::ReadOnly;
         }
-        let outcome = self
-            .check_call(
-                GateRequest::new(call, &check_spec, &recode_core::CallFacts::default())
-                    .cwd(&self.root)
-                    .can_ask(gate_channels.0 || gate_channels.1.is_some()),
-            )
-            .await;
-        match self
-            .resolve_gate(outcome.decision, call, ask, gate_channels.1, cancel)
-            .await
-        {
-            Decision::Allow => {}
-            Decision::Block { code, message, by } => {
-                return Ok(gate_blocked(code.as_str(), &message, &by));
-            }
-            Decision::Ask { .. } => {
-                return Ok(ToolOutput::error(
-                    "approval is not available for checkpoint",
-                ));
-            }
-            Decision::AllowModified { .. } => {
-                return Ok(ToolOutput::error(
-                    "modified checkpoint calls are not supported",
-                ));
-            }
+        let facts = recode_core::CallFacts::default();
+        let request = GateRequest::new(call, &check_spec, &facts);
+        let refused = self.admit(request, gate_channels, ask, cancel).await?;
+        if let Some(refused) = refused {
+            return Ok(refused);
         }
 
         match input.action.as_str() {

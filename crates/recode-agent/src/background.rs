@@ -467,9 +467,7 @@ impl crate::Agent {
             "waiting for background helper{plural} {waiting}"
         )));
         let Some(first) = background.wait_next(cancel).await else {
-            return Err(AgentError::Stop(
-                "the turn was interrupted; review any changes before continuing".into(),
-            ));
+            return Err(crate::check_run::interrupted());
         };
         let mut finished = vec![first];
         finished.extend(background.take_finished());

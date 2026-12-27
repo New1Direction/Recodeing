@@ -2,11 +2,11 @@
 //! the same definitions `recode press mcp` offers other agents. Every call goes through the gate
 //! first, with the files a publish would read named as reads.
 
-use crate::{Agent, AgentError, ApprovalRequest, gate_blocked};
+use crate::{Agent, AgentError, ApprovalRequest};
 use recode_core::{
     Answer, CallFacts, CancellationToken, Effect, Question, ToolCall, ToolOutput, ToolSpec,
 };
-use recode_gate::{Decision, GateRequest};
+use recode_gate::GateRequest;
 use recode_press::contract::{self, ToolEffect};
 use recode_press::{Press, ops};
 use std::path::PathBuf;
@@ -92,38 +92,12 @@ impl Agent {
             ..CallFacts::default()
         };
         let (can_ask, approvals) = gate_channels;
-        let outcome = self
-            .check_call(
-                GateRequest::new(call, spec, &facts)
-                    .cwd(&self.root)
-                    .can_ask(can_ask || approvals.is_some()),
-            )
-            .await;
-        let decision = self
-            .resolve_gate(outcome.decision, call, ask, approvals, cancel)
-            .await;
-        match decision {
-            Decision::Allow => {}
-            Decision::Block { code, message, by } => {
-                return Ok(gate_blocked(code.as_str(), &message, &by));
-            }
-            Decision::Ask { .. } => {
-                return Ok(ToolOutput::error(format!(
-                    "approval is required before running {}",
-                    call.name
-                )));
-            }
-            Decision::AllowModified { .. } => {
-                return Ok(ToolOutput::error(format!(
-                    "modified {} calls are not supported",
-                    call.name
-                )));
-            }
-        }
-        if cancel.is_some_and(CancellationToken::is_cancelled) {
-            return Err(AgentError::Stop(
-                "the turn was interrupted before the tool ran".into(),
-            ));
+        let request = GateRequest::new(call, spec, &facts);
+        let refused = self
+            .admit(request, (can_ask, approvals), ask, cancel)
+            .await?;
+        if let Some(refused) = refused {
+            return Ok(refused);
         }
         let author = format!("Recodeing ({})", self.model);
         let name = call.name.clone();

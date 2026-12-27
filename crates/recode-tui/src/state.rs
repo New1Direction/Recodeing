@@ -9,7 +9,7 @@ use recode_core::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 const MAX_DIFF_LINES: usize = 200;
@@ -86,15 +86,6 @@ pub struct StatusInfo {
     pub unplugged: bool,
 }
 
-/// A path as shown on screen: the home folder becomes `~`, anything else is left as it is.
-pub(crate) fn display_path(path: &Path, home: Option<&Path>) -> String {
-    match home.and_then(|home| path.strip_prefix(home).ok()) {
-        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
-        Some(rest) => format!("~/{}", rest.display()),
-        None => path.display().to_string(),
-    }
-}
-
 pub const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -162,6 +153,8 @@ pub struct AppState {
     pub theme: ThemePack,
     pub available_themes: Vec<ThemePack>,
     pub available_models: Vec<crate::TuiModelOption>,
+    /// See [`crate::TuiConfig::has_dashboard`].
+    pub has_dashboard: bool,
     pub workspace_files: Vec<String>,
     pub checklist: Option<Checklist>,
     pub checklist_selected: usize,
@@ -214,6 +207,7 @@ impl AppState {
             theme,
             available_themes,
             available_models: Vec::new(),
+            has_dashboard: false,
             workspace_files: Vec::new(),
             checklist: None,
             checklist_selected: 0,
@@ -295,18 +289,6 @@ impl AppState {
                 clean
             },
         });
-    }
-
-    fn cycle_mode(&mut self) {
-        self.status.mode = match self.status.mode.as_str() {
-            "smart" => "deep",
-            "deep" => "plan",
-            "plan" => "rush",
-            _ => "smart",
-        }
-        .to_owned();
-        let label = crate::chrome::mode_label(&self.status.mode);
-        self.push_notice(&format!("Mode switched to {label}."), false);
     }
 
     /// The riffs the agent can run by name: `(name, description, came with the project)`.
@@ -878,48 +860,20 @@ impl AppState {
             self.push_notice(
                 &format!(
                     "Session: mode={} | model={} | gate={} | {} | take={}",
-                    self.status.mode, self.status.model, self.status.gate_mode, ctx, take
+                    self.status.mode,
+                    self.status.model,
+                    self.status.gate_in_force(),
+                    ctx,
+                    take
                 ),
                 false,
             );
             return UiAction::None;
         }
-        if trimmed == "/mode" {
-            self.push_notice(
-                &format!(
-                    "Active mode: {} (available: quick, standard, thorough, plan · cycle with Shift+Tab)",
-                    crate::chrome::mode_label(&self.status.mode)
-                ),
-                false,
-            );
-            return UiAction::None;
-        }
-        if let Some(rest) = trimmed.strip_prefix("/mode ") {
-            let wanted = rest.trim().to_ascii_lowercase();
-            // Plain names map onto the stored ids; the old ids still work.
-            let id = match wanted.as_str() {
-                "quick" | "rush" => Some("rush"),
-                "standard" | "smart" => Some("smart"),
-                "thorough" | "deep" => Some("deep"),
-                "plan" => Some("plan"),
-                _ => None,
-            };
-            match id {
-                Some(id) => {
-                    self.status.mode = id.to_owned();
-                    let label = crate::chrome::mode_label(id);
-                    self.push_notice(&format!("Mode switched to {label}."), false);
-                }
-                None => {
-                    self.push_notice(
-                        &format!(
-                            "Unknown mode `{}`. Choose quick, standard, thorough, or plan.",
-                            sanitize_terminal_text(&wanted)
-                        ),
-                        true,
-                    );
-                }
-            }
+        if let Some(wanted) = trimmed.strip_prefix("/mode")
+            && (wanted.is_empty() || wanted.starts_with(' '))
+        {
+            self.choose_mode(wanted.trim());
             return UiAction::None;
         }
         if trimmed == "/thinking" {

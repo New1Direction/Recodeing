@@ -12,7 +12,7 @@ fn run(home: &Path, project: &Path, args: &[&str]) -> Output {
         .args(args)
         .current_dir(project)
         .env_clear()
-        .env("HOME", home)
+        .envs(common::home(home))
         .env("RECODE_HOME", home.join("recode-home"))
         .env("PATH", "/usr/bin:/bin")
         .output()

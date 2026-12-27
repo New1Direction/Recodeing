@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// `PRAGMA application_id` of a bots database: the ASCII bytes `RBOT`.
 pub const APPLICATION_ID: i32 = 0x5242_4F54;
 /// The schema version this build writes.
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 const MIGRATION_1: &str = r#"
@@ -366,11 +366,22 @@ CREATE TABLE bot_links (
 CREATE INDEX bot_links_open ON bot_links(bot_id, state, created_at_ms);
 "#;
 
+/// What a run may cost, and whether the cost recorded for it is the whole of it: a live run, and
+/// one that ended without saying, count at their cap against the day. A run that finished before
+/// this keeps the cost recorded for it, which leaves out calls that `orbd` lost; every other one
+/// is left unknown, with no cap.
+const MIGRATION_5: &str = r#"
+ALTER TABLE bot_runs ADD COLUMN spend_cap_micro_usd INTEGER;
+ALTER TABLE bot_runs ADD COLUMN cost_final INTEGER NOT NULL DEFAULT 0;
+UPDATE bot_runs SET cost_final = 1 WHERE state = 'exited' AND cost_micro_usd IS NOT NULL;
+"#;
+
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, MIGRATION_1),
     (2, MIGRATION_2),
     (3, MIGRATION_3),
     (4, MIGRATION_4),
+    (5, MIGRATION_5),
 ];
 
 /// Milliseconds since the Unix epoch.
@@ -411,25 +422,37 @@ fn configure(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// The schema version of the file. One newer than this program knows is refused.
+fn supported_version(conn: &Connection) -> Result<i64> {
+    let found: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if found > SCHEMA_VERSION {
+        return Err(BotsError::NewerSchema {
+            found,
+            supported: SCHEMA_VERSION,
+        });
+    }
+    Ok(found)
+}
+
 fn migrate(conn: &Connection, label: &str) -> Result<()> {
-    let app_id: i32 = conn.query_row("PRAGMA application_id", [], |r| r.get(0))?;
-    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    // The id is written with the first tables. Read after them, it is there when they are, also
+    // when another process creates the file right now.
     let has_tables: i64 = conn.query_row(
         "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'",
         [],
         |r| r.get(0),
     )?;
+    let app_id: i32 = conn.query_row("PRAGMA application_id", [], |r| r.get(0))?;
     if app_id != APPLICATION_ID && (app_id != 0 || has_tables > 0) {
         return Err(BotsError::NotOurs(label.to_owned()));
     }
-    if version > SCHEMA_VERSION {
-        return Err(BotsError::NewerSchema {
-            found: version,
-            supported: SCHEMA_VERSION,
-        });
-    }
+    let version = supported_version(conn)?;
     for (target, sql) in MIGRATIONS.iter().filter(|(v, _)| *v > version) {
         let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        // Another process that opened the file may have done this step while this one waited.
+        if supported_version(&tx)? >= *target {
+            continue;
+        }
         tx.execute_batch(sql)?;
         tx.pragma_update(None, "application_id", APPLICATION_ID)?;
         tx.pragma_update(None, "user_version", target)?;
@@ -603,6 +626,84 @@ mod tests {
             [],
         )
         .unwrap();
+    }
+
+    #[test]
+    fn version_4_runs_keep_a_final_cost_only_when_they_finished_with_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bots.db");
+        let conn = Connection::open(&path).unwrap();
+        configure(&conn).unwrap();
+        for (target, sql) in MIGRATIONS.iter().filter(|(v, _)| *v <= 4) {
+            conn.execute_batch(sql).unwrap();
+            conn.pragma_update(None, "user_version", target).unwrap();
+        }
+        conn.pragma_update(None, "application_id", APPLICATION_ID)
+            .unwrap();
+        conn.execute_batch(
+            "INSERT INTO bots (id, name, owner, responsibility, project_path, model_json, policy_json, limits_json, state, created_at_ms, updated_at_ms)
+             VALUES ('bot_1', 'b', 'user', 'r', '/tmp/p', '{}', '{}', '{}', 'active', 1, 1);",
+        )
+        .unwrap();
+        for (id, state, cost) in [
+            ("done", "exited", Some(300)),
+            ("silent", "exited", None),
+            ("stopped", "cancelled", Some(20)),
+            ("live", "running", Some(10)),
+        ] {
+            conn.execute(
+                "INSERT INTO bot_runs (id, bot_id, kind, dir, state, epoch, deadline_at_ms, started_at_ms, heartbeat_at_ms, cost_micro_usd)
+                 VALUES (?1, 'bot_1', 'worker', '/tmp/p', ?2, 1, 9, 5, 5, ?3)",
+                rusqlite::params![id, state, cost],
+            )
+            .unwrap();
+        }
+        drop(conn);
+        let conn = open(&path).unwrap();
+        let spend = crate::store::runs::worker_spend_since(&conn, "bot_1", 0).unwrap();
+        assert_eq!(spend.measured_micro_usd, 300);
+        assert_eq!((spend.held_micro_usd, spend.unbounded_runs), (0, 3));
+    }
+
+    /// Two processes that open the file at once: the second has read version 4 when the first
+    /// one's upgrade is still being written, and gets its turn when that is done.
+    #[test]
+    fn an_upgrade_that_another_process_finished_meanwhile_is_not_done_again() {
+        use std::sync::Mutex;
+        static FIRST: Mutex<Option<Connection>> = Mutex::new(None);
+        /// SQLite calls this when the second one finds the file locked: after it read the version.
+        fn the_first_one_finishes(_tries: i32) -> bool {
+            if let Some(first) = FIRST.lock().unwrap().take() {
+                first.execute_batch("COMMIT").unwrap();
+            }
+            true
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bots.db");
+        let first = Connection::open(&path).unwrap();
+        configure(&first).unwrap();
+        for (target, sql) in MIGRATIONS.iter().filter(|(v, _)| *v <= 4) {
+            first.execute_batch(sql).unwrap();
+            first.pragma_update(None, "user_version", target).unwrap();
+        }
+        first
+            .pragma_update(None, "application_id", APPLICATION_ID)
+            .unwrap();
+        let mut second = Connection::open(&path).unwrap();
+        configure(&second).unwrap();
+
+        first.execute_batch("BEGIN IMMEDIATE").unwrap();
+        first.execute_batch(MIGRATION_5).unwrap();
+        first.pragma_update(None, "user_version", 5).unwrap();
+        *FIRST.lock().unwrap() = Some(first);
+        second.busy_handler(Some(the_first_one_finishes)).unwrap();
+        migrate(&second, "bots.db").unwrap();
+
+        assert!(FIRST.lock().unwrap().is_none(), "they did not meet");
+        let version: i64 = second
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
     }
 
     #[test]

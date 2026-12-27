@@ -1,7 +1,9 @@
 use recode_agent::worktree::{MergeOutcome, WorktreeConfig, WorktreeTask, run_parallel_worktrees};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn init_git_repo(dir: &Path) {
     let run = |args: &[&str]| {
@@ -25,6 +27,43 @@ fn init_git_repo(dir: &Path) {
     fs::write(dir.join("shared.txt"), "base line\n").unwrap();
     run(&["add", "."]);
     run(&["commit", "-m", "initial commit"]);
+}
+
+/// The person pressed Ctrl-C while the first task was at work.
+#[tokio::test]
+async fn once_interrupted_no_task_starts_and_nothing_is_merged() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().canonicalize().unwrap();
+    init_git_repo(&repo);
+    let task = |id: &str| WorktreeTask {
+        id: id.into(),
+        prompt: format!("{id}.txt"),
+    };
+    let config = WorktreeConfig {
+        max_parallel: 1,
+        auto_merge: true,
+        ..WorktreeConfig::default()
+    };
+    let cancel = config.cancel.clone();
+    let run = move |path: PathBuf, task: WorktreeTask| {
+        let cancel = cancel.clone();
+        async move {
+            fs::write(path.join(&task.prompt), "new\n").map_err(|error| error.to_string())?;
+            cancel.cancel();
+            Ok("done".to_owned())
+        }
+    };
+    let results = run_parallel_worktrees(&repo, vec![task("a"), task("b")], config, run)
+        .await
+        .unwrap();
+
+    let said = |at: usize| results[at].error.as_deref().unwrap();
+    assert!(said(0).contains("not merged"), "{}", said(0));
+    assert!(said(1).contains("not started"), "{}", said(1));
+    assert!(results.iter().all(|result| !result.merged));
+    assert!(!repo.join("a.txt").exists() && !repo.join("b.txt").exists());
+    // What the first one had done is on its branch.
+    assert!(results[0].on_branch);
 }
 
 #[tokio::test]
@@ -206,4 +245,276 @@ async fn many_worktrees_created_at_once_all_succeed() {
         assert_eq!(results.len(), AT_ONCE);
         assert!(results.iter().all(|r| r.error.is_none()), "round {round}");
     }
+}
+
+fn git(folder: &Path, args: &[&str]) -> (bool, String) {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(folder)
+        .args(args)
+        .output();
+    let out = out.unwrap();
+    let printed = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    (out.status.success(), printed)
+}
+
+/// A project in the middle of a merge whose conflict the person has solved, but not committed.
+fn open_a_merge(repo: &Path) {
+    let shared = repo.join("shared.txt");
+    assert!(git(repo, &["checkout", "-q", "-b", "theirs"]).0);
+    fs::write(&shared, "theirs\n").unwrap();
+    assert!(git(repo, &["commit", "-qam", "theirs"]).0);
+    assert!(git(repo, &["checkout", "-q", "-"]).0);
+    fs::write(&shared, "ours\n").unwrap();
+    assert!(git(repo, &["commit", "-qam", "ours"]).0);
+    assert!(!git(repo, &["merge", "theirs"]).0, "it conflicts");
+    fs::write(&shared, "solved by hand\n").unwrap();
+    assert!(git(repo, &["add", "shared.txt"]).0);
+}
+
+fn the_merge_is_still_open(repo: &Path) {
+    let solved = fs::read_to_string(repo.join("shared.txt")).unwrap();
+    assert_eq!(solved, "solved by hand\n");
+    assert!(git(repo, &["rev-parse", "--verify", "MERGE_HEAD"]).0);
+}
+
+fn one_task() -> Vec<WorktreeTask> {
+    vec![WorktreeTask {
+        id: "page".into(),
+        prompt: "new.txt".into(),
+    }]
+}
+
+fn merging() -> WorktreeConfig {
+    WorktreeConfig {
+        auto_merge: true,
+        ..WorktreeConfig::default()
+    }
+}
+
+#[tokio::test]
+async fn tasks_that_would_be_merged_do_not_start_during_a_merge_of_your_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().canonicalize().unwrap();
+    init_git_repo(&repo);
+    open_a_merge(&repo);
+    let started = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&started);
+
+    let refused = run_parallel_worktrees(&repo, one_task(), merging(), move |_, _| {
+        count.fetch_add(1, Ordering::SeqCst);
+        async { Ok(String::new()) }
+    })
+    .await;
+
+    let refused = refused.expect_err("the merge would end theirs").to_string();
+    assert!(refused.contains("merge that is not finished"), "{refused}");
+    assert_eq!(started.load(Ordering::SeqCst), 0, "no agent was paid for");
+    the_merge_is_still_open(&repo);
+}
+
+#[tokio::test]
+async fn a_merge_you_began_while_the_tasks_ran_stays_as_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().canonicalize().unwrap();
+    init_git_repo(&repo);
+    let project = repo.clone();
+
+    let results = run_parallel_worktrees(&repo, one_task(), merging(), move |folder, task| {
+        open_a_merge(&project);
+        async move {
+            fs::write(folder.join(&task.prompt), "work\n").map_err(|e| e.to_string())?;
+            Ok(String::new())
+        }
+    })
+    .await
+    .unwrap();
+
+    assert!(!results[0].merged);
+    let error = results[0].error.as_deref().unwrap_or_default();
+    assert!(error.contains("merge that is not finished"), "{error}");
+    the_merge_is_still_open(&repo);
+    let kept = git(&repo, &["show", &format!("{}:new.txt", results[0].branch)]);
+    assert_eq!(kept, (true, "work".to_owned()));
+}
+
+/// A merge that stops at a hook, which leaves a lock behind so that it cannot be undone.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_branch_that_was_merged_into_a_detached_head_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    init_git_repo(&repo);
+    let (_, base) = git(&repo, &["branch", "--show-current"]);
+    git(&repo, &["checkout", "-q", "--detach"]);
+
+    let results = run_parallel_worktrees(&repo, one_task(), merging(), |folder, _| async move {
+        fs::write(folder.join("new.txt"), "work\n").map_err(|error| error.to_string())?;
+        Ok(String::new())
+    });
+    let result = results.await.unwrap().remove(0);
+
+    assert!(result.merged, "{result:?}");
+    git(&repo, &["checkout", "-q", base.trim()]);
+    let (_, kept) = git(&repo, &["show", &format!("{}:new.txt", result.branch)]);
+    assert_eq!(kept.trim(), "work");
+}
+
+#[tokio::test]
+async fn a_merge_that_could_not_be_undone_is_not_called_undone() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().canonicalize().unwrap();
+    init_git_repo(&repo);
+    let hook = repo.join(".git/hooks/pre-merge-commit");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    let script = "#!/bin/sh\n: > .git/index.lock\necho refused by the hook >&2\nexit 1\n";
+    fs::write(&hook, script).unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let results = run_parallel_worktrees(&repo, one_task(), merging(), |folder, task| async move {
+        fs::write(folder.join(&task.prompt), "work\n").map_err(|e| e.to_string())?;
+        Ok(String::new())
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(
+        results[0].conflict_details, None,
+        "it would say: aborted cleanly"
+    );
+    let error = results[0].error.as_deref().unwrap_or_default();
+    assert!(error.contains("still in the middle"), "{error}");
+    assert!(error.contains("refused by the hook"), "{error}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn nothing_is_left_of_a_task_whose_worktree_a_hook_stops() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().canonicalize().unwrap();
+    init_git_repo(&repo);
+    let hook = repo.join(".git/hooks/post-checkout");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "#!/bin/sh\necho stopped by the hook >&2\nexit 1\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let task = |_, _| async { Ok(String::new()) };
+    let refused = run_parallel_worktrees(&repo, one_task(), merging(), task).await;
+
+    let refused = refused.expect_err("it has no worktree").to_string();
+    assert!(
+        refused.contains("`git worktree add -b recode/wt/page-"),
+        "{refused}"
+    );
+    assert!(refused.contains("stopped by the hook"), "{refused}");
+    assert_eq!(git(&repo, &["branch", "--list", "recode/*"]).1, "");
+    let (_, listed) = git(&repo, &["worktree", "list"]);
+    assert_eq!(listed.lines().count(), 1, "{listed}");
+}
+
+/// Such as a hook that sends the merge somewhere.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_login_in_what_git_says_of_a_merge_is_hidden() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().canonicalize().unwrap();
+    init_git_repo(&repo);
+    let hook = repo.join(".git/hooks/pre-merge-commit");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    let script = "#!/bin/sh\necho no answer from https://someone:not-a-real-one@example.invalid/x >&2\nexit 1\n";
+    fs::write(&hook, script).unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let results = run_parallel_worktrees(&repo, one_task(), merging(), |folder, task| async move {
+        fs::write(folder.join(&task.prompt), "work\n").map_err(|e| e.to_string())?;
+        Ok(String::new())
+    })
+    .await
+    .unwrap();
+
+    let details = results[0].conflict_details.as_deref().unwrap_or_default();
+    assert!(details.contains("no answer from https://"), "{results:?}");
+    assert!(!details.contains("not-a-real-one"), "{details}");
+}
+
+#[tokio::test]
+async fn work_that_could_not_be_committed_is_kept_in_its_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().canonicalize().unwrap();
+    init_git_repo(&repo);
+
+    let results = run_parallel_worktrees(&repo, one_task(), merging(), |folder, task| async move {
+        fs::write(folder.join(&task.prompt), "work\n").map_err(|e| e.to_string())?;
+        // Git stops at this lock when it stages the file.
+        let lock = git(&folder, &["rev-parse", "--git-path", "index.lock"]).1;
+        fs::write(folder.join(lock), "").map_err(|e| e.to_string())?;
+        Ok(folder.display().to_string())
+    })
+    .await
+    .unwrap();
+
+    assert!(!results[0].merged, "nothing was merged");
+    let folder = Path::new(&results[0].final_text);
+    let error = results[0].error.as_deref().unwrap_or_default();
+    assert!(error.contains(&results[0].final_text), "{error}");
+    assert!(!results[0].on_branch);
+    let kept = fs::read_to_string(folder.join("new.txt"));
+    assert_eq!(kept.unwrap_or_default(), "work\n");
+    fs::remove_dir_all(folder.parent().unwrap()).unwrap();
+}
+
+#[tokio::test]
+async fn what_an_agent_committed_itself_is_among_its_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().canonicalize().unwrap();
+    init_git_repo(&repo);
+
+    let work = |folder: PathBuf, _| async move {
+        for name in ["by hand.txt", "left.txt"] {
+            fs::write(folder.join(name), "work\n").map_err(|e| e.to_string())?;
+            if name.starts_with("by") {
+                assert!(git(&folder, &["add", "-A"]).0);
+                assert!(git(&folder, &["commit", "-qm", "mine"]).0);
+            }
+        }
+        Ok(String::new())
+    };
+    let results = run_parallel_worktrees(&repo, one_task(), WorktreeConfig::default(), work);
+    let results = results.await.unwrap();
+
+    assert_eq!(results[0].error, None);
+    assert_eq!(results[0].changed_files, ["by hand.txt", "left.txt"]);
+    assert!(
+        results[0].diff.contains("by hand.txt"),
+        "{}",
+        results[0].diff
+    );
+    assert!(results[0].on_branch);
+}
+
+#[tokio::test]
+async fn what_an_agent_made_before_it_failed_is_on_its_branch() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().canonicalize().unwrap();
+    init_git_repo(&repo);
+
+    let results = run_parallel_worktrees(&repo, one_task(), merging(), |folder, task| async move {
+        fs::write(folder.join(&task.prompt), "half\n").map_err(|e| e.to_string())?;
+        Err("the model stopped answering".to_owned())
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(
+        results[0].error.as_deref(),
+        Some("the model stopped answering")
+    );
+    assert!(!results[0].merged && !repo.join("new.txt").exists());
+    assert!(results[0].on_branch);
+    let kept = git(&repo, &["show", &format!("{}:new.txt", results[0].branch)]);
+    assert_eq!(kept, (true, "half".to_owned()));
 }

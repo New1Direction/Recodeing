@@ -3,6 +3,9 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#ifdef __APPLE__
+#include <sys/attr.h>
+#endif
 #include <unistd.h>
 
 #include <algorithm>
@@ -28,15 +31,6 @@ namespace {
 
 constexpr size_t kMaxFiles = 200000;
 constexpr size_t kReadWhole = 1u << 20;  // up to here a file is hashed before it is stored
-
-i64 stat_ns(const timespec &t) { return static_cast<i64>(t.tv_sec) * 1000000000 + t.tv_nsec; }
-#ifdef __APPLE__
-i64 mtime_ns(const struct stat &s) { return stat_ns(s.st_mtimespec); }
-i64 ctime_ns(const struct stat &s) { return stat_ns(s.st_ctimespec); }
-#else
-i64 mtime_ns(const struct stat &s) { return stat_ns(s.st_mtim); }
-i64 ctime_ns(const struct stat &s) { return stat_ns(s.st_ctim); }
-#endif
 
 // Runs git and returns its stdout. For the worker threads, so it blocks.
 Result<std::string> git(const std::string &folder, std::vector<const char *> args, std::vector<std::string> *closed) {
@@ -224,6 +218,25 @@ Status Workspace::list_paths(std::vector<std::string> &paths, std::vector<std::s
   return ok();
 }
 
+std::string Workspace::name_on_disk(const std::string &path) const {
+#ifdef __APPLE__
+  attrlist want{};
+  want.bitmapcount = ATTR_BIT_MAP_COUNT;
+  want.commonattr = ATTR_CMN_FULLPATH;
+  struct {
+    u32 size;
+    attrreference_t at;
+    char text[4096];
+  } got;
+  if (getattrlist(cat({root_, "/", path}).c_str(), &want, &got, sizeof got, FSOPT_NOFOLLOW) != 0 || got.at.attr_length == 0) return path;
+  sv whole = reinterpret_cast<char *>(&got.at) + got.at.attr_dataoffset;
+  if (whole.size() != root_.size() + 1 + path.size()) return path;
+  sv name = whole.substr(root_.size() + 1);
+  if (same_but_case(name, path)) return std::string(name);
+#endif
+  return path;
+}
+
 Result<std::vector<std::string>> Workspace::files() const {
   std::vector<std::string> paths, unknown;
   SOLO_CHECK(list_paths(paths, unknown));
@@ -380,10 +393,30 @@ Status Workspace::store_file(int fd, u64 size, Hash &hash) const {
   return keep(temp);
 }
 
+// Only the folders, each looked up once. A file that got a new name has a new time too, so it is read
+// again, and its name with it.
+void Workspace::use_names_on_disk(std::vector<std::string> &paths) const {
+#ifdef __APPLE__
+  if (pathconf(root_.c_str(), _PC_CASE_SENSITIVE) != 0) return;
+  std::string folder = ".", name = folder;
+  for (std::string &path : paths) {
+    if (path.ends_with('/')) continue;
+    if (sv parent = dir_name(path); parent != folder) {
+      folder = parent;
+      name = folder == "." ? folder : name_on_disk(folder);
+    }
+    if (name != folder) path = cat({name, sv(path).substr(folder.size())});
+  }
+#else
+  (void)paths;
+#endif
+}
+
 Result<Tree> Workspace::capture() {
   Lock lock(store_);
   std::vector<std::string> paths, unknown;
   SOLO_CHECK(list_paths(paths, unknown));
+  use_names_on_disk(paths);
   std::sort(paths.begin(), paths.end());
   paths.erase(std::unique(paths.begin(), paths.end()), paths.end());
   u64 written = 0, started = wall_ms();
@@ -459,12 +492,16 @@ Result<Tree> Workspace::capture() {
     }
   }
 
-  std::atomic<bool> failed{false};
+  std::atomic<bool> failed{false}, renamed{false};
   std::vector<Error> errors(1);
   in_parallel(to_read.size(), [&](size_t n) {
     size_t i = to_read[n];
     Entry &entry = found[i].entry;
     std::string path = cat({root_, "/", entry.path});
+    if (std::string name = name_on_disk(entry.path); name != entry.path) {
+      entry.path = std::move(name);
+      renamed = true;
+    }
     if (entry.kind == 'l') {
       std::string target(4096, 0);
       ssize_t size = readlink(path.c_str(), target.data(), target.size());
@@ -495,6 +532,14 @@ Result<Tree> Workspace::capture() {
     if (state[i] != known) continue;
     tree.entries.push_back(found[i].entry);
     kept.push_back(std::move(found[i]));
+  }
+  if (renamed) {  // which can also have made one name of two
+    auto in_order = [](auto &list, auto path_of) {
+      std::sort(list.begin(), list.end(), [&](const auto &a, const auto &b) { return path_of(a) < path_of(b); });
+      list.erase(std::unique(list.begin(), list.end(), [&](const auto &a, const auto &b) { return path_of(a) == path_of(b); }), list.end());
+    };
+    in_order(tree.entries, [](const Entry &e) -> const std::string & { return e.path; });
+    in_order(kept, [](const Cached &c) -> const std::string & { return c.entry.path; });
   }
   std::sort(tree.unknown.begin(), tree.unknown.end());
   tree.unknown.erase(std::unique(tree.unknown.begin(), tree.unknown.end()), tree.unknown.end());
@@ -571,6 +616,11 @@ Result<Tree> Workspace::load(sv id) const {
   return tree;
 }
 
+i64 Workspace::seen_at(const std::string &tree) const {
+  struct stat info{};
+  return lstat(cat({store_, "/trees/", tree}).c_str(), &info) == 0 ? mtime_ns(info) : 0;
+}
+
 Result<std::string> Workspace::content(const Entry &entry) const {
   auto data = read_file(object_path(entry.hash));
   if (!data || hash_of(*data) != entry.hash)
@@ -588,8 +638,9 @@ std::vector<Change> Workspace::changes(const Tree &from, const Tree &to) const {
   std::vector<Change> out;
   each_difference(from, to, [&](const Entry *x, const Entry *y) {
     const std::string &path = x != nullptr ? x->path : y->path;
-    // Seen on one side and unknown on the other is not a change anybody made.
-    if ((x == nullptr && from.is_unknown(path)) || (y == nullptr && to.is_unknown(path))) return;
+    // What was unknown and is seen now is not a change anybody made. The other way round it can be one.
+    if (x == nullptr && from.is_unknown(path)) return;
+    if (y == nullptr && to.is_unknown(path)) return out.push_back({path, 'U'});
     Change change{path, x == nullptr ? 'A' : y == nullptr ? 'D' : 'M'};
     auto old_text = x != nullptr ? content(*x) : Result<std::string>(std::string());
     auto new_text = y != nullptr ? content(*y) : Result<std::string>(std::string());
@@ -607,15 +658,42 @@ std::vector<Change> Workspace::changes(const Tree &from, const Tree &to) const {
   return out;
 }
 
+Result<Tree> Workspace::changed_since(const Tree &from, const Tree &now, i64 time) const {
+  Tree late;
+  auto look_up = [&](const std::string &path, struct stat &info) { return lstat(cat({root_, "/", path}).c_str(), &info) == 0; };
+  // A folder that is moved keeps the times of what is in it. It gets a new one itself, and so does the folder
+  // it is moved into.
+  std::map<std::string, bool> moved;
+  auto has_moved = [&](const std::string &folder) {
+    auto [it, fresh] = moved.try_emplace(folder, false);
+    struct stat self{}, around{};
+    if (fresh) it->second = !look_up(folder, self) || !look_up(std::string(dir_name(folder)), around) || (ctime_ns(self) > time && mtime_ns(around) > time);
+    return it->second;
+  };
+  each_difference(from, now, [&](const Entry *, const Entry *y) {
+    if (y == nullptr) return;  // putting back what is gone takes nothing from anybody
+    struct stat info{};
+    bool is_late = !look_up(y->path, info) || ctime_ns(info) > time;
+    for (std::string folder(dir_name(y->path)); !is_late && folder != "."; folder = dir_name(folder)) is_late = has_moved(folder);
+    if (is_late) late.entries.push_back(*y);
+  });
+  if (!late.entries.empty()) SOLO_CHECK(write_tree(late));
+  return late;
+}
+
 std::string Workspace::diff(const Tree &from, const Tree &to, size_t limit, sv only_path) const {
   std::string out;
   each_difference(from, to, [&](const Entry *x, const Entry *y) {
     const std::string &path = x != nullptr ? x->path : y->path;
     if (out.size() > limit || (!only_path.empty() && path != only_path)) return;
-    if ((x == nullptr && from.is_unknown(path)) || (y == nullptr && to.is_unknown(path))) return;
+    if (x == nullptr && from.is_unknown(path)) return;
+    std::string shown = to_utf8(path);
+    if (y == nullptr && to.is_unknown(path)) {
+      out += cat({shown, " is no longer recorded: it is ignored now, too large, or cannot be read\n"});
+      return;
+    }
     auto old_text = x != nullptr ? content(*x) : Result<std::string>(std::string());
     auto new_text = y != nullptr ? content(*y) : Result<std::string>(std::string());
-    std::string shown = to_utf8(path);
     if (!old_text || !new_text || looks_binary(*old_text) || looks_binary(*new_text) ||
         old_text->size() + new_text->size() > (16u << 20)) {
       out += cat({"Binary or large file ", shown, y == nullptr ? " deleted\n" : x == nullptr ? " added\n" : " changed\n"});

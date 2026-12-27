@@ -396,7 +396,7 @@ pub struct EvalOptions {
     /// Run multi-file project fixtures rather than the default file-editing fixtures.
     pub project_suite: bool,
     /// Run the compiled-C suite in this explicit VM instead of the text suite.
-    pub code_vm: Option<Arc<recode_tools::VmConfig>>,
+    pub code_vm: Option<Arc<dyn recode_tools::TestRoom>>,
     /// Each run's spend ceiling in micro-dollars, from `limits.max_cost_micro_usd`.
     pub spend_limit: Option<u64>,
 }
@@ -634,7 +634,7 @@ pub async fn run(
         let vm = vm.clone();
         let root = parent.clone();
         let preflight = tokio::task::spawn_blocking(move || {
-            recode_tools::run_vm_check(&vm, &root, CODE_PREFLIGHT_COMMAND, 120_000)
+            vm.run(&root, &root, CODE_PREFLIGHT_COMMAND, 120_000, None)
         })
         .await
         .map_err(|_| EvalError::Infrastructure)?;
@@ -671,18 +671,9 @@ pub async fn run(
                         source.clone()
                     } else {
                         let swarm_options = SwarmOptions {
-                            project: source.clone(),
-                            home: parent.clone(),
-                            workspace_parent: parent.clone(),
-                            model: options.model.clone(),
                             gate_mode: GateMode::Free,
-                            store: None,
-                            dirs: None,
-                            check: None,
                             budget: Some(budget.clone()),
-                            review_repair: false,
-                            local_workers: false,
-                            cancel: None,
+                            ..SwarmOptions::new(source.clone(), parent.clone(), &options.model)
                         };
                         let report = swarm::run(
                             swarm_options,
@@ -699,7 +690,7 @@ pub async fn run(
                     };
                     if let Some(vm) = &options.code_vm {
                         let vm = vm.clone();
-                        tokio::task::spawn_blocking(move || grade_code(case, &project, &vm))
+                        tokio::task::spawn_blocking(move || grade_code(case, &project, &*vm))
                             .await
                             .map_err(|_| "vm_worker".to_string())?
                     } else {
@@ -747,7 +738,7 @@ pub async fn run(
     Ok(report)
 }
 
-fn grade_code(case: Case, root: &Path, vm: &recode_tools::VmConfig) -> Result<bool, String> {
+fn grade_code(case: Case, root: &Path, vm: &dyn recode_tools::TestRoom) -> Result<bool, String> {
     let mut files = BTreeMap::new();
     let mut entries = 0;
     if !collect(
@@ -771,7 +762,7 @@ fn grade_code(case: Case, root: &Path, vm: &recode_tools::VmConfig) -> Result<bo
         return Ok(false);
     }
     let command = code_check_command(case).ok_or_else(|| "invalid_code_fixture".to_string())?;
-    let result = recode_tools::run_vm_check(vm, root, &command, 120_000);
+    let result = vm.run(root, root, &command, 120_000, None);
     grade_code_exit(result.data.get("exit_code").and_then(Value::as_i64))
 }
 

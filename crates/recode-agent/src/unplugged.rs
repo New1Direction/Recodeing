@@ -11,6 +11,7 @@
 
 use crate::unplugged_comp::Comp;
 use recode_core::config::BoothNetwork;
+use recode_core::dollars::{Digits, dollars};
 use recode_core::{Block, Message, MessageKind, Part, Role, Usage};
 use recode_tools::Booth;
 use serde_json::{Map, Value, json};
@@ -244,7 +245,7 @@ pub(crate) struct Meter {
 pub(crate) struct MeterView {
     pub(crate) step: usize,
     pub(crate) window: Option<u64>,
-    /// The take's measured spend from the run budget, when there is one.
+    /// Measured spend from the run budget, if any: the take's under a ceiling, otherwise this run's.
     pub(crate) spent_micro_usd: Option<Option<u64>>,
     pub(crate) ceiling_micro_usd: Option<u64>,
     /// Where the model's price per token rises, when known.
@@ -308,14 +309,7 @@ impl Meter {
             Some(spent) => spent,
             None => self.cost.get(),
         };
-        parts.push(match (spent, view.ceiling_micro_usd) {
-            (Some(spent), Some(ceiling)) => {
-                format!("cost {} of {} ceiling", dollars(spent), dollars(ceiling))
-            }
-            (Some(spent), None) => format!("cost {}", dollars(spent)),
-            (None, Some(ceiling)) => format!("cost unknown, {} ceiling", dollars(ceiling)),
-            (None, None) => "cost unknown".into(),
-        });
+        parts.push(cost_words(spent, view.ceiling_micro_usd));
         if let (Some(used), Some(above)) = (self.last_context, view.long_prompt_above)
             && used.saturating_mul(4) >= above.saturating_mul(3)
         {
@@ -341,11 +335,14 @@ fn tokens(n: u64) -> String {
     }
 }
 
-fn dollars(micro: u64) -> String {
-    if micro < 10_000 {
-        format!("${:.4}", micro as f64 / 1_000_000.0)
-    } else {
-        format!("${:.2}", micro as f64 / 1_000_000.0)
+/// What the run cost, and the ceiling it is under.
+fn cost_words(spent: Option<u64>, ceiling: Option<u64>) -> String {
+    let ceiling = ceiling.map(|most| format!("{} ceiling", dollars(most, Digits::Exact)));
+    match (spent.map(|spent| dollars(spent, Digits::Cents)), ceiling) {
+        (Some(spent), Some(ceiling)) => format!("cost {spent} of {ceiling}"),
+        (Some(spent), None) => format!("cost {spent}"),
+        (None, Some(ceiling)) => format!("cost unknown, {ceiling}"),
+        (None, None) => "cost unknown".into(),
     }
 }
 
@@ -1087,6 +1084,8 @@ mod tests {
         assert!(line.contains("context unknown"), "{line}");
         assert!(line.contains("input unknown, output unknown"), "{line}");
         assert!(line.contains("cost $0.42"), "{line}");
+        let tiny = cost_words(Some(20), Some(2_005_000));
+        assert_eq!(tiny, "cost <$0.0001 of $2.005 ceiling", "nothing is lost");
         assert!(
             line.ends_with("\n[context file] your edit is now your context."),
             "{line}"

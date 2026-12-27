@@ -1,5 +1,6 @@
 //! Going back to an earlier message: the conversation, the files, and what must not get lost.
 
+use recode_agent::recovery::{RewindRequest, RewindTo};
 use recode_agent::turn_undo::TurnUndoGuard;
 use recode_agent::{Agent, RewindPoint};
 use recode_core::config::GateMode;
@@ -220,6 +221,43 @@ async fn what_was_spent_before_going_back_still_counts() {
             .iter()
             .any(|m| m.message.role == Role::User)
     );
+}
+
+/// Two programs in one project. The other one's turn would take what a rewind moves for its own work.
+#[tokio::test]
+async fn files_stay_while_another_turn_is_at_work_and_the_conversation_can_go_back() {
+    let place = Place::new();
+    let mut steps = vec![MockStep::text("Hello.")];
+    steps.extend(writes("1"));
+    let (mut agent, _, take) = place.agent(steps).await;
+    for prompt in ["hello", "one"] {
+        agent.turn(prompt, |_| {}).await.unwrap();
+    }
+    let points = agent.rewind_points().await.unwrap();
+    let undo = place.top.path().join("undo");
+    let other = TurnUndoGuard::capture(&place.root, &undo, "the other one's");
+
+    let refused = agent.rewind(&points[0].message, true).await.unwrap_err();
+    assert_eq!(refused.code(), "turn_running", "{refused}");
+    assert_eq!(place.a(), "1\n");
+    assert_eq!(agent.current_take_id(), take);
+    let request = RewindRequest {
+        to: RewindTo::Back(1),
+        files: true,
+    };
+    let refused = agent.go_back(&request).await.unwrap_err();
+    assert_eq!(refused.code(), "turn_running");
+    let told = refused.to_string();
+    assert!(told.starts_with("Wait for the active turn"), "{told}");
+    assert!(told.contains("/rewind 1 chat"), "{told}");
+
+    drop(other);
+    agent.rewind(&points[0].message, true).await.unwrap();
+    assert_eq!(place.a(), "0\n");
+    // Where no file would move, nobody has to wait.
+    let _other = TurnUndoGuard::capture(&place.root, &undo, "the other one's");
+    let points = agent.rewind_points().await.unwrap();
+    agent.rewind(&points[0].message, true).await.unwrap();
 }
 
 /// The files go back first. When the conversation then cannot follow, they come forward again, and

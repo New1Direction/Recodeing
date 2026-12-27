@@ -375,3 +375,39 @@ fn oversized_source_is_refused_before_provider_setup() {
     assert!(!String::from_utf8_lossy(&output.stderr).contains("draft request"));
     assert!(store.bounces(&id).unwrap().is_empty());
 }
+
+/// A draft counts no spend, so under a ceiling from the environment it is refused, not sent.
+#[test]
+fn a_draft_is_not_sent_under_a_spend_ceiling_from_the_environment() {
+    let (home, project, take) = setup();
+    let mock = script(home.path(), json!({"text":"Reviewed draft."}));
+    for (value, code) in [
+        ("5000000", "(spend_unmetered)"),
+        ("soon", "(spend_ceiling_invalid)"),
+    ] {
+        let output = command(
+            home.path(),
+            &project,
+            &[
+                "compact",
+                "draft",
+                &take,
+                "--model",
+                "fixture",
+                "--mock",
+                mock.to_str().unwrap(),
+            ],
+        )
+        .env("RECODE_MAX_COST_MICRO_USD", value)
+        .output()
+        .unwrap();
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{said}");
+        assert!(output.stdout.is_empty());
+        assert!(
+            said.contains("RECODE_MAX_COST_MICRO_USD") && said.contains(code),
+            "{said}"
+        );
+        assert!(!said.contains("draft request"), "it was sent: {said}");
+    }
+}

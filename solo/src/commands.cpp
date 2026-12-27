@@ -9,25 +9,14 @@
 #ifdef __linux__
 #include <sys/inotify.h>
 #else
-#include <mach-o/dyld.h>
 #include <sys/event.h>
 #endif
 
+#include "guard.hpp"
+#include "leftover.hpp"
 #include "recode_native.h"
 
 namespace solo {
-
-// This very program, which is also the sandbox's launcher. On Linux the link names the running
-// image even after the file was replaced by an update.
-static std::string self_path() {
-#ifdef __APPLE__
-  char buffer[4096];
-  uint32_t size = sizeof buffer;
-  return _NSGetExecutablePath(buffer, &size) == 0 ? buffer : "";
-#else
-  return "/proc/self/exe";
-#endif
-}
 
 std::string booth_describe() {
   rcn_jail_caps caps{};
@@ -53,9 +42,7 @@ Result<std::vector<std::string>> booth_argv(const std::string &shell_command, co
   std::vector<std::string> hidden;
   std::vector<const char *> unreadable;
   if (caps.hide_reads != 0) {
-    for (sv name : {sv("/.ssh"), sv("/.aws"), sv("/.config/gh"), sv("/.gnupg"), sv("/.netrc"), sv("/.docker/config.json"),
-                    sv("/.kube"), sv("/.config/gcloud")})
-      hidden.push_back(cat({env("HOME"), name}));
+    hidden = key_stores(booth.workspace);
     for (const std::string &path : hidden) unreadable.push_back(path.c_str());
     unreadable.push_back(nullptr);
   }

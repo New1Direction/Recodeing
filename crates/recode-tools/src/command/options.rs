@@ -2,7 +2,8 @@
 
 use super::{EnvAllow, ReadPolicy};
 use recode_core::config::BoothNetwork;
-use std::path::PathBuf;
+use recode_core::{CancellationToken, ToolOutput};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// How commands are confined.
@@ -13,6 +14,20 @@ pub enum Booth {
     Auto,
     Required,
     Vm,
+}
+
+/// A disposable place away from this computer's files, where commands run when the booth is [`Booth::Vm`].
+pub trait TestRoom: Send + Sync {
+    /// Runs `command` in a copy of `root`, starting in its folder `cwd`. A room that could not be made is an
+    /// error in the output, and the command did not run.
+    fn run(
+        &self,
+        root: &Path,
+        cwd: &Path,
+        command: &str,
+        timeout_ms: u64,
+        cancel: Option<&CancellationToken>,
+    ) -> ToolOutput;
 }
 
 /// Command execution settings fixed for a conversation.
@@ -41,9 +56,9 @@ pub struct ExecutionOptions {
     pub git_guard: bool,
     /// Optional per-file read policy, applied before search opens a file.
     pub read_allowed: Option<Arc<ReadPolicy>>,
-    pub vm: Option<Arc<crate::VmConfig>>,
+    pub vm: Option<Arc<dyn TestRoom>>,
     /// An optional request to stop an in-flight command; effects already made are not undone.
-    pub cancel: Option<recode_core::CancellationToken>,
+    pub cancel: Option<CancellationToken>,
     /// Propagate fast Rust/dev build cache variables (such as `sccache` and `CARGO_TARGET_DIR`).
     pub fast_build_tools: bool,
     /// Suppress post-command workspace change report in tool output.

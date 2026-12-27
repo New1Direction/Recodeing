@@ -4,6 +4,7 @@ use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use recode_core::paths::Dirs;
 use recode_ext::settings;
+use recode_tape::checkout::{self, CommitError};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -31,13 +32,13 @@ pub(crate) enum Action {
         /// Remove clean worktrees untouched for at least this many days (defaults to `ui.worktree_auto_prune_days` or 7).
         #[arg(long)]
         days: Option<u16>,
-        /// Prune worktrees whose branch is already merged into HEAD.
+        /// Prune worktrees whose branch had commits that are all merged into HEAD.
         #[arg(long)]
         merged: bool,
         /// Show what would be removed without deleting anything.
         #[arg(long)]
         dry_run: bool,
-        /// Also remove dirty worktrees that have uncommitted changes.
+        /// Also remove worktrees with work that is nowhere else: uncommitted changes, commits on no branch, or a Git repository of its own.
         #[arg(long)]
         force: bool,
         /// Output machine-readable JSON.
@@ -172,7 +173,11 @@ pub(crate) struct ManagedWorktree {
     pub(crate) bytes: u64,
     pub(crate) truncated: bool,
     pub(crate) age_days: Option<u64>,
+    /// It has changes that are not committed, or Git cannot say whether it has.
     pub(crate) dirty: bool,
+    /// Git could say what is changed in it.
+    pub(crate) status_known: bool,
+    /// Its branch had commits of its own, and `HEAD` has them all.
     pub(crate) merged: bool,
 }
 
@@ -183,6 +188,9 @@ pub(crate) struct PruneItem {
     pub(crate) branch: Option<String>,
     pub(crate) bytes: u64,
     pub(crate) status: String,
+    /// What would be lost with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) reason: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -214,16 +222,23 @@ fn is_strict_child_dir(parent_canon: &Path, candidate: &Path) -> Option<PathBuf>
     (canon.starts_with(parent_canon) && canon != parent_canon).then_some(canon)
 }
 
-fn git_branch_and_dirty(wt_dir: &Path) -> (Option<String>, bool) {
-    let Ok(out) = Command::new("git")
-        .args(["status", "--porcelain=v2", "--branch"])
-        .current_dir(wt_dir)
-        .output()
-    else {
-        return (None, false);
-    };
+/// The branch of a worktree, and whether it has changes. `None` when Git cannot say.
+fn git_branch_and_dirty(wt_dir: &Path) -> Option<(Option<String>, bool)> {
+    // Not `checkout::git`: without its own `.git` that would answer for the project around it.
+    let mut status = Command::new("git");
+    // New files too, whatever the settings say.
+    status.args([
+        "status",
+        "--porcelain=v2",
+        "--branch",
+        "--untracked-files=normal",
+    ]);
+    if let Some(around) = wt_dir.parent() {
+        status.env("GIT_CEILING_DIRECTORIES", around);
+    }
+    let out = status.current_dir(wt_dir).output().ok()?;
     if !out.status.success() {
-        return (None, false);
+        return None;
     }
     let text = String::from_utf8_lossy(&out.stdout);
     let mut branch = None;
@@ -238,27 +253,30 @@ fn git_branch_and_dirty(wt_dir: &Path) -> (Option<String>, bool) {
             dirty = true;
         }
     }
-    (branch, dirty)
+    Some((branch, dirty))
 }
 
+/// The branches that `HEAD` has all of. None when Git cannot say.
 fn git_merged_branches(project_dir: &Path) -> std::collections::HashSet<String> {
-    let mut merged = std::collections::HashSet::new();
-    let Ok(out) = Command::new("git")
-        .args(["branch", "--merged", "HEAD", "--format=%(refname:short)"])
-        .current_dir(project_dir)
-        .output()
-    else {
-        return merged;
-    };
-    if out.status.success() {
-        for line in String::from_utf8_lossy(&out.stdout).lines() {
-            let trimmed = line.trim();
-            if !trimmed.is_empty() {
-                merged.insert(trimmed.to_string());
-            }
-        }
-    }
-    merged
+    let merged = ["branch", "--merged", "HEAD", "--format=%(refname:short)"];
+    let merged = checkout::git(project_dir, &merged).unwrap_or_default();
+    let names = merged.lines().map(str::trim);
+    names
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Whether a branch has had commits since it was made. A thread that has changed nothing yet, or still works on its
+/// first change, has a branch that every later commit of the project "merged".
+fn has_begun(project_dir: &Path, branch: &str) -> bool {
+    let branch = format!("refs/heads/{branch}");
+    let moves = ["reflog", "show", "--format=%H", &branch, "--"];
+    // Without that list nobody can tell, and the worktree waits until it is old.
+    let moves = checkout::git(project_dir, &moves).unwrap_or_default();
+    let mut commits = moves.lines();
+    let latest = commits.next();
+    commits.any(|commit| Some(commit) != latest)
 }
 
 /// Inspect all non-symlink directories directly inside `<project>/.recode/worktrees/`.
@@ -290,8 +308,13 @@ pub(crate) fn scan_managed_worktrees(project: &Path) -> Vec<ManagedWorktree> {
             .newest_mtime
             .and_then(|mt| now.duration_since(mt).ok())
             .map(|d| d.as_secs() / 86_400);
-        let (branch, dirty) = git_branch_and_dirty(&wt_canon);
-        let merged = branch.as_deref().is_some_and(|b| merged_set.contains(b));
+        let state = git_branch_and_dirty(&wt_canon);
+        let status_known = state.is_some();
+        // What cannot be looked at counts as changed, so that nothing unsaved is removed.
+        let (branch, dirty) = state.unwrap_or((None, true));
+        let merged = branch
+            .as_deref()
+            .is_some_and(|b| merged_set.contains(b) && has_begun(project, b));
         out.push(ManagedWorktree {
             name,
             project: project_name.clone(),
@@ -301,6 +324,7 @@ pub(crate) fn scan_managed_worktrees(project: &Path) -> Vec<ManagedWorktree> {
             truncated: measure.truncated,
             age_days,
             dirty,
+            status_known,
             merged,
         });
     }
@@ -313,6 +337,77 @@ fn load_saved_prune_days() -> Option<u16> {
     let dirs = Dirs::from_env().ok()?;
     let loaded = settings::load(&dirs, None, None).ok()?;
     loaded.merged_untrusted().ui.worktree_auto_prune_days
+}
+
+fn prune_item(wt: ManagedWorktree, status: &str, reason: Option<String>) -> PruneItem {
+    PruneItem {
+        name: wt.name,
+        path: wt.path,
+        branch: wt.branch,
+        bytes: wt.bytes,
+        status: status.to_string(),
+        reason,
+    }
+}
+
+/// Why a worktree stays unless `--force` is given: it has work that is nowhere else.
+fn reason_to_keep(wt: &ManagedWorktree) -> Option<(&'static str, Option<String>)> {
+    if !wt.status_known {
+        return Some(("skipped_unknown", None));
+    }
+    if wt.dirty {
+        return Some(("skipped_dirty", None));
+    }
+    let folder = Path::new(&wt.path);
+    if is_locked(folder) {
+        return Some(("skipped_locked", None));
+    }
+    match checkout::commits_on_no_branch(folder) {
+        Ok(0) => {}
+        Ok(count) => {
+            let reason = format!("{count} commit(s) are on no branch");
+            return Some(("skipped_commits", Some(reason)));
+        }
+        Err(why) => return Some(("skipped_unknown", Some(why))),
+    }
+    let why = checkout::refuse_inner_work(folder).err()?;
+    let status = match why {
+        CommitError::Git(_) => "skipped_unknown",
+        _ => "skipped_repository",
+    };
+    Some((status, Some(why.to_string())))
+}
+
+/// Whether the person told Git to keep it, with `git worktree lock`.
+fn is_locked(folder: &Path) -> bool {
+    checkout::git(folder, &["rev-parse", "--git-path", "locked"])
+        .is_ok_and(|lock| folder.join(lock.trim_end()).exists())
+}
+
+/// Removes a worktree, and its branch when that is one of Recodeing's own. What became of it.
+fn remove_worktree(project: &Path, root: &Path, wt: &ManagedWorktree, force: bool) -> &'static str {
+    let Some(verified_wt) = is_strict_child_dir(root, Path::new(&wt.path)) else {
+        return "skipped_outside_root";
+    };
+    let folder = verified_wt.to_string_lossy();
+    // Whether the folder is still there says more than Git.
+    let _ = checkout::change_worktrees(project, &["remove", "--force", &folder]);
+    if verified_wt.exists() {
+        let _ = std::fs::remove_dir_all(&verified_wt);
+    }
+    if verified_wt.exists() {
+        return "not_removed";
+    }
+    if let Some(branch) = wt.branch.as_deref()
+        && branch.starts_with("recode/")
+    {
+        // Without `--force` a branch stays if it has commits that are nowhere else.
+        let _ = checkout::git(
+            project,
+            &["branch", if force { "-D" } else { "-d" }, branch],
+        );
+    }
+    "pruned"
 }
 
 pub(crate) fn prune_managed_worktrees(
@@ -351,80 +446,29 @@ pub(crate) fn prune_managed_worktrees(
         if !stale && !is_merged {
             continue;
         }
-        if wt.dirty && !force {
-            items.push(PruneItem {
-                name: wt.name,
-                path: wt.path,
-                branch: wt.branch,
-                bytes: wt.bytes,
-                status: "skipped_dirty".to_string(),
-            });
+        if !force && let Some((status, reason)) = reason_to_keep(&wt) {
+            items.push(prune_item(wt, status, reason));
             continue;
         }
         if dry_run {
             reclaimed_bytes = reclaimed_bytes.saturating_add(wt.bytes);
-            items.push(PruneItem {
-                name: wt.name,
-                path: wt.path,
-                branch: wt.branch,
-                bytes: wt.bytes,
-                status: "would_prune".to_string(),
-            });
+            items.push(prune_item(wt, "would_prune", None));
             continue;
         }
 
         let Some(root_canon) = worktrees_root.as_ref() else {
             continue;
         };
-        let wt_path = Path::new(&wt.path);
-        let Some(verified_wt) = is_strict_child_dir(root_canon, wt_path) else {
-            items.push(PruneItem {
-                name: wt.name,
-                path: wt.path,
-                branch: wt.branch,
-                bytes: wt.bytes,
-                status: "skipped_outside_root".to_string(),
-            });
-            continue;
-        };
-
-        let _ = Command::new("git")
-            .args([
-                "worktree",
-                "remove",
-                "--force",
-                &verified_wt.to_string_lossy(),
-            ])
-            .current_dir(&project_canon)
-            .output();
-        if verified_wt.exists() {
-            let _ = std::fs::remove_dir_all(&verified_wt);
+        let status = remove_worktree(&project_canon, root_canon, &wt, force);
+        if status == "pruned" {
+            deleted_any = true;
+            reclaimed_bytes = reclaimed_bytes.saturating_add(wt.bytes);
         }
-        if let Some(branch) = wt.branch.as_deref()
-            && branch.starts_with("recode/")
-        {
-            let _ = Command::new("git")
-                .args(["branch", "-D", branch])
-                .current_dir(&project_canon)
-                .output();
-        }
-
-        deleted_any = true;
-        reclaimed_bytes = reclaimed_bytes.saturating_add(wt.bytes);
-        items.push(PruneItem {
-            name: wt.name,
-            path: wt.path,
-            branch: wt.branch,
-            bytes: wt.bytes,
-            status: "pruned".to_string(),
-        });
+        items.push(prune_item(wt, status, None));
     }
 
     if deleted_any && !dry_run {
-        let _ = Command::new("git")
-            .args(["worktree", "prune"])
-            .current_dir(&project_canon)
-            .output();
+        let _ = checkout::change_worktrees(&project_canon, &["prune"]);
     }
 
     Ok(PruneReport {
@@ -467,6 +511,7 @@ pub(crate) fn run(action: Action) -> Result<()> {
                     size
                 };
                 let flags = match (wt.dirty, wt.merged) {
+                    _ if !wt.status_known => "unknown",
                     (true, true) => "dirty,merged",
                     (true, false) => "dirty",
                     (false, true) => "merged",
@@ -518,6 +563,9 @@ pub(crate) fn run(action: Action) -> Result<()> {
                     recode_tui::monitor::format_bytes(item.bytes),
                     item.path
                 );
+                if let Some(reason) = &item.reason {
+                    println!("               {reason}");
+                }
             }
             let verb = if report.dry_run {
                 "Would reclaim"
@@ -534,122 +582,4 @@ pub(crate) fn run(action: Action) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs;
-
-    fn init_repo(dir: &Path) {
-        let run = |args: &[&str]| {
-            let out = Command::new("git")
-                .args(args)
-                .current_dir(dir)
-                .output()
-                .expect("git command");
-            assert!(
-                out.status.success(),
-                "git {:?} failed: {}",
-                args,
-                String::from_utf8_lossy(&out.stderr)
-            );
-        };
-        run(&["init"]);
-        run(&["config", "user.name", "Recode Test"]);
-        run(&["config", "user.email", "test@local"]);
-        fs::write(dir.join("README.md"), "hello\n").unwrap();
-        run(&["add", "."]);
-        run(&["commit", "-m", "init"]);
-    }
-
-    #[test]
-    fn list_dry_run_dirty_guard_and_prune_work_on_managed_worktrees() {
-        let tmp = tempfile::tempdir().unwrap();
-        let repo = tmp.path().join("repo");
-        let outside = tmp.path().join("outside");
-        fs::create_dir_all(&repo).unwrap();
-        fs::create_dir_all(&outside).unwrap();
-        fs::write(outside.join("secret.txt"), "keep").unwrap();
-        init_repo(&repo);
-
-        let wt_root = repo.join(".recode").join("worktrees");
-        fs::create_dir_all(&wt_root).unwrap();
-
-        let add_wt = |name: &str, branch: &str| {
-            let path = wt_root.join(name);
-            let out = Command::new("git")
-                .args([
-                    "worktree",
-                    "add",
-                    "-b",
-                    branch,
-                    &path.to_string_lossy(),
-                    "HEAD",
-                ])
-                .current_dir(&repo)
-                .output()
-                .unwrap();
-            assert!(out.status.success());
-            path
-        };
-
-        let clean_wt = add_wt("thr-clean", "recode/thr-clean");
-        let dirty_wt = add_wt("thr-dirty", "recode/thr-dirty");
-        fs::write(dirty_wt.join("uncommitted.txt"), "work in progress").unwrap();
-
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink(&outside, wt_root.join("escape-link")).unwrap();
-        }
-
-        // Scan ignores symlinks and detects dirty vs clean.
-        let listed = scan_managed_worktrees(&repo);
-        assert_eq!(listed.len(), 2);
-        let dirty_entry = listed.iter().find(|w| w.name == "thr-dirty").unwrap();
-        assert!(dirty_entry.dirty);
-        assert!(dirty_entry.bytes > 0);
-        let clean_entry = listed.iter().find(|w| w.name == "thr-clean").unwrap();
-        assert!(!clean_entry.dirty);
-
-        // Dry run keeps everything on disk.
-        let dry = prune_managed_worktrees(&repo, Some(0), false, true, false, None).unwrap();
-        assert!(clean_wt.exists());
-        assert!(dirty_wt.exists());
-        assert!(
-            dry.items
-                .iter()
-                .any(|i| i.name == "thr-clean" && i.status == "would_prune")
-        );
-        assert!(
-            dry.items
-                .iter()
-                .any(|i| i.name == "thr-dirty" && i.status == "skipped_dirty")
-        );
-
-        // Real prune with days=0 removes clean worktree, skips dirty without --force, never touches symlink target.
-        let report = prune_managed_worktrees(&repo, Some(0), false, false, false, None).unwrap();
-        assert!(!clean_wt.exists());
-        assert!(dirty_wt.exists());
-        assert!(outside.join("secret.txt").exists());
-        assert!(
-            report
-                .items
-                .iter()
-                .any(|i| i.name == "thr-clean" && i.status == "pruned")
-        );
-        assert!(
-            report
-                .items
-                .iter()
-                .any(|i| i.name == "thr-dirty" && i.status == "skipped_dirty")
-        );
-
-        // Force removes dirty worktree too.
-        let forced = prune_managed_worktrees(&repo, Some(0), false, false, true, None).unwrap();
-        assert!(!dirty_wt.exists());
-        assert!(
-            forced
-                .items
-                .iter()
-                .any(|i| i.name == "thr-dirty" && i.status == "pruned")
-        );
-    }
-}
+mod tests;

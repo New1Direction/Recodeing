@@ -84,6 +84,12 @@ class ReleaseAndActionTests(unittest.TestCase):
         self.assertIsNone(pr_task)
 
     def test_github_action_proof_mode_executes_fake_recode_binary(self) -> None:
+        # Without a change there was nothing to look at, and that is not "0 found".
+        for findings, output in ((0, "0"), (None, "not_checked")):
+            with self.subTest(findings=findings):
+                self.check_proof_mode(findings, output)
+
+    def check_proof_mode(self, findings: int | None, output: str) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             fake_bin = tmp_path / "recode"
@@ -91,7 +97,7 @@ class ReleaseAndActionTests(unittest.TestCase):
                 "#!/usr/bin/env python3\n"
                 "import json, sys\n"
                 "if '--json' in sys.argv:\n"
-                "    print(json.dumps({'diff_sha256': 'abc123', 'secret_findings': 0, 'verify': {'command': 'cargo test', 'passed': True, 'exit_code': 0, 'duration_ms': 95}}))\n"
+                f"    print(json.dumps({{'diff_sha256': 'abc123', 'secret_findings': {findings}, 'verify': {{'command': 'cargo test', 'passed': True, 'exit_code': 0, 'duration_ms': 95}}}}))\n"
                 "else:\n"
                 "    print('### Verified Proof Receipt')\n",
                 encoding="utf-8",
@@ -127,6 +133,7 @@ class ReleaseAndActionTests(unittest.TestCase):
             self.assertIn("resolved_mode=proof", outputs)
             self.assertIn("diff_sha256=abc123", outputs)
             self.assertIn("verify_passed=true", outputs)
+            self.assertIn(f"secret_findings={output}\n", outputs)
             self.assertIn("Verified Proof Receipt", summary_file.read_text(encoding="utf-8"))
 
     def test_autofix_ci_circuit_breaker_blocks_forks_main_and_repeat_loops(self) -> None:

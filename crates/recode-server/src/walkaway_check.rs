@@ -14,12 +14,13 @@
 //! - Tests that need the network, or a cache outside the project, cannot pass here.
 //! - An arm can still change what the tests check. That is in its diff.
 
-use super::git::collect_worktree_diff;
+use super::git::read_worktree_diff;
 use super::handle::WalkAwayRunHandle;
 use super::runtime::WalkAwayManager;
 use crate::worktree_api::verify::check_for;
 use recode_core::walkaway::ArmCheck;
 use recode_core::{CancellationToken, ToolCall};
+use recode_tape::checkout::said_by;
 use recode_tools::{Booth, ExecutionOptions};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -112,7 +113,10 @@ fn check_folder(
     options: &ExecutionOptions,
     starting: impl FnOnce(&str),
 ) -> Checked {
-    let changed = collect_worktree_diff(folder, base).changed_files;
+    let changed = match read_worktree_diff(folder, base) {
+        Ok(diff) => diff.changed_files,
+        Err(why) => return Checked::unknown(format!("Git cannot tell what it changed: {why}")),
+    };
     if changed.is_empty() {
         return Checked::unknown("it changed nothing");
     }
@@ -204,7 +208,15 @@ impl Kept {
             tree: String::new(),
         };
         // Starting from the real index saves reading every file again. Without it git reads them.
-        let _ = std::fs::copy(Path::new(&own).join("index"), kept.index_file());
+        let index = Path::new(&own).join("index");
+        if crate::project_git::copy_index(&index, &kept.index_file()).is_err() {
+            match std::fs::remove_file(kept.index_file()) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(text(error));
+                }
+                _ => {}
+            }
+        }
         kept.tree = kept.tree_now()?;
         Ok(kept)
     }
@@ -246,6 +258,7 @@ impl Kept {
     }
 }
 
+/// Not `checkout::git`: it can use an index of its own, and nothing is cut from what Git says of the files it stages.
 fn git(folder: &Path, index: Option<&Path>, args: &[&str]) -> Result<String, String> {
     let mut command = Command::new("git");
     command.args(args).current_dir(folder);
@@ -253,10 +266,9 @@ fn git(folder: &Path, index: Option<&Path>, args: &[&str]) -> Result<String, Str
         command.env("GIT_INDEX_FILE", index);
     }
     let out = command.output().map_err(|error| error.to_string())?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    match out.status.success() {
+        true => Ok(String::from_utf8_lossy(&out.stdout).trim().to_string()),
+        false => Err(said_by(&out)),
     }
 }
 
@@ -298,6 +310,42 @@ mod tests {
             skip_shell_change_report: true,
             ..ExecutionOptions::default()
         }
+    }
+
+    #[test]
+    fn a_login_in_what_git_says_is_hidden() {
+        let (_top, _project, folder) = arm();
+        let alias =
+            "!echo no answer from https://someone:not-a-real-one@example.invalid/x >&2; exit 1";
+        sh_git(&folder, &["config", "alias.fail", alias]);
+        let said = git(&folder, None, &["fail"]).unwrap_err();
+        assert!(said.starts_with("no answer from https://"), "{said}");
+        assert!(!said.contains("not-a-real-one"), "{said}");
+    }
+
+    #[test]
+    fn an_edit_that_only_its_content_shows_is_kept_too() {
+        let (_top, _project, folder) = arm();
+        sh_git(&folder, &["config", "core.trustctime", "false"]);
+        let second = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        let in_that_second = |file: &Path| {
+            let file = std::fs::File::options().append(true).open(file).unwrap();
+            file.set_modified(second).unwrap();
+        };
+        let file = folder.join("a.txt");
+        std::fs::write(&file, "one\n").unwrap();
+        in_that_second(&file);
+        sh_git(&folder, &["add", "a.txt"]);
+        let own = sh_git(&folder, &["rev-parse", "--absolute-git-dir"]);
+        in_that_second(&Path::new(own.trim()).join("index"));
+        std::fs::write(&file, "two\n").unwrap();
+        in_that_second(&file);
+
+        let kept = Kept::take(&folder).unwrap();
+        std::fs::write(&file, "left by the tests\n").unwrap();
+        kept.put_back().unwrap();
+
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "two\n");
     }
 
     #[test]
@@ -381,5 +429,22 @@ mod tests {
         // The project's own tests are run, also when the arm took them away.
         std::fs::write(project.join("go.mod"), "module x\n").unwrap();
         assert_eq!(check().command.unwrap(), "go test ./...");
+    }
+
+    #[test]
+    fn an_arm_that_only_deleted_a_file_or_that_git_cannot_read_did_not_change_nothing() {
+        let (_top, project, folder) = arm();
+        let base = sh_git(&project, &["rev-parse", "HEAD"]);
+        let check = || {
+            let options = unconfined();
+            check_folder(&folder, &project, Some(base.trim()), &options, |_| {})
+        };
+        std::fs::remove_file(folder.join("b.txt")).unwrap();
+        assert!(check().note.unwrap().contains("no test command"));
+
+        let own = sh_git(&folder, &["rev-parse", "--absolute-git-dir"]);
+        std::fs::write(Path::new(own.trim()).join("index"), "damaged").unwrap();
+        let note = check().note.unwrap();
+        assert!(note.contains("Git cannot tell"), "{note}");
     }
 }

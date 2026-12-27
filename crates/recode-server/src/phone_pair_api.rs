@@ -4,6 +4,7 @@
 //! open a time-boxed, 1-click revocable LAN/Tailscale Phone Bridge (`phone_bridge.rs`) gated by a
 //! single-use 5-minute QR ticket (`/pair/{ticket}`).
 
+use crate::stop_signal::StopSignal;
 use crate::{Shared, api_authenticated, host_matches, json_response, secret_eq, status_response};
 use axum::Router;
 use axum::body::Bytes;
@@ -22,7 +23,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::net::TcpListener;
 use tokio::process::Command;
-use tokio::sync::Notify;
 
 #[path = "phone_bridge.rs"]
 mod phone_bridge;
@@ -69,7 +69,7 @@ pub(super) struct BridgeSession {
     pub(super) candidates: Vec<PairCandidate>,
     pub(super) devices: Vec<PairedPhoneDevice>,
     pub(super) inbox: Vec<PhoneInboxPrompt>,
-    pub(super) shutdown: Arc<Notify>,
+    pub(super) shutdown: Arc<StopSignal>,
 }
 
 static BRIDGES: OnceLock<Mutex<HashMap<String, BridgeSession>>> = OnceLock::new();
@@ -311,7 +311,7 @@ async fn start_pairing(
                 );
             }
         };
-        let shutdown = Arc::new(Notify::new());
+        let shutdown = Arc::new(StopSignal::default());
         phone_bridge::spawn_bridge_server(
             listener,
             Arc::clone(&state),
@@ -463,7 +463,7 @@ async fn stop_bridge(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Re
     if let Ok(mut guard) = bridges().lock()
         && let Some(sess) = guard.remove(&key)
     {
-        sess.shutdown.notify_waiters();
+        sess.shutdown.stop();
     }
     json_response(
         &state,

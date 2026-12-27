@@ -2,7 +2,7 @@
 
 use async_trait::async_trait;
 use recode_agent::Agent;
-use recode_core::config::{GateMode, McpServer, McpSettings};
+use recode_core::config::{GateMode, McpServer, McpSettings, ToolSettings};
 use recode_core::paths::Dirs;
 use recode_core::{Answer, Block, ModelRequest, Part};
 use recode_llm::{MockProvider, MockStep};
@@ -202,6 +202,53 @@ async fn a_held_back_tool_is_found_and_called_without_changing_the_tool_list() {
         names,
         ["find_mcp_tools", "mcp__shelf__t11", "mcp__shelf__t10"]
     );
+}
+
+#[tokio::test]
+async fn an_mcp_tool_that_is_switched_off_is_not_offered_and_not_reached() {
+    let world = World::new(12);
+    let steps = vec![
+        MockStep::tool("mcp__shelf__t01", json!({})),
+        through("mcp__shelf__t11", json!({})),
+        through("mcp__shelf__t10", json!({})),
+        MockStep::text("Done."),
+    ];
+    let (mut agent, provider) = world.agent(GateMode::Free, steps).await;
+    agent.set_tools(&ToolSettings {
+        disable: vec!["mcp__shelf__t01".into(), "mcp__*__t11".into()],
+        ..ToolSettings::default()
+    });
+    agent.turn("Read it", |_| {}).await.unwrap();
+    let requests = provider.requests();
+    let offered: Vec<_> = requests[0].tools.iter().map(|tool| &tool.name).collect();
+    assert!(offered.iter().any(|name| *name == "mcp__shelf__t10"));
+    let off = |name: &&String| name.ends_with("t01") || name.ends_with("t11");
+    assert!(!offered.iter().any(off), "{offered:?}");
+    for request in &requests[1..3] {
+        let said = result(request);
+        assert!(said.contains("`tools.disable`"), "{said}");
+    }
+    assert_eq!(world.calls(), [("t10".to_string(), json!({}))]);
+}
+
+/// The tools that a request lists can still be called by their own names.
+#[tokio::test]
+async fn no_mcp_tool_is_reached_through_a_way_that_is_switched_off() {
+    let world = World::new(12);
+    let steps = vec![
+        through("mcp__shelf__t11", json!({})),
+        MockStep::tool("mcp__shelf__t01", json!({})),
+        MockStep::text("Done."),
+    ];
+    let (mut agent, provider) = world.agent(GateMode::Free, steps).await;
+    agent.set_tools(&ToolSettings {
+        disable: vec!["use_mcp_tool".into()],
+        ..ToolSettings::default()
+    });
+    agent.turn("Read it", |_| {}).await.unwrap();
+    let said = result(&provider.requests()[1]);
+    assert!(said.contains("`tools.disable`"), "{said}");
+    assert_eq!(world.calls(), [("t01".to_string(), json!({}))]);
 }
 
 #[tokio::test]

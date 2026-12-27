@@ -12,9 +12,16 @@
 
 #[path = "bench_cases.rs"]
 mod bench_cases;
+#[path = "bench_report.rs"]
+mod bench_report;
 
 pub use bench_cases::BenchSuite;
 use bench_cases::{BenchCase, cases_for_suite};
+pub use bench_report::{
+    BenchArmSummary, BenchDelta, BenchReport, BenchTaskMetrics, cache_hit_pct, format_markdown,
+    show_cost, show_count, show_percent, total_input,
+};
+use bench_report::{LIVE_ACCOUNTING, delta, summarize_arm};
 
 use crate::budget::{RunBudget, RunLimits};
 use crate::{Agent, AgentError, TurnObservation};
@@ -58,70 +65,6 @@ impl std::fmt::Display for BenchArm {
 pub struct BenchOptions {
     pub suite: BenchSuite,
     pub include_unplugged: bool,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct BenchTaskMetrics {
-    pub task: String,
-    pub language: String,
-    pub arm: BenchArm,
-    pub passed: bool,
-    pub requests: u64,
-    pub fresh_input_tokens: u64,
-    pub cache_read_tokens: u64,
-    pub cache_write_tokens: u64,
-    pub total_input_tokens: u64,
-    pub output_tokens: u64,
-    pub cache_hit_pct: f64,
-    pub cache_busts: u64,
-    pub tool_output_bytes: u64,
-    pub cost_micro_usd: Option<u64>,
-    pub elapsed_ms: u64,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct BenchArmSummary {
-    pub arm: BenchArm,
-    pub passed: usize,
-    pub total: usize,
-    pub requests: u64,
-    pub fresh_input_tokens: u64,
-    pub cache_read_tokens: u64,
-    pub cache_write_tokens: u64,
-    pub total_input_tokens: u64,
-    pub output_tokens: u64,
-    pub cache_hit_pct: f64,
-    pub cache_busts: u64,
-    pub tool_output_bytes: u64,
-    pub cost_micro_usd: Option<u64>,
-    pub elapsed_ms: u64,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct BenchDelta {
-    pub total_input_saved_pct: f64,
-    pub tool_output_saved_pct: f64,
-    pub cache_hit_gain_pp: f64,
-    pub cache_busts_eliminated: i64,
-    pub cost_saved_pct: Option<f64>,
-    pub cost_saved_micro_usd: Option<i64>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct BenchReport {
-    pub format: String,
-    pub suite: BenchSuite,
-    pub accounting: String,
-    pub provider: String,
-    pub model: String,
-    pub price_card: String,
-    pub tasks: Vec<BenchTaskMetrics>,
-    pub naive: BenchArmSummary,
-    pub recode: BenchArmSummary,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub unplugged: Option<BenchArmSummary>,
-    pub delta: BenchDelta,
-    pub receipt_sha256: String,
 }
 
 pub struct LiveBenchTarget {
@@ -325,24 +268,17 @@ async fn run_one_task(
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let passed = grade_on_disk(&root);
     let usage = budget.usage()?;
-    let fresh = usage.input_tokens.unwrap_or(0);
-    let cache_read = usage.cache_read_tokens.unwrap_or(0);
-    let cache_write = usage.cache_write_tokens.unwrap_or(0);
-    let total_in = fresh.saturating_add(cache_read).saturating_add(cache_write);
-    let output_tokens = usage.output_tokens.unwrap_or(0);
-    let cache_hit_pct = if total_in > 0 {
-        ((cache_read as f64 / total_in as f64) * 1000.0).round() / 10.0
-    } else {
-        0.0
-    };
+    let total_input_tokens = total_input(
+        usage.input_tokens,
+        usage.cache_read_tokens,
+        usage.cache_write_tokens,
+    );
     let (cache_busts, cost_micro_usd) = match offline_telemetry {
-        Some(tel) => {
-            let guard = tel.lock().ok();
-            let busts = guard.as_ref().map(|g| g.cache_busts).unwrap_or(0);
-            let cost = guard.as_ref().and_then(|g| g.cost_micro_usd);
-            (busts, cost)
-        }
-        None => (0, usage.spent_micro_usd),
+        Some(tel) => match tel.lock() {
+            Ok(tel) => (Some(tel.cache_busts), tel.cost_micro_usd),
+            Err(_) => (None, None),
+        },
+        None => (None, usage.spent_micro_usd),
     };
 
     Ok(BenchTaskMetrics {
@@ -351,64 +287,17 @@ async fn run_one_task(
         arm,
         passed,
         requests: u64::from(usage.completed_requests),
-        fresh_input_tokens: fresh,
-        cache_read_tokens: cache_read,
-        cache_write_tokens: cache_write,
-        total_input_tokens: total_in,
-        output_tokens,
-        cache_hit_pct,
+        fresh_input_tokens: usage.input_tokens,
+        cache_read_tokens: usage.cache_read_tokens,
+        cache_write_tokens: usage.cache_write_tokens,
+        total_input_tokens,
+        output_tokens: usage.output_tokens,
+        cache_hit_pct: cache_hit_pct(usage.cache_read_tokens, total_input_tokens),
         cache_busts,
         tool_output_bytes,
         cost_micro_usd,
         elapsed_ms,
     })
-}
-
-fn summarize_arm(arm: BenchArm, tasks: &[BenchTaskMetrics]) -> BenchArmSummary {
-    let subset: Vec<&BenchTaskMetrics> = tasks.iter().filter(|t| t.arm == arm).collect();
-    let passed = subset.iter().filter(|t| t.passed).count();
-    let total = subset.len();
-    let requests: u64 = subset.iter().map(|t| t.requests).sum();
-    let fresh: u64 = subset.iter().map(|t| t.fresh_input_tokens).sum();
-    let cache_read: u64 = subset.iter().map(|t| t.cache_read_tokens).sum();
-    let cache_write: u64 = subset.iter().map(|t| t.cache_write_tokens).sum();
-    let total_in = fresh.saturating_add(cache_read).saturating_add(cache_write);
-    let output_tokens: u64 = subset.iter().map(|t| t.output_tokens).sum();
-    let cache_busts: u64 = subset.iter().map(|t| t.cache_busts).sum();
-    let tool_output_bytes: u64 = subset.iter().map(|t| t.tool_output_bytes).sum();
-    let elapsed_ms: u64 = subset.iter().map(|t| t.elapsed_ms).sum();
-    let cache_hit_pct = if total_in > 0 {
-        ((cache_read as f64 / total_in as f64) * 1000.0).round() / 10.0
-    } else {
-        0.0
-    };
-    let cost_micro_usd = subset
-        .iter()
-        .try_fold(0u64, |acc, t| Some(acc.saturating_add(t.cost_micro_usd?)));
-    BenchArmSummary {
-        arm,
-        passed,
-        total,
-        requests,
-        fresh_input_tokens: fresh,
-        cache_read_tokens: cache_read,
-        cache_write_tokens: cache_write,
-        total_input_tokens: total_in,
-        output_tokens,
-        cache_hit_pct,
-        cache_busts,
-        tool_output_bytes,
-        cost_micro_usd,
-        elapsed_ms,
-    }
-}
-
-fn pct_saved(before: u64, after: u64) -> f64 {
-    if before == 0 {
-        return 0.0;
-    }
-    let delta = before as f64 - after as f64;
-    ((delta / before as f64) * 1000.0).round() / 10.0
 }
 
 /// Run the default `core` paired cost & token-efficiency benchmark.
@@ -441,26 +330,11 @@ pub async fn run_benchmark_with_options(
     let unplugged = options
         .include_unplugged
         .then(|| summarize_arm(BenchArm::Unplugged, &tasks));
-    let cost_saved_micro_usd = match (naive.cost_micro_usd, recode.cost_micro_usd) {
-        (Some(n), Some(r)) => Some(n as i64 - r as i64),
-        _ => None,
-    };
-    let cost_saved_pct = match (naive.cost_micro_usd, recode.cost_micro_usd) {
-        (Some(n), Some(r)) if n > 0 => Some(pct_saved(n, r)),
-        _ => None,
-    };
-    let delta = BenchDelta {
-        total_input_saved_pct: pct_saved(naive.total_input_tokens, recode.total_input_tokens),
-        tool_output_saved_pct: pct_saved(naive.tool_output_bytes, recode.tool_output_bytes),
-        cache_hit_gain_pp: ((recode.cache_hit_pct - naive.cache_hit_pct) * 10.0).round() / 10.0,
-        cache_busts_eliminated: naive.cache_busts as i64 - recode.cache_busts as i64,
-        cost_saved_pct,
-        cost_saved_micro_usd,
-    };
+    let delta = delta(&naive, &recode);
 
     let (accounting, provider_name, model_name) = match live {
         Some(t) => (
-            "live_provider_metered".to_owned(),
+            LIVE_ACCOUNTING.to_owned(),
             t.provider.family().to_owned(),
             t.model.clone(),
         ),
@@ -512,102 +386,6 @@ pub async fn run_benchmark_with_options(
     })
 }
 
-/// Format a copy-paste Markdown proof table suitable for READMEs, PRs, and CI summaries.
-pub fn format_markdown(report: &BenchReport) -> String {
-    let fmt_usd = |micro: Option<u64>| match micro {
-        Some(m) => format!("${:.4}", m as f64 / 1_000_000.0),
-        None => "unpriced".to_owned(),
-    };
-    let cost_delta = match report.delta.cost_saved_pct {
-        Some(p) => format!("-{p:.1}%"),
-        None => "n/a".to_owned(),
-    };
-    let short_sha = &report.receipt_sha256[..16.min(report.receipt_sha256.len())];
-    if let Some(u) = &report.unplugged {
-        return format!(
-            "### Recodeing Cost & Token-Efficiency Benchmark (`{}` · suite `{}` · `{}`)\n\n\
-| Metric | Naive Loop (Baseline) | Recodeing Default | Recodeing `--unplugged` | Delta (Default vs Naive) |\n\
-| --- | ---: | ---: | ---: | ---: |\n\
-| **Tasks Passed (On-Disk Grader)** | {}/{} | {}/{} | {}/{} | 0 regressions |\n\
-| **Total Input Tokens** | {} | {} | {} | -{:.1}% |\n\
-| **Prompt Cache Hit Rate** | {:.1}% | {:.1}% | {:.1}% | {:+.1} pp |\n\
-| **Mid-Turn Cache Busts** | {} | {} | {} | -{} |\n\
-| **Tool Output Context Bytes** | {} B | {} B | {} B | -{:.1}% |\n\
-| **Total Spend (`{}`)** | {} | {} | {} | **{}** |\n\n\
-<sub>Reproduce locally (~1.5s, zero API spend): `recode bench --offline --suite {} --unplugged --price-as {} --markdown` · receipt SHA-256 `{short_sha}…`</sub>\n",
-            report.price_card,
-            report.suite,
-            report.accounting,
-            report.naive.passed,
-            report.naive.total,
-            report.recode.passed,
-            report.recode.total,
-            u.passed,
-            u.total,
-            report.naive.total_input_tokens,
-            report.recode.total_input_tokens,
-            u.total_input_tokens,
-            report.delta.total_input_saved_pct,
-            report.naive.cache_hit_pct,
-            report.recode.cache_hit_pct,
-            u.cache_hit_pct,
-            report.delta.cache_hit_gain_pp,
-            report.naive.cache_busts,
-            report.recode.cache_busts,
-            u.cache_busts,
-            report.delta.cache_busts_eliminated.max(0),
-            report.naive.tool_output_bytes,
-            report.recode.tool_output_bytes,
-            u.tool_output_bytes,
-            report.delta.tool_output_saved_pct,
-            report.price_card,
-            fmt_usd(report.naive.cost_micro_usd),
-            fmt_usd(report.recode.cost_micro_usd),
-            fmt_usd(u.cost_micro_usd),
-            cost_delta,
-            report.suite,
-            report.price_card,
-        );
-    }
-    format!(
-        "### Recodeing Cost & Token-Efficiency Benchmark (`{}` · suite `{}` · `{}`)\n\n\
-| Metric | Naive Loop (Baseline) | Recodeing Stack | Delta |\n\
-| --- | ---: | ---: | ---: |\n\
-| **Tasks Passed (On-Disk Grader)** | {}/{} | {}/{} | 0 regressions |\n\
-| **Total Input Tokens** | {} | {} | -{:.1}% |\n\
-| **Prompt Cache Hit Rate** | {:.1}% | {:.1}% | {:+.1} pp |\n\
-| **Mid-Turn Cache Busts** | {} | {} | -{} |\n\
-| **Tool Output Context Bytes** | {} B | {} B | -{:.1}% |\n\
-| **Total Spend (`{}`)** | {} | {} | **{}** |\n\n\
-<sub>Reproduce locally in ~1s (zero API spend): `recode bench --offline --suite {} --price-as {} --markdown` · receipt SHA-256 `{short_sha}…`</sub>\n",
-        report.price_card,
-        report.suite,
-        report.accounting,
-        report.naive.passed,
-        report.naive.total,
-        report.recode.passed,
-        report.recode.total,
-        report.naive.total_input_tokens,
-        report.recode.total_input_tokens,
-        report.delta.total_input_saved_pct,
-        report.naive.cache_hit_pct,
-        report.recode.cache_hit_pct,
-        report.delta.cache_hit_gain_pp,
-        report.naive.cache_busts,
-        report.recode.cache_busts,
-        report.delta.cache_busts_eliminated.max(0),
-        report.naive.tool_output_bytes,
-        report.recode.tool_output_bytes,
-        report.delta.tool_output_saved_pct,
-        report.price_card,
-        fmt_usd(report.naive.cost_micro_usd),
-        fmt_usd(report.recode.cost_micro_usd),
-        cost_delta,
-        report.suite,
-        report.price_card,
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -620,13 +398,16 @@ mod tests {
         assert_eq!(r1.naive.passed, 3);
         assert_eq!(r1.recode.passed, 3);
         assert_eq!(r1.receipt_sha256, r2.receipt_sha256);
-        assert!(r1.naive.cache_busts > 0);
-        assert_eq!(r1.recode.cache_busts, 0);
-        assert!(r1.delta.total_input_saved_pct >= 25.0);
+        assert!(r1.naive.cache_busts.unwrap() > 0);
+        assert_eq!(r1.recode.cache_busts, Some(0));
+        assert!(r1.delta.total_input_saved_pct.unwrap() >= 25.0);
         assert!(r1.delta.cost_saved_pct.unwrap_or(0.0) >= 35.0);
         let md = format_markdown(&r1);
         assert!(md.contains("Recodeing Cost & Token-Efficiency Benchmark"));
         assert!(md.contains("3/3"));
+        assert_eq!(show_cost(None), "unpriced");
+        assert_eq!(show_cost(Some(1_200)), "$0.0012");
+        assert_eq!(show_cost(Some(20)), "<$0.0001", "not nothing");
     }
 
     #[tokio::test]
@@ -646,13 +427,69 @@ mod tests {
         assert_eq!(report.recode.passed, 6);
         let unplugged = report.unplugged.as_ref().expect("unplugged summary");
         assert_eq!(unplugged.passed, 6);
-        assert_eq!(unplugged.cache_busts, 0);
+        assert_eq!(unplugged.cache_busts, Some(0));
         assert!(
-            unplugged.total_input_tokens < report.naive.total_input_tokens,
+            unplugged.total_input_tokens.unwrap() < report.naive.total_input_tokens.unwrap(),
             "unplugged harness should use far fewer input tokens than naive loop"
         );
         let md = format_markdown(&report);
         assert!(md.contains("Recodeing `--unplugged`"));
         assert!(md.contains("6/6"));
+    }
+
+    async fn live(steps: Vec<MockStep>) -> (serde_json::Value, String) {
+        let target = LiveBenchTarget {
+            provider: Arc::new(MockProvider::with_steps("live", steps)),
+            model: "some-model".to_owned(),
+            max_cost_micro_usd: None,
+        };
+        let report = run_benchmark("some-model", Some(&target)).await.unwrap();
+        (
+            serde_json::to_value(&report).unwrap(),
+            format_markdown(&report),
+        )
+    }
+
+    #[tokio::test]
+    async fn what_a_live_provider_does_not_report_is_unknown_and_not_zero() {
+        let (report, table) = live(vec![MockStep::text("I did nothing."); 40]).await;
+        for part in [&report["naive"], &report["recode"], &report["tasks"][0]] {
+            for field in [
+                "fresh_input_tokens",
+                "cache_read_tokens",
+                "total_input_tokens",
+                "output_tokens",
+                "cache_hit_pct",
+                "cache_busts",
+                "cost_micro_usd",
+            ] {
+                assert!(part[field].is_null(), "{field}: {part}");
+            }
+        }
+        assert!(report["delta"]["total_input_saved_pct"].is_null());
+        assert!(
+            table.contains("| **Total Input Tokens** | unknown | unknown | n/a |"),
+            "{table}"
+        );
+        assert!(
+            table.contains("| **Mid-Turn Cache Busts** | unknown | unknown | n/a |"),
+            "{table}"
+        );
+        assert!(
+            !table.contains("--offline"),
+            "a live run cannot be repeated offline: {table}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_task_that_only_the_baseline_passed_is_called_a_regression() {
+        let mut steps = (cases_for_suite(BenchSuite::Core)[0].script)();
+        steps.extend(vec![MockStep::text("I did nothing."); 40]);
+        let (report, table) = live(steps).await;
+        assert_eq!(
+            (&report["naive"]["passed"], &report["recode"]["passed"]),
+            (&json!(1), &json!(0))
+        );
+        assert!(table.contains("| 1/3 | 0/3 | 1 regression |"), "{table}");
     }
 }

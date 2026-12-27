@@ -1,18 +1,18 @@
 //! `orbd` worker backend: executes bounded bot tasks inside colocated Linux Docker + nftables
 //! Orbs with hard USD caps, egress allowlists, independent verification, and Portal previews.
 //!
-//! Uses deterministic `root_goal_id == submission_key` matching so restarting the controller mid-
-//! submit reattaches to the already-accepted `orbd` run instead of starting and billing a second.
+//! The submission key is the run's root goal in `orbd`. By it a controller finds the run that an
+//! earlier one started and did not live to write down, instead of starting and billing a second.
 
 use crate::backend::{BackendOutcome, BackendStatus, Submission, WorkerBackend, WorkerRequest};
 use crate::error::{BotsError, Result};
 use crate::model::{Bot, Run, Task};
+use recode_core::dollars::{Digits, dollars, micro_usd};
 use recode_ffi::ProcessOptions;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-const DEFAULT_MAX_USD: f64 = 2.0;
 const ORBD_CMD_TIMEOUT_MS: u64 = 120_000;
 
 /// Minimal subprocess boundary for invoking `orbd` (injectable for deterministic offline tests).
@@ -175,47 +175,43 @@ impl OrbdBackend {
         format!("rbot-{short_bot}-{short_task}").to_ascii_lowercase()
     }
 
-    /// Look up an already-accepted run matching `submission_key` so retries never double-start.
-    fn find_existing_run(&self, home: &Path, submission_key: &str) -> Result<Option<String>> {
-        let out = self
-            .exec
-            .run(home, &["agent".into(), "list".into()])
-            .unwrap_or_default();
-        for line in out.lines() {
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
+    /// The run in `orb` that `orbd` took under `submission_key`, if any. `orbd agent list` prints
+    /// text for people: the id, the orb, then figures, without the key. So every run of the orb is
+    /// asked for its status, the newest first. A list in JSON is understood too.
+    fn find_existing_run(
+        &self,
+        home: &Path,
+        orb: &str,
+        submission_key: &str,
+    ) -> Result<Option<String>> {
+        let listed = self.exec.run(home, &["agent".into(), "list".into()])?;
+        let is_ours = |run: &serde_json::Value| {
+            run.get("root_goal_id").and_then(|key| key.as_str()) == Some(submission_key)
+        };
+        if let Ok(runs) = serde_json::from_str::<Vec<serde_json::Value>>(listed.trim()) {
+            let ours = runs.into_iter().find(is_ours);
+            return Ok(ours.and_then(|run| Some(run.get("id")?.as_str()?.to_owned())));
+        }
+        for line in listed.lines().rev() {
+            let mut columns = line.split_whitespace();
+            // The start of a goal may hold a line break, so not every line is a run.
+            let Some(id) = columns.next().filter(|id| id.starts_with("run-")) else {
                 continue;
-            }
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
-                if let Some(arr) = val.as_array() {
-                    for entry in arr {
-                        if entry.get("root_goal_id").and_then(|v| v.as_str())
-                            == Some(submission_key)
-                            && let Some(id) = entry
-                                .get("id")
-                                .or_else(|| entry.get("run"))
-                                .and_then(|v| v.as_str())
-                        {
-                            return Ok(Some(id.to_owned()));
-                        }
-                    }
-                } else if val.get("root_goal_id").and_then(|v| v.as_str()) == Some(submission_key)
-                    && let Some(id) = val
-                        .get("id")
-                        .or_else(|| val.get("run"))
-                        .and_then(|v| v.as_str())
-                {
-                    return Ok(Some(id.to_owned()));
-                }
-            }
-            if trimmed.contains(submission_key)
-                && let Some(first) = trimmed.split_whitespace().next()
-                && !first.is_empty()
-            {
-                return Ok(Some(first.to_owned()));
+            };
+            if columns.next() == Some(orb) && is_ours(&self.status(home, id)?) {
+                return Ok(Some(id.to_owned()));
             }
         }
         Ok(None)
+    }
+
+    /// What `orbd` says about one of its runs.
+    fn status(&self, home: &Path, id: &str) -> Result<serde_json::Value> {
+        let stdout = self
+            .exec
+            .run(home, &["agent".into(), "status".into(), id.into()])?;
+        serde_json::from_str(stdout.trim())
+            .map_err(|e| BotsError::Process(format!("invalid orbd status json: {e}")))
     }
 
     fn ensure_orb(&self, home: &Path, orb: &str, req: &WorkerRequest) -> Result<()> {
@@ -289,10 +285,18 @@ impl OrbdBackend {
 }
 
 fn usd_to_micro(usd: f64) -> Option<i64> {
-    if !usd.is_finite() || usd < 0.0 {
-        return None;
-    }
-    Some((usd * 1_000_000.0).round() as i64)
+    micro_usd(usd).and_then(|micro| i64::try_from(micro).ok())
+}
+
+/// What a run cost, from `orbd`'s usage figures. A model call whose answer was lost may still have
+/// been billed, and `orbd` keeps the most it could cost apart, in `lost_cost_upper_usd`; it is
+/// counted, as `orbd` counts it against the run's own cap. A figure that cannot be read makes the
+/// whole cost unknown. An `orbd` too old to report lost calls has none to report.
+fn run_cost(usage: &serde_json::Value) -> Option<i64> {
+    let micro = |figure: &serde_json::Value| figure.as_f64().and_then(usd_to_micro);
+    let answered = micro(usage.get("cost_usd")?)?;
+    let lost = usage.get("lost_cost_upper_usd").map_or(Some(0), micro)?;
+    answered.checked_add(lost)
 }
 
 fn parse_run_id(stdout: &str) -> Option<String> {
@@ -333,7 +337,12 @@ impl WorkerBackend for OrbdBackend {
     fn submit(&self, req: &WorkerRequest) -> Result<Submission> {
         let home = self.resolve_home(&req.bot)?;
         let orb = self.orb_name(&req.bot, &req.task);
-        if let Some(existing_id) = self.find_existing_run(&home, &req.submission_key)? {
+        // No agent was started yet, so these failures are certain to have cost nothing.
+        let not_started = |e: BotsError| BotsError::Environment(e.to_string());
+        let existing = self
+            .find_existing_run(&home, &orb, &req.submission_key)
+            .map_err(not_started)?;
+        if let Some(existing_id) = existing {
             let preview_url = self.portal_url(&home, &orb, &req.bot);
             return Ok(Submission {
                 external_id: existing_id,
@@ -341,7 +350,7 @@ impl WorkerBackend for OrbdBackend {
                 preview_url,
             });
         }
-        self.ensure_orb(&home, &orb, req)?;
+        self.ensure_orb(&home, &orb, req).map_err(not_started)?;
         let model = req
             .bot
             .model
@@ -354,13 +363,7 @@ impl WorkerBackend for OrbdBackend {
                     "orbd backend requires a concrete bot model id (set bot.model.model or worker_model)".into(),
                 )
             })?;
-        let max_usd = req
-            .bot
-            .cloud
-            .orbd
-            .max_micro_usd_per_task
-            .map(|m| (m as f64) / 1_000_000.0)
-            .unwrap_or(DEFAULT_MAX_USD);
+        let max_usd = req.spend_cap_micro_usd as f64 / 1_000_000.0;
         let deadline_secs = (req.task.max_runtime_ms / 1000).max(60);
         let kind = if req.task.mode == "investigate" {
             "investigate"
@@ -380,7 +383,8 @@ impl WorkerBackend for OrbdBackend {
             "--root-goal".into(),
             req.submission_key.clone(),
             "--max-usd".into(),
-            format!("{max_usd:.4}"),
+            // To the micro-dollar, so that it is never rounded up past the cap.
+            format!("{max_usd:.6}"),
             "--max-turns".into(),
             req.task.max_requests.to_string(),
             "--deadline-secs".into(),
@@ -440,17 +444,20 @@ impl WorkerBackend for OrbdBackend {
         })
     }
 
+    fn find(&self, run: &Run, bot: &Bot, task: &Task) -> Result<Option<String>> {
+        let Some(key) = &run.submission_key else {
+            return Ok(None);
+        };
+        self.find_existing_run(&self.resolve_home(bot)?, &self.orb_name(bot, task), key)
+    }
+
     fn poll(&self, run: &Run, bot: &Bot) -> Result<BackendStatus> {
         let home = self.resolve_home(bot)?;
         let ext = run
             .external_id
             .as_deref()
             .ok_or_else(|| BotsError::Invalid(format!("orbd run {} has no external_id", run.id)))?;
-        let stdout = self
-            .exec
-            .run(&home, &["agent".into(), "status".into(), ext.into()])?;
-        let json: serde_json::Value = serde_json::from_str(stdout.trim())
-            .map_err(|e| BotsError::Process(format!("invalid orbd status json: {e}")))?;
+        let json = self.status(&home, ext)?;
         let state = json
             .get("state")
             .and_then(|v| v.as_str())
@@ -462,10 +469,7 @@ impl WorkerBackend for OrbdBackend {
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
         let usage = json.get("usage");
-        let cost_micro_usd = usage
-            .and_then(|u| u.get("cost_usd"))
-            .and_then(|v| v.as_f64())
-            .and_then(usd_to_micro);
+        let cost_micro_usd = usage.and_then(run_cost);
         let turns = usage.and_then(|u| u.get("turns")).and_then(|v| v.as_i64());
         let prompt_tokens = usage
             .and_then(|u| u.get("prompt_tokens"))
@@ -581,7 +585,8 @@ impl WorkerBackend for OrbdBackend {
             .or_else(|| self.portal_url(&home, &orb, bot));
         let summary = if ok {
             let cost_str = cost_micro_usd
-                .map(|c| format!(" (${:.4})", (c as f64) / 1_000_000.0))
+                .and_then(|cost| u64::try_from(cost).ok())
+                .map(|cost| format!(" ({})", dollars(cost, Digits::Four)))
                 .unwrap_or_default();
             format!(
                 "orbd run {ext} finished ({state}){cost_str}.{}",

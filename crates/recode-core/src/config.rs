@@ -148,8 +148,8 @@ pub struct Connection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub script: Option<String>,
     /// What a request costs on this connection, for models Recodeing's price table does not
-    /// know, such as a local model. Without it their cost is unknown, and a spend ceiling stops
-    /// the take after their first request.
+    /// know, such as a local model. Without it their cost is unknown, and under a spend
+    /// ceiling no request to them is sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price: Option<ConnectionPrice>,
 }
@@ -189,8 +189,9 @@ impl ConnectionPrice {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GateMode {
-    /// Ask before every tool that changes something. The default: someone who has not chosen a
-    /// mode is asked. A run that cannot ask refuses those tools instead of waiting.
+    /// Ask before every tool that changes something. The default of code that names no mode, and
+    /// not of a person who has chosen none: `recode` gives them [`GateMode::Workspace`]. A run
+    /// that cannot ask refuses those tools instead of waiting.
     #[default]
     Ask,
     /// Work freely inside the project roots; ask before writing outside them and before
@@ -271,7 +272,7 @@ pub struct GateSettings {
     /// In `workspace` mode, auto-approve safe read-only/dev shell commands (`rg`, `fd`,
     /// `git status`, `git diff`, `cargo test`, etc.) while gating unrecognized or mutating commands.
     pub dev_allowlist: bool,
-    /// Hard-block `git push` commands at the floor (such as under `--no-push` or `--full-auto`).
+    /// Refuse `git push` and other commands that send commits away (`--no-push`, `--full-auto`).
     pub block_git_push: bool,
     /// Hard-block unbounded giant shell output dumps (`env`, unpaged `find`/`git log -p`, `cat` on lockfiles).
     pub block_giant_dumps: bool,

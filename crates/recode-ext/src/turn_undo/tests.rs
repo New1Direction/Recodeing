@@ -1,5 +1,6 @@
 //! Undo and redo of single turns.
 
+use super::look::MAX_WORKSPACE_FILES;
 use super::*;
 
 #[test]
@@ -20,7 +21,7 @@ fn turn_undo_and_redo_restore_created_modified_deleted_and_app_db_without_git() 
         fs::write(proj.join(".recode/app-db.json"), "{\"todos\":[1,2]}").unwrap();
     }
 
-    let st = status_with_base(&proj, &undo_base);
+    let st = status_with_base(&proj, &undo_base).unwrap();
     assert!(st.can_undo);
     assert!(!st.can_redo);
     assert_eq!(st.undo_entries.len(), 1);
@@ -112,6 +113,26 @@ fn undo_leaves_files_alone_that_only_came_under_the_file_limit() {
     }
 }
 
+/// No copy is kept of what lies beyond the limit, but nothing that happens there goes unsaid.
+#[test]
+fn every_change_beyond_the_file_limit_is_named() {
+    let (_tmp, project, undo) = place();
+    for i in 0..MAX_WORKSPACE_FILES + 5 {
+        fs::write(project.join(format!("f{i:05}.txt")), format!("{i}")).unwrap();
+    }
+    let beyond = |more: usize| format!("f{:05}.txt", MAX_WORKSPACE_FILES + more);
+    let guard = TurnUndoGuard::capture(&project, &undo, "beyond the limit");
+    fs::write(project.join("f00000.txt"), "within it").unwrap();
+    fs::write(project.join(beyond(1)), "changed").unwrap();
+    fs::remove_file(project.join(beyond(3))).unwrap();
+    fs::write(project.join(beyond(9)), "made").unwrap();
+    drop(guard);
+    let undone = undo_with_base(&project, &undo, None).unwrap();
+    assert_eq!(undone.files_changed, ["f00000.txt"]);
+    assert_eq!(undone.missed, [beyond(1), beyond(3), beyond(9)]);
+    assert_eq!(fs::read(project.join("f00000.txt")).unwrap(), b"0");
+}
+
 #[test]
 fn undo_refuses_to_overwrite_an_edit_made_after_the_turn() {
     let (_tmp, project, undo) = place();
@@ -133,4 +154,89 @@ fn undo_refuses_to_overwrite_an_edit_made_after_the_turn() {
     fs::write(project.join("b.txt"), "after").unwrap();
     undo_with_base(&project, &undo, None).unwrap();
     assert_eq!(fs::read_to_string(project.join("b.txt")).unwrap(), "before");
+}
+
+/// What a turn that does a bit of everything leaves in the journal: the changes, whether the app
+/// database is among them, and the files it could not keep.
+#[cfg(unix)]
+fn busy_turn(
+    guard: impl FnOnce(&Path, &Path) -> TurnUndoGuard,
+) -> (Vec<TurnFileDelta>, bool, Vec<Vec<String>>) {
+    use std::os::unix::fs::PermissionsExt;
+    let (_tmp, project, undo) = place();
+    fs::create_dir_all(project.join("src/deep")).unwrap();
+    fs::create_dir_all(project.join(".recode")).unwrap();
+    for name in [
+        "a",
+        "b",
+        "mode",
+        "gone",
+        "swapped",
+        "src/kept",
+        "src/deep/moved",
+    ] {
+        fs::write(project.join(name), format!("{name} before")).unwrap();
+    }
+    fs::write(project.join(".recode/app-db.json"), "{}").unwrap();
+    fs::write(project.join("large"), "x".repeat(600 * 1024)).unwrap();
+    fs::write(project.join("grows"), "small").unwrap();
+    let guard = guard(&project, &undo);
+    // Long enough for the slowest clock of a common file system.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(project.join("a"), "a after!").unwrap();
+    // Written again with what it held: no change.
+    fs::write(project.join("b"), "b before").unwrap();
+    fs::set_permissions(project.join("mode"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::remove_file(project.join("gone")).unwrap();
+    // Another file under the old name, with the same size.
+    fs::write(project.join("next"), "swapped behind").unwrap();
+    fs::rename(project.join("next"), project.join("swapped")).unwrap();
+    fs::rename(project.join("src/deep/moved"), project.join("src/moved")).unwrap();
+    fs::write(project.join(".recode/app-db.json"), "[]").unwrap();
+    fs::write(project.join("large"), "y".repeat(600 * 1024)).unwrap();
+    fs::write(project.join("grows"), "z".repeat(600 * 1024)).unwrap();
+    drop(guard);
+    let journal = read_journal(&project_bucket_dir(&undo, &project)).unwrap();
+    let missed: Vec<_> = journal
+        .missed
+        .into_iter()
+        .map(|missed| missed.files)
+        .collect();
+    let entry = journal.undo_stack.into_iter().next().unwrap();
+    (entry.files, entry.touches_app_db, missed)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_turn_records_what_changed_and_nothing_else() {
+    let (files, app_db, missed) =
+        busy_turn(|project, undo| TurnUndoGuard::capture(project, undo, "a turn"));
+    let digest = |text: &str| Some(sha256_hex(text.as_bytes()));
+    let changed: Vec<_> = files
+        .iter()
+        .map(|file| {
+            (
+                file.path.as_str(),
+                file.before_blob.clone(),
+                file.after_blob.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        changed,
+        [
+            (".recode/app-db.json", digest("{}"), digest("[]")),
+            ("a", digest("a before"), digest("a after!")),
+            ("gone", digest("gone before"), None),
+            ("src/deep/moved", digest("src/deep/moved before"), None),
+            ("src/moved", None, digest("src/deep/moved before")),
+            (
+                "swapped",
+                digest("swapped before"),
+                digest("swapped behind")
+            ),
+        ]
+    );
+    assert!(app_db);
+    assert_eq!(missed, [["grows", "large"]]);
 }

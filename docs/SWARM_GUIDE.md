@@ -31,6 +31,8 @@ Click any member card or graph node to open the slide-over **Inspector** drawer:
 - Inspect the member's brief, turn transcripts, and live worktree status.
 - View the bounded redacted **Git Diff** (`GET /api/swarms/{id}/members/{name}/diff`).
 - Click **Merge Branch** (`POST /api/swarms/{id}/members/{name}/merge`) to commit uncommitted worktree edits and merge the worker branch cleanly back into your main workspace.
+- **Kill** ends a member and removes its worktree. Its branch stays. When the worktree has work that is not on the branch, nothing is ended and the page asks first. Over HTTP, the `kill` action and `DELETE /api/swarms/{id}` answer with the code `unsaved_work`, and go on with `"discard_work": true` or `?discard_work=true`.
+- A member that is to have a worktree (`share`, `branch`) and cannot get one is not added. In a project without a Git commit there are no worktrees, and its workers share the project folder.
 
 ### Coordinator Tool (`swarm`) & Limits
 

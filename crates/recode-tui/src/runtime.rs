@@ -1,80 +1,41 @@
 //! Interactive event loop tying crossterm terminal I/O to `Agent`.
 
 use crate::TuiConfig;
-use crate::bridge::{BridgeEnvelope, BridgeServer};
+use crate::bridge::BridgeEnvelope;
 use crate::render::draw;
-use crate::state::{AppState, SandboxCommand, StatusInfo, UiAction, display_path};
+use crate::state::{AppState, UiAction};
 use crossterm::cursor::{Hide, Show};
-use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste, Event, EventStream};
+use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste, Event};
 use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
-use futures_util::StreamExt;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
-use recode_agent::{Agent, ApprovalRequest, ChoiceRequest, TurnObservation, Update};
-use recode_core::checklist::Checklist;
-use recode_core::paths::Dirs;
+use recode_agent::Agent;
 use recode_core::sandbox::SandboxPreset;
-use recode_core::{Answer, CancellationToken, ToolCall, ToolOutput, Usage};
 use recode_tools::sandbox::SandboxHandle;
 use std::io::{self, Stdout};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
 mod helpers;
+mod input;
+mod messages;
 mod rewind;
 mod sandbox;
+mod start;
+mod turn;
 use helpers::{
-    apply_model_switch, apply_redo_action, apply_undo_action, apply_until_spec, apply_web_teleport,
-    collect_workspace_files, handle_bridge_envelope, open_resume_picker, resume_saved_take,
-    run_inline_shell, say_what_a_crash_left,
+    apply_model_switch, apply_until_spec, apply_web_teleport, handle_bridge_envelope,
+    open_resume_picker, resume_saved_take, run_inline_shell,
 };
-use rewind::{open_rewind_picker, rewind};
+use input::Input;
+use rewind::{open_rewind_picker, redo, rewind, undo};
 use sandbox::handle_sandbox_action;
 
 pub use crate::error::TuiError;
-
-enum AgentMsg {
-    TextDelta(String),
-    ThinkingDelta(String),
-    AssistantMessage(recode_core::Message),
-    ToolStarted(ToolCall),
-    ToolFinished(ToolCall, ToolOutput, u64),
-    ModelCompleted(Usage, Option<u64>),
-    Bounced(Option<u64>, Option<u64>),
-    Notice(String),
-    Meter(String),
-    /// A background helper's report: its id, the tool that started it, and its output.
-    HelperReport(String, String, ToolOutput),
-}
-
-enum ActiveQuestion {
-    Approval(ApprovalRequest),
-    Choice(ChoiceRequest),
-}
-
-impl ActiveQuestion {
-    fn question(&self) -> &recode_core::Question {
-        match self {
-            Self::Approval(req) => &req.question,
-            Self::Choice(req) => &req.question,
-        }
-    }
-
-    fn answer(self, answer: Answer) {
-        match self {
-            Self::Approval(req) => {
-                let _ = req.answer(answer);
-            }
-            Self::Choice(req) => {
-                let _ = req.answer(answer);
-            }
-        }
-    }
-}
 
 pub(crate) struct TerminalGuard {
     pub(crate) terminal: Terminal<CrosstermBackend<Stdout>>,
@@ -92,9 +53,7 @@ impl TerminalGuard {
         match Terminal::new(backend) {
             Ok(terminal) => Ok(Self { terminal }),
             Err(err) => {
-                let mut out = io::stdout();
-                let _ = execute!(out, Show, DisableBracketedPaste, LeaveAlternateScreen);
-                let _ = disable_raw_mode();
+                leave_screen();
                 Err(err)
             }
         }
@@ -103,44 +62,73 @@ impl TerminalGuard {
 
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
-        let _ = execute!(
-            self.terminal.backend_mut(),
-            Show,
-            DisableBracketedPaste,
-            LeaveAlternateScreen
-        );
-        let _ = disable_raw_mode();
+        leave_screen();
     }
 }
 
-fn apply_agent_msg(state: &mut AppState, msg: AgentMsg) {
-    match msg {
-        AgentMsg::TextDelta(delta) => state.on_text_delta(&delta),
-        AgentMsg::ThinkingDelta(delta) => state.on_thinking_delta(&delta),
-        AgentMsg::AssistantMessage(message) => state.on_assistant_message(&message),
-        AgentMsg::ToolStarted(call) => state.on_tool_started(&call),
-        AgentMsg::ToolFinished(call, output, duration_ms) => {
-            let sync_path = if call.name == "checklist_update" && !output.is_error {
-                state
-                    .checklist
-                    .as_ref()
-                    .and_then(|cl| cl.source_path.clone())
-            } else {
-                None
-            };
-            state.on_tool_finished(&call, &output, duration_ms);
-            if let Some(path) = sync_path
-                && let Ok(reloaded) = Checklist::load(&path)
-            {
-                state.sync_checklist(reloaded);
-            }
-        }
-        AgentMsg::ModelCompleted(usage, window) => state.on_model_completed(usage, window),
-        AgentMsg::Bounced(before, after) => state.on_bounced(before, after),
-        AgentMsg::Notice(text) => state.push_notice(&text, false),
-        AgentMsg::Meter(line) => state.push_meter(&line),
-        AgentMsg::HelperReport(id, tool, output) => state.on_helper_report(&id, &tool, &output),
+/// Gives the terminal back as [`run`] found it. Also for a program that ends while the screen is open.
+pub fn leave_screen() {
+    // First: the rest is written, and that takes forever when the terminal has stopped reading.
+    let _ = disable_raw_mode();
+    let _ = execute!(
+        io::stdout(),
+        Show,
+        DisableBracketedPaste,
+        LeaveAlternateScreen
+    );
+}
+
+/// The open screen, and what is typed into it.
+struct Ui {
+    guard: TerminalGuard,
+    state: AppState,
+    input: Input,
+    /// Requests of a program that looks at the screen, if one may.
+    bridge: Option<mpsc::Receiver<BridgeEnvelope>>,
+}
+
+impl Ui {
+    fn draw(&mut self) -> io::Result<()> {
+        self.guard.terminal.draw(|frame| draw(frame, &self.state))?;
+        Ok(())
     }
+
+    /// What to do next. Everything but an action itself is dealt with here.
+    async fn next_action(&mut self) -> io::Result<UiAction> {
+        tokio::select! {
+            Some(envelope) = recv_bridge(&mut self.bridge) => {
+                let size = current_size(&self.guard);
+                let action = handle_bridge_envelope(envelope, &mut self.state, size);
+                self.draw()?;
+                Ok(action)
+            }
+            event = self.input.next() => Ok(match event {
+                Some(Event::Key(key)) => self.state.handle_key(key),
+                Some(event) => {
+                    self.pasted_or_resized(event)?;
+                    UiAction::None
+                }
+                None => UiAction::Quit,
+            }),
+        }
+    }
+
+    /// Every event but a key.
+    fn pasted_or_resized(&mut self, event: Event) -> io::Result<()> {
+        match event {
+            Event::Paste(text) => self.state.handle_paste(&text),
+            Event::Resize(..) => self.guard.terminal.autoresize()?,
+            _ => return Ok(()),
+        }
+        self.draw()
+    }
+}
+
+/// The sandbox that was opened from the screen.
+#[derive(Default)]
+struct OpenSandbox {
+    handle: Option<Arc<SandboxHandle>>,
+    preset: Option<SandboxPreset>,
 }
 
 async fn recv_bridge(rx: &mut Option<mpsc::Receiver<BridgeEnvelope>>) -> Option<BridgeEnvelope> {
@@ -157,590 +145,118 @@ fn current_size(guard: &TerminalGuard) -> (u16, u16) {
     }
 }
 
-fn resolve_checklist_path(workspace_root: &std::path::Path, path: &std::path::Path) -> PathBuf {
-    if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        workspace_root.join(path)
-    }
-}
-
-/// Apply buffered transcript updates before status-bar token updates so Row 0 changes do not
-/// interleave mid-token in differential ANSI renders.
-fn drain_and_draw_agent_msgs(
-    state: &mut AppState,
-    guard: &mut TerminalGuard,
-    first: Option<AgentMsg>,
-    msg_rx: &mut mpsc::UnboundedReceiver<AgentMsg>,
-) -> io::Result<()> {
-    let mut deferred_status = Vec::new();
-    let mut drew_content = false;
-    for msg in first
-        .into_iter()
-        .chain(std::iter::from_fn(|| msg_rx.try_recv().ok()))
-    {
-        if matches!(msg, AgentMsg::ModelCompleted(_, _)) {
-            deferred_status.push(msg);
-        } else {
-            apply_agent_msg(state, msg);
-            drew_content = true;
-        }
-    }
-    if drew_content {
-        guard.terminal.draw(|frame| draw(frame, state))?;
-    }
-    if !deferred_status.is_empty() {
-        for msg in deferred_status {
-            apply_agent_msg(state, msg);
-        }
-        guard.terminal.draw(|frame| draw(frame, state))?;
-    }
-    Ok(())
-}
-
 pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiError> {
-    let mut guard = TerminalGuard::enter()?;
-    let take_id = agent.current_take_id().as_str().to_owned();
-    let workspace_root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let mut state = AppState::with_themes(
-        StatusInfo {
-            model: config.model.clone(),
-            provider: config.provider.clone(),
-            mode: "smart".into(),
-            gate_mode: config.gate_mode.clone(),
-            take_id,
-            context_used: None,
-            context_window: None,
-            total_input_tokens: 0,
-            total_output_tokens: 0,
-            running: false,
-            show_thinking: config.show_thinking,
-            spinner_tick: 0,
-            project: Some(display_path(&workspace_root, home.as_deref())),
-            booth: config.booth.clone(),
-            network: config.network.clone(),
-            unplugged: config.unplugged,
-        },
-        config.startup_notices.clone(),
-        config.theme.clone(),
-        config.available_themes.clone(),
-    );
-
-    state.set_available_models(config.available_models.clone());
-    state.current_effort = agent.current_effort();
-    state.set_workspace_files(collect_workspace_files(&workspace_root, 200));
-    refresh_riffs(agent, &mut state).await;
-    say_what_a_crash_left(agent, &mut state);
-
-    if let Some(ref cl_path) = config.checklist_path {
-        let resolved = resolve_checklist_path(&workspace_root, cl_path);
-        match Checklist::load(&resolved) {
-            Ok(cl) => {
-                let count = cl.items.len();
-                agent.set_checklist_path(Some(resolved.clone()));
-                state.set_checklist(Some(cl));
-                state.push_notice(
-                    &format!(
-                        "Loaded QA checklist: {} ({count} items · Ctrl-B or Tab to focus)",
-                        resolved.display()
-                    ),
-                    false,
-                );
-            }
-            Err(err) => {
-                state.push_notice(
-                    &format!("Could not load checklist {}: {err}", resolved.display()),
-                    true,
-                );
-            }
-        }
-    }
-
-    let (_bridge_server, mut bridge_rx) = if let Some(ref sock_path) = config.mcp_socket {
-        match BridgeServer::bind(sock_path.clone()) {
-            Ok((srv, rx)) => {
-                state.push_notice(
-                    &format!(
-                        "MCP TUI bridge listening at {} — attach with: recode mcp serve --attach {}",
-                        sock_path.display(),
-                        sock_path.display()
-                    ),
-                    false,
-                );
-                (Some(srv), Some(rx))
-            }
-            Err(err) => {
-                state.push_notice(&format!("Could not start MCP TUI bridge: {err}"), true);
-                (None, None)
-            }
-        }
-    } else {
-        (None, None)
+    let guard = TerminalGuard::enter()?;
+    let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let mut state = start::first_state(agent, &config, &root).await;
+    let (_server, bridge) = start::open_bridge(&config, &mut state).unzip();
+    let mut ui = Ui {
+        guard,
+        state,
+        input: Input::until(config.stop.clone()),
+        bridge,
     };
-
-    guard.terminal.draw(|frame| draw(frame, &state))?;
-
-    let mut term_events = EventStream::new();
-    let mut next_action = UiAction::None;
-    let mut active_sandbox: Option<Arc<SandboxHandle>> = None;
-    let mut active_sandbox_preset: Option<SandboxPreset> = None;
-
-    while !state.should_quit {
-        let action = if !matches!(next_action, UiAction::None) {
-            std::mem::replace(&mut next_action, UiAction::None)
-        } else {
-            tokio::select! {
-                Some(env) = recv_bridge(&mut bridge_rx) => {
-                    let act = handle_bridge_envelope(env, &mut state, current_size(&guard));
-                    guard.terminal.draw(|frame| draw(frame, &state))?;
-                    act
-                }
-                maybe_ev = term_events.next() => {
-                    match maybe_ev {
-                        Some(Ok(Event::Key(key))) => state.handle_key(key),
-                        Some(Ok(Event::Paste(text))) => {
-                            state.handle_paste(&text);
-                            UiAction::None
-                        }
-                        Some(Ok(Event::Resize(_, _))) => {
-                            guard.terminal.autoresize()?;
-                            UiAction::None
-                        }
-                        Some(Ok(_)) => UiAction::None,
-                        Some(Err(_)) | None => UiAction::Quit,
-                    }
-                }
-            }
+    ui.draw()?;
+    let mut sandbox = OpenSandbox::default();
+    let mut next = None;
+    while !ui.state.should_quit {
+        let action = match next.take() {
+            Some(waiting) => waiting,
+            None => ui.next_action().await?,
         };
+        if matches!(action, UiAction::Quit) {
+            break;
+        }
+        next = act(agent, &mut ui, &mut sandbox, &mut config, &root, action).await?;
+    }
+    if let Some(open) = sandbox.handle.take() {
+        let _ = tokio::task::spawn_blocking(move || open.stop()).await;
+    }
+    Ok(())
+}
 
-        match action {
-            UiAction::Quit => break,
-            UiAction::None | UiAction::CancelTurn | UiAction::AnswerModal(_) => {
-                guard.terminal.draw(|frame| draw(frame, &state))?;
-            }
-            UiAction::SwitchModel(target) => {
-                apply_model_switch(agent, &mut state, &config.model_switcher, &target);
-                guard.terminal.draw(|frame| draw(frame, &state))?;
-            }
-            UiAction::OpenResumePicker => {
-                open_resume_picker(agent, &mut state).await;
-                guard.terminal.draw(|frame| draw(frame, &state))?;
-            }
-            UiAction::ResumeTake(take_id) => {
-                resume_saved_take(agent, &mut state, &take_id).await;
-                refresh_riffs(agent, &mut state).await;
-                guard.terminal.draw(|frame| draw(frame, &state))?;
-            }
-            UiAction::SetEffort(effort) => {
-                agent.set_effort(effort);
-                state.apply_effort(effort);
-                guard.terminal.draw(|frame| draw(frame, &state))?;
-            }
-            UiAction::SetAccess(level) => {
-                config.access.apply(agent, &mut state, &level);
-                guard.terminal.draw(|frame| draw(frame, &state))?;
-            }
-            UiAction::SetUntil(spec) => {
-                apply_until_spec(agent, &mut state, spec);
-                guard.terminal.draw(|frame| draw(frame, &state))?;
-            }
-            UiAction::TeleportWeb => {
-                apply_web_teleport(&mut state, &config.web_teleporter);
-                guard.terminal.draw(|frame| draw(frame, &state))?;
-            }
-            UiAction::UndoTurn(arg) => {
-                apply_undo_action(&workspace_root, &mut state, arg.as_deref());
-                guard.terminal.draw(|frame| draw(frame, &state))?;
-            }
-            UiAction::RedoTurn => {
-                apply_redo_action(&workspace_root, &mut state);
-                guard.terminal.draw(|frame| draw(frame, &state))?;
-            }
-            UiAction::LoadChecklist(path) => {
-                let resolved = resolve_checklist_path(&workspace_root, &path);
-                match Checklist::load(&resolved) {
-                    Ok(cl) => {
-                        let count = cl.items.len();
-                        agent.set_checklist_path(Some(resolved.clone()));
-                        state.set_checklist(Some(cl));
-                        state.push_notice(
-                            &format!(
-                                "Loaded QA checklist {} ({count} items).",
-                                resolved.display()
-                            ),
-                            false,
-                        );
-                    }
-                    Err(err) => {
-                        state.push_notice(
-                            &format!("Cannot load checklist {}: {err}", resolved.display()),
-                            true,
-                        );
-                    }
-                }
-                guard.terminal.draw(|frame| draw(frame, &state))?;
-            }
-            UiAction::SaveChecklist => {
-                if let Some(cl) = &state.checklist
-                    && cl.source_path.is_some()
-                    && let Err(err) = cl.save()
-                {
-                    state.push_notice(&format!("Failed saving checklist: {err}"), true);
-                }
-                guard.terminal.draw(|frame| draw(frame, &state))?;
-            }
-            UiAction::CopyClipboard { text, summary } => {
-                match crate::file_copy::write_system_clipboard(&text) {
-                    Ok(()) => state.push_notice(&summary, false),
-                    Err(err) => state.push_notice(&err, true),
-                }
-                guard.terminal.draw(|frame| draw(frame, &state))?;
-            }
-            UiAction::InlineShell(cmd) => {
-                let (output, ok) = run_inline_shell(&workspace_root, &cmd).await;
-                state.push_shell_output(&cmd, &output, ok);
-                guard.terminal.draw(|frame| draw(frame, &state))?;
-            }
-            UiAction::OpenRewindPicker => {
-                open_rewind_picker(agent, &mut state).await;
-                guard.terminal.draw(|frame| draw(frame, &state))?;
-            }
-            UiAction::Rewind(request) => {
-                rewind(agent, &mut state, &request).await;
-                refresh_riffs(agent, &mut state).await;
-                guard.terminal.draw(|frame| draw(frame, &state))?;
-            }
-            UiAction::Sandbox(sb_cmd) => {
-                handle_sandbox_action(
-                    &mut state,
-                    &mut guard,
-                    &mut active_sandbox,
-                    &mut active_sandbox_preset,
-                    sb_cmd,
-                )
-                .await?;
-            }
-            UiAction::Mcp(args) => {
-                match agent.mcp_command(&args).await {
-                    Ok(text) => state.push_notice(&text, false),
-                    Err(err) => state.push_notice(&err.to_string(), true),
-                }
-                guard.terminal.draw(|frame| draw(frame, &state))?;
-            }
-            UiAction::Handoff(goal) => {
-                state.begin_turn();
-                guard.terminal.draw(|frame| draw(frame, &state))?;
-                let cancel = CancellationToken::new();
-                let outcome = {
-                    let fut = agent.handoff(goal.as_deref(), &cancel);
-                    tokio::pin!(fut);
-                    loop {
-                        tokio::select! {
-                            res = &mut fut => break res,
-                            maybe_ev = term_events.next() => {
-                                match maybe_ev {
-                                    Some(Ok(Event::Key(key))) => {
-                                        match state.handle_key(key) {
-                                            UiAction::CancelTurn => cancel.cancel(),
-                                            UiAction::Quit => {
-                                                cancel.cancel();
-                                                break Err(recode_agent::AgentError::Stop("cancelled".into()));
-                                            }
-                                            _ => {}
-                                        }
-                                        guard.terminal.draw(|frame| draw(frame, &state))?;
-                                    }
-                                    Some(Ok(Event::Paste(text))) => {
-                                        state.handle_paste(&text);
-                                        guard.terminal.draw(|frame| draw(frame, &state))?;
-                                    }
-                                    Some(Ok(Event::Resize(_, _))) => {
-                                        guard.terminal.autoresize()?;
-                                        guard.terminal.draw(|frame| draw(frame, &state))?;
-                                    }
-                                    Some(Err(_)) | None => {
-                                        cancel.cancel();
-                                        state.should_quit = true;
-                                        break Err(recode_agent::AgentError::Stop("input closed".into()));
-                                    }
-                                    Some(Ok(_)) => {}
-                                }
-                            }
-                        }
-                    }
-                };
-                match outcome {
-                    Ok(res) => {
-                        state.status.take_id = agent.current_take_id().as_str().to_owned();
-                        if let Some(take) = res.take {
-                            state.push_notice(
-                                &format!("Handed off to new conversation: {}", take.id),
-                                false,
-                            );
-                        } else {
-                            state.push_notice(
-                                &format!(
-                                    "Handed off to fresh conversation: {}",
-                                    state.status.take_id
-                                ),
-                                false,
-                            );
-                        }
-                    }
-                    Err(err) => {
-                        state.push_notice(&format!("Handoff error: {err}"), true);
-                    }
-                }
-                if let Some(queued) = state.finish_turn() {
-                    next_action = queued;
-                }
-                guard.terminal.draw(|frame| draw(frame, &state))?;
-            }
-            UiAction::SubmitPrompt(prompt) => {
-                let effective_prompt = if let Some(ctx) = config.initial_context.take() {
-                    format!("{prompt}\n\n{ctx}")
-                } else {
-                    prompt
-                };
-                state.begin_turn();
-                guard.terminal.draw(|frame| draw(frame, &state))?;
-
-                let cancel = CancellationToken::new();
-                let (msg_tx, mut msg_rx) = mpsc::unbounded_channel::<AgentMsg>();
-                let (choice_tx, mut choice_rx) = mpsc::channel::<ChoiceRequest>(1);
-                let (approval_tx, mut approval_rx) = mpsc::channel::<ApprovalRequest>(1);
-                let mut active_question: Option<ActiveQuestion> = None;
-                // Messages typed while the turn runs, taken by the agent after a step.
-                let steering: Arc<std::sync::Mutex<std::collections::VecDeque<String>>> =
-                    Arc::default();
-
-                let turn_result = {
-                    let msg_tx_update = msg_tx.clone();
-                    let msg_tx_obs = msg_tx.clone();
-                    let steering_for_turn = Arc::clone(&steering);
-                    let fut = agent.turn_observed_with_steering(
-                        &effective_prompt,
-                        (
-                            move |update| match update {
-                                Update::Notice(text) => {
-                                    let _ = msg_tx_update.send(AgentMsg::Notice(text.to_owned()));
-                                }
-                                Update::Meter(line) => {
-                                    let _ = msg_tx_update.send(AgentMsg::Meter(line.to_owned()));
-                                }
-                                Update::HelperReport { id, tool, output } => {
-                                    let _ = msg_tx_update.send(AgentMsg::HelperReport(
-                                        id.to_owned(),
-                                        tool.to_owned(),
-                                        output.clone(),
-                                    ));
-                                }
-                                _ => {}
-                            },
-                            move |obs| match obs {
-                            TurnObservation::TextDelta(d) => {
-                                let _ = msg_tx_obs.send(AgentMsg::TextDelta(d.to_owned()));
-                            }
-                            TurnObservation::ThinkingDelta(d) => {
-                                let _ = msg_tx_obs.send(AgentMsg::ThinkingDelta(d.to_owned()));
-                            }
-                            TurnObservation::AssistantMessage(m) => {
-                                let _ = msg_tx_obs.send(AgentMsg::AssistantMessage(m.clone()));
-                            }
-                            TurnObservation::ToolStarted { call, .. } => {
-                                let _ = msg_tx_obs.send(AgentMsg::ToolStarted(call.clone()));
-                            }
-                            TurnObservation::ToolFinished {
-                                call,
-                                output,
-                                duration_ms,
-                            } => {
-                                let _ = msg_tx_obs.send(AgentMsg::ToolFinished(
-                                    call.clone(),
-                                    output.clone(),
-                                    duration_ms,
-                                ));
-                            }
-                            TurnObservation::ModelCompleted {
-                                usage,
-                                context_window,
-                                ..
-                            } => {
-                                let _ = msg_tx_obs
-                                    .send(AgentMsg::ModelCompleted(usage, context_window));
-                            }
-                            TurnObservation::Bounced {
-                                before_tokens,
-                                after_tokens,
-                            } => {
-                                let _ =
-                                    msg_tx_obs.send(AgentMsg::Bounced(before_tokens, after_tokens));
-                            }
-                            TurnObservation::UserMessage(_)
-                            // Shown when it was typed.
-                            | TurnObservation::SteeringMessage(_)
-                            // Shown from Update::HelperReport.
-                            | TurnObservation::HelperReport(_)
-                            | TurnObservation::RequestStarted { .. }
-                            | TurnObservation::ToolCallDraft { .. } => {}
-                        },
-                            |_| {},
-                        ),
-                        (choice_tx, Some(approval_tx)),
-                        move || {
-                            steering_for_turn
-                                .lock()
-                                .ok()
-                                .and_then(|mut queue| queue.pop_front())
-                        },
-                        cancel.clone(),
-                    );
-                    tokio::pin!(fut);
-                    let mut spinner_tick =
-                        tokio::time::interval(std::time::Duration::from_millis(100));
-                    spinner_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-
-                    loop {
-                        tokio::select! {
-                            biased;
-                            Some(msg) = msg_rx.recv() => {
-                                drain_and_draw_agent_msgs(&mut state, &mut guard, Some(msg), &mut msg_rx)?;
-                            }
-                            _ = spinner_tick.tick(), if state.status.running => {
-                                state.tick_spinner();
-                                guard.terminal.draw(|frame| draw(frame, &state))?;
-                            }
-                            Some(req) = approval_rx.recv() => {
-                                if active_question.is_none() {
-                                    state.open_modal(req.question.clone());
-                                    active_question = Some(ActiveQuestion::Approval(req));
-                                    guard.terminal.draw(|frame| draw(frame, &state))?;
-                                } else {
-                                    let _ = req.answer(Answer::Unavailable);
-                                }
-                            }
-                            Some(req) = choice_rx.recv() => {
-                                if active_question.is_none() {
-                                    state.open_modal(req.question.clone());
-                                    active_question = Some(ActiveQuestion::Choice(req));
-                                    guard.terminal.draw(|frame| draw(frame, &state))?;
-                                } else {
-                                    let _ = req.answer(Answer::Unavailable);
-                                }
-                            }
-                            Some(env) = recv_bridge(&mut bridge_rx) => {
-                                let act = handle_bridge_envelope(env, &mut state, current_size(&guard));
-                                match act {
-                                    UiAction::CancelTurn => {
-                                        cancel.cancel();
-                                        if let Some(q) = active_question.take() {
-                                            q.answer(Answer::Unavailable);
-                                        }
-                                    }
-                                    UiAction::AnswerModal(ans) => {
-                                        if let Some(q) = active_question.take() {
-                                            let _ = q.question();
-                                            q.answer(ans);
-                                        }
-                                    }
-                                    UiAction::Quit => {
-                                        cancel.cancel();
-                                        state.should_quit = true;
-                                        if let Some(q) = active_question.take() {
-                                            q.answer(Answer::Unavailable);
-                                        }
-                                    }
-                                    _ => {}
-                                }
-                                guard.terminal.draw(|frame| draw(frame, &state))?;
-                            }
-                            maybe_ev = term_events.next() => {
-                                match maybe_ev {
-                                    Some(Ok(Event::Key(key))) => {
-                                        match state.handle_key(key) {
-                                            UiAction::CancelTurn => {
-                                                cancel.cancel();
-                                                if let Some(q) = active_question.take() {
-                                                    q.answer(Answer::Unavailable);
-                                                }
-                                            }
-                                            UiAction::AnswerModal(ans) => {
-                                                if let Some(q) = active_question.take() {
-                                                    let _ = q.question();
-                                                    q.answer(ans);
-                                                }
-                                            }
-                                            UiAction::Quit => {
-                                                cancel.cancel();
-                                                if let Some(q) = active_question.take() {
-                                                    q.answer(Answer::Unavailable);
-                                                }
-                                            }
-                                            _ => {}
-                                        }
-                                        let typed = state.take_steering();
-                                        if !typed.is_empty()
-                                            && let Ok(mut queue) = steering.lock()
-                                        {
-                                            queue.extend(typed);
-                                        }
-                                        guard.terminal.draw(|frame| draw(frame, &state))?;
-                                    }
-                                    Some(Ok(Event::Paste(text))) => {
-                                        state.handle_paste(&text);
-                                        guard.terminal.draw(|frame| draw(frame, &state))?;
-                                    }
-                                    Some(Ok(Event::Resize(_, _))) => {
-                                        guard.terminal.autoresize()?;
-                                        guard.terminal.draw(|frame| draw(frame, &state))?;
-                                    }
-                                    Some(Err(_)) | None => {
-                                        cancel.cancel();
-                                        state.should_quit = true;
-                                        if let Some(q) = active_question.take() {
-                                            q.answer(Answer::Unavailable);
-                                        }
-                                    }
-                                    Some(Ok(_)) => {}
-                                }
-                            }
-                            res = &mut fut => break res,
-                        }
-                    }
-                };
-
-                drain_and_draw_agent_msgs(&mut state, &mut guard, None, &mut msg_rx)?;
-                if let Some(q) = active_question.take() {
-                    state.modal = None;
-                    q.answer(Answer::Unavailable);
-                }
-                if let Err(err) = turn_result {
-                    if cancel.is_cancelled() && agent.recover_cancelled_turn() {
-                        state.push_notice("Turn cancelled.", false);
-                    } else {
-                        state.push_notice(&err.to_string(), true);
-                    }
-                }
-                refresh_riffs(agent, &mut state).await;
-                let undelivered: Vec<String> = steering
-                    .lock()
-                    .map(|mut queue| queue.drain(..).collect())
-                    .unwrap_or_default();
-                state.return_steering(undelivered);
-                if let Some(queued) = state.finish_turn() {
-                    next_action = queued;
-                }
-                guard.terminal.draw(|frame| draw(frame, &state))?;
+/// Does what was asked for and shows the result. Gives what was asked for while a turn ran.
+async fn act(
+    agent: &mut Agent,
+    ui: &mut Ui,
+    sandbox: &mut OpenSandbox,
+    config: &mut TuiConfig,
+    root: &Path,
+    action: UiAction,
+) -> io::Result<Option<UiAction>> {
+    let state = &mut ui.state;
+    match action {
+        UiAction::Quit | UiAction::None | UiAction::CancelTurn | UiAction::AnswerModal(_) => {}
+        UiAction::SwitchModel(target) => {
+            apply_model_switch(agent, state, &config.model_switcher, &target);
+        }
+        UiAction::OpenResumePicker => open_resume_picker(agent, state).await,
+        UiAction::ResumeTake(take) => {
+            resume_saved_take(agent, state, &take).await;
+            refresh_riffs(agent, state).await;
+        }
+        UiAction::SetEffort(effort) => {
+            agent.set_effort(effort);
+            state.apply_effort(effort);
+        }
+        UiAction::SetAccess(level) => config.access.apply(agent, state, &level),
+        UiAction::SetUntil(spec) => apply_until_spec(agent, state, spec),
+        UiAction::TeleportWeb => apply_web_teleport(state, &config.web_teleporter),
+        UiAction::UndoTurn(arg) => undo(agent, state, arg.as_deref()).await,
+        UiAction::RedoTurn => redo(agent, state).await,
+        UiAction::LoadChecklist(path) => {
+            start::load_checklist(agent, state, &root.join(path), |path, count| {
+                format!("Loaded QA checklist {path} ({count} items).")
+            });
+        }
+        UiAction::SaveChecklist => save_checklist(state),
+        UiAction::CopyClipboard { text, summary } => {
+            match crate::file_copy::write_system_clipboard(&text) {
+                Ok(()) => state.push_notice(&summary, false),
+                Err(error) => state.push_notice(&error, true),
             }
         }
+        UiAction::InlineShell(line) => {
+            let (output, is_good) = run_inline_shell(root, &line, &config.stop).await;
+            state.push_shell_output(&line, &output, is_good);
+        }
+        UiAction::OpenRewindPicker => open_rewind_picker(agent, state).await,
+        UiAction::Rewind(request) => {
+            rewind(agent, state, &request).await;
+            refresh_riffs(agent, state).await;
+        }
+        UiAction::Sandbox(command) => {
+            let (handle, preset) = (&mut sandbox.handle, &mut sandbox.preset);
+            handle_sandbox_action(state, &mut ui.guard, handle, preset, command).await?;
+            return Ok(None);
+        }
+        UiAction::Mcp(args) => match agent.mcp_command(&args).await {
+            Ok(text) => state.push_notice(&text, false),
+            Err(error) => state.push_notice(&error.to_string(), true),
+        },
+        UiAction::Handoff(goal) => return turn::hand_off(agent, ui, goal.as_deref()).await,
+        UiAction::SubmitPrompt(prompt) => match agent.set_ask_first(state.status.asks_first()) {
+            Ok(()) => {
+                let prompt = match config.initial_context.take() {
+                    Some(context) => format!("{prompt}\n\n{context}"),
+                    None => prompt,
+                };
+                return turn::submit(agent, ui, &prompt).await;
+            }
+            Err(error) => state.push_notice(&format!("Not sent: {error}"), true),
+        },
     }
+    ui.draw()?;
+    Ok(None)
+}
 
-    if let Some(sb) = active_sandbox.take() {
-        let _ = tokio::task::spawn_blocking(move || sb.stop()).await;
+fn save_checklist(state: &mut AppState) {
+    if let Some(checklist) = &state.checklist
+        && checklist.source_path.is_some()
+        && let Err(error) = checklist.save()
+    {
+        state.push_notice(&format!("Failed saving checklist: {error}"), true);
     }
-
-    Ok(())
 }
 
 /// Asks the agent which riffs can be run by name, for /help, Tab and telling a riff from a typo.

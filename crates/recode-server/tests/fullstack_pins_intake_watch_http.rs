@@ -78,6 +78,7 @@ async fn fullstack_app_db_behavioral_pins_url_blueprint_and_workspace_watch_work
         "/pins.js",
         "/visual-intake.js",
         "/studio-hub.js",
+        "/state-files.js",
         "/studio-fullstack.css",
     ] {
         let r = client

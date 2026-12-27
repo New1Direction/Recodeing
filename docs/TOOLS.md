@@ -543,16 +543,40 @@ The other tools in this table are planned, not available in the local agent:
 
 ## Tools from outside
 
-MCP tools (`mcp__<server>__<tool>`), rack tools (`rack__<name>`) and pedal tools
-(`pedal__<pedal>__<name>`) cross the same gate as built-in tools. Their descriptions say that
-what they return is outside content.
+MCP tools (`mcp__<server>__<tool>`) cross the same gate as built-in tools. Their descriptions say
+that what they return is outside content. Rack tools (`rack__<name>`) and pedal tools
+(`pedal__<pedal>__<name>`) are specified ([rack](../spec/recode-rack-v1.md),
+[pedal](../spec/recode-pedal-v1.md)) and not built: nothing starts one yet.
 
-A local MCP server, a rack tool and a pedal are started with the same short environment as
-`execute_command`, not with Recodeing's own. A server that needs a token gets it by name in its
+A local MCP server is started with the same short environment as `execute_command`, not with Recodeing's own. A server that needs a token gets it by name in its
 settings: `"env": {"GITHUB_TOKEN": "${GITHUB_TOKEN}"}`.
 
-`tools.disable` and `tools.enable` apply to every tool by its full name; a trailing `*` matches
-a prefix (`mcp__github__*`).
+## Switching tools off
+
+```json
+{ "tools": { "disable": ["execute_command", "mcp__github__*"], "enable": [] } }
+```
+
+A tool that `tools.disable` names is not offered to the model, and a call of it is refused with that
+reason. When `tools.enable` has entries, only the tools it names are offered. A tool that both name is
+off. `*` stands for any run of characters, and `builtin:` in front of a name leaves MCP tools out:
+`builtin:*` is every tool that comes with Recodeing. The names `web_search` and `web_fetch` also switch
+the search and the page reading that the model's provider runs.
+
+The choice holds in the terminal, for `-x`, in an editor and for `--worktree-task`, and helpers and
+swarm roles keep it. A name that no built-in tool has is reported when a session starts. A project's
+settings file can switch more tools off; its `tools.enable` counts only once you trust the project.
+
+`use_riff_tool`, `use_mcp_tool` and `find_mcp_tools` only reach other tools. They are offered while one
+of those tools is, and each of those is switched by its own name. Naming `use_mcp_tool` or
+`use_riff_tool` in `tools.enable` keeps everything behind it. Naming one in `tools.disable` closes that
+way only: an MCP tool that the request lists by its own name stays. `mcp__github` alone is no tool's
+name: `mcp__github__*` is the whole server, and a session that starts says so.
+
+**Limits:** Each tool is switched by its own name, so others that can do the same stay: with
+`execute_command` off `verify_ui` still starts a browser, and with `read_file` off `batch_read` still
+reads files. A helper that is another program brings its own tools. Checks, hooks and commands that you
+start yourself are not tools. To keep commands from running at all, use the [gate](SAFETY.md).
 
 ## Built in, not described here yet
 

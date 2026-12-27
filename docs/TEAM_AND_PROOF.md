@@ -54,7 +54,7 @@ recode proof --verify "cargo test" --pr
 recode proof --verify auto --json
 ```
 
-`recode proof --pr` **fails closed** if verification exits non-zero or if `recode-tape` detects secret patterns in the diff—nothing ships with a faked green checkmark.
+`recode proof --pr` **fails closed** if verification exits non-zero or if `recode-tape` detects secret patterns in the diff—nothing ships with a faked green checkmark. A diff that Git cannot make, for example because the base branch is not in a shallow clone, is an error. Without any change the receipt says that the secret scan was not run (`secret_findings` is `null` in the JSON), and `--pr` refuses. Files that Git calls binary are looked at too. The scan is of the diff: a key that one commit added and a later one removed is found by [the check before a push](SAFETY.md#before-anything-is-pushed), not here.
 
 ---
 
@@ -75,7 +75,7 @@ recode ci fix --verify auto --lock-tests true
 
 - **PR Proof Receipts (`mode: proof`):** Verifies the release binary's SHA-256 checksum, runs `recode proof --verify <cmd>`, fails closed on leaked secrets or failing tests, and updates an idempotent PR comment (`<!-- recode-proof-receipt -->`).
 - **Spend-Capped `@recode` Agent (`mode: respond`):** Reads event payloads strictly from `GITHUB_EVENT_PATH` JSON (never YAML shell interpolation), restricts execution to `OWNER,MEMBER,COLLABORATOR` (`allowed_associations`), enforces `limits.max_cost_micro_usd`, verifies edits with `recode proof`, and pushes a commit or opens a PR.
-- **Self-Healing CI (`recode ci fix` & `mode: autofix-ci`):** Extracts high-signal compiler/test failure blocks (`<= 10 KiB`), repairs with `--lock-tests`, and enforces a 3-layer loop-breaker in CI (same-repo check, protected-branch block, and 1-attempt-per-SHA `[recode-autofix` circuit breaker).
+- **Self-Healing CI (`recode ci fix` & `mode: autofix-ci`):** Extracts high-signal compiler/test failure blocks (`<= 10 KiB`), repairs with `--lock-tests`, and enforces a 3-layer loop-breaker in CI (same-repo check, protected-branch block, and 1-attempt-per-SHA `[recode-autofix` circuit breaker). With `--push` it commits everything in the project, by [the rules of Ship](STUDIO_AND_CLOUD.md#what-ship-does-not-commit); what they refuse is said before the model is paid.
 
 ---
 

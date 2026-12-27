@@ -4,20 +4,22 @@
 //! settings, and it starts them through [`ProgramRunner`], so tests can stand in a fake and no
 //! real process is needed. [`TokioRunner`] is the real one.
 //!
-//! Limits of [`TokioRunner`]: a program that outlives its deadline is killed, but only the
-//! program itself, not processes it started in turn. Output beyond [`OUTPUT_LIMIT`] bytes per
-//! stream is read and thrown away.
+//! Limits of [`TokioRunner`]: those of [`crate::programs`], which stops a program that outlives its
+//! deadline with what it started. One that has ended, while something it started holds its output
+//! open, is waited for until the deadline, and then its status and what it printed count. Output
+//! beyond [`OUTPUT_LIMIT`] bytes per stream is read and thrown away, and
+//! [`RunOutput::stdout_cut`] says so.
 
 use crate::error::RunError;
+use crate::programs::{KEPT_AT_EACH_END, Program};
 use async_trait::async_trait;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
 /// The most output kept from each of a program's two streams.
-pub const OUTPUT_LIMIT: usize = 1024 * 1024;
+pub const OUTPUT_LIMIT: usize = KEPT_AT_EACH_END;
 
 /// What to start.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,6 +72,24 @@ pub struct RunOutput {
     pub stdout: String,
     /// Standard error, with invalid UTF-8 replaced.
     pub stderr: String,
+    /// The program wrote more to standard output than `stdout` holds.
+    pub stdout_cut: bool,
+}
+
+impl RunOutput {
+    /// What a program did whose output is all here.
+    pub fn new(
+        exit_code: Option<i32>,
+        stdout: impl Into<String>,
+        stderr: impl Into<String>,
+    ) -> RunOutput {
+        RunOutput {
+            exit_code,
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+            stdout_cut: false,
+        }
+    }
 }
 
 /// Something that can run a program and wait for it.
@@ -104,79 +124,32 @@ impl ProgramRunner for TokioRunner {
         };
         command
             .envs(request.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
-            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
+            .stderr(Stdio::piped());
         if let Some(cwd) = &request.cwd {
             command.current_dir(cwd);
         }
-
-        let mut child = command.spawn().map_err(|error| RunError::Spawn {
-            program: label.clone(),
-            reason: error.to_string(),
-        })?;
-        let stdin = child.stdin.take();
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
-        let input = request.stdin;
-
-        let work = async {
-            let feed = async {
-                if let Some(mut stdin) = stdin {
-                    // A program that does not read its input closes the pipe early. That is its
-                    // choice, not a failure.
-                    let _ = stdin.write_all(&input).await;
-                    let _ = stdin.shutdown().await;
-                }
-            };
-            let (_, out, err, status) =
-                tokio::join!(feed, capture(stdout), capture(stderr), child.wait());
-            status.map(|status| RunOutput {
-                exit_code: status.code(),
-                stdout: String::from_utf8_lossy(&out).into_owned(),
-                stderr: String::from_utf8_lossy(&err).into_owned(),
-            })
-        };
-
-        let outcome = tokio::time::timeout(request.timeout, work).await;
-        match outcome {
-            Ok(Ok(output)) => Ok(output),
-            Ok(Err(error)) => Err(RunError::Io {
-                program: label,
+        let program = Program::start(&mut command, Stdio::piped())
+            .map_err(|error| RunError::Spawn {
+                program: label.clone(),
                 reason: error.to_string(),
-            }),
-            Err(_) => {
-                // Past the deadline. Stop the program and collect it so no zombie is left.
-                let _ = child.start_kill();
-                let _ = child.wait().await;
-                Err(RunError::Timeout {
-                    program: label,
-                    timeout_ms: u64::try_from(request.timeout.as_millis()).unwrap_or(u64::MAX),
-                })
-            }
-        }
+            })?
+            .called(label);
+        let output = program
+            .output_within(&request.stdin, request.timeout)
+            .await?;
+        let kept = |stream: &[u8]| {
+            String::from_utf8_lossy(&stream[..stream.len().min(OUTPUT_LIMIT)]).into_owned()
+        };
+        Ok(RunOutput {
+            stdout_cut: output.stdout.len() > OUTPUT_LIMIT,
+            ..RunOutput::new(
+                output.status.code(),
+                kept(&output.stdout),
+                kept(&output.stderr),
+            )
+        })
     }
-}
-
-/// Read a stream to its end, keeping at most [`OUTPUT_LIMIT`] bytes. Reading continues past the
-/// limit so the program is never stuck on a full pipe.
-async fn capture<R: AsyncRead + Unpin>(stream: Option<R>) -> Vec<u8> {
-    let mut kept = Vec::new();
-    let Some(mut stream) = stream else {
-        return kept;
-    };
-    let mut buffer = [0u8; 8192];
-    loop {
-        match stream.read(&mut buffer).await {
-            Ok(0) | Err(_) => break,
-            Ok(read) => {
-                let room = OUTPUT_LIMIT.saturating_sub(kept.len());
-                kept.extend_from_slice(&buffer[..read.min(room)]);
-            }
-        }
-    }
-    kept
 }
 
 #[cfg(test)]
@@ -250,6 +223,23 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(10));
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_slow_hook_is_stopped_with_what_it_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut request = shell("sh -c 'sleep 2; touch late' ; :");
+        request.cwd = Some(dir.path().to_owned());
+        request.timeout = Duration::from_millis(300);
+        let error = TokioRunner.run(request.clone()).await.unwrap_err();
+        assert!(matches!(error, RunError::Timeout { program, .. } if program.contains("late")));
+        // And when the turn that waits for it is stopped.
+        request.timeout = Duration::from_secs(20);
+        let waiting = tokio::time::timeout(Duration::from_millis(300), TokioRunner.run(request));
+        assert!(waiting.await.is_err());
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        assert!(!dir.path().join("late").exists());
+    }
+
     #[tokio::test]
     async fn a_missing_program_is_a_spawn_error() {
         let request = RunRequest {
@@ -291,5 +281,19 @@ mod tests {
             .unwrap();
         assert_eq!(output.exit_code, Some(0));
         assert_eq!(output.stdout.len(), OUTPUT_LIMIT);
+        assert!(output.stdout_cut);
+        let fits = TokioRunner
+            .run(shell("head -c 1048576 /dev/zero | tr '\\0' x"))
+            .await
+            .unwrap();
+        assert!(fits.stdout.len() == OUTPUT_LIMIT && !fits.stdout_cut);
+    }
+
+    #[tokio::test]
+    async fn a_program_that_ended_has_answered_also_when_its_output_stays_open() {
+        let mut request = shell("sleep 30 & echo no >&2; exit 2");
+        request.timeout = Duration::from_millis(1500);
+        let output = TokioRunner.run(request).await.unwrap();
+        assert_eq!(output, RunOutput::new(Some(2), "", "no\n"));
     }
 }

@@ -151,10 +151,14 @@
     syncActivityDot();
   }
 
+  const RELAUNCH_LOOK_MS = 350;
+  // The old dashboard stops what it runs first, for up to 20 seconds (LONGEST_END in closing.rs), and the next one starts then.
+  const RELAUNCH_LOOKS = 90;
+
   async function waitForRelaunchedServerAndReload() {
     const tok = token();
-    for (let i = 0; i < 28; i += 1) {
-      await new Promise((r) => setTimeout(r, 350));
+    for (let i = 0; i < RELAUNCH_LOOKS; i += 1) {
+      await new Promise((r) => setTimeout(r, RELAUNCH_LOOK_MS));
       try {
         const st = await api("GET", "/api/update/status");
         if (st && st.current_version) {

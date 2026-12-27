@@ -83,7 +83,7 @@ pub fn investigate(
             "tool_ambiguous" | "engine_tool_refused" | "engine_tool_unattested" | "model_error" => true,
             _ => false,
         })
-        .map(|(seq, t, d)| json!({ "type": t, "provenance": { "table": "agent_events", "run_id": run_id, "seq": seq }, "data": threads::redact(&excerpt(&d.to_string(), 1500)) }))
+        .map(|(seq, t, d)| json!({ "type": t, "provenance": { "table": "agent_events", "run_id": run_id, "seq": seq }, "data": threads::redacted_excerpt(&d.to_string(), 1500) }))
         .collect();
     if what_failed.is_empty() && !matches!(run.state.as_str(), "Failed" | "Cancelled") {
         bail!(
@@ -117,7 +117,7 @@ pub fn investigate(
     let edits: Vec<Value> = evs
         .iter()
         .filter(|(_, t, d)| t == "diff" && d["path"].is_string())
-        .map(|(seq, _, d)| json!({ "path": d["path"], "provenance": { "table": "agent_events", "run_id": run_id, "seq": seq }, "patch": threads::redact(&excerpt(d["patch"].as_str().unwrap_or(""), 1500)) }))
+        .map(|(seq, _, d)| json!({ "path": d["path"], "provenance": { "table": "agent_events", "run_id": run_id, "seq": seq }, "patch": threads::redacted_excerpt(d["patch"].as_str().unwrap_or(""), 1500) }))
         .collect();
     let mut prior = vec![];
     for p in &paths {

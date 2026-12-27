@@ -2,25 +2,26 @@
 //! by the `recode-acp` crate; this module builds each session's agent the way a terminal run
 //! does: the settings it acts on are the trusted ones ([`LoadedSettings::applied`]), and the
 //! permission mode and booth are resolved by the same rules (flag, then the person's own
-//! settings file, then `ask` and `required`).
+//! settings file, then `workspace` and `required`).
 //!
 //! An ACP session can always ask: each question goes to the editor as
 //! `session/request_permission`. So the `approval_unavailable` refusal, meant for runs that
 //! cannot ask, does not apply here.
 
-use super::permissions::{self, Permissions, UserChoice};
-use super::{
-    BoothArg, GateArg, ProviderArg, booth_git, build_gate_settings, make_provider_with_settings,
-    press, project_notices, resolve_model, run_setup, saved_default,
+use crate::permissions::{self, Permissions, UserChoice};
+use crate::providers::saved_default;
+use crate::{
+    BoothArg, GateArg, ProviderArg, booth_git, make_provider_with_settings, press, resolve_model,
+    run_setup,
 };
 use anyhow::Result;
 use clap::Args;
-use recode_acp::{BoxFuture, OpenError, OpenedSession, SessionFactory};
-use recode_agent::Agent;
+use recode_acp::{BoxFuture, OpenError, OpenedSession, ReopenedSession, SessionFactory};
 use recode_agent::budget::{RunBudget, RunLimits};
+use recode_agent::{Agent, ReopenError};
 use recode_core::config::{Settings, WebSearchBackend};
 use recode_core::paths::Dirs;
-use recode_core::{Coded, ServerTool};
+use recode_core::{Block, Coded, Message, ServerTool, spend_ceiling};
 use recode_ext::settings::{self, AppliedSettings, LoadedSettings, ProjectSettingsTrust};
 use recode_store::Store;
 use recode_tools::ExecutionOptions;
@@ -32,7 +33,7 @@ use std::sync::Arc;
 const OUTPUT_PER_REQUEST: u32 = 8192;
 
 #[derive(Args, Clone, Debug)]
-pub(super) struct AcpArgs {
+pub(crate) struct AcpArgs {
     /// AI provider. Without it, the default chosen in `recode setup`.
     #[arg(long, value_enum)]
     provider: Option<ProviderArg>,
@@ -43,14 +44,14 @@ pub(super) struct AcpArgs {
     #[arg(long, value_name = "FILE")]
     mock: Option<PathBuf>,
     /// Permissions: free, workspace, dev or ask. Without it, `gate.mode` in your own settings
-    /// file, then `ask`: each action that changes something goes to the editor for approval.
+    /// file, then `workspace`: what goes beyond the project goes to the editor for approval.
     #[arg(long, value_enum)]
     gate: Option<GateArg>,
     /// Command sandbox: off, auto or required. Without it, `booth.mode` in your own settings
     /// file, then `required`.
     #[arg(long, value_enum)]
     booth: Option<BoothArg>,
-    /// Hard-block `git push` commands.
+    /// Refuse `git push` and other commands that send commits away.
     #[arg(long)]
     no_push: bool,
     /// Send the model's thinking summaries to the editor.
@@ -65,7 +66,7 @@ pub(super) struct AcpArgs {
     setup: bool,
 }
 
-pub(super) async fn run(args: AcpArgs) -> Result<()> {
+pub(crate) async fn run(args: AcpArgs) -> Result<()> {
     if args.setup {
         return run_setup(false, false).await;
     }
@@ -84,7 +85,7 @@ impl SessionFactory for Factory {
         // Only the person's own files: no project is involved in whether a model is set up.
         let settings = match Dirs::from_env().ok() {
             Some(dirs) => settings::load(&dirs, None, None)
-                .and_then(|loaded| loaded.applied(ProjectSettingsTrust::NotTrusted))
+                .and_then(|loaded| loaded.whole()?.applied(ProjectSettingsTrust::NotTrusted))
                 .map(|applied| applied.settings)
                 .map_err(|error| format!("Your settings could not be read: {error}"))?,
             None => Settings::default(),
@@ -96,7 +97,16 @@ impl SessionFactory for Factory {
 
     fn open(&self, cwd: PathBuf) -> BoxFuture<Result<OpenedSession, OpenError>> {
         let args = self.args.clone();
-        Box::pin(async move { open(args, cwd).await })
+        Box::pin(async move { Ok(open(args, cwd, None).await?.session) })
+    }
+
+    fn can_load(&self) -> bool {
+        !self.args.no_save
+    }
+
+    fn load(&self, cwd: PathBuf, id: String) -> BoxFuture<Result<ReopenedSession, OpenError>> {
+        let args = self.args.clone();
+        Box::pin(async move { open(args, cwd, Some(id)).await })
     }
 }
 
@@ -105,6 +115,10 @@ fn failed(code: &'static str, message: impl std::fmt::Display) -> OpenError {
         code,
         message: message.to_string(),
     }
+}
+
+fn under_ceiling(settings: Settings) -> Result<Settings, OpenError> {
+    spend_ceiling::applied(settings).map_err(|error| failed(error.code(), error))
 }
 
 /// The provider and model these flags and settings name, or why there is none.
@@ -131,6 +145,9 @@ fn model_for(
 struct SessionSettings {
     loaded: Option<LoadedSettings>,
     applied: Option<AppliedSettings>,
+    /// What the session acts on: the applied settings, or the defaults when there are no folders
+    /// to load any from, under the spend ceiling in the environment.
+    settings: Settings,
 }
 
 impl SessionSettings {
@@ -139,26 +156,22 @@ impl SessionSettings {
             return Ok(Self {
                 loaded: None,
                 applied: None,
+                settings: under_ceiling(Settings::default())?,
             });
         };
-        let loaded =
-            settings::load(dirs, Some(root), None).map_err(|error| failed(error.code(), error))?;
+        let loaded = settings::load(dirs, Some(root), None)
+            .and_then(LoadedSettings::whole)
+            .map_err(|error| failed(error.code(), error))?;
         let applied = recode_mcp::trust::applied_settings(dirs, root, &loaded)
             .map_err(|error| failed(error.code(), error))?;
-        for notice in project_notices(&applied) {
-            eprintln!("[acp: {}]", super::terminal_safe(&notice));
+        for notice in crate::settings_notices::lines(&applied, &loaded) {
+            eprintln!("[acp: {}]", crate::terminal_safe(&notice));
         }
         Ok(Self {
+            settings: under_ceiling(applied.settings.clone())?,
             loaded: Some(loaded),
             applied: Some(applied),
         })
-    }
-
-    fn settings(&self) -> Settings {
-        self.applied
-            .as_ref()
-            .map(|applied| applied.settings.clone())
-            .unwrap_or_default()
     }
 
     /// Whether a value at `path` was written by a file that was applied, rather than being a
@@ -170,7 +183,36 @@ impl SessionSettings {
     }
 }
 
-async fn open(args: AcpArgs, cwd: PathBuf) -> Result<OpenedSession, OpenError> {
+/// The permission mode and booth in force, which stderr names.
+fn permissions_for(
+    args: &AcpArgs,
+    loaded: &SessionSettings,
+    settings: &Settings,
+) -> Result<Permissions, OpenError> {
+    let perms = permissions::resolve(
+        false,
+        args.gate,
+        args.booth,
+        UserChoice::from_settings(loaded.loaded.as_ref(), settings),
+    )
+    .map_err(|error| failed("gate_mode_unsupported", format!("{error:#}")))?;
+    perms
+        .host_network_check()
+        .map_err(|error| failed("booth_network_unsupported", format!("{error:#}")))?;
+    eprintln!("[acp: {}]", perms.summary());
+    if let Some(notice) = perms.host_booth_notice(false) {
+        eprintln!("[acp: {}]", crate::terminal_safe(&notice));
+    }
+    Ok(perms)
+}
+
+/// Builds a session's agent. With `resume`, it goes on in that saved conversation, as `--resume`
+/// does, and only by the whole ID: a client never types one.
+async fn open(
+    args: AcpArgs,
+    cwd: PathBuf,
+    resume: Option<String>,
+) -> Result<ReopenedSession, OpenError> {
     let root = cwd
         .canonicalize()
         .ok()
@@ -183,23 +225,10 @@ async fn open(args: AcpArgs, cwd: PathBuf) -> Result<OpenedSession, OpenError> {
         })?;
     let dirs = Dirs::from_env().ok();
     let loaded = SessionSettings::load(dirs.as_ref(), &root)?;
-    let settings = loaded.settings();
-    let perms = permissions::resolve(
-        false,
-        args.gate,
-        args.booth,
-        UserChoice::from_settings(loaded.loaded.as_ref(), &settings),
-    )
-    .map_err(|error| failed("gate_mode_unsupported", format!("{error:#}")))?;
-    perms
-        .host_network_check()
-        .map_err(|error| failed("booth_network_unsupported", format!("{error:#}")))?;
-    eprintln!("[acp: {}]", perms.summary());
-    if let Some(notice) = perms.host_booth_notice() {
-        eprintln!("[acp: {}]", super::terminal_safe(&notice));
-    }
+    let settings = &loaded.settings;
+    let perms = permissions_for(&args, &loaded, settings)?;
     let (provider, model) =
-        model_for(&args, &settings).map_err(|error| OpenError::NoModel(format!("{error:#}")))?;
+        model_for(&args, settings).map_err(|error| OpenError::NoModel(format!("{error:#}")))?;
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.clone());
@@ -207,21 +236,33 @@ async fn open(args: AcpArgs, cwd: PathBuf) -> Result<OpenedSession, OpenError> {
     configure(&mut agent, &args, &loaded, &perms, &root, &home)?;
     match dirs.clone() {
         Some(user_dirs) => {
-            super::riff_cli::enable(
-                &mut agent,
-                user_dirs,
-                &loaded.settings(),
-                &Default::default(),
-            );
+            crate::riff_cli::enable(&mut agent, user_dirs, settings, &Default::default());
         }
         None => eprintln!("[acp: riffs cannot be run by name: your user folders are not set]"),
     }
-    let session_id = attach(&mut agent, &args, dirs).await?;
-    Ok(OpenedSession {
+    let mut messages = attach(&mut agent, &args, dirs, &root, resume).await?;
+    if !shows_thinking(&args, &loaded) {
+        messages = messages.into_iter().map(without_thinking).collect();
+    }
+    let session = OpenedSession {
+        session_id: agent.current_take_id().to_string(),
         agent,
         root,
-        session_id,
-    })
+    };
+    Ok(ReopenedSession { session, messages })
+}
+
+fn shows_thinking(args: &AcpArgs, loaded: &SessionSettings) -> bool {
+    args.thinking || (loaded.is_set(&["ui", "show_thinking"]) && loaded.settings.ui.show_thinking)
+}
+
+fn without_thinking(message: Message) -> Message {
+    let blocks = message.blocks.into_iter();
+    let blocks = blocks.filter(|block| !matches!(block, Block::Thinking { .. }));
+    Message {
+        blocks: blocks.collect(),
+        ..message
+    }
 }
 
 fn agent_error(error: recode_agent::AgentError) -> OpenError {
@@ -238,15 +279,13 @@ fn configure(
     root: &Path,
     home: &Path,
 ) -> Result<(), OpenError> {
-    let settings = loaded.settings();
+    let settings = &loaded.settings;
     crate::permissions::env_allow(&settings.booth)
         .map_err(|error| failed("booth_env_allow_invalid", format!("{error:#}")))?;
     let writable_roots = perms
         .booth_writable(&settings.booth, home)
         .map_err(|error| failed("booth_writable_invalid", format!("{error:#}")))?;
-    agent.set_show_thinking(
-        args.thinking || (loaded.is_set(&["ui", "show_thinking"]) && settings.ui.show_thinking),
-    );
+    agent.set_show_thinking(shows_thinking(args, loaded));
     agent.set_stream_deltas(true);
     agent.set_redact_prose(true);
     agent.set_offer_choices(false);
@@ -257,7 +296,7 @@ fn configure(
     if args.mock.is_none() || bounce_explicit {
         agent.set_bounce(settings.bounce.clone());
     }
-    agent.set_limits(&settings.limits);
+    agent.keep_settings(settings);
     if loaded.is_set(&["web", "search"]) && settings.web.search == WebSearchBackend::Provider {
         agent.set_server_tools(vec![ServerTool::WebSearch { max_uses: None }]);
     }
@@ -272,10 +311,13 @@ fn configure(
         .map_err(|error| failed(error.code(), error))?;
         agent.set_budget(Arc::new(budget));
     }
-    let mode = crate::permissions::mode_of(perms.gate);
     let (output_head_bytes, output_tail_bytes, overflow_log_dir) =
-        crate::resolve_output_options(&settings.tools, None);
-    let gate = build_gate_settings(&settings.gate, mode, perms.gate, false, args.no_push, false);
+        crate::bench_cli::resolve_output_options(&settings.tools, None);
+    let blocks = crate::permissions::Blocks {
+        no_push: args.no_push,
+        ..Default::default()
+    };
+    let gate = blocks.add_to(&settings.gate, perms.gate);
     crate::permissions::apply_gate(agent, gate, !args.no_save).map_err(agent_error)?;
     let launcher = std::env::current_exe().map_err(|error| {
         failed(
@@ -298,18 +340,21 @@ fn configure(
         overflow_log_dir,
         // The guard on git, and defaults for the rest: the agent sets what one call needs, the
         // unreadable paths among it (`hide_credentials`).
-        ..booth_git::guarded(root, &settings)
+        ..booth_git::guarded(root, settings)
     });
     Ok(())
 }
 
-/// Save the conversation unless `--no-save`, load guidance and Pressings, and return the
-/// session id: the saved take's id, or the in-memory one.
+/// Save the conversation unless `--no-save`, or go on in the saved one `resume`, then load
+/// guidance and Pressings. Returns the conversation so far.
 async fn attach(
     agent: &mut Agent,
     args: &AcpArgs,
     dirs: Option<Dirs>,
-) -> Result<String, OpenError> {
+    root: &Path,
+    resume: Option<String>,
+) -> Result<Vec<Message>, OpenError> {
+    let mut messages = Vec::new();
     if !args.no_save {
         let dirs = dirs.clone().ok_or_else(|| {
             failed(
@@ -317,16 +362,13 @@ async fn attach(
                 "conversations cannot be saved: no home folder is configured; pass --no-save",
             )
         })?;
-        let path = dirs.db_file();
-        let store = tokio::task::spawn_blocking(move || Store::open(path))
-            .await
-            .map_err(|error| failed("store_unavailable", error))?
-            .map_err(|error| failed(error.code(), error))?;
-        agent
-            .attach_store(Arc::new(store), None)
-            .await
-            .map_err(agent_error)?;
+        messages = attach_store(agent, dirs.db_file(), root, resume).await?;
         agent.set_memory_dir(recode_tape::memory::resolve_memory_dir(&dirs.data));
+    } else if resume.is_some() {
+        return Err(OpenError::Refused {
+            code: "session_not_saved",
+            message: "`recode acp --no-save` saves no sessions and opens none; start it without --no-save".into(),
+        });
     }
     match dirs {
         Some(dirs) => {
@@ -335,7 +377,7 @@ async fn attach(
                 .await
                 .map_err(agent_error)?
             {
-                eprintln!("[acp guidance: {}]", super::terminal_safe(&warning));
+                eprintln!("[acp guidance: {}]", crate::terminal_safe(&warning));
             }
             if let Some(start) = press::agent_server(dirs.data.clone(), args.mock.is_some()) {
                 agent.set_pressings_server(start);
@@ -344,5 +386,49 @@ async fn attach(
         }
         None => eprintln!("[acp: guidance unavailable: no home directory is configured]"),
     }
-    Ok(agent.current_take_id().to_string())
+    Ok(messages)
+}
+
+/// A new saved conversation, or the one called `resume` with what is in it.
+async fn attach_store(
+    agent: &mut Agent,
+    database: PathBuf,
+    root: &Path,
+    resume: Option<String>,
+) -> Result<Vec<Message>, OpenError> {
+    let root = root.to_path_buf();
+    let opened = tokio::task::spawn_blocking(move || -> Result<_, OpenError> {
+        let store = Store::open(database).map_err(|error| failed(error.code(), error))?;
+        let take = resume.map(|id| recode_agent::check_reopen(&store, &root, &id));
+        let take = take.transpose().map_err(reopen_error)?;
+        Ok((Arc::new(store), take))
+    });
+    let (store, take) = opened
+        .await
+        .map_err(|error| failed("store_unavailable", error))??;
+    let id = take.as_ref().map(ToString::to_string);
+    let attached = agent.attach_store(store.clone(), id).await;
+    let Some(take) = take else {
+        return attached.map(|_| Vec::new()).map_err(agent_error);
+    };
+    // Another process can have been quicker, and an old conversation can hold what this version
+    // would not send: the saved session is there and cannot go on.
+    attached.map_err(|error| OpenError::Refused {
+        code: error.code(),
+        message: error.to_string(),
+    })?;
+    let shown = recode_agent::shown_messages(store, take).await;
+    shown.map_err(agent_error)
+}
+
+fn reopen_error(error: ReopenError) -> OpenError {
+    let message = error.to_string();
+    match error {
+        ReopenError::Unknown(_) => OpenError::Unknown(message),
+        ReopenError::Store(error) => failed(error.code(), message),
+        refused => OpenError::Refused {
+            code: refused.code(),
+            message,
+        },
+    }
 }

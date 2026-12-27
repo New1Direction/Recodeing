@@ -106,47 +106,6 @@ impl Agent {
         }
     }
 
-    pub(crate) async fn resolve_gate(
-        &self,
-        decision: Decision,
-        call: &ToolCall,
-        ask: &mut impl FnMut(&Question) -> Answer,
-        approvals: Option<&mpsc::Sender<ApprovalRequest>>,
-        cancel: Option<&CancellationToken>,
-    ) -> Decision {
-        let Decision::Ask { ticket } = decision else {
-            return decision;
-        };
-        let mut answer = if let Some(approvals) = approvals {
-            // Modified calls are not dispatched by this agent; never ask to approve one.
-            if ticket.input.is_some() {
-                Answer::Unavailable
-            } else {
-                match approval::ask(approvals, &ticket.question, call, cancel).await {
-                    Ok(answer) => answer,
-                    Err(()) => {
-                        return Decision::Block {
-                            code: recode_gate::BlockCode::ApprovalUnavailable,
-                            message: "Approval could not be requested because its review details are unsafe, contain recognized credentials, or exceed the size limit; the call did not run. Do not retry it automatically.".into(),
-                            by: "ask.review_unavailable".into(),
-                        };
-                    }
-                }
-            }
-        } else {
-            ask(&ticket.question)
-        };
-        if approvals.is_some() && cancel.is_some_and(CancellationToken::is_cancelled) {
-            answer = Answer::Unavailable;
-        }
-        let resolution = self.gate.resolve(&ticket, &answer);
-        self.call_runs(call, matches!(resolution.decision, Decision::Allow));
-        if let Some(program) = &resolution.remembered_outside_sandbox {
-            self.outside_sandbox.remember(&self.root, program);
-        }
-        resolution.decision
-    }
-
     pub(crate) async fn call_tool(
         &self,
         call: &ToolCall,
@@ -192,6 +151,9 @@ impl Agent {
             if self.helper_is_ruled_out(&call.name) {
                 return Ok(ToolOutput::error(super::NO_HELPERS));
             }
+            if !self.tool_choice.keeps(&call.name) {
+                return Ok(ToolOutput::error(super::ToolChoice::refusal(&call.name)));
+            }
             return Ok(ToolOutput::error(format!("unknown tool `{}`", call.name)));
         };
         if let Some(output) = invalid_input_output(call) {
@@ -199,53 +161,30 @@ impl Agent {
         }
         if let Some(tool) = external.and_then(|external| external.get(&call.name)) {
             let facts = recode_core::CallFacts::default();
-            let outcome = self
-                .check_call(
-                    GateRequest::new(call, spec, &facts)
-                        .cwd(&self.root)
-                        .can_ask(can_ask || approvals.is_some()),
-                )
-                .await;
-            let decision = self
-                .resolve_gate(outcome.decision, call, ask, approvals, cancel)
-                .await;
-            return match decision {
-                Decision::Allow => {
-                    let cancel = cancel.cloned().unwrap_or_default();
-                    if cancel.is_cancelled() {
-                        return Err(AgentError::Stop(
-                            "the turn was interrupted before the tool ran".into(),
-                        ));
-                    }
-                    let cx = ToolCx {
-                        take: self.session.as_ref().map_or_else(
-                            || self.memory_take.clone(),
-                            |session| session.take.clone(),
-                        ),
-                        run: run.cloned().unwrap_or_default(),
-                        call_id: call.id.clone(),
-                        cwd: self.root.clone(),
-                        roots: vec![self.root.clone()],
-                        cancel,
-                        host: Arc::new(mcp::McpHost),
-                        depth: 0,
-                    };
-                    let output = AssertUnwindSafe(tool.call(call.input.clone(), &cx))
-                        .catch_unwind()
-                        .await
-                        .map_err(|_| unknown_tool_outcome(&call.name, None))?;
-                    require_known_tool_outcome(output, &call.name)
-                }
-                Decision::Block { code, message, by } => {
-                    Ok(gate_blocked(code.as_str(), &message, &by))
-                }
-                Decision::Ask { .. } => Ok(ToolOutput::error(
-                    "approval is not available in this version",
-                )),
-                Decision::AllowModified { .. } => Ok(ToolOutput::error(
-                    "modified tool calls are not supported in this version",
-                )),
+            let request = GateRequest::new(call, spec, &facts);
+            let refused = self.admit(request, (can_ask, approvals), ask, cancel);
+            if let Some(refused) = refused.await? {
+                return Ok(refused);
+            }
+            let cancel = cancel.cloned().unwrap_or_default();
+            let cx = ToolCx {
+                take: self
+                    .session
+                    .as_ref()
+                    .map_or_else(|| self.memory_take.clone(), |session| session.take.clone()),
+                run: run.cloned().unwrap_or_default(),
+                call_id: call.id.clone(),
+                cwd: self.root.clone(),
+                roots: vec![self.root.clone()],
+                cancel,
+                host: Arc::new(mcp::McpHost),
+                depth: 0,
             };
+            let output = AssertUnwindSafe(tool.call(call.input.clone(), &cx))
+                .catch_unwind()
+                .await
+                .map_err(|_| unknown_tool_outcome(&call.name, None))?;
+            return require_known_tool_outcome(output, &call.name);
         }
         if call.name == "find_mcp_tools" {
             return Ok(self.handle_find_mcp_tools(call, tools));
@@ -346,28 +285,14 @@ impl Agent {
                 Err(message) => return Ok(ToolOutput::error(message)),
             };
             let facts = recode_core::CallFacts::default();
-            let outcome = self
-                .check_call(
-                    GateRequest::new(call, spec, &facts)
-                        .cwd(&self.root)
-                        .can_ask(can_ask || approvals.is_some()),
-                )
-                .await;
-            let decision = self
-                .resolve_gate(outcome.decision, call, ask, approvals, cancel)
-                .await;
-            return match decision {
-                Decision::Allow => match prepared {
-                    history::PreparedCall::Search(search) => self.find_takes(*search, cancel).await,
-                    history::PreparedCall::Read(read) => self.playback_take(read, cancel).await,
-                },
-                Decision::Block { code, message, by } => {
-                    Ok(gate_blocked(code.as_str(), &message, &by))
-                }
-                Decision::Ask { .. } => Ok(ToolOutput::error("approval is not available")),
-                Decision::AllowModified { .. } => Ok(ToolOutput::error(
-                    "modified history calls are not supported",
-                )),
+            let request = GateRequest::new(call, spec, &facts);
+            let refused = self.admit(request, (can_ask, approvals), ask, cancel);
+            if let Some(refused) = refused.await? {
+                return Ok(refused);
+            }
+            return match prepared {
+                history::PreparedCall::Search(search) => self.find_takes(*search, cancel).await,
+                history::PreparedCall::Read(read) => self.playback_take(read, cancel).await,
             };
         }
         if call.name == "delegate_investigation" {

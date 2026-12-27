@@ -4,6 +4,7 @@
 use crate::{ProviderArg, resolve_credential};
 use clap::ValueEnum;
 use recode_core::paths::Dirs;
+use recode_llm::offers::LEAD_PAIR;
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum)]
 pub(crate) enum PairPresetArg {
@@ -30,16 +31,16 @@ pub(crate) fn resolve_pair_preset(
     gemini_plan_enabled: bool,
 ) -> ((ProviderArg, String), (ProviderArg, String)) {
     let claude = if !has_anthropic_key && claude_plan_enabled {
-        (ProviderArg::ClaudeAgent, "opus".to_string())
+        (ProviderArg::ClaudeAgent, LEAD_PAIR.claude_plan.to_string())
     } else {
-        (ProviderArg::Anthropic, "claude-opus-5-5".to_string())
+        (ProviderArg::Anthropic, LEAD_PAIR.claude.to_string())
     };
     let gemini_prov = if !has_gemini_key && gemini_plan_enabled {
         ProviderArg::GeminiAgent
     } else {
         ProviderArg::Gemini
     };
-    let neon = (gemini_prov, "gemini-4-neon".to_string());
+    let neon = (gemini_prov, LEAD_PAIR.gemini.to_string());
     match pair {
         PairPresetArg::OpusNeon => (claude, neon),
         PairPresetArg::NeonOpus => (neon, claude),

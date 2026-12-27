@@ -4,8 +4,10 @@
 //! no-push defaults) and `.agents/skills/*/SKILL.md` into Git so every teammate inherits the
 //! team's guardrails on `git pull` with zero vendor cloud lock-in and SHA-256 trust review.
 
+use crate::permissions;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand, ValueEnum};
+use recode_core::dollars::{Digits, dollars, micro_usd};
 use recode_core::paths::{Dirs, project_settings_file};
 use recode_ext::settings::{self, ProjectSettingsTrust};
 use recode_mcp::trust::ProjectTrust;
@@ -137,10 +139,6 @@ fn resolve_project(project: Option<PathBuf>) -> Result<PathBuf> {
     Ok(std::fs::canonicalize(&raw).unwrap_or(raw))
 }
 
-fn format_micro_usd(micro: u64) -> String {
-    format!("${:.2}", (micro as f64) / 1_000_000.0)
-}
-
 fn discover_repo_skills(project: &Path) -> Vec<String> {
     let mut found = Vec::new();
     for root in [".agents/skills", ".recode/skills"] {
@@ -207,10 +205,12 @@ pub(crate) fn init_team(
     network: TeamNetworkArg,
     force: bool,
 ) -> Result<Vec<PathBuf>> {
-    if !max_usd.is_finite() || max_usd <= 0.0 {
+    let Some(max_micro_usd) = Some(max_usd)
+        .filter(|usd| *usd > 0.0 && usd.is_finite())
+        .and_then(|usd| micro_usd(usd.clamp(0.10, 500.0)))
+    else {
         bail!("--max-usd must be a positive number (for example 5.0)");
-    }
-    let max_micro_usd = (max_usd.clamp(0.10, 500.0) * 1_000_000.0).round() as u64;
+    };
     let settings_path = project_settings_file(project);
     if settings_path.exists() && !force {
         bail!(
@@ -261,11 +261,12 @@ pub(crate) fn collect_status(dirs: &Dirs, project: &Path) -> Result<TeamStatusRe
     let applied = recode_mcp::trust::applied_settings(dirs, project, &loaded)
         .context("could not evaluate project settings trust")?;
     let s = &applied.settings;
+    let modes = permissions::without_flags(&loaded, s)?;
     let effective = EffectiveTeamPolicy {
         max_cost_micro_usd: s.limits.max_cost_micro_usd,
-        booth_mode: format!("{:?}", s.booth.mode).to_ascii_lowercase(),
-        booth_network: format!("{:?}", s.booth.network).to_ascii_lowercase(),
-        gate_mode: format!("{:?}", s.gate.mode).to_ascii_lowercase(),
+        booth_mode: modes.booth.label().into(),
+        booth_network: permissions::network_label(modes.network).into(),
+        gate_mode: modes.gate.label().into(),
         dev_allowlist: s.gate.dev_allowlist,
         deny_secret_reads: s.gate.deny_secret_reads,
         block_git_push: s.gate.block_git_push,
@@ -351,7 +352,7 @@ pub(crate) fn run(args: TeamArgs) -> Result<()> {
                 report
                     .effective
                     .max_cost_micro_usd
-                    .map(format_micro_usd)
+                    .map(|cap| dollars(cap, Digits::Exact))
                     .unwrap_or_else(|| "none".into())
             );
             println!(
@@ -454,6 +455,14 @@ mod tests {
         assert_eq!(status.effective.max_cost_micro_usd, Some(7_500_000));
         assert_eq!(status.effective.booth_mode, "required");
         assert_eq!(status.effective.booth_network, "deny");
+        // The project's file asked for a mode, but only the person's own settings can choose one.
+        assert_eq!(status.effective.gate_mode, "workspace");
+        std::fs::create_dir_all(&dirs.config).unwrap();
+        let own = dirs.config.join("settings.json");
+        std::fs::write(&own, r#"{"gate":{"mode":"ask"},"booth":{"mode":"off"}}"#).unwrap();
+        let chosen = collect_status(&dirs, &project).unwrap().effective;
+        assert_eq!((&*chosen.gate_mode, &*chosen.booth_mode), ("ask", "off"));
+        std::fs::remove_file(own).unwrap();
         assert!(status.effective.deny_secret_reads);
         assert!(status.effective.block_git_push);
         assert_eq!(status.trust, ProjectSettingsTrust::NotTrusted);

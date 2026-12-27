@@ -1,9 +1,6 @@
 //! `--max-cost`: the most one run may spend.
 
-use anyhow::Result;
-use recode_agent::budget::{RunBudget, RunLimits};
-use recode_core::config::Settings;
-use std::sync::Arc;
+use recode_core::config::{Limits, Settings};
 
 #[derive(clap::Args, Debug, Default)]
 pub(crate) struct SpendArgs {
@@ -14,27 +11,17 @@ pub(crate) struct SpendArgs {
 }
 
 impl SpendArgs {
-    /// Put the limit into the settings the run acts on. It never raises the one that is there.
-    pub(crate) fn apply(&self, settings: &mut Settings) {
+    /// `settings` with this limit in them. It never raises the one that is there.
+    pub(crate) fn limited(&self, settings: Settings) -> Settings {
         let limits = [self.max_cost, settings.limits.max_cost_micro_usd];
-        settings.limits.max_cost_micro_usd = limits.into_iter().flatten().min();
+        Settings {
+            limits: Limits {
+                max_cost_micro_usd: limits.into_iter().flatten().min(),
+                ..settings.limits
+            },
+            ..settings
+        }
     }
-}
-
-/// One budget for several tasks that run at once, when there is a limit.
-pub(crate) fn shared_budget(
-    settings: &Settings,
-    output_per_request: Option<u32>,
-) -> Result<Option<Arc<RunBudget>>> {
-    let Some(limit) = settings.limits.max_cost_micro_usd else {
-        return Ok(None);
-    };
-    let budget = RunBudget::new(RunLimits {
-        max_requests: u32::MAX,
-        output_per_request: output_per_request.unwrap_or(8192),
-        max_requested_output: None,
-    })?;
-    Ok(Some(Arc::new(budget.with_spend_limit(Some(limit))?)))
 }
 
 /// Dollars as millionths of a dollar, without going through a float.
@@ -92,8 +79,8 @@ mod tests {
         ] {
             let mut settings = Settings::default();
             settings.limits.max_cost_micro_usd = set;
-            SpendArgs { max_cost: flag }.apply(&mut settings);
-            assert_eq!(settings.limits.max_cost_micro_usd, counts);
+            let limited = SpendArgs { max_cost: flag }.limited(settings);
+            assert_eq!(limited.limits.max_cost_micro_usd, counts);
         }
     }
 }
