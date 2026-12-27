@@ -66,13 +66,16 @@ else exit 1; fi
             rustc.write_text("#!/bin/sh\nprintf 'host: x86_64-unknown-linux-gnu\\n'\n")
             dpkg = bin_dir / "dpkg-deb"
             dpkg.write_text("""#!/bin/sh
+set -eu
+case "$3" in "$HOME"/*) ;; *) echo "staging escaped the test directory" >&2; exit 1 ;; esac
 mkdir -p "$FAKE_RESULT"
 cp "$3/usr/lib/imorb/orbd" "$FAKE_RESULT/orbd"
 printf 'fixture package' > "$4"
 """)
             for binary in (cargo, rustc, dpkg):
                 binary.chmod(0o755)
-            env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(root),
+            # The script uses mktemp. Keep its staging files in this test's writable directory.
+            env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(root), "TMPDIR": str(root),
                    "FAKE_TARGET": str(root / "workspace-target"), "FAKE_RESULT": str(root / "result")}
             result = subprocess.run(["bash", str(project / "scripts/build-installer.sh")], env=env, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
