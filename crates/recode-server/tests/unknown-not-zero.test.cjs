@@ -31,6 +31,9 @@ test("a run with an unknown cost says so", () => {
 });
 
 test("the home page asks for nothing the server does not send", () => {
+  assert.deepEqual(describe({ status: "RUNNING" }),
+    { state: "unknown", tone: "run", active: false, spend: "unknown / unknown" });
+  assert.equal(describe({ state: "COMPLETED", status: "FUSE_BLOWN" }).state, "COMPLETED");
   assert.doesNotMatch(ui("rebot-home.js"), /spend_cents|cap_cents|\br\.status\b/);
 });
 

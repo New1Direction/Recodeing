@@ -25,7 +25,7 @@
   };
   /** A Walk Away run for the cards: its state, whether it is at work, and what it spent of its ceiling. */
   function describeRun(run) {
-    const state = run.state || run.status || "unknown";
+    const state = run.state || "unknown";
     const tone = { COMPLETED: "ok", FUSE_BLOWN: "wait" }[state] || "run";
     const { text } = globalThis.RecodeDollars;
     const spend = `${text(run.fuse?.spent_micro_usd)} / ${text(run.fuse?.cap_micro_usd, "exact")}`;
@@ -577,7 +577,7 @@
     const takes = Array.isArray(data.takes) ? data.takes : [];
     const ws = data.workspaces || null;
     const runningRuns = runs.filter((r) => describeRun(r).active);
-    const trippedRuns = runs.filter((r) => (r.state || r.status) === "FUSE_BLOWN");
+    const trippedRuns = runs.filter((r) => r.state === "FUSE_BLOWN");
     const question = document.getElementById("question");
     const pending = Boolean(question && !question.hidden);
     const inbox = cloudMode ? [] : (data.inbox?.items || []).filter(entry => entry.due);
