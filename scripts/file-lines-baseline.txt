@@ -93,7 +93,6 @@
 1527 native/tests/test_jail.c
 1864 native/tests/test_proc.c
 1956 native/tests/test_tape.c
-4665 orbd/src/coder.rs
 1125 orbd/src/engine.rs
 933 orbd/src/goals.rs
 1314 orbd/src/host.rs

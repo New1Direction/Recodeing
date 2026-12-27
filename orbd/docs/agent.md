@@ -8,7 +8,7 @@ There is no agent framework or additional control plane.
 | Layer | What it does |
 |---|---|
 | **Bun/TypeScript** `agent/loop.ts` (on the host, no credentials) | The reasoning loop. It loads the task, conversation and tool schemas, calls the model through the gateway, validates calls, requests execution through the supervisor, feeds back results and continues until the model stops calling tools. Task playbooks load on demand. |
-| **Rust** `orbd host agentd` (`src/coder.rs`) | The authority. It holds provider credentials, journals model requests/responses, tool intent, results, usage and cost, enforces policy/budgets, gates effects and independently verifies completion. Uncertain effects pause for reconciliation rather than a universal exactly-once promise. |
+| **Rust** `orbd host agentd` (`src/coder.rs` and `src/coder/`) | The authority. It holds provider credentials, journals model requests/responses, tool intent, results, usage and cost, enforces policy/budgets, gates effects and independently verifies completion. Uncertain effects pause for reconciliation rather than a universal exactly-once promise. |
 | **Docker orb** | Tools run in the orb sandbox as fenced orb tasks on the existing worker (`worker/agent_tools.ts`). |
 | **SQLite** `~/.orbd/host.db` | Runs, messages (the session), model calls, tool calls, approvals, effects, verifications, events. The sandbox cannot write it. |
 

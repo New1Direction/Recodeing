@@ -1,8 +1,11 @@
 //! What becomes of a call with something approved: a push that nobody can say arrived, and a command of
 //! a connector.
 
+use super::tools::h_tool;
 use super::*;
 use crate::approved_push::git;
+use crate::util::sha256_file;
+use std::os::unix::fs::PermissionsExt;
 
 /// A run whose push was approved, and the place that it goes to.
 struct Approved {
