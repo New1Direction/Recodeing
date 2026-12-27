@@ -426,7 +426,8 @@ background is in [the design note](design/2026-12-24-solo.md).
 - A file that was there before a turn and that somebody deleted after a crash comes back when you go back.
 - Empty folders, ownership, extended attributes and hard links are not part of a snapshot, and it is not
   tamper-proof: a command with the sandbox off can change the store. An empty folder that a turn deleted is not
-  made again. Where a file system does not say when a folder was made, one that a turn made stays, empty.
+  made again. If a folder's creation time is unknown or matches the snapshot time, Solo keeps the empty
+  folder because it could have been there before the turn.
 - A program that detaches itself from its command (a daemon, `setsid`) is not stopped, neither when the command
   ends nor after a crash, and can change files after you went back. Solo names it, but one that a hook started
   only when you go back or open a session. It cannot notice one that also closed the files it was given, as many

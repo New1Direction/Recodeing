@@ -9,7 +9,27 @@
 
 #include "project.hpp"
 
-static void test_capture_and_restore() {
+// A folder made just after capture can still have the snapshot's timestamp.
+// Give the stored tree a known time relative to the folder, independent of clock resolution.
+static bool date_tree(const Project &p, const Tree &tree, bool same_tick) {
+  timespec when{};
+#ifdef __APPLE__
+  struct stat info{};
+  CHECK(lstat(p.at("new").c_str(), &info) == 0);
+  when = info.st_birthtimespec;
+#else
+  struct statx info{};
+  CHECK(statx(AT_FDCWD, p.at("new").c_str(), AT_SYMLINK_NOFOLLOW, STATX_BTIME, &info) == 0);
+  if (!(info.stx_mask & STATX_BTIME)) return false;
+  when = {info.stx_btime.tv_sec, info.stx_btime.tv_nsec};
+#endif
+  if (!same_tick) --when.tv_sec;
+  timespec times[2] = {{0, UTIME_OMIT}, when};
+  CHECK(utimensat(AT_FDCWD, (p.ws.store() + "/trees/" + tree.id).c_str(), times, 0) == 0);
+  return true;
+}
+
+static void capture_and_restore(bool same_tick) {
   Project p;
   put(p.at("a.txt"), "one\n");
   put(p.at("dir/run.sh"), "#!/bin/sh\n", 0755);
@@ -33,6 +53,7 @@ static void test_capture_and_restore() {
   CHECK(diff.find("+++ b/new/file.txt\n") != std::string::npos);
   CHECK(diff.find("Mode of dir/run.sh changed") != std::string::npos);
 
+  bool dated = date_tree(p, first, same_tick);
   auto restored = p.ws.restore(first);
   CHECK(bool(restored));
   CHECK(restored->conflicts.empty());
@@ -40,12 +61,22 @@ static void test_capture_and_restore() {
   CHECK_EQ(get(p.at("a.txt")), std::string("one\n"));
   CHECK_EQ(get(p.at("dir/deep/b.txt")), std::string("b\n"));
   CHECK_EQ(get(p.at("link")), std::string("one\n"));
-  CHECK(!exists(p.at("new")));  // the folder that became empty is gone too
+  CHECK(!exists(p.at("new/file.txt")));
+  if (dated && !same_tick) {
+    CHECK(!exists(p.at("new")));
+  } else {
+    CHECK(is_dir(p.at("new")) && list_dir(p.at("new")).empty());  // it may have been there before
+  }
   struct stat info{};
   CHECK(stat(p.at("dir/run.sh").c_str(), &info) == 0 && (info.st_mode & 0777) == 0755);
   // And a second thought: the restore itself can be undone.
   CHECK(bool(p.ws.restore(*p.ws.load(restored->safety))));
   CHECK_EQ(p.take().id, second.id);
+}
+
+static void test_capture_and_restore() {
+  capture_and_restore(false);
+  capture_and_restore(true);
 }
 
 static void test_git_is_left_alone() {
