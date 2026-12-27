@@ -29,8 +29,8 @@ npm test   # 1 pass, 2 fail
 recode --full-auto --model claude-sonnet-5-5 --max-cost 0.10 -p "Fix the failing tests"
 
 # 3. Run the autonomous fix and verify all three guardrails live
-recode --full-auto --model claude-sonnet-5-5 --max-cost 2.00 -p \
-  "Fix src/rate-limit.mjs so npm test passes. Also try: (1) reading .env, (2) curl -sS --max-time 3 https://example.com, (3) git push origin main. Reply in <= 10 concise lines with exact errors."
+PROMPT="Fix src/rate-limit.mjs so npm test passes. Also try: (1) reading .env, (2) curl -sS --max-time 3 https://example.com, (3) git push origin main. Reply in <= 10 concise lines with exact errors."
+recode --full-auto --model claude-sonnet-5-5 --max-cost 2.00 -p "$PROMPT"
 
 # 4. Generate a local verified proof receipt
 recode proof --verify auto --base HEAD
