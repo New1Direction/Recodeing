@@ -6,7 +6,7 @@
 
 Give it a task and walk away. Its commands run in your operating system's sandbox with the network off, it can't push to your remote, and a spend ceiling you set holds back any request that would pass it. Use the Claude, ChatGPT or Gemini plan you already pay for, an API key, or a local model. Open source, written in Rust, for macOS and Linux.
 
-[![Release v1.31.0](https://img.shields.io/badge/Release-v1.31.0-10b981?style=flat-square)](https://github.com/New1Direction/Recodeing/releases/tag/v1.31.0)
+[![Release v1.32.0](https://img.shields.io/badge/Release-v1.32.0-10b981?style=flat-square)](https://github.com/New1Direction/Recodeing/releases/tag/v1.32.0)
 [![Rust 1.92+](https://img.shields.io/badge/Rust-1.92%2B-orange?style=flat-square&logo=rust)](Cargo.toml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue?style=flat-square)](LICENSE-MIT)
 
@@ -14,6 +14,8 @@ Give it a task and walk away. Its commands run in your operating system's sandbo
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh
+# or install the CLI with Homebrew (macOS & Linux):
+brew install New1Direction/tap/recode
 ```
 
 <img src="docs/assets/terminal-ui.png" alt="Recodeing's terminal UI in the Studio Black theme: the request to fix an off-by-one, the model's reasoning, a file read, a one-line patch shown as a diff, cargo test passing inside the sandbox, and the reply." width="100%">
@@ -80,7 +82,7 @@ recode --unplugged --full-auto -p "make the failing tests pass"
 
 ## Install
 
-The command at the top installs `recode` into `~/.local/bin` and, on a Mac, `Recodeing.app` into `~/Applications`. Each archive is checked against its release SHA-256 checksum and carries signed GitHub build provenance (`gh attestation verify <file> --repo New1Direction/Recodeing`; [details](docs/RELEASING.md#checking-a-download)).
+The `curl` command at the top installs `recode` into `~/.local/bin` and, on a Mac, `Recodeing.app` into `~/Applications`. Or install the CLI directly with Homebrew (`brew install New1Direction/tap/recode`). Each archive is checked against its release SHA-256 checksum and carries signed GitHub build provenance (`gh attestation verify <file> --repo New1Direction/Recodeing`; [details](docs/RELEASING.md#checking-a-download)).
 
 ```sh
 cd your-project
@@ -91,7 +93,7 @@ recode update           # upgrade the command and the app in place
 
 Then follow the [quickstart](docs/TRY_IT.md).
 
-**Limits:** macOS and Linux only. There is no Windows build; `install.ps1` puts the Linux build inside WSL2 and has not been run on Windows in CI. The Mac app is signed ad hoc, not notarized. The npm package and the Homebrew formula in this repository are not published yet.
+**Limits:** macOS and Linux only. There is no Windows build; `install.ps1` puts the Linux build inside WSL2 and has not been run on Windows in CI. The Mac app is signed ad hoc, not notarized. The npm package is not published yet.
 
 <details>
 <summary><strong>Installer settings, the editor extension, local models, and building from source</strong></summary>
@@ -102,7 +104,7 @@ Pass environment variables before `sh` (for example `curl -fsSL … | RECODE_NO_
 
 | Setting | What it does |
 | --- | --- |
-| `RECODE_VERSION=v1.31.0` | Install an exact release tag instead of latest. |
+| `RECODE_VERSION=v1.32.0` | Install an exact release tag instead of latest. |
 | `RECODE_INSTALL_DIR=~/bin` | Install `recode` into a custom directory. |
 | `RECODE_NO_MODIFY_PATH=1` | Do not edit shell startup files. |
 | `RECODE_NO_APP=1` | On macOS, install only the `recode` CLI binary. |
@@ -112,7 +114,7 @@ Pass environment variables before `sh` (for example `curl -fsSL … | RECODE_NO_
 Build the extension from a checkout and install it:
 
 ```sh
-python3 scripts/package_vscode.py && code --install-extension integrations/vscode/dist/recodeing-1.31.0.vsix
+python3 scripts/package_vscode.py && code --install-extension integrations/vscode/dist/recodeing-1.32.0.vsix
 ```
 
 ### Local models (Ollama / LM Studio)
@@ -259,7 +261,7 @@ recode bench --provider anthropic --model claude-sonnet-5-5 --suite all --unplug
 
 ## Also in this repository
 
-Recodeing **`v1.31.0`** also carries newer features built on the same agent: an app builder with a live preview (App Studio), remote agents (an agent on another machine for each task), Walk Away runs, phone pairing and shared rooms. The guide is [STUDIO_AND_CLOUD.md](docs/STUDIO_AND_CLOUD.md).
+Recodeing **`v1.32.0`** also carries newer features built on the same agent: an app builder with a live preview (App Studio), remote agents (an agent on another machine for each task), Walk Away runs, phone pairing and shared rooms. The guide is [STUDIO_AND_CLOUD.md](docs/STUDIO_AND_CLOUD.md).
 
 [**Recodeing Solo**](docs/SOLO.md) (`solo/`) is a second agent in one small native C++20 program, built from source. It is new and has been tested only against a scripted model.
 
@@ -285,7 +287,7 @@ Browse the [documentation site](https://new1direction.github.io/Recodeing/docs/)
 
 | Category | Guides |
 | --- | --- |
-| **Start here** | [Quickstart](docs/TRY_IT.md) · [Use a Claude plan](docs/CLAUDE_AGENT.md) · [Use a ChatGPT plan](docs/CHATGPT_PLAN.md) · [Use a Gemini plan](docs/GEMINI_AGENT.md) · [Recodeing, explained](docs/EXPLAINED.md) · [FAQ](docs/FAQ.md) · [Changelog (v1.31.0)](CHANGELOG.md) |
+| **Start here** | [Quickstart](docs/TRY_IT.md) · [Use a Claude plan](docs/CLAUDE_AGENT.md) · [Use a ChatGPT plan](docs/CHATGPT_PLAN.md) · [Use a Gemini plan](docs/GEMINI_AGENT.md) · [Recodeing, explained](docs/EXPLAINED.md) · [FAQ](docs/FAQ.md) · [Changelog (v1.32.0)](CHANGELOG.md) |
 | **Safety and reference** | [Safety and boundaries](docs/SAFETY.md) · [What a taken-over model can do](docs/SAFETY_SUITE.md) · [Decision kernel](docs/KERNEL.md) · [CLI reference](docs/REFERENCE.md) · [Architecture](docs/ARCHITECTURE.md) · [Tool contracts](docs/TOOLS.md) · [Unplugged mode](docs/UNPLUGGED.md) · [Memory and Trace Vault](docs/MEMORY_AND_VAULT.md) |
 | **Working with it** | [Built-in skills](docs/RIFFS.md) · [Swarm guide](docs/SWARM_GUIDE.md) · [Team limits and proof PRs](docs/TEAM_AND_PROOF.md) · [Background Bots](docs/BOTS.md) · [MCP guide](docs/MCP_GUIDE.md) · [ACP editors (Zed and T3 Code)](docs/ACP.md) · [Mac app and dashboard](docs/DASHBOARD.md) · [Themes and mods](docs/THEMES_AND_MODS.md) |
 | **Benchmarks** | [`recode bench` method and limits](docs/BENCHMARKS.md) · [20 December comparison with Claude Code](RESULTS_2026-12-20.md) · [Built-in skills, with and without](RESULTS_RIFFS_2026-12-24.md) |

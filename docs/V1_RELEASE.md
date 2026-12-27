@@ -45,7 +45,7 @@ recode update
 recode update --check
 ```
 
-The Homebrew formula in this repository ([`packaging/homebrew/recode.rb`](../packaging/homebrew/recode.rb)) is not published yet. You can also build from source with Rust 1.92+:
+Or install the CLI with Homebrew (`brew install New1Direction/tap/recode`), or build from source with Rust 1.92+:
 
 ```sh
 git clone https://github.com/New1Direction/Recodeing.git
