@@ -216,6 +216,7 @@ Commands that the agent runs do not get these variables. The keys and addresses 
 | `RECODE_VERIFY_CMD`, `RECODE_VERIFY_MAX_RETRIES` | As `ui.verify_command` and `ui.verify_max_retries` |
 | `RECODE_VERIFY_SANDBOX` | As `ui.verify_in_sandbox`: `1` or `true` |
 | `RECODE_ESCALATION_PROVIDER`, `RECODE_ESCALATION_MODEL` | As `ui.escalation_provider` and `ui.escalation_model` |
+| `RECODE_EXTERNAL_WALKAWAY` | By default Walk Away uses the built-in `recode` agent. Setting this to `1` before starting the dashboard allows `claude`, `codex` and `opencode`. External programs cannot guarantee the same sandbox or spending limits. |
 | `RECODE_EXTERNAL_CLI_WORKER` | As `ui.external_cli_worker` |
 | `RECODE_MAX_COST_MICRO_USD` | A spend ceiling, in millionths of a dollar. The lower of this and `limits.max_cost_micro_usd` holds. Set for the dashboard, it also bounds each remote agent and Walk Away run. A value that is no such number stops the run |
 | `RECODE_ANTHROPIC_THINKING`, `RECODE_THINKING` | As `anthropic.thinking.mode`. The first of the two that is set counts |

@@ -290,7 +290,9 @@ impl WalkAwayManager {
             }
         }
 
-        self.prepare_drivers(&mut specs, cap_micro_usd).await?;
+        self.prepare_drivers(&mut specs)
+            .await
+            .map_err(|error| error.to_string())?;
 
         // Provision all worktrees concurrently in blocking pool (1 git spawn each, in parallel!).
         let custom_allowlist = Arc::new(req.custom_allowlist);

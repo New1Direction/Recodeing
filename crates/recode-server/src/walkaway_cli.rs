@@ -34,22 +34,48 @@ const TIME_TO_END: Duration = Duration::from_secs(5);
 const LOST_COUNT: &str = "[walkaway] the agent does not know what this run costs, so the spend cap cannot \
     stop it";
 
+/// Why an agent cannot be started. These checks also apply when a run resumes.
+#[derive(Debug, thiserror::Error)]
+pub(super) enum DriverError {
+    #[error(
+        "External CLIs lack Recodeing sandbox and budget guarantees. Choose recode or explicitly start the dashboard with RECODE_EXTERNAL_WALKAWAY=1."
+    )]
+    External,
+    #[error(
+        "Walk Away has no agent called `{0}`. It can start `claude`, `codex`, `opencode` and `recode`"
+    )]
+    Unknown(String),
+    #[error("Missing Recodeing executable")]
+    MissingExecutable,
+    #[error("provider detection task failed: {0}")]
+    Detection(#[from] tokio::task::JoinError),
+}
+
+impl recode_core::Coded for DriverError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::External => "walkaway_external_disabled",
+            Self::Unknown(_) => "walkaway_unknown_driver",
+            Self::MissingExecutable => "walkaway_missing_executable",
+            Self::Detection(_) => "walkaway_detection_failed",
+        }
+    }
+}
+
 // Permission to start an external program belongs to this dashboard process.
-pub(super) fn check_driver(provider: &str) -> Result<(), &'static str> {
+pub(super) fn check_driver(provider: &str) -> Result<(), DriverError> {
     driver_allowed(
         provider,
         std::env::var("RECODE_EXTERNAL_WALKAWAY").as_deref() == Ok("1"),
     )
 }
 
-fn driver_allowed(provider: &str, external: bool) -> Result<(), &'static str> {
+fn driver_allowed(provider: &str, external: bool) -> Result<(), DriverError> {
     match provider {
         "recode" => Ok(()),
         "claude" | "codex" | "opencode" if external => Ok(()),
-        "claude" | "codex" | "opencode" => Err(
-            "External CLIs lack Recodeing sandbox and budget guarantees. Choose recode or explicitly start the dashboard with RECODE_EXTERNAL_WALKAWAY=1.",
-        ),
-        _ => Err("Unknown Walk Away driver"),
+        "claude" | "codex" | "opencode" => Err(DriverError::External),
+        _ => Err(DriverError::Unknown(provider.to_owned())),
     }
 }
 
@@ -62,12 +88,12 @@ pub(super) async fn run(
     // Check again when resuming work saved by another dashboard.
     if let Err(why) = check_driver(&provider) {
         handle.close_cost();
-        return RunExecutionOutcome::Failed(why.into());
+        return RunExecutionOutcome::Failed(why.to_string());
     }
     let launcher = if provider == "recode" {
         let Some(exe) = manager.launcher.as_deref().filter(|exe| exe.is_absolute()) else {
             handle.close_cost();
-            return RunExecutionOutcome::Failed("Missing Recodeing executable".into());
+            return RunExecutionOutcome::Failed(DriverError::MissingExecutable.to_string());
         };
         exe.as_os_str()
     } else {
@@ -88,7 +114,7 @@ pub(super) async fn run(
         // Saved by a version that started another agent then.
         Err(why) => {
             settle(&manager, &handle, false, Some(0));
-            return RunExecutionOutcome::Failed(why);
+            return RunExecutionOutcome::Failed(why.to_string());
         }
     };
     if !level.is_empty() {
@@ -479,7 +505,7 @@ pub fn agent_command(
     prompt: &str,
     cap_micro_usd: u64,
 ) -> Result<(String, Vec<String>), String> {
-    command_for(provider, model, prompt, cap_micro_usd, &[])
+    command_for(provider, model, prompt, cap_micro_usd, &[]).map_err(|error| error.to_string())
 }
 
 fn command_for(
@@ -488,7 +514,7 @@ fn command_for(
     prompt: &str,
     cap_micro_usd: u64,
     level: &[&str],
-) -> Result<(String, Vec<String>), String> {
+) -> Result<(String, Vec<String>), DriverError> {
     let provider = provider.trim().to_ascii_lowercase();
     let cap = cap_args(&provider, cap_micro_usd);
     Ok(match provider.as_str() {
@@ -545,12 +571,7 @@ fn command_for(
             }
             ("recode".to_string(), args)
         }
-        _ => {
-            return Err(format!(
-                "Walk Away has no agent called `{provider}`. It can start `claude`, `codex`, `opencode` and \
-                 `recode`"
-            ));
-        }
+        _ => return Err(DriverError::Unknown(provider)),
     })
 }
 
@@ -592,12 +613,27 @@ mod driver_tests {
 
     #[test]
     fn an_external_driver_needs_explicit_permission() {
+        use recode_core::Coded;
         assert!(driver_allowed("recode", false).is_ok());
         for name in ["claude", "codex", "opencode"] {
-            assert!(driver_allowed(name, false).is_err());
+            assert_eq!(
+                driver_allowed(name, false).unwrap_err().code(),
+                "walkaway_external_disabled"
+            );
             assert!(driver_allowed(name, true).is_ok());
         }
-        assert!(driver_allowed("unknown", true).is_err());
+        assert_eq!(
+            driver_allowed("unknown", true).unwrap_err().code(),
+            "walkaway_unknown_driver"
+        );
+        assert_eq!(
+            DriverError::MissingExecutable.code(),
+            "walkaway_missing_executable"
+        );
+        assert_eq!(
+            command_for("unknown", "", "", 0, &[]).unwrap_err().code(),
+            "walkaway_unknown_driver"
+        );
     }
 
     #[test]
