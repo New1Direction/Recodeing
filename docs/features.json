@@ -3825,14 +3825,14 @@
       "part": "dashboard",
       "surfaces": ["dashboard", "mac_app"],
       "default_state": "on",
-      "files": ["crates/recode-server/src/bots_cloud_api.rs", "crates/recode-server/src/puck_api.rs", "crates/recode-server/ui/rebot-home.js", "crates/recode-server/ui/rebot-home.css", "crates/recode-server/ui/bots-cloud.js"],
-      "tests": ["crates/recode-server/src/puck_api.rs", "crates/recode-server/tests/bots-cloud.test.cjs", "crates/recode-server/tests/cloud_amp_parity.rs", "crates/recode-server/tests/mobile-ui.test.cjs"],
+      "files": ["crates/recode-server/src/bots_cloud_api.rs", "crates/recode-server/src/puck_api.rs", "crates/recode-server/src/chat_visuals_assets.rs", "crates/recode-server/ui/project-tools.js", "crates/recode-server/ui/rebot-home.js", "crates/recode-server/ui/rebot-home.css", "crates/recode-server/ui/bots-cloud.js"],
+      "tests": ["crates/recode-server/src/puck_api.rs", "crates/recode-server/tests/bots-cloud.test.cjs", "crates/recode-server/tests/project-tools.test.cjs", "crates/recode-server/tests/project-browser.cjs", "crates/recode-server/tests/cloud_amp_parity.rs", "crates/recode-server/tests/mobile-ui.test.cjs"],
       "depends_on": ["bots", "bots-inbox"],
       "in_solo": "no",
       "duplicated_in": [],
       "maintenance": "medium",
       "claims": {
-        "http_routes_dashboard": ["GET /rebot-home.js", "GET /rebot-home.css", "GET /bots-cloud.js", "GET /api/bots/cloud/status", "GET /api/bots/cloud/home", "POST /api/bots/cloud/rebot", "POST /api/bots/cloud/puck", "POST /api/bots/cloud/ensure-bot"],
+        "http_routes_dashboard": ["GET /project-tools.js", "GET /rebot-home.js", "GET /rebot-home.css", "GET /bots-cloud.js", "GET /api/bots/cloud/status", "GET /api/bots/cloud/home", "POST /api/bots/cloud/rebot", "POST /api/bots/cloud/puck", "POST /api/bots/cloud/ensure-bot"],
         "tabs_and_subtabs": ["nav-home"],
         "views": ["home-view"]
       }
@@ -5781,7 +5781,7 @@
       "part": "labs",
       "surfaces": ["dashboard", "mac_app", "cli"],
       "default_state": "on",
-      "files": ["crates/recode-server/src/walkaway_exec.rs", "crates/recode-store/src/walkaway.rs", "crates/recode-server/src/walkaway_api.rs", "crates/recode-server/src/walkaway.rs", "crates/recode-server/src/walkaway_check.rs", "crates/recode-server/src/walkaway_git.rs", "crates/recode-server/src/walkaway_handle.rs", "crates/recode-server/src/walkaway_ops.rs", "crates/recode-server/src/walkaway_persist.rs", "crates/recode-server/src/walkaway_runtime.rs", "crates/recode-server/ui/walkaway.js", "crates/recode-server/ui/walkaway-app.js", "crates/recode-server/ui/walkaway-drawer.js", "crates/recode-server/ui/walkaway-proof.js", "crates/recode-server/ui/walkaway.css", "crates/recode-ext/src/watch_lock.rs", "crates/recode-server/src/walkaway_claim.rs", "crates/recode-server/src/walkaway_cli.rs", "crates/recode-server/src/walkaway_leash.rs",
+      "files": ["crates/recode-server/src/walkaway_exec.rs", "crates/recode-store/src/walkaway.rs", "crates/recode-server/src/walkaway_api.rs", "crates/recode-server/src/walkaway.rs", "crates/recode-server/src/walkaway_check.rs", "crates/recode-server/src/walkaway_git.rs", "crates/recode-server/src/walkaway_handle.rs", "crates/recode-server/src/walkaway_ops.rs", "crates/recode-server/src/walkaway_persist.rs", "crates/recode-server/src/walkaway_runtime.rs", "crates/recode-server/ui/walkaway.js", "crates/recode-server/ui/walkaway-app.js", "crates/recode-server/ui/walkaway-drawer.js", "crates/recode-server/ui/walkaway-proof.js", "crates/recode-server/ui/walkaway.css", "crates/recode-ext/src/watch_lock.rs", "crates/recode-server/src/walkaway_claim.rs", "crates/recode-server/src/walkaway_cli.rs", "crates/recode-server/src/walkaway_driver.rs", "crates/recode-server/src/walkaway_leash.rs",
         "crates/recode-server/src/walkaway_level.rs", "crates/recode-server/src/walkaway_lines.rs", "crates/recode-server/src/walkaway_meter.rs", "crates/recode-server/src/labs/built.rs"],
       "tests": ["crates/recode-server/src/walkaway_loss_tests.rs", "crates/recode-server/tests/walkaway.test.cjs", "crates/recode-server/tests/walkaway-race.test.cjs", "crates/recode-server/tests/walkaway_gates.rs", "crates/recode-server/tests/walkaway_http_gate.rs", "crates/recode-store/src/walkaway.rs", "crates/recode-server/tests/labs_http.rs", "crates/recode-server/src/labs.rs", "crates/recode/tests/walkaway_cost.rs", "crates/recode/tests/walkaway_access.rs"],
       "depends_on": ["labs-switch", "egress-proxy", "provider-detect"],
