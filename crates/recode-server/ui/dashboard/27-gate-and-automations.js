@@ -188,6 +188,8 @@ function renderAutomationsUi() {
         title.textContent = `${safe(a.name)} · ${safe(a.schedule_label || "Manual")}`;
         const sub = document.createElement("div");
         sub.className = "toolbox-item-desc";
+        sub.style.whiteSpace = "pre-wrap";
+        sub.style.overflowWrap = "anywhere";
         sub.textContent = safe(a.command || a.prompt);
         info.append(title, sub);
         if (a.command && a.approved === false) {
@@ -205,7 +207,8 @@ function renderAutomationsUi() {
         runBtn.type = "button";
         runBtn.className = "button secondary tiny";
         runBtn.textContent = "Run now";
-        runBtn.addEventListener("click", () => void runAutomationNow(a.id));
+        const { id, run_revision } = a;
+        runBtn.addEventListener("click", () => void runAutomationNow(id, run_revision));
         const delBtn = document.createElement("button");
         delBtn.type = "button";
         delBtn.className = "button quiet tiny";
@@ -301,14 +304,14 @@ async function createAutomation(payload) {
   }
 }
 
-async function runAutomationNow(id) {
+async function runAutomationNow(id, revision) {
   setBanner(ui["automations-feedback"], "Running automation in background…");
   try {
     const res = await fetch(`/api/automations/${encodeURIComponent(id)}/run`, {
       method: "POST",
       credentials: "same-origin",
       headers: apiHeaders(true),
-      body: JSON.stringify({}),
+      body: JSON.stringify({ run_revision: revision }),
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok) {
@@ -316,6 +319,7 @@ async function runAutomationNow(id) {
       setBanner(ui["automations-feedback"], safe(data.run?.summary || "Automation run complete."), "ok");
       await loadAutomations();
     } else {
+      if (res.status === 409) await loadAutomations();
       setBanner(ui["automations-feedback"], safe(data.message || data.error || "Run failed."), "error");
     }
   } catch {

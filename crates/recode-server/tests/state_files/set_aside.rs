@@ -18,7 +18,10 @@ async fn every_state_file(place: &Place) -> Vec<PathBuf> {
         job["automation"]["id"].as_str().unwrap()
     );
     for (path, body) in [
-        (&*run, json!({})),
+        (
+            &*run,
+            json!({"run_revision":job["automation"]["run_revision"]}),
+        ),
         ("/api/pins", json!({"kind": "shell_cmd", "target": "true"})),
         (
             "/api/runtime/telemetry",

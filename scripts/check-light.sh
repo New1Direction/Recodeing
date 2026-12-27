@@ -53,6 +53,7 @@ node --test crates/recode-server/tests/labs.test.cjs
 node --test crates/recode-server/tests/relaunch.test.cjs
 node --test crates/recode-server/tests/preview-origin.test.cjs
 node --test crates/recode-server/tests/toolbox-review.test.cjs
+node --test crates/recode-server/tests/automation-review.test.cjs
 node --test crates/recode-server/tests/bots-no-project.test.cjs
 node --test crates/recode-server/tests/agent-ready.test.cjs
 node --test crates/recode-server/tests/bots-cloud.test.cjs

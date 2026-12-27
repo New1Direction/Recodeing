@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use tokio::task::JoinSet;
 
+#[path = "state_files/run_now.rs"]
+mod run_now;
 #[path = "state_files/set_aside.rs"]
 mod set_aside;
 
@@ -267,7 +269,10 @@ async fn damaged_automation_files_are_reported_and_kept() {
     let saved = place.ok(new("first")).await;
     let id = saved["automation"]["id"].as_str().unwrap();
     let run_path = format!("/api/automations/{id}/run");
-    let run = post(&run_path, json!({}));
+    let run = post(
+        &run_path,
+        json!({"run_revision":saved["automation"]["run_revision"]}),
+    );
     let ran = place.ok(run.clone()).await;
     let read_path = format!(
         "/api/automations/runs/{}/read",
@@ -348,7 +353,7 @@ async fn automations_saved_and_run_at_once_are_all_kept() {
 
     let run = |job: &Value| {
         let path = format!("/api/automations/{}/run", job["id"].as_str().unwrap());
-        post(&path, json!({}))
+        post(&path, json!({"run_revision":job["run_revision"]}))
     };
     place.all_at_once(approved.map(run)).await;
     let listed = place.ok(get("/api/automations")).await;

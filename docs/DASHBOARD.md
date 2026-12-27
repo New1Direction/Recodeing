@@ -750,12 +750,12 @@ as the same user. Do not expose or proxy the listener to a network.
 | Background worktree threads | Start with `--gate workspace` and the launcher's booth setting; edits stay in the thread's worktree. | Start with `--gate free`. |
 | Scheduled automations | Run only when you approved that exact command for that project. | The same. |
 
-An automation's command is approved when you create or edit it in the dashboard, or press
-**Run now** on its row. Approvals are stored in your Recodeing data directory, never in the
-project, so `.recode/automations.json` from a cloned repository cannot approve itself; its jobs
-show as not approved and are skipped. While `.recode/automations.json` or
-`.recode/automation_runs.json` cannot be read, nothing scheduled runs, and the dashboard says which
-line is wrong. The list of automations is still shown when only the runs cannot be read.
+Entering a command in the dashboard or pressing **Run now** approves that exact command for this project.
+Approvals live in your Recodeing data directory. A cloned project cannot approve its own jobs.
+If the project or job changes before you click, review the refreshed row and click again. API clients
+must send the job's `run_revision` from the list or save response in the JSON body of the run request.
+A missing or stale revision returns HTTP 409 without approval or execution. If `.recode/automations.json`
+or `.recode/automation_runs.json` is unreadable, scheduling stops. The list remains visible if only runs are unreadable.
 
 The built-in browser, **Field**, accepts only `http` and `https` addresses and refuses link-local
 and cloud-metadata addresses, including their IPv6-mapped forms. A `deny` policy, global or for

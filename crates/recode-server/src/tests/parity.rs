@@ -367,14 +367,13 @@ async fn claude_codex_leapfrog_endpoints_enforce_auth_and_work() {
         .await
         .unwrap();
     assert_eq!(auto.status(), StatusCode::OK);
-    let aid = auto.json::<Value>().await.unwrap()["automation"]["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let saved = auto.json::<Value>().await.unwrap();
+    let aid = saved["automation"]["id"].as_str().unwrap();
     let run = client
         .post(format!("{base}/api/automations/{aid}/run"))
         .header("Origin", &base)
         .bearer_auth(&token)
+        .json(&json!({"run_revision":saved["automation"]["run_revision"]}))
         .send()
         .await
         .unwrap();

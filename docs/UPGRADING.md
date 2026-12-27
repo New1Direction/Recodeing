@@ -43,6 +43,10 @@ Each of these was written down as a limit or a rule, and did not hold.
 | Start background threads in a project where Git cannot make a worktree | The thread is not started, and the page says why. It used to work in your own files | Do what Git's message says. Projects without Git, or without a commit, work as before |
 | Use `recode-solo` | It refuses what `recode` refuses, such as `rm -rf ~` and writing `.envrc` | Run it yourself ([the rules](SOLO.md#using-it)) |
 
+**Reload any open dashboard before using Run now.** If you call the automations API, send the
+`run_revision` from the job you reviewed. A missing or stale revision returns HTTP 409.
+[How to review and run a job](DASHBOARD.md).
+
 ## What looks different
 
 - **A damaged file is an error, not an empty list.** The dashboard names the file, leaves it as it is and offers to set

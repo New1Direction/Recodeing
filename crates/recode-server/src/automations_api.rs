@@ -25,6 +25,7 @@ use recode_ext::state_file::{StateFile, StateFileError, Store};
 use recode_tape::redact::redact_string;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -424,6 +425,33 @@ pub(crate) async fn list_automations(
     respond(&state, automations_view(&state))
 }
 
+/// Link a click to the project and definition on the displayed row. Run history can
+/// change between listing and clicking. This is a version check, never authorization.
+fn run_revision(project: &Path, job: &Automation) -> String {
+    let root = fs::canonicalize(project).unwrap_or_else(|_| project.to_owned());
+    let definition = json!([
+        job.id,
+        job.name,
+        job.prompt,
+        job.command,
+        job.schedule_label,
+        job.interval_minutes,
+        job.enabled,
+        job.mode
+    ]);
+    let mut hash = Sha256::new();
+    hash.update(root.as_os_str().as_encoded_bytes());
+    hash.update([0]);
+    hash.update(definition.to_string());
+    hex::encode(hash.finalize())
+}
+
+fn automation_view(project: &Path, job: &Automation) -> Value {
+    let mut view = json!(job);
+    view["run_revision"] = json!(run_revision(project, job));
+    view
+}
+
 /// The automations. Their runs and approvals are `null` while they cannot be read, and `runs_error`
 /// or `approvals_error` says why.
 fn automations_view(state: &Shared) -> Result<Value, Refusal> {
@@ -437,7 +465,7 @@ fn automations_view(state: &Shared) -> Result<Value, Refusal> {
     let mut automations = Vec::with_capacity(jobs.len());
     for job in &jobs {
         let approved = job_is_approved(state, &project, job);
-        let mut view = json!(job);
+        let mut view = automation_view(&project, job);
         view["approved"] = json!(approved.as_ref().ok());
         automations.push(view);
         approvals_error = approvals_error.or(approved.err());
@@ -488,7 +516,7 @@ pub(crate) async fn save_automation(
     let saved = jobs.update(|jobs| upsert(&state, &project, jobs, req));
     respond(
         &state,
-        saved.map(|job| json!({ "ok": true, "automation": job })),
+        saved.map(|job| json!({ "ok": true, "automation": automation_view(&project, &job) })),
     )
 }
 
@@ -576,10 +604,16 @@ fn new_automation(req: UpsertAutomationRequest) -> Result<Automation, Refusal> {
     })
 }
 
+#[derive(Deserialize)]
+struct RunRequest {
+    run_revision: String,
+}
+
 pub(crate) async fn run_automation_now(
     State(state): State<Arc<Shared>>,
     headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
+    body: Bytes,
 ) -> Response {
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::FORBIDDEN);
@@ -589,6 +623,20 @@ pub(crate) async fn run_automation_now(
         Ok(job) => job,
         Err(refusal) => return refusal.answer(&state),
     };
+
+    if body.len() > MAX_BODY_BYTES
+        || !matches!(serde_json::from_slice::<RunRequest>(&body),
+            Ok(row) if row.run_revision == run_revision(&project, &job))
+    {
+        return json_response(
+            &state,
+            StatusCode::CONFLICT,
+            json!({
+                "error": "automation_changed",
+                "message": "Refresh the list and review the current command before running it."
+            }),
+        );
+    }
 
     // "Run now" is the person's own click on a row that shows the command, so it approves that
     // command for later scheduled runs. A failed record does not block this explicit run.
