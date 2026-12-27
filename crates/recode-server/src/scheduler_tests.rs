@@ -25,6 +25,8 @@ fn due_job(command: &str) -> (tempfile::TempDir, PathBuf, Arc<Shared>) {
     fs::write(folder.join("automations.json"), jobs.to_string()).unwrap();
     let mut state = Arc::try_unwrap(test_state("demo", None)).unwrap_or_else(|_| panic!("unique"));
     state.config.project = project.clone();
+    state.config.executable =
+        crate::worktree_api::verify::launcher().expect("build the native launcher");
     state.project_dir = std::sync::RwLock::new(project.clone());
     state.dirs_override = Some(temp_dirs(&temp.path().join("recode-home")));
     approve_command(&state, &project, command).unwrap();
