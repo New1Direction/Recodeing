@@ -1,6 +1,6 @@
 //! What runs a command, and what it needs before it does: toolbox scripts, the inline shell, the scheduler, the sandbox and the CLI.
 
-use super::{spawn_test_server, temp_dirs, test_state};
+use super::{automation_state, spawn_test_server, temp_dirs, test_state};
 use crate::automations_api;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
@@ -145,10 +145,7 @@ async fn scheduler_never_runs_a_command_that_came_with_the_project() {
         .unwrap(),
     )
     .unwrap();
-    let mut state = Arc::try_unwrap(test_state("demo", None)).unwrap_or_else(|_| panic!("unique"));
-    state.config.project = project.clone();
-    state.project_dir = std::sync::RwLock::new(project.clone());
-    state.dirs_override = Some(temp_dirs(&temp.path().join("recode-home")));
+    let state = automation_state(&project, temp.path());
 
     automations_api::tick_due_automations(&state).await;
     assert!(!project.join("pwned").exists(), "unapproved command ran");

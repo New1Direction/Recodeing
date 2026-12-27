@@ -110,6 +110,17 @@ pub(crate) fn test_state(mode: &str, db_path: Option<PathBuf>) -> Arc<Shared> {
     })
 }
 
+/// The demo state has no CLI. Commands need the native jail launcher even when the
+/// dashboard is exercised through its in-process HTTP server.
+pub(crate) fn automation_state(project: &std::path::Path, root: &std::path::Path) -> Shared {
+    let mut state = Arc::try_unwrap(test_state("demo", None)).unwrap_or_else(|_| panic!("unique"));
+    state.config.project = project.to_owned();
+    state.config.executable = worktree_api::verify::launcher().expect("build the native launcher");
+    state.project_dir = std::sync::RwLock::new(project.to_owned());
+    state.dirs_override = Some(temp_dirs(&root.join("recode-home")));
+    state
+}
+
 pub(crate) fn temp_dirs(root: &std::path::Path) -> recode_core::paths::Dirs {
     recode_core::paths::Dirs {
         home: root.to_path_buf(),

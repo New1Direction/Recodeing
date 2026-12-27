@@ -1,6 +1,6 @@
 //! The features that were added to match other agents, each through its whole route.
 
-use super::{spawn_test_server, temp_dirs, test_state};
+use super::{automation_state, spawn_test_server, temp_dirs, test_state};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -183,10 +183,7 @@ async fn claude_codex_leapfrog_endpoints_enforce_auth_and_work() {
     let project = temp.path().to_path_buf();
     std::fs::write(project.join("README.md"), "# Demo Project\n").unwrap();
 
-    let mut state = Arc::try_unwrap(test_state("demo", None)).unwrap_or_else(|_| panic!("unique"));
-    state.config.project = project.clone();
-    state.project_dir = std::sync::RwLock::new(project.clone());
-    state.dirs_override = Some(temp_dirs(&temp.path().join("recode-home")));
+    let state = automation_state(&project, temp.path());
     let (base, token, server) = spawn_test_server(state).await;
     let client = reqwest::Client::new();
 
@@ -384,6 +381,12 @@ async fn claude_codex_leapfrog_endpoints_enforce_auth_and_work() {
     assert_eq!(run.status(), StatusCode::OK);
     let rjson: Value = run.json().await.unwrap();
     assert_eq!(rjson["run"]["status"], "ok");
+    assert!(
+        rjson["run"]["output"]
+            .as_str()
+            .unwrap()
+            .contains("auto_run_ok")
+    );
     assert_eq!(rjson["run"]["unread"], true);
     let run_id = rjson["run"]["id"].as_str().unwrap().to_string();
     let rd = client

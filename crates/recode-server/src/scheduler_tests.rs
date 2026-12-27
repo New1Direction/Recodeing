@@ -1,7 +1,7 @@
 //! The scheduler and its state files: it runs nothing that it could not record.
 
 use crate::automations_api::{approve_command, tick_due_automations};
-use crate::tests::{temp_dirs, test_state};
+use crate::tests::automation_state;
 use crate::{Shared, trace_vault_api};
 use recode_tape::preference::{CandidateTrace, PREFERENCE_SCHEMA, PreferencePair};
 use recode_tape::preference::{append_preference_pair, make_pair_id};
@@ -23,12 +23,7 @@ fn due_job(command: &str) -> (tempfile::TempDir, PathBuf, Arc<Shared>) {
         "last_run_at_ms": 0, "last_status": "idle"
     }]);
     fs::write(folder.join("automations.json"), jobs.to_string()).unwrap();
-    let mut state = Arc::try_unwrap(test_state("demo", None)).unwrap_or_else(|_| panic!("unique"));
-    state.config.project = project.clone();
-    state.config.executable =
-        crate::worktree_api::verify::launcher().expect("build the native launcher");
-    state.project_dir = std::sync::RwLock::new(project.clone());
-    state.dirs_override = Some(temp_dirs(&temp.path().join("recode-home")));
+    let state = automation_state(&project, temp.path());
     approve_command(&state, &project, command).unwrap();
     (temp, project, Arc::new(state))
 }
