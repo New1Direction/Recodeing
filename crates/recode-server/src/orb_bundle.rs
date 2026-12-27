@@ -112,16 +112,30 @@ async fn stage_all(folder: &Path, index: Option<&Path>) -> Result<Vec<String>, S
     ];
     let done = git_output(folder, &add, index).await?;
     let said = String::from_utf8_lossy(&done.stderr);
-    let refused: Vec<_> = said
-        .lines()
-        .filter_map(|line| line.strip_prefix("error: "))
-        .map(str::to_owned)
-        .collect();
+    let refused = staging_errors(&said);
     let is_over = said.lines().any(|line| line.starts_with("fatal: "));
     if !done.status.success() && (is_over || refused.is_empty()) {
         return Err(last_words(&done));
     }
     Ok(refused)
+}
+
+/// Some Git versions follow the reason an empty repository was refused with a second,
+/// generic error for the same path. Keep the reason and every unrelated failure.
+fn staging_errors(said: &str) -> Vec<String> {
+    let mut errors: Vec<String> = Vec::new();
+    for error in said.lines().filter_map(|line| line.strip_prefix("error: ")) {
+        if let Some(path) = error.strip_prefix("unable to index file ")
+            && errors
+                .last()
+                .and_then(|why| why.strip_suffix(" does not have a commit checked out"))
+                == Some(path)
+        {
+            continue;
+        }
+        errors.push(error.to_owned());
+    }
+    errors
 }
 
 /// The paths of `lines` that are repositories of their own, in words. A line of `git ls-files -s` starts

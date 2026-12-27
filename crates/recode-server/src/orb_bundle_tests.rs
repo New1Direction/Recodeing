@@ -163,6 +163,21 @@ async fn pulling_again_does_not_take_your_commits_off_the_branch() {
     assert_eq!(sh(&project, "git status --porcelain"), "");
 }
 
+#[test]
+fn an_empty_repository_is_named_once_even_if_git_reports_it_twice() {
+    let reason = "'empty folder/' does not have a commit checked out";
+    let first = format!("error: {reason}\n");
+    assert_eq!(staging_errors(&first), [reason]);
+    let both = format!("{first}error: unable to index file 'empty folder/'\n");
+    assert_eq!(staging_errors(&both), [reason]);
+    let other = "unable to index file 'another'";
+    assert_eq!(
+        staging_errors(&format!("{first}error: {other}\n")),
+        [reason, other]
+    );
+    assert_eq!(staging_errors(&format!("error: {other}\n")), [other]);
+}
+
 #[tokio::test]
 async fn what_an_agent_left_is_committed_and_the_rest_is_named() {
     let (_top, project) = project();
