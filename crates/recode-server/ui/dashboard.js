@@ -7798,25 +7798,7 @@ async function executeSlashCommand(parsed) {
         openSwarms();
         return;
       }
-      const api = await ensureSwarmsLoaded().catch((error) => {
-        showMagicToast("Swarms did not open", error.message, "error");
-        return null;
-      });
-      if (api?.launchFromChat) {
-        try {
-          const launched = await api.launchFromChat(args);
-          if (launched?.coordinatorPrompt) {
-            await submitPromptText(launched.coordinatorPrompt);
-          }
-        } catch (error) {
-          // The server may already have created the team. Never retry a write automatically.
-          showMagicToast("Check Swarms before retrying", error.message, "error");
-          if (!ui.prompt.value) {
-            ui.prompt.value = "/swarm " + args;
-            ui.prompt.dispatchEvent(new Event("input", { bubbles: true }));
-          }
-        }
-      }
+      await globalThis.RecodeProjectTools.launchTeam(args, ui);
       return;
     }
     case "ralph": {

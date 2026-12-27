@@ -2407,8 +2407,7 @@
   globalThis.RecodeSwarms = {
     init,
     open,
-    refreshNow,
-    selectSwarm,
+    refreshNow, selectSwarm,
     launchFromChat,
     formatDuration,
     reconstructGraphAtStep,

@@ -161,7 +161,6 @@
     }
   }
 
-  // ---- Skeleton ----------------------------------------------------------------------------
 
   function build() {
     s.built = true;
@@ -355,7 +354,6 @@
     return form;
   }
 
-  // ---- Status and list ---------------------------------------------------------------------
 
   async function refreshStatus() {
     try {
@@ -523,7 +521,6 @@
     s.els.statusLine.replaceChildren();
   }
 
-  // ---- Conversation ------------------------------------------------------------------------
 
   async function loadFeed() {
     const id = s.selectedId;
@@ -647,7 +644,6 @@
     feed.scrollTo({ top: feed.scrollHeight, behavior: instant ? "auto" : "smooth" });
   }
 
-  // ---- Side panels -------------------------------------------------------------------------
 
   function selectTab(key) {
     if (key === "chat") {
@@ -723,7 +719,6 @@
     }
   }
 
-  // ---- Sheets: new bot and artifacts -------------------------------------------------------
 
   function onSheetKey(event) {
     if (event.key === "Escape") closeSheet();
@@ -785,7 +780,6 @@
     if (form) openSheet("New bot", form, false);
   }
 
-  // ---- Lifecycle ---------------------------------------------------------------------------
 
   // Size the view to the screen below it. Above it the dashboard may wrap or scroll, so the
   // offset is measured rather than assumed.
