@@ -78,5 +78,5 @@ fn guarded_driver_keeps_prompt_data_and_enforces_budget() {
             "--prompt=--booth=off"
         ]
     );
-    assert!(check_driver("unknown").is_err());
+    assert!(super::check_driver("unknown").is_err());
 }
