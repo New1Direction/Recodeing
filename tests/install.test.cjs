@@ -211,6 +211,139 @@ test("on a Mac it also installs the app into ~/Applications, replacing an older 
   assert.ok(fs.existsSync(path.join(home, ".local", "bin", "recode")));
 });
 
+// Interrupt just the installer launched here. The surrounding test runner shares no signals.
+function interruptedInstall(root, home, release, commands) {
+  const bin = fakeUname(root, MAC);
+  for (const [name, body] of Object.entries(commands)) {
+    fs.writeFileSync(path.join(bin, name), "#!/bin/sh\nset -eu\n" + body, { mode: 0o755 });
+  }
+  return spawnSync("sh", ["-c", 'export INSTALLER_PID=$$; exec sh "$1"', "test", INSTALL_SH], {
+    cwd: root,
+    env: {
+      HOME: home,
+      PATH: [bin, "/usr/bin", "/bin"].join(":"),
+      TMPDIR: root,
+      SHELL: "/bin/bash",
+      RECODE_DOWNLOAD_URL: `file://${release}`,
+    },
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+}
+
+test("an interrupted command copy leaves the installed command intact", () => {
+  const { root, home } = scratch();
+  const release = makeRelease(root, MAC);
+  const bin = path.join(home, ".local", "bin");
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, "recode"), "original", { mode: 0o755 });
+  // Model a cross-filesystem move stopped after the first few bytes.
+  const stopped = interruptedInstall(root, home, release, {
+    mv: `case "$1" in
+  */tmp.*/recode) head -c 5 "$1" > "$2"; kill -TERM "$INSTALLER_PID" ;;
+  *) exec /bin/mv "$@" ;;
+esac
+`,
+  });
+  assert.equal(stopped.status, 143, stopped.stderr);
+  assert.equal(read(path.join(bin, "recode")), "original");
+  assert.deepEqual(fs.readdirSync(bin), ["recode"]);
+});
+
+test("an interrupted app replacement leaves a working copy in Applications", () => {
+  const { root, home } = scratch();
+  const release = makeRelease(root, MAC);
+  const apps = path.join(home, "Applications");
+  const app = path.join(apps, "Recodeing.app");
+  fs.mkdirSync(app, { recursive: true });
+  // Send TERM as soon as the previous bundle leaves its usual path.
+  const stopped = interruptedInstall(root, home, release, {
+    rm: `/bin/rm "$@"
+case "$*" in *"/Applications/Recodeing.app") kill -TERM "$INSTALLER_PID" ;; esac
+`,
+    mv: `/bin/mv "$@"
+case "$1" in */Applications/Recodeing.app) kill -TERM "$INSTALLER_PID" ;; esac
+`,
+  });
+  assert.equal(stopped.status, 143, stopped.stderr);
+  assert.ok(fs.existsSync(path.join(app, "Contents", "MacOS", "recode")));
+  assert.deepEqual(fs.readdirSync(apps), ["Recodeing.app"]);
+});
+
+test("a failed final app move restores the previous bundle", () => {
+  const { root, home } = scratch();
+  const release = makeRelease(root, MAC);
+  const apps = path.join(home, "Applications");
+  const app = path.join(apps, "Recodeing.app");
+  fs.mkdirSync(app, { recursive: true });
+  fs.writeFileSync(path.join(app, "old"), "original");
+  const result = interruptedInstall(root, home, release, {
+    mv: `case "$2" in
+  */Applications/Recodeing.app) case "$1" in */previous) ;; *) exit 1 ;; esac ;;
+esac
+exec /bin/mv "$@"
+`,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Could not install the Recodeing app/);
+  assert.equal(read(path.join(app, "old")), "original");
+  assert.deepEqual(fs.readdirSync(apps), ["Recodeing.app"]);
+});
+
+test("a failed rollback preserves the previous app and names its recovery path", () => {
+  const { root, home } = scratch();
+  const release = makeRelease(root, MAC);
+  const apps = path.join(home, "Applications");
+  const app = path.join(apps, "Recodeing.app");
+  const recovery = path.join(apps, ".Recodeing.app.installing", "previous");
+  fs.mkdirSync(app, { recursive: true });
+  fs.writeFileSync(path.join(app, "old"), "original");
+  const result = interruptedInstall(root, home, release, {
+    mv: `case "$2" in */Applications/Recodeing.app) exit 1 ;; esac
+exec /bin/mv "$@"
+`,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(result.stdout.includes(recovery));
+  assert.equal(read(path.join(recovery, "old")), "original");
+});
+
+test("a directory in place of the command stays intact", () => {
+  const { root, home } = scratch();
+  const release = makeRelease(root, MAC);
+  const command = path.join(home, ".local", "bin", "recode");
+  fs.mkdirSync(command, { recursive: true });
+  const result = install({ root, home, machine: MAC, release });
+  assert.equal(result.status, 1, result.err);
+  assert.match(result.err, /recode is a directory/);
+  assert.deepEqual(fs.readdirSync(command), []);
+});
+
+test("another app install's staging directory stays untouched", () => {
+  const { root, home } = scratch();
+  const release = makeRelease(root, MAC);
+  const stage = path.join(home, "Applications", ".Recodeing.app.installing");
+  fs.mkdirSync(stage, { recursive: true });
+  fs.writeFileSync(path.join(stage, "keep"), "original");
+  const result = install({ root, home, machine: MAC, release });
+  assert.equal(result.status, 0, result.err);
+  assert.equal(read(path.join(stage, "keep")), "original");
+  assert.match(result.out, /Could not install the Recodeing app/);
+});
+
+test("an early exit leaves folders named by the caller's environment alone", () => {
+  const { root, home } = scratch();
+  const keep = path.join(root, "keep");
+  fs.mkdirSync(keep);
+  fs.writeFileSync(path.join(keep, "work"), "original");
+  const result = install({
+    root, home, machine: MAC, release: path.join(root, "missing"),
+    env: { staged: keep, app_stage: keep, work: keep },
+  });
+  assert.equal(result.status, 1, result.err);
+  assert.equal(read(path.join(keep, "work")), "original");
+});
+
 test("RECODE_NO_APP=1 installs only the command on a Mac", () => {
   const { root, home } = scratch();
   const release = makeRelease(root, MAC);
