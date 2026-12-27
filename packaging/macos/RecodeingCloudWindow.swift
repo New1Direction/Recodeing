@@ -128,8 +128,15 @@ final class CloudWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
         cancelOpening()
         webView.stopLoading()
         showPanel(failed: false)
-        let request = URLRequest(url: link, timeoutInterval: requestTimeout)
-        guard let navigation = webView.load(request) else {
+        #if RECODE_WINDOW_TESTS
+            // WebKit must create the navigation. The test supplies the delegate callbacks.
+            webView.navigationDelegate = nil
+            let load = webView.loadHTMLString("", baseURL: nil)
+        #else
+            let request = URLRequest(url: link, timeoutInterval: requestTimeout)
+            let load = webView.load(request)
+        #endif
+        guard let navigation = load else {
             showPanel(failed: true)
             return
         }
