@@ -22,6 +22,19 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// Run one test in a clean process with a private home and writable scratch space.
+#[cfg(unix)]
+pub fn isolated_test(home: &Path, name: &str) -> std::process::Command {
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", home)
+        .env("TMPDIR", home)
+        .args(["--exact", name, "--nocapture"]);
+    child
+}
+
 /// The fake stdio server built from `fake-server/main.rs`.
 pub fn fake_bin() -> String {
     env!("CARGO_BIN_EXE_recode-mcp-fake-server").to_string()

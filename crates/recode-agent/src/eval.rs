@@ -850,6 +850,26 @@ fn grade_code_exit(exit: Option<i64>) -> Result<bool, String> {
 mod code_tests {
     use super::*;
 
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    fn compile_harness(dir: &Path, case: Case) {
+        let compiled = std::process::Command::new("cc")
+            .args([
+                "-std=c11", "-O0", "-Wall", "-Wextra", "-Werror", "test.c", "-o", "test",
+            ])
+            .current_dir(dir)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("TMPDIR", dir)
+            .output()
+            .unwrap();
+        assert!(
+            compiled.status.success(),
+            "{}: {}",
+            case.id(),
+            String::from_utf8_lossy(&compiled.stderr)
+        );
+    }
+
     #[test]
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     fn c_candidates_that_exit_zero_before_the_tests_finish_do_not_pass() {
@@ -879,21 +899,7 @@ mod code_tests {
             fs::create_dir(temp.path().join("bin")).unwrap();
             fs::write(temp.path().join("src").join(filename), source).unwrap();
             fs::write(temp.path().join("test.c"), code_test(case).unwrap()).unwrap();
-            let compiled = Command::new("cc")
-                .args([
-                    "-std=c11", "-O0", "-Wall", "-Wextra", "-Werror", "test.c", "-o", "test",
-                ])
-                .current_dir(temp.path())
-                .env_clear()
-                .env("PATH", "/usr/bin:/bin")
-                .env("TMPDIR", temp.path())
-                .output()
-                .unwrap();
-            assert!(
-                compiled.status.success(),
-                "{}",
-                String::from_utf8_lossy(&compiled.stderr)
-            );
+            compile_harness(temp.path(), case);
             let tcc = temp.path().join("bin/tcc");
             fs::write(&tcc, "#!/bin/sh\nexec \"$RECODE_TEST_BINARY\"\n").unwrap();
             fs::set_permissions(&tcc, fs::Permissions::from_mode(0o755)).unwrap();
@@ -948,22 +954,7 @@ mod code_tests {
             fs::write(temp.path().join("test.c"), code_test(case).unwrap()).unwrap();
             for (source, expected) in [(correct, true), (wrong, false)] {
                 fs::write(temp.path().join("src").join(filename), source).unwrap();
-                let compiled = Command::new("cc")
-                    .args([
-                        "-std=c11", "-O0", "-Wall", "-Wextra", "-Werror", "test.c", "-o", "test",
-                    ])
-                    .current_dir(temp.path())
-                    .env_clear()
-                    .env("PATH", "/usr/bin:/bin")
-                    .env("TMPDIR", temp.path())
-                    .output()
-                    .unwrap();
-                assert!(
-                    compiled.status.success(),
-                    "{}: {}",
-                    case.id(),
-                    String::from_utf8_lossy(&compiled.stderr)
-                );
+                compile_harness(temp.path(), case);
                 let status = Command::new(temp.path().join("test"))
                     .current_dir(temp.path())
                     .env_clear()
