@@ -102,15 +102,34 @@ fetch_app() {
   has_app=1
 }
 
-# Moves the new app in beside the old one first, so the old copy is gone only for a moment.
-# Each step runs only if the one before it worked: a failure keeps the old app.
+# Claim the staging directory only if we created it. A previous install may still need it.
 install_app() {
-  mkdir -p "$APP_DIR" 2>/dev/null &&
-    rm -rf "$APP_DIR/.Recodeing.app.installing" &&
-    mv "$work/app/Recodeing.app" "$APP_DIR/.Recodeing.app.installing" 2>/dev/null &&
-    rm -rf "$APP_DIR/Recodeing.app" &&
-    mv "$APP_DIR/.Recodeing.app.installing" "$APP_DIR/Recodeing.app"
+  mkdir -p "$APP_DIR" 2>/dev/null || return 1
+  if ! mkdir -m 700 "$APP_DIR/.Recodeing.app.installing" 2>/dev/null; then
+    say "Could not create $APP_DIR/.Recodeing.app.installing. Check for an unfinished install."
+    return 1
+  fi
+  app_stage="$APP_DIR/.Recodeing.app.installing"
+  mv "$work/app/Recodeing.app" "$app_stage/new" 2>/dev/null || return 1
+  swap_app
 }
+
+# The parent waits for these same-volume moves to finish before handling a stop request.
+swap_app() (
+  trap '' HUP INT TERM
+  current="$APP_DIR/Recodeing.app"
+  if [ -e "$current" ] || [ -L "$current" ]; then
+    mv "$current" "$app_stage/previous" || exit 1
+  fi
+  if mv "$app_stage/new" "$current"; then
+    rm -rf "$app_stage/previous" || say "The previous app remains in $app_stage/previous."
+    exit 0
+  fi
+  if [ -e "$app_stage/previous" ] || [ -L "$app_stage/previous" ]; then
+    mv "$app_stage/previous" "$current" || say "Restore the previous app from $app_stage/previous."
+  fi
+  exit 1
+)
 
 startup_file() { # the file the user's shell reads at start
   case "${SHELL:-}" in
@@ -208,10 +227,14 @@ main() {
   base="${RECODE_DOWNLOAD_URL:-$base}" # allows testing against a local copy of a release
   app_note=""
 
+  # Never take cleanup paths from the caller's environment.
+  staged=""
+  app_stage=""
   work=$(mktemp -d)
   trap cleanup EXIT
-  trap 'cleanup; exit 130' INT
-  trap 'cleanup; exit 143' TERM
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
 
   if [ -n "${RECODE_DOWNLOAD_URL:-}" ]; then
     say "Downloading recode for $t from $base (set by RECODE_DOWNLOAD_URL)"
@@ -228,7 +251,11 @@ main() {
 
   mkdir -p "$INSTALL_DIR"
   chmod 755 "$work/recode"
-  mv "$work/recode" "$INSTALL_DIR/recode"
+  # Moving from TMPDIR can copy across volumes. Only the final rename replaces the command.
+  [ ! -d "$INSTALL_DIR/recode" ] || fail "$INSTALL_DIR/recode is a directory."
+  staged=$(mktemp -d "$INSTALL_DIR/.recode.XXXXXXXX")
+  mv "$work/recode" "$staged/recode"
+  mv "$staged/recode" "$INSTALL_DIR/recode"
   say "Installed $("$INSTALL_DIR/recode" --version 2>/dev/null || echo recode) to $INSTALL_DIR/recode"
   if [ "$has_app" = 1 ]; then
     if install_app; then
@@ -243,6 +270,13 @@ main() {
   next_steps
 }
 
-cleanup() { rm -rf "$work"; }
+cleanup() {
+  rm -rf "$work"
+  if [ -n "$staged" ]; then rm -rf "$staged"; fi
+  # A failed rollback may have left the only working copy here.
+  if [ -n "$app_stage" ] && [ ! -e "$app_stage/previous" ] && [ ! -L "$app_stage/previous" ]; then
+    rm -rf "$app_stage"
+  fi
+}
 
 main "$@"
