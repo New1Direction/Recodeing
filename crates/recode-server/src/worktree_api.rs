@@ -393,23 +393,18 @@ async fn read_worktree_diff_detail(
 
 /// Permission arguments for a background thread's `recode -x` child.
 ///
-/// Both are always passed explicitly, so a thread never depends on the CLI's default (`ask` and
-/// `required` since v0.9.0, which a run with no terminal would turn into refused edits). A thread
-/// has no terminal to ask in and `--gate ask` would refuse every edit, so the guarded tiers map
-/// to `workspace`: edits stay inside the thread's own worktree. Only Full Access maps to `free`.
-/// An unknown value is treated as guarded, never as free.
-pub(crate) fn thread_permission_args(gate_mode: &str, booth: &str) -> [&'static str; 4] {
-    let gate = if gate_mode == "free" {
-        "free"
-    } else {
-        "workspace"
-    };
-    let booth = match booth {
-        "off" => "off",
-        "auto" => "auto",
-        _ => "required",
-    };
-    ["--gate", gate, "--booth", booth]
+/// A terminal-free worker needs workspace edits. Even a Full Access parent cannot
+/// delegate unrestricted execution or network access to a background worker.
+pub(crate) fn thread_permission_args(_gate_mode: &str, _booth: &str) -> [&'static str; 7] {
+    [
+        "--gate",
+        "workspace",
+        "--booth",
+        "required",
+        "--booth-network",
+        "deny",
+        "--no-push",
+    ]
 }
 
 fn has_live_api_key() -> bool {
@@ -2374,22 +2369,25 @@ mod tests {
 
     #[test]
     fn background_threads_never_inherit_the_cli_free_default() {
-        assert_eq!(
-            thread_permission_args("ask", "required"),
-            ["--gate", "workspace", "--booth", "required"]
-        );
-        assert_eq!(
-            thread_permission_args("workspace", "auto"),
-            ["--gate", "workspace", "--booth", "auto"]
-        );
-        assert_eq!(
-            thread_permission_args("free", "off"),
-            ["--gate", "free", "--booth", "off"]
-        );
-        assert_eq!(
-            thread_permission_args("", "nonsense"),
-            ["--gate", "workspace", "--booth", "required"]
-        );
+        for (gate, booth) in [
+            ("ask", "required"),
+            ("workspace", "auto"),
+            ("free", "off"),
+            ("", "nonsense"),
+        ] {
+            assert_eq!(
+                thread_permission_args(gate, booth),
+                [
+                    "--gate",
+                    "workspace",
+                    "--booth",
+                    "required",
+                    "--booth-network",
+                    "deny",
+                    "--no-push"
+                ]
+            );
+        }
     }
 
     #[tokio::test]
@@ -2448,6 +2446,17 @@ mod tests {
             .json()
             .await
             .unwrap();
+        if !recode_ffi::probe_jail().is_ok_and(|caps| caps.fs_confine && caps.net_deny) {
+            assert_eq!(ver_res["thread"]["verify_status"], "failed");
+            assert_eq!(ver_res["thread"]["status"], "needs_review");
+            assert!(
+                !fs::read_to_string(repo.join("calc.py"))
+                    .unwrap()
+                    .contains("def mul")
+            );
+            server.abort();
+            return;
+        }
         assert_eq!(ver_res["thread"]["verify_status"], "passed");
         assert_eq!(ver_res["thread"]["status"], "verified_ready");
 

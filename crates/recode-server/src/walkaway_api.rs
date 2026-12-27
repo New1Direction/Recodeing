@@ -137,11 +137,20 @@ async fn refresh_providers(State(state): State<Arc<Shared>>, headers: HeaderMap)
     }
 }
 
-async fn list_runs(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+async fn list_runs(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+    axum::extract::Query(filter): axum::extract::Query<crate::ProjectFilter>,
+) -> Response {
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::UNAUTHORIZED);
     }
-    let runs = state.walkaway_manager.list_runs();
+    let runs = state.walkaway_manager.runs_for(
+        filter
+            .current_project
+            .then(|| state.current_project())
+            .as_deref(),
+    );
     json_response(
         &state,
         StatusCode::OK,

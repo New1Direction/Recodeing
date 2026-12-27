@@ -808,6 +808,7 @@
     setTimeout(loop, TICK_MS);
   }
 
+  let requestedTab;
   async function open() {
     if (!s.panel) return;
     if (!s.status) await refreshStatus();
@@ -829,6 +830,8 @@
       return;
     }
     if (!s.built) build();
+    const tab = requestedTab;
+    requestedTab = null;
     fitHeight();
     renderPills();
     await refreshList(true);
@@ -841,6 +844,7 @@
       await pollFeed();
       await refreshSide(true);
     }
+    if (tab) selectTab(tab);
   }
 
   function init(options) {
@@ -853,5 +857,5 @@
     setTimeout(loop, TICK_MS);
   }
 
-  globalThis.RecodeBots = { init, open };
+  globalThis.RecodeBots = { init, open, requestTab(tab) { requestedTab = tab; } };
 })();

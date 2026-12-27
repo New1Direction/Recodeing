@@ -11,6 +11,12 @@ mod bots_cloud_api;
 mod bots_config_api;
 mod changes_api;
 mod chat_visuals_assets;
+
+#[derive(serde::Deserialize)]
+pub(crate) struct ProjectFilter {
+    #[serde(default)]
+    current_project: bool,
+}
 mod chatgpt_api;
 pub use chatgpt_api::{TerminalSignIn, sign_in_from_terminal};
 mod claude_agent_api;
@@ -1984,7 +1990,8 @@ mod tests {
         // Once the person approves this exact command for this project, the scheduler runs it.
         automations_api::approve_command(&state, &project, "touch pwned").unwrap();
         automations_api::tick_due_automations(&state).await;
-        assert!(project.join("pwned").exists());
+        let supported = recode_ffi::probe_jail().is_ok_and(|caps| caps.fs_confine && caps.net_deny);
+        assert_eq!(project.join("pwned").exists(), supported);
     }
 
     pub(crate) async fn spawn_test_server(
@@ -4745,7 +4752,11 @@ mod tests {
             .unwrap();
         assert_eq!(run.status(), StatusCode::OK);
         let rjson: Value = run.json().await.unwrap();
-        assert_eq!(rjson["run"]["status"], "ok");
+        let supported = recode_ffi::probe_jail().is_ok_and(|caps| caps.fs_confine && caps.net_deny);
+        assert_eq!(
+            rjson["run"]["status"],
+            if supported { "ok" } else { "failed" }
+        );
         assert_eq!(rjson["run"]["unread"], true);
         let run_id = rjson["run"]["id"].as_str().unwrap().to_string();
         let rd = client

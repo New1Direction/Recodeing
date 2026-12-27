@@ -465,12 +465,30 @@ async fn run_gate_probe(
     manager.record_gate_entry(handle, entry);
 }
 
+pub(super) fn check_driver(provider: &str) -> Result<(), &'static str> {
+    match provider {
+        "recode" => Ok(()),
+        "claude" | "codex" | "opencode"
+            if std::env::var("RECODE_EXTERNAL_WALKAWAY").as_deref() == Ok("1") =>
+        {
+            Ok(())
+        }
+        "claude" | "codex" | "opencode" => Err(
+            "External CLIs lack Recodeing sandbox and budget guarantees. Choose recode or explicitly start the dashboard with RECODE_EXTERNAL_WALKAWAY=1.",
+        ),
+        _ => Err("Unknown Walk Away driver"),
+    }
+}
+
 async fn execute_cli_provider_run(
     manager: Arc<WalkAwayManager>,
     handle: Arc<WalkAwayRunHandle>,
     proxy: EgressProxyHandle,
 ) -> RunExecutionOutcome {
     let provider = handle.provider.to_ascii_lowercase();
+    if let Err(reason) = check_driver(&provider) {
+        return RunExecutionOutcome::Failed(reason.into());
+    }
     // Pre-flight admission for an initial estimated turn so zero-cap / already-blown runs halt
     // immediately before spawning any external CLI.
     let initial_estimate = 10_000_u64; // $0.01 conservative floor estimate for CLI launch
@@ -500,7 +518,14 @@ async fn execute_cli_provider_run(
         );
         manager.emit_output(&handle, "stderr", note);
     }
-    let mut cmd = Command::new(&bin);
+    let mut cmd = if provider == "recode" {
+        let Some(executable) = manager.launcher.as_ref() else {
+            return RunExecutionOutcome::Failed("Missing Recodeing executable".into());
+        };
+        Command::new(executable)
+    } else {
+        Command::new(&bin)
+    };
     cmd.args(&args)
         .process_group(0)
         .kill_on_drop(true)
@@ -713,12 +738,38 @@ fn build_provider_command(
             ("opencode".to_string(), args)
         }
         _ => {
-            let mut args = vec!["-x".to_string(), "--stream-json".to_string()];
+            let mut args = vec![
+                "--stream-json".to_string(),
+                "--full-auto".into(),
+                "--booth-network=deny".into(),
+                "--no-push".into(),
+            ];
+            if !model.trim().is_empty() {
+                args.push(format!("--model={model}"));
+            }
             args.append(&mut limit);
-            args.push(prompt.to_string());
+            args.push(format!("--prompt={prompt}"));
             ("recode".to_string(), args)
         }
     }
+}
+
+#[test]
+fn guarded_driver_keeps_prompt_data_and_enforces_budget() {
+    let (_, args) = build_provider_command("recode", "", "--booth=off", 42);
+    assert_eq!(
+        args,
+        [
+            "--stream-json",
+            "--full-auto",
+            "--booth-network=deny",
+            "--no-push",
+            "--max-cost",
+            "0.000042",
+            "--prompt=--booth=off"
+        ]
+    );
+    assert!(check_driver("unknown").is_err());
 }
 
 fn refusal_reason(refusal: Refusal) -> String {

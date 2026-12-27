@@ -2408,6 +2408,7 @@
     init,
     open,
     refreshNow,
+    selectSwarm,
     launchFromChat,
     formatDuration,
     reconstructGraphAtStep,

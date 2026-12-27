@@ -2905,6 +2905,10 @@ function showReady(event) {
   }
   ready = true;
   sessionMode = event.mode;
+  if (event.mode === "live" && !event.editor_context && !document.body.dataset.projectReady) {
+    document.body.dataset.projectReady = "true";
+    document.dispatchEvent(new Event("recode-project-ready"));
+  }
   const project =
     typeof event.project === "string" && event.project
       ? safe(event.project)
@@ -7799,9 +7803,18 @@ async function executeSlashCommand(parsed) {
         return null;
       });
       if (api?.launchFromChat) {
-        const launched = await api.launchFromChat(args);
-        if (launched?.coordinatorPrompt) {
-          await submitPromptText(launched.coordinatorPrompt);
+        try {
+          const launched = await api.launchFromChat(args);
+          if (launched?.coordinatorPrompt) {
+            await submitPromptText(launched.coordinatorPrompt);
+          }
+        } catch (error) {
+          // The server may already have created the team. Never retry a write automatically.
+          showMagicToast("Check Swarms before retrying", error.message, "error");
+          if (!ui.prompt.value) {
+            ui.prompt.value = "/swarm " + args;
+            ui.prompt.dispatchEvent(new Event("input", { bubbles: true }));
+          }
         }
       }
       return;

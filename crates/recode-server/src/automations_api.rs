@@ -9,7 +9,7 @@
 //! dashboard. Approvals are stored outside the project (`Dirs::automation_approvals_file`).
 //!
 //! Limits: approval binds the command text and the project path, not the programs the command
-//! starts or the files it reads. Approved commands run unsandboxed with the user's permissions.
+//! starts or the files it reads. Approved commands require the offline OS sandbox.
 
 use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::body::Bytes;
@@ -21,10 +21,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::process::Command;
 
 const MAX_BODY_BYTES: usize = 32 * 1024;
 const MAX_AUTOMATIONS: usize = 32;
@@ -223,44 +222,25 @@ async fn execute_automation_job(project: &Path, job: &Automation) -> AutomationR
     let started = now_ms();
     let mut status = "ok".to_string();
     let summary;
-    let mut output;
+    let output;
 
     if let Some(cmd_str) = job_command(job) {
-        let mut cmd = Command::new("sh");
-        cmd.arg("-c").arg(cmd_str).current_dir(project);
-        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-        cmd.kill_on_drop(true);
-        match tokio::time::timeout(RUN_TIMEOUT, cmd.output()).await {
-            Ok(Ok(out)) => {
-                let text = format!(
-                    "{}\n{}",
-                    String::from_utf8_lossy(&out.stdout),
-                    String::from_utf8_lossy(&out.stderr)
-                );
-                output = bounded_redacted(text.trim(), MAX_OUTPUT_BYTES);
-                if output.is_empty() {
-                    output = "(command produced no output)".to_string();
-                }
-                if out.status.success() {
-                    summary = format!("`{cmd_str}` exited 0 cleanly.");
-                } else {
-                    status = "failed".to_string();
-                    summary = format!(
-                        "`{cmd_str}` exited with status {}.",
-                        out.status.code().unwrap_or(1)
-                    );
-                }
-            }
-            Ok(Err(err)) => {
-                status = "failed".to_string();
-                summary = format!("Failed to spawn command: {err}");
-                output = summary.clone();
-            }
-            Err(_) => {
-                status = "failed".to_string();
-                summary = "Automation command timed out after 20s.".to_string();
-                output = summary.clone();
-            }
+        let (verdict, code, text, _) = crate::worktree_api::verify::sandbox_check(
+            project,
+            cmd_str.to_owned(),
+            RUN_TIMEOUT,
+            None,
+        )
+        .await;
+        output = bounded_redacted(&text, MAX_OUTPUT_BYTES);
+        if verdict == "passed" {
+            summary = "Sandboxed command passed.".to_string();
+        } else {
+            status = "failed".to_string();
+            summary = code.map_or_else(
+                || "No exit status from sandboxed command.".to_string(),
+                |c| format!("Sandboxed command exited with status {c}."),
+            );
         }
     } else {
         let mut entries = Vec::new();

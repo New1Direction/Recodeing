@@ -1456,7 +1456,7 @@ pub(crate) async fn get_pr_status(
         "pr",
         "view",
         "--json",
-        "number,title,url,state,headRefName,baseRefName,statusCheckRollup",
+        "number,title,url,state,headRefName,baseRefName,statusCheckRollup,reviewDecision",
     ])
     .current_dir(&project)
     .stdout(Stdio::piped())
@@ -1554,6 +1554,7 @@ pub(crate) async fn get_pr_status(
                 "state": raw.get("state").cloned().unwrap_or(json!("OPEN")),
                 "head": raw.get("headRefName").cloned().unwrap_or(json!("")),
                 "base": raw.get("baseRefName").cloned().unwrap_or(json!("main")),
+                "review": raw.get("reviewDecision"),
                 "checks": checks,
             },
         }),

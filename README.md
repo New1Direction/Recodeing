@@ -24,6 +24,12 @@ curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/instal
 
 ---
 
+## Project coordinator
+
+Open `recode dashboard --project .` to delegate a goal, review decisions and monitor pull requests from the [project board](docs/PROJECT_BOARD.md).
+
+**Limits** — The local board opens by default on fresh live links. Remote agents and opt-in external drivers have separate safety policies.
+
 ## Leave it running
 
 ```sh
@@ -259,7 +265,7 @@ Recodeing **`v1.31.0`** also carries newer features built on the same agent: an 
 
 **Limits:** these have had far less use and testing than the command line, and they keep fewer of the limits in the table at the top. Phone pairing, shared rooms, jam links and preview links are off until you turn them on, on the dashboard's Labs page or with `RECODE_LABS=1`:
 
-- A Walk Away run with Codex cannot be stopped at its limit, since Codex says what it used only when it is done.
+- An opt-in external Walk Away run with Codex cannot be stopped at its limit, since Codex says what it used only when it is done.
 - Phone pairing listens on every network interface for as long as it is on.
 - Anyone who has a shared room's link can read that thread and post to it.
 - Anyone who has a [jam](docs/SWARM_GUIDE.md#jam-one-canvas-for-agents-and-people) link can watch that canvas, and draw on it if you allowed that. A link for another machine opens a port on every network interface, over plain HTTP.
@@ -294,7 +300,7 @@ Run the docs portal locally from [`docs-site/`](docs-site/README.md).
 - **Permissions & sandbox defaults:** The CLI starts in `workspace` mode with `--booth required` (OS sandbox on, network off) and asks before writing outside the project or running destructive/outward-facing commands. The dashboard starts at `Guarded · Ask`. Pass `--gate ask` to confirm every edit/command, or `--full-auto` for sandboxed autonomy. The booth restricts writes and network (plus macOS home credential stores), not arbitrary project `.env` reads by shell scripts, and external MCP servers run outside the command booth ([details](docs/SAFETY.md)).
 - **Pattern-based redaction & human review:** Known API keys, tokens, emails, IPs, and home paths are scrubbed before storage or export, and checks verify real syntax/test exit codes, but novel secret formats or logic bugs still require reviewing diffs before merging or shipping.
 - **Loopback-first Phone Bridge & local App DB:** `recode dashboard` binds `127.0.0.1` (`0` LAN ports open) until you explicitly start **Pair Phone** (60-minute ephemeral bridge + single-use 5-minute QR ticket). `/recode-app-sdk.js` is a local single-node JSON/KV store (`0600`) built for prototypes, personal apps, and internal tools.
-- **Installer & privacy:** `install.sh` adds `~/.local/bin` to `PATH` (`RECODE_NO_MODIFY_PATH=1` skips) and installs `~/Applications/Recodeing.app` on macOS (Windows is not supported). Recodeing sends **zero analytics or crash telemetry** (`RECODE_NO_UPDATE_CHECK=1` disables the daily release tag `HEAD` check).
+- **Installer & privacy:** `install.sh` adds `~/.local/bin` to `PATH` (`RECODE_NO_MODIFY_PATH=1` skips) and installs `~/Applications/Recodeing.app` on macOS (Windows uses `install.ps1` with WSL2). Recodeing sends **zero analytics or crash telemetry** (`RECODE_NO_UPDATE_CHECK=1` disables the daily release tag `HEAD` check).
 
 See [`docs/SAFETY.md`](docs/SAFETY.md) and [`SECURITY.md`](SECURITY.md) for the complete security model.
 

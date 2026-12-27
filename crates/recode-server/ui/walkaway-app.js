@@ -31,10 +31,10 @@
     capUsd: 5,
     egressProfile: "offline",
     customAllowlist: "",
-    provider: "",
+    provider: "recode",
     model: "",
     raceMode: false,
-    raceModelB: "gpt-5.2-codex",
+    raceModelB: "",
     pendingEvents: [],
     rafPending: false,
     sseAbort: null,
@@ -87,8 +87,6 @@
       : await apiJson("/api/providers/detect", { method: "GET" });
     if (data && Array.isArray(data.providers)) {
       state.providers = data;
-      if (!state.provider) state.provider = data.recommended_provider || "claude";
-      if (!state.model) state.model = data.recommended_model || "claude-sonnet-4-5";
       renderCliDots();
       renderProviderSelect();
       if (force) showToast("Refreshed local CLI detection");
@@ -444,11 +442,12 @@
     const modelInput = q("#wa-model-input");
     if (!sel) return;
     const esc = D().esc;
-    const list = (state.providers && state.providers.providers) || [
+    const external = (state.providers && state.providers.providers) || [
       { id: "claude", default_model: "claude-sonnet-4-5" },
       { id: "codex", default_model: "gpt-5.2-codex" },
       { id: "opencode", default_model: "opencode/default" },
     ];
+    const list = [{ id: "recode", default_model: "" }, ...external];
     sel.innerHTML = list
       .map((p) => `<option value="${esc(p.id)}" ${p.id === state.provider ? "selected" : ""}>${esc(p.id)}</option>`)
       .join("");
@@ -795,5 +794,5 @@
     loadRuns();
   }
 
-  root.RecodeWalkAwayApp = { mount, onShow };
+  root.RecodeWalkAwayApp = { mount, onShow, selectRun };
 })(typeof globalThis !== "undefined" ? globalThis : this);

@@ -939,3 +939,24 @@ body.rebot-home-open .rail-nav .rail-item:not(#nav-home).active .rail-icon.rail-
     padding: 18px 16px calc(22px + env(safe-area-inset-bottom, 0px));
   }
 }
+
+.project-annotation {
+  max-width: 94vw;
+  max-height: 92vh;
+  padding: 14px;
+  border: 1px solid #8886;
+  border-radius: 16px;
+  color: inherit;
+  background: var(--panel, #202327);
+}
+.project-annotation::backdrop { background: #0009; }
+.project-annotation canvas {
+  display: block;
+  max-width: 85vw;
+  max-height: 72vh;
+  margin: 0 auto 12px;
+  cursor: crosshair;
+  touch-action: none;
+}
+.project-annotation button { margin-inline: 4px; }
+#project-board .rebot-card-meta { overflow-wrap: anywhere; }
