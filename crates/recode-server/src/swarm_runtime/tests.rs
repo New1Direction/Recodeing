@@ -191,8 +191,13 @@ async fn member_diff_and_merge_member_apply_worktree_commit_to_main_repo() {
         .merge_member(&state, &rec.id, "builder", Some("test -f feature.txt"))
         .await;
     if !recode_ffi::probe_jail().is_ok_and(|caps| caps.fs_confine && caps.net_deny) {
-        assert!(merged.unwrap_err().contains("Pre-merge check failed"));
+        let refusal = merged.unwrap_err();
+        assert!(
+            refusal.error.contains("Pre-merge check failed"),
+            "{refusal}"
+        );
         assert!(!project.join("feature.txt").exists());
+        remove_worker_worktree(&project, &wt_path).await;
         return;
     }
     let merged = merged.unwrap();
