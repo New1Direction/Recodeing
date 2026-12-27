@@ -347,7 +347,7 @@ impl Router {
                 None => {
                     let base_url = builtin
                         .base_url_env
-                        .and_then(&read)
+                        .and_then(read)
                         .unwrap_or_else(|| builtin.base_url.to_string());
                     let mut spec = ConnectionSpec::new(builtin.name, builtin.kind, base_url);
                     for key_env in builtin.key_envs {

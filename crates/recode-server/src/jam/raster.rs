@@ -501,7 +501,9 @@ mod tests {
     /// How much black there is, in pixels.
     fn ink(pixels: &[u8]) -> f64 {
         pixels
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|p| 1.0 - f64::from(p[0]) / 255.0)
             .sum()
     }

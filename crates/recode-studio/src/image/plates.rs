@@ -292,7 +292,7 @@ fn contours(out: &mut String, dice: &mut Dice, palette: &[Rgba], (w, h): (f64, f
                         ends.push((ax + (bx - ax) * share, ay + (by - ay) * share));
                     }
                 }
-                for pair in ends.chunks_exact(2) {
+                for pair in ends.as_chunks::<2>().0 {
                     let _ = write!(
                         path,
                         "M{} {}L{} {}",

@@ -77,14 +77,14 @@ async fn api_guard(State(state): State<AppState>, request: Request, next: Next) 
 async fn blocking<T: Send + 'static>(
     press: &Arc<Press>,
     call: impl FnOnce(&Press) -> Result<T, PressError> + Send + 'static,
-) -> Result<T, Response> {
+) -> Result<T, Box<Response>> {
     let press = press.clone();
     match tokio::task::spawn_blocking(move || call(&press)).await {
         Ok(Ok(value)) => Ok(value),
-        Ok(Err(error)) => Err(error_response(error)),
+        Ok(Err(error)) => Err(Box::new(error_response(error))),
         Err(join) => {
             eprintln!("pressings: an API call panicked: {join}");
-            Err(StatusCode::INTERNAL_SERVER_ERROR.into_response())
+            Err(Box::new(StatusCode::INTERNAL_SERVER_ERROR.into_response()))
         }
     }
 }
@@ -154,7 +154,7 @@ async fn list(
             Json(json!({ "pressings": pressings, "counts": counts, "recent": recent }))
                 .into_response()
         }
-        Err(response) => response,
+        Err(response) => *response,
     }
 }
 
@@ -164,7 +164,7 @@ async fn detail(State(state): State<AppState>, Path(id): Path<String>) -> Respon
     };
     match blocking(&state.press, move |press| press.get(&id)).await {
         Ok(detail) => Json(detail).into_response(),
-        Err(response) => response,
+        Err(response) => *response,
     }
 }
 
@@ -210,7 +210,7 @@ async fn upload(State(state): State<AppState>, Json(upload): Json<Upload>) -> Re
     };
     match blocking(&state.press, move |press| press.publish(request)).await {
         Ok(published) => Json(published).into_response(),
-        Err(response) => response,
+        Err(response) => *response,
     }
 }
 
@@ -234,7 +234,7 @@ async fn restore(
     .await
     {
         Ok(published) => Json(published).into_response(),
-        Err(response) => response,
+        Err(response) => *response,
     }
 }
 
@@ -248,7 +248,7 @@ async fn change(
     };
     match blocking(&state.press, move |press| call(press, &id)).await {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
-        Err(response) => response,
+        Err(response) => *response,
     }
 }
 
