@@ -950,7 +950,7 @@ fn evict_stale_pooled(guard: &mut BTreeMap<PoolKey, PooledSandbox>) {
 /// Stop every cached agent-session sandbox.
 pub fn stop_pooled_sandboxes() {
     if let Ok(mut guard) = pool().lock() {
-        for (_, entry) in guard.iter() {
+        for entry in guard.values() {
             entry.handle.stop();
         }
         guard.clear();
