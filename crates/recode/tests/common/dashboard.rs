@@ -191,7 +191,9 @@ impl Dashboard {
         }
         prepare(top.path(), &mut command);
         let mut child = command.spawn().unwrap();
-        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        // The dashboard still prints a reminder after the link. Keep the pipe open
+        // with the child when the reader goes out of scope.
+        let mut lines = BufReader::new(child.stdout.as_mut().unwrap()).lines();
         let link = loop {
             let line = timeout(WAIT, lines.next_line())
                 .await

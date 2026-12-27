@@ -100,7 +100,9 @@ impl Race {
             .kill_on_drop(true)
             .spawn()
             .unwrap();
-        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        // The dashboard still prints a reminder after the link. Keep the pipe open
+        // with the child when the reader goes out of scope.
+        let mut lines = BufReader::new(child.stdout.as_mut().unwrap()).lines();
         let link = loop {
             let line = tokio::time::timeout(Duration::from_secs(20), lines.next_line());
             let line = line.await.unwrap().unwrap().expect("a link");
