@@ -208,8 +208,14 @@ static void test_a_session_that_only_has_the_same_number_is_left_alone() {
 
 // --- what the first process leaves in its session when it is gone ---------------------------------
 
+// "here" is written by the child. Its parent can still hold the record, especially while
+// the sanitizer runs at exit. Only the shell knows when it has reaped that parent.
+static const char *const kWorker = "\"$SELF\" worker && : > reaped && exec sleep 30";
+static const std::string kUnmarkedWorker = cat({"env -i PATH=\"$PATH\" STAND_STILL=running ", kWorker});
+
 // The first process is killed too, so that nothing is left of the command but its worker.
 static void end_the_first(const Killed &solo) {
+  CHECK(until([&] { return exists(solo.dir.path + "/reaped"); }));
   i64 first = atoll(text_of(solo.record).c_str());
   CHECK(first > 1 && first != solo.pid && getsid(static_cast<pid_t>(solo.pid)) == first);
   if (first > 1) kill(static_cast<pid_t>(first), SIGKILL);
@@ -218,7 +224,7 @@ static void end_the_first(const Killed &solo) {
 static bool names_it(const std::string &names, i64 pid) { return names.find(cat({"(pid ", num(pid)})) != std::string::npos; }
 
 static void test_a_worker_that_holds_nothing_is_stopped() {
-  Killed solo{"running", "\"$SELF\" worker; exec sleep 30"};
+  Killed solo{"running", kWorker};
   end_the_first(solo);
   Leftover left = stop(solo.record);
   CHECK(left.stopped && !left.goes_on());
@@ -228,7 +234,7 @@ static void test_a_worker_that_holds_nothing_is_stopped() {
 
 // Its session has the number in the record, and that is all there is to go by: numbers are given out again.
 static void test_what_cannot_be_proven_is_named_and_not_stopped() {
-  Killed solo{"running", "env -i STAND_STILL=running \"$SELF\" worker; exec sleep 30"};
+  Killed solo{"running", kUnmarkedWorker};
   end_the_first(solo);
   Leftover left = stop(solo.record);
   CHECK(!left.stopped && left.goes_on() && lives(solo.pid));
@@ -254,7 +260,7 @@ static void test_a_copy_of_a_record_stops_nothing() {
 
 // After a restart of the machine all numbers begin anew, and nothing of the command is left.
 static void test_a_record_from_before_the_machine_was_started_again_names_nobody() {
-  Killed solo{"running", "env -i STAND_STILL=running \"$SELF\" worker; exec sleep 30"};
+  Killed solo{"running", kUnmarkedWorker};
   end_the_first(solo);
   std::string text = text_of(solo.record);
   size_t boot = text.find('\n', text.find('\n') + 1) + 1;
