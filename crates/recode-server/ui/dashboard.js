@@ -2905,6 +2905,10 @@ function showReady(event) {
   }
   ready = true;
   sessionMode = event.mode;
+  if (event.mode === "live" && !event.editor_context && !document.body.dataset.projectReady) {
+    document.body.dataset.projectReady = "true";
+    document.dispatchEvent(new Event("recode-project-ready"));
+  }
   const project =
     typeof event.project === "string" && event.project
       ? safe(event.project)
@@ -7794,16 +7798,7 @@ async function executeSlashCommand(parsed) {
         openSwarms();
         return;
       }
-      const api = await ensureSwarmsLoaded().catch((error) => {
-        showMagicToast("Swarms did not open", error.message, "error");
-        return null;
-      });
-      if (api?.launchFromChat) {
-        const launched = await api.launchFromChat(args);
-        if (launched?.coordinatorPrompt) {
-          await submitPromptText(launched.coordinatorPrompt);
-        }
-      }
+      await globalThis.RecodeProjectTools.launchTeam(args, ui);
       return;
     }
     case "ralph": {

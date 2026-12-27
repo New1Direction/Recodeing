@@ -67,11 +67,17 @@ fn swarm_with_metrics(state: &Shared, record: &SwarmRecord) -> Value {
     })
 }
 
-pub(crate) async fn list_swarms(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+pub(crate) async fn list_swarms(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+    axum::extract::Query(filter): axum::extract::Query<crate::ProjectFilter>,
+) -> Response {
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let (active_id, swarms) = state.swarm_manager.list_summaries(&state);
+    let (active_id, swarms) = state
+        .swarm_manager
+        .list_summaries(&state, filter.current_project);
     let models: Vec<Value> = crate::providers_api::live_available_models(&state)
         .iter()
         .map(|m| json!({ "provider": m.provider, "model": m.model, "label": m.label }))

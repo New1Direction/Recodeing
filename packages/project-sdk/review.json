@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "id": "review-changes",
+  "label": "Review changes",
+  "prompt": "Review the current diff for regressions and missing tests. Report the highest-impact issue first. Leave files unchanged."
+}

@@ -465,12 +465,30 @@ async fn run_gate_probe(
     manager.record_gate_entry(handle, entry);
 }
 
+pub(super) fn check_driver(provider: &str) -> Result<(), &'static str> {
+    match provider {
+        "recode" => Ok(()),
+        "claude" | "codex" | "opencode"
+            if std::env::var("RECODE_EXTERNAL_WALKAWAY").as_deref() == Ok("1") =>
+        {
+            Ok(())
+        }
+        "claude" | "codex" | "opencode" => Err(
+            "External CLIs lack Recodeing sandbox and budget guarantees. Choose recode or explicitly start the dashboard with RECODE_EXTERNAL_WALKAWAY=1.",
+        ),
+        _ => Err("Unknown Walk Away driver"),
+    }
+}
+
 async fn execute_cli_provider_run(
     manager: Arc<WalkAwayManager>,
     handle: Arc<WalkAwayRunHandle>,
     proxy: EgressProxyHandle,
 ) -> RunExecutionOutcome {
     let provider = handle.provider.to_ascii_lowercase();
+    if let Err(reason) = check_driver(&provider) {
+        return RunExecutionOutcome::Failed(reason.into());
+    }
     // Pre-flight admission for an initial estimated turn so zero-cap / already-blown runs halt
     // immediately before spawning any external CLI.
     let initial_estimate = 10_000_u64; // $0.01 conservative floor estimate for CLI launch
@@ -500,7 +518,14 @@ async fn execute_cli_provider_run(
         );
         manager.emit_output(&handle, "stderr", note);
     }
-    let mut cmd = Command::new(&bin);
+    let mut cmd = if provider == "recode" {
+        let Some(executable) = manager.launcher.as_ref() else {
+            return RunExecutionOutcome::Failed("Missing Recodeing executable".into());
+        };
+        Command::new(executable)
+    } else {
+        Command::new(&bin)
+    };
     cmd.args(&args)
         .process_group(0)
         .kill_on_drop(true)
@@ -666,60 +691,9 @@ fn fuse_blown(handle: &WalkAwayRunHandle, reason: String) -> RunExecutionOutcome
     }
 }
 
-/// The program and arguments for `provider`, which may spend `limit` millionths of a dollar.
-fn build_provider_command(
-    provider: &str,
-    model: &str,
-    prompt: &str,
-    limit: u64,
-) -> (String, Vec<String>) {
-    let mut limit = cost::limit_args(provider, limit);
-    match provider {
-        "claude" => {
-            let mut args = vec![
-                "-p".to_string(),
-                prompt.to_string(),
-                "--output-format".to_string(),
-                "stream-json".to_string(),
-                "--verbose".to_string(),
-            ];
-            args.append(&mut limit);
-            if !model.trim().is_empty() {
-                args.push("--model".to_string());
-                args.push(model.to_string());
-            }
-            ("claude".to_string(), args)
-        }
-        "codex" => {
-            let mut args = vec!["exec".to_string(), "--json".to_string()];
-            if !model.trim().is_empty() {
-                args.push("--model".to_string());
-                args.push(model.to_string());
-            }
-            args.push(prompt.to_string());
-            ("codex".to_string(), args)
-        }
-        "opencode" => {
-            let mut args = vec![
-                "run".to_string(),
-                "--format".to_string(),
-                "json".to_string(),
-            ];
-            if !model.trim().is_empty() && model != "opencode/default" {
-                args.push("--model".to_string());
-                args.push(model.to_string());
-            }
-            args.push(prompt.to_string());
-            ("opencode".to_string(), args)
-        }
-        _ => {
-            let mut args = vec!["-x".to_string(), "--stream-json".to_string()];
-            args.append(&mut limit);
-            args.push(prompt.to_string());
-            ("recode".to_string(), args)
-        }
-    }
-}
+#[path = "walkaway_driver.rs"]
+mod driver;
+use driver::build_provider_command;
 
 fn refusal_reason(refusal: Refusal) -> String {
     match refusal {

@@ -135,6 +135,13 @@ static STUDIO_FULLSTACK_CSS: CachedAsset = CachedAsset::new(
     include_bytes!("../ui/studio-fullstack.css"),
 );
 
+static PROJECT_TOOLS: CachedAsset =
+    CachedAsset::new("project-tools.js", include_bytes!("../ui/project-tools.js"));
+
+async fn project_tools(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, JS, &PROJECT_TOOLS)
+}
+
 pub(crate) fn routes() -> Router<Arc<Shared>> {
     Router::new()
         .route("/chat-visuals.js", get(visuals_js))
@@ -164,6 +171,7 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route("/composer-context.js", get(composer_context_js))
         .route("/plan-card.js", get(plan_card_js))
         .route("/home-quickstart.js", get(home_quickstart_js))
+        .route("/project-tools.js", get(project_tools))
         .route("/business-starters.js", get(business_starters_js))
         .route("/experience-mode.js", get(experience_mode_js))
         .route("/studio-hub.js", get(studio_hub_js))

@@ -1320,7 +1320,7 @@ fn decode_base64(raw: &str) -> Result<Vec<u8>, &'static str> {
         }
     };
     let mut out = Vec::with_capacity((cleaned.len() / 4) * 3);
-    for chunk in cleaned.chunks_exact(4) {
+    for chunk in cleaned.as_chunks::<4>().0 {
         let a = val_of(chunk[0])?;
         let b = val_of(chunk[1])?;
         let c_pad = chunk[2] == b'=';

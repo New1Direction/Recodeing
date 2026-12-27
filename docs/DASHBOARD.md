@@ -632,8 +632,8 @@ address filter allows `localhost` and private-network addresses on purpose, and 
 where a hostname resolves or where a site redirects. Field moves `.recode/aside/` only while
 `.recode/field/` does not exist; it never merges the two, and if the move fails it reports the
 error instead of using the old folder. The old `recode.aside_*` tool names and `/aside` are gone.
-`!command` and approved automations run on your machine with your permissions, outside the command
-booth. The confirmation is a prompt shown by the same page that sends the
+`!command` runs outside the command booth with your permissions. Approved shell automations
+require the offline booth. See the [project board](PROJECT_BOARD.md) for worker policies. The confirmation is a prompt shown by the same page that sends the
 command, so it guards against surprises, not against someone who already holds the private link.
 Approval binds the command text and project path, not the programs or files the command uses.
 

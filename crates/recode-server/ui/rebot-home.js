@@ -20,10 +20,10 @@
   const MODE_META = {
     chat: { label: "Chat", cta: "Start →", placeholder: "Describe what to build, fix a bug, or ask anything about this project…" },
     walkaway: { label: "Background", cta: "Configure run →", placeholder: "Describe a self-contained background task for an isolated git worktree…" },
-    swarm: { label: "Swarm", cta: "Launch swarm →", placeholder: "Describe a multi-part goal for parallel agents working in isolated branches…" },
+    swarm: { label: "Coordinator", cta: "Plan & delegate →", placeholder: "Describe a multi-part goal for parallel agents working in isolated branches…" },
     orb: { label: "Remote agent", cta: "Launch remote agent →", placeholder: "Describe a task for a remote agent on an isolated VM (safe to close your laptop)…" },
   };
-  let homeOpen = false, pollTimer = null, sheetEl = null, cloudAvailable = null, runMode = "chat", draftText = "";
+  let homeOpen = false, pollTimer = null, sheetEl = null, cloudAvailable = null, runMode = "swarm", draftText = "";
 
   function isCloudHost() {
     try {
@@ -173,7 +173,7 @@
     draftText = "";
     if (runMode === "walkaway") startInBackground(text);
     else if (runMode === "orb") globalThis.RecodeOrbFleet?.open?.(text, "orbs");
-    else if (runMode === "swarm") startInChat(text.startsWith("/swarm") ? text : `/swarm ${text}`, true);
+    else if (runMode === "swarm") startInChat(/^\/swarm(?:\s|$)/.test(text) ? text : `/swarm ${text}`, true);
     else startInChat(text, true);
     return true;
   }
@@ -233,7 +233,7 @@
     stopPoll();
     pollTimer = setInterval(() => {
       if (!homeOpen || document.hidden) return;
-      if (document.activeElement?.classList?.contains("rebot-prompt-area")) return;
+      if (homeView.contains?.(document.activeElement) || homeView.querySelector?.("details[open]")) return;
       void refreshHome();
     }, HOME_POLL_MS);
   }
@@ -499,7 +499,7 @@
 
     const work = makePanel("rebot-sec-work", "Active Work", btn("+ Walk Away", "button quiet btn-xs", () => jumpTo("nav-walkaway")));
     for (const r of runs.slice(0, 4)) {
-      const tone = r.status === "COMPLETED" ? "ok" : r.status === "FUSE_BLOWN" ? "wait" : "run";
+      const tone = r.status === "COMPLETED" ? "ok" : (r.state || r.status) === "FUSE_BLOWN" ? "wait" : "run";
       const spent = ((r.spend_cents || 0) / 100).toFixed(2);
       const cap = ((r.cap_cents || 0) / 100).toFixed(2);
       work.list.append(makeCard(r.title || r.prompt || r.id, r.status || "active", tone, `Spend $${spent} / $${cap} · ${r.branch || "isolated worktree"}`));
@@ -555,6 +555,11 @@
     shell.append(bento);
   }
 
+  let refreshId = 0;
+  const board = globalThis.RecodeProjectTools?.createBoard({
+    api, refreshHome, isHomeOpen: () => homeOpen, jumpTo, make, makePanel, makeCard, btn, pill, extLink,
+  });
+
   function renderHome(data) {
     const view = document.getElementById("home-view");
     if (!view) return;
@@ -564,9 +569,16 @@
     const runs = Array.isArray(data.runs) ? data.runs : [];
     const takes = Array.isArray(data.takes) ? data.takes : [];
     const ws = data.workspaces || null;
-    const runningRuns = runs.filter((r) => r.status === "RUNNING" || r.status === "RESUMED");
-    const trippedRuns = runs.filter((r) => r.status === "FUSE_BLOWN");
-    const needsCount = (counts.needs_you || 0) + (counts.staged_promote || 0) + trippedRuns.length;
+    const runningRuns = runs.filter((r) => ["RUNNING", "RESUMED"].includes(r.state || r.status));
+    const trippedRuns = runs.filter((r) => (r.state || r.status) === "FUSE_BLOWN");
+    const question = document.getElementById("question");
+    const pending = Boolean(question && !question.hidden);
+    const inbox = cloudMode ? [] : (data.inbox?.items || []).filter(entry => entry.due);
+    const fieldRequest = document.getElementById("field-approval-banner");
+    const fieldPending = Boolean(fieldRequest && !fieldRequest.hidden);
+    const reviews = typeof threadsState === "undefined" ? [] :
+      threadsState.filter(t => ["verified_ready","needs_review"].includes(t.status));
+    const needsCount = reviews.length + Number(fieldPending) + inbox.length + Number(pending) + (counts.needs_you || 0) + (counts.staged_promote || 0) + trippedRuns.length;
     const activeWorkCount = (counts.working || 0) + runningRuns.length;
 
     const badge = document.getElementById("rail-home-badge");
@@ -635,7 +647,7 @@
     seg.setAttribute("role", "tablist");
     seg.setAttribute("aria-label", "Execution mode");
     const modeBtns = [];
-    for (const key of ["chat", "walkaway", "swarm", "orb"]) {
+    for (const key of ["swarm", "chat", "walkaway", "orb"]) {
       const m = MODE_META[key];
       const mode = btn(m.label, `rebot-mode-opt${runMode === key ? " is-active" : ""}`, () => {
         runMode = key;
@@ -683,6 +695,7 @@
       syncAreaHeight();
     });
     shell.append(form, reply);
+    globalThis.RecodeProjectTools?.mount(shell, area);
 
     const connected = (data.providers?.providers || []).filter((p) => p.connected);
     if (data.providers && connected.length === 0) {
@@ -696,44 +709,15 @@
       shell.append(banner);
     }
 
-    if (needsCount > 0) {
-      const { sec, list } = makePanel("rebot-sec-needs", "Needs your decision", pill(`${needsCount} waiting`, "wait"), true);
-      for (const r of trippedRuns) {
-        list.append(makeCard(
-          r.title || r.prompt || r.id, "Spend fuse tripped", "wait",
-          "Walk Away paused cleanly at your hard spend cap.",
-          [btn("Inspect & Bump Cap", "button primary btn-xs", () => jumpTo("nav-walkaway"))],
-        ));
-      }
-      for (const rel of (home.releases || []).filter((r) => r.state === "awaiting_promote")) {
-        const acts = [];
-        if (rel.staged_url) acts.push(extLink("Open Preview", rel.staged_url, "button quiet btn-xs"));
-        acts.push(btn("Promote to Prod", "button primary btn-xs", async (b) => {
-          b.disabled = true;
-          try {
-            await api("POST", `/api/bots/${encodeURIComponent(rel.bot_id)}/releases/${encodeURIComponent(rel.id)}/promote`, {});
-            await refreshHome();
-          } finally { b.disabled = false; }
-        }));
-        list.append(makeCard(`${rel.bot_name} · Staged Preview`, "Ready to ship", "wait", null, acts));
-      }
-      for (const item of home.needs_you || []) {
-        list.append(makeCard(
-          `${item.bot_name} · ${item.title}`, item.kind || "question", "wait",
-          item.body ? String(item.body).slice(0, 220) : null,
-          [btn("Review & Answer", "button primary btn-xs", () => jumpTo("nav-bots"))],
-        ));
-      }
-      shell.append(sec);
-    }
-
-    if (!cloudMode) renderLocalSections(shell, ws, runs, takes, readOpenChangesCount());
+    board?.render(shell, data, { cloudMode, home, needsCount, fieldPending, reviews, pending, inbox, trippedRuns });
+    if (!cloudMode) renderLocalSections(shell, ws, [], takes, readOpenChangesCount());
     else renderCloudBento(shell, data, home, runs);
     view.replaceChildren(shell);
     syncAreaHeight();
   }
 
   async function refreshHome() {
+    const id = ++refreshId;
     const isCloud = isCloudHost();
     const cloudGet = async (path, fallback) => {
       if (!isCloud || cloudAvailable === false) return fallback;
@@ -742,22 +726,27 @@
         return fallback;
       }
     };
-    const [homeRes, portsRes, runsRes, providersRes, takesRes, workspacesRes, projectsRes, alertsRes] = await Promise.all([
+    const [homeRes, portsRes, runsRes, providersRes, takesRes, workspacesRes, projectsRes, alertsRes, swarmRes, remoteRes, inbox] = await Promise.all([
       cloudGet("/api/bots/cloud/home", null),
       cloudGet("/api/bots/cloud/ports", { ports: [] }),
-      api("GET", "/api/walkaway/runs").catch(() => []),
+      api("GET", "/api/walkaway/runs?current_project=true").catch(() => null),
       api("GET", "/api/providers").catch(() => null),
       !isCloud ? api("GET", "/api/takes").catch(() => ({ takes: [] })) : Promise.resolve({ takes: [] }),
       !isCloud ? api("GET", "/api/workspaces").catch(() => null) : Promise.resolve(null),
       cloudGet("/api/bots/cloud/projects", null),
       cloudGet("/api/bots/cloud/alerts", null),
+      api("GET", "/api/swarms?current_project=true").catch(() => null),
+      api("GET", "/api/orbs?current_project=true").catch(() => null),
+      api("GET", "/api/bots/inbox").catch(() => null),
     ]);
+    if (id !== refreshId) return;
     if (homeRes) cloudAvailable = true;
     const runs = Array.isArray(runsRes) ? runsRes : runsRes?.runs || [];
     const takes = Array.isArray(takesRes?.takes) ? takesRes.takes : [];
     if (homeOpen) {
       renderHome({
-        isCloud, home: homeRes, ports: portsRes?.ports || [], runs, takes,
+        isCloud, home: homeRes, ports: portsRes?.ports || [], runs: runsRes ? runs : null, takes,
+        teams: swarmRes?.swarms, remote: remoteRes?.orbs, inbox,
         workspaces: workspacesRes, providers: providersRes, projects: projectsRes, alerts: alertsRes,
       });
     }
@@ -765,12 +754,17 @@
 
   function boot() {
     setupToolsFolder();
+
     document.getElementById("nav-home")?.addEventListener("click", () => setHomeActive(true));
     document.querySelectorAll(".rail-nav .rail-item:not(#nav-home)").forEach((item) => {
       item.addEventListener("click", () => { if (homeOpen) setHomeActive(false); });
     });
     document.getElementById("rail-new-chat-btn")?.addEventListener("click", () => { if (homeOpen) setHomeActive(false); });
     if (isCloudHost() && token()) setHomeActive(true);
+    else if (typeof linkToken === "string" && !location.search) {
+      document.addEventListener("recode-project-ready", () => setHomeActive(true), { once: true });
+      if (document.body.dataset.projectReady === "true") setHomeActive(true);
+    }
 
     globalThis.RecodeRebotHome = {
       open: () => setHomeActive(true),

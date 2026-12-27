@@ -67,6 +67,8 @@ impl Race {
             .args(["dashboard", "--project"])
             .arg(&project)
             .current_dir(&project)
+            // Only this child opts into the external stand-ins installed in the temp bin.
+            .env("RECODE_EXTERNAL_WALKAWAY", "1")
             .env("PATH", format!("{}:{path}", bin.display()))
             .env("HOME", home.path())
             .env("RECODE_HOME", home.path().join("state"))

@@ -938,7 +938,7 @@ fn summarize_tool_activity(name: &str, input: &Value) -> String {
     }
 }
 
-fn active_permission_flags(state: &Shared) -> [&'static str; 4] {
+fn active_permission_flags(state: &Shared) -> [&'static str; 7] {
     let gate_mode = state
         .permission_state
         .lock()
@@ -991,17 +991,27 @@ impl SwarmManager {
         }
     }
 
-    pub(crate) fn list_summaries(&self, state: &Shared) -> (Option<String>, Vec<SwarmSummary>) {
+    pub(crate) fn list_summaries(
+        &self,
+        state: &Shared,
+        current: bool,
+    ) -> (Option<String>, Vec<SwarmSummary>) {
         let data_dir = state.resolve_dirs().map(|d| d.data);
         self.ensure_loaded(data_dir.as_deref());
         let active = self.active_id.lock().ok().and_then(|g| g.clone());
+        let project = state.current_project();
         let mut items: Vec<SwarmSummary> = self
             .swarms
             .lock()
-            .map(|g| g.values().map(format_summary).collect())
+            .map(|g| {
+                g.values()
+                    .filter(|s| !current || Path::new(&s.project) == project)
+                    .map(format_summary)
+                    .collect()
+            })
             .unwrap_or_default();
         items.sort_by_key(|b| std::cmp::Reverse(b.updated_at_ms));
-        (active, items)
+        (active.filter(|id| items.iter().any(|s| s.id == *id)), items)
     }
 
     pub(crate) fn resolve_swarm_id(&self, state: &Shared, requested: &str) -> Option<String> {
@@ -2242,46 +2252,16 @@ impl SwarmManager {
             .filter(|s| !s.is_empty())
             .map(ToOwned::to_owned);
         if let Some(cmd_str) = clean_check.as_deref() {
-            let mut check = Command::new("sh");
-            check
-                .args(["-c", cmd_str])
-                .current_dir(wt_path)
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .kill_on_drop(true);
-            let out = tokio::time::timeout(MERGE_CHECK_TIMEOUT, check.output())
-                .await
-                .map_err(|_| {
-                    format!(
-                        "Pre-merge check `{}` timed out after {}s.",
-                        redact_string(cmd_str).0,
-                        MERGE_CHECK_TIMEOUT.as_secs()
-                    )
-                })?
-                .map_err(|e| format!("Failed to run pre-merge check: {e}"))?;
-            if !out.status.success() {
-                let mut combined = String::new();
-                let s_out = String::from_utf8_lossy(&out.stdout);
-                let s_err = String::from_utf8_lossy(&out.stderr);
-                if !s_out.trim().is_empty() {
-                    combined.push_str(s_out.trim());
-                }
-                if !s_err.trim().is_empty() {
-                    if !combined.is_empty() {
-                        combined.push('\n');
-                    }
-                    combined.push_str(s_err.trim());
-                }
-                let detail = bounded_str(&redact_string(&combined).0, 4096);
-                return Err(format!(
-                    "Pre-merge check failed (status {}):\n{}",
-                    out.status.code().unwrap_or(-1),
-                    if detail.is_empty() {
-                        "(no output)".to_string()
-                    } else {
-                        detail
-                    }
-                ));
+            let (status, _, text, _) = crate::worktree_api::verify::sandbox_check(
+                wt_path,
+                cmd_str.to_owned(),
+                MERGE_CHECK_TIMEOUT,
+                None,
+            )
+            .await;
+            if status != "passed" {
+                let detail = bounded_str(&redact_string(&text).0, 4096);
+                return Err(format!("Pre-merge check failed: {detail}"));
             }
         }
 
@@ -3028,7 +3008,7 @@ fn decode_base64_standard(input: &str) -> Result<Vec<u8>, String> {
         }
     };
     let mut out = Vec::with_capacity((clean.len() / 4) * 3);
-    for chunk in clean.chunks_exact(4) {
+    for chunk in clean.as_chunks::<4>().0 {
         let a = val(chunk[0])?;
         let b = val(chunk[1])?;
         out.push((a << 2) | (b >> 4));
@@ -3227,8 +3207,13 @@ mod tests {
         // Passing pre-merge check merges cleanly.
         let merged = manager
             .merge_member(&state, &rec.id, "builder", Some("test -f feature.txt"))
-            .await
-            .unwrap();
+            .await;
+        if !recode_ffi::probe_jail().is_ok_and(|caps| caps.fs_confine && caps.net_deny) {
+            assert!(merged.unwrap_err().contains("Pre-merge check failed"));
+            assert!(!project.join("feature.txt").exists());
+            return;
+        }
+        let merged = merged.unwrap();
         assert_eq!(merged["ok"], true);
         assert_eq!(merged["check_passed"], true);
         assert_eq!(

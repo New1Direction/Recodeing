@@ -3,9 +3,7 @@
 use super::bounded_tail;
 use recode_tape::preference::{CandidateTrace, detect_repo_verify_command};
 use std::path::Path;
-use std::process::Stdio;
 use std::time::Duration;
-use tokio::process::Command;
 use tokio::sync::Notify;
 
 const VERIFY_TIMEOUT: Duration = Duration::from_secs(90);
@@ -60,66 +58,92 @@ pub(super) async fn run_verify_step(
         );
     };
 
-    let mut cmd = Command::new("sh");
-    cmd.args(["-lc", &cmd_text])
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let Ok(child) = cmd.spawn() else {
-        return (
-            "failed".to_string(),
-            None,
-            format!("Failed to launch verify command `{cmd_text}`."),
-            cmd_text,
-        );
-    };
+    sandbox_check(dir, cmd_text, VERIFY_TIMEOUT, cancel_notify).await
+}
 
-    let res = if let Some(notify) = cancel_notify {
+#[cfg(not(test))]
+fn launcher() -> Option<std::path::PathBuf> {
+    std::env::current_exe().ok()
+}
+
+// The Rust test harness has no __jail subcommand. Use the native suite's real launcher.
+#[cfg(test)]
+fn launcher() -> Option<std::path::PathBuf> {
+    static BIN: std::sync::OnceLock<Option<tempfile::TempDir>> = std::sync::OnceLock::new();
+    let dir = BIN.get_or_init(|| {
+        let dir = tempfile::tempdir().ok()?;
+        let root = dir.path().display();
+        let status = std::process::Command::new("make")
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../native"))
+            .args([format!("BUILD={root}"), format!("{root}/test_jail")])
+            .status()
+            .ok()?;
+        status.success().then_some(dir)
+    });
+    dir.as_ref().map(|d| d.path().join("test_jail"))
+}
+
+pub(crate) async fn sandbox_check(
+    dir: &Path,
+    command: String,
+    timeout: Duration,
+    notify: Option<&Notify>,
+) -> (String, Option<i32>, String, String) {
+    let folder = dir.to_owned();
+    let cancel = recode_core::CancellationToken::new();
+    let token = cancel.clone();
+    let call = recode_core::ToolCall {
+        id: "verify".into(),
+        name: "execute_command".into(),
+        input: serde_json::json!({"command":command,"timeout_ms":timeout.as_millis()}),
+    };
+    let mut work = tokio::task::spawn_blocking(move || {
+        let prepared = recode_tools::prepare(&call, &folder)?;
+        Ok::<_, String>(prepared.run_with(
+            &folder,
+            &recode_tools::ExecutionOptions {
+                booth: recode_tools::Booth::Required,
+                launcher: launcher(),
+                cancel: Some(token),
+                skip_shell_change_report: true,
+                output_head_bytes: Some(1024),
+                output_tail_bytes: Some(7168),
+                ..Default::default()
+            },
+        ))
+    });
+    let result = if let Some(n) = notify {
         tokio::select! {
-            r = tokio::time::timeout(VERIFY_TIMEOUT, child.wait_with_output()) => Some(r),
-            _ = notify.notified() => None,
+            r = &mut work => r,
+            _ = n.notified() => {
+                cancel.cancel();
+                let _ = work.await;
+                return ("failed".into(),None,"Verification cancelled.".into(),command);
+            }
         }
     } else {
-        Some(tokio::time::timeout(VERIFY_TIMEOUT, child.wait_with_output()).await)
+        work.await
     };
-
-    match res {
-        None => (
-            "failed".to_string(),
-            None,
-            "Verification cancelled.".to_string(),
-            cmd_text,
-        ),
-        Some(Ok(Ok(out))) => {
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            let combined = match (stdout.trim().is_empty(), stderr.trim().is_empty()) {
-                (false, false) => format!("{}\n{}", stdout.trim(), stderr.trim()),
-                (false, true) => stdout.trim().to_string(),
-                (true, false) => stderr.trim().to_string(),
-                (true, true) => "Command exited with no output.".to_string(),
-            };
-            let clean = bounded_tail(&combined, 8 * 1024);
-            let status = if out.status.success() {
-                "passed"
-            } else {
-                "failed"
-            };
-            (status.to_string(), out.status.code(), clean, cmd_text)
+    match result {
+        Ok(Ok(out)) => {
+            let code = out.data["exit_code"]
+                .as_i64()
+                .and_then(|v| i32::try_from(v).ok());
+            let passed = code == Some(0) && !out.is_error && out.data["timed_out"] != true;
+            let status = if passed { "passed" } else { "failed" };
+            (
+                status.into(),
+                code,
+                bounded_tail(&out.text(), 8192),
+                command,
+            )
         }
-        Some(Ok(Err(err))) => (
-            "failed".to_string(),
+        Ok(Err(message)) => ("failed".into(), None, message, command),
+        Err(_) => (
+            "failed".into(),
             None,
-            format!("Verify process error: {err}"),
-            cmd_text,
-        ),
-        Some(Err(_)) => (
-            "failed".to_string(),
-            None,
-            format!("Verify timed out after {}s.", VERIFY_TIMEOUT.as_secs()),
-            cmd_text,
+            "Verification interrupted.".into(),
+            command,
         ),
     }
 }

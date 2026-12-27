@@ -136,11 +136,19 @@ impl WalkAwayManager {
 
     /// List all active/recent Walk Away runs (most recently updated first).
     pub fn list_runs(&self) -> Vec<WalkAwayRunView> {
+        self.runs_for(None)
+    }
+
+    pub(crate) fn runs_for(&self, project: Option<&Path>) -> Vec<WalkAwayRunView> {
         let guard = self
             .runs
             .read()
             .unwrap_or_else(|poison| poison.into_inner());
-        let mut list: Vec<WalkAwayRunView> = guard.values().map(|h| h.view()).collect();
+        let mut list: Vec<WalkAwayRunView> = guard
+            .values()
+            .filter(|h| project.is_none_or(|p| p == h.project_root))
+            .map(|h| h.view())
+            .collect();
         list.sort_by(|a, b| {
             b.updated_ms
                 .cmp(&a.updated_ms)
@@ -199,20 +207,12 @@ impl WalkAwayManager {
             return Err("provide at least one task prompt to launch".to_string());
         }
 
-        let mgr_detect = self.clone();
-        let detected = tokio::task::spawn_blocking(move || mgr_detect.detect_providers(false))
-            .await
-            .map_err(|e| format!("provider detection task failed: {e}"))?;
         let default_provider = req
             .provider
             .clone()
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| detected.recommended_provider.clone());
-        let default_model = req
-            .model
-            .clone()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| detected.recommended_model.clone());
+            .unwrap_or_else(|| "recode".into());
+        let default_model = req.model.clone().unwrap_or_default();
 
         let parsed_upstreams: HashMap<String, SocketAddr> = req
             .test_upstreams
@@ -279,6 +279,12 @@ impl WalkAwayManager {
                     race_id: None,
                     fixture: req.fixture.clone(),
                 });
+            }
+        }
+
+        for spec in &specs {
+            if spec.fixture.is_none() {
+                super::exec::check_driver(&spec.provider.to_ascii_lowercase())?;
             }
         }
 

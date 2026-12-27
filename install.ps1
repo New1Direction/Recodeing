@@ -1,5 +1,5 @@
 # Installs the latest Recodeing release on Windows (PowerShell 5.1 / PowerShell 7+) with
-# SHA-256 verification, full WSL2 Linux OS-sandboxed execution (`bwrap` + Landlock), and native
+# SHA-256 verification, full WSL2 Linux OS-sandboxed execution (Landlock + seccomp), and native
 # Windows `recode.cmd` / `recodeing.cmd` launchers on your User PATH.
 #
 #   irm https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.ps1 | iex
@@ -46,6 +46,13 @@ function Assert-WslReady {
     $wslArgs = @()
     if ($env:RECODE_WSL_DISTRO) {
         $wslArgs += @("-d", $env:RECODE_WSL_DISTRO)
+    }
+    if ($env:RECODE_WSL_DISTRO -and $env:RECODE_WSL_DISTRO -notmatch '^[A-Za-z0-9_. -]+$') {
+        Fail "Use a WSL distribution name without shell metacharacters."
+    }
+    $kernel = & wsl.exe @wslArgs -- uname -r
+    if ($LASTEXITCODE -ne 0 -or $kernel -notmatch 'WSL2|microsoft-standard') {
+        Fail "This installer requires WSL2. Check your distribution with wsl --list --verbose."
     }
     $wslArgs += @("--", "uname", "-s")
     $probe = & wsl.exe @wslArgs 2>$null
@@ -133,6 +140,9 @@ try {
         Fail "Failed installing verified binary into WSL2 ~/.local/bin/recode"
     }
 
+    & wsl.exe @WslDistroArgs -- sh -ceu 'exec "$HOME/.local/bin/recode" --version'
+    if ($LASTEXITCODE -ne 0) { Fail "The installed Linux binary failed its WSL2 startup check." }
+
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
     $DistroFlag = if ($env:RECODE_WSL_DISTRO) { "-d `"$($env:RECODE_WSL_DISTRO)`" " } else { "" }
     $ShimBody = @"
@@ -164,7 +174,7 @@ exit /b %ERRORLEVEL%
     Write-Host ""
     Write-Host "Installed $VerOut"
     Write-Host "  Windows shim : $RecodeCmd"
-    Write-Host "  WSL2 binary  : ~/.local/bin/recode (Linux bwrap/Landlock sandbox ready)"
+    Write-Host "  WSL2 binary  : ~/.local/bin/recode (version check passed)"
     Write-Host ""
     Write-Host "Run 'recode' in any project folder or 'recode dashboard' to open Recodeing Studio."
 } finally {
