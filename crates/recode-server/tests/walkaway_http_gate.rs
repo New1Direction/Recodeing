@@ -30,11 +30,12 @@ fn init_test_git_repo() -> tempfile::TempDir {
     dir
 }
 
-#[tokio::test]
-async fn gate_http_dashboard_end_to_end_api_and_png_export() {
-    let repo = init_test_git_repo();
+async fn start_dashboard(
+    repo: &tempfile::TempDir,
+    executable: std::path::PathBuf,
+) -> (String, String, tokio::task::JoinHandle<()>) {
     let config = DashboardConfig {
-        executable: std::path::PathBuf::from("/usr/bin/true"),
+        executable,
         project: repo.path().to_path_buf(),
         child_args: Vec::new(),
         intro: SessionIntro {
@@ -74,6 +75,13 @@ async fn gate_http_dashboard_end_to_end_api_and_png_export() {
         let _ = dashboard.serve().await;
     });
 
+    (origin, token, server_task)
+}
+
+#[tokio::test]
+async fn gate_http_dashboard_end_to_end_api_and_png_export() {
+    let repo = init_test_git_repo();
+    let (origin, token, server_task) = start_dashboard(&repo, "/usr/bin/true".into()).await;
     let client = reqwest::Client::new();
 
     // 1. Unauthenticated request must fail closed (401).
@@ -221,4 +229,65 @@ async fn gate_http_dashboard_end_to_end_api_and_png_export() {
     assert_eq!(del.status(), reqwest::StatusCode::OK);
 
     server_task.abort();
+}
+
+// The built-in driver uses the exact dashboard executable. Inject the stand-in there,
+// leaving PATH resolution disabled even when an external driver is authorized.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_total_that_grows_is_not_added_up() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = init_test_git_repo();
+    let bin = tempfile::tempdir().unwrap();
+    let exe = bin.path().join("recode");
+    let script = r#"#!/bin/sh
+echo "$@" > "$0.args"
+for total in 0.1 0.25 0.25; do echo "{\"type\":\"system\",\"subtype\":\"meter\",\"total_cost_usd\":$total}"; done
+echo '{"type":"result","subtype":"success","total_cost_usd":0.25}'"#;
+
+    std::fs::write(&exe, script).unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (origin, token, server) = start_dashboard(&repo, exe).await;
+    let client = reqwest::Client::new();
+    let launched: serde_json::Value = client
+        .post(format!("{origin}/api/walkaway/launch"))
+        .bearer_auth(&token)
+        .header("Origin", &origin)
+        .json(&serde_json::json!({"prompt":"Set the answer","model":"a","spend_cap_usd":2.5}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let id = launched["runs"][0]["id"].as_str().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let detail: serde_json::Value = client
+            .get(format!("{origin}/api/walkaway/runs/{id}"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let run = &detail["run"];
+        assert_ne!(run["state"], "FAILED", "{run}");
+        if run["state"] == "COMPLETED" {
+            assert_eq!(run["fuse"]["spent_micro_usd"], 250_000);
+            break;
+        }
+        assert!(Instant::now() < deadline, "{run}");
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    let given = std::fs::read_to_string(bin.path().join("recode.args")).unwrap();
+    assert!(given.contains("--max-cost 2.500000"), "{given}");
+    assert!(
+        given.contains("--full-auto --booth-network=deny --no-push"),
+        "{given}"
+    );
+    server.abort();
 }
