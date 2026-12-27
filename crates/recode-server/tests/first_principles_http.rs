@@ -187,10 +187,10 @@ async fn first_principles_pillars_work_end_to_end() {
     let orb_id = launched["orb"]["id"].as_str().expect("orb id");
     let orb_branch = launched["orb"]["branch"].as_str().expect("orb branch");
 
-    // Wait briefly for detached background worktree setup
-    let mut wt_dir = None;
-    for _ in 0..30 {
-        tokio::time::sleep(Duration::from_millis(40)).await;
+    // The worktree is published before the agent stages its last changes. Let it finish
+    // before the test writes to the same index, and verify both the automatic and manual pulls.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let saved = loop {
         let logs_res: Value = client
             .get(format!("{origin}/api/orbs/{orb_id}/logs"))
             .header("Authorization", &auth_hdr)
@@ -200,12 +200,16 @@ async fn first_principles_pillars_work_end_to_end() {
             .json()
             .await
             .expect("logs json");
-        if let Some(dir) = logs_res["orb"]["worktree_dir"].as_str() {
-            wt_dir = Some(PathBuf::from(dir));
-            break;
+        match logs_res["orb"]["status"].as_str() {
+            Some("COMPLETED") => break logs_res,
+            Some("PROVISIONING" | "RUNNING") => {}
+            _ => panic!("agent did not finish successfully: {logs_res}"),
         }
-    }
-    let wt = wt_dir.expect("worktree_dir populated");
+        assert!(tokio::time::Instant::now() < deadline, "{logs_res}");
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    };
+    let original = saved["orb"]["remote_ref"].as_str().expect("automatic pull");
+    let wt = PathBuf::from(saved["orb"]["worktree_dir"].as_str().expect("worktree"));
     // Dirty uncommitted file teleported into the remote agent's isolated worktree!
     assert_eq!(
         fs::read_to_string(wt.join("dirty_note.txt")).expect("teleported dirty file"),
@@ -231,6 +235,13 @@ async fn first_principles_pillars_work_end_to_end() {
         .expect("sync json");
     assert_eq!(synced["ok"], true, "{synced}");
     assert_eq!(synced["branch"], orb_branch);
+    let commit = synced["landed_commit"].as_str().expect("manual pull");
+    assert_ne!(commit, original);
+    run_git(
+        &app_path,
+        &["cat-file", "-e", &format!("{commit}:streak.js")],
+    );
+    assert!(!app_path.join("streak.js").exists());
 
     // 5. Verified Project Lessons & Bounce Settings API
     let l_res: Value = client

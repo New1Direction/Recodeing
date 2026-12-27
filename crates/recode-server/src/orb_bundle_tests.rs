@@ -155,7 +155,11 @@ async fn pulling_a_worktree_preserves_another_fetch_in_progress() {
         .unwrap();
     assert_eq!(landed.branch, "orb/1");
     assert_eq!(landed.commit, sh(&project, "git rev-parse --short orb/1"));
-    assert_eq!(pending(), before, "the first pull must still see its commit");
+    assert_eq!(
+        pending(),
+        before,
+        "the first pull must still see its commit"
+    );
     assert_eq!(sh(&project, "git log -1 --format=%s FETCH_HEAD"), "one");
 }
 
