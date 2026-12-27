@@ -142,13 +142,16 @@ async fn a_program_keeps_its_number_for_as_long_as_it_can_be_signalled() {
 async fn who_wants_only_to_know_how_it_ended_does_not_wait_for_what_it_left() {
     let folder = tempfile::tempdir().unwrap();
     let from = std::time::Instant::now();
-    let mut command = shell(folder.path(), "(sleep 2; touch late) & exit 3");
+    let mut command = shell(folder.path(), "(sleep 2; touch after_exit) & exit 3");
     let status = status_within(&mut command, LONG).await.unwrap();
     assert_eq!(status.code(), Some(3));
     assert!(from.elapsed() < Duration::from_secs(1));
     let limit = Duration::from_millis(300);
     let ended = status_within(&mut shell(folder.path(), "sleep 5; touch late"), limit).await;
     assert!(matches!(ended, Err(RunError::Timeout { .. })), "{ended:?}");
+    // The status call returned immediately. Let its background child finish before
+    // dropping the temporary directory and closing the test runner's output pipe.
+    assert!(there(folder.path(), "after_exit").await);
 }
 
 #[tokio::test]
