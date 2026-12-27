@@ -201,7 +201,10 @@ async fn a_check_before_a_merge_that_leaves_something_running_does_not_pass() {
         );
         return;
     }
-    assert!(refused.contains("timed out after 1s"), "{refused}");
+    assert!(refused.contains("left work running"), "{refused}");
+    let silent = "sleep 10 >/dev/null 2>&1 & exit 0";
+    let refused = run_pre_merge_check(silent, folder.path(), limit).await;
+    assert!(refused.unwrap_err().contains("left work running"));
     sleep(Duration::from_secs(3)).await;
     assert!(!folder.path().join("late").exists());
     let passed = run_pre_merge_check("true", folder.path(), Duration::from_secs(20)).await;

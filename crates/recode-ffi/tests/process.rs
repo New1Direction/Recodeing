@@ -31,6 +31,21 @@ fn process_captures_separate_streams_exit_and_explicit_environment() {
 }
 
 #[test]
+fn a_successful_shell_can_leave_work_for_cleanup_even_with_both_streams_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    for (line, closed) in [
+        ("true", true),
+        ("sleep 10 & exit 0", false),
+        ("sleep 10 >/dev/null 2>&1 & exit 0", false),
+    ] {
+        let result = run(&options(dir.path(), line)).unwrap();
+        assert_eq!(result.exit_code, Some(0), "{line}");
+        assert_eq!(result.group_closed, closed, "{line}");
+        assert!(!result.timed_out, "{line}");
+    }
+}
+
+#[test]
 fn process_timeout_stops_the_command() {
     let dir = tempfile::tempdir().unwrap();
     let mut opts = options(dir.path(), "sleep 10");

@@ -272,7 +272,7 @@ pub(crate) fn run_command(
     };
     output.with_display(Display::Command { command: command.into(), exit_code: result.exit_code, background_pid: None, timed_out: result.timed_out })
         .with_data(json!({"booth":confinement,"booth_hint":hinted,"outside_sandbox":options.outside_sandbox_approved,"exit_code":result.exit_code,"timed_out":result.timed_out,
-            "cancelled":result.cancelled,
+            "cancelled":result.cancelled,"group_closed":result.group_closed,
             "outcome_unknown":result.cancelled || (result.exit_code.is_none() && result.signal.is_none()),
             "stdout_dropped":result.stdout_dropped,"stderr_dropped":result.stderr_dropped,"output_omitted":incomplete,
             "output_trimmed_bytes":trimmed_bytes,"overflow_log":overflow_log.map(|p| p.display().to_string()),

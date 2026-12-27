@@ -24,6 +24,7 @@ pub use staging::{register_staged_mount, unregister_staged_mount};
 
 const OK: i32 = 0;
 const SYSTEM_ERROR: i32 = -3;
+const CLOSED: i32 = -6;
 const EV_STDOUT: i32 = 1;
 const EV_STDERR: i32 = 2;
 const EV_EXIT: i32 = 3;
@@ -128,6 +129,7 @@ unsafe extern "C" {
     ) -> i32;
     fn rcn_proc_pid(proc: *const c_void) -> i64;
     fn rcn_proc_exit_info(proc: *const c_void, out: *mut ExitInfo) -> i32;
+    fn rcn_proc_signal(proc: *mut c_void, signo: i32) -> i32;
     fn rcn_proc_terminate(proc: *mut c_void) -> i32;
     fn rcn_proc_retained(proc: *const c_void, stream: i32, out: *mut NativeBuf) -> i32;
     fn rcn_proc_free(proc: *mut c_void);
@@ -247,6 +249,9 @@ pub struct ProcessOptions {
 #[derive(Debug)]
 pub struct ProcessResult {
     pub exit_code: Option<i32>,
+    /// The runner confirmed the process group was gone before final cleanup.
+    /// A successful shell can still have children that cleanup must stop.
+    pub group_closed: bool,
     pub signal: Option<i32>,
     pub timed_out: bool,
     pub cancelled: bool,
@@ -449,6 +454,8 @@ fn run_inner(
     let (stderr, stderr_gap) = retained(&proc, EV_STDERR, info.stderr_dropped).map_err(unknown)?;
     Ok(ProcessResult {
         exit_code: (info.exited != 0).then_some(info.exit_code),
+        // SAFETY: the handle is live after EV_EXIT. Signal zero only queries its group.
+        group_closed: unsafe { rcn_proc_signal(proc.0.as_ptr(), 0) } == CLOSED,
         signal: (info.signaled != 0).then_some(info.term_signal),
         timed_out: info.timed_out != 0,
         cancelled: info.cancelled != 0,

@@ -660,7 +660,10 @@ mod tests {
             assert!(!folder.path().join("late").exists());
             return;
         }
-        assert_eq!(ran.output, "Verify timed out after 1s.");
+        assert!(ran.output.contains("left work running"), "{}", ran.output);
+        let slow = run_line("sleep 10", folder.path(), limit).await;
+        assert!(!slow.is_ok);
+        assert_eq!(slow.output, "Verify timed out after 1s.");
         tokio::time::sleep(Duration::from_secs(3)).await;
         assert!(!folder.path().join("late").exists());
 

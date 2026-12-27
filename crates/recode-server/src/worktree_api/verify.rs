@@ -152,6 +152,16 @@ pub(crate) async fn sandbox_check(
                 );
             }
             let passed = code == Some(0) && !out.is_error;
+            // A zero exit belongs to the shell. Cleanup can still have stopped its children
+            // before they finished, even when they had closed their output streams.
+            if passed && out.data["group_closed"] != true {
+                return (
+                    "failed".into(),
+                    None,
+                    "Verification failed because the command left work running.".into(),
+                    command,
+                );
+            }
             let status = if passed { "passed" } else { "failed" };
             (
                 status.into(),
