@@ -101,7 +101,7 @@
 1274 orbd/src/runners.rs
 930 orbd/src/skills.rs
 902 orbd/src/workbench/app.js
-7234 orbd/tests/agent.rs
+7003 orbd/tests/agent.rs
 2951 orbd/tests/platform.rs
 1684 orbd/tests/runners.rs
 892 tests/e2e/harness.test.mjs
