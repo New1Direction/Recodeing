@@ -1,6 +1,6 @@
 {
  "format": "recode-released-names@v1",
- "release": "v1.31.0",
+ "release": "v1.32.0",
  "names": {
   "features": [
    "acp-agent",
@@ -77,6 +77,7 @@
    "cost-benchmark",
    "crash-recovery",
    "custom-models",
+   "damaged-state-files",
    "dashboard-auth",
    "dashboard-chat",
    "dashboard-launch",
@@ -428,6 +429,7 @@
    "recode press serve",
    "recode press stop",
    "recode proof",
+   "recode redo",
    "recode riffs",
    "recode riffs list",
    "recode riffs match",
@@ -443,6 +445,7 @@
    "recode team status",
    "recode team trust",
    "recode top",
+   "recode undo",
    "recode update",
    "recode worktrees",
    "recode worktrees list",
@@ -502,6 +505,7 @@
    "recode --needle",
    "recode --no-push",
    "recode --no-save",
+   "recode --no-secret-reads",
    "recode --no-tui",
    "recode --on-refusal",
    "recode --output-format",
@@ -711,6 +715,7 @@
    "recode proof --project",
    "recode proof --title",
    "recode proof --verify",
+   "recode redo --json",
    "recode riffs trace --json",
    "recode setup --auto",
    "recode setup --check",
@@ -729,6 +734,8 @@
    "recode top --interval-ms",
    "recode top --once",
    "recode top --project",
+   "recode undo --json",
+   "recode undo --list",
    "recode update --check",
    "recode update --dismiss",
    "recode update --version",
@@ -796,6 +803,7 @@
    "pedals.<name>.command",
    "pedals.<name>.disabled",
    "pedals.<name>.env",
+   "pedals.<name>.override",
    "players.<name>.description",
    "players.<name>.effort",
    "players.<name>.instructions",
@@ -977,6 +985,7 @@
    "authenticate",
    "initialize",
    "session/cancel",
+   "session/load",
    "session/new",
    "session/prompt",
    "session/request_permission",
@@ -1367,7 +1376,7 @@
    "recode-bench@v1",
    "recode-chatgpt-auth@v1",
    "recode-claude-agent@v1",
-   "recode-cli-capabilities@v56",
+   "recode-cli-capabilities@v59",
    "recode-code-eval@v4",
    "recode-compaction-cursor@v1",
    "recode-compaction-draft@v1",
@@ -1446,6 +1455,7 @@
    "recode-take@v2",
    "recode-take@v3",
    "recode-theme@v1",
+   "recode-undo@v1",
    "recode-vm@v1",
    "recode-walkaway@v1",
    "recode-worker-batch@v1",
@@ -1499,6 +1509,9 @@
    "event swarm.member: member",
    "event swarm.member: status",
    "event swarm.member: swarm",
+   "event swarm.notice",
+   "event swarm.notice: swarm",
+   "event swarm.notice: text",
    "event text",
    "event text.reset",
    "event text: text",
@@ -1612,7 +1625,5 @@
    "receipt v"
   ]
  },
- "retired": {
-  "recode-cli-capabilities@v56": "recode-cli-capabilities@v59: a `build` section says which parts this program has, the section of a part that was left out is not there, the limits on waiting output are in bytes, and `recovery` says how a turn is taken back"
- }
+ "retired": {}
 }
