@@ -13,6 +13,7 @@ curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/instal
 | Goal | Guide |
 | --- | --- |
 | Install `recode` + `Recodeing.app`, connect a model, and run your first task | [Quickstart](TRY_IT.md) |
+| Watch and reproduce an unscripted `v1.32.0` Walk-Away run (spend cap, sandbox blocks, proof receipt, `recode undo`/`redo`) | [Live Walk-Away Proof](WALKAWAY_PROOF.md) |
 | Connect your existing **Claude**, **ChatGPT**, or **Gemini** subscription | [Claude plan](CLAUDE_AGENT.md) · [ChatGPT plan](CHATGPT_PLAN.md) · [Gemini plan](GEMINI_AGENT.md) |
 | Understand how Recodeing works in plain English | [Recodeing, explained](EXPLAINED.md) · [FAQ](FAQ.md) |
 | Try an offline scripted demo or build from source | [Offline demo & source build](GETTING_STARTED.md) |
