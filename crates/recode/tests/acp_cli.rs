@@ -98,6 +98,13 @@ enum Answer {
     Deny,
 }
 
+/// Some clients must wait for a notification before they can cancel or disconnect.
+enum WaitFor {
+    Nothing,
+    Chunk(mpsc::UnboundedSender<()>),
+    Commands(mpsc::UnboundedSender<SessionId>),
+}
+
 /// Everything the client received, in order.
 #[derive(Default)]
 struct Seen {
@@ -158,7 +165,7 @@ fn transport(
 async fn drive<T: Send + 'static>(
     mut child: Child,
     answer: Answer,
-    chunks: mpsc::UnboundedSender<()>,
+    wait_for: WaitFor,
     body: impl AsyncFnOnce(ConnectionTo<Agent>) -> Result<T, agent_client_protocol::Error>,
 ) -> Finished<T> {
     let stdin = child.stdin.take().unwrap();
@@ -178,8 +185,14 @@ async fn drive<T: Send + 'static>(
             async move |notification: SessionNotification, _| {
                 let mut seen = on_update.lock().unwrap();
                 seen.order.push(update_label(&notification.update));
-                if matches!(notification.update, SessionUpdate::AgentMessageChunk(_)) {
-                    let _ = chunks.send(());
+                match (&wait_for, &notification.update) {
+                    (WaitFor::Chunk(tx), SessionUpdate::AgentMessageChunk(_)) => {
+                        let _ = tx.send(());
+                    }
+                    (WaitFor::Commands(tx), SessionUpdate::AvailableCommandsUpdate(_)) => {
+                        let _ = tx.send(notification.session_id.clone());
+                    }
+                    _ => {}
                 }
                 seen.updates.push(notification.update);
                 Ok(())
@@ -290,8 +303,7 @@ async fn initialize_new_session_and_a_streamed_answer() {
     ]));
     let child = scratch.spawn(&["--mock", script.to_str().unwrap()]);
     let project = scratch.project();
-    let (chunks, _) = mpsc::unbounded_channel();
-    let finished = drive(child, Answer::Deny, chunks, async |connection| {
+    let finished = drive(child, Answer::Deny, WaitFor::Nothing, async |connection| {
         let init = initialize(&connection).await;
         let session = new_session(&connection, &project).await;
         let stop = prompt(&connection, &session, "Say hello").await?;
@@ -356,8 +368,7 @@ async fn run_edit_in(
     args.extend_from_slice(extra);
     let child = scratch.spawn(&args);
     let project = scratch.project();
-    let (chunks, _) = mpsc::unbounded_channel();
-    let finished = drive(child, answer, chunks, async |connection| {
+    let finished = drive(child, answer, WaitFor::Nothing, async |connection| {
         initialize(&connection).await;
         let session = new_session(&connection, &project).await;
         prompt(&connection, &session, "Update notes.txt").await
@@ -474,7 +485,8 @@ async fn cancel_ends_the_turn_as_cancelled_and_the_session_goes_on() {
     let child = scratch.spawn(&["--mock", script.to_str().unwrap(), "--no-save"]);
     let project = scratch.project();
     let (chunks, mut first_chunk) = mpsc::unbounded_channel();
-    let finished = drive(child, Answer::Deny, chunks, async |connection| {
+    let wait_for = WaitFor::Chunk(chunks);
+    let finished = drive(child, Answer::Deny, wait_for, async |connection| {
         initialize(&connection).await;
         let session = new_session(&connection, &project).await;
         let running = connection.send_request(PromptRequest::new(
@@ -513,8 +525,7 @@ async fn command_output_reaches_the_client_only_as_json() {
         "off",
     ]);
     let project = scratch.project();
-    let (chunks, _) = mpsc::unbounded_channel();
-    let finished = drive(child, Answer::Deny, chunks, async |connection| {
+    let finished = drive(child, Answer::Deny, WaitFor::Nothing, async |connection| {
         initialize(&connection).await;
         let session = new_session(&connection, &project).await;
         prompt(&connection, &session, "Run the command").await
@@ -559,8 +570,7 @@ async fn without_a_model_a_session_asks_the_client_to_authenticate() {
     // The default provider with no key anywhere in the scratch home: nothing is configured.
     let child = scratch.spawn(&[]);
     let project = scratch.project();
-    let (chunks, _) = mpsc::unbounded_channel();
-    let finished = drive(child, Answer::Deny, chunks, async |connection| {
+    let finished = drive(child, Answer::Deny, WaitFor::Nothing, async |connection| {
         let init = connection
             .send_request(
                 InitializeRequest::new(ProtocolVersion::V1).client_capabilities(
@@ -603,20 +613,24 @@ async fn a_session_keeps_the_spend_ceiling_in_the_environment() {
         let args = ["--mock", script.to_str().unwrap(), "--no-save"];
         let child = scratch.spawn_with(&args, &[("RECODE_MAX_COST_MICRO_USD", value)]);
         let project = scratch.project();
-        let (chunks, _) = mpsc::unbounded_channel();
-        drive(child, Answer::Deny, chunks, async move |connection| {
-            initialize(&connection).await;
-            let opened = connection
-                .send_request(NewSessionRequest::new(&project))
-                .block_task()
-                .await;
-            Ok(match opened {
-                Ok(session) => prompt(&connection, &session.session_id, "go")
-                    .await
-                    .map(|_| ()),
-                Err(error) => Err(error),
-            })
-        })
+        drive(
+            child,
+            Answer::Deny,
+            WaitFor::Nothing,
+            async move |connection| {
+                initialize(&connection).await;
+                let opened = connection
+                    .send_request(NewSessionRequest::new(&project))
+                    .block_task()
+                    .await;
+                Ok(match opened {
+                    Ok(session) => prompt(&connection, &session.session_id, "go")
+                        .await
+                        .map(|_| ()),
+                    Err(error) => Err(error),
+                })
+            },
+        )
         .await
     };
     // At the session model's price, the first request could cost more than $0.005.
@@ -640,15 +654,20 @@ async fn client_mcp_servers_are_reported_as_unused_on_stderr() {
     let script = scratch.script(json!([]));
     let child = scratch.spawn(&["--mock", script.to_str().unwrap(), "--no-save"]);
     let project = scratch.project();
-    let (chunks, _) = mpsc::unbounded_channel();
-    let finished = drive(child, Answer::Deny, chunks, async |connection| {
+    let (commands, mut offered) = mpsc::unbounded_channel();
+    let wait_for = WaitFor::Commands(commands);
+    let finished = drive(child, Answer::Deny, wait_for, async |connection| {
         initialize(&connection).await;
         let request: NewSessionRequest = serde_json::from_value(json!({
             "cwd": project,
             "mcpServers": [{"name": "files", "command": "/bin/false", "args": [], "env": []}]
         }))
         .unwrap();
-        connection.send_request(request).block_task().await
+        let session = connection.send_request(request).block_task().await?;
+        // The list follows the reply. Closing both pipes at the reply can strand
+        // the server halfway through writing that notification.
+        assert_eq!(offered.recv().await.as_ref(), Some(&session.session_id));
+        Ok(session)
     })
     .await;
     assert!(finished.result.session_id.0.starts_with("tk_"));
