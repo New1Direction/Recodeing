@@ -144,6 +144,32 @@ void test_smart_case() {
   CHECK_EQ(mixed[0].index, 2u);
 }
 
+void test_folded_byte_search() {
+  // The second search starts just after 'x'. Vary its alignment, the number of
+  // full blocks and the tail. No terminator or padding belongs to the view.
+  for (uint32_t start = 1; start <= 16; start++) {
+    for (uint32_t len = 0; len <= 48; len++) {
+      std::vector<char> bytes(start + len, '.');
+      bytes[start - 1] = 'x';
+      const std::string_view path(bytes.data(), bytes.size());
+      CHECK_EQ(raw(path, "xm"), -1);
+      for (uint32_t i = 0; i < len; i++) {
+        bytes[start + i] = (i + start) % 2 ? 'M' : 'm';
+        CHECK(where(path, "xm") == Positions({start - 1, start + i}));
+        bytes[start + i] = '.';
+      }
+    }
+  }
+
+  // The first hit must win even when both cases occur in the same block.
+  CHECK(where("..............Mm...............", "mm") == Positions({14, 15}));
+  CHECK(where("...............mM..............", "mm") == Positions({15, 16}));
+  CHECK(where("..............éM", "m") == Positions({16}));
+  CHECK_EQ(raw("X...............M", "Xm"), -1);
+  CHECK_EQ(raw("................@", "`"), -1);
+  CHECK_EQ(raw("................[", "{"), -1);
+}
+
 void test_no_match() {
   CHECK_EQ(raw("abc", "abcd"), -1);
   CHECK_EQ(raw("abc", "cb"), -1);  // order matters
@@ -619,7 +645,18 @@ void test_speed() {
   CHECK_EQ(count, size_t{100});
   CHECK(best_ms < (sanitized() ? 20000 : 1000));
 
-  // The usual case, where few candidates match, is quicker still.
+  // Time the first check separately from the scorer. No candidate contains 'z'.
+  long best_us = -1;
+  for (int round = 0; round < 3; round++) {
+    const auto start = std::chrono::steady_clock::now();
+    const auto hits = rce::fuzzy_rank(files, "modz", 100);
+    const long us = static_cast<long>(
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
+    if (best_us < 0 || us < best_us) best_us = us;
+    CHECK(hits.empty());
+  }
+  std::fprintf(stderr, "     50,000 candidates rejected in %ld us (best of 3)\n", best_us);
+
   const auto few = rce::fuzzy_rank(files, "handler_4999.rs", 0);
   CHECK(!few.empty());
   CHECK_STR(std::string(files[few[0].index]), "crates/recode-agent/src/module_95/handler_4999.rs");
@@ -650,6 +687,7 @@ int main() {
   RUN(test_fzf_scores);
   RUN(test_bonuses);
   RUN(test_smart_case);
+  RUN(test_folded_byte_search);
   RUN(test_no_match);
   RUN(test_exact_beats_scattered);
   RUN(test_basename_beats_directory);

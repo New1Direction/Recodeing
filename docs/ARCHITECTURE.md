@@ -22,6 +22,26 @@ retains pre-existing `unsafe` OS calls; new unsafe code belongs in `recode-ffi`.
 `solo/` is a second program beside the ones above: [`recode-solo`](SOLO.md), a complete agent in C++20 that links
 `native/` and `engine/` and none of the crates. It is an exception to the table's division of labour.
 
+### ARM64 path matching
+
+Before scoring a path, `find_files` checks whether the query's characters occur in order.
+For a case-insensitive ASCII query, the C++ engine can look for both cases of a letter
+in one pass. On little-endian ARM64 with NEON, GCC and Clang build a short assembly
+loop in `engine/src/fuzzy.cpp`. It compares 16 bytes at a time and checks the last
+0–15 bytes one at a time. Other targets use the portable C++ search.
+
+To compare both builds on an ARM64 machine, run these commands from the repository root.
+The test reports times for 50,000 paths when all match and when all are rejected.
+
+```sh
+make -C engine test-fuzzy BUILD=build/neon
+CPPFLAGS=-DRCE_FUZZY_PORTABLE make -C engine test-fuzzy BUILD=build/portable
+```
+
+**Limits.** Only the check before scoring uses NEON. Punctuation, case-sensitive
+searches, non-ASCII queries and scoring keep their existing rules. Emulation can
+check the results. Measure speed on the target CPU.
+
 ## Crates
 
 Arrows point at what a crate may depend on. Nothing depends upward.

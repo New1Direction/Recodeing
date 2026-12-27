@@ -9,6 +9,12 @@
 #include <array>
 #include <stdexcept>
 
+#if defined(__AARCH64EL__) && defined(__ARM_NEON) && defined(__GNUC__) && !defined(RCE_FUZZY_PORTABLE)
+#include <arm_neon.h>
+#include <bit>
+#define RCE_FUZZY_NEON 1
+#endif
+
 namespace rce {
 namespace {
 
@@ -191,24 +197,49 @@ bool same_ascii(char have, char want, bool fold) noexcept {
   return have == want || (fold && want >= 'a' && want <= 'z' && have == want - 32);
 }
 
-// For each small letter, where the last search for it in the candidate ended. Without this a
-// query that repeats a letter the candidate has only as a capital, or only far away, searches the
-// rest of the candidate for the small letter once per repeat: candidate length times query
-// length, which is seconds for a megabyte of each while everything after this check is linear.
-using SmallSeen = std::array<size_t, 26>;
+// First occurrence of a query byte in one candidate. Calls advance `from` monotonically.
+class AsciiSearch {
+ public:
+  size_t find(std::string_view s, size_t from, char want, bool fold) noexcept {
+    // Setting bit 5 is safe only when looking for a letter: '@' and '`' must stay distinct.
+    if (!fold || want < 'a' || want > 'z') return s.find(want, from);
+#ifdef RCE_FUZZY_NEON
+    if (from >= s.size()) return std::string_view::npos;
+    const auto target = vdupq_n_u8(static_cast<uint8_t>(want));
+    const auto bit = vdupq_n_u8(0x20);
+    while (s.size() - from >= 16) {
+      // Keep the bounded, possibly unaligned load visible to the compiler and sanitizers.
+      auto block = vld1q_u8(reinterpret_cast<const uint8_t*>(s.data() + from));
+      // Compare both cases at once. Narrow pairs of 00/ff bytes to two nibbles.
+      // On little-endian ARM64 the lowest set nibble names the first matching byte.
+      __asm__("orr %0.16b, %0.16b, %1.16b\n\t"
+              "cmeq %0.16b, %0.16b, %2.16b\n\t"
+              "shrn %0.8b, %0.8h, #4"
+              : "+&w"(block)
+              : "w"(bit), "w"(target));
+      const uint64_t hits = vgetq_lane_u64(vreinterpretq_u64_u8(block), 0);
+      if (hits != 0) return from + std::countr_zero(hits) / 4;
+      from += 16;
+    }
+    for (; from < s.size(); from++) {
+      if ((static_cast<uint8_t>(s[from]) | 0x20) == want) return from;
+    }
+    return std::string_view::npos;
+#else
+    // Remember the next lowercase hit so repeated letters in a long all-capitals
+    // candidate don't cause a scan of the entire remaining path on every call.
+    size_t& lower_at = seen_[static_cast<size_t>(want - 'a')];
+    if (lower_at <= from) lower_at = s.find(want, from);
+    const size_t capital = s.substr(0, std::min(lower_at, s.size())).find(static_cast<char>(want - 32), from);
+    return capital != std::string_view::npos ? capital : lower_at;
+#endif
+  }
 
-// First place at or after `from` where the ASCII query character `want` occurs. `from` must not
-// go down between calls that share a `seen`.
-size_t find_ascii(std::string_view s, size_t from, char want, bool fold, SmallSeen& seen) noexcept {
-  if (!fold || want < 'a' || want > 'z') return s.find(want, from);
-  // An earlier answer holds for as long as it lies ahead: the stretch up to it was searched then.
-  // The initial 0 never lies ahead, so the first search always runs.
-  size_t& lower_at = seen[static_cast<size_t>(want - 'a')];
-  if (lower_at <= from) lower_at = s.find(want, from);
-  // The capital only counts if it comes before the small letter.
-  const size_t capital = s.substr(0, std::min(lower_at, s.size())).find(static_cast<char>(want - 32), from);
-  return capital != std::string_view::npos ? capital : lower_at;
-}
+ private:
+#ifndef RCE_FUZZY_NEON
+  std::array<size_t, 26> seen_{};
+#endif
+};
 
 // The byte range of `s` that an all-ASCII query can match in: from the first place its first
 // character occurs to the last place its last character occurs. False when the query's
@@ -216,10 +247,10 @@ size_t find_ascii(std::string_view s, size_t from, char want, bool fold, SmallSe
 // Works on UTF-8 as it is, because an ASCII byte is never part of a longer character.
 bool ascii_window(std::string_view s, const Query& q, size_t* begin, size_t* end) noexcept {
   const bool fold = !q.case_sensitive;
-  SmallSeen seen{};
+  AsciiSearch search;
   size_t from = 0, last = 0;
   for (size_t k = 0; k < q.chars.size(); k++) {
-    const size_t hit = find_ascii(s, from, static_cast<char>(q.chars[k]), fold, seen);
+    const size_t hit = search.find(s, from, static_cast<char>(q.chars[k]), fold);
     if (hit == std::string_view::npos) return false;
     if (k == 0) *begin = hit;
     last = hit;
