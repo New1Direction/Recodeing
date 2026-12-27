@@ -3,6 +3,7 @@
 | File | Purpose |
 | --- | --- |
 | `terminal-ui.png` | Screenshot of the terminal UI (`recode`) in the Studio Black theme, recorded with VHS from the real binary (main after `v1.5.0`). The model is scripted (`--mock`) on a small Rust project; the file read, the patch and `cargo test` inside the booth ran for real. |
+| `walkaway-proof.gif` | Live, unscripted VHS terminal recording of `recode 1.32.0` (`claude-agent/claude-sonnet-5-5`, macOS Seatbelt) demonstrating pre-flight `--max-cost 0.10` refusal at 0 requests, a real `--full-auto --max-cost 2.00` fix (`$0.0296`) with `.env`, `curl`, and `git push` blocked, `recode proof --verify auto`, and `recode undo` / `recode redo`. Companion video: `walkaway-proof.mp4`; still of the receipt & undo/redo step: `walkaway-proof-receipt.png`. Reproducible via `examples/walkaway-proof/setup.sh` and `docs/WALKAWAY_PROOF.md`. |
 | `orb-swarm-hero.png` | AI-generated conceptual artwork of a team around a shared workspace. |
 | `orb-workspace.png` | AI-generated conceptual artwork for the plain-English explainer. |
 | `hero-studio-v19.png` | Framed 2x Retina (`2000×1280`) hero screenshot of `v1.9` running a multi-file coding turn beside **Live Split App Preview** + `RecodeDB`. |

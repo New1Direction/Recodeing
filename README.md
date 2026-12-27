@@ -54,6 +54,12 @@ Without `--full-auto`, Recodeing asks before each edit and command, and commands
 
 These limits are the command line's. The Mac app's newer features keep fewer of them: see [Also in this repository](#also-in-this-repository).
 
+### Live Walk-Away proof (`v1.32.0`)
+
+Unscripted run on `recode 1.32.0` (`claude-sonnet-5-5`, macOS Seatbelt): `--max-cost 0.10` stops pre-flight at `0` requests; `--full-auto --max-cost 2.00` fixes two bugs to `3/3` passing tests for `$0.0296` while blocking `.env`, `curl https://example.com`, and `git push`; `recode proof --verify auto` prints the verified diff/test/spend receipt; and `recode undo` / `recode redo` rolls the turn back and re-applies it ([reproduce this run & full receipt](docs/WALKAWAY_PROOF.md)).
+
+<img src="docs/assets/walkaway-proof.gif" alt="Live terminal recording of Recodeing v1.32.0 enforcing a pre-flight spend ceiling, fixing a rate-limiter bug offline in Seatbelt while blocking .env, curl, and git push, printing a verified proof receipt, and rolling back and restoring the turn with recode undo and recode redo." width="100%">
+
 ### Built-in skills
 
 ```sh
@@ -287,7 +293,7 @@ Browse the [documentation site](https://new1direction.github.io/Recodeing/docs/)
 
 | Category | Guides |
 | --- | --- |
-| **Start here** | [Quickstart](docs/TRY_IT.md) · [Use a Claude plan](docs/CLAUDE_AGENT.md) · [Use a ChatGPT plan](docs/CHATGPT_PLAN.md) · [Use a Gemini plan](docs/GEMINI_AGENT.md) · [Recodeing, explained](docs/EXPLAINED.md) · [FAQ](docs/FAQ.md) · [Changelog (v1.32.0)](CHANGELOG.md) |
+| **Start here** | [Quickstart](docs/TRY_IT.md) · [Live Walk-Away proof](docs/WALKAWAY_PROOF.md) · [Use a Claude plan](docs/CLAUDE_AGENT.md) · [Use a ChatGPT plan](docs/CHATGPT_PLAN.md) · [Use a Gemini plan](docs/GEMINI_AGENT.md) · [Recodeing, explained](docs/EXPLAINED.md) · [FAQ](docs/FAQ.md) · [Changelog (v1.32.0)](CHANGELOG.md) |
 | **Safety and reference** | [Safety and boundaries](docs/SAFETY.md) · [What a taken-over model can do](docs/SAFETY_SUITE.md) · [Decision kernel](docs/KERNEL.md) · [CLI reference](docs/REFERENCE.md) · [Architecture](docs/ARCHITECTURE.md) · [Tool contracts](docs/TOOLS.md) · [Unplugged mode](docs/UNPLUGGED.md) · [Memory and Trace Vault](docs/MEMORY_AND_VAULT.md) |
 | **Working with it** | [Built-in skills](docs/RIFFS.md) · [Swarm guide](docs/SWARM_GUIDE.md) · [Team limits and proof PRs](docs/TEAM_AND_PROOF.md) · [Background Bots](docs/BOTS.md) · [MCP guide](docs/MCP_GUIDE.md) · [ACP editors (Zed and T3 Code)](docs/ACP.md) · [Mac app and dashboard](docs/DASHBOARD.md) · [Themes and mods](docs/THEMES_AND_MODS.md) |
 | **Benchmarks** | [`recode bench` method and limits](docs/BENCHMARKS.md) · [20 December comparison with Claude Code](RESULTS_2026-12-20.md) · [Built-in skills, with and without](RESULTS_RIFFS_2026-12-24.md) |
